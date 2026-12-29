@@ -23,7 +23,7 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 	if _, runs := at.engine(); runs || e.backends.Fleet == nil {
 		return 0, nil
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx)
+	nodes, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Clocks: true})
 	if err != nil {
 		return 0, fmt.Errorf("engine: read when an engine last ran on node %s: %w", node, err)
 	}

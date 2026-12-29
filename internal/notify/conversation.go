@@ -150,9 +150,9 @@ const TransportField = "transport"
 // arrived on — one of [types.ChannelKind].
 //
 // Stamped by the parser, never derived downstream: the raw value is
-// integration-specific (Slack says it with an id starting with "D"),
-// and mapping it outside the app's own parser would quietly mark arbitrary
-// surfaces as direct messages when an app changed its encoding.
+// integration-specific, and mapping it outside the app's own parser would
+// quietly mark arbitrary surfaces as direct messages when an app changed its
+// encoding.
 //
 // A source with no channel concept stamps nothing, which reads back as
 // [types.ChannelUnknown]: a real answer ("not on a channel"), not a gap.

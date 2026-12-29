@@ -39,7 +39,6 @@ import (
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/words"
@@ -215,7 +214,7 @@ type surface struct {
 }
 
 func newSurface(t *testing.T) *surface {
-	return newSurfaceWithApps(t, nil, fixtureWebhookBase)
+	return buildSurface(t, fixtureWebhookBase, oneListener)
 }
 
 // newSurfaceWithNoExternalURL is a deployment that has no address a vendor can
@@ -223,7 +222,7 @@ func newSurface(t *testing.T) *surface {
 // refuses once a port is set but an embedder building the service directly can
 // still reach.
 func newSurfaceWithNoExternalURL(t *testing.T) *surface {
-	return newSurfaceWithApps(t, nil, "")
+	return buildSurface(t, "", oneListener)
 }
 
 // configFixture is the config write path over a store and a fleet of the
@@ -313,7 +312,8 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
 			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
-			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf, sharedDigest: moduletest.Shared("allowed")},
+			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf, clubDigest: moduletest.Club,
+			sharedDigest: moduletest.Shared("allowed")},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -395,9 +395,6 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Status == nil {
 		opts.Status = &statusStore{}
 	}
-	if opts.SlackApps == nil {
-		opts.SlackApps = func() map[string]string { return nil }
-	}
 	if opts.SSHTests == nil {
 		opts.SSHTests = coordmemory.NewFleet()
 	}
@@ -447,7 +444,6 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			Probes:         inertProbes(),
 			Sink:           func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 			Status:         &statusStore{},
-			SlackApps:      func() map[string]string { return nil },
 			StateCipher:    testCipher(t),
 			StateClaims:    coordmemory.NewFleet(),
 			WebhookBaseKey: oneListener,
@@ -470,7 +466,6 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Probes":         func(o *setupapi.Options) { o.Probes = nil },
 		"Sink":           func(o *setupapi.Options) { o.Sink = nil },
 		"Status":         func(o *setupapi.Options) { o.Status = nil },
-		"SlackApps":      func(o *setupapi.Options) { o.SlackApps = nil },
 		"StateCipher":    func(o *setupapi.Options) { o.StateCipher = nil },
 		"StateClaims":    func(o *setupapi.Options) { o.StateClaims = nil },
 		"WebhookBaseKey": func(o *setupapi.Options) { o.WebhookBaseKey = "" },
@@ -494,29 +489,16 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	}
 }
 
-// newSurfaceWithApps is the same surface with the engine's answer to which
-// Slack app each seat authenticates as. Nil is a node whose Slack transport is
-// not running, or seats that have not come up.
-func newSurfaceWithApps(t *testing.T, apps map[string]string, webhookBase string) *surface {
+// newManagedSurface is newSurface on a deployment naming writers as the company
+// document's only writers.
+func newManagedSurface(t *testing.T, writers ...string) *surface {
 	t.Helper()
-	return newManagedSurface(t, apps, webhookBase)
+	return buildSurface(t, fixtureWebhookBase, oneListener, writers...)
 }
 
-// newManagedSurface is newSurfaceWithApps on a deployment naming writers as
-// the company document's only writers; none is an unmanaged document.
-func newManagedSurface(t *testing.T, apps map[string]string, webhookBase string,
-	writers ...string) *surface {
-
-	t.Helper()
-	return buildSurface(t, apps, webhookBase, oneListener, writers...)
-}
-
-// buildSurface is every fixture surface: the vendor address and the Tier A
-// key it is read from, the Slack apps the engine reports, and the company
-// document's writers.
-func buildSurface(t *testing.T, apps map[string]string, webhookBase, webhookBaseKey string,
-	writers ...string) *surface {
-
+// buildSurface is every fixture surface: the vendor address and the Tier A key
+// it is read from, and the company document's writers.
+func buildSurface(t *testing.T, webhookBase, webhookBaseKey string, writers ...string) *surface {
 	t.Helper()
 	fixture := newConfigSurface(t, writers...)
 	cfg := fixture.svc
@@ -542,7 +524,6 @@ func buildSurface(t *testing.T, apps map[string]string, webhookBase, webhookBase
 		// The resolution chain: what the vault holds is what resolved.
 		Resolve:        v.get,
 		Status:         s.status,
-		SlackApps:      func() map[string]string { return apps },
 		WebhookBase:    webhookBase,
 		WebhookBaseKey: webhookBaseKey,
 		Now:            func() time.Time { return pinned },
@@ -621,6 +602,22 @@ func (s *surface) serve(req *http.Request) *httptest.ResponseRecorder {
 func (s *surface) seed(t *testing.T) {
 	t.Helper()
 	s.seedDocument(t, companyDoc)
+}
+
+// seeded is a surface holding that company, and answered one whose agents may be
+// set up at a connected module, its vendor knowing every token.
+func seeded(t *testing.T) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seed(t)
+	return s
+}
+
+func answered(t *testing.T) *surface {
+	t.Helper()
+	s := staffed(t, "false")
+	s.answersAt(t, func(token string) string { return fmt.Sprintf(`{"id": %q}`, "of "+token) })
+	return s
 }
 
 // seedDocument stores one document and activates it, sealed as every writer
@@ -848,13 +845,13 @@ func TestTheExternalURLIsAnsweredOnce(t *testing.T) {
 	}{
 		{"one listener", newSurface, fixtureWebhookBase, oneListener, false},
 		{"a public listener", func(t *testing.T) *surface {
-			return buildSurface(t, nil, public, "api.public.external_url")
+			return buildSurface(t, public, "api.public.external_url")
 		}, public, "api.public.external_url", false},
 		// AN ADDRESS ONLY THIS MACHINE REACHES SAYS SO, by the config's own
 		// rule: no vendor can deliver to it, and drawn bare it read as the
 		// address every app was set up on.
 		{"a loopback address", func(t *testing.T) *surface {
-			return buildSurface(t, nil, loopback, oneListener)
+			return buildSurface(t, loopback, oneListener)
 		}, loopback, oneListener, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1367,23 +1364,23 @@ func TestASetupRotationReloadsOnlyTheRevisionItWasReadFrom(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, kind, connect, rotate, secret string
+		on                                  func(*testing.T) *surface
 		// reads is how many reads of the pointer the rotation makes before
 		// its reload's: the setup read and the write's own check, and the
 		// seat's read on the per-seat path.
 		reads int64
 	}{
-		{name: "company-wide", kind: "jira", connect: jiraConnect,
+		{name: "company-wide", kind: "jira", connect: jiraConnect, on: seeded,
 			rotate: `{"generate": ["webhook_secret"]}`, secret: "JIRA_WEBHOOK_SECRET",
 			reads: 2},
-		{name: "a seat's", kind: "slack",
-			connect: `{"seat": "sre-lead", "values": {"bot_token": "xoxb-one", "signing_secret": "sig-one"}}`,
-			rotate:  `{"seat": "sre-lead", "values": {"bot_token": "xoxb-two"}}`,
-			secret:  "SLACK_BOT_TOKEN_SRE_LEAD", reads: 3},
+		{name: "a seat's", kind: "desk", on: answered,
+			connect: `{"seat": "sre-lead", "values": {"token": "pat-1"}}`,
+			rotate:  `{"seat": "sre-lead", "values": {"token": "pat-2"}}`,
+			secret:  "MODULE_DESK__TOKEN__SRE_LEAD", reads: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
-			s.seed(t)
+			s := tc.on(t)
 			unconnected := s.active(t)
 			s.connect(t, tc.kind, tc.connect)
 			read := s.active(t)
@@ -1956,7 +1953,7 @@ func TestAPassIsHandedTheKeyItsAddressIsReadFrom(t *testing.T) {
 	for _, route := range []string{"provision", "check"} {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
-			s := buildSurface(t, nil, public, key)
+			s := buildSurface(t, public, key)
 			s.seed(t)
 			pass := &recordingPass{}
 			s.withPass(t, pass)
@@ -2335,119 +2332,33 @@ func TestARecreateReachesThePassSpelledAsTheRouteSpellsIt(t *testing.T) {
 
 // --- per-seat setup ---------------------------------------------------------- //
 
-// SLACK IS PER SEAT, and the list names every AGENT rather than only the ones
-// already configured: the list is what a screen renders a form from, so
-// leaving out the seats that have no app yet would leave an operator no way to
-// give one to them.
-func TestSlackAnswersOneListPerAgentSeat(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
-	seats, _ := state["seats"].([]any)
-	if len(seats) != 2 {
-		t.Fatalf("seats = %v, want one per agent", seats)
-	}
-	first, _ := seats[0].(map[string]any)
-	if first["handle"] != "cto" && first["handle"] != "sre-lead" {
-		t.Errorf("handle = %v", first["handle"])
-	}
-	// Each seat's route is its own: a delivery is addressed to a seat here,
-	// which is the whole reason the credentials are per seat too.
-	if first["inbound_path"] != "/webhooks/slack/"+first["handle"].(string) {
-		t.Errorf("inbound_path = %v", first["inbound_path"])
-	}
-	// THE FIELDS BY NAME rather than a count, because a count is satisfied by
-	// any three boxes and says nothing about which — a form that dropped the
-	// signing secret and grew a field nothing reads would pass it.
-	reqs, _ := first["requirements"].([]any)
-	var fields []string
-	for _, row := range reqs {
-		field, _ := row.(map[string]any)["field"].(string)
-		fields = append(fields, field)
-		// NOTHING CARRIES A VALUE, per seat as everywhere else.
-		if _, leaked := row.(map[string]any)["value"]; leaked {
-			t.Error("a per-seat requirement carries a value")
-		}
-	}
-	if !slices.Equal(fields, []string{"bot_token", "signing_secret"}) {
-		t.Fatalf("a seat declares %v", fields)
-	}
-}
-
 // A PER-SEAT SUBMISSION WRITES THROUGH THE SEAT, not through a merge patch: a
 // patch replaces an array wholesale, so patching the roster to change one seat
 // would delete every other one.
 func TestAPerSeatSubmissionLeavesTheOtherSeatsAlone(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
+	s := answered(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs", `{
-		"seat": "sre-lead",
-		"values": {"bot_token": "xoxb-one", "signing_secret": "sig-one"}
-	}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+		`{"seat": "sre-lead", "values": {"token": "pat-one"}}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
-	// The credentials are sealed under names that carry the handle, so two
-	// seats never share one.
-	for _, name := range []string{"SLACK_BOT_TOKEN_SRE_LEAD", "SLACK_SIGNING_SECRET_SRE_LEAD"} {
-		if _, ok := s.vault.get(name); !ok {
-			t.Errorf("%s was not sealed", name)
-		}
+	// SEALED UNDER A NAME THAT CARRIES THE HANDLE, so two seats never share one.
+	if _, ok := s.vault.get("MODULE_DESK__TOKEN__SRE_LEAD"); !ok {
+		t.Error("the seat's token was not sealed")
 	}
 	// AND THE OTHER SEAT SURVIVES, which is what a merge patch would have
 	// destroyed.
 	doc := s.do(t, http.MethodGet, "/config", "", nil)
-	if !strings.Contains(doc.Body.String(), `"cto"`) {
-		t.Fatalf("the other seat is gone from the document: %s", doc.Body)
-	}
-	if !strings.Contains(doc.Body.String(), "${SLACK_BOT_TOKEN_SRE_LEAD}") {
-		t.Fatalf("the seat does not point at its sealed token: %s", doc.Body)
-	}
-	if strings.Contains(doc.Body.String(), "xoxb-one") {
-		t.Fatal("the document holds the credential itself")
-	}
-}
-
-// SLACK'S FORM ASKS FOR THE CHAT'S SETTING AND CONNECTS SLACK. When an agent
-// shows that it is working is the company's answer for whichever chat it is on,
-// so it is written there, and shown from there; Slack is connected by the block
-// the same submission names, with no answer in it.
-//
-// Mutations: point the field at Slack's block, and the submission is refused;
-// drop the block from it, and the company is not on Slack.
-func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
-		`{"values": {"chat.typing_status": "addressed"}}`, nil)
-	if res.Code != http.StatusCreated {
-		t.Fatalf("status = %d: %s", res.Code, res.Body)
-	}
-	company := s.activeCompany(t)
-	if company.Integrations.Slack == nil {
-		t.Error("Slack's form was saved and the company is not on Slack")
-	}
-	if got := company.Chat.TypingStatus; got != config.StatusAddressed {
-		t.Errorf("chat.typing_status = %q, want addressed", got)
-	}
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
-	rows, _ := state["requirements"].([]any)
-	for _, row := range rows {
-		if field, _ := row.(map[string]any); field["field"] == "chat.typing_status" {
-			if field["value"] != "addressed" || field["present"] != true {
-				t.Errorf("the form shows %v, want the chat's own answer", field)
-			}
-			return
+	for _, handle := range []string{`"cto"`, `"jane"`} {
+		if !strings.Contains(doc.Body.String(), handle) {
+			t.Fatalf("%s is gone from the document: %s", handle, doc.Body)
 		}
 	}
-	t.Errorf("Slack's form does not ask for the working indicator: %v", rows)
+	if strings.Contains(doc.Body.String(), "pat-one") {
+		t.Fatal("the document holds the credential itself")
+	}
 }
 
 // A SETUP WRITE THROUGH A PERSON'S TOKEN IS THE PERSON'S, WITH THE TOKEN BESIDE
@@ -2463,8 +2374,7 @@ func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
 func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	t.Parallel()
 	const pat = "pat:0192f00d-0000-7000-8000-00000000000a"
-	s := newSurface(t)
-	s.seed(t)
+	s := answered(t)
 	s.caller = &iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: pat,
@@ -2472,17 +2382,15 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	}
 	want := iam.Actor{Name: "jane.doe", Kind: iam.ActorOperator, OperatorID: pat}
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs", `{
-		"seat": "sre-lead",
-		"values": {"bot_token": "xoxb-one", "signing_secret": "sig-one"}
-	}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+		`{"seat": "sre-lead", "values": {"token": "pat-one"}}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	if got := s.activeAuthor(t); got != want {
 		t.Errorf("the seat's revision is written as %+v, want %+v", got, want)
 	}
-	if got := s.vault.author("SLACK_BOT_TOKEN_SRE_LEAD"); got != authorOf(want) {
+	if got := s.vault.author("MODULE_DESK__TOKEN__SRE_LEAD"); got != authorOf(want) {
 		t.Errorf("the sealed row records %+v, want %+v", got, authorOf(want))
 	}
 
@@ -2511,11 +2419,8 @@ func (s *surface) activeAuthor(t *testing.T) iam.Actor {
 // rather than written somewhere unexpected.
 func TestAnUnknownSeatIsRefused(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
-		`{"seat": "nobody", "values": {"bot_token": "x"}}`, nil)
+	res := answered(t).do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+		`{"seat": "nobody", "values": {"token": "x"}}`, nil)
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404: %s", res.Code, res.Body)
 	}
@@ -2812,9 +2717,8 @@ func TestTheSetupListNamesTheRevisionItDescribes(t *testing.T) {
 
 	// AND IT IS THE ONE A WRITE ACCEPTS, which is the whole point of
 	// returning it: a value the write would refuse is worse than none.
-	accepted := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
-		`{"seat":"cto","if_match":"`+revision+`","values":`+
-			`{"bot_token":"xoxb-x","signing_secret":"s"}}`, nil)
+	accepted := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		strings.Replace(jiraConnect, "{", `{"if_match": "`+revision+`",`, 1), nil)
 	if accepted.Code >= http.StatusBadRequest {
 		t.Fatalf("a write naming the listing's own revision was refused: %d %s",
 			accepted.Code, accepted.Body)
@@ -2827,49 +2731,11 @@ func TestASetupWriteOnAStaleRevisionIsRefused(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
-		`{"seat":"cto","if_match":"a-revision-that-never-existed","values":`+
-			`{"bot_token":"xoxb-x","signing_secret":"s"}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		strings.Replace(jiraConnect, "{", `{"if_match": "a-revision-that-never-existed",`, 1), nil)
 	if res.Code < http.StatusBadRequest {
 		t.Fatalf("a write on a revision that never existed was accepted: %d %s",
 			res.Code, res.Body)
-	}
-}
-
-// EVERY CREDENTIAL FINDING IS CLAIMED BY A FIELD THAT CAN CLEAR IT.
-//
-// Requirement.Blocks is documented as "the join": a status row reporting a
-// finding offers exactly the fields whose Blocks names it, so the join must
-// point at the credential: claimed by an account id, or by a signing secret
-// the engine mints for itself, a row asking for a credential would offer
-// every field except the one that clears it.
-func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
-	t.Parallel()
-	resolve := func(string) (string, bool) { return "", false }
-	for _, tc := range []struct {
-		kind string
-		reqs []setup.Requirement
-	}{
-		{"slack", slack.Requirements("ceo", nil, resolve)},
-	} {
-		t.Run(tc.kind, func(t *testing.T) {
-			var claimed bool
-			for _, req := range tc.reqs {
-				if req.Blocks != integration.FindingCredentialMissing {
-					continue
-				}
-				claimed = true
-				if req.Kind != setup.KindSecret {
-					t.Errorf("%s.%s is a %s and claims to clear a missing "+
-						"credential; a row asking for one would offer it",
-						tc.kind, req.Field, req.Kind)
-				}
-			}
-			if !claimed {
-				t.Errorf("no %s field claims credential_missing, so a row "+
-					"reporting one offers nothing that clears it", tc.kind)
-			}
-		})
 	}
 }
 
@@ -2888,7 +2754,6 @@ func TestEachFormTestsItsCredentialsOnTheirOwn(t *testing.T) {
 		{"confluence data center", confluence.Requirements(nil, false, resolve), "token"},
 		{"jira", jira.Requirements(nil, true, resolve), "token"},
 		{"jira data center", jira.Requirements(nil, false, resolve), "token"},
-		{"slack", slack.Requirements("ceo", nil, resolve), "bot_token"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			var checkable []string
@@ -2925,7 +2790,6 @@ func TestEveryChoiceOpensOnAnAnswer(t *testing.T) {
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
-		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			for _, req := range tc.reqs {
@@ -2988,7 +2852,6 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
-		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			at := map[string]int{}

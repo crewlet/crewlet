@@ -18,7 +18,7 @@
  * agent's Seat object, so the tab says so in one line and draws nothing that
  * writes a revision (no switch, picker, scope, Keep or save). Actions at the
  * vendor write none and still run: rotate, remove, restore, retry, check
- * again, install, and a trip there and back.
+ * again, and a trip there and back.
  *
  * THE DRAFT IS ASK CREWLET'S TO READ AND PROPOSE TO (`assistantDraft.ts`):
  * every control is a field, set through the same update path the control
@@ -30,8 +30,6 @@ import { memo, useContext, useEffect, useId, useRef, useState, type ReactNode } 
 import {
   Button,
   ButtonLink,
-  type AgentIdentityBrought,
-  type AgentIdentityVerdict,
   Callout,
   DescriptionList,
   EmptyValue,
@@ -54,7 +52,6 @@ import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import type {
   AccessAnswer,
   AccessDesired,
-  AccessIdentity,
   AccessSeat,
   AccessSeatAction,
   AccessSeatLane,
@@ -87,14 +84,7 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { saveIdentity } from "~/lib/seatAccess/identitySave.ts";
-import {
-  IdentityBox,
-  IdentityChoice,
-  IdentitySheet,
-  identityActs,
-  verdictOf,
-} from "./Identity.tsx";
+import { IdentityChoice, IdentityLine } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
@@ -202,7 +192,6 @@ interface AccessRow {
 
 /** A row's sheet a link asks for (`do=`), in the words a refusal says it with. */
 const SHEET_WORDS: Record<SeatLinkAction, string> = {
-  identity: "identity",
   grant: "new grant",
   permissions: "permissions",
   scope: "scope",
@@ -283,17 +272,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   const [scoping, setScoping] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [rotating, setRotating] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [granting, setGranting] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
-  // THE IDENTITY SHEET IS HELD AS IT WAS OPENED, so its steps stay put while
-  // the answer behind it moves on; `checking` is the rows whose check runs.
-  const [identifying, setIdentifying] = useState<{
-    seat: AccessSeat;
-    lane: Lane;
-    identity: AccessIdentity;
-  } | null>(null);
-  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity) =>
-    setIdentifying({ seat, lane, identity });
-  // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
-  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
   // A REFUSAL ABOUT ONE SEAT'S CONTROL, drawn beside that control until the
   // seat's draft changes.
@@ -395,17 +373,15 @@ export const AgentsAccess = memo(function AgentsAccess({
   // THE TAB OPENS IN THE CLICK, so a popup blocker lets it through, and goes
   // to the link once the engine has minted it: single-use, so never stored.
   // A BLOCKED TAB is said, and the link drawn where the button was.
-  const leave = async (seat: AccessSeat, lane: Lane, trip: string | undefined) => {
+  const leave = async (seat: AccessSeat, lane: Lane, trip: string) => {
     const tab = window.open("", "_blank");
     begin(seat, lane, "leave");
     try {
-      const { url } =
-        trip === undefined
-          ? await accessApi.install(kind, seat.handle, lane.key)
-          : await accessApi.trip(kind, seat.handle, lane.key, trip);
+      const { url } = await accessApi.trip(kind, seat.handle, lane.key, trip);
       // A TRIP LEAVES FROM A PAGE OF THE ENGINE'S, at the address that its operator gave it.
-      const safe = trip === undefined ? ["https:"] : ["https:", "http:"];
-      if (!safe.includes(new URL(url).protocol)) throw new Error("The link was not secure.");
+      if (!["https:", "http:"].includes(new URL(url).protocol)) {
+        throw new Error("The link was not a web address.");
+      }
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
@@ -436,48 +412,6 @@ export const AgentsAccess = memo(function AgentsAccess({
       setSaid("");
       dropLink(keyOf(seat, lane));
       adopt(answer);
-    } catch (err) {
-      setSaid(refusalWords(err));
-      reload();
-    } finally {
-      end(seat, lane);
-    }
-  };
-
-  // AN AGENT'S OWN IDENTITY, saved (`lib/seatAccess/identitySave.ts`): the
-  // verdict and the tab as it now stands.
-  const checkIdentity = async (
-    seat: AccessSeat,
-    lane: Lane,
-    brought: AgentIdentityBrought,
-  ): Promise<AgentIdentityVerdict> => {
-    const key = keyOf(seat, lane);
-    setChecking((s) => new Set(s).add(key));
-    try {
-      const { verdict, access } = await saveIdentity({ kind, seat, lane: lane.key }, brought);
-      adopt(access);
-      return verdictOf(verdict);
-    } catch (err) {
-      // NO VERDICT CAME BACK: the kit says the check did not finish, the tab
-      // says why, and is read again in case the engine wrote part of it.
-      setSaid(refusalWords(err));
-      reload();
-      throw err;
-    } finally {
-      setChecking((s) => {
-        const next = new Set(s);
-        next.delete(key);
-        return next;
-      });
-    }
-  };
-
-  const useCompany = async (seat: AccessSeat, lane: Lane) => {
-    begin(seat, lane, "retry");
-    try {
-      const { access } = await accessApi.useCompany(kind, seat.handle, lane.key);
-      setSaid("");
-      adopt(access);
     } catch (err) {
       setSaid(refusalWords(err));
       reload();
@@ -542,9 +476,6 @@ export const AgentsAccess = memo(function AgentsAccess({
     availableActions(row.lane, row.saved, held !== undefined, data.syncing);
   const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
     const out = new Set<SeatLinkAction>();
-    const identity = identityOf(row);
-    if (identity?.guide && identityActs(identity) && identityHeld(row) === undefined)
-      out.add("identity");
     if (!shut(row.seat)) {
       if (grantsShown(row)) out.add("grant");
       if (editsPermissions(row)) out.add("permissions");
@@ -562,9 +493,7 @@ export const AgentsAccess = memo(function AgentsAccess({
       readOnly ??
       (row.seat.departed
         ? `${row.seat.name} has left the company`
-        : action === "identity"
-          ? `There is nothing to set up for it now`
-          : `This agent's row does not offer it now`);
+        : `This agent's row does not offer it now`);
     return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
   };
   const onAction = (row: AccessRow, a: SeatAction) => {
@@ -575,9 +504,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const openSheet = (row: AccessRow, action: SeatLinkAction, linked = false) => {
     const { seat, lane } = row;
     if (linked) linkedSheet.current = true;
-    const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity);
-    else if (action === "grant") setGranting({ seat, lane });
+    if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
     else if (action === "rotate") onAction(row, "rotate");
@@ -650,7 +577,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   });
   // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
-  const sheetOpen = Boolean(identifying || granting || editing || scoping || rotating || removing);
+  const sheetOpen = Boolean(granting || editing || scoping || rotating || removing);
   useEffect(() => {
     if (sheetOpen || !linkedSheet.current) return;
     linkedSheet.current = false;
@@ -751,7 +678,7 @@ export const AgentsAccess = memo(function AgentsAccess({
               <span className="agent-access-quiet">
                 {lane.permissions
                   ? permissionCount(lane, want.permissions)
-                  : (laneWords(lane).fixed ?? levelName(lane, want.level))}
+                  : levelName(lane, want.level)}
               </span>
             ) : lane.multiple && lane.levels.length > 0 ? (
               <Select
@@ -784,8 +711,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                 disabled={locked || seat.departed}
                 onChange={(v) => change(seat, lane, (d) => withLevel(d, seat, lane, String(v)))}
               />
-            ) : laneWords(lane).fixed ? (
-              <span className="agent-access-quiet">{laneWords(lane).fixed}</span>
             ) : null}
           </>
         );
@@ -1004,15 +929,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                       />
                     )
                   ) : identity ? (
-                    <IdentityBox
-                      seat={row.seat}
-                      vendor={row.lane.name}
-                      identity={identity}
-                      checking={checking.has(row.key)}
-                      held={identityHeld(row)}
-                      onSetUp={() => openSheet(row, "identity")}
-                      onUseCompany={() => void useCompany(row.seat, row.lane)}
-                    />
+                    <IdentityLine said={identity.said} />
                   ) : undefined
                 }
                 setup={row.seat.departed ? null : (setupFor?.(row.seat.handle) ?? null)}
@@ -1176,15 +1093,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           }}
         />
       )}
-      {identifying && identifying.identity.guide && (
-        <IdentitySheet
-          seat={identifying.seat}
-          identity={identifying.identity}
-          guide={identifying.identity.guide}
-          onClose={() => setIdentifying(null)}
-          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
-        />
-      )}
       {rotating && (
         <RotateDialog
           seat={rotating.seat}
@@ -1206,7 +1114,7 @@ type Pending = AccessSeatAction | "leave" | undefined;
 /** A link to the vendor that the browser would not open in a new tab, and the trip it is of. */
 interface KeptLink {
   url: string;
-  trip: string | undefined;
+  trip: string;
 }
 
 /**
@@ -1242,8 +1150,8 @@ function laneMessage({
   pending: Pending;
   kept: KeptLink | undefined;
   onAct: (action: "retry" | "keep" | "restore" | "done") => void;
-  /** Goes to the vendor: on the trip named, or for its install. */
-  onLeave: (trip: string | undefined) => void;
+  /** Goes to the vendor, on the trip named. */
+  onLeave: (trip: string) => void;
   /** `kept` was followed, and is good only once: the button is what makes another. */
   onFollow: () => void;
   onRemove: () => void;
@@ -1436,10 +1344,8 @@ function laneMessage({
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
     const trip = error?.trip;
-    const leaves = trip?.label ?? laneWords(lane).install;
     // ONE OF ANOTHER TRIP is of one that somebody has been on since.
     const link = kept?.trip === trip?.name ? kept : undefined;
-    const page = trip ? "page" : "install page";
     // A WAIT FOR A TRIP has the one button that begins it.
     const control = trip ? null : setup;
     const where = at(error?.action_url ?? waiting?.action_url);
@@ -1459,17 +1365,17 @@ function laneMessage({
                   external
                   onClick={onFollow}
                 >
-                  Open the {page}
+                  Open the page
                 </ButtonLink>
-              ) : !busy && leaves ? (
+              ) : !busy && trip ? (
                 <Button
                   size="small"
                   variant="secondary"
                   loading={pending === "leave"}
                   disabled={pending !== undefined && pending !== "leave"}
-                  onClick={() => onLeave(trip?.name)}
+                  onClick={() => onLeave(trip.name)}
                 >
-                  {leaves}
+                  {trip.label}
                 </Button>
               ) : null)}
             {!busy && !control && press("done", "Done, check again", true)}
@@ -1477,7 +1383,7 @@ function laneMessage({
         }
       >
         <p>{asSentence(todo)}</p>
-        {link && <p>{`Your browser kept the ${page} from opening in a new tab.`}</p>}
+        {link && <p>Your browser kept the page from opening in a new tab.</p>}
       </Callout>
     );
   }
@@ -1593,16 +1499,8 @@ function Details({
                       </span>
                     ) : providedExternally(lane, o) ? (
                       "Provided externally"
-                    ) : saved?.identity ? (
-                      // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
-                      // credential, and an own-only lane with none kept has nothing at all.
-                      saved.identity.holds === "company" ? (
-                        "The company's, held by Crewlet"
-                      ) : saved.identity.name || saved.identity.id ? (
-                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
-                      ) : (
-                        "Not set up yet"
-                      )
+                    ) : saved?.identity?.holds === "company" ? (
+                      "The company's, held by Crewlet"
                     ) : (
                       "Not minted yet"
                     ),

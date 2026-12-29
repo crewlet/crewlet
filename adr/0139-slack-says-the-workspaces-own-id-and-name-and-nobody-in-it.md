@@ -1,13 +1,8 @@
 # ADR-0139: Slack says the workspace's own id and name, and nobody in it
 
 - **Status:** accepted
-- **Authority:** `internal/slack`
-- **Enforced-by:**
-  - `internal/slack.TestTheAtlasReadsTheSlackWorkspacesIdentity`
-  - `internal/slack.TestASlackWorkspaceNoAppCanAskOfIsAFinding`
-  - `internal/slack.TestNoCredentialShapeReachesTheAtlasFromSlack`
-  - `internal/slack.TestASlackCallThatFailsOrIsRateLimitedFailsTheRead`
-  - `internal/slack.TestAnUnconnectedSlackIsNotConfigured`
+- **Authority:** `internal/atlas/collect`
+- **Enforced-by:** nothing
 - **Cost-when-tried:** not tried. Every other source reads a vendor under one company credential. A chat vendor is the first the engine holds no company read credential for: what it holds is one bot per agent.
 - **Tag-status:** unreleased
 

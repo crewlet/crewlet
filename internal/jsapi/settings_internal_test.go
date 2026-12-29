@@ -52,21 +52,8 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 			t.Parallel()
 			nc := nobodys(t)
 			var asked atomic.Int32
-			answers := func(subject string, give []any, count *atomic.Int32) {
-				if _, err := nc.Subscribe(subject, func(m *nats.Msg) {
-					count.Add(1)
-					for _, answer := range give {
-						body, err := json.Marshal(answer)
-						if err := errors.Join(err, m.Respond(body)); err != nil {
-							t.Errorf("answer on %s: %v", m.Subject, err)
-						}
-					}
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			answers("$JS."+Domain+".API.STREAM.INFO.LOG", []any{tc.first}, &asked)
-			answers(everyAnswer+"STREAM.INFO.LOG", tc.all, new(atomic.Int32))
+			answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { asked.Add(1); return []any{tc.first} })
+			answers(t, nc, everyAnswer+"STREAM.INFO.LOG", func() []any { return tc.all })
 			js, err := Embedded().Client(nc)
 			if err != nil {
 				t.Fatal(err)
@@ -88,6 +75,129 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 			}
 			if n := asked.Load(); tc.err == nil && n != 1 {
 				t.Errorf("asked %d times, want once: whoever answers says it in time", n)
+			}
+		})
+	}
+}
+
+// answers has nc answer every request on subject with all that give says.
+func answers(t *testing.T, nc *nats.Conn, subject string, give func() []any) {
+	t.Helper()
+	if _, err := nc.Subscribe(subject, func(m *nats.Msg) {
+		for _, answer := range give() {
+			body, err := json.Marshal(answer)
+			if err := errors.Join(err, m.Respond(body)); err != nil {
+				t.Errorf("answer on %s: %v", m.Subject, err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AN ANSWER GOES BEFORE A MEMBER'S WORD, also one that comes just as the member's time is over: that
+// word stands for an asking that was called off then, and for a stream nobody leads.
+//
+// Mutation: in [settings] take the member's word whatever the asking ended in once its time is over.
+func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("", 0, "a member's")} })
+	for name, tc := range map[string]struct {
+		ended error // what the asking ended in once the member's time was over, nil for being called off
+		err   error
+	}{
+		"called off":         {nil, nil},
+		"nobody leads":       {LeaderlessInfo(), nil},
+		"the stream is gone": {ClientError(server.NewJSStreamNotFoundError()), jetstream.ErrStreamNotFound},
+		"the client closed":  {nats.ErrConnectionClosed, nats.ErrConnectionClosed},
+	} {
+		got, err := settings(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(time.Duration) time.Duration { return 0 },
+			func(ctx context.Context, _ jsprovision.Timing, one settingsAsk) (Settings, error) {
+				if _, err := one(ctx); !errors.Is(err, ErrLeaderless) {
+					t.Errorf("premise: the member answered %v, want that nobody leads", err)
+				}
+				<-ctx.Done()
+				if tc.ended == nil {
+					return Settings{}, ctx.Err()
+				}
+				return Settings{}, tc.ended
+			})
+		if !errors.Is(err, tc.err) || err == nil != (got.Config.Metadata["by"] == "a member's") {
+			t.Errorf("%s: what it is set to = %+v, %v; want %v", name, got, err, tc.err)
+		}
+	}
+}
+
+// setTo is a stream's info by leader, or by a member where that is "": its followers were heard from
+// silent ago, and by is what it is set to.
+func setTo(leader string, silent time.Duration, by string) any {
+	cluster := &server.ClusterInfo{Leader: leader}
+	for _, name := range []string{"b", "c"} {
+		cluster.Replicas = append(cluster.Replicas, &server.PeerInfo{Name: name, Current: true, Active: silent})
+	}
+	return server.JSApiStreamInfoResponse{StreamInfo: &server.StreamInfo{Cluster: cluster, Config: server.StreamConfig{
+		Name: "LOG", Replicas: 3, Storage: server.FileStorage, Metadata: map[string]string{"by": by}}}}
+}
+
+// A CHANGE IS MADE OF WHAT THE STREAM IS SET TO RIGHT BEFORE IT, each time it is asked for, and by the word
+// of a leader that still leads: one that was cut off goes on naming itself, and has what was set before
+// that. Without one nothing is written, and it ends as a stream that nobody leads.
+//
+// Mutations: in [ChangeSettings] read once before all requests; take any leader's word.
+func TestAChangeIsMadeOfWhatIsSetRightBeforeIt(t *testing.T) {
+	t.Parallel()
+	const gone, well = 5 * time.Second, 500 * time.Millisecond
+	before, since, cutOff := setTo("a", well, "before"), setTo("b", well, "the others"), setTo("a", gone, "before")
+	for name, tc := range map[string]struct {
+		first, all []any    // the answers until the first request
+		then       []any    // and after it
+		made       []string // what each request was made of
+		leaderless bool
+	}{
+		"a request nobody answers, and others set something": {first: []any{before}, then: []any{since},
+			made: []string{"before", "the others"}},
+		"a leader that was cut off, and the next one": {first: []any{cutOff}, all: []any{cutOff, since}, then: []any{since},
+			made: []string{"the others"}},
+		"a leader that is cut off by the second request": {first: []any{before}, then: []any{cutOff}, all: []any{since},
+			made: []string{"before", "the others"}},
+		"only one that is cut off": {first: []any{cutOff}, all: []any{cutOff}, leaderless: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			nc := nobodys(t)
+			js, err := Embedded().Client(nc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var requested atomic.Bool
+			answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any {
+				if requested.Load() {
+					return tc.then
+				}
+				return tc.first
+			})
+			answers(t, nc, everyAnswer+"STREAM.INFO.LOG", func() []any { return tc.all })
+			ctx, cancel := t.Context(), context.CancelFunc(func() {})
+			if tc.leaderless {
+				ctx, cancel = context.WithTimeout(ctx, 2*time.Second) // it is waited past until this ends
+			}
+			defer cancel()
+			var made []string
+			err = ChangeSettings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG",
+				func(_ context.Context, is jetstream.StreamConfig) error {
+					made = append(made, is.Metadata["by"])
+					if requested.Swap(true); len(made) < len(tc.made) {
+						return nats.ErrTimeout
+					}
+					return nil
+				})
+			if !slices.Equal(made, tc.made) || jsprovision.Leaderless(err) != tc.leaderless || !tc.leaderless && err != nil {
+				t.Errorf("the requests were made of %q, %v; want %q and that nobody leads %t", made, err, tc.made, tc.leaderless)
 			}
 		})
 	}

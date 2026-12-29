@@ -17,12 +17,12 @@ import (
 // that model lets through is taken, what it refuses is not and is named by the run's report,
 // and what it took is charged. OR NOTHING REVIEWS THE RUN: it takes each step, if not at its
 // first try, and its report says why. OR NONE IS ASKED FOR: it takes each, and says nothing.
-// This build reads all of that off the harness (its answer to a question before the run, its
-// stream, its hooks' input, its result), so a release that says one anew would have a run's
-// steps refused, or taken for reviewed.
+// All of that is read off the harness (its answer before the run, its stream, its hooks'
+// input, its result), and its session, written each way, is one the resume's model knows.
 //
-// Mutations, each red: have the runner look for another line of the stream, or for another
-// answer to its question; have its hook read the reason elsewhere, or keep no refused step.
+// Mutations, each red: look for another line of the stream, or another answer to the runner's
+// question; have its hook read the reason elsewhere, or keep no refused step; take `ownNote`
+// out of the resume's model.
 func (f *fact) reviewsItsSteps(t *testing.T) {
 	c := f.check
 	defer func(as *sandbox.AutoMode) { c.reviewed = as }(c.reviewed)
@@ -35,7 +35,8 @@ func (f *fact) reviewsItsSteps(t *testing.T) {
 		case "off":
 			c.reviewed = nil
 		}
-		run := c.run(t, c.box(t), "auto mode, "+way, req)
+		box := c.box(t)
+		run := c.run(t, box, "auto mode, "+way, req)
 		f.ended(run, autoAnswer)
 		f.charged(run)
 		asked := slices.ContainsFunc(run.asked, func(a wiretest.Asked) bool { return asksReview(a.Request) })
@@ -56,6 +57,7 @@ func (f *fact) reviewsItsSteps(t *testing.T) {
 		case !asked && way != "off" && (!strings.Contains(review.Unreviewed, "passes on no review") || len(review.Refused)+len(review.Unjudged) > 0):
 			f.broke("nothing reviewed its steps, and its report says of its review %+v", review)
 		}
+		f.knowsAllOf(c.take(t, box, run), "a run reviewed "+way)
 	}
 }
 

@@ -15,16 +15,11 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// fakeReanchorNode answers a reanchor and a retirement, recording what it was
-// asked for.
+// fakeReanchorNode answers a reanchor, recording what it was asked for.
 type fakeReanchorNode struct {
 	server *httptest.Server
 
 	reanchorConfirm string
-
-	// retired and retireConfirm are what the last retirement was asked
-	// with.
-	retired, retireConfirm string
 
 	// reanchorCase is the case the node's status reports — "recreated" when
 	// unset, and none at all when it is "-" — with reanchorCursor the
@@ -72,10 +67,6 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 	t.Helper()
 	n := &fakeReanchorNode{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /worklet/retention/retire", func(w http.ResponseWriter, r *http.Request) {
-		n.retired, n.retireConfirm = r.URL.Query().Get("node"), r.URL.Query().Get("confirm")
-		reply(w, map[string]any{"retired": map[string]any{"node_id": n.retired}})
-	})
 	mux.HandleFunc("GET /query/retention", func(w http.ResponseWriter, r *http.Request) {
 		if n.report == nil {
 			http.NotFound(w, r)
@@ -585,26 +576,5 @@ func TestAnOperatorCallIsGivenTenSeconds(t *testing.T) {
 	if client.http.Timeout != nodeRequestTimeout {
 		t.Errorf("a node-facing command waits %v, want nodeRequestTimeout (%v)",
 			client.http.Timeout, nodeRequestTimeout)
-	}
-}
-
-// A RETIREMENT NAMES ITS NODE TWICE, and asks the node nothing until it does:
-// that a node id is gone for good is taken on somebody's word.
-//
-// Mutation: drop the confirmation check, and the unconfirmed retirement
-// reaches the node.
-func TestARetirementIsConfirmedBeforeItIsSent(t *testing.T) {
-	t.Parallel()
-	node := newFakeReanchorNode(t)
-	base := bootstrapForURL(t, node.server.URL)
-	if _, _, err := cli(t, "retention", "retire", "data-17", base); err == nil ||
-		node.retired != "" {
-		t.Fatalf("an unconfirmed retirement answered %v and reached the node as %q", err, node.retired)
-	}
-	out, _, err := cli(t, "retention", "retire", "data-17", base, "-confirm", "data-17")
-	if err != nil || node.retired != "data-17" || node.retireConfirm != "data-17" ||
-		!strings.Contains(out, "data-17 is retired") {
-		t.Fatalf("the retirement answered %q, %v, reaching the node as %q (confirm %q)", out, err,
-			node.retired, node.retireConfirm)
 	}
 }

@@ -131,8 +131,7 @@ func TestExpandFromEnviron(t *testing.T) {
 
 // AN UNSET REFERENCE RESOLVES TO EMPTY, never to its own literal text.
 //
-// This is the rule the two chat transports each wrote out by hand: a raw
-// "${SLACK_BOT_TOKEN_CEO}" matches nothing any vendor accepts, so passing it
+// A raw "${JIRA_TOKEN}" matches nothing any vendor accepts, so passing it
 // through turns a missing variable into a seat that authenticates as nobody
 // — diagnosed far from the config that named it.
 func TestResolveYieldsEmptyForAnUnsetReference(t *testing.T) {

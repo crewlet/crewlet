@@ -670,12 +670,6 @@ export interface RequestOptions {
    * (`keepalive.ts`), which renews the sign-in.
    */
   keepalive?: boolean;
-  /**
-   * Who asked for this request, where it was not the person's own press (a
-   * plan Ask Crewlet works saving a key): the application's step-up dialog
-   * says it in one line if the request is refused for a fresh proof.
-   */
-  stepUpRequestedBy?: string;
 }
 
 /** What the engine answered, whole: the status and entity-tag beside the body. */
@@ -853,7 +847,7 @@ async function request(
       err.status === 403 &&
       err.code === "step_up_required";
     if (!refused || path.split("?")[0] === STEP_UP_PATH) throw err;
-    const asked = confirmStepUp(options.stepUpRequestedBy);
+    const asked = confirmStepUp();
     if (!(await unlessAborted(asked, options.signal))) throw err;
     return counted(method, path, options);
   }

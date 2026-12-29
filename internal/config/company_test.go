@@ -244,14 +244,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"name: Acme\nintegrations:\n  jira: {cloud_id: abc, site_url: acme.example.com, token: t}\n",
 			"integrations.jira.site_url", ErrUnknownValue,
 		},
-		// The transport resolves a bot's token only when the WHOLE value is
-		// one ${VAR}: a reference inside other text would reach the server as
-		// written, braces and all.
-		{
-			"a Slack bot token with a reference inside it",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        bot_token: \"xoxb-${T}\"\n        signing_secret: \"${S}\"\n",
-			"roles[0].integrations.slack.bot_token", ErrShape,
-		},
 		{
 			"a unit with no name",
 			"name: Acme\nunits:\n  - lead: CEO\n",
@@ -400,7 +392,7 @@ name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {atlassian_account_id: acc-founder}
     token_budget: {day: 100}
 `, "Founder")
 		if !strings.Contains(err.Error(), "token_budget") {
@@ -463,7 +455,7 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 	t.Parallel()
 	for name, doc := range map[string]string{
 		"on the engine's own chat": "name: Acme\nroles:\n  - name: Founder\n    kind: human\n",
-		"on a vendor's": "name: Acme\n" + slackBlock +
+		"on a vendor's": "name: Acme\n" + onVendorChat +
 			"roles:\n  - name: Founder\n    kind: human\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -487,59 +479,32 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 // vendor chat surface this company talks on, and only when the seat names no
 // account there. On the engine's own chat the person reads the rooms as their
 // seat, and the contact block as a whole is the wrong question: an Atlassian account
-// silenced it on a Slack company where no mention reaches the person.
-//
-// Each vendor's rows are built from [chatVendors], so another surface is
-// covered by being added there.
+// silenced it on a company whose chat has no mention that reaches the person.
 //
 // Mutations: fire on every backend and the chatlet and `none` rows warn; judge
 // the contact block as a whole and the row with another app's account goes quiet.
 func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	t.Parallel()
 	const person = "roles:\n  - name: Founder\n    kind: human\n"
-	declaring := map[string]string{
-		"slack": slackBlock,
-	}
-	type row struct {
+	lounge := []string{"Acme Lounge", "`accounts.lounge`"}
+	rows := map[string]struct {
 		doc  string
 		says []string // nil: the seat is not advised about
-	}
-	rows := map[string]row{
-		"the engine's own chat": {doc: "name: Acme\n" + person},
-		"no chat at all, beside a vendor block": {
-			doc: "name: Acme\nchat: {backend: none}\n" + slackBlock + person,
+	}{
+		"the engine's own chat": {"name: Acme\n" + person, nil},
+		"no chat at all, beside a vendor's": {
+			"name: Acme\nchat: {backend: none}\n" + onVendorChat + person, nil,
 		},
-	}
-	for _, vendor := range chatVendors {
-		block, ok := declaring[vendor.name]
-		if !ok {
-			t.Fatalf("no document in this test declares the chat vendor %q", vendor.name)
-		}
-		rows[vendor.name+": no contact at all"] = row{
-			doc:  "name: Acme\n" + block + person,
-			says: []string{vendor.title, "`" + vendor.contactKey + "`"},
-		}
-		rows[vendor.name+": an account there"] = row{
-			doc: "name: Acme\n" + block + person +
-				"    contact: {" + vendor.contactKey + ": founder}\n",
-		}
-		rows[vendor.name+": an account there, by reference"] = row{
-			doc: "name: Acme\n" + block + person +
-				"    contact: {" + vendor.contactKey + ": \"${FOUNDER_ID}\"}\n",
-		}
-		rows[vendor.name+": only an account that is no chat's"] = row{
-			doc:  "name: Acme\n" + block + person + "    contact: {atlassian_account_id: founder}\n",
-			says: []string{vendor.title},
-		}
-		for _, other := range chatVendors {
-			if other.name != vendor.name {
-				rows[vendor.name+": only an account on "+other.name] = row{
-					doc: "name: Acme\n" + block + person +
-						"    contact: {" + other.contactKey + ": founder}\n",
-					says: []string{vendor.title},
-				}
-			}
-		}
+		"no contact at all": {"name: Acme\n" + onVendorChat + person, lounge},
+		"an account there": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {lounge: u-founder}}\n", nil,
+		},
+		"an account there, by reference": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {lounge: \"${FOUNDER_ID}\"}}\n", nil,
+		},
+		"only an account that is no chat's": {
+			"name: Acme\n" + onVendorChat + person + "    contact: {atlassian_account_id: founder}\n", lounge,
+		},
 	}
 	for name, tc := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -608,14 +573,14 @@ func TestEntriesOnOneStateDirMayDriveDifferentHarnesses(t *testing.T) {
 
 // A DISABLED BLOCK SKIPS ITS OWN REQUIRED FIELDS.
 //
-// `google_cloud: {enabled: false}` is an operator who turned the integration off
+// `ssh: {enabled: false}` is an operator who turned the integration off
 // and left the block behind — which is how a block gets turned off, since
 // deleting it would lose the settings. Its rule that provisioning is
 // complete is a requirement of RUNNING it, so applying it to a block that is not running
 // would fail a config whose author already agreed with us.
 func TestADisabledIntegrationSkipsItsOwnRules(t *testing.T) {
 	t.Parallel()
-	mustCompany(t, "name: Acme\nintegrations:\n  google_cloud: {enabled: false, provisioning: {}}\n")
+	mustCompany(t, "name: Acme\nintegrations:\n  ssh: {enabled: false, provisioning: {}}\n")
 }
 
 // FORGE IS A JIRA CLOUD CONFIG, NOT A REFUSAL. forge_app_id is the Atlassian
@@ -694,44 +659,6 @@ func TestTheCoalescingCeilingsAreTheOnesTheContractEnforces(t *testing.T) {
 		if _, err := ParseCompany([]byte(ok)); err != nil {
 			t.Errorf("%q was refused: %v", ok, err)
 		}
-	}
-}
-
-// A COMPANY USING SLACK PER SEAT STILL DECLARES SLACK.
-//
-// Every agent carries its own Slack app under `role.integrations.slack`, and
-// the company-level `slack:` block is working-indicator settings a company may
-// never write. Asked of the block alone the answer is "no" — and the one
-// caller of this deletes the surface's fleet status row on "no", which is where
-// the engine records the public base Slack's Request URLs were set against.
-// Slack serves no way to read that URL back, so that row is the only warning an
-// operator ever gets that a moved address has stranded every agent's app.
-func TestSlackIsDeclaredByASeatWithNoCompanyBlock(t *testing.T) {
-	t.Parallel()
-	company := &Company{
-		Name: "Acme",
-		Roles: []Role{{
-			Name: "SRE Lead",
-			Integrations: RoleIntegrations{Slack: &RoleSlack{
-				BotToken:      "${SLACK_BOT_TOKEN}",
-				SigningSecret: "${SLACK_SIGNING_SECRET}",
-			}},
-		}},
-	}
-	if !company.DeclaresIntegration("slack") {
-		t.Fatal("a company whose seats hold Slack apps was reported as not " +
-			"declaring Slack, which deletes the only record of the address " +
-			"those apps deliver to")
-	}
-}
-
-// AND A COMPANY USING IT NOWHERE DOES NOT, or the row would never be cleaned
-// up and a later reconnect would inherit an address from the company before it.
-func TestSlackIsNotDeclaredWithoutABlockOrASeat(t *testing.T) {
-	t.Parallel()
-	company := &Company{Name: "Acme", Roles: []Role{{Name: "SRE Lead"}}}
-	if company.DeclaresIntegration("slack") {
-		t.Fatal("a company using Slack nowhere was reported as declaring it")
 	}
 }
 
@@ -891,29 +818,5 @@ func TestTheKitVersionVariableIsReserved(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "newest artifact kit this build embeds") {
 		t.Errorf("the refusal must say where the value comes from; got:\n%v", err)
-	}
-}
-
-// A SEAT'S SLACK BLOCK NAMES NO CREDENTIAL (D4): the engine seals the bot
-// token and the signing secret under names it derives, so a block that is
-// only on or off is valid, and one that still names a token is held to one
-// whole ${VAR} or a literal.
-func TestASlackBlockNeedsNoCredentials(t *testing.T) {
-	t.Parallel()
-	if _, err := ParseCompany([]byte("name: Acme\nintegrations:\n  slack: {}\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        enabled: true\n")); err != nil {
-		t.Errorf("a Slack block with no credentials was refused: %v", err)
-	}
-	rejects(t, "name: Acme\nintegrations:\n  slack: {}\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        enabled: true\n        bot_token: \"xoxb-${REST}\"\n",
-		"roles[0].integrations.slack.bot_token")
-}
-
-// THE APP-CONFIGURATION TOKEN IS A WHOLE ${VAR}: its refresh token works once,
-// and each rotation is sealed back under the name it points at.
-func TestTheSlackConfigurationTokenIsAReference(t *testing.T) {
-	t.Parallel()
-	rejects(t, "name: Acme\nintegrations:\n  slack: {app_config_token: xoxe-1-literal}\n",
-		"integrations.slack.app_config_token")
-	if _, err := ParseCompany([]byte("name: Acme\nintegrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n")); err != nil {
-		t.Errorf("a reference was refused: %v", err)
 	}
 }

@@ -31,7 +31,6 @@ roles:
     llm: zulu
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0F}
 units:
   - name: Engineering
     id: eng

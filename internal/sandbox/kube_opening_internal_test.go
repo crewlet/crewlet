@@ -217,7 +217,8 @@ func (w lastWords) Read(p []byte) (int, error) {
 
 // WHAT BECAME OF A STREAM IS ITS EXEC'S ERROR, AND NONE OF THE LOG'S, where whoever watches
 // for errors would find one with every run that was stopped and every closed box. What
-// client-go tells of it is there at debug.
+// client-go tells of it is there at debug: that the copying of its output failed, or, where
+// the connection was closed before anything was read from it, that setting its deadline did.
 //
 // Mutation: leave client-go the process's own logger.
 //
@@ -238,7 +239,7 @@ func TestAStreamsEndIsNoErrorOfTheLogs(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("an exec that was given up ended with %v", err)
 	}
-	for told := ""; !strings.Contains(told, "Copying stdout failed"); {
+	for told := ""; !strings.Contains(told, "Copying stdout failed") && !strings.Contains(told, "setting read deadline failed"); {
 		select {
 		case told = <-lines:
 			if !strings.Contains(told, "level=DEBUG") {

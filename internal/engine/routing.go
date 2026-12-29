@@ -30,8 +30,8 @@ func (e *Engine) resolveRouting(
 		return nil
 	}
 	if kind != integration.KindJira {
-		// Every other surface resolves a seat without a lookup (Slack at
-		// connect, Confluence from the handle).
+		// Every other surface resolves a seat without a lookup (Confluence from
+		// the handle).
 		return nil
 	}
 	unresolved := e.rewireJira(ctx, company)

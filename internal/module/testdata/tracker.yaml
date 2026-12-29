@@ -144,6 +144,8 @@ webhook:
       link: issue.url
       text: comment.body
       writer: comment.user.id
+      comment: {part: "{comment.file}:{comment.line}", unnamed: {comment.on_a_line: true}}
+      facts: {State: issue.state}
       work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       answer: {with: comment, args: {issue: issue.id}}
     - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
@@ -167,6 +169,8 @@ webhook:
       by: build.started_by.id
       tell_author: true
       about: "{project.key}/{build.branch}"
+      facts: {Project: project.key, Branch: build.branch}
+      commit: build.commit
     - when: {type: audit}
       did: The workspace's settings changed
       for: {agent: "{company.triage}"}

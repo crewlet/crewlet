@@ -42,6 +42,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
 			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
+		"an Antigravity run's hooks":       agyAsks(p, "") + "\n" + agyRests(p, ""),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
 		"a store's sizes":                  storeSizesCommand("/home/user/s.sqlite"),
@@ -108,7 +109,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	}
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
-	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
+	read := map[string]bool{"antigravityover.go": true, "boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
 		"chattrim.go": true, "claudeauto.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "hermeswait.go": true, "homehold.go": true, "hookhold.go": true,

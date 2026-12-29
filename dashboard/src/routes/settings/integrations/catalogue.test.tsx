@@ -72,7 +72,7 @@ test("the tone follows how much is not working", () => {
 // --- one row per tool ----------------------------------------------------- //
 
 const atlassian = CATALOG.find((e) => e.key === "atlassian")!;
-const slack = CATALOG.find((e) => e.key === "slack")!;
+const ssh = CATALOG.find((e) => e.key === "ssh")!;
 
 function rowsOf(...rows: IntegrationRow[]): Map<string, IntegrationRow> {
   return new Map(rows.map((r) => [r.key, r]));
@@ -116,23 +116,23 @@ test("absent, paused and connecting are told apart", () => {
   // THE ENGINE'S WORD, NEUTRAL AND OUTLINED: a tile in a grid with no pill
   // under its name is a hole a reader has to explain, and neutral is the one
   // register here that reports nothing wrong.
-  const absent = entryState(slack, rowsOf(), rolled("slack", "not_in_use", "Not in use"));
+  const absent = entryState(ssh, rowsOf(), rolled("ssh", "not_in_use", "Not in use"));
   expect([absent.tag, absent.tone, absent.outline]).toEqual(["Not in use", "neutral", true]);
   // AND A ROLL-UP STILL DESCRIBING A SURFACE THE ROWS NO LONGER CARRY draws
   // nothing: the rows are the fresher half, and the tile's action is Connect.
-  expect(entryState(slack, rowsOf(), rolled("slack", "connected", "Connected")).tag).toBe("");
+  expect(entryState(ssh, rowsOf(), rolled("ssh", "connected", "Connected")).tag).toBe("");
   const paused = entryState(
-    slack,
-    rowsOf({ key: "slack", configured: true, enabled: false }),
-    rolled("slack", "not_in_use", "Paused"),
+    ssh,
+    rowsOf({ key: "ssh", configured: true, enabled: false }),
+    rolled("ssh", "not_in_use", "Paused"),
   );
   expect([paused.tag, paused.tone, paused.outline]).toEqual(["Paused", "neutral", true]);
   // Configured with no report behind it is NOT connected, and a card in
   // motion is amber and offers nothing.
   const connecting = entryState(
-    slack,
-    rowsOf({ key: "slack", configured: true, enabled: true }),
-    rolled("slack", "not_connected", "Connecting"),
+    ssh,
+    rowsOf({ key: "ssh", configured: true, enabled: true }),
+    rolled("ssh", "not_connected", "Connecting"),
   );
   expect([connecting.tag, connecting.tone, connecting.busy]).toEqual([
     "Connecting",
@@ -144,10 +144,10 @@ test("absent, paused and connecting are told apart", () => {
 // CONNECTED IS ONLY EVER GREEN, and green is only ever connected: a word and a
 // colour saying opposite things leave a reader to guess which to believe.
 test("only a connected tool is drawn green", () => {
-  const rows = rowsOf({ key: "slack", configured: true });
-  const app = CATALOG.find((e) => e.key === "slack")!;
+  const rows = rowsOf({ key: "ssh", configured: true });
+  const app = ssh;
   for (const state of ["attention", "not_connected", "connected", "not_in_use"] as const) {
-    const drawn = entryState(app, rows, rolled("slack", state, "x"));
+    const drawn = entryState(app, rows, rolled("ssh", state, "x"));
     expect([state, drawn.tone === "success"]).toEqual([state, state === "connected"]);
   }
 });
@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "google_cloud" where
-// it means Google Cloud. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "ssh" where it
+// means SSH. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {
@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "google_cloud")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "google_cloud",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("google_cloud", "not_connected", "Disconnecting"),
+    rolled("ssh", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -257,11 +257,10 @@ import type { ReconcileFinding } from "~/contract/integrations.ts";
 
 function toolState(over: Partial<SetupToolState>): SetupToolState {
   return {
-    key: "slack",
+    key: "ssh",
     configured: true,
     enabled: true,
     satisfied: true,
-    form_complete: true,
     agents_waiting: [],
     requirements: [],
     ...over,
@@ -271,7 +270,7 @@ function toolState(over: Partial<SetupToolState>): SetupToolState {
 const expiring: ReconcileFinding = {
   kind: "credential_expiring",
   subject: "admin_token",
-  detail: "The Google Cloud key expires in 3 days.",
+  detail: "The admin token expires in 3 days.",
   expires_at: "2026-10-02T00:00:00Z",
 };
 
@@ -293,9 +292,7 @@ test("the action follows the state", () => {
   // NOTHING CONFIGURED: Connect.
   expect(kindOf(ready, [toolState({ configured: false })], false, [], false)).toBe("connect");
   // A FORM LEFT UNFINISHED: Continue.
-  expect(
-    kindOf(ready, [toolState({ satisfied: false, form_complete: false })], true, [], false),
-  ).toBe("continue");
+  expect(kindOf(ready, [toolState({ satisfied: false })], true, [], false)).toBe("continue");
   // A WORKING TOOL: Manage, which goes to its page and writes nothing.
   expect(kindOf(ready, [toolState({})], true, [], false)).toBe("manage");
   // A FAULT A NEW CREDENTIAL DOES NOT FIX is still Manage: what is wrong and
@@ -317,15 +314,15 @@ test("the action follows the state", () => {
 // looks, and a half-connected Atlassian has no date on it.
 test("an expiring or refused credential is rotated", () => {
   const owed = entryState(
-    CATALOG.find((e) => e.key === "google_cloud")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "google_cloud",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", findings: [expiring] },
     }),
-    rolled("google_cloud", "attention", "Credential expiring", expiring.detail),
+    rolled("ssh", "attention", "Credential expiring", expiring.detail),
   );
-  const both = [toolState({ key: "google_cloud", form_complete: false, satisfied: false })];
+  const both = [toolState({ key: "ssh", satisfied: false })];
   expect(kindOf(owed, both, true, [expiring], false)).toBe("rotate");
   const refused = { ...expiring, kind: "credential_rejected", expires_at: undefined };
   expect(kindOf(owed, both, true, [refused], false)).toBe("rotate");
@@ -343,17 +340,17 @@ test("an expiring or refused credential is rotated", () => {
 // with offers Manage, never a Connect or a Continue beside a tag reading
 // Connected.
 test("a tile the rows say is gone offers to connect it again", () => {
-  const app = CATALOG.find((e) => e.key === "slack")!;
-  const gone = entryState(app, rowsOf(), rolled("slack", "not_in_use", "Not in use"));
-  expect(kindOf(gone, [toolState({ key: "slack", configured: true })], false, [], false)).toBe(
+  const app = ssh;
+  const gone = entryState(app, rowsOf(), rolled("ssh", "not_in_use", "Not in use"));
+  expect(kindOf(gone, [toolState({ key: "ssh", configured: true })], false, [], false)).toBe(
     "connect",
   );
   const fresh = entryState(
     app,
-    rowsOf({ key: "slack", configured: true }),
-    rolled("slack", "connected", "Connected"),
+    rowsOf({ key: "ssh", configured: true }),
+    rolled("ssh", "connected", "Connected"),
   );
-  expect(kindOf(fresh, [toolState({ key: "slack", configured: false })], true, [], false)).toBe(
+  expect(kindOf(fresh, [toolState({ key: "ssh", configured: false })], true, [], false)).toBe(
     "manage",
   );
 });
@@ -403,24 +400,12 @@ test("one unfinished surface makes the whole tool unfinished", () => {
     toolState({ key: "jira", configured: true, satisfied: true }),
     toolState({ key: "confluence", ...confluence }),
   ];
-  expect(
-    kindOf(
-      ready,
-      tools({ configured: true, satisfied: false, form_complete: false }),
-      true,
-      [],
-      false,
-    ),
-  ).toBe("continue");
-  expect(
-    kindOf(
-      ready,
-      tools({ configured: false, satisfied: false, form_complete: false }),
-      true,
-      [],
-      false,
-    ),
-  ).toBe("continue");
+  expect(kindOf(ready, tools({ configured: true, satisfied: false }), true, [], false)).toBe(
+    "continue",
+  );
+  expect(kindOf(ready, tools({ configured: false, satisfied: false }), true, [], false)).toBe(
+    "continue",
+  );
   expect(kindOf(ready, tools({ configured: true, satisfied: true }), true, [], false)).toBe(
     "manage",
   );
@@ -434,7 +419,7 @@ test("one unfinished surface makes the whole tool unfinished", () => {
 // reader lacks the grants — so the action stays Connect, disabled with the
 // sentence that names them (a write control is never hidden).
 test("a tool with no form behind it is learned about, not connected", () => {
-  const nothing = entryState(slack, rowsOf(), rolled("slack", "not_in_use", "Not in use"));
+  const nothing = entryState(ssh, rowsOf(), rolled("ssh", "not_in_use", "Not in use"));
   expect(kindOf(nothing, [], false, [], false)).toBe("learn");
   expect(kindOf(nothing, [], false, [], true)).toBe("connect");
   expect(formBlocked([], true)).toBe(
@@ -447,8 +432,8 @@ test("a tool with no form behind it is learned about, not connected", () => {
 // A TOOL'S LINE SAYS WHAT IT COVERS, AND ITS STORY HOW EACH AGENT GETS IN. The
 // page draws both, the line under the tool's name and the story's identity
 // under "Each agent", so a line that said how agents get in said it twice:
-// Slack's page read "Each agent posts as its own bot." over "Each agent posts
-// as its own Slack app.". Mutation: put "a token per agent" back on a line.
+// a page read "Each agent posts as its own bot." over "Each agent posts as its
+// own app.". Mutation: put "a token per agent" back on a line.
 test("a tool's one line never says how each agent gets in", () => {
   const identity = /\b(each agent|per agent|its own)\b/i;
   for (const entry of CATALOG) {
@@ -478,79 +463,40 @@ test("a delivery's event drops the engine's filing prefix", () => {
   expect(deliveryEvent("forge:avi:jira:created:issue")).toBe("avi:jira:created:issue");
 });
 
-// --- a per-seat vendor ------------------------------------------------------ //
-
-// SLACK GETS A SECTION PER SEAT, because each agent has its own app and so its
-// own bot token. A seat with no app yet is exactly the seat somebody opened
-// this dialog to give one to, so it is listed too.
-test("a per-seat vendor becomes one section per agent", () => {
-  const slackTool = toolState({
-    key: "slack",
-    configured: true,
-    requirements: [],
-    // WHAT MAKES IT PER-SEAT. Every app carries a roster now; this flag is
-    // the difference between a list of agents to read and a form per agent.
-    seats_required: true,
-    seats: [
-      { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
-      { handle: "cto", name: "CTO", requirements: [], satisfied: false },
-    ],
-  });
-  const sections = sectionsFor(slack, new Map([["slack", slackTool]]));
-  expect(sections.map((s) => s.seat)).toEqual(["sre-lead", "cto"]);
-  expect(sections.map((s) => s.name)).toEqual(["SRE Lead", "CTO"]);
-});
-
-// AND AN INFORMATIONAL ROSTER DOES NOT. A Google Cloud seat holds a credential
-// the engine sealed for it, which this dialog does not edit: splitting the form
-// into one section per agent gave every one of them a copy of the company's
-// own fields to fill in.
-test("an informational roster stays one section", () => {
-  const cloud = CATALOG.find((e) => e.key === "google_cloud")!;
+// AN APP'S AGENTS ARE A LIST TO READ, never a form each: an agent's credential
+// is the engine's to seal, so splitting the form by agent gave every one of
+// them a copy of the company's own fields to fill in.
+test("an app with agents on it stays one section", () => {
   const tool = toolState({
-    key: "google_cloud",
+    key: "ssh",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(cloud, new Map([["google_cloud", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["Google Cloud"]);
-  expect(sections.map((s) => s.seat)).toEqual([undefined]);
+  const sections = sectionsFor(ssh, new Map([["ssh", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["SSH"]);
 });
 
-// A company whose Slack block exists and whose seats hold no app is not
-// connected: nothing can post.
-// A PER-SEAT APP'S WORK IS ON THE AGENT'S ROW, not on the card.
-//
-// This asserted a Continue button, which opens the company form: a form that
-// can neither create an agent's app nor install it, because both are clicks
-// at the third-party app on the agent's own row. It was a control leading
-// nowhere on the one card with real work outstanding. The card still SAYS so,
-// through the tag its reconcile phase drives.
-test("a per-seat app leaves the work to the agent's own row", () => {
+// WHAT AN AGENT WAITS FOR IS ON THE AGENT'S ROW, not on the card: a Continue
+// button there opened the company's form, which holds nothing that ends the
+// wait. The card still SAYS so, through the tag its reconcile phase drives.
+test("a waiting agent leaves the work to its own row", () => {
   // SETTLED, because this is about what the action IS. A card between a
   // connect and the loop's first report offers nothing at all, which is a
   // different rule with its own test.
   const state = entryState(
-    slack,
-    rowsOf({ key: "slack", configured: true, reconcile: { phase: "ready" } }),
-    rolled("slack", "connected", "Connected"),
+    ssh,
+    rowsOf({ key: "ssh", configured: true, reconcile: { phase: "ready" } }),
+    rolled("ssh", "connected", "Connected"),
   );
-  // UNFINISHED, WITH NOTHING LEFT TO TYPE: what is left is a person's act at the
-  // vendor, on that agent's own row, so the seat carries no requirements and
-  // the dialog has no box a Continue button could take anybody to.
-  const action = actionFor(
+  const waiting = actionFor(
     state,
     [
       toolState({
-        key: "slack",
-        configured: true,
-        satisfied: false,
-        form_complete: true,
-        agents_waiting: [],
-        seats_required: true,
+        satisfied: true,
+        agents_waiting: ["cto"],
         seats: [{ handle: "cto", requirements: [], satisfied: false, enrolled: true }],
       }),
     ],
@@ -559,21 +505,14 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     false,
   );
   // MANAGE: the page, where the agent's own row is.
-  expect(action.kind).toBe("manage");
+  expect(waiting.kind).toBe("manage");
 
-  // AND A BOX LEFT: unfinished because a seat's own credential is unanswered,
-  // which is a box in this very dialog. Suppressing the button there would
-  // leave the agent's app with no way to be filled in at all.
+  // AND A BOX LEFT in the company's own form is what Continue opens.
   const typeable = actionFor(
     state,
     [
       toolState({
-        key: "slack",
-        configured: true,
         satisfied: false,
-        form_complete: false,
-        agents_waiting: [],
-        seats_required: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],
       }),
     ],
@@ -591,7 +530,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     state,
     [
       toolState({
-        key: "google_cloud",
+        key: "ssh",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],
@@ -798,7 +737,7 @@ test("the roster is read again when the tab comes back", async () => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       calls.push(new URL(String(input), "http://engine.test").pathname);
-      return new Response(JSON.stringify({ tools: [toolState({ key: "slack" })] }), {
+      return new Response(JSON.stringify({ tools: [toolState({ key: "ssh" })] }), {
         status: 200,
       });
     }),
@@ -815,65 +754,8 @@ test("the roster is read again when the tab comes back", async () => {
   act(() => void document.dispatchEvent(new Event("visibilitychange")));
   // QUIETLY: there is already an answer on screen, and re-reading with the
   // skeleton would blank every card each time somebody switched tabs.
-  expect(screen.getByTestId("probe").textContent).toBe("ready:slack");
+  expect(screen.getByTestId("probe").textContent).toBe("ready:ssh");
   await waitFor(() => expect(calls.length).toBe(2));
-});
-
-// ONE AGENT, ONE ROW.
-//
-// A per-seat app contributes one section per agent and they all carry the same
-// tool, so walking the sections listed the whole roster once per section: a
-// company with one agent saw it twice in the disconnect dialog, and a company
-// with ten would have seen a hundred rows.
-test("the disconnect roster lists each agent once", () => {
-  const tool: SetupToolState = {
-    key: "slack",
-    configured: true,
-    enabled: true,
-    satisfied: true,
-    form_complete: true,
-    agents_waiting: [],
-    seats_required: true,
-    manage_path: "Delete App",
-    // A COMPANY BLOCK AS WELL AS SEATS, which is
-    // what makes the sections outnumber the agents.
-    requirements: [
-      {
-        field: "org",
-        label: "Organization",
-        kind: "id",
-        config_path: "integrations.slack.team",
-        required: true,
-        present: true,
-      },
-    ],
-    seats: [
-      {
-        handle: "sre-lead",
-        name: "SRE Lead",
-        satisfied: true,
-        requirements: [],
-        manage_url: "https://api.slack.com/apps/A0SRE",
-      },
-    ],
-  };
-  const entry: Entry = {
-    key: "slack",
-    name: "Slack",
-    description: "Mentions and threads",
-    vendor: "slack",
-    surfaces: [{ key: "slack", name: "Slack" }],
-    doc: "slack",
-  };
-  const sections = sectionsFor(entry, new Map([["slack", tool]]));
-  // The sections themselves are one per agent plus the company block, which
-  // is the shape the dialog used to walk.
-  expect(sections.length).toBeGreaterThan(1);
-
-  const seats = [...new Map(sections.map((s) => [s.tool.key, s.tool])).values()].flatMap(
-    (t) => t.seats ?? [],
-  );
-  expect(seats.map((s) => s.handle)).toEqual(["sre-lead"]);
 });
 
 // DISCONNECT IS NEVER A SILENT NO-OP, AND THE ROWS ARE WHAT KEEPS IT FROM
@@ -918,12 +800,12 @@ test("the sync fact says when the next sync is, and never puts it in the past", 
 test("the integration's clock reads Last check", async () => {
   const { integrationFacts } = await import("./catalogue.tsx");
   const entry: Entry = {
-    key: "slack",
-    name: "Slack",
-    description: "Mentions and threads",
-    vendor: "slack",
-    surfaces: [{ key: "slack", name: "Slack" }],
-    doc: "slack",
+    key: "ssh",
+    name: "SSH",
+    description: "Your own servers",
+    vendor: "ssh",
+    surfaces: [{ key: "ssh", name: "SSH" }],
+    doc: "ssh",
   };
   const labels = integrationFacts(entry, new Map(), { known: true }).map((f) => f.label);
   expect(labels).toContain("Last check");
@@ -1055,12 +937,12 @@ test("an empty list of findings this node could not read never reads as nothing 
 // longer kept.
 test("a pass's read a gateway answered 404 is no pass aged out", async () => {
   const entry: Entry = {
-    key: "slack",
-    name: "Slack",
-    description: "Mentions and threads",
-    vendor: "slack",
-    surfaces: [{ key: "slack", name: "Slack" }],
-    doc: "slack",
+    key: "ssh",
+    name: "SSH",
+    description: "Your own servers",
+    vendor: "ssh",
+    surfaces: [{ key: "ssh", name: "SSH" }],
+    doc: "ssh",
   };
   for (const [one, kept] of [
     [() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }), false],
@@ -1072,14 +954,14 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const path = new URL(String(input), "http://engine.test").pathname;
         asked.push(path);
-        if (path === "/setup/integrations/slack/runs") {
+        if (path === "/setup/integrations/ssh/runs") {
           return engineJson(
             {
               scope: "node-1",
               runs: [
                 {
                   run_id: "run-1",
-                  key: "slack",
+                  key: "ssh",
                   state: "succeeded",
                   started_at: "2026-11-30T10:00:00Z",
                   ended_at: "2026-11-30T10:00:05Z",
@@ -1095,14 +977,14 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
     );
     render(
       <Router>
-        <SetupPasses entry={entry} kinds={["slack"]} />
+        <SetupPasses entry={entry} kinds={["ssh"]} />
       </Router>,
     );
     await settled(() => asked.length);
     fireEvent.keyDown(window, { key: "j" });
     fireEvent.keyDown(window, { key: "Enter" });
     await settled(() => asked.length);
-    expect(asked).toContain("/setup/integrations/slack/runs/run-1");
+    expect(asked).toContain("/setup/integrations/ssh/runs/run-1");
     expect(screen.queryByText("This pass is no longer kept.") !== null).toBe(kept);
     cleanup();
     vi.unstubAllGlobals();

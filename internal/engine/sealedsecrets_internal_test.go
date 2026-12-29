@@ -3,17 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -29,40 +27,16 @@ var (
 		OperatorID: testParty.OperatorID}
 )
 
-// WHAT A PROVISIONING PASS SEALS HAS TO REACH THE WIRING ALREADY BUILT, and
-// sealing alone does not: `${VAR}` resolves from a snapshot taken at apply
-// time, so every consumer of a minted seat token (seat identities, parsers,
-// transports, provider clients, MCP children) resolved it to nothing at the
-// last apply. Refreshing the snapshot fixes only the next read, and every
-// vendor reconciler runs only from an apply, so the tracker would route the
-// agent's issues to its project lead while reporting itself ready.
-
-// jiraInstance is a tracker that answers /myself for exactly one credential.
-//
-// A seat's account is whatever its OWN token authenticates as, so answering
-// 401 to any other makes the case below turn on the token reaching the
-// lookup, not on the lookup happening at all.
-func jiraInstance(t *testing.T, token, account string) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/api/2/myself" {
-			http.Error(w, "no such route", http.StatusNotFound)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"name":%q,"displayName":"Agent"}`, account)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
+// WHAT A PASS SEALS HAS TO REACH THE WIRING ALREADY BUILT, and sealing alone
+// does not: `${VAR}` resolves from a snapshot taken at apply time, so whatever
+// was built at the last apply with the value in it (a provider's client, a tool
+// server's child) resolved it to nothing. Refreshing the snapshot fixes only the
+// next read.
 
 // sealingEngine is a node with a fleet secret store and a keyring, and a
-// company whose Jira block points every seat at a variable not yet set: the
-// state a connect dialog leaves just before its first pass.
+// company connected to the made-up support desk at instance, whose key is in a
+// variable not yet set: the state a connect dialog leaves just before its first
+// pass.
 func sealingEngine(t *testing.T, instance string) (*Engine, *Company) {
 	t.Helper()
 	cipher, err := secrets.NewCipher(secrets.Keyring{
@@ -73,123 +47,75 @@ func sealingEngine(t *testing.T, instance string) (*Engine, *Company) {
 		t.Fatalf("keyring: %v", err)
 	}
 	e := &Engine{backends: &Backends{Fleet: coordmem.NewFleet()}, cipher: cipher}
-
-	cfg, err := config.ParseCompany([]byte(`
-name: Acme
+	return e, revisedWith(t, e, moduletest.Installed, `
 providers:
   sandbox: {fake: true}
   llm:
     zulu:
       model: claude-sonnet-5
 integrations:
-  jira:
-    url: ` + instance + `
-    token: "${JIRA_ORG_TOKEN}"
-    webhook_secret: "whsec_Y3Jld2xldC10ZXN0LWppcmEtd2ViaG9vay1rZXktMzI="
+  desk: {settings: {url: "`+instance+`", key: "${DESK_KEY}"}}
 roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-    mcp_env:
-      jira: {JIRA_API_TOKEN: "${JIRA_AGENT_TOKEN}"}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	company, err := NewCompanyWith(cfg, e.resolver())
-	if err != nil {
-		t.Fatalf("company: %v", err)
-	}
-	return e, company
+  - {name: CEO, handle: ceo, llm: zulu, integrations: {desk: {enabled: true}}}
+`, moduletest.Desk)
 }
 
-// A SEALED SEAT TOKEN REACHES THE TRACKER'S ROUTING WITH NO FURTHER CONFIG
+// A SEALED CREDENTIAL REACHES WHAT THE LAST APPLY BUILT WITH NO FURTHER CONFIG
 // CHANGE.
 //
-// The apply is the two calls [Engine.applyEpoch] makes for this surface,
-// [Engine.refreshParties] and [Engine.startJira], wired to
-// [ConfigWriter.Reload], which moves the activation pointer that triggers them
-// in production. It fails without [Engine.rebuildForSealedSecrets]: the
-// snapshot carries the token, the registry nothing, and no further operator
+// The apply here keeps the value it resolved, as what a real one builds does,
+// and is wired to [ConfigWriter.Reload], which moves the activation pointer that
+// triggers it in production. It fails without [Engine.rebuildForSealedSecrets]:
+// the snapshot carries the key, what was built does not, and no further operator
 // gesture is coming.
-func TestASealedSeatTokenReachesTheTrackerWithoutAConfigChange(t *testing.T) {
+func TestASealedCredentialReachesWhatTheLastApplyBuilt(t *testing.T) {
 	t.Parallel()
-	const token = "seat-token-minted-by-the-pass"
-	instance := jiraInstance(t, token, "agent-ceo")
-	e, company := sealingEngine(t, instance.URL)
+	const key = "key-made-by-the-pass"
+	e, _ := sealingEngine(t, "https://desk.example.com")
 
 	// GUARDED AND AWAITED: the re-activation runs off the asking pass's
 	// goroutine (see [reloadingWriter]'s mu).
-	var appliesMu sync.Mutex
-	var applies int
-	countApplies := func() int {
-		appliesMu.Lock()
-		defer appliesMu.Unlock()
-		return applies
-	}
-	apply := func(ctx context.Context) error {
-		e.refreshParties(ctx, company)
-		if _, err := e.startJira(ctx, company, company.Config.Integrations.Jira); err != nil {
-			return err
-		}
-		// COUNTED LAST, so a count of two means two applies that FINISHED
-		// and the registry read below does not race them.
-		appliesMu.Lock()
-		applies++
-		appliesMu.Unlock()
+	var mu sync.Mutex
+	var built []string
+	apply := func(context.Context) error {
+		mu.Lock()
+		defer mu.Unlock()
+		built = append(built, e.Resolve("${DESK_KEY}"))
 		return nil
 	}
-	e.UseConfigWriter(&reloadingWriter{reload: apply})
+	writer := &reloadingWriter{reload: apply}
+	e.UseConfigWriter(writer)
 
-	// THE APPLY THAT CAME FIRST: a company connects its tracker before any
-	// seat has an account on it, so the running wiring resolved the
-	// variable to nothing.
+	// THE APPLY THAT CAME FIRST: a company connects its desk before anybody
+	// has a key for it, so what is running resolved the variable to nothing.
 	if err := apply(t.Context()); err != nil {
 		t.Fatalf("first apply: %v", err)
-	}
-	if _, ok := e.Registry().ByExternalID(jira.Backend, "agent-ceo"); ok {
-		t.Fatal("precondition: the seat resolved before its token was ever minted")
 	}
 
 	sink, err := e.SetupSink(founderParty)
 	if err != nil {
 		t.Fatalf("sink: %v", err)
 	}
-	if err := sink.Record(t.Context(), "JIRA_AGENT_TOKEN", token); err != nil {
+	if err := sink.Record(t.Context(), "DESK_KEY", key); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-
-	if got := e.Resolve("${JIRA_AGENT_TOKEN}"); got != token {
-		t.Fatalf("the snapshot did not pick the sealed token up: %q", got)
-	}
-	for deadline := time.Now().Add(2 * time.Second); countApplies() < 2; {
-		if time.Now().After(deadline) {
-			t.Fatalf("applies = %d: sealing a credential rebuilt nothing, so "+
-				"everything holding the old value still holds it", countApplies())
-		}
-		time.Sleep(time.Millisecond)
-	}
-	party, ok := e.Registry().ByExternalID(jira.Backend, "agent-ceo")
-	if !ok {
-		t.Fatal("the tracker still routes this account to nobody, so every " +
-			"issue naming the agent falls through to its project lead")
-	}
-	if party.Handle != "ceo" {
-		t.Errorf("account agent-ceo resolved to %q, want ceo", party.Handle)
+	waitFor(t, "the credential to be applied", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(built) == 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"", key}; !slices.Equal(built, want) {
+		t.Errorf("the applies resolved %q, want %q", built, want)
 	}
 
 	// AND THE REVISION IS THEIRS: Reload writes a new revision so the
-	// reload can be found later, credited to the person who pressed
-	// Connect, whose name the sink carries.
-	writer, _ := e.configWriterOrNil().(*reloadingWriter)
-	if writer == nil {
-		t.Fatal("the config surface is not the one this test installed")
-	}
-	// WHOLE: the person, their kind and the credential they pressed
-	// Connect through.
+	// reload can be found later, credited WHOLE to the person who pressed
+	// Connect, whose name, kind and credential the sink carries.
 	if got := writer.lastOperator(); got != founderParty {
 		t.Errorf("the rebuild was credited to %+v, want the party the pass "+
 			"ran for, %+v", got, founderParty)
@@ -203,7 +129,7 @@ func TestASealedSeatTokenReachesTheTrackerWithoutAConfigChange(t *testing.T) {
 // "a converged pass writes nothing".
 func TestAPassThatSealedNothingDoesNotReactivateTheRevision(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	w := &reloadingWriter{}
 	e.UseConfigWriter(w)
 
@@ -229,12 +155,12 @@ func TestAPassThatSealedNothingDoesNotReactivateTheRevision(t *testing.T) {
 // whatever Flush reports, and leaving it unpublished strands it.
 func TestAFailedFlushStillRebuildsAndDoesNotRebuildTwice(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	w := &reloadingWriter{}
 	e.UseConfigWriter(w)
 
 	sink := &refreshingSink{TokenSink: &failingFlushSink{}, engine: e}
-	if err := sink.Record(t.Context(), "JIRA_AGENT_TOKEN", "value"); err != nil {
+	if err := sink.Record(t.Context(), "DESK_KEY", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if err := sink.Flush(t.Context()); err == nil {
@@ -259,7 +185,7 @@ func TestAFailedFlushStillRebuildsAndDoesNotRebuildTwice(t *testing.T) {
 // leaks a goroutine.
 func TestTheRebuildSurvivesTheCancelledPassAndStaysBounded(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	w := &reloadingWriter{reload: func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("the rebuild inherited the pass's cancellation: %w", err)
@@ -275,7 +201,7 @@ func TestTheRebuildSurvivesTheCancelledPassAndStaysBounded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sink: %v", err)
 	}
-	if err := sink.Record(t.Context(), "JIRA_AGENT_TOKEN", "value"); err != nil {
+	if err := sink.Record(t.Context(), "DESK_KEY", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 
@@ -299,7 +225,7 @@ func TestTheRebuildSurvivesTheCancelledPassAndStaysBounded(t *testing.T) {
 // supplies the rebuild.
 func TestSealingOnANodeWithNoConfigSurfaceIsLoggedRatherThanFatal(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	if e.configWriterOrNil() != nil {
 		t.Fatal("precondition: this node must have no config surface")
 	}
@@ -308,13 +234,13 @@ func TestSealingOnANodeWithNoConfigSurfaceIsLoggedRatherThanFatal(t *testing.T) 
 	if err != nil {
 		t.Fatalf("sink: %v", err)
 	}
-	if err := sink.Record(t.Context(), "JIRA_AGENT_TOKEN", "value"); err != nil {
+	if err := sink.Record(t.Context(), "DESK_KEY", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	if got := e.Resolve("${JIRA_AGENT_TOKEN}"); got != "value" {
+	if got := e.Resolve("${DESK_KEY}"); got != "value" {
 		t.Errorf("the snapshot did not pick the sealed value up: %q", got)
 	}
 }
@@ -432,8 +358,7 @@ func (*failingFlushSink) NextStep() string { return "nothing" }
 // credential advances no epoch, so without a refresh every surface goes on
 // reporting the seat as waiting for an account, and each tick's pass mints
 // another token. This is only the read half: wiring built at the last apply
-// needs the rebuild [TestASealedSeatTokenReachesTheTrackerWithoutAConfigChange]
-// holds.
+// needs the rebuild [TestASealedCredentialReachesWhatTheLastApplyBuilt] holds.
 func TestASealedCredentialIsVisibleWithoutAnApply(t *testing.T) {
 	t.Parallel()
 	e, _ := engineWithSecrets(t)
@@ -509,11 +434,11 @@ func TestAPassThatSealedNothingLeavesTheSnapshotAlone(t *testing.T) {
 // rebuilding twice; this is two sinks, which is what a burst is.
 func TestASecondPassSealingInTheSameBurstDoesNotRebuildAgain(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	w := &reloadingWriter{}
 	e.UseConfigWriter(w)
 
-	for _, name := range []string{"JIRA_AGENT_TOKEN", "CONFLUENCE_AGENT_TOKEN"} {
+	for _, name := range []string{"DESK_KEY", "DESK_AUDIT_KEY"} {
 		// A SINK PER PASS, as SetupSink builds for every request.
 		sink, err := e.SetupSink(founderParty)
 		if err != nil {

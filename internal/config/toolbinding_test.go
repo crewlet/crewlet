@@ -37,8 +37,6 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 		"a host that ends in the vendor's name":  {remote("metrics", "https://monitoring.googleapis.com.example.net/mcp"), nil},
 		"a host that contains the vendor's name": {remote("metrics", "https://evil-monitoring.googleapis.com/mcp"), nil},
 		"the vendor's name as a subdomain":       {remote("metrics", "https://monitoring.googleapis.com.evil.example/mcp"), nil},
-		"slack-mcp-server": {stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			[]config.BoundSeatKey{bound("slack", "BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "")}},
 		"mcp-atlassian, both fields for both products": {stdio("atl", "docker", "run", "-i", "ghcr.io/sooperset/mcp-atlassian:latest"),
 			[]config.BoundSeatKey{
 				bound("atlassian", "TOKEN", "JIRA_API_TOKEN", ""), bound("atlassian", "EMAIL", "JIRA_USERNAME", ""),
@@ -50,7 +48,7 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			t.Errorf("%s: bindings %+v, want %+v", name, got, tc.want)
 		}
 	}
-	shared := stdio("chat", "slack-mcp-server")
+	shared := stdio("tracker", "uvx", "mcp-atlassian")
 	shared.Shared = org.On()
 	if got := shared.SeatBindings(); got != nil {
 		t.Errorf("a shared server reads a seat's credential: %+v", got)
@@ -61,9 +59,9 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 // default is not added beside it.
 func TestADeclarationOverridesTheRecognisedDefault(t *testing.T) {
 	t.Parallel()
-	server := stdio("slack", "npx", "-y", "slack-mcp-server")
-	server.SeatCredentials = []config.SeatCredential{{Kind: "slack", Key: "SLACK_TOKEN"}}
-	want := []config.BoundSeatKey{{Kind: "slack", Field: "BOT_TOKEN", Key: "SLACK_TOKEN"}}
+	server := stdio("jira", "uvx", "mcp-atlassian")
+	server.SeatCredentials = []config.SeatCredential{{Kind: "atlassian", Key: "JIRA_TOKEN"}}
+	want := []config.BoundSeatKey{{Kind: "atlassian", Field: "TOKEN", Key: "JIRA_TOKEN"}}
 	if got := server.SeatBindings(); !reflect.DeepEqual(got, want) {
 		t.Errorf("bindings %+v, want %+v", got, want)
 	}
@@ -92,13 +90,13 @@ func TestASeatCredentialDeclarationIsChecked(t *testing.T) {
 	for name, tc := range map[string]struct{ server, path string }{
 		"an unknown integration": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: jira, key: K}]}\n",
 			"mcp_servers[0].seat_credentials[0].kind"},
-		"a field the integration has not": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: slack, field: EMAIL, key: K}]}\n",
+		"a field the integration has not": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: google_cloud, field: EMAIL, key: K}]}\n",
 			"mcp_servers[0].seat_credentials[0].field"},
-		"no key": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: slack}]}\n",
+		"no key": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: atlassian}]}\n",
 			"mcp_servers[0].seat_credentials[0].key"},
-		"a header on a stdio server": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: slack, key: K, as: header}]}\n",
+		"a header on a stdio server": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: atlassian, key: K, as: header}]}\n",
 			"mcp_servers[0].seat_credentials[0].as"},
-		"a shared server": {"  - {name: x, command: x, seat_credentials: [{kind: slack, key: K}]}\n",
+		"a shared server": {"  - {name: x, command: x, seat_credentials: [{kind: atlassian, key: K}]}\n",
 			"mcp_servers[0].seat_credentials"},
 	} {
 		_, err := config.ParseCompany([]byte(doc(tc.server)))
@@ -107,7 +105,7 @@ func TestASeatCredentialDeclarationIsChecked(t *testing.T) {
 		}
 	}
 	ok := "  - {name: x, transport: http, url: \"https://mcp.example.com/\", shared: false, " +
-		"seat_credentials: [{kind: slack, key: X-Token, as: header}]}\n"
+		"seat_credentials: [{kind: atlassian, key: X-Token, as: header}]}\n"
 	if _, err := config.ParseCompany([]byte(doc(ok))); err != nil {
 		t.Errorf("a well-formed declaration was refused: %v", err)
 	}
@@ -120,19 +118,19 @@ func TestTheSeatsCredentialIsBoundToEveryServerThatReadsIt(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	headers := remote("tracker", "https://mcp.example.com/")
-	headers.SeatCredentials = []config.SeatCredential{{Kind: "slack", Key: "Authorization", Prefix: "Bearer "}}
+	headers.SeatCredentials = []config.SeatCredential{{Kind: "atlassian", Key: "Authorization", Prefix: "Bearer "}}
 	cfg := &config.Company{
 		Name: "acme",
-		// THE ENGINE HOLDS SLACK'S CREDENTIALS here (D4b), so the binding is
+		// THE ENGINE HOLDS ATLASSIAN'S CREDENTIALS here (D4b), so the binding is
 		// the name it seals them under.
-		Integrations: config.Integrations{Slack: &config.Slack{AppConfigToken: "${SLACK_APP_CONFIG_TOKEN}"}},
-		MCPServers:   []config.MCPServer{stdio("chat", "npx", "-y", "slack-mcp-server"), headers},
+		Integrations: config.Integrations{Atlassian: &config.Atlassian{Deployment: config.AtlassianCloud}, Jira: &config.Jira{}},
+		MCPServers:   []config.MCPServer{stdio("work", "uvx", "mcp-atlassian"), headers},
 		Roles: []config.Role{
 			{Name: "Engineer", Handle: "swe", MCPEnv: map[string]map[string]string{
-				"chat":    {"SLACK_MCP_XOXB_TOKEN": "${SOMETHING_ELSE}", "SLACK_MCP_ADD_MESSAGE_TOOL": "true"},
+				"work":    {"JIRA_API_TOKEN": "${SOMETHING_ELSE}", "READ_ONLY_MODE": "true"},
 				"tracker": {"authorization": "Bearer ${STALE}"},
-			}, Integrations: config.RoleIntegrations{Slack: &config.RoleSlack{Enabled: &on}}},
-			{Name: "Designer", Integrations: config.RoleIntegrations{Slack: &config.RoleSlack{Enabled: &off}}},
+			}, Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on}}},
+			{Name: "Designer", Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &off}}},
 		},
 	}
 	o, err := cfg.Organization()
@@ -140,15 +138,15 @@ func TestTheSeatsCredentialIsBoundToEveryServerThatReadsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	swe := o.AgentSeatByHandle("swe")
-	if got := swe.MCPEnv["chat"]; got["SLACK_MCP_XOXB_TOKEN"] != "${SLACK_BOT_TOKEN_SWE}" || got["SLACK_MCP_ADD_MESSAGE_TOOL"] != "true" {
+	if got := swe.MCPEnv["work"]; got["JIRA_API_TOKEN"] != "${ATLASSIAN_TOKEN_SWE}" || got["READ_ONLY_MODE"] != "true" {
 		t.Errorf("the recognised server reads %v", got)
 	}
 	tracker := swe.MCPEnv["tracker"]
-	if len(tracker) != 1 || tracker["Authorization"] != "Bearer ${SLACK_BOT_TOKEN_SWE}" {
+	if len(tracker) != 1 || tracker["Authorization"] != "Bearer ${ATLASSIAN_TOKEN_SWE}" {
 		t.Errorf("the declared header reads %v, want the binding in place of the unit's value in any case", tracker)
 	}
 	// THE DERIVED HANDLE: Designer declares none and is off.
-	if designer := o.AgentSeatByHandle("designer"); designer == nil || len(designer.MCPEnv["chat"]) != 0 {
+	if designer := o.AgentSeatByHandle("designer"); designer == nil || len(designer.MCPEnv["work"]) != 0 {
 		t.Errorf("a seat that is off was bound: %+v", designer)
 	}
 }
@@ -164,10 +162,10 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
 		stdio(google, "my-google"), stdio("confluence", "my-wiki"), declared, shared,
-		stdio("slack", "npx", "slack-mcp-server"),
+		stdio("jira", "uvx", "mcp-atlassian"),
 	}}
 	for kind, want := range map[string][]string{
-		"google_cloud": {google}, "atlassian": {"confluence"}, "digitalocean": nil, "slack": nil,
+		"google_cloud": {google}, "atlassian": {"confluence"}, "digitalocean": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)
@@ -177,43 +175,32 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 
 // EXTERNAL CREDENTIALS STAY WHERE THE SEAT NAMES THEM (D4b): a company that
 // does not provision an integration hands its servers the seat's own
-// position (a Slack bot token), and a server reading a credential the
-// seat names only in its mcp_env keeps that value; the engine binds no name it
-// never seals.
+// position, so a server reading a credential the seat names in its mcp_env keeps
+// that value; the engine binds no name it never seals.
 func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	t.Parallel()
 	on := true
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Slack:     &config.Slack{},
 			Atlassian: &config.Atlassian{Deployment: config.AtlassianDataCenter},
 			Jira:      &config.Jira{URL: "https://jira.example.com", Token: "${JIRA_TOKEN}"},
 		},
-		MCPServers: []config.MCPServer{
-			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			stdio("tracker", "uvx", "mcp-atlassian"),
-		},
+		MCPServers: []config.MCPServer{stdio("tracker", "uvx", "mcp-atlassian")},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
-			MCPEnv: map[string]map[string]string{"tracker": {"JIRA_API_TOKEN": "${SRE_OWN_JIRA_TOKEN}"}},
-			Integrations: config.RoleIntegrations{
-				Slack: &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
-				Jira:  &config.RoleJira{Enabled: &on},
-			},
+			MCPEnv:       map[string]map[string]string{"tracker": {"JIRA_API_TOKEN": "${SRE_OWN_JIRA_TOKEN}"}},
+			Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on}},
 		}},
 	}
-	if mode := cfg.SeatCredentialMode("slack"); mode != config.SeatCredentialExternal {
-		t.Fatalf("the fixture's Slack is %q, want external", mode)
+	if mode := cfg.SeatCredentialMode("atlassian"); mode != config.SeatCredentialExternal {
+		t.Fatalf("the fixture's Atlassian is %q, want external", mode)
 	}
 	o, err := cfg.Organization()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
-		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
-	}
 	if got := sre.MCPEnv["tracker"]["JIRA_API_TOKEN"]; got != "${SRE_OWN_JIRA_TOKEN}" {
 		t.Errorf("the Jira server reads %q, want the seat's own value left alone", got)
 	}
@@ -227,25 +214,23 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	declared := stdio("room", "my-chat-server")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "slack", Key: "CHAT_TOKEN"}}
+	declared := stdio("board", "my-work-server")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "atlassian", Key: "WORK_TOKEN"}}
 	cfg := &config.Company{
 		Name:         "acme",
-		Integrations: config.Integrations{Slack: &config.Slack{AppConfigToken: "${SLACK_APP_CONFIG_TOKEN}"}},
+		Integrations: config.Integrations{Atlassian: &config.Atlassian{Deployment: config.AtlassianCloud}, Jira: &config.Jira{}},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"slack": {"SLACK_MCP_ADD_MESSAGE_TOOL": "true"}},
-				Integrations: config.RoleIntegrations{
-					Slack: &config.RoleSlack{Enabled: &on}}},
-			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				Slack: &config.RoleSlack{Enabled: &off}}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"jira": {"READ_ONLY_MODE": "true"}},
+				Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on}}},
+			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{stdio("slack", "slack-mcp-server"), "SLACK_MCP_XOXB_TOKEN", "${" + envref.SealedName("slack", "BOT_TOKEN", "sre") + "}"},
-		{declared, "CHAT_TOKEN", "${" + envref.SealedName("slack", "BOT_TOKEN", "sre") + "}"},
+		{stdio("jira", "uvx", "mcp-atlassian"), "JIRA_API_TOKEN", "${" + envref.SealedName("atlassian", "TOKEN", "sre") + "}"},
+		{declared, "WORK_TOKEN", "${" + envref.SealedName("atlassian", "TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
 		if got[tc.key] != tc.bound {
@@ -264,7 +249,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(stdio("slack", "slack-mcp-server")), "sre"); got["SLACK_MCP_ADD_MESSAGE_TOOL"] != "true" {
+	if got := cfg.SeatToolEnv(new(stdio("jira", "uvx", "mcp-atlassian")), "sre"); got["READ_ONLY_MODE"] != "true" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {

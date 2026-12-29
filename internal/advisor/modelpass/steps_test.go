@@ -28,7 +28,6 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {slack_user_id: U0OWNER}
 units:
   - name: Engineering
     id: eng

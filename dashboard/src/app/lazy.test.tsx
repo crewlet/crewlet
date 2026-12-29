@@ -908,7 +908,6 @@ describe("the split", () => {
   const SCREEN_ONLY = [
     "lib/artifacts/api.ts",
     "lib/seatAccess/api.ts",
-    "lib/seatAccess/identitySave.ts",
     "app/palette/Palette.tsx",
     "app/assistant/chunk/index.ts",
     "app/assistant/chunk/Drawer.tsx",

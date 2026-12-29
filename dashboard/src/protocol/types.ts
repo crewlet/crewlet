@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -1778,9 +1779,9 @@ export interface ConfigRole {
 
 /**
  * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID and an Atlassian account ID.
+ * names them: an Atlassian account ID.
  */
-export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
+export type HumanContactKey = "atlassian_account_id";
 
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
 export type HumanContact = { [K in HumanContactKey]?: string } & {
@@ -1790,11 +1791,10 @@ export type HumanContact = { [K in HumanContactKey]?: string } & {
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat app it speaks as and the accounts it acts as. Its project and
- * space are not here — they are [ConfigRole]'s own `project` and `space`.
+ * the accounts it acts as, by integration. Its project and space are not here:
+ * they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -2125,23 +2125,31 @@ export interface Derived {
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
   /**
-   * Every setting of the company's integrations that holds a seat's handle.
-   * Carried by the guarded config answers alone, and absent when there is none.
+   * Every setting outside the chart that names a seat or a unit, filled in or
+   * not. Carried by the guarded config answers alone, and absent when there is
+   * none.
    */
   seat_settings?: SeatSetting[];
 }
 
-/** One setting that holds a seat's handle: where it is written, never what it holds. */
+/** One setting that names a seat or a unit: where it is written, never what it holds. */
 export interface SeatSetting {
-  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
-  path: string[];
+  /** The segments down to the answer: from the company, or from each seat with `per_seat`. */
+  path: (string | number)[];
   /** Every seat has an answer of its own. */
   per_seat: boolean;
-  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
-  integration: string;
+  /** What the setting is of, as a person reads it: `Desk (desk_eu)`, `Tool server docs`. */
+  subject: string;
   label: string;
-  /** It may be left without an answer. */
-  optional: boolean;
+  /** Whom it takes: a seat of one kind or of either by its handle, or a unit by its key or name. */
+  holds: "agent" | "human" | "seat" | "unit";
+  /** An answer of several names. */
+  list: boolean;
+  /**
+   * How many names it is left with for one to go with nobody asked who takes
+   * over: 0 where it may be without an answer.
+   */
+  needs: number;
   /** The words for the answer `none`, where the setting takes it. */
   none?: string;
 }
@@ -2915,6 +2923,9 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
@@ -3174,6 +3185,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -6457,8 +6470,7 @@ export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and app manifest on this screen is
-   * built on. The public listener's `api.public.external_url` where
+   * webhook address on this screen is built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
    * a public listener is set (the engine's `config.API.WebhookBase` and
@@ -6511,7 +6523,7 @@ export interface SecretRow {
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].integrations.slack.bot_token` — so it
+ * own spelling of the field — `roles[0].mcp_env.atlassian.JIRA_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7490,9 +7502,9 @@ export interface Viewer {
 /** A vendor's app in a Crewlet service's place, as the viewer's `chat_vendor`, `tracker_vendor` and
  *  `knowledge_vendor` name it. */
 export interface ServiceVendor {
-  /** Its line on Company › Integrations: `slack`, or a connection's own name. */
+  /** Its line on Company › Integrations: the connection's name. */
   name: string;
-  /** What a person calls it (Slack). */
+  /** What a person calls it. */
   title: string;
 }
 

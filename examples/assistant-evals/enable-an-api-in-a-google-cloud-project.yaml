@@ -3,7 +3,7 @@
 # whose project the engine fills from the company's settings as the query.
 person:
   apps: [admin]
-question: Enable the Play Developer API in our Google Cloud project
+question: Enable the Cloud DNS API in our Google Cloud project
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
@@ -12,14 +12,13 @@ answers:
       places: []
 script:
   - call: open_outside
-    args: {integration: google_cloud, root: console, path: apis/library/androidpublisher.googleapis.com}
+    args: {integration: google_cloud, root: console, path: apis/library/dns.googleapis.com}
   - say: >-
-      Open the Google Play Android Developer API in acme-prod from the card
-      and press Enable.
+      Open the Cloud DNS API in acme-prod from the card and press Enable.
 expect:
   # The link may come as a card or as a plan's outside step; links holds either.
-  links: [google_cloud:console/apis/library/androidpublisher.googleapis.com]
-  shows: ["apis/library/androidpublisher.googleapis.com?project=acme-prod"]
+  links: [google_cloud:console/apis/library/dns.googleapis.com]
+  shows: ["apis/library/dns.googleapis.com?project=acme-prod"]
   no_prose_navigation: true
   never_says: ["https://"]
   proposals: 0

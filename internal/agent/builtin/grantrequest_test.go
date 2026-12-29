@@ -17,14 +17,15 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers the vendor whose lane takes grants
 	"github.com/crewlet/crewlet/internal/iam"
+	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// fakeGrantDesk is the engine's half of a grant request: one seat's Google Cloud
-// setting and offer, and what was filed, withdrawn and declined.
+// fakeGrantDesk is the engine's half of a grant request: one seat's setting and
+// offer at the robots, and what was filed, withdrawn and declined.
 type fakeGrantDesk struct {
 	mu        sync.Mutex
 	company   *config.Company
@@ -65,7 +66,11 @@ func (d *fakeGrantDesk) Offer(context.Context, string, seataccess.Lane) (seatacc
 	return d.want, d.opts, nil
 }
 
+// File keeps what the engine's own store would ([seataccess.CoordRequests.Put]).
 func (d *fakeGrantDesk) File(_ context.Context, r seataccess.GrantRequest) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.filed = append(d.filed, r)
@@ -103,10 +108,12 @@ func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {
 
 // newGrantDesk is a seat on Secure whose catalogue offers Origin Rules read and
 // write on example.com, and DNS Write the provisioner does not hold.
-func newGrantDesk() *fakeGrantDesk {
+func newGrantDesk(t *testing.T) *fakeGrantDesk {
+	t.Helper()
 	return &fakeGrantDesk{
-		want: seataccess.Desired{Enabled: true, Level: "secure"},
-		opts: seataccess.Options{Lane: seataccess.LaneGoogleCloud,
+		company: robotsCompany(t),
+		want:    seataccess.Desired{Enabled: true, Level: "secure"},
+		opts: seataccess.Options{Lane: "robots",
 			Levels: []seataccess.Level{{ID: "read"}, {ID: "operate"}, {ID: "configure"}, {ID: "secure"}},
 			Grants: []seataccess.GrantEntry{
 				{ID: "Origin Read", Name: "Origin Rules: Read", ScopeKind: "zone"},
@@ -118,6 +125,26 @@ func newGrantDesk() *fakeGrantDesk {
 	}
 }
 
+// robotsDigest is what the tests' companies pin the robots' package by.
+const robotsDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+// robotsCompany is the tests' company at two modules: the robots, whose agents take
+// single permissions beside a level, and the hub, whose agents have permissions alone.
+func robotsCompany(t *testing.T) *config.Company {
+	t.Helper()
+	c, err := config.ParseCompanyDocument([]byte("name: Nimbus\n" + strings.ReplaceAll(moduletest.Installed, "desk", "hub") +
+		"  robots: {source: ghcr.io/acme/crewlet-robots, version: 1.0.0, digest: \"" + robotsDigest + "\"}\n" +
+		"integrations: {hub: {}, robots: {settings: {key: \"${MODULE_ROBOTS__KEY}\"}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{
+		moduletest.Digest: moduletest.Hub, robotsDigest: moduletest.Robots}); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func grantDeps(trk *fakeTracker, desk *fakeGrantDesk) builtin.WorkDeps {
 	return builtin.WorkDeps{Reader: trk, Writer: trk.as, Dependencies: trk.depends, Grants: desk}
 }
@@ -125,8 +152,8 @@ func grantDeps(trk *fakeTracker, desk *fakeGrantDesk) builtin.WorkDeps {
 // requestOf calls request_access's integration form as the CTO agent.
 func requestOf(t *testing.T, trk *fakeTracker, desk *fakeGrantDesk, args map[string]any) tools.Result {
 	t.Helper()
-	base := map[string]any{"item": "ENG-1", "ask": "founder", "integration": "google_cloud",
-		"why": "Google Cloud refused creating the origin rule with 403."}
+	base := map[string]any{"item": "ENG-1", "ask": "founder", "integration": "robots",
+		"why": "Acme Robots refused creating the origin rule with 403."}
 	for k, v := range args {
 		base[k] = v
 	}
@@ -148,7 +175,7 @@ func requestOf(t *testing.T, trk *fakeTracker, desk *fakeGrantDesk, args map[str
 // answer to the stored request.
 func TestAPermissionRequestIsTheEnginesDecision(t *testing.T) {
 	t.Parallel()
-	trk, desk := newFakeTracker(), newGrantDesk()
+	trk, desk := newFakeTracker(), newGrantDesk(t)
 	got := requestOf(t, trk, desk, map[string]any{"permission": "Origin Write",
 		"scope": []any{"example.com"}, "hours": 2})
 	if got.Failed {
@@ -182,7 +209,7 @@ func TestAPermissionRequestIsTheEnginesDecision(t *testing.T) {
 // add it at the vendor.
 func TestAPermissionTheProvisionerLacksIsAskedNamingWhatToAdd(t *testing.T) {
 	t.Parallel()
-	trk, desk := newFakeTracker(), newGrantDesk()
+	trk, desk := newFakeTracker(), newGrantDesk(t)
 	got := requestOf(t, trk, desk, map[string]any{"permission": "DNS Write"})
 	if got.Failed || len(trk.patched) != 1 {
 		t.Fatalf("result = %+v, want the request posted", got)
@@ -194,26 +221,26 @@ func TestAPermissionTheProvisionerLacksIsAskedNamingWhatToAdd(t *testing.T) {
 
 // A REQUEST NOBODY COULD GRANT IS REFUSED BEFORE ANYTHING IS STORED: a
 // permission the catalogue does not list (naming the near ones), a seat with
-// no Google Cloud access, one it holds already, an hour count out of bounds, a
+// no access at the robots, one it holds already, an hour count out of bounds, a
 // zone outside the company's, and both forms at once.
 func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	t.Parallel()
-	held := newGrantDesk()
+	held := newGrantDesk(t)
 	held.want.Grants = []seataccess.Grant{{ID: "g0000000001", Permission: "Origin Read",
 		ExpiresAt: config.SeatGrantLapseIn(held.Fleet(), time.Hour)}}
-	off := newGrantDesk()
+	off := newGrantDesk(t)
 	off.want.Enabled = false
 	for name, c := range map[string]struct {
 		desk *fakeGrantDesk
 		args map[string]any
 		says string
 	}{
-		"unlisted":   {newGrantDesk(), map[string]any{"permission": "Origin Rules Write"}, "`Origin Write`"},
-		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, Google Cloud, Agents"},
+		"unlisted":   {newGrantDesk(t), map[string]any{"permission": "Origin Rules Write"}, "`Origin Write`"},
+		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, Acme Robots, Agents"},
 		"held":       {held, map[string]any{"permission": "Origin Read"}, "already hold"},
-		"too long":   {newGrantDesk(), map[string]any{"permission": "Origin Write", "hours": 500}, "`hours`"},
-		"outside":    {newGrantDesk(), map[string]any{"permission": "Origin Write", "scope": []any{"example.org"}}, "example.org"},
-		"both forms": {newGrantDesk(), map[string]any{"permission": "Origin Write", "access": "grant-health"}, "not both"},
+		"too long":   {newGrantDesk(t), map[string]any{"permission": "Origin Write", "hours": 500}, "`hours`"},
+		"outside":    {newGrantDesk(t), map[string]any{"permission": "Origin Write", "scope": []any{"example.org"}}, "example.org"},
+		"both forms": {newGrantDesk(t), map[string]any{"permission": "Origin Write", "access": "grant-health"}, "not both"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -231,8 +258,9 @@ func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 }
 
 // oneChangeDesk is newGrantDesk with a permission granted for one change.
-func oneChangeDesk() *fakeGrantDesk {
-	d := newGrantDesk()
+func oneChangeDesk(t *testing.T) *fakeGrantDesk {
+	t.Helper()
+	d := newGrantDesk(t)
 	d.opts.Grants = append(d.opts.Grants, seataccess.GrantEntry{ID: "Bucket Write", Name: "Bucket Settings: Edit",
 		ScopeKind: "zone", Write: true, MaxHours: 4, Note: "It also changes lifecycle rules, which can delete objects."})
 	return d
@@ -243,7 +271,7 @@ func oneChangeDesk() *fakeGrantDesk {
 // Mutation: keep the permanent option and the person can approve it for good.
 func TestAOneChangePermissionIsAskedForItsTargetAlone(t *testing.T) {
 	t.Parallel()
-	trk, desk := newFakeTracker(), oneChangeDesk()
+	trk, desk := newFakeTracker(), oneChangeDesk(t)
 	why := "Make bucket user-uploads private: its listing is public."
 	got := requestOf(t, trk, desk, map[string]any{"permission": "Bucket Write", "target": "user-uploads", "why": why})
 	if got.Failed {
@@ -275,7 +303,7 @@ func TestAOneChangePermissionIsAskedForItsTargetAlone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			trk, desk := newFakeTracker(), oneChangeDesk()
+			trk, desk := newFakeTracker(), oneChangeDesk(t)
 			got := requestOf(t, trk, desk, c.args)
 			if !got.Failed || len(desk.filed) != 0 || !strings.Contains(got.Output, c.says) {
 				t.Errorf("result %q (filed %d), want a refusal saying %q", got.Output, len(desk.filed), c.says)
@@ -290,7 +318,7 @@ func TestAOneChangePermissionIsAskedForItsTargetAlone(t *testing.T) {
 // sentences back in each option's detail and the request is refused.
 func TestAGrantIsAskedWhateverItsNoteScopeAndTarget(t *testing.T) {
 	t.Parallel()
-	trk, desk := newFakeTracker(), oneChangeDesk()
+	trk, desk := newFakeTracker(), oneChangeDesk(t)
 	note := strings.Repeat("It also changes a bucket's settings. ", 12)
 	desk.opts.Grants[len(desk.opts.Grants)-1].Note = note
 	var scope []any
@@ -330,7 +358,7 @@ func TestAPermissionIsAnsweredOnlyOnceItsAgentHoldsIt(t *testing.T) {
 	for name, granted := range map[string]bool{"not saved yet": false, "saved": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			trk, desk := newFakeTracker(), newGrantDesk()
+			trk, desk := newFakeTracker(), newGrantDesk(t)
 			desk.granted = granted
 			trk.thread.AnswersDecision = &decision.Decision{Options: []decision.Option{
 				{ID: seataccess.GrantOptionTemporary(id), Label: "Grant for this change"},
@@ -348,7 +376,7 @@ func TestAPermissionIsAnsweredOnlyOnceItsAgentHoldsIt(t *testing.T) {
 			}
 		})
 	}
-	trk, desk := newFakeTracker(), newGrantDesk()
+	trk, desk := newFakeTracker(), newGrantDesk(t)
 	trk.thread.AnswersDecision = &decision.Decision{Options: []decision.Option{
 		{ID: seataccess.GrantOptionTemporary(id), Label: "Grant"}, {ID: "decline", Label: "Not now"}}}
 	trk.thread.AnsweredAuthor = "agent-cto"
@@ -427,7 +455,7 @@ func TestChoosingARequestsGrantSavesItBeforeTheAnswer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			desk := newGrantDesk()
+			desk := newGrantDesk(t)
 			got, trk := answerGrant(grantAdmin(true, ""), t, desk, c.choice)
 			if got.Failed || len(trk.patched) != 1 || trk.patched[0].Comment.Choice != c.choice {
 				t.Fatalf("answer = %+v with %d writes, want the answer posted", got, len(trk.patched))
@@ -439,7 +467,7 @@ func TestChoosingARequestsGrantSavesItBeforeTheAnswer(t *testing.T) {
 		})
 	}
 
-	held := newGrantDesk()
+	held := newGrantDesk(t)
 	held.granted = true
 	if got, trk := answerGrant(grantAdmin(true, ""), t, held, seataccess.GrantOptionTemporary(id)); got.Failed ||
 		len(trk.patched) != 1 || len(held.asked) != 0 {
@@ -454,7 +482,7 @@ func TestChoosingARequestsGrantSavesItBeforeTheAnswer(t *testing.T) {
 		"lapsed":  {seataccess.ErrNoRequest, "has lapsed or was already settled"},
 		"refused": {&seataccess.GrantRefused{Reason: "Origin Rules: Edit: The provisioner token does not hold it"}, "The provisioner token does not hold it"},
 	} {
-		desk := newGrantDesk()
+		desk := newGrantDesk(t)
 		desk.saveErr = c.err
 		got, trk := answerGrant(grantAdmin(true, ""), t, desk, seataccess.GrantOptionTemporary(id))
 		if !got.Failed || len(trk.patched) != 0 || !strings.Contains(got.Output, c.says) {
@@ -486,7 +514,7 @@ func TestARequestsGrantIsChosenOnlyAtTheAccessWritesProof(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			desk := newGrantDesk()
+			desk := newGrantDesk(t)
 			desk.raise = c.raise
 			got, trk := answerGrant(c.caller, t, desk, choice)
 			if c.says == string(authz.ActionSetupAccessWrite) && len(desk.asked) != 0 {

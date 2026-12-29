@@ -339,12 +339,6 @@ export const MODELS_PATH: readonly string[] = ["settings", "models"];
 export const INTEGRATION_TABS = ["agents", "products", "activity", "settings"] as const;
 export type IntegrationTab = (typeof INTEGRATION_TABS)[number];
 
-/** The Google page's tabs, and the products its `product=` may name. */
-export const GOOGLE_TABS = ["products", "settings"] as const;
-export type GoogleTab = (typeof GOOGLE_TABS)[number];
-export const GOOGLE_PRODUCTS = ["google_cloud", "google_play"] as const;
-export type GoogleProduct = (typeof GOOGLE_PRODUCTS)[number];
-
 /**
  * Where a new artifact of a kind is made: each kind has its own page
  * (`routes/artifacts/new/`), because writing a doc, laying out a deck and
@@ -486,7 +480,7 @@ export type ScreenName = Screen["screen"];
  * A path that addresses a page. The discriminant is `resolved`, deliberately
  * not `kind`: a screen's own parameters are spread beside it, and one of them
  * IS a `kind` (an integration's), which a `kind` discriminant would silently
- * overwrite, `#/company/integrations/slack` would resolve to an
+ * overwrite, `#/company/integrations/atlassian` would resolve to an
  * integration called "screen".
  */
 export type Resolved =

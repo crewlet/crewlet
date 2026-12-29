@@ -111,8 +111,6 @@ providers:
         FAKE_AGENT_CANCEL_TAKE]
   - name: Founder
     kind: human
-    contact:
-      slack_user_id: U0FOUNDER
 turn_engine:
   max_iterations: 1
 `

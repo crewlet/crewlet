@@ -64,19 +64,15 @@ func askingNonce(paths Paths) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// hookHoldArgs is the note helper's flags that ask at a Stop, and -ended where
-// ended, for a harness whose script must end it. The helper reads the route
-// from its file (-hold-file): no word of the hook's command holds it, and no
-// shell sets it, as Muse Code 1.4.25 refuses a plugin whose hook command has a
-// word with a `/` past its start, a shell's script among them (measured).
-func hookHoldArgs(paths Paths, ended bool) []string {
-	args := []string{"-hold-file", paths.HoldURL(), "-tries", paths.HoldTries(), "-say", paths.HoldSaid(),
+// hookHoldArgs is the note helper's flags that ask at a Stop, and mark the
+// engine's `end` for the script. The helper reads the route from its file
+// (-hold-file): no word of the hook's command holds it, and no shell sets it,
+// as Muse Code 1.4.25 refuses a plugin whose hook command has a word with a
+// `/` past its start, a shell's script among them (measured).
+func hookHoldArgs(paths Paths) []string {
+	return []string{"-hold-file", paths.HoldURL(), "-tries", paths.HoldTries(), "-say", paths.HoldSaid(),
 		"-beat", paths.HoldBeat(), "-hook-seconds", strconv.Itoa(hookHoldSeconds), "-asking", paths.HoldAsking(),
-		"-asking-nonce", askingNonce(paths)}
-	if ended {
-		args = append(args, "-ended", paths.HoldEnded())
-	}
-	return args
+		"-asking-nonce", askingNonce(paths), "-ended", paths.HoldEnded()}
 }
 
 // hookCapArgs is the note helper's flags that report the agent steps a run

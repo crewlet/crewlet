@@ -870,7 +870,7 @@ var peoplelessAdvice = says("Nobody can join this company",
 // person reads rooms on the dashboard as their seat, and `none` has no surface.
 // Said everywhere, it falsely told every Chatlet founder their people were
 // unreachable. JUDGED AGAINST THAT ONE CHAT ([Company.VendorChat]), not the whole
-// contact block: an account at a code host says nothing about a Slack mention.
+// contact block: an account at a code host says nothing about a mention in chat.
 //
 // A WARNING AND NOT A RULE: a dashboard-only person has no chat account.
 // Located AT the seat's `contact`. The HANDLE IS QUOTED: a reader that

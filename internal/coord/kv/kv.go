@@ -702,9 +702,9 @@ func openDuties(ctx context.Context, js jetstream.JetStream, cfg Config) (jetstr
 // in force, and the facts returned are in force once this returns; holds names
 // what the bucket keeps, for the error and the log.
 //
-// WHAT IT WRITES BACK IT READS OF THE LEADER ALONE: an update replaces the whole
-// configuration, and facts may be a member's word ([jsapi.SettingsOf]), older than what
-// others have set since.
+// WHAT IT WRITES BACK IS READ ANEW BEFORE EACH REQUEST ([jsapi.ChangeSettings]): facts may
+// be a member's word, older than what others have set since. A request on its way as they set
+// something can still take that back.
 func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	bucket jetstream.KeyValue, facts bucketFacts, want jetstream.KeyValueConfig,
 	holds string) (jetstream.KeyValue, bucketFacts, error) {
@@ -716,42 +716,43 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	}
 	raise := fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL",
 		want.Bucket, facts.age, want.TTL, holds)
-	info, err := jsapi.LookupStreamWith(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream)
+	raised, from := bucket, time.Duration(0)
+	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
+		func(ctx context.Context, held jetstream.StreamConfig) error {
+			if facts = factsOf(held); facts.age == 0 || facts.age >= want.TTL {
+				return nil // a peer's start raised it since, or a request of this one's did
+			}
+			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
+			// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
+			// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and
+			// mark a request on its way as they are lifted may bring back, for the
+			// leader to lift: nobody repeats this write, and nodes that start together
+			// lift a mark only later in their start.
+			want.Replicas, want.Metadata = facts.count, facts.metadata
+			from = facts.age
+			//metaterm:bound a metadata write's (jsapi.ChangeSettings)
+			updated, err := js.UpdateKeyValue(ctx, want)
+			if err != nil {
+				return err
+			}
+			// The age in force is now the one written; the update carried the stream
+			// and replica count forward.
+			raised, facts.age = updated, want.TTL
+			return nil
+		})
 	if jsprovision.Leaderless(err) {
 		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
-			"what else it is set to, so start this node again once more of its members are up: %w", raise, facts.stream, err)
+			"what else it is set to, or nobody leads the brokers' metadata, so start this node again once more "+
+			"of its members are up: %w", raise, facts.stream, err)
 	}
 	if err != nil {
 		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
 	}
-	if facts = factsOf(info.Config); facts.age == 0 || facts.age >= want.TTL {
-		return bucket, facts, nil
+	if from > 0 {
+		log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
+			"holds", holds, "from", from, "to", facts.age)
 	}
-	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
-	// node's: they are the whole fleet's to change (coord.FleetSettings).
-	want.Replicas, want.Metadata = facts.count, facts.metadata
-	// Its own budget and re-ask: a replicated stream-config write against the
-	// same metadata group as every create on this boot, which nats.go's
-	// five-second default would otherwise bound.
-	writeCtx, cancelWrite := context.WithTimeout(ctx,
-		jsprovision.Clustered(clustered).Budget())
-	defer cancelWrite()
-	var updated jetstream.KeyValue
-	err = jsprovision.Place(writeCtx, jsprovision.Clustered(clustered).AskTerm(),
-		func(ctx context.Context) error {
-			var e error
-			updated, e = js.UpdateKeyValue(ctx, want)
-			return e
-		}, nil)
-	if err != nil {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
-	}
-	log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
-		"holds", holds, "from", facts.age, "to", want.TTL)
-	// The age in force is now the one written; the update carried the stream and
-	// replica count forward.
-	facts.age = want.TTL
-	return updated, facts, nil
+	return raised, facts, nil
 }
 
 // bucketFacts is what one status read tells the boot path about a bucket:

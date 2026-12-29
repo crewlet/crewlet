@@ -1,9 +1,6 @@
 package config
 
-import (
-	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/org"
-)
+import "github.com/crewlet/crewlet/internal/org"
 
 // Derived is the hierarchy the engine derives from a company document, as data:
 // every conclusion a reader would otherwise reach again by re-implementing the
@@ -24,27 +21,11 @@ type Derived struct {
 	Seats []DerivedSeat `json:"seats"`
 	// Units is every unit, depth first, parents before children.
 	Units []DerivedUnit `json:"units"`
-	// SeatSettings is every setting of the company's integrations that holds a
-	// seat's handle, so a client taking a seat away, or giving it another handle,
-	// knows where else it may be named. Omitted where there is no document to have
-	// written one in, as a seat's Path is.
+	// SeatSettings is every setting outside the chart that names a seat or a unit,
+	// so a client taking one away, or giving a seat another handle, knows where else
+	// it may be named. Omitted where there is no document to have written one in, as
+	// a seat's Path is.
 	SeatSettings []SeatSetting `json:"seat_settings,omitempty"`
-}
-
-// SeatSetting is one setting that holds an agent's handle. It says where the answer
-// is written and never what it is, which the document does.
-type SeatSetting struct {
-	// Path is the keys down to the answer: from the company, or from each seat
-	// where PerSeat says every one has its own.
-	Path    []string `json:"path"`
-	PerSeat bool     `json:"per_seat"`
-	// Integration and Label are how a person reads which one it is.
-	Integration string `json:"integration"`
-	Label       string `json:"label"`
-	// Optional is a setting that may be left without an answer, and None the words
-	// for the answer [module.NoAgent], where it takes that.
-	Optional bool   `json:"optional"`
-	None     string `json:"none,omitempty"`
 }
 
 // DerivedSeat is one seat as the engine runs it.
@@ -142,33 +123,6 @@ func Derive(c *Company) Derived {
 	d := deriveFrom(o, x)
 	d.SeatSettings = c.seatSettings()
 	return d
-}
-
-// seatSettings is every setting that holds an agent's handle: what each
-// connected module asks for an agent. That is read off the definition attached
-// to c ([Company.AttachModules]), so a module nobody read has none here.
-func (c *Company) seatSettings() []SeatSetting {
-	var out []SeatSetting
-	for _, name := range c.Connections() {
-		d, ok := c.Connected(name)
-		if !ok {
-			continue
-		}
-		title := module.ConnectionName(d.Title, c.ConnectionOf(name), name)
-		asks := func(p module.Party, perSeat bool) {
-			for _, s := range p.Settings {
-				if s.Kind == module.SettingAgent {
-					out = append(out, SeatSetting{Path: []string{"integrations", name, "settings", s.Name},
-						PerSeat: perSeat, Integration: title, Label: s.Label, Optional: s.Optional, None: s.None})
-				}
-			}
-		}
-		asks(d.Company, false)
-		if d.Agent != nil {
-			asks(d.Agent.Party, true)
-		}
-	}
-	return out
 }
 
 // DeriveFrom is [Derive] over an organization that is already built — the

@@ -8,7 +8,7 @@
 // anything that runs script on its origin acts with that session: the cookie
 // is HttpOnly, so a script cannot read it, but every request it makes carries
 // it. And the engine serves other HTML than the dashboard shell: the pages
-// somebody lands on from Slack or an MCP server's sign-in, which are
+// somebody lands on from a module's app or an MCP server's sign-in, which are
 // unauthenticated and render values an arriving browser supplies, and the page
 // of a node that doesn't serve the dashboard. While one listener serves
 // everything they share the dashboard's origin; with a public listener

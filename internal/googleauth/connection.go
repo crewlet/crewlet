@@ -35,23 +35,8 @@ type Connection struct {
 	subject     string
 	key         *ecdsa.PrivateKey
 	kid         string
-	Transport
-}
-
-// Transport is the one way a request reaches Google ([Transport.Do]): a
-// connection's, and one that sends a person's grant's token on it with no
-// Google identity behind it.
-type Transport struct {
-	http  *http.Client
-	clock Clock
-}
-
-// NewTransport is Google's call path on hc, nil for the engine's own.
-func NewTransport(hc *http.Client) *Transport {
-	if hc == nil {
-		hc = httpx.Client(ClientTimeout)
-	}
-	return &Transport{http: hc, clock: WallClock()}
+	http        *http.Client
+	clock       Clock
 }
 
 // Options builds a connection.
@@ -100,10 +85,14 @@ func New(opts Options) (*Connection, error) {
 	if err != nil {
 		return nil, &ConfigError{Sentence: "the Federation key is not one Crewlet can sign with"}
 	}
+	hc := opts.HTTP
+	if hc == nil {
+		hc = httpx.Client(ClientTimeout)
+	}
 	return &Connection{
 		provisioner: email, identity: identity, provider: provider,
 		issuer: Issuer(opts.Company), subject: Subject(opts.Company),
-		key: key, kid: kid, Transport: *NewTransport(opts.HTTP),
+		key: key, kid: kid, http: hc, clock: WallClock(),
 	}, nil
 }
 
@@ -175,10 +164,10 @@ func (c *Connection) ID() string {
 }
 
 // federatedTokens is each account's token the engine reaches through the
-// federation (the provisioner's, the atlas's), one per process, connection,
-// account and scope set, renewed with federatedRenew to spare. Its map is made
-// at the first connection's first token, never at init, which Gitlet's push
-// hook pays (cmd/crewlet's hookinit_test.go).
+// federation (the provisioner's, the atlas's), one per process, connection
+// and account, renewed with federatedRenew to spare. Its map is made at the
+// first connection's first token, never at init, which Gitlet's push hook
+// pays (cmd/crewlet's hookinit_test.go).
 //
 //nolint:gochecknoglobals // a process-wide credential cache, guarded per entry
 var federatedTokens struct {
@@ -206,10 +195,9 @@ func scopeKey(scopes []string) string {
 	return strings.Join(slices.Compact(sorted), " ")
 }
 
-// held is this connection's cache entry for account's token with the scope
-// set whose [scopeKey] is scopes.
-func (c *Connection) held(account, scopes string) *heldToken {
-	id := c.ID() + "|" + account + "|" + scopes
+// held is this connection's cache entry for account's token.
+func (c *Connection) held(account string) *heldToken {
+	id := c.ID() + "|" + account
 	federatedTokens.Lock()
 	defer federatedTokens.Unlock()
 	h, ok := federatedTokens.held[id]
@@ -223,18 +211,12 @@ func (c *Connection) held(account, scopes string) *heldToken {
 	return h
 }
 
-// FederatedToken is account's token with scopes, minted through federation
+// FederatedToken is account's cloud-platform token, minted through federation
 // where the cached one is missing or due for renewal. Account is one the
 // company's subject impersonates directly (the provisioner, the atlas), so
 // none of them reaches another.
-func (c *Connection) FederatedToken(ctx context.Context, account string, scopes ...string) (string, error) {
-	key := ScopeCloudPlatform
-	if len(scopes) > 0 {
-		key = scopeKey(scopes)
-	} else {
-		scopes = []string{ScopeCloudPlatform}
-	}
-	h := c.held(account, key)
+func (c *Connection) FederatedToken(ctx context.Context, account string) (string, error) {
+	h := c.held(account)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.value != "" && h.expires.Sub(c.clock.Now()) > federatedRenew {
@@ -244,7 +226,7 @@ func (c *Connection) FederatedToken(ctx context.Context, account string, scopes 
 	if err != nil {
 		return "", &StageError{Stage: StageFederation, Err: err}
 	}
-	value, expires, err := c.impersonate(ctx, fed, account, scopes, MaxTokenLifetime)
+	value, expires, err := c.impersonate(ctx, fed, account, []string{ScopeCloudPlatform}, MaxTokenLifetime)
 	if err != nil {
 		return "", &StageError{Stage: StageImpersonation, Err: err}
 	}
@@ -254,8 +236,8 @@ func (c *Connection) FederatedToken(ctx context.Context, account string, scopes 
 
 // forget drops a cached token of account's Google refused, so the next call
 // mints afresh.
-func (c *Connection) forget(account, scopes, refused string) {
-	h := c.held(account, scopes)
+func (c *Connection) forget(account, refused string) {
+	h := c.held(account)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.value == refused {
@@ -332,7 +314,7 @@ func (c *Connection) SeatToken(
 	}
 	var value string
 	var expires time.Time
-	err := c.AuthorizedAs(ctx, c.provisioner, func(bearer string) error {
+	err := c.authorizedAs(ctx, c.provisioner, func(bearer string) error {
 		var err error
 		value, expires, err = c.impersonate(ctx, bearer, account, scopes, life)
 		return err
@@ -340,10 +322,10 @@ func (c *Connection) SeatToken(
 	return value, expires, err
 }
 
-// AuthorizedAs runs call with federated account's cloud-platform token, and
+// authorizedAs runs call with federated account's cloud-platform token, and
 // once more with a fresh one where Google refused the cached token as
 // unauthenticated.
-func (c *Connection) AuthorizedAs(ctx context.Context, account string, call func(bearer string) error) error {
+func (c *Connection) authorizedAs(ctx context.Context, account string, call func(bearer string) error) error {
 	bearer, err := c.FederatedToken(ctx, account)
 	if err != nil {
 		return err
@@ -352,7 +334,7 @@ func (c *Connection) AuthorizedAs(ctx context.Context, account string, call func
 	if Status(err) != http.StatusUnauthorized {
 		return err
 	}
-	c.forget(account, ScopeCloudPlatform, bearer)
+	c.forget(account, bearer)
 	if bearer, err = c.FederatedToken(ctx, account); err != nil {
 		return err
 	}
@@ -361,7 +343,7 @@ func (c *Connection) AuthorizedAs(ctx context.Context, account string, call func
 
 // CallAs is one request as federated account.
 func (c *Connection) CallAs(ctx context.Context, account, method, address string, body, out any) error {
-	return c.AuthorizedAs(ctx, account,
+	return c.authorizedAs(ctx, account,
 		func(bearer string) error { return c.Do(ctx, method, address, bearer, body, out) })
 }
 
@@ -369,32 +351,11 @@ func (c *Connection) CallAs(ctx context.Context, account, method, address string
 // read as Google asks. A write's 429 is handed back as it came: a create
 // Google refuses for a quota answers the same status, and a wait clears no
 // quota.
-func (c *Transport) Do(ctx context.Context, method, address, bearer string, body, out any) error {
-	return c.Send(ctx, Call{Method: method, Address: address, Bearer: bearer, Body: body,
-		Reads: method == http.MethodGet}, out)
-}
-
-// Call is one request to Google: its method, address, bearer (none for ""),
-// its body, and whether it changes nothing, which waits out a short 429.
-type Call struct {
-	Method, Address, Bearer string
-	Body                    any
-	Reads                   bool
-}
-
-// Bytes is a call's body sent as it is, such as a file an upload sends. An
-// answer read into an io.Writer is streamed to it as it came (a download).
-type Bytes struct {
-	ContentType string
-	Data        []byte
-}
-
-// Send makes call, waiting out a short 429 where it reads.
-func (c *Transport) Send(ctx context.Context, call Call, out any) error {
+func (c *Connection) Do(ctx context.Context, method, address, bearer string, body, out any) error {
 	for attempt := 0; ; attempt++ {
-		err := c.once(ctx, call, out)
+		err := c.once(ctx, method, address, bearer, body, out)
 		api, ok := errors.AsType[*APIError](err)
-		if !ok || api.Status != http.StatusTooManyRequests || !call.Reads {
+		if !ok || api.Status != http.StatusTooManyRequests || method != http.MethodGet {
 			return err
 		}
 		limit := httpx.VendorRateLimit()
@@ -408,16 +369,13 @@ func (c *Transport) Send(ctx context.Context, call Call, out any) error {
 	}
 }
 
-// once sends one request and decodes its answer into out, or streams it where
-// out is an [io.Writer]. It is the only place a request to Google is built.
-func (c *Transport) once(ctx context.Context, call Call, out any) error {
-	method, address, bearer, body := call.Method, call.Address, call.Bearer, call.Body
+// once sends one request and decodes its answer into out. It is the only place
+// a request to Google is built.
+func (c *Connection) once(ctx context.Context, method, address, bearer string, body, out any) error {
 	var reader io.Reader
 	contentType := ""
 	switch b := body.(type) {
 	case nil:
-	case Bytes:
-		reader, contentType = bytes.NewReader(b.Data), b.ContentType
 	case url.Values:
 		reader, contentType = strings.NewReader(b.Encode()), "application/x-www-form-urlencoded"
 	default:
@@ -449,13 +407,6 @@ func (c *Transport) once(ctx context.Context, call Call, out any) error {
 		return fmt.Errorf("googleauth: %s %s: %w: %w", method, PathOf(address), ErrUnreached, pathOnly(err, address))
 	}
 	defer func() { _ = res.Body.Close() }()
-	if w, ok := out.(io.Writer); ok && res.StatusCode < http.StatusMultipleChoices {
-		// A FILE IS STREAMED to its writer, which bounds what it keeps.
-		if _, copyErr := io.Copy(w, res.Body); copyErr != nil {
-			return fmt.Errorf("googleauth: read %s %s: %w", method, PathOf(address), copyErr)
-		}
-		return nil
-	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if err != nil {
 		return fmt.Errorf("googleauth: read %s %s: %w: %w", method, PathOf(address), ErrUnread, err)

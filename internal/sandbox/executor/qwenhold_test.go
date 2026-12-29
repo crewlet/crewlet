@@ -60,12 +60,13 @@ func qwenHeldRunEnv(t *testing.T, config map[string]any, env []string, backgroun
 // A HELD QWEN RUN ASKS THE ENGINE AND ENDS ON ITS WORD: it asks Qwen Code for
 // the active-work heartbeat; at rest it reports each background sub-agent,
 // shell and monitor by its task's id, with the steps its cap leaves; told
-// to end, it stops each by its kind, hears the turn telling of each, and ends,
-// the shell and the monitor named as ended with the run.
+// to end, it stops the sub-agent by its kind, hears the turn telling of that, and
+// ends, the shell and the monitor left to Qwen Code's end and named as ended with
+// the run.
 //
 // Mutations: ask for no heartbeat, list a task by another id or kind, count
-// another cap, stop none or by another kind, or end before the turns telling
-// of the stops: red.
+// another cap, stop none, by another kind or the shell too, or end before the turn
+// telling of the stop: red.
 func TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	agent, shell := qwenTask("agent", "c1", "running"), qwenTask("shell", "bg_0123abcd", "running")
@@ -103,11 +104,8 @@ func TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	if len(heard) == 0 || !reflect.DeepEqual(heard[0]["report"], want) || briefRequests == 0 {
 		t.Errorf("the hold client heard %v first, want the report %v", heard, want)
 	}
-	for i, kind := range []string{"agent", "shell", "monitor"} {
-		id := []string{"general-purpose-c1", "bg_0123abcd", "mon_0123456789abcdef"}[i]
-		if len(cancels) != 3 || !reflect.DeepEqual(cancels[i], map[string]any{"sessionId": qwenCapturedSession, "taskId": id, "taskKind": kind}) {
-			t.Fatalf("the helper stopped %v, want each listed task by its kind", cancels)
-		}
+	if stop := map[string]any{"sessionId": qwenCapturedSession, "taskId": "general-purpose-c1", "taskKind": "agent"}; !reflect.DeepEqual(cancels, []any{stop}) {
+		t.Fatalf("the helper stopped %v, want the sub-agent alone, by its kind", cancels)
 	}
 	res := executor.QwenCode{}.Parse(stream)
 	if code != 0 || !res.Success {
@@ -118,6 +116,59 @@ func TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	}
 	if gap := executor.SubagentGapOf(executor.QwenCode{}, stream); gap != "" {
 		t.Errorf("the run is marked %q, want its stopped sub-agent heard", gap)
+	}
+}
+
+// A QWEN RUN THE ENGINE ENDED IS AS ITS AGENT LEFT IT: the turn Qwen Code opens to
+// tell of the sub-agent that end stopped is none of the run's work, so neither its
+// words nor how it ends, here at the run's cap, are the run's. One a person's note
+// went into is, and a run that left a shell alone stops nothing and ends at once.
+//
+// Mutations, each red: take such a turn's words for the answer; take how it ended for
+// the run's end; leave both out whatever went into it; stop the shell.
+func TestAQwenRunTheEngineEndedIsAsItsAgentLeftIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		task    map[string]any
+		note    bool
+		text    string
+		success bool
+		stops   int
+	}{
+		{"a turn on what the end stopped", qwenTask("agent", "c1", "running"), false, "Final answer.", true, 1},
+		{"a person's note in that turn", qwenTask("agent", "c1", "running"), true, "NOTE-HEARD", false, 1},
+		{"a shell alone", qwenTask("shell", "bg_0123abcd", "running"), false, "Final answer.", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opened := filepath.Join(t.TempDir(), "opened")
+			bridge := newQwenBridge(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "ship it", Mark: opened})
+			helper, _ := executor.HoldHelper(t, `{"do":"end","why":"the engine ended it"}`)
+			background := map[string]any{"noDrain": true, "cancelEnds": "max_turn_requests", "cancelDrains": tc.note,
+				"asks": []map[string]any{{"tasks": []any{tc.task}}}}
+			if tc.stops > 0 {
+				background["launched"] = []string{"c1"}
+			}
+			raw, _ := json.Marshal(background)
+			hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+				"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": 60_000}
+			run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50},
+				"QWEN_FAKE_BACKGROUND="+string(raw), "QWEN_FAKE_TURN_MARK="+opened)
+			stream, _ := io.ReadAll(run.stdout)
+			_ = run.cmd.Wait()
+			stops := 0
+			for _, s := range run.standinSaw(t) {
+				if s["cancel"] != nil {
+					stops++
+				}
+			}
+			res := executor.QwenCode{}.Parse(stream)
+			if res.Text != tc.text || res.Success != tc.success || stops != tc.stops {
+				t.Errorf("the run answers %q, success %v (%s), having stopped %d; want %q, %v and %d:\n%s",
+					res.Text, res.Success, res.Error, stops, tc.text, tc.success, tc.stops, stream)
+			}
+		})
 	}
 }
 

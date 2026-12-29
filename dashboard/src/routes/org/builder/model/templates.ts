@@ -22,10 +22,10 @@
  *   seat is, and a made-up one would mention a stranger there. The only
  *   identity a template writes is the one the operator typed for their own
  *   seat, if any; a "Leads are people" lead is created without one. The
- *   engine admits that, and where it costs something — a company talking on
- *   Slack, where nothing addressed to the seat there reaches anybody — its own check warns at the seat's `contact`, which the review
- *   lists with every other warning. On the engine's own chat an agent
- *   mentions a person by their seat, and nothing is missing.
+ *   engine admits that, and warns at the seat's `contact` where a connected
+ *   app has nobody to tell, which the review lists with every other warning.
+ *   On the engine's own chat an agent mentions a person by their seat, and
+ *   nothing is missing.
  * - NEUTRAL TITLES. Seats are named for the role ("Chief Executive"), never a
  *   person, because a seat outlives whoever holds it.
  * - EVERY NODE CARRIES ITS IDENTITY. Each seat is given a handle and each unit
@@ -34,20 +34,17 @@
  *   template seat may share a name, and never a handle.
  */
 
-import type { HumanContact, HumanContactKey } from "~/protocol/index.ts";
+import type { HumanContactKey } from "~/protocol/index.ts";
 import type { DraftSeat, DraftUnit } from "./draft.ts";
 import { mintHandle, mintUnitKey } from "./identity.ts";
 import { mintKey, type KeySource } from "./keys.ts";
 import type { Intent, TemplateId } from "./operations.ts";
 
-/** The identities a create form offers for the operator's own seat, in the order it lists them. */
+/** The accounts a human seat's contact has a field of its own for, in the order the forms list them. */
 export const CONTACT_IDENTITIES: readonly {
   readonly key: HumanContactKey;
   readonly label: string;
-}[] = [
-  { key: "slack_user_id", label: "Slack member ID" },
-  { key: "atlassian_account_id", label: "Atlassian account ID" },
-];
+}[] = [{ key: "atlassian_account_id", label: "Atlassian account ID" }];
 
 /** Who leads the units of the Established company template. */
 export type LeadsAre = "people" | "agents";
@@ -55,9 +52,8 @@ export type LeadsAre = "people" | "agents";
 /** The operator's own seat, from "Your seat" in the create form. */
 export interface FounderSeat {
   readonly name: string;
-  /** At most one contact identity: `value` empty for none. */
-  readonly identity: HumanContactKey;
-  readonly value: string;
+  /** Their Atlassian account ID, empty for none. */
+  readonly account: string;
 }
 
 export interface TemplateOptions {
@@ -270,16 +266,14 @@ export function templateIntent(options: TemplateOptions, keys: KeySource): Templ
 
   const roles: DraftSeat[] = [];
   if (founder && founderName && founderHandle) {
-    const account = founder.value.trim();
-    const contact: HumanContact = {};
-    if (account) contact[founder.identity] = account;
+    const account = founder.account.trim();
     roles.push({
       key: mintKey(keys),
       data: {
         name: founderName,
         handle: founderHandle,
         kind: "human",
-        ...(account ? { contact } : {}),
+        ...(account ? { contact: { atlassian_account_id: account } } : {}),
         ...(shape.top ? { manages: [handleOf(shape.top.name)] } : {}),
       },
     });

@@ -113,7 +113,7 @@ const (
 	SourceChangeComment     Source = "change_comment"
 	// SourceAPIAnswer is an API's answer: a route's own JSON the Dashboard
 	// Assistant read as the person it acts for, a question of the engine's the
-	// Advisor's model asked, or a growth vendor's answer an agent's tool read
+	// Advisor's model asked, or an app's answer an agent's tool read
 	// (ADR-0170), carrying whatever text its records hold, which colleagues,
 	// customers and vendors wrote.
 	SourceAPIAnswer Source = "api_answer"
@@ -827,7 +827,7 @@ func TrustForPartial(self string, named []Author) Trust {
 // a seat, a person, an operator credential or the engine. A named writer who
 // is no company principal (neither handle nor kind) is one the record could
 // not name, not an outsider: it is dropped. A VENDOR's surface (Confluence,
-// Jira, Slack) takes [TrustFor], where nobody named is `external`.
+// Jira, a module's) takes [TrustFor], where nobody named is `external`.
 func TrustForHosted(self string, named []Author, complete bool) Trust {
 	known, unnamed := hostedWriters(named)
 	if !complete || unnamed || len(known) == 0 {

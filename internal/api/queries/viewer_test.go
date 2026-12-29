@@ -38,13 +38,9 @@ roles:
   - name: Ana Diaz
     handle: ana
     kind: human
-    contact:
-      slack_user_id: U0ANA
   - name: Bo Lang
     handle: bo
     kind: human
-    contact:
-      slack_user_id: U0COLLEAGUE
 `
 
 func viewerSources(t *testing.T, work *stubWork) queries.Sources {

@@ -30,14 +30,16 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		"PUT /config/mcp-servers/{name}": "#/settings/mcp-tools",
 		"PATCH /config":                  "#/settings/config/revisions",
 
-		"PATCH /fleet/settings":            "#/settings/nodes",
-		"PATCH /fleet/settings/{node}":     "#/settings/nodes/node-b/settings",
-		"POST /fleet/settings/{node}/keep": "#/settings/nodes/node-b/settings",
-		"POST /fleet/restart/{node}":       "#/settings/nodes/node-b",
-		"POST /fleet/broker/remove/{node}": "#/settings/nodes",
+		"PATCH /fleet/settings":                 "#/settings/nodes",
+		"PATCH /fleet/settings/{node}":          "#/settings/nodes/node-b/settings",
+		"POST /fleet/settings/{node}/keep":      "#/settings/nodes/node-b/settings",
+		"POST /fleet/restart/{node}":            "#/settings/nodes/node-b",
+		"POST /fleet/remove/{node}":             "#/settings/nodes",
+		"POST /fleet/readmit/{node}":            "#/settings/nodes",
+		"POST /fleet/broker/remove-peer/{peer}": "#/settings/nodes",
 	} {
 		link := catalog.ScreenOf(generic, map[string]any{"route": route,
-			"path": map[string]any{"id": "release", "name": "sentry", "node": "node-b"}})
+			"path": map[string]any{"id": "release", "name": "sentry", "node": "node-b", "peer": "9iReXzcw"}})
 		if link == nil || link.Href != want {
 			t.Errorf("%s shows on %+v, want %s", route, link, want)
 		}
@@ -57,21 +59,21 @@ func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
 		"github": "#/company/integrations/github?seat=release&tab=agents",
 		"jira":   "#/company/integrations/atlassian?seat=release&tab=agents",
 
-		"Google Cloud": "#/company/integrations/google_cloud?seat=release&tab=agents",
-		"Stripe EU":    "#/company/integrations/stripe_eu?seat=release&tab=agents",
+		"SSH":       "#/company/integrations/ssh?seat=release&tab=agents",
+		"Stripe EU": "#/company/integrations/stripe_eu?seat=release&tab=agents",
 	} {
 		link := catalog.ScreenOf(tool, map[string]any{"handle": "release", "integration": lane})
 		if link == nil || link.Screen != "integration-agent" || link.Href != want {
 			t.Errorf("set_seat_access on %s shows on %+v, want the agent's row %s", lane, link, want)
 		}
 	}
-	saved := catalog.ScreenOf(assistanttest.Tool(t, catalog.DoSetupStepTool), map[string]any{"integration": "Google Cloud", "step": "x"})
-	if saved == nil || saved.Href != "#/company/integrations/google_cloud?edit=settings" {
+	saved := catalog.ScreenOf(assistanttest.Tool(t, catalog.DoSetupStepTool), map[string]any{"integration": "SSH", "step": "x"})
+	if saved == nil || saved.Href != "#/company/integrations/ssh?edit=settings" {
 		t.Errorf("a setup's step shows on %+v, want the form it is a box of", saved)
 	}
-	row := catalog.PlanInput(plan.Setup{Kind: "meta_ads"}).Agent("sre", "Site Reliability Engineer")
-	if row.Href != "#/company/integrations/meta_ads?seat=sre&tab=agents" ||
-		row.Label != "Site Reliability Engineer on Meta Ads Manager" {
+	row := catalog.PlanInput(plan.Setup{Kind: "ssh"}).Agent("sre", "Site Reliability Engineer")
+	if row.Href != "#/company/integrations/ssh?seat=sre&tab=agents" ||
+		row.Label != "Site Reliability Engineer on SSH" {
 		t.Errorf("a setup plan's agent row = %+v", row)
 	}
 }

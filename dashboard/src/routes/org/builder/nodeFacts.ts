@@ -204,18 +204,15 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 // ---------------------------------------------------------------------------
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
-export type Tool =
-  "slack" | "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh" | "google_play";
+export type Tool = "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh";
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  slack: "Slack",
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  google_play: "Google Play",
 };
 
 /**
@@ -226,9 +223,7 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
  * too (`model/seatSettings.ts` writes a setting only into a block that is there
  * and never creates one). A block with `enabled` off is still the company's
  * settings for that tool, and a seat's field under it is what applies when the
- * tool is switched on. A field for a tool with no
- * block at all would read as a working setting and do nothing, so the editor
- * says the tool is not connected instead of offering it.
+ * tool is switched on.
  */
 export function isConnected(company: CompanyDocument, tool: Tool): boolean {
   return isRecord(getPath(company, ["integrations", tool]));
@@ -388,8 +383,8 @@ const VENDOR_LANES = {
 } as const;
 
 /**
- * What exists at the vendors for a seat, by name, never by value: its own
- * Slack app, and the Atlassian and Google Cloud accounts it is enrolled for.
+ * What exists at the vendors for a seat, by name, never by value: the
+ * Atlassian and Google Cloud accounts it is enrolled for.
  * Each stays when the seat is deleted or stops being an agent,
  * until somebody decommissions it.
  *
@@ -414,7 +409,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
       (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
     );
   const out: string[] = [];
-  if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");

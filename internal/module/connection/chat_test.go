@@ -31,8 +31,12 @@ func adaThere() ([]deliver.Agent, bool) {
 // with a vendor and a program of the test's own.
 func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool)) *connection.Chat {
 	t.Helper()
-	company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "lounge") +
-		"integrations: {lounge: {}}\nroles: [{name: Ada, handle: ada, integrations: {lounge: {enabled: true}}}]\n"))
+	installed, connected := "lounge", "{lounge: {}}"
+	if strings.Contains(file, "\nname: acme\n") {
+		installed, connected = "acme", "{acme: {}, lounge: {base: acme}}"
+	}
+	company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", installed) +
+		"integrations: " + connected + "\nroles: [{name: Ada, handle: ada, integrations: {lounge: {enabled: true}}}]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +48,15 @@ func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc
 		t.Fatal(err)
 	}
 	stored := c.Stored(variables{"MODULE_LOUNGE__TOKEN__ADA": "the-token-of-ada"}.read)
-	sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, HTTP: httpxtest.InProcess(t, api)})
+	of := call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, HTTP: httpxtest.InProcess(t, api)}
+	if c.Base != nil {
+		of.Base, err = call.New(call.Options{Definition: c.Base.Module, Connection: c.Base.Name,
+			Stored: c.Base.Stored(variables{}.read), HTTP: of.HTTP})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender, err := call.New(of)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +116,23 @@ func TestAModulesChatShowsThatAnAgentWorks(t *testing.T) {
 // under first, also where the app has it no longer; the agent's own words as its own,
 // however its account is written; and what the app left out.
 //
+// A chat that is a product goes by the people of its module.
+//
 // Mutations: keep the order the program gave; compare an account as it is written; show a
-// message that says nothing.
+// message that says nothing; go by the product's own people alone.
 func TestAModulesChatIsReadBack(t *testing.T) {
 	t.Parallel()
-	folds := strings.Replace(moduletest.Lounge, "people:\n", "people:\n  ignore_case: true\n", 1)
+	for name, file := range map[string]string{"a module": moduletest.Lounge, "a product": moduletest.LoungeOfAcme()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			readsBack(t, strings.Replace(file, "people:\n", "people:\n  ignore_case: true\n", 1))
+		})
+	}
+}
+
+// readsBack holds a chat, by what its file says, to [TestAModulesChatIsReadBack].
+func readsBack(t *testing.T, file string) {
+	t.Helper()
 	var asked ask.ChatThreadQuestion
 	answer := ask.ChatThreadAnswer{Older: 7, Short: true, Messages: []ask.ChatMessage{
 		{ID: "2.1", By: "U-Ada", Text: "I look."},
@@ -119,7 +143,7 @@ func TestAModulesChatIsReadBack(t *testing.T) {
 	program := asktest.Program{string(ask.DoChatThread): func(_ context.Context, q asktest.Question) (any, error) {
 		return answer, q.Into(&asked)
 	}}
-	c := loungeOf(t, folds, program, http.NotFound, adaThere)
+	c := loungeOf(t, file, program, http.NotFound, adaThere)
 	if !c.Reads() || c.ThreadBackend() != "lounge" {
 		t.Errorf("it reads a thread back: %v, of %q", c.Reads(), c.ThreadBackend())
 	}
