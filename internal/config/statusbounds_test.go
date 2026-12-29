@@ -69,11 +69,11 @@ func TestAnAddressAStatusKeepsExactIsBoundedWhereTheSchemaSaysSo(t *testing.T) {
 // AN OBJECT STORE FITS THE FLEET'S RECORD OF IT: the endpoint, the bucket and
 // the prefix are each refused past their bound, naming the field, where the
 // schema bounds them too, and one that JSON writes at length is refused once
-// it takes more than the record holds of a store.
+// it takes more than the record holds of a store. One mistake is told once.
 //
 // Mutation: drop the prefix from checkObjectIdentity, raise MaxS3PrefixLength
-// to 4096, or count the store's characters in place of its bytes as recorded,
-// and it fails.
+// to 4096, count the store's characters in place of its bytes as recorded, or
+// judge the record too where a field is past its bound, and it fails.
 func TestAnObjectStoreFitsTheFleetsRecordOfIt(t *testing.T) {
 	t.Parallel()
 	if MaxRecordedStoreBytes != coord.MaxObjectBackendBytes {
@@ -95,6 +95,10 @@ func TestAnObjectStoreFitsTheFleetsRecordOfIt(t *testing.T) {
 		if err := checkObjectIdentity(field("s3"), past); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("an S3 %s past its bound = %v, want it refused naming the field", name, err)
 		}
+	}
+	if err := checkObjectIdentity(field("s3"), S3Bucket{Prefix: wide("", 3*MaxRecordedStoreBytes)}); err == nil ||
+		strings.Contains(err.Error(), "record") {
+		t.Errorf("a prefix far past its bound = %v, want it refused for that alone, not for the record's too", err)
 	}
 	// JSON writes each of these as six bytes.
 	spelled := func(n int) S3Bucket {
