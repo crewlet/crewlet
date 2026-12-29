@@ -28,11 +28,10 @@
  */
 
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ConfigRole, ConfigUnit, HumanContactKey } from "~/protocol/index.ts";
+import type { ConfigRole, ConfigUnit } from "~/protocol/index.ts";
 import { ConfigField } from "~/components/ConfigField.tsx";
 import { useBuilder, type AddKind, type BuilderApi } from "./BuilderContext.tsx";
 import {
-  accountChoice,
   AvatarField,
   ContactField,
   IDENTITY_HELP,
@@ -51,7 +50,6 @@ import { COMPANY_KEY, mintKey, type NodeKey } from "./model/keys.ts";
 import type { Intent } from "./model/operations.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { scopeLimit } from "./model/scope.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { PlusGlyph } from "@crewlethq/icons/glyphs";
 import {
   Button,
@@ -147,7 +145,7 @@ interface AddForm {
   setAddress: (next: string) => void;
   /** Why `address` cannot be added, or `null`. */
   addressProblem: string | null;
-  /** Which of the person's accounts `contact` is, as [ContactField] offers them. */
+  /** The connection `contact` is an account at; empty where no app asks people for one. */
   identity: string;
   setIdentity: (next: string) => void;
   accounts: readonly AppAccount[];
@@ -187,8 +185,10 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
   const [named, setNamed] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const [type, setType] = useState("");
-  const [identity, setIdentity] = useState<string>(CONTACT_IDENTITIES[0]!.key);
   const accounts = appAccounts(state.draft.company, useConnectedModules(state.draft.company), {});
+  // THE FIRST ONE UNTIL CHOSEN: which apps there are is read after the form opens.
+  const [chosen, setIdentity] = useState<string | null>(null);
+  const identity = chosen ?? accounts[0]?.connection ?? "";
   const [contact, setContact] = useState("");
   // SUGGESTED ONCE, when the form opens: the first character no agent wears
   // and the next colour round, which the author may change before adding.
@@ -223,11 +223,8 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
       if (kind === "human") {
         data.kind = "human";
         const value = contact.trim();
-        const app = accounts.find((a) => accountChoice(a.connection) === identity);
-        if (contactLimit === null && value) {
-          data.contact = {};
-          if (app) data.contact.accounts = { [app.connection]: value };
-          else data.contact[identity as HumanContactKey] = value;
+        if (contactLimit === null && value && identity !== "") {
+          data.contact = { accounts: { [identity]: value } };
         }
       } else {
         data.avatar = { character: avatar.character, color: avatar.color };
@@ -326,17 +323,19 @@ function AddNodeFields({ form }: { form: AddForm }) {
       {form.kind === "human" &&
         (form.contactLimit === null ? (
           <>
-            <ContactField
-              identity={form.identity}
-              accounts={form.accounts}
-              value={form.contact}
-              onIdentity={form.setIdentity}
-              onValue={form.setContact}
-            />
+            {form.accounts.length > 0 && (
+              <ContactField
+                identity={form.identity}
+                accounts={form.accounts}
+                value={form.contact}
+                onIdentity={form.setIdentity}
+                onValue={form.setContact}
+              />
+            )}
             <p className="t-caption">
-              Optional: the account another system knows them by (a chat vendor’s, a code host’s or
-              the tracker’s), so an agent there can reach them. Without one they’re reached through
-              the dashboard only. Add it now or later in the seat’s editor.
+              {form.accounts.length > 0
+                ? "Optional: the account another system knows them by (a chat vendor’s, a code host’s or the tracker’s), so an agent there can reach them. Without one they’re reached through the dashboard only. Add it now or later in the seat’s editor."
+                : "They’re reached through the dashboard. Once you connect an app that knows them, add their account there in the seat’s editor."}
             </p>
           </>
         ) : (

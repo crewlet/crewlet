@@ -129,8 +129,18 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if failed := read(t, w, `{"type": "build", "build": {"result": "failed", "commit": "4a6357db"}}`); failed.Commit != "4a6357db" {
 		t.Errorf("a failed build is of the commit %q, want it as the delivery has it", failed.Commit)
 	}
-	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
-		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
+	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.ByName != "" || edit.Writer != "901" {
+		t.Errorf("an edit is by %q (%q), and its text by %q", edit.By, edit.ByName, edit.Writer)
+	}
+	if named := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900, "name": "Zoe"}}`); named.By != "900" || named.ByName != "Zoe" {
+		t.Errorf("an edit is by %q, who goes by %q", named.By, named.ByName)
+	}
+	fetched := tracker(t, "\ncompany:\n", "\nprogram:\n  protocol: 1\n\ncompany:\n", "      title: issue.title\n", "      title: issue.title\n      fetch: {by: program}\n",
+		"{account: actor.id, name: actor.name}", "{account: actor.id, name: fetched.name}").Webhook
+	d := doc(t, fetched, `{"type": "issue", "action": "edited", "actor": {"id": 900}}`)
+	d.Fetched = map[string]any{"name": "Zoe"}
+	if late, ok := deliver.Read(fetched, d); !ok || late.By != "900" || late.ByName != "Zoe" {
+		t.Errorf("with the name looked up an edit is by %q, who goes by %q", late.By, late.ByName)
 	}
 }
 
@@ -309,7 +319,7 @@ func TestWhomAnEventWakes(t *testing.T) {
 		"nobody": {body: comment + `"comment": {"body": "looks good"}}`},
 		"two, with a reason each": {
 			body: comment + `"comment": {"body": "@ana see this"}, "issue": {"labels": ["bug", "agent:dan"]}}`,
-			want: []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "dan", Because: tagged, Joins: true}},
+			want: []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "dan", Entry: 1, Because: tagged, Joins: true}},
 		},
 		"one named twice, for the first reason": {
 			body: comment + `"comment": {"body": "@ben"}, "issue": {"labels": ["agent:ben"]}}`,
@@ -322,7 +332,7 @@ func TestWhomAnEventWakes(t *testing.T) {
 		"those already there": {
 			body:      comment + `"comment": {"body": "@ana"}}`,
 			followers: []deliver.Follower{{Handle: "ana", Awaited: true}, {Handle: "ben"}, {Handle: "gone"}},
-			want:      []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "ben"}},
+			want:      []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "ben", Entry: 2}},
 		},
 		"by an id it had before": {
 			body: issue + `"issue": {"assignees": [{"id": "legacy-1"}]}}`,
@@ -338,11 +348,11 @@ func TestWhomAnEventWakes(t *testing.T) {
 		},
 		"nobody owns it": {
 			body: issue + `"issue": {"assignees": []}}`,
-			want: []deliver.Wake{{Handle: "cleo", Because: orphan, Joins: true}},
+			want: []deliver.Wake{{Handle: "cleo", Entry: 1, Because: orphan, Joins: true}},
 		},
 		"only strangers own it": {
 			body: issue + `"issue": {"assignees": [{"id": 555}]}}`,
-			want: []deliver.Wake{{Handle: "cleo", Because: orphan, Joins: true}},
+			want: []deliver.Wake{{Handle: "cleo", Entry: 1, Because: orphan, Joins: true}},
 		},
 	}
 	w := tracker(t).Webhook
@@ -375,7 +385,7 @@ func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
 		want []deliver.Wake
 	}{
 		"a project an agent leads": {issue + `"project": {"key": "ENG"}}`,
-			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project"}}},
+			[]deliver.Wake{{Handle: "ben", Entry: 2, Because: "It is in your unit's project"}}},
 		"one a person leads": {issue + `"project": {"key": "OPS"}}`, nil},
 		"one nobody has":     {issue + `"project": {"key": "WEB"}}`, nil},
 		"no project":         {issue + `"issue": {"title": "New"}}`, nil},
@@ -477,7 +487,7 @@ func TestAFollowerWhoOnlySpokeOwesNoAnswer(t *testing.T) {
 	if !r.AsksFollowers() {
 		t.Fatal("the event does not say that it needs the followers")
 	}
-	want := []deliver.Wake{{Handle: "ana"}, {Handle: "ben", Waits: true}}
+	want := []deliver.Wake{{Handle: "ana", Entry: 2}, {Handle: "ben", Entry: 2, Waits: true}}
 	if got := r.Wakes(company); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

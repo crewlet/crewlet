@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -18,14 +21,16 @@ import (
 
 // NO LOG COSTS ANOTHER ITS TURN, in a beat or in the report. A log that says how it stands and answers no read of a
 // record, the first of all or one that a peer's row stands past this node on, leaves time for every other: whether each
-// still holds what this node applied, whether a peer went past it, how far behind it is. So does a broker that takes two
-// seconds for every answer. And the row goes out, with the beat over in its own time.
+// still holds what this node applied, whether a peer went past it, how far behind it is. So does a broker that takes a
+// second for every answer. And the row goes out, with the beat over in its own time. That one beat judges THE ROWS OF A
+// SWAP on every log too, and asks what the emails' log lost beside all else that it asks of it.
 //
 // What each beat has to find: every log holds ANOTHER RECORD at this node's checkpoint than the one it applied there,
 // as after a broker's restore from an older copy, with nothing for an applier to apply.
 //
 // Mutations: ask one log after another, about all of it, the fleet's generations or whom it evicted; give what a beat or
-// a report asks no end, or its gauges none of the time that is left; name no log that didn't answer.
+// a report asks no end, or its gauges none of the time that is left; name no log that didn't answer; have one log's
+// judgement of replaced rows shut out the others'; look for lost emails before the rest of that log's questions.
 func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 	t.Parallel()
 	e, srv := engineWithRecords(t)
@@ -108,7 +113,10 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 	}
 	beat("a healthy broker")
 
-	// late has reads on subject answered after wait, or never.
+	// late has reads on subject answered after wait, or never, and never the ones for the record that the peer had read of
+	// the emails' log and that isn't on it.
+	emails := s.Domain(emaildomain.Domain{}.Name())
+	lost := emails.runner.Stance().At.Seq + 1000
 	late := func(subject string, wait time.Duration) *jsapitest.Held {
 		held := jsapitest.Hold(t, srv.NATS(), subject, nats.Token(externaltest.Token))
 		go func() {
@@ -117,20 +125,34 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 				if err != nil {
 					return
 				}
-				if wait > 0 {
+				if wait > 0 && !bytes.Contains(read.Request(), fmt.Appendf(nil, `"seq":%d`, lost)) {
 					time.AfterFunc(wait, func() { _ = read.Pass() }) //fixedwait:simulated a broker that takes this long for an answer
 				}
 			}
 		}()
 		return held
 	}
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "peer", At: time.Now(), Domains: map[string]coord.DomainPosition{
+		emails.domain.Name(): {Stood: coord.StoodIn{StreamCreatedAt: emails.runner.KeyedTo(), Seq: lost, StoredAt: time.Now()}}}}); err != nil {
+		t.Fatalf("write a peer's row: %v", err)
+	}
 	var slow []*jsapitest.Held
 	for _, running := range s.running() {
-		slow = append(slow, late(jsapitest.StreamInfo(running.spec.Name), 2*time.Second), late(jsapitest.MsgGet(running.spec.Name), 2*time.Second))
+		slow = append(slow, late(jsapitest.StreamInfo(running.spec.Name), time.Second), late(jsapitest.MsgGet(running.spec.Name), time.Second))
 	}
-	beat("every answer two seconds late")
+	s.replacesRows()
+	beat("every answer a second late")
 	for _, held := range slow {
 		held.Release()
+	}
+	own, _, err := s.fleet.PositionsOf(t.Context(), s.nodeID)
+	if err != nil {
+		t.Fatalf("read this node's row: %v", err)
+	}
+	for _, running := range s.running() {
+		if name := running.domain.Name(); running.unjudged.Load() || own.Domains[name].Asks == nil {
+			t.Errorf("the beat after a swap leaves %s's rows to another to judge, or this node's row doesn't say that it asks nothing", name)
+		}
 	}
 	for _, running := range []*runningLog{first, silent} {
 		late(jsapitest.MsgGet(running.spec.Name), 0)
@@ -158,10 +180,56 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 		t.Fatalf("read the register: %v", err)
 	}
 	above := passed.runner.Committed().Generation
-	fleet := s.fleetGenerations(said, rows, s.readFloors(t.Context()), s.openLogs(), s.statsNow(),
+	fleet := s.fleetGenerations(said, registerRows{read: rows}, s.readFloors(t.Context()), s.openLogs(), s.statsNow(),
 		map[string]uint32{passed.domain.Name(): above, silent.domain.Name(): silent.runner.Committed().Generation})
 	if of := fleet[passed.domain.Name()]; of.newest != above+1 || fleet[silent.domain.Name()].err == nil {
 		t.Errorf("the fleet is said to be on %+v of %s, and on %+v of the one before it that doesn't answer; want %d, and an error",
 			of, passed.domain.Name(), fleet[silent.domain.Name()], above+1)
+	}
+}
+
+// EVERY LOG CAN START TO ASK IN ONE BEAT, as after a swap whose donor stands behind this node on all of them: each keeps its
+// question, in this node's own database and in its row. A beat judges them at once, so what two of them write is guarded.
+//
+// Mutation: write what the row says of a log without a lock.
+func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
+	t.Parallel()
+	e, _ := engineWithRecords(t)
+	s := e.core.Load().log
+	holdHeartbeat(t, s) // The beat below is the only one.
+	quietHeartbeat(s)
+	had := map[*runningLog]coord.StoodIn{}
+	for _, running := range s.running() {
+		if !running.domain.ClaimsIdentity() {
+			continue
+		}
+		at := running.runner.Stance()
+		read := coord.StoodIn{StreamCreatedAt: at.KeyedTo, Generation: at.At.Generation, Seq: at.At.Seq + 1000, StoredAt: at.KeyedTo.Add(time.Hour)}
+		s.setStoodIn(running.domain.Name(), read)
+		s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: read})
+		had[running] = read
+	}
+	s.replacesRows()
+	s.publish(t.Context())
+
+	row, _, err := s.fleet.PositionsOf(t.Context(), s.nodeID)
+	if err != nil {
+		t.Fatalf("read this node's row: %v", err)
+	}
+	kept, err := statelog.ReadTo(t.Context(), s.db)
+	if err != nil {
+		t.Fatalf("read what this node's database says: %v", err)
+	}
+	for running, read := range had {
+		name, own := running.domain.Name(), kept[running.spec.Name]
+		if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != read.Seq {
+			t.Errorf("%s asks about %+v, want the record at %d", name, lost, read.Seq)
+		}
+		if !own.Asked || own.Stood.Seq != read.Seq {
+			t.Errorf("this node's database says of %s %+v, want that it asks about the record at %d", name, own, read.Seq)
+		}
+		if at := row.Domains[name]; at.Asks == nil || !*at.Asks || at.Stood.Seq != read.Seq {
+			t.Errorf("this node's row says of %s %+v, want that it asks, and had read up to %d", name, at, read.Seq)
+		}
 	}
 }

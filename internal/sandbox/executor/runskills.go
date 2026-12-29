@@ -116,7 +116,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, releaseRunSkills(dir, held, paths),
+			err = errors.Join(err, putBackOK(context.WithoutCancel(ctx), box, releaseRunSkills(dir, held, paths),
 				"giving up the skills of a run that did not start"))
 		}
 	}()
@@ -125,8 +125,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("executor: holding the run's skills in %s: exit %d: %s", dir, res.ExitCode,
-			strings.TrimPrefix(firstLine(res.Stderr, heldDetailLimit), "crewlet: "))
+		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, heldFailure(res))
 	}
 	logHoldSaid(ctx, "skills", dir, res.Stderr)
 	return nil
@@ -177,7 +176,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge()),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
-		text:  `"$sks/$skn"`,
+		text:  `"$sks/$skn"`, settle: skillSettle(),
 	})
 	return strings.NewReplacer("HOLD", hold, "WORDS", shellQuoteAll(words), "DIR", q(dir), "HELD", q(held("")),
 		"STAGED", q(paths.RunSkillsStaged()), "MADE", heldShared+skillMade, "INSIDE", heldShared+skillIn,
@@ -192,8 +191,8 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 }
 
 // sameFile is the shell function `hsame A B`, whether two files hold the same
-// bytes.
-const sameFile = `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; `
+// bytes. What is no file is none: a pipe there would be read for good.
+const sameFile = `hsame() { [ -f "$1" ] && [ -f "$2" ] && hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; `
 
 // skillWrote is the shell function `hwrote ENTRY`, whether "$t" still reads as
 // the launch whose entry it is wrote it, by the SHA-256 on its fourth line
@@ -202,6 +201,30 @@ const sameFile = `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od 
 // unsaid.
 const skillWrote = `hwrote() { hws=; { read -r hwr && read -r hwr && read -r hwr && read -r hws; } < "$1" || :; [ -n "$hws" ] && ` +
 	`hwr=$(` + copySums + `[ -n "$crs" ] && $crs < "$t" 2> /dev/null) && [ "${hwr%% *}" = "$hws" ]; }; `
+
+// skillChanged ends the name a changed skill's text is set aside by, before the digits
+// (internal/notehelper's changedMark).
+const skillChanged = ".changed-"
+
+// skillSettle is how a skill's file is settled before the person's own is given back ([settling]):
+// a text that is neither that nor a holder's, by its entry ([holdRunSkills]), is somebody's
+// change of the run's skill, SET ASIDE beside it as a copied skill's is ([copyAside]), by eight
+// digits of its SHA-256, or all of them where another text has that name, and said. Prose holds
+// nothing to merge. Where no program here tells a checksum the file goes, said as any other
+// home file's edit is ([heldEdited]).
+func skillSettle() string {
+	return settling(strings.NewReplacer("NOW", heldLook, "STAGE", heldShared+".lockn.", "CHANGED", skillChanged).Replace(
+		// The program named in a subshell: a put-back has a variable of that name.
+		`hzsum() { hxr=$(` + copySums + `[ -n "$crs" ] && $crs < "$1" 2> /dev/null) && hxr=${hxr%% *} && [ -n "$hxr" ]; }; ` +
+			`hsettle() { hzd=; rm -f "$hzbNOW"; [ -f "$1" ] && [ ! -L "$1" ] && ! hsame "$2" "$1" && hzsum "$1" || return 0; ` +
+			`( umask 077; cat < "$1" > "$hzbNOW" ) && hzsum "$hzbNOW" || { echo "crewlet: $4 could not be read, so it was not put back" >&2; return 1; }; ` +
+			`hzd=1 hxs=$hxr hxe=; for f in "$k.d/${o:-.}" "${r:-}"; do [ -f "$f" ] || continue; hxe=1 hws=; ` +
+			`{ read -r hwr && read -r hwr && read -r hwr && read -r hws; } < "$f" || :; [ "$hws" != "$hxs" ] || return 0; done; ` +
+			`[ -n "$hxe" ] || return 0; hxz=${hxs#????????}; for hxn in "${hxs%"$hxz"}" "$hxs"; do hxn=$1CHANGED$hxn; ` +
+			`if hhas "$hxn"; then [ -f "$hxn" ] && [ ! -L "$hxn" ] && hzsum "$hxn" && [ "$hxr" = "$hxs" ] || continue; ` +
+			`else hxt=$1STAGE${hln:-0}; hcopy "$hzbNOW" "$hxt" && hmode "$1" && { [ -z "$hmo" ] || chmod "$hmo" "$hxt"; } && hours && mv -f "$hxt" "$hxn" || { echo "crewlet: $4 was changed during the run and could not be set aside, so it stays" >&2; return 1; }; fi; ` +
+			`hed=; echo "crewlet: $4 was changed during the run, so that text is set aside beside it as ${hxn##*/}" >&2; return 0; done; return 0; }; `))
+}
 
 // skillUnheld is the shell failing the hold of the skill file "$l" names.
 const skillUnheld = `echo "crewlet: $l was not held: its directory takes no new file" >&2; exit 1`
@@ -245,7 +268,7 @@ func releaseRunSkills(dir string, held func(string) string, paths Paths) string 
 	q := shellword.Quote
 	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, paths.Box, heldLeaseReap(),
 		`! hsame "$t" `+q(paths.RunSkillsStaged())+`"/$skn" || printf '%s\n' "$skn" >> `+q(paths.RunSkillsUnchanged())+`; `,
-		sandbox.HomeLeftSkills), "DIR", q(dir),
+		skillSettle(), sandbox.HomeLeftSkills), "DIR", q(dir),
 		"HELD", q(held("")), "SPACE", q(sandbox.SkillNamespace+":"), "GONE", skillDirGone()).Replace(
 		`( ` + sameFile + `skr=0 sks= skp=HELD; for skf in "$skp"*; do { [ -e "$skf" ] || [ -L "$skf" ]; } || continue; ` +
 			`skn=${skf#"$skp"}; skn=${skn%%.*}; case $skn in SPACE?*) ;; *) continue;; esac; ` +
@@ -265,7 +288,7 @@ func dropDeadSkills(dir string) string {
 	old := `hrw=; skold() { { [ -e "$1" ] || [ -L "$1" ]; } || return 1; [ -n "$hrw" ] || { ` + heldNow(`BESIDE$$`) + `; }; ` +
 		heldTime(`"$1"`) + `; ` + heldAge + `; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
 	return strings.NewReplacer("INSIDE", heldShared+skillIn, "BESIDE", shellword.Quote(dir)+"/"+skillNew, "NEW", skillNew,
-		"DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
+		"DROP", dropDeadHold(`"$skl"`, skillSettle()), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
 		"GONE", skillDirGone()).Replace(
 		skillNewGone + old + `for skf in BESIDE*; do ! skold "$skf" || sknew "$skf"; done; ` +
 			`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; for skf in "$sklINSIDE"* "$skd"/NEW*; do ` +
@@ -275,13 +298,17 @@ func dropDeadSkills(dir string) string {
 
 // skillRecord reports whether name is of a record a hold of a skill's file
 // keeps beside it ([heldShared], [heldLock], [skillMade]), or of what a put-back set
-// aside there ([heldAside]).
+// aside there ([heldAside], [skillSettle]): a take names the skill the run changed
+// itself, and would name what was set aside again at every later turn.
 func skillRecord(name string) bool {
+	if sum, is := strings.CutPrefix(name, executorkeep.SkillFile+skillChanged); is {
+		return (len(sum) == 8 || len(sum) == 2*sha256.Size) && strings.Trim(sum, "0123456789abcdef") == ""
+	}
 	if aside, is := strings.CutPrefix(name, executorkeep.SkillFile+heldAside); is {
 		return strings.Trim(aside, ".0123456789") == ""
 	}
 	rest, is := strings.CutPrefix(name, executorkeep.SkillFile+heldShared)
-	return is && (slices.Contains([]string{"", heldNone, heldDirs, ".d", ".lock", skillMade}, rest) ||
+	return is && (slices.Contains([]string{"", heldNone, heldDirs, ".d", ".lock", heldLook, skillMade}, rest) ||
 		slices.ContainsFunc([]string{".lock.", ".lockn.", skillIn}, func(p string) bool { return strings.HasPrefix(rest, p) }))
 }
 

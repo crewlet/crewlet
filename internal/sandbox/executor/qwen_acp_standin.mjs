@@ -12,6 +12,8 @@
 //   QWEN_FAKE_START   the capture answering initialize, session/new and the
 //                     MCP status, in order (the bridge disconnected, then
 //                     connected)
+//   QWEN_FAKE_RELEASE the release it says at initialize that it is, the capture's
+//                     own unless set
 //   QWEN_FAKE_TURN    the capture whose turn session/prompt replays
 //   QWEN_FAKE_HOME    the home Qwen Code records sessions under
 //   QWEN_FAKE_LOG     where the stand-in writes what it saw, a JSON line each,
@@ -214,6 +216,9 @@ function answersTo(capture, method) {
   return capture.filter((m) => m.dir === "in-resp" && ids.has(m.id))
 }
 const sessionOf = (capture) => answersTo(capture, "session/new")[0]?.result?.sessionId ?? ""
+// released is a captured answer to initialize, of the release the test has it be.
+const released = (captured) => env.QWEN_FAKE_RELEASE === undefined ? captured : { ...captured,
+  result: { ...captured.result, agentInfo: { ...captured.result.agentInfo, version: env.QWEN_FAKE_RELEASE } } }
 
 let session = ""
 // handed is how many drains have handed notes; count reads a variable that
@@ -807,7 +812,7 @@ process.stdin.on("data", (chunk) => {
     }
     switch (m.method) {
       case "initialize":
-        answer(m.id, answersTo(start, "initialize")[0], "")
+        answer(m.id, released(answersTo(start, "initialize")[0]), "")
         if (m.params?._meta?.["qwen.daemon.activeWorkHeartbeat"]) {
           log({ heartbeat: m.params._meta["qwen.daemon.activeWorkHeartbeat"] })
           beating = true

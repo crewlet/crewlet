@@ -68,7 +68,7 @@ func engineWithRecords(t *testing.T) (*Engine, *externaltest.Server) {
 // evicted, the fleet's generation or who opened a later one; ask one after another whom they evicted; have the node say
 // nothing of itself where none is ready, or 0 where none was read, or give it the whole budget; wait for a leader to
 // answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard, or tell nobody that
-// it didn't; have the report take a figure it couldn't read for read, or say nothing of it.
+// it didn't; take the emails' log for one that lost records; have the report take a figure it couldn't read for read, or say nothing of it.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv := engineWithRecords(t)
@@ -137,6 +137,13 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if got := strings.Split(unanswered, ", "); len(got) != len(logs) {
 		t.Errorf("a beat with no log that says how it stands names %q as unanswered, want all %d", unanswered, len(logs))
 	}
+	// NOR IS THE EMAILS' LOG ONE THAT LOST RECORDS, which would stop the company's email.
+	s.lostEmail.looking.Lock()
+	lost, unread := len(s.lostEmail.found), s.lostEmail.unread
+	s.lostEmail.looking.Unlock()
+	if lost > 0 || !unread {
+		t.Errorf("of a log without a leader the node says that it lost %d records of emails, and that it couldn't ask: %v", lost, unread)
+	}
 	// SEVEN SECONDS, a look and one read of the queued checks, and the rest for a loaded box.
 	judged, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)
 	defer cancel()
@@ -194,17 +201,17 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	}
 	// ALL ANSWER AGAIN BUT THE ONE THAT NOBODY CAN BE PASSED ON, and none is ready: the others are held as passed until a
 	// beat asks them about that.
-	unread := 0
+	unnamed := 0
 	for i, running := range logs {
 		if !running.domain.ClaimsIdentity() {
-			unread++
+			unnamed++
 			continue
 		}
 		running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1)
 		held[i].Release()
 	}
-	if unread != 1 {
-		t.Fatalf("premise: %d logs claim no identity, want one", unread)
+	if unnamed != 1 {
+		t.Fatalf("premise: %d logs claim no identity, want one", unnamed)
 	}
 	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
 	defer cancel()

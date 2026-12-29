@@ -14,7 +14,8 @@ import (
 // there. What is decided is decided as at every other app: the program says how things
 // are at its own.
 type Jobs struct {
-	// Chat is there for an app that people talk in, where it is the company's chat.
+	// Chat is there for an app that people talk in. Each such app wakes the agents named in a
+	// message there, and is the company's chat where the company names it for that.
 	Chat *Chat
 
 	// CodeHost is there for an app that hosts code (internal/codehost).
@@ -263,8 +264,12 @@ func (h *CodeHost) Written(path string, number int) string {
 }
 
 // Form is one kind of page at an app: its address, with a name in braces where it varies,
-// and how its people write one, of the same names.
-type Form struct{ Address, Shown string }
+// and how its people write one, of the same names. Change is that it is a change's to a
+// repository.
+type Form struct {
+	Address, Shown string
+	Change         bool
+}
 
 // Forms are how links to the host's pages are drawn, and base is where its repositories
 // are. None before the settings that the addresses name have their answers.
@@ -273,13 +278,14 @@ type Form struct{ Address, Shown string }
 // host leads from the issue's address to the change, and what is written says not which.
 func (h *CodeHost) Forms(values Values) (base string, forms []Form) {
 	for _, p := range []struct {
-		page  Template
-		shown string
+		page   Template
+		shown  string
+		change bool
 	}{
-		{h.Issues, "{" + placeRepository + "}#{" + placeNumber + "}"},
-		{h.Changes, h.Shown.String()},
-		{h.Commits, "{" + placeRepository + "}@{" + placeCommit + "}"},
-		{h.Repositories, "{" + placeRepository + "}"},
+		{page: h.Issues, shown: "{" + placeRepository + "}#{" + placeNumber + "}"},
+		{page: h.Changes, shown: h.Shown.String(), change: true},
+		{page: h.Commits, shown: "{" + placeRepository + "}@{" + placeCommit + "}"},
+		{page: h.Repositories, shown: "{" + placeRepository + "}"},
 	} {
 		if p.page.IsZero() {
 			continue
@@ -288,7 +294,7 @@ func (h *CodeHost) Forms(values Values) (base string, forms []Form) {
 		if err != nil {
 			return "", nil
 		}
-		forms = append(forms, Form{Address: address, Shown: p.shown})
+		forms = append(forms, Form{Address: address, Shown: p.shown, Change: p.change})
 		base, _, _ = strings.Cut(address, "{")
 	}
 	return strings.TrimRight(base, "/"), forms

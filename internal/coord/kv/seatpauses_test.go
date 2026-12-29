@@ -132,8 +132,8 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 	}
 	answer := firstPauseAnswer(ctx, t, updates)
 	if want := inSeatOrder("ops", "swe"); !slices.Equal(namesOf(answer), want) {
-		t.Fatalf("the first answer paused %v, want %v: its pass ended "+
-			"before either pause, and an answer that trusted it holds neither",
+		t.Fatalf("the first answer paused %v, want %v: no pass delivered "+
+			"either pause, and an answer that trusted one holds neither",
 			namesOf(answer), want)
 	}
 	for _, u := range answer {
@@ -160,16 +160,17 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 	}
 }
 
-// scriptedKV is a bucket whose passes deliver nothing, and whose watch what the test
-// sends it, in the order sent, and never ends. The index read, the certifying reads
-// and every write are the broker's own.
+// scriptedKV is a bucket whose passes are none of the leader's ([jsapi.ErrOtherCopy]), so its
+// listings read every key by itself, and whose watch delivers what the test sends it, in the
+// order sent, and never ends. The index read, the reads by key and every write are the
+// broker's own.
 type scriptedKV struct {
 	jetstream.KeyValue
 	script chan jetstream.KeyValueEntry
 }
 
 func (k scriptedKV) passUnder(context.Context, []string, bool, jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
-	return map[string]jetstream.KeyValueEntry{}, nil
+	return nil, jsapi.ErrOtherCopy
 }
 
 func (k scriptedKV) watchPast(context.Context, string, uint64) (jetstream.KeyWatcher, error) {

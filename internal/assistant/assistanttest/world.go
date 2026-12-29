@@ -34,7 +34,7 @@ func atlasEntry(id, kind, key, name, state string, facts, relations, sources []a
 // byPerson and byCloud are the two sources the atlas entries cite.
 var (
 	byPerson = map[string]any{"kind": "person", "name": "pm"}
-	byCloud  = map[string]any{"kind": "integration", "name": "google_cloud"}
+	byCloud  = map[string]any{"kind": "integration", "name": "acme_cloud"}
 )
 
 // World is a small company as the routes a write's preview reads answer it,
@@ -136,7 +136,7 @@ func World() map[string]any {
 		// AN INSTALLED APP'S AGENTS TAB: the QA engineer off, and the roles it
 		// offers, under the company revision's tag.
 		"/setup/integrations/hub/access": Entity(`"rev-4"`, map[string]any{
-			"kind": "hub", "name": "Hub", "revision": "rev-4", "syncing": false,
+			"kind": "hub", "name": "Hub", "revision": "rev-4", "unconnected": false, "syncing": false,
 			"options": []any{map[string]any{"lane": "hub", "live": true, "levelled": true, "levels": []any{
 				map[string]any{"id": "20", "name": "Reporter"},
 				map[string]any{"id": "40", "name": "Maintainer",

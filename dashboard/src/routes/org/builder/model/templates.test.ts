@@ -27,7 +27,7 @@ import { reportingForest } from "./reporting.ts";
 import { templateIntent, type TemplateOptions } from "./templates.ts";
 import { countingKeys, fixtureDerived } from "./testkit.ts";
 
-const FOUNDER = { name: "Alex Rivera", account: "acc-founder" } as const;
+const FOUNDER = { name: "Alex Rivera" } as const;
 
 const CASES: readonly (TemplateOptions & { label: string })[] = [
   { label: "New company", template: "new_company", name: "Acme" },
@@ -135,11 +135,7 @@ describe("templates", () => {
       expect(identities.every((id) => typeof id === "string" && id !== "")).toBe(true);
       expect(new Set(identities).size).toBe(identities.length);
       for (const seat of seatsOf(doc)) {
-        if (options.founder && seat.name === options.founder.name) {
-          expect(seat.contact).toEqual({ atlassian_account_id: options.founder.account });
-        } else {
-          expect(seat.contact, seat.name).toBeUndefined();
-        }
+        expect(seat.contact, seat.name).toBeUndefined();
       }
       const keys = [...allSeats(draft)]
         .map(({ seat }) => seat.key)
@@ -198,7 +194,7 @@ describe("templates", () => {
     const { doc } = build({
       template: "new_company",
       name: "Acme",
-      founder: { name: "Chief Executive", account: "alex" },
+      founder: { name: "Chief Executive" },
     });
     expect(doc.roles!.map((r) => [r.name, r.handle, r.manages])).toEqual([
       ["Chief Executive", "chief-executive", ["chief-executive-2"]],
@@ -215,7 +211,7 @@ describe("templates", () => {
       template: "established_company",
       name: "Acme",
       leads: "agents",
-      founder: { name: "Engineering Lead", account: "alex" },
+      founder: { name: "Engineering Lead" },
     });
     const engineering = doc.units!.find((u) => u.name === "Engineering")!;
     expect(engineering.roles!.map((r) => [r.name, r.handle])).toEqual([
@@ -235,15 +231,10 @@ describe("templates", () => {
     expect(
       templateIntent({ template: "empty", name: "Acme", founder: { ...FOUNDER, name: " " } }, keys),
     ).toMatchObject({ ok: false, message: expect.stringContaining("name for your seat") });
-    // The operator's contact identity is optional: the engine admits a human
-    // seat with none, and the person is then reached through the dashboard.
-    const unreached = templateIntent(
-      { template: "empty", name: "Acme", founder: { ...FOUNDER, account: " " } },
-      keys,
-    );
-    expect(unreached.ok).toBe(true);
+    const founded = templateIntent({ template: "empty", name: "Acme", founder: FOUNDER }, keys);
+    expect(founded.ok).toBe(true);
     expect(
-      unreached.ok && unreached.intent.type === "applyTemplate" && unreached.intent.roles[0]!.data,
+      founded.ok && founded.intent.type === "applyTemplate" && founded.intent.roles[0]!.data,
     ).toEqual({ name: "Alex Rivera", handle: "alex-rivera", kind: "human" });
     expect(templateIntent({ template: "established_company", name: "Acme" }, keys)).toMatchObject({
       ok: false,

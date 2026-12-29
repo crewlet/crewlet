@@ -34,6 +34,9 @@ type FileCursor struct {
 	// zero for unknown ([Checkpoint.NewestAt]).
 	NewestAt time.Time
 
+	// Holds is the newest record the rows hold ([NewestConsumed]), zero where they name none.
+	Holds ConsumedRecord
+
 	// AppliedFields names every versioned field the records the copy's rows
 	// on the stream were applied from needed, sorted.
 	AppliedFields []string
@@ -81,13 +84,13 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 		for rows.Next() {
 			var stream, applied string
 			var generation, seq, created, storedAt, newest int64
-			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
+			if err = rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
 				&applied); err != nil {
 				return err
 			}
-			fields, err := decodeFieldNames(applied)
-			if err != nil {
-				return err
+			fields, decodeErr := decodeFieldNames(applied)
+			if decodeErr != nil {
+				return decodeErr
 			}
 			out[stream] = FileCursor{
 				Position: Position{
@@ -99,7 +102,16 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 				AppliedFields:   fields,
 			}
 		}
-		return rows.Err()
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for stream, at := range out {
+			if at.Holds, _, err = (tables{stream: stream}).newestConsumed(ctx, tx); err != nil {
+				return err
+			}
+			out[stream] = at
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}

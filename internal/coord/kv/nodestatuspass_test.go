@@ -51,8 +51,9 @@ func tapAPI(t *testing.T, ns *server.Server) func() []string {
 }
 
 // A NODE STATUS LISTING IS ONE PASS, whatever classes it reads: one key index
-// read and one consumer, filtered at the broker to the classes asked, where a
-// pass per class and the own rows again were four of each in sequence on the
+// read, one consumer beside it that names the bucket's newest message
+// ([jsapi.Leader.IndexAndNewest]), and one filtered at the broker to the classes asked,
+// where a pass per class and the own rows again were four in sequence on the
 // atlas's read. A class not asked is never handed to the caller. A tap on
 // `$JS.API.>` sees every request the listing sends.
 //
@@ -89,9 +90,9 @@ func TestANodeStatusListingIsOnePassWhateverItsClasses(t *testing.T) {
 			indexed++
 		}
 	}
-	if created != 1 || indexed != 1 {
+	if created != 2 || indexed != 1 {
 		t.Errorf("a listing of the own, MCP and model rows created %d consumer(s) and read the key "+
-			"index %d time(s), want one of each: %v", created, indexed, sent)
+			"index %d time(s), want two and one: %v", created, indexed, sent)
 	}
 	if len(got) != 3 {
 		t.Fatalf("the listing answered %d record(s), want the three nodes': %+v", len(got), got)

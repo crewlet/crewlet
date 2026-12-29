@@ -121,7 +121,7 @@ func asJSON(t *testing.T, v any) map[string]any {
 	return out
 }
 
-// Mutation: drop `left_out` from McpCatalogueAnswer, or `from_integration`
+// Mutation: drop `left_out` from McpCatalogueAnswer, or `format`
 // from McpCatalogueInput, and this is red.
 func TestTheWizardReadsWhatTheCatalogueSends(t *testing.T) {
 	t.Parallel()

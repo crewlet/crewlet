@@ -120,6 +120,16 @@ const (
 	// checkpoint the end looks ordinary and the caught-up term is true.
 	SkipLogDiverged SkipReason = "log_diverged"
 
+	// SkipReadBefore — this node had read more of a log than its rows and the log now
+	// hold ([ErrReadBefore]). Its newest snapshot may be the one copy of that, and a take
+	// would rotate it away.
+	SkipReadBefore SkipReason = "read_before"
+
+	// SkipUnjudged — this node's rows came with a peer's snapshot, and what it had read before
+	// isn't held against them yet ([Health.Unjudged]). A copy of them says that this node had read
+	// as far as the donor, and the newest word counts, so its next start would ask about nothing.
+	SkipUnjudged SkipReason = "unjudged"
+
 	// SkipGenerationPassed — a peer re-anchored a log past this node's rows
 	// ([ErrGenerationPassed]). Nobody can adopt a copy of them, and it would take
 	// the room this node needs for that peer's snapshot. The caught-up terms say
@@ -142,8 +152,8 @@ const (
 // SkipReasons are every reason, so an operator surface can enumerate them.
 var SkipReasons = []SkipReason{
 	SkipLagging, SkipUnhydrated, SkipSoleNode,
-	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged,
-	SkipGenerationPassed, SkipRecreated, SkipFailed,
+	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged, SkipReadBefore,
+	SkipUnjudged, SkipGenerationPassed, SkipRecreated, SkipFailed,
 }
 
 // Valid reports whether a skip reason off the wire is one this build knows.
@@ -181,6 +191,10 @@ type DomainPosition struct {
 	// NewestStoredAt is the newest broker instant the rows consumed up to Seq, zero
 	// where the file does not know ([Checkpoint.NewestAt]).
 	NewestStoredAt time.Time `json:"newest_stored_at,omitzero"`
+
+	// Holds is the newest record the rows hold, at Seq or below it where only reads' barriers came after, zero
+	// where they name none ([FileCursor.Holds]).
+	Holds ConsumedRecord `json:"holds,omitzero"`
 
 	// RecordFields names the versioned fields of the records the rows were
 	// APPLIED from, as the copy's checkpoint row records them ([FileCursor]).
@@ -442,6 +456,14 @@ func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 		return Manifest{}, err
 	}
 
+	// ONCE MORE, SINCE THE ROWS CAN HAVE BEEN REPLACED after the gate and before the copy.
+	for _, reg := range s.deps.Domains {
+		if err = saysWhatItRead(reg.Domain.Name(), reg.Health()); err != nil {
+			discard()
+			return Manifest{}, err
+		}
+	}
+
 	// The checksum covers the scrubbed bytes, the file actually sent.
 	digest, err := store.FileDigest(ctx, part)
 	if err != nil {
@@ -529,6 +551,7 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 
 			CheckpointStoredAt: at.StoredAt,
 			NewestStoredAt:     at.NewestAt,
+			Holds:              at.Holds,
 		}
 		// The stream's bounds are advisory, from live health because the
 		// file cannot know them.
@@ -541,6 +564,21 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 		positions[reg.Domain.Name()] = pos
 	}
 	return positions, nil
+}
+
+// saysWhatItRead refuses a copy whose manifest would end the question of what this node had read of name.
+func saysWhatItRead(name string, h Health) error {
+	switch {
+	case h.ReadBefore:
+		return &ErrSkipped{Reason: SkipReadBefore, Detail: fmt.Sprintf(
+			"this node had read more of %s than its rows and the log now hold, and its newest "+
+				"snapshot may be the one copy of that, which a new one would replace", name)}
+	case h.Unjudged:
+		return &ErrSkipped{Reason: SkipUnjudged, Detail: fmt.Sprintf(
+			"this node's rows of %s came with a peer's snapshot, and a heartbeat hasn't held yet against them what "+
+				"this node had read before, which a copy of them would hide", name)}
+	}
+	return nil
 }
 
 // gate is the preconditions of a take, cheapest first.
@@ -584,6 +622,9 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 					"continue — a copy would hand a recipient rows that disagree "+
 					"with the log at the position it resumes from",
 				name, h.Position.Seq)}
+		}
+		if err = saysWhatItRead(name, h); err != nil {
+			return err
 		}
 		// And a log that went on without these rows, which stay drained and near
 		// its end until they have owed a record for [StallGrace].
@@ -750,6 +791,28 @@ func (s *Snapshotter) current(m Manifest) bool {
 	return true
 }
 
+// snapshotPrefix is what the name of every file of a snapshot begins with.
+const snapshotPrefix = "snapshot-"
+
+// SnapshotFiles is every file of a snapshot in dir, a manifest and an unfinished copy alike, and nothing else that
+// lies there. None for a directory that doesn't exist.
+func SnapshotFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) || dir == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("statelog: read %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), snapshotPrefix) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
+}
+
 // rotate removes every snapshot but the newest SnapshotsKept.
 func (s *Snapshotter) rotate(ctx context.Context, keep string) {
 	entries, err := os.ReadDir(s.deps.Dir)
@@ -762,7 +825,7 @@ func (s *Snapshotter) rotate(ctx context.Context, keep string) {
 		}
 		name := filepath.Join(s.deps.Dir, e.Name())
 		base := strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".db")
-		if base == keep || !strings.HasPrefix(filepath.Base(base), "snapshot-") {
+		if base == keep || !strings.HasPrefix(filepath.Base(base), snapshotPrefix) {
 			continue
 		}
 		if err := os.Remove(name); err != nil {

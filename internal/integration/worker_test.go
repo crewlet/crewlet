@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -346,7 +345,7 @@ func TestAttemptsAccumulateAcrossPasses(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{
 		kind:     KindSSH,
-		findings: []Finding{{Kind: FindingGrantPending, Subject: "ceo"}},
+		findings: []Finding{{Kind: FindingIngressPending, Subject: "ceo"}},
 	}
 	store := newStore()
 
@@ -427,38 +426,6 @@ func TestARegistrationNeedsAReconciler(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "Registration.Reconciler") {
 		t.Fatalf("New = %v, want a refusal that names the reconciler", err)
-	}
-}
-
-// Surfaces are converged in the canonical order however the config listed
-// them, so two nodes with one company agree and a status listing does not
-// reshuffle when the duty moves.
-//
-// THE ORDER IS [ConvergeOrder], NOT [Kinds], and the fixture must hold a pair
-// that tells them apart: Confluence and SSH sort identically under both.
-// Atlassian before Jira is that pair, and a real dependency: Atlassian CREATES
-// the service account Jira's pass checks for. In reading order a reconnect
-// showed "Action required" and a 401 until Atlassian's pass ran.
-func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
-	w, err := New(Options{
-		Store: newStore(),
-		Registrations: []Registration{
-			{Reconciler: &fakeReconciler{kind: KindSSH}},
-			{Reconciler: &fakeReconciler{kind: KindJira}},
-			{Reconciler: &fakeReconciler{kind: KindConfluence}},
-			{Reconciler: &fakeReconciler{kind: KindAtlassian}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	want := []Kind{KindAtlassian, KindJira, KindConfluence, KindSSH}
-	var order []Kind
-	for _, reg := range w.registered(nil) {
-		order = append(order, reg.kind())
-	}
-	if !slices.Equal(order, want) {
-		t.Fatalf("order is %v, want %v", order, want)
 	}
 }
 
@@ -803,8 +770,8 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	const base = "https://now.example.com"
 	const stale = "https://old.example.com"
 
-	// The address a person set the lounge up against, already on the row, and a
-	// surface with no inbound address at all.
+	// The address a person set the lounge up against, already on the row, a desk
+	// whose pass registers its own, and a surface with no inbound address at all.
 	store := newStore(
 		State{Kind: "lounge", Module: "lounge", Endpoint: stale},
 		State{Kind: KindSSH},
@@ -950,18 +917,14 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		start string
 		want  string
 	}{
-		// A pass registers the delivery, so where it ran IS where the
-		// registration points.
-		"engine-registered takes the current address": {
-			kind: KindConfluence, start: "https://old.example.com", want: "https://now.example.com",
-		},
 		// Nothing delivers to an address, so none is recorded: one would be
 		// a false alarm waiting for the public base to move.
 		"a surface with no inbound records none": {
 			kind: KindSSH, start: "", want: "",
 		},
 		// WHO KEEPS A MODULE'S IS THE MODULE'S TO SAY, and its next version may
-		// say something else.
+		// say something else. Where a pass registers the delivery, the address it
+		// ran against IS where the registration points.
 		"a module that registers it takes the current one": {
 			kind: "stripe", reg: module(IngressEngine), start: "https://typed.example.com", want: "https://now.example.com",
 		},
@@ -980,7 +943,7 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			state := State{Kind: tc.kind, Endpoint: tc.start}
-			StampEndpoint(&state, tc.reg.ingress(tc.kind), "https://now.example.com")
+			StampEndpoint(&state, tc.reg.ingress(), "https://now.example.com")
 			if state.Endpoint != tc.want {
 				t.Errorf("Endpoint = %q, want %q", state.Endpoint, tc.want)
 			}
@@ -1014,35 +977,38 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 
 // THE DUTY IS RE-CLAIMED BEFORE EACH SURFACE, not sampled once per tick.
 //
-// The claim's TTL is a small multiple of the tick interval, and the sweep
-// makes network calls to every configured surface in turn — so a tick across
-// eight vendors outlives it easily, and a duty that lapsed mid-tick means a
-// second node is already reconciling the surfaces this one has not reached.
+// The claim's TTL covers one pass, and a sweep of more surfaces than are
+// visited at once waits for a place, so it outlives that easily: a duty that
+// lapsed mid-sweep means a second node is already reconciling the surfaces
+// this one has not reached.
 //
 // The re-claim sits past the not-due check, so a tick with nothing to do
 // makes none of them.
 func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	var claims int
-	// Held for the first two asks — the tick's own, and the first
-	// surface's — then lost, as a lapsed TTL looks from here.
-	claim := func(context.Context) (bool, error) {
-		claims++
-		return claims <= 2, nil
-	}
-	first := &fakeReconciler{kind: KindSSH}
-	second := &fakeReconciler{kind: "desk"}
+	// WITH THE FIRST AND BESIDE IT: what rests on a surface is visited in its place, anything
+	// else in one of its own, and the duty is claimed again before either.
+	for _, base := range []Kind{"", KindSSH} {
+		var claims int
+		// Held for the first two asks — the tick's own, and the first
+		// surface's — then lost, as a lapsed TTL looks from here.
+		claim := func(context.Context) (bool, error) {
+			claims++
+			return claims <= 2, nil
+		}
+		first, second := &fakeReconciler{kind: KindSSH}, &fakeReconciler{kind: "desk"}
+		w := at(t, now, newStore(), claim, Registration{Reconciler: first})
+		w.connections = func([]State) []Registration {
+			return []Registration{{Reconciler: second, Module: "desk", RestsOn: base}}
+		}
+		w.Tick(context.Background())
 
-	w := at(t, now, newStore(), claim, Registration{Reconciler: first})
-	w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
-	w.Tick(context.Background())
-
-	if first.count() != 1 {
-		t.Errorf("the first surface ran %d times, want 1", first.count())
-	}
-	if second.count() != 0 {
-		t.Errorf("the second surface ran after the duty was lost: %d passes",
-			second.count())
+		if first.count() != 1 {
+			t.Errorf("before one that rests on %q the first surface ran %d times, want 1", base, first.count())
+		}
+		if second.count() != 0 {
+			t.Errorf("one that rests on %q ran after the duty was lost: %d passes", base, second.count())
+		}
 	}
 }
 

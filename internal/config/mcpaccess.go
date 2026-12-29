@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHICH AGENTS AN MCP SERVER REACHES, decided by one grant on its entry:
@@ -18,10 +17,7 @@ import (
 //
 // A seat's `mcp_env` block is VALUES ONLY and grants nothing, so one for a
 // server that does not reach the seat is refused ([Company.validateMCPAccess]).
-//
-// A SERVER BOUND TO A VENDOR'S PER-SEAT CREDENTIAL reaches the seats on at that
-// integration (`roles[].integrations.<lane>.enabled`) and takes no `access`:
-// two switches for one grant would disagree. See adr/0076-an-mcp-server-reaches-an-agent-through-one-grant-on-its-entry.md.
+// See adr/0076-an-mcp-server-reaches-an-agent-through-one-grant-on-its-entry.md.
 
 // MCPAccess is the agent seats an MCP server reaches ([MCPServer.Access]).
 //
@@ -53,14 +49,11 @@ const (
 	MCPReachUnit MCPReachReason = "unit"
 	// MCPReachSeat is a seat `access.seats` names.
 	MCPReachSeat MCPReachReason = "seat"
-	// MCPReachIntegration is a seat on at the integration whose per-seat
-	// credential the server reads.
-	MCPReachIntegration MCPReachReason = "integration"
 )
 
 // MCPReachReasons is the closed set, in the order a reader is told them.
 func MCPReachReasons() []MCPReachReason {
-	return []MCPReachReason{MCPReachEveryAgent, MCPReachUnit, MCPReachSeat, MCPReachIntegration}
+	return []MCPReachReason{MCPReachEveryAgent, MCPReachUnit, MCPReachSeat}
 }
 
 // Valid reports whether r is one of [MCPReachReasons].
@@ -69,9 +62,8 @@ func (r MCPReachReason) Valid() bool { return slices.Contains(MCPReachReasons(),
 // MCPReach is why a server reaches one seat.
 type MCPReach struct {
 	Reason MCPReachReason
-	// Via names what grants it: for [MCPReachUnit], the key of the unit in
-	// `access.units` nearest the seat, and for [MCPReachIntegration], the lane
-	// the seat is on at (the first, sorted). Empty otherwise.
+	// Via is, for [MCPReachUnit], the key of the unit in `access.units` nearest
+	// the seat. Empty otherwise.
 	Via string
 }
 
@@ -82,20 +74,12 @@ type MCPReach struct {
 //
 // A human seat is reached by nothing: it runs no tools. The seat is the one the
 // engine runs ([org.Organization] as built), which carries where it sits
-// ([org.Role.UnitKeys]) and its lanes ([org.Role.AccessLanes]).
+// ([org.Role.UnitKeys]).
 //
 // A seat both named and left out is reached: `seats` is the more particular.
 // Admission refuses that pair, so only a stored revision holds it.
 func (m *MCPServer) Reach(seat *org.Role) (MCPReach, bool) {
 	if seat == nil || !seat.IsAgent() {
-		return MCPReach{}, false
-	}
-	if bound := m.SeatBindings(); len(bound) > 0 {
-		for _, lane := range seat.AccessLanes {
-			if slices.ContainsFunc(bound, func(k BoundSeatKey) bool { return k.Kind == SeatCredentialKind(lane) }) {
-				return MCPReach{Reason: MCPReachIntegration, Via: lane}, true
-			}
-		}
 		return MCPReach{}, false
 	}
 	a := m.Access
@@ -117,52 +101,17 @@ func (m *MCPServer) Reach(seat *org.Role) (MCPReach, bool) {
 	return MCPReach{}, false
 }
 
-// grantLanes is every integration lane whose seats a server bound to a vendor's
-// per-seat credential reaches, sorted; empty for any other server.
-func (m *MCPServer) grantLanes() []string {
-	bound := m.SeatBindings()
-	var out []string
-	for _, lane := range SeatAccessLanes() {
-		if slices.ContainsFunc(bound, func(k BoundSeatKey) bool { return k.Kind == SeatCredentialKind(lane) }) {
-			out = append(out, lane)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// markAccessLanes records on each agent seat of o the integration lanes its
-// authored seat is on at ([org.Role.AccessLanes]): what [MCPServer.Reach]
-// grants a server bound to a vendor's per-seat credential by.
-func (c *Company) markAccessLanes(o *org.Organization) {
-	for role := range c.EachRole() {
-		seat := o.Role(role.IdentityKey())
-		if seat == nil || !seat.IsAgent() {
-			continue
-		}
-		var lanes []string
-		for _, lane := range role.seatLanes() {
-			if role.SeatAccessEnabled(lane) {
-				lanes = append(lanes, lane)
-			}
-		}
-		slices.Sort(lanes)
-		seat.AccessLanes = lanes
-	}
-}
-
 // validateMCPAccess holds every grant to what the chart holds, and every field
 // that hands a seat a server's values or tools to a seat the server reaches.
 //
-//   - `access` on a server bound to a vendor's per-seat credential is refused.
 //   - Each `access` name is a unit's key or an AGENT seat's handle, once, and no
 //     seat is both named and left out. Removing a seat or unit a grant still
 //     names is refused, so a later one taking its handle is never granted by it.
 //   - A seat's or unit's `mcp_env` block and an executor box's listing are
 //     refused where the server does not reach the seat: each reads as a grant.
 //
-// It reads the grant ([MCPServer.Reach]) whether or not the server is on; a block
-// the engine reads by its own name is exempt. ADMISSION rule: breaking it warns.
+// It reads the grant ([MCPServer.Reach]) whether or not the server is on.
+// ADMISSION rule: breaking it warns.
 func (c *Company) validateMCPAccess(o *org.Organization) error {
 	var p problems
 	servers := map[string]*MCPServer{}
@@ -182,14 +131,15 @@ func (c *Company) validateMCPAccess(o *org.Organization) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(role.MCPEnv)) {
 			server, declared := servers[name]
-			if !declared || engineReadsMCPEnv(name) {
+			if !declared {
 				continue
 			}
 			if _, reached := server.Reach(seat); !reached {
 				p.add(entry(at(path, "mcp_env"), name), ErrConflict,
-					"%s, so nothing reads this block: an mcp_env block holds the values a "+
-						"server the seat already gets is started with, and grants nothing. %s",
-					server.unreached(fmt.Sprintf("seat %q", seat.Handle())), server.grantRemedy("the seat"))
+					"%q is not granted to seat %q, so nothing reads this block: an mcp_env block holds "+
+						"the values a server the seat already gets is started with, and grants nothing. "+
+						"Grant it to the seat in the server's access, or remove the entry",
+					server.Name, seat.Handle())
 			}
 		}
 		if role.Sandbox == nil {
@@ -202,9 +152,9 @@ func (c *Company) validateMCPAccess(o *org.Organization) error {
 			}
 			if _, reached := server.Reach(seat); !reached {
 				p.add(idx(at(path, "sandbox.mcp.servers"), j), ErrConflict,
-					"%s, so its executor box is not given it: a box holds only a server the "+
-						"seat is granted. %s", server.unreached(fmt.Sprintf("seat %q", seat.Handle())),
-					server.grantRemedy("the seat"))
+					"%q is not granted to seat %q, so its executor box is not given it: a box holds "+
+						"only a server the seat is granted. Grant it to the seat in the server's access, "+
+						"or remove the entry", server.Name, seat.Handle())
 			}
 		}
 	}
@@ -224,17 +174,17 @@ func (c *Company) validateMCPAccess(o *org.Organization) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(unit.MCPEnv)) {
 			server, declared := servers[name]
-			if !declared || engineReadsMCPEnv(name) {
+			if !declared {
 				continue
 			}
 			if slices.ContainsFunc(agents, func(r *org.Role) bool { _, ok := server.Reach(r); return ok }) {
 				continue
 			}
 			p.add(entry(at(path, "mcp_env"), name), ErrConflict,
-				"%s, so nothing reads this block: a unit's mcp_env block holds values for its "+
-					"own agent seats a server already reaches, and grants nothing. %s",
-				server.unreached(fmt.Sprintf("any agent seat of unit %q", built.Key())),
-				server.grantRemedy("the unit"))
+				"%q is not granted to any agent seat of unit %q, so nothing reads this block: a "+
+					"unit's mcp_env block holds values for its own agent seats a server already "+
+					"reaches, and grants nothing. Grant it to the unit in the server's access, or "+
+					"remove the entry", server.Name, built.Key())
 		}
 	}
 	return p.err()
@@ -243,14 +193,6 @@ func (c *Company) validateMCPAccess(o *org.Organization) error {
 // validateAccess holds one server's `access`, written at path, to names the
 // chart o holds; see [Company.validateMCPAccess].
 func (m *MCPServer) validateAccess(p *problems, path Path, o *org.Organization) {
-	if lanes := m.grantLanes(); len(lanes) > 0 {
-		p.add(path, ErrConflict,
-			"this server reads each agent's own %s credential, so the agents it reaches are "+
-				"the ones on at %s (roles[].integrations.<lane>.enabled), the one place that "+
-				"grant is made: remove access, and turn agents on or off at the integration",
-			words.And(kindsOf(m.SeatBindings())), words.Or(lanes))
-		return
-	}
 	a := m.Access
 	seat := func(list string, j int, handle string) {
 		here := idx(at(path, list), j)
@@ -300,36 +242,6 @@ func (m *MCPServer) validateAccess(p *problems, path Path, o *org.Organization) 
 	once("except", a.Except)
 }
 
-// unreached says that the server does not reach who.
-func (m *MCPServer) unreached(who string) string {
-	if lanes := m.grantLanes(); len(lanes) > 0 {
-		return fmt.Sprintf("%q reaches only the agent seats on at %s, and not %s",
-			m.Name, words.Or(lanes), who)
-	}
-	return fmt.Sprintf("%q is not granted to %s", m.Name, who)
-}
-
-// grantRemedy is what to do about a field naming a server that does not reach
-// whom (the seat, the unit).
-func (m *MCPServer) grantRemedy(whom string) string {
-	if lanes := m.grantLanes(); len(lanes) > 0 {
-		return fmt.Sprintf("Turn %s on at %s, or remove the entry", whom, words.Or(lanes))
-	}
-	return fmt.Sprintf("Grant it to %s in the server's access, or remove the entry", whom)
-}
-
-// kindsOf is the integrations a server's bound keys belong to, each once, sorted.
-func kindsOf(bound []BoundSeatKey) []string {
-	var out []string
-	for _, k := range bound {
-		if !slices.Contains(out, k.Kind) {
-			out = append(out, k.Kind)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // accessAdvisories warns of a server whose `access` reaches no agent seat: no
 // agent is offered its tools, a per-agent server starts nothing, and a shared
 // one still starts its one instance.
@@ -338,7 +250,7 @@ func (c *Company) accessAdvisories() []Warning {
 	var out []Warning
 	for i := range c.MCPServers {
 		server := &c.MCPServers[i]
-		if server.Access == nil || len(server.grantLanes()) > 0 {
+		if server.Access == nil {
 			continue
 		}
 		reached := false

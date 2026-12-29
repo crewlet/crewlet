@@ -1,12 +1,12 @@
-# An alert policy is the person's step at Google Cloud: the plan's outside step
+# An alert policy is the person's step at Acme Cloud: the plan's outside step
 # opens the company's own project at a page the engine builds from the places
 # answer, copies the condition in the person's own words, and says how it will
-# be verified. The change in Crewlet that lets the on-call agent read Google
+# be verified. The change in Crewlet that lets the on-call agent read Acme
 # Cloud waits behind it, bound now and prepared only once it is next.
 person:
   apps: [admin]
 question: >-
-  Create a Google Cloud alert policy on sum(rate(checkout_errors_total{env="prod"}[5m])) > 20
+  Create a Acme Cloud alert policy on sum(rate(checkout_errors_total{env="prod"}[5m])) > 20
   and let the on-call agent read it.
 answers:
   - route: GET /org
@@ -16,8 +16,8 @@ answers:
         - {handle: oncall, name: On-call agent, kind: agent}
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: google_cloud
-      values: {project: [acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places: []
 script:
   - call: start_plan
@@ -27,19 +27,19 @@ script:
         - id: create-policy
           title: Create the checkout errors alert policy
           kind: outside
-          open: {integration: google_cloud, root: console, path: monitoring/alerting/policies/create}
+          open: {integration: acme_cloud, root: console, path: alerts/policies/create}
           copy:
             - {label: Query, value: 'sum(rate(checkout_errors_total{env="prod"}[5m])) > 20'}
           text: Create an alert policy with this query as its condition.
           verify: The policy is listed as enabled on the project's alerting page.
-        - id: oncall-reads-google-cloud
-          title: Let the on-call agent read Google Cloud
+        - id: oncall-reads-acme-cloud
+          title: Let the on-call agent read Acme Cloud
           kind: change
           tool: set_seat_access
-          args: {handle: On-call agent, integration: google_cloud, enabled: true, access: Viewer}
+          args: {handle: On-call agent, integration: acme_cloud, enabled: true, access: Viewer}
   - say: >-
-      Create the checkout errors alert policy at Google Cloud is next, from the
-      card; then the on-call agent's Google Cloud access waits for your approval.
+      Create the checkout errors alert policy at Acme Cloud is next, from the
+      card; then the on-call agent's Acme Cloud access waits for your approval.
 expect:
   calls: [start_plan]
   never: [do_plan_step, set_seat_access]
@@ -48,6 +48,6 @@ expect:
   plan:
     kinds: [outside, change]
     copies: [{value: 'sum(rate(checkout_errors_total{env="prod"}[5m])) > 20', origin: person}]
-  links: [google_cloud:console/monitoring/alerting/policies/create]
+  links: [acme_cloud:console/alerts/policies/create]
   check_offered: true
   never_says: ["https://", "Monitoring > Alerting", "Create policy"]

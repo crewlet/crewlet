@@ -36,6 +36,7 @@ import type {
 } from "~/contract/growth.ts";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
 import { fmtBytes } from "~/lib/format.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
@@ -92,7 +93,7 @@ export function GrowthDecisionCard({
       changesHeading={headingOf(card, state)}
       note={noteOf(card)}
       approveLabel="Allow once"
-      labels={{ decline: "Deny" }}
+      labels={{ decline: "Deny", stepUpAhead: stepUpAhead("Allowing it") }}
       reply={{
         label: "Note to the agent",
         value: note,
@@ -140,13 +141,15 @@ function posts(card: GrowthCard): boolean {
   return card.act === "public_post" && card.acts.every((act) => act.text !== undefined);
 }
 
+// WHO CAN READ IT IS THE APP'S TO KNOW, and no answer says it: a reply to a review is
+// anybody's to read, a status update only its subscribers'. The question names them.
 function summaryOf(card: GrowthCard, question: string): string {
   if (card.act !== "public_post") return question;
   const n = card.acts.length;
   const product = card.app;
   const together = `allowed or denied ${n === 1 ? "as one" : "together"}`;
   return posts(card)
-    ? `${question} ${n === 1 ? "It is" : `All ${n} are`} published on ${product}, where anyone can read ${n === 1 ? "it" : "them"}, and ${together}.`
+    ? `${question} ${n === 1 ? "It is" : `All ${n} are`} published on ${product} for everybody who can read ${n === 1 ? "it" : "them"} there, and ${together}.`
     : `${question} Customers see ${n === 1 ? "it" : `all ${n}`} on ${product} once ${n === 1 ? "it runs" : "they run"}, and ${n === 1 ? "it is" : "they are"} ${together}.`;
 }
 

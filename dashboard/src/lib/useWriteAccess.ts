@@ -30,7 +30,7 @@
  *    change the engine DOES offer without the app (answering an ask you were
  *    asked) is never held by it;
  *  - NOT SERVED — the engine does not make this change for this person at
- *    all: a company whose tracker is Jira has no Worklet to write to, and a caller
+ *    all: a company whose tracker is another has no Worklet to write to, and a caller
  *    the authority table admits to it under no object at all is not offered
  *    it. `viewer.acts` is the engine's own list, never a guess from the
  *    tool's name or from the access;

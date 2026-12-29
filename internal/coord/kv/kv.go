@@ -186,15 +186,18 @@
 // copy. One whose volume failed is written no more and goes on delivering what held
 // then, as live: a seat reads as held by a node long gone. So a pass has a consumer
 // that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
-// it delivers, a removal's marker too, the leader held while the listing ran. Nothing is
-// mended in a pass: one that did not come to its end is thrown away for another, and
-// after [passesMost] every key the index names is read by itself ([answerUnder]).
+// it delivers, a removal's marker too, the leader held as the listing ran. One that did
+// not come to its end is thrown away for another, and after [passesMost] every key the
+// index names is read by itself ([answerUnder]).
 //
 // A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
 // cut off, and the others elect another after four; for as long as its disk hangs where
-// that is why. So the index is taken only from a leader that heard from a majority within
-// the last three seconds, and until it hears from EVERY member a pass must reach the
-// index's last revision ([jsapi.Index], [jsapi.Pass]), which an older leader's copy doesn't.
+// that is why, taken out of the group meanwhile too, when no answer names it any more. So the
+// index is taken only from a leader that heard from a majority within the last three seconds,
+// and a pass ALWAYS SHOWS THAT ITS COPY REACHES the index's last revision ([jsapi.Pass]),
+// which an older leader's doesn't: by the bucket's newest message, read beside the keys asked
+// for, or by a heartbeat. One both deliver to is lost too ([jsapi.ErrLedBefore]). LEFT IS A
+// KEY READ BY ITSELF after passes lost to something else: its answer may be the older one's.
 //
 // ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
 // the pass, so a lease delivered RELEASED or lapsed is asked for again
@@ -214,7 +217,9 @@
 // the pages overlap ([jsapi.Leader.Subjects]), since a key removed before a
 // page boundary shifts the next page back across it. Each named key the pass
 // did not deliver is read by itself from the leader ([certify],
-// [leaderReader]). While a group has no leader, every member answers from its
+// [leaderReader]), and is absent by an index at least as late as the first
+// ([leaderReader.gone]): keys age and are removed all the time, so a listing
+// does not begin again for one. While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.

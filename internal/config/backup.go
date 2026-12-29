@@ -194,12 +194,12 @@ func checkKept(p *problems, path Path, last, lastDefault int, daily *int, dailyD
 	}
 }
 
-// holds reports whether files, where the company's own are, could lie in the part of
+// Holds reports whether files, where the company's own are, could lie in the part of
 // the bucket one node has to itself, `<prefix><node id>/`. IT ENDS THE UPLOADS IT FINDS
 // THERE AND REMOVES FILES NO COPY OF ITS OWN HOLDS, which a live one's would be.
-func (o BackupOffsite) holds(files S3Bucket) bool {
-	return strings.TrimSuffix(o.S3.Endpoint, "/") == strings.TrimSuffix(files.Endpoint, "/") &&
-		o.S3.Bucket == files.Bucket && strings.HasPrefix(files.Prefix+filesUnder, o.S3.Prefix)
+func (o BackupOffsite) Holds(files StoreObjects) bool {
+	return o.On() && files.BackendOrDefault() == ObjectBackendS3 && o.S3.server() == files.S3.server() &&
+		o.S3.Bucket == files.S3.Bucket && strings.HasPrefix(files.S3.Prefix+filesUnder, o.S3.Prefix)
 }
 
 // filesUnder starts the name of each of the company's files after the prefix
@@ -235,7 +235,7 @@ func (o BackupOffsite) validate(path Path, files StoreObjects) error {
 		p.add(at(s3, "prefix"), ErrOutOfRange, "is %d bytes; it can be at most %d, so each key in the bucket "+
 			"has room for what goes after it", n, MaxBackupPrefixBytes)
 	}
-	if o.On() && files.BackendOrDefault() == ObjectBackendS3 && o.holds(files.S3) {
+	if o.Holds(files) {
 		p.add(at(s3, "prefix"), ErrConflict, "starts the names store.objects.s3 gives the company's files, "+
 			"which a node could take for copies of its own and remove. Give the backups a prefix beside "+
 			"the files', such as backups/, or better a bucket")

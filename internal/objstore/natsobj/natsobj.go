@@ -335,6 +335,15 @@ const (
 // them.
 const MessageBytes = 128 << 10
 
+// RoomFor is the most of the bucket's reservation that so many objects, of so many
+// bytes between them, take: what has to be free of it for all of them to go in.
+//
+// A 512th OF THEIR BYTES beside them, for what the broker stores with each piece
+// (its subject, [objectHeader] and its own record, 161 bytes to a [MessageBytes]), and
+// A KIBIBYTE FOR EACH OBJECT: its last piece, which may be all but empty, and the
+// metadata that names it, half a KiB between them.
+func RoomFor(objects int, bytes int64) int64 { return bytes + bytes/512 + int64(objects)<<10 }
+
 // putHeldBytes is what a put holds beside its buffer, its publisher and its
 // state, which its buffer is charged with: a put of a few bytes is a put all
 // the same.

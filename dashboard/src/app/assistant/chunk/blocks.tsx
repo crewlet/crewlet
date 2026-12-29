@@ -22,7 +22,7 @@
  *
  * EVERY CARD IS THE ENGINE'S: built from tool results and its own route
  * table, never from the model's words. Only prose is the model's, and no
- * address it writes is opened (`ASSISTANT_WORDS` in `lib/markdown.ts`): a link
+ * address it writes is opened (`MODEL_WORDS` in `lib/markdown.ts`): a link
  * is live only where the dashboard built it, and no picture is fetched. A card
  * this build cannot draw is a sentence saying so.
  */
@@ -84,7 +84,7 @@ import {
   type RunPending,
 } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
-import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
+import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
 import { accessNames, youNeedWords } from "~/lib/access.ts";
 import { remedyFor } from "~/lib/authorityRemedy.ts";
@@ -93,6 +93,7 @@ import { href as hrefOf, useIsShowing } from "../../router.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { pageActionPreview, usePageSnapshot, type PageActionPreview } from "../context.ts";
 import { changedNothing, type ActionLocal, type ActionLocalState } from "./pageActions.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { DraftFile } from "./DraftFile.tsx";
 import { drawPhrase, drawValue } from "./changeValue.tsx";
 import { phraseText } from "./phrase.ts";
@@ -455,7 +456,7 @@ export function ReplyProse({ text, dimmed = false }: { text: string; dimmed?: bo
   // A SILENT ROUND IS STORED as an empty message its cards hang from, and
   // draws nothing of its own, streaming or not.
   if (text.trim() === "") return null;
-  return <ProseBlock dimmed={dimmed}>{renderMarkdown(text, ASSISTANT_WORDS)}</ProseBlock>;
+  return <ProseBlock dimmed={dimmed}>{renderMarkdown(text, MODEL_WORDS)}</ProseBlock>;
 }
 
 /**
@@ -747,9 +748,10 @@ function Proposal({
       approveBlocked={screen?.blocked ?? undefined}
       approveLabel={proposal.approve_label}
       // WHAT APPROVING INVOLVES, said before the press: the engine's own
-      // step-up flag (the identity check the approval will ask for) and the
+      // step-up flag (the identity check the approval may ask for) and the
       // proposal's expiry, after which the engine refuses the approval.
       stepUp={proposal.step_up === true}
+      labels={{ stepUpAhead: stepUpAhead("Approving") }}
       expiresAt={proposal.expires_at}
       onApprove={() => on.approve(proposal)}
       onDecline={() => on.decline(proposal)}

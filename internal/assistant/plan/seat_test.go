@@ -12,24 +12,23 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/ssh"
 )
 
-// seated is Google Cloud's setup, turned on and signed in, with the goal SRE at
+// seated is the desk's setup, turned on and signed in, with the goal SRE at
 // Operate: what the person asked for, read as the engine reads SRE's row with read.
 func seated(read plan.SeatRead) plan.Input {
-	in := cloudSetup(true)
+	in := siteSetup(true)
 	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"sign_in": {Outcome: wire.PlanCheckDone, Said: "Somebody has signed in."}}}
 	in.Agent = func(handle, name string) wire.Link {
-		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/google_cloud/agents/" + handle}
+		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/desk/agents/" + handle}
 	}
-	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "desk", LaneName: "Acme Desk",
 		Level: "operate", LevelName: "Operate"}
-	read.Integration = "Google Cloud"
+	read.Integration = "Acme Desk"
 	read.Listed = []string{"acme-api", "acme-web"}
 	read.Levelled, read.Scoped, read.ScopeRequired = true, true, true
 	in.SeatRead = read
@@ -45,7 +44,7 @@ func seated(read plan.SeatRead) plan.Input {
 // the row is Refused or the agent is off, and this fails.
 func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 	t.Parallel()
-	const before = "guide-connect-atlassian-first=done enabled=done sign_in=done "
+	const before = "guide-connect-acme-cloud-first=done enabled=done sign_in=done "
 	const invite = " guide-invite-each-agents-account=optional admin_sign_in=optional "
 	card := plan.Build(seated(plan.SeatRead{}))
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
@@ -60,8 +59,8 @@ func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 		[]string{"acme-api", "acme-web"}) || on.Title != "Turn SRE on at Operate" {
 		t.Errorf("the turn-on step = %+v, want SRE at Operate on every listed project", on)
 	}
-	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at Google Cloud yet." ||
-		card.Title != "Set up Google Cloud for SRE" {
+	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at desk yet." ||
+		card.Title != "Set up desk for SRE" {
 		t.Errorf("the goal = %+v title %q, want SRE's not met yet", card.Goal, card.Title)
 	}
 
@@ -117,7 +116,7 @@ func TestASeatGoalWithNoLevelAsksForIt(t *testing.T) {
 func guides() []plan.Input {
 	nothing := func(string) (string, bool) { return "", false }
 	in := func(kind string, g setup.Guide, reqs []setup.Requirement) plan.Input {
-		return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
+		return plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
 			Values: outside.Values{}, Open: wire.Link{Label: "Setup", Screen: "integration-setup",
 				Href: "#/company/integrations/" + kind + "?edit=settings"},
 			Page: wire.Link{Label: "Integration", Screen: "integration", Href: "#/company/integrations/" + kind}}
@@ -125,10 +124,9 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		cloudSetup(false), seated(plan.SeatRead{}), seat, levelSeat(plan.SeatRead{}), loungeSeat(plan.SeatRead{}),
+		siteSetup(false), seated(plan.SeatRead{}), seat, levelSeat(plan.SeatRead{}), loungeSeat(plan.SeatRead{}),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
-		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
 	}
 }
 
@@ -190,9 +188,9 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 // levelSeat is a setup with SRE's goal at Operate, its lane read as one that a
 // level alone grants and that narrows nobody.
 func levelSeat(read plan.SeatRead) plan.Input {
-	in := cloudSetup(false)
-	read.Levelled, read.Integration = true, "Google Cloud"
-	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
+	in := siteSetup(false)
+	read.Levelled, read.Integration = true, "Acme Desk"
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "desk", LaneName: "Acme Desk",
 		Level: "operate", LevelName: "Operate"}
 	in.SeatRead = read
 	return in
@@ -202,7 +200,7 @@ func levelSeat(read plan.SeatRead) plan.Input {
 // no level and no entries, read as read.
 func loungeSeat(read plan.SeatRead) plan.Input {
 	read.Integration = "Acme Lounge"
-	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "lounge",
+	return plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: "lounge",
 		Module: &plan.Module{Name: "lounge", Title: "Acme Lounge"}},
 		Values:   outside.Values{},
 		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "lounge", LaneName: "Acme Lounge"},
@@ -224,7 +222,7 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		args  map[string]any
 	}{
 		{"a levelled lane", levelSeat, "Turn SRE on at Operate",
-			map[string]any{"handle": "sre", "integration": "google_cloud", "enabled": true, "access": "operate"}},
+			map[string]any{"handle": "sre", "integration": "desk", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", loungeSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "lounge", "enabled": true}},
 	} {
@@ -293,9 +291,9 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 		name string
 		seat wire.PlanSeat
 	}{
-		{"another level", wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
+		{"another level", wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "desk", LaneName: "Acme Desk",
 			Level: "read", LevelName: "Read"}},
-		{"another agent", wire.PlanSeat{Handle: "qa", Name: "QA", Lane: "google_cloud", LaneName: "Google Cloud",
+		{"another agent", wire.PlanSeat{Handle: "qa", Name: "QA", Lane: "desk", LaneName: "Acme Desk",
 			Level: "administer", LevelName: "Administer"}},
 	} {
 		in := seated(plan.SeatRead{})
@@ -350,7 +348,7 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 			on.State, on.Change)
 	}
 	if ready, _ := plan.Step(card, plan.SeatStepsOf(*card.Seat).Ready); ready.State == wire.PlanDone ||
-		card.Goal.Met || card.Goal.Blocks != "SRE works on Google Cloud at another level than Read yet." {
+		card.Goal.Met || card.Goal.Blocks != "SRE works on desk at another level than Read yet." {
 		t.Errorf("a row in sync at Administer = ready %s goal %+v, want SRE at Read's goal unmet", ready.State,
 			card.Goal)
 	}

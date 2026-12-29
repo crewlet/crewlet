@@ -9,15 +9,13 @@ import (
 
 // FindingKind is one thing a pass observed that is not "fine".
 //
-// A CLOSED SET, and that is the whole point of this file. Seven third-party apps
-// converge seven different surfaces, but what they can find is the same short
+// A CLOSED SET, and that is the whole point of this file. Every third-party app
+// converges a surface of its own, but what a pass can find is the same short
 // list every time: nothing to authenticate with, an app nobody installed, a
-// delivery path that goes nowhere, a seat with no account, a grant the third-party app
-// has not applied, a grant that is too small, a person named by an account the
-// third-party app does not have, a person whose name has come to hold another
-// account, a grant that is too large. A
-// third-party app contributes WHICH of these it found and about what; it does not get
-// to invent a tenth, and it does not get to decide what any of them means.
+// delivery path that goes nowhere, a seat whose account could not be made, a
+// grant that is too small, a grant that is too large. A third-party app
+// contributes WHICH of these it found and about what; it does not get to invent
+// another, and it does not get to decide what any of them means.
 type FindingKind string
 
 const (
@@ -63,16 +61,8 @@ const (
 	// establishing this time, and will try again.
 	FindingIngressPending FindingKind = "ingress_pending"
 
-	// FindingIdentityMissing is a seat with no account at the third-party app yet.
-	// The engine's own work.
-	FindingIdentityMissing FindingKind = "identity_missing"
-
 	// FindingIdentityFailed is a seat whose account could not be created.
 	FindingIdentityFailed FindingKind = "identity_failed"
-
-	// FindingGrantPending is access the third-party app accepted and has not applied
-	// yet. Nobody has to act; it resolves on its own.
-	FindingGrantPending FindingKind = "grant_pending"
 
 	// FindingUnknownTier is an access tier the company document names that
 	// this third-party app does not have. The engine falls back to the default tier,
@@ -153,16 +143,12 @@ func (f FindingKind) severity() int {
 		return 3
 	case FindingIngressPending:
 		return 4
-	case FindingIdentityMissing:
-		return 5
 	case FindingIdentityFailed:
-		return 6
-	case FindingGrantPending:
-		return 7
+		return 5
 	case FindingUnknownTier:
-		return 8
+		return 6
 	case FindingGrantShort:
-		return 9
+		return 7
 	case FindingCredentialExpiring:
 		// THE FIRST ADVISORY, and the reason is the whole comment above:
 		// its verdict is ready, so anything it outranks is a problem it
@@ -170,31 +156,31 @@ func (f FindingKind) severity() int {
 		// a kind this build cannot read. First among the notes because it
 		// is the only one with a date on it: the others are loose ends,
 		// and this one becomes an outage if nobody reads it.
-		return 11
+		return 9
 	case FindingDeliveriesMissed:
 		// Beneath the expiring credential and above every other note:
 		// events may already be lost, and switched-off events stay off
 		// until a person acts.
-		return 12
+		return 10
 	case FindingGrantExcess:
 		// Beneath the missed deliveries: a spare permission is a note
 		// that stays a note.
-		return 13
+		return 11
 	case FindingLevelUnavailable:
 		// Beneath the excess grant: a level nobody holds is a choice a
 		// person cannot make yet, not access anybody has.
-		return 14
+		return 12
 	case FindingRegistrationOrphaned:
 		// Beneath the unavailable level. Each reports ready; this one is
 		// the more purely informational, because what it names is still
 		// working.
-		return 15
+		return 13
 	case FindingCoveragePartial:
 		// LAST OF ALL, because it is the only one naming nothing wrong.
 		// The ones above it are loose ends somebody may want to tidy; this
 		// is a decision already taken, reported so a reader does not have
 		// to infer it from silence. Anything else present outranks it.
-		return 16
+		return 14
 	default:
 		// A kind this build does not know, ranked ABOVE the advisory and
 		// below every real problem. A peer on a newer build can write one
@@ -202,7 +188,7 @@ func (f FindingKind) severity() int {
 		// ranking it worst would let an older node report a healthy
 		// company as broken, and ranking it below the advisory would let
 		// one spare permission hide a finding this binary cannot read.
-		return 10
+		return 8
 	}
 }
 
@@ -242,12 +228,8 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		return PhaseDegraded, ActorAdmin
 	case FindingIngressPending:
 		return PhaseActivating, ActorEngine
-	case FindingIdentityMissing:
-		return PhaseProvisioning, ActorEngine
 	case FindingIdentityFailed:
 		return PhaseDegraded, ActorAdmin
-	case FindingGrantPending:
-		return PhaseActivating, ActorProvider
 	case FindingUnknownTier:
 		return PhaseDegraded, ActorOperator
 	case FindingGrantShort:
@@ -311,12 +293,8 @@ func (f FindingKind) sentence(subject string) string {
 		return "events cannot be delivered to this engine" + about
 	case FindingIngressPending:
 		return "still pointing the third-party app at this engine" + about
-	case FindingIdentityMissing:
-		return "creating agent identities" + about
 	case FindingIdentityFailed:
 		return "an agent identity could not be created" + about
-	case FindingGrantPending:
-		return "the third-party app is applying agent access" + about
 	case FindingUnknownTier:
 		return "the company names an access tier this third-party app does not have" + about
 	case FindingGrantShort:
@@ -360,7 +338,7 @@ type Finding struct {
 	// directory says somebody is waiting.
 	Seat bool `json:"seat,omitempty"`
 	// Title is the finding's lead: a few words naming it, which a reader
-	// scans before the sentence ("Jira can't reach this engine").
+	// scans before the sentence ("The tracker can't reach this engine").
 	//
 	// A FIELD OF ITS OWN, so a list can set it in bold ahead of [Detail]
 	// without reading the sentence apart in the client. Set on every
@@ -564,10 +542,9 @@ func Classify(findings []Finding) Report {
 	report := Report{Phase: phase, Actor: actor, Detail: detail, ActionURL: worst.ActionURL}
 
 	// A person's job needs the sentence and the link; nobody else's does.
-	// Handing an operator a settings URL for "the third-party app is applying agent
-	// access" invites them to go and interfere with a grant that is landing
-	// on its own, and it is the one case where the honest answer is to say
-	// nothing yet.
+	// Handing an operator a settings URL for a webhook the engine is about to
+	// register invites them to go and interfere with it, and it is the one
+	// case where the honest answer is to say nothing yet.
 	if !actor.WaitsOnAPerson() {
 		report.ActionURL = ""
 	}

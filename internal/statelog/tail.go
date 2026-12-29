@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -81,6 +82,11 @@ func WalkRemedy(fault error) string {
 		return fmt.Sprintf("The record at %d isn't signed by this fleet, so nobody can say what it is, and asking "+
 			"again reads the same. Look at who can write to the broker", unopened.Seq)
 	}
+	var row *coord.UnreadableRow
+	if errors.As(fault, &row) {
+		return fmt.Sprintf("%s's row in the positions register can't be read, and asking again reads the same. %s", row.Node,
+			rowsReadAgain([]string{row.Node}))
+	}
 	var missing *MissingRecord
 	if !errors.As(fault, &missing) {
 		return "Check the broker and re-run"
@@ -88,7 +94,7 @@ func WalkRemedy(fault error) string {
 	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
 		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
 		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
-		" and start it again), which gives up what only this node's rows hold", missing.Stream, missing.Seq)
+		" and start it again), which gives up what only this node's rows hold. "+AsksOnce, missing.Stream, missing.Seq)
 }
 
 // UnheldTail walks a log back from last to first and answers its newest record
@@ -493,9 +499,9 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	over := which == ReanchorReplaced && in.Followed.Differs()
+	over := which == ReanchorReplaced && in.opensOver()
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
-		which != ReanchorAbandoned && which != ReanchorPassed && !over {
+		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}

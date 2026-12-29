@@ -310,13 +310,6 @@ func TestTheParserStampsEveryKeyItsReadersDependOn(t *testing.T) {
 	}
 	meta := routed[0].Inbound.Metadata
 
-	for _, key := range notify.RequiredChatKeys() {
-		if _, ok := meta[key]; !ok {
-			t.Errorf("the wake does not stamp %q, so whoever reads it gets "+
-				"an empty string and cannot tell that from a message that "+
-				"genuinely said nothing", key)
-		}
-	}
 	for key, want := range map[string]string{
 		notify.TransportField:    chatlet.Source,
 		notify.ChannelField:      "room-1",
@@ -332,8 +325,8 @@ func TestTheParserStampsEveryKeyItsReadersDependOn(t *testing.T) {
 		chatlet.MetaAuthorKind:   string(chatlet.AuthorHuman),
 		chatlet.MetaAddressed:    "true",
 	} {
-		if got := meta[key]; got != want {
-			t.Errorf("%s is %q, want %q", key, got, want)
+		if got, ok := meta[key]; !ok || got != want {
+			t.Errorf("%s is %q (stamped %t), want %q", key, got, ok, want)
 		}
 	}
 	// A TOP-LEVEL MESSAGE RODE NO FOLLOW, so the key that says why the

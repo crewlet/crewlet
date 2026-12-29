@@ -79,7 +79,7 @@ func (s *session) unhooks(ctx context.Context, seat seataccess.SeatRef) (*ask.Re
 		return answer.Refused, nil
 	}
 	if run, ok := errors.AsType[*host.RunError](err); ok {
-		return &ask.Refused{Said: run.Why}, nil
+		return &ask.Refused{Said: s.why(err, run)}, nil
 	}
 	return &ask.Refused{Said: err.Error()}, nil
 }

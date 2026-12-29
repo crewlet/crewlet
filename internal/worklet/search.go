@@ -15,7 +15,7 @@ import (
 // the board's query language cannot answer.
 //
 // It is the tracker's own verb over the same index, not a widening of
-// [knowledge.Searcher]: that seam is backend-neutral (Confluence, with no work
+// [knowledge.Searcher]: that seam is backend-neutral (a wiki, with no work
 // items, may answer it), and its page-shaped [knowledge.Hit] fits no work item.
 //
 // The board's `q` stays beside it: a SUBSTRING of the key or title that pages,

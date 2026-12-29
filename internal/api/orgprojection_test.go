@@ -678,7 +678,7 @@ func (f *filler) company() *config.Company {
 	c.MCPServers[0].Access = nil
 	c.Tracker.Backend = "acme_tracker"
 	c.Knowledge.Backend = "acme_shelf"
-	c.Chat.Backend = config.ChatVendor
+	c.Chat.Backend = "acme_lounge"
 	// THE CODE BLOCK IS GUARDED and filled above, its backend named with the
 	// rest of it, so its one resolved fact must reach the answer while every
 	// repository, owner, rule and limit filled beside it reaches nothing.
@@ -1042,8 +1042,8 @@ func TestTheOrgProjectionCarriesTheCompanysClock(t *testing.T) {
 // EVERY READER IS TOLD WHICH TRACKER, KNOWLEDGE BASE AND CHAT THE COMPANY
 // RUNS, and whether the engine hosts its code, only on a running company. The
 // derivation is the engine's own ([config.Company.TrackerBackendFor] and
-// its siblings): a named backend wins, an empty one follows the connected
-// vendor block, else the engine's own; the git host is Gitlet only where
+// its siblings): a named backend wins, and an empty one is the engine's own but
+// for the chat, which follows a connected app's; the git host is Gitlet only where
 // `code.backend` names it. A node with no company answers `{}`, never a
 // `services` of natives, so "not known yet" is not the engine's own.
 //
@@ -1061,8 +1061,9 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 		{"connections named", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: "acme_tracker"},
 			Knowledge: config.Knowledge{Backend: "acme_shelf"},
-		}, "vendor", "vendor", "chatlet", "none"},
-		{"a module's chat connected", onTheLounge(t), "worklet", "doclet", "vendor", "none"},
+			Chat:      config.Chat{Backend: "acme_lounge"},
+		}, "vendor", "vendor", "vendor", "none"},
+		{"a module's chat connected, and not named", onTheLounge(t), "worklet", "doclet", "chatlet", "none"},
 		{"all named none", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
 			Knowledge: config.Knowledge{Backend: config.KnowledgeNone},
@@ -1071,7 +1072,7 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 		{"one of each", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
 			Knowledge: config.Knowledge{Backend: config.KnowledgeDoclet},
-			Chat:      config.Chat{Backend: config.ChatVendor},
+			Chat:      config.Chat{Backend: "acme_lounge"},
 		}, "none", "doclet", "vendor", "none"},
 		// GITLET IS ITS OWN AXIS: run beside a company on vendors
 		// for the tracker and the knowledge base, and never inferred from
@@ -1199,9 +1200,10 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	// reader's.
 	if got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, &config.Company{Name: "Acme", Tracker: config.Tracker{Backend: "acme_tracker"},
-			Knowledge: config.Knowledge{Backend: "acme_shelf"}}),
-	}}), overviewReader); got.Services == nil || got.Services.Tracker != api.VendorService || got.Services.Knowledge != api.VendorService {
-		t.Errorf("a company whose tracker and wiki are connections is projected as %+v", got.Services)
+			Knowledge: config.Knowledge{Backend: "acme_shelf"}, Chat: config.Chat{Backend: "acme_lounge"}}),
+	}}), overviewReader); got.Services == nil || got.Services.Tracker != api.VendorService ||
+		got.Services.Knowledge != api.VendorService || got.Services.Chat != api.VendorService {
+		t.Errorf("a company whose tracker, wiki and chat are connections is projected as %+v", got.Services)
 	}
 	for _, b := range config.KnowledgeBackends {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),

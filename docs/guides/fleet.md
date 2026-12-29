@@ -80,7 +80,8 @@ create sent to a leaderless group is dropped, not refused. If the other members 
 arrived, the stream cannot be placed and the node says so
 (`jetstream_stream_awaiting_peers`) while it retries inside the per-create
 provisioning deadline: **two minutes** on a member with peers, thirty seconds
-on a solo node (the two creates differ underneath). See
+on a solo node (the two creates differ underneath). A new reader of a stream waits
+in the same way for the servers that keep it (`jetstream_consumer_awaiting_peers`). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
 
 **A member restarts beside a lost one.** Making the fleet's streams takes every
@@ -107,7 +108,7 @@ rejoin the cluster as this node for one command), so it is refused and told to
 name a running member with `-api URL`, or to start its engine and re-run. Rotate on a live fleet through a running node: that write is stamped with
 the authenticating credential and logged on the node; a direct one records only
 the shell's user.
-`-secret-store` on a provisioner follows the same rule, and both take
+`-secret-store` on `crewlet llm export` follows the same rule, and both take
 `-api URL`. The process environment remains the fallback every node resolves
 from, so a platform secret projected as env still works.
 
@@ -955,7 +956,8 @@ node's page and `crewlet fleet removals` say how far it is:
    to another server, one after the other, the smallest first. A server takes one only
    while a tenth of what it may store stays free, and none leaves the node that may be
    the only whole one. Where every other server has a copy already, as with three servers and
-   three copies, the stream goes on with one less.
+   three copies, the stream goes on with one less
+   [until there is another](node-settings.md#settings-of-the-whole-fleet).
 2. **The node [goes down](#stopping-a-node-and-starting-it-again)** once its turns are
    done, or at once with `-now`.
 3. **Nothing counts it any more.** It leaves the broker's group, is
@@ -967,8 +969,10 @@ A node that is down already goes on with the third step, and so does one whose
 second.
 
 **It is refused where the others could not go on:** fewer than two nodes that hold data
-would be left, too few of the broker's servers would run to decide anything, or no other
-node has `workers`, to see to it.
+would be left, or fewer than three where one of them needs
+[three copies of each stream](deployment.md#what-an-acknowledged-publish-has-reached), too few
+of the broker's servers would run to decide anything, or no other node has `workers`, to see
+to it.
 
 **It is refused, too, where the company would lose something with it.** You say which loss
 you accept, and the check names each thing that is lost:
@@ -977,11 +981,13 @@ you accept, and the check names each thing that is lost:
 |---|---|
 | A role that the company needs | `-without-roles` |
 | A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
+| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), and it is down | `-without-copies` |
 
 A role is given up by its name: another that only this node has later is asked for again.
-Copies are given up only for as long as the node is down. Of one that runs none is ever
-lost, since whatever only it has is given to others first. What can't be, such as a stream
-that no other server has room for, holds the removal up. To go without it,
+Copies and records are given up only for as long as the node is down. Of one that runs none
+is ever lost, since whatever only it has is given to others first. What can't be, such as a
+stream that no other server has room for, holds the removal up, and so do records that the
+node had read and a log doesn't hold, until you re-anchor that log on it. To go without it,
 [stop the node](#stopping-a-node-and-starting-it-again) with `-force`, and then remove it
 `-without-copies`.
 
@@ -1018,7 +1024,10 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 **A removal that waits for something** says what, at each step: a server without room, a
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
-([Who can donate to whom](#who-can-donate-to-whom)). After half an hour without a step forward,
+([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
+be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
+removal, and nothing but the answer to your request says so: re-anchor what one of them asks
+about, and it goes on. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

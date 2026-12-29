@@ -326,13 +326,13 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 type Index struct {
 	// Last is the stream's last sequence ([Leader.SubjectsSince]).
 	Last uint64
+	// Newest is the subject of the stream's newest message, for a [Pass.Mark]: empty where it
+	// was not asked for ([Leader.IndexAndNewest]), did not come in time or was removed.
+	Newest string
 	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
-	// answers it leads no more, so whoever answers as the stream's leader now is this one.
-	// While one is away nobody can say so: a leader that was replaced while its disk hung
-	// goes on answering as one, for as long as that lasts.
-	//
-	// It can't see a member taken OUT of the group while it hangs, which no answer names any
-	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
+	// answers it leads no more. IT DOES NOT SAY THAT NOBODY ELSE ANSWERS AS THE LEADER: one
+	// taken OUT of the group while its disk hung is named no more, never hears of it, and goes
+	// on answering for as long as that lasts. What a copy holds only the copy shows ([Pass]).
 	Settled bool
 }
 

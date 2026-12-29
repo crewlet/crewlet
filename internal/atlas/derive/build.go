@@ -109,10 +109,3 @@ func yesNo(b bool) string {
 	}
 	return "no"
 }
-
-func onOff(b bool) string {
-	if b {
-		return "on"
-	}
-	return "off"
-}

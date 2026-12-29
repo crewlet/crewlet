@@ -11,17 +11,12 @@
 // The container vocabulary. A caller passes a seat, a plain-text query and
 // ancestor exclusions — never a CQL fragment, a space key or a project list.
 //
-// TWO IMPLEMENTATIONS SHIP, which is what the seam was built for and is now
-// the argument for it rather than a promise about one: Doclet
-// ([internal/doclet.Searcher], the default) and Confluence. The interface is
-// declared by its CONSUMERS, so the second backend was one new implementation
-// rather than a rewrite of everything that searches, and a caller that knew
-// Confluence's own narrowing vocabulary would have been a caller to rewrite
-// the day a company ran Doclet.
+// TWO IMPLEMENTATIONS: Doclet ([internal/doclet.Searcher], the default) and the
+// wiki of a connected module ([internal/module/connection.Wiki]). A caller that
+// knew one app's own narrowing vocabulary would have to be rewritten for the next.
 //
-// [engine.Knowledge] is what picks between them, and it is a NIL CHECK rather
-// than a preference: a company on `backend: confluence` has no Doclet
-// searcher at all, and the config refuses a company that configures both.
+// [engine.Knowledge] picks between them by the one the company names
+// (`knowledge.backend`): a company on a connection's wiki has no Doclet searcher.
 //
 // # The rules every backend honours
 //
@@ -44,8 +39,8 @@
 // [Hit.Provenance] (ADR-0040) is decided by the backend that found the page:
 // Doclet's pages are a colleague's with nobody named ([doclet.HitLabel]; every
 // write there is a company principal's and the index does not say which),
-// Confluence's are external with nobody named ([confluence.HitLabel]; the site
-// is not the company's alone). The label crosses the estate router's wire with
+// a connection's are external with nobody named (the site is not the company's
+// alone). The label crosses the estate router's wire with
 // the hit, since the node rendering it is often not the one that searched.
 // [Render] is the ONE renderer of hits into a model's text, for the turn-start
 // block and search_knowledge alike.
@@ -69,7 +64,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // DefaultLimit is how many hits a search that names no limit asks for.
@@ -95,9 +89,8 @@ type Hit struct {
 	// round to discover, where an absent one costs nothing.
 	URL string
 
-	// Container is the backend container the page lives in — a Confluence
-	// space key today — named neutrally because the seam's whole job is
-	// that a caller never learns which backend answered.
+	// Container is the space the page lives in, named neutrally because the
+	// seam's whole job is that a caller never learns which backend answered.
 	Container string
 
 	PageID  string
@@ -182,15 +175,8 @@ type Result struct {
 	Hits     []Hit
 	Coverage Coverage
 
-	// VendorStatus is a vendor's knowledge base refusing the searching
-	// credential (401 or 403): nothing was searched. Zero otherwise.
-	VendorStatus int `json:"-"`
-	// VendorSelf says the refused credential was the seat's own, not the
-	// company's connection the search falls back on.
-	VendorSelf bool `json:"-"`
-
-	// Refused is the same of a wiki that a module connects, whose program says why. Nil
-	// otherwise.
+	// Refused is a connected app's wiki refusing the searching account, whose program
+	// says why: nothing was searched. Nil otherwise.
 	Refused *Refusal `json:"-"`
 }
 
@@ -276,36 +262,4 @@ func Permitted(scope []string, selfAuth bool) (allowed bool, unscoped bool) {
 		return true, false
 	}
 	return selfAuth, selfAuth
-}
-
-// Snippet trims a page's text to `limit` bytes of plain summary.
-//
-// THE ONE PLACE a knowledge excerpt is shortened: the block it feeds says
-// WHICH page to open and the page is re-readable in full, so the cut is a
-// pointer that says it is one.
-//
-//   - ALWAYS MARKED: every cut ends in an ellipsis, the no-space fallback
-//     included; an unmarked cut looks like a page that really ends there.
-//   - NEVER THROUGH A RUNE: a byte slice would yield invalid UTF-8.
-//   - LENGTH ONLY: never cut at the first newline or ". " first.
-//
-// A limit of zero or less is unbounded.
-func Snippet(text string, limit int) string {
-	text = strings.Join(strings.Fields(text), " ")
-	if text == "" || limit <= 0 || len(text) <= limit {
-		return text
-	}
-	head := text[:limit]
-	// A sentence boundary inside the second half of the budget reads as a
-	// summary rather than a cut, so it is preferred — and still marked,
-	// because the page continues past it either way.
-	if i := strings.LastIndexAny(head, ".!?"); i > limit/2 {
-		return head[:i+1] + " …"
-	}
-	if i := strings.LastIndex(head, " "); i > 0 {
-		return head[:i] + "…"
-	}
-	// No space at all — a URL, a CJK run. Back up to a rune boundary
-	// rather than splitting one.
-	return textcut.Bytes(text, limit) + "…"
 }

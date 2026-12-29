@@ -143,7 +143,7 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 		{"placement", func(r *Role) { r.Placement = placement.SeatPlacement{Node: "n1"} }},
 		{"project", func(r *Role) { r.Project = "ENG" }},
 		{"space", func(r *Role) { r.Space = "ENG" }},
-		{"mcp_env", func(r *Role) { r.MCPEnv = MCPEnv{"atlassian": {"JIRA_USERNAME": "s"}} }},
+		{"mcp_env", func(r *Role) { r.MCPEnv = MCPEnv{"desk": {"DESK_USERNAME": "s"}} }},
 		{"behavioral_guidelines", func(r *Role) { r.BehavioralGuidelines = []string{"Reply fast"} }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
@@ -405,7 +405,6 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 	}{
 		{"accounts.hub", atHub("", "acme-${HUB_SUFFIX}")},
 		{"accounts.desk", atHub("acc-${SUFFIX}", "")},
-		{"atlassian_account_id", HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}},
 		// Two adjacent whole references still resolve to a concatenation,
 		// which is not an identity.
 		{"accounts.hub", atHub("", "${A}${B}")},
@@ -434,15 +433,13 @@ func reached(ids []Identity) []string {
 	return out
 }
 
-// TestResolvedIdentitiesEnumeration pins the transport table: one Atlassian
-// account id answers for both Jira and Confluence, and the order is the one
-// registration and rendering walk.
+// TestResolvedIdentitiesEnumeration pins the order registration and rendering walk:
+// by the connections' names.
 func TestResolvedIdentitiesEnumeration(t *testing.T) {
 	t.Parallel()
-	c := atHub("", "jane")
-	c.AtlassianAccountID = "abc"
+	c := atHub("abc", "jane")
 	got := reached(c.ResolvedIdentities(lookupFrom(nil)))
-	want := []string{"jira abc", "confluence abc", "hub jane"}
+	want := []string{"desk abc", "hub jane"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -500,32 +497,6 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 	// the operator committed to it, the environment just has not caught up.
 	if c.IsEmpty() {
 		t.Error("a contact carrying only a reference reads as empty")
-	}
-}
-
-// TestContactFieldTableIsConsistent guards the indices the transport table
-// is written against: a reordered field list would silently register one
-// app's ids as another's.
-func TestContactFieldTableIsConsistent(t *testing.T) {
-	t.Parallel()
-	want := []string{"atlassian_account_id"}
-	for i, key := range want {
-		if contactFields[i].key != key {
-			t.Fatalf("contactFields[%d] = %q, want %q", i, contactFields[i].key, key)
-		}
-	}
-	if len(contactFields) != len(want) {
-		t.Fatalf("contactFields has %d entries, want %d", len(contactFields), len(want))
-	}
-	// Every transport must address a field that exists, and the ones that
-	// share an account id must share the field.
-	for _, t2 := range contactTransports {
-		if t2.field < 0 || t2.field >= len(contactFields) {
-			t.Fatalf("transport %q addresses field %d", t2.transport, t2.field)
-		}
-	}
-	if contactFields[fieldAtlassianAccountID].key != "atlassian_account_id" {
-		t.Error("jira and confluence no longer share the atlassian account id")
 	}
 }
 

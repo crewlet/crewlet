@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -307,11 +306,9 @@ func wireAPI(
 		// launch is refused on a node whose bridge nothing serves.
 		Bridge: e.Bridge(),
 		Inbound: api.Inbound{
-			Secrets:    func() webhooks.Secrets { return e.WebhookSecrets() },
 			Publisher:  backends.Queue,
 			Claims:     backends.Fleet,
 			SettingsAt: e.SettingsAt,
-			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,
 		// so aggregating never runs on the engine's own goroutine

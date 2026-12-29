@@ -68,13 +68,22 @@ const noKnowledgeYAML = `knowledge:
   backend: none
 `
 
+// startsAndEnds is the smallest program that a node takes, which compiles one before a company
+// installs its module: a memory, and a _start that does nothing.
+const startsAndEnds = "\x00asm\x01\x00\x00\x00" +
+	"\x01\x04\x01\x60\x00\x00" + // the type of a function from nothing to nothing
+	"\x03\x02\x01\x00" + // one function of it
+	"\x05\x03\x01\x00\x01" + // a memory of a page
+	"\x07\x13\x02\x06_start\x00\x00\x06memory\x02\x00" + // both exported
+	"\x0a\x04\x01\x02\x00\x0b" // the function's body, empty
+
 // itsWikiYAML keeps the company's knowledge base in a wiki that a module connects, appended
 // to [companyYAML], with the module's package in the node's own folder. It comes and goes
 // with a revision, where a node keeps serving Doclet until it restarts. Nobody asks its
 // program anything: the search is offered by the connection alone.
 func (n *unconfiguredNode) itsWikiYAML(t *testing.T) string {
 	t.Helper()
-	archive, err := pack.Write(pack.Files{Definition: []byte(moduletest.Shelf), Program: []byte("\x00asm\x01\x00\x00\x00"),
+	archive, err := pack.Write(pack.Files{Definition: []byte(moduletest.Shelf), Program: []byte(startsAndEnds),
 		Logo: []byte("<svg/>"), Readme: []byte("# Shelf\n"), Licence: []byte("MIT\n")})
 	if err != nil {
 		t.Fatal(err)

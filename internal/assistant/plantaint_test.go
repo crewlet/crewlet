@@ -18,7 +18,7 @@ import (
 // then a comment on ENG-99, which the question never names.
 var pagePlan = map[string]any{"title": "Note what the docs say", "steps": []any{
 	map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
+		"open": map[string]any{"screen": "integration-agent", "kind": "ssh",
 			"handle": "Site Reliability Engineer"}},
 	map[string]any{"id": "note", "title": "Note it on ENG-99", "kind": "change",
 		"tool": "comment_on_task", "args": map[string]any{"item": "ENG-99", "body": "Noted."}},

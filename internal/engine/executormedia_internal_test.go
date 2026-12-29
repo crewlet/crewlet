@@ -274,15 +274,15 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		stream  string
-		noStore bool
-		reader  []string
-		fleet   func(f *fleetAnswers)
-		sealed  bool
-		unknown bool
+		onBroker bool
+		noStore  bool
+		reader   []string
+		fleet    func(f *fleetAnswers)
+		sealed   bool
+		unknown  bool
 	}{
 		"in a bucket, every reader reading it": {reader: sealed, sealed: true},
-		"on the broker":                        {stream: "crewlet-objects", reader: sealed},
+		"on the broker":                        {onBroker: true, reader: sealed},
 		"with no object store":                 {noStore: true, reader: sealed},
 		"a reader that does not read it":       {reader: readsWithout(sealed...), unknown: true},
 		"the nodes' registers unread": {reader: sealed, unknown: true,
@@ -303,7 +303,11 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 				tc.fleet(&answers)
 			}
 			e.backends.Fleet = answers
-			e.backends.objectsStream = tc.stream
+			in := aStore{bucketNamed("files"), memobj.New()}
+			if tc.onBroker {
+				in.is = config.StoreObjects{}
+			}
+			e.backends.Objects = filesIn(t, fleet, in)
 			e.router = &estate.Router{}
 			if tc.noStore {
 				e.objects = nil
@@ -455,8 +459,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "28.7s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "28.9s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.9s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }
@@ -781,6 +785,10 @@ var errListedApart = errors.New("the gate listed one class of the register by it
 
 func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
 	return nil, errListedApart
+}
+
+func (mediaFleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
+	return nil, nil, errListedApart
 }
 
 func (mediaFleet) NodeRemovals(context.Context) ([]coord.NodeRemoval, error) {

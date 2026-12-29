@@ -5252,8 +5252,9 @@ antigravity-cli:
   # Moving to another release measures again every builtin it declares: the
   # refusal tests in agyroute_test.go hold the settings deny, the hooks and the
   # backstop to 1.5.30's. search_web is refused because nothing agy writes
-  # records its own model request (measured on 1.5.30): a release lifts that only
-  # once it is measured to record the request's model and tokens.
+  # records its own model request (measured on 1.5.30 and 1.6.4) and a call's
+  # spend, unlike a box's run's, has no mark for what went uncounted: a release
+  # lifts that only once it is measured to record the request's model and tokens.
   written_for: "Antigravity CLI 1.5.x, measured on 1.5.30 (`agy --version`)"
   version_args: ["--version"]
   # No --print-timeout: its default waits for the turn, which the call's own
@@ -5279,11 +5280,11 @@ antigravity-cli:
         why: "how it reaches the crewlet server, the only one a call has"
       - names: [manage_task]
         why: "lists and stops background tasks, which nothing here starts; the PreToolUse hook refuses it"
-  # NO WEB TOOL ON ANY ROUTE: search_web is never declared to the model, so
-  # `web_tools: denied` is the run as it stands. Without tools_off this
-  # profile still serves no helper.
+  # NO WEB TOOL ON THE ENGINE HOST: search_web is never declared to a call's
+  # model, so `web_tools: denied` is the call as it stands. Without tools_off
+  # this profile still serves no helper.
   no_web_tools: true
-  web_tools_note: "no web tool on any route: search_web makes a model request the stream does not report, so its search would go unmetered; the engine host's agent definition never lists it, every run's PreToolUse hook refuses it, and 1.5.30 ships no fetch tool"
+  web_tools_note: "no web tool on the engine host: search_web makes a model request the stream does not report, so its search would go unmetered; a call's agent definition never lists it, its PreToolUse hook refuses it, and 1.5.30 ships no fetch tool. A seat's run in a box searches, unless its entry denies the web"
   # Each hook command is written as the profile loads, from deny_reasons.
   deny_reasons:
     read_file: "Crewlet offers this call no local tool. Read a crewlet tool's schema with read_resource, ServerName crewlet, Uri crewlet-tool:/// and the tool's name."

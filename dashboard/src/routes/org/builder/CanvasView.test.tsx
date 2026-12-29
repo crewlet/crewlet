@@ -335,7 +335,7 @@ describe("the tree", () => {
 
   test("a human seat is drawn as a person in a dashed ring, an agent seat as the Crewlet figure", () => {
     const doc = fixtureCompany();
-    doc.roles![0] = { name: "CEO", kind: "human", contact: { atlassian_account_id: "acc-ceo" } };
+    doc.roles![0] = { name: "CEO", kind: "human", contact: { accounts: { desk: "acc-ceo" } } };
     mount(checkedEdit(doc));
     // THE CONSOLE CHART'S MARKS: a person's glyph inside a dashed ring, and
     // the Crewlet figure at the larger step for an agent. No monogram badge:
@@ -430,7 +430,7 @@ describe("the tree", () => {
    */
   test("a seat leads with its mark and a container with its glyph", () => {
     const doc = fixtureCompany();
-    doc.roles![0] = { name: "CEO", kind: "human", contact: { atlassian_account_id: "acc-ceo" } };
+    doc.roles![0] = { name: "CEO", kind: "human", contact: { accounts: { desk: "acc-ceo" } } };
     mount(checkedEdit(doc));
     const large = largeStep();
     expect(item("Dev").querySelector(`.${large}`)).not.toBeNull();
@@ -839,7 +839,7 @@ describe("an agent seat is toned, and nothing else is", () => {
 
   test("on the structure chart every agent seat, and only an agent seat, is purple", () => {
     const doc = withLooks(fixtureCompany());
-    doc.roles![0] = { name: "CEO", kind: "human", contact: { atlassian_account_id: "acc-ceo" } };
+    doc.roles![0] = { name: "CEO", kind: "human", contact: { accounts: { desk: "acc-ceo" } } };
     const { container } = mount(checkedEdit(doc));
     const { agents, others } = byKind(container);
     // The chart really drew both kinds, so each loop below is a statement

@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -179,6 +181,11 @@ func (b *Backend) presignedPut(ctx context.Context, name string, body []byte,
 	}
 	resp, err := b.engine.http.Do(req)
 	if err != nil {
+		// WITHOUT THE ADDRESS, which the client's error quotes whole: signed, it is
+		// as good as a credential until it expires.
+		if asked, ok := errors.AsType[*url.Error](err); ok {
+			err = asked.Err
+		}
 		return 0, "", fmt.Errorf("s3obj: reach bucket %q with the probe's put: %w", b.bucket, err)
 	}
 	defer func() { _ = resp.Body.Close() }()

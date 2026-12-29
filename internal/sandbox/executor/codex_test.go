@@ -111,7 +111,7 @@ func TestACodexRunReportsTheThreadItsHarnessMintedAndIsChargedItsRollout(t *test
 	}
 	cfg := codexConfigSeen(t, record)
 	for _, want := range []string{`url = "` + codexBridgeURL + `"`, "required = true",
-		`developer_instructions = "You are the seat.`} {
+		`developer_instructions = "<crewlet-seat-instructions>\nYou are the seat.`} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("the configuration lacks %q:\n%s", want, cfg)
 		}
@@ -682,7 +682,7 @@ func TestACodexRunIsToldOfNotesExactlyWhenWiredToThem(t *testing.T) {
 			if got, want := at >= 0, steer.Set(); got != want {
 				t.Fatalf("the run is told of notes: %v, want %v:\n%s", got, want, told)
 			}
-			if !strings.HasPrefix(told, seatSystem) {
+			if !strings.HasPrefix(told, "<crewlet-seat-instructions>\n"+seatSystem) {
 				t.Errorf("the instructions do not open with the seat's own:\n%s", told)
 			}
 			if at >= 0 && at < strings.Index(told, executor.PathsFor(box).Findings()) {
@@ -761,7 +761,7 @@ func TestACodexRunLoadsTheHomesConfigurationWithItsOwnOverIt(t *testing.T) {
 					t.Errorf("Codex started with %q:\n%s", gone, cfg)
 				}
 			}
-			if told := codexInstructions(t, record); !strings.HasPrefix(told, "HOME-INSTRUCTIONS\n\n"+seatSystem) {
+			if told := codexInstructions(t, record); !strings.HasPrefix(told, "HOME-INSTRUCTIONS\n\n<crewlet-seat-instructions>\n"+seatSystem) {
 				t.Errorf("the instructions are %q, want the home's, then the run's", told)
 			}
 			if mode := strings.Join(recorded(t, record, "config-mode"), ""); mode != "600" {

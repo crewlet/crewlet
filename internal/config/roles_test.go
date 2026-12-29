@@ -567,8 +567,8 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 //
 // Organization builds a seat from the authored role and normalises it in
 // place. The contact rode along as the SAME pointer, so every read rewrote the
-// document's contact — padded and mixed-case ids trimmed and lowercased under
-// the reader — and two reads at once raced on it.
+// document's contact — padded ids trimmed under the reader — and two reads at
+// once raced on it.
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
 	c, err := parsed(t, "name: Acme\n"+onVendorChat+"roles:\n  - name: Sarah\n    kind: human\n"+

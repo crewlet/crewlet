@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,10 +24,10 @@ import (
 // beatReading is what a beat read once for all of its logs, at at: the register, or why it is unread, and the
 // floors.
 type beatReading struct {
-	at      time.Time
-	rows    []coord.NodePositions
-	rowsErr error
-	floors  publishedFloors
+	at       time.Time
+	register registerRows
+	rowsErr  error
+	floors   publishedFloors
 }
 
 // logBeat is what one beat made of one log.
@@ -54,6 +55,10 @@ func (s *stateLog) beatsOn(ctx context.Context, held []*runningLog, looks []logL
 	var all sync.WaitGroup
 	for i, running := range held {
 		all.Go(func() { found[i] = s.beatOn(ctx, running, looks[i], by) })
+		// BESIDE THAT CHAIN: neither turns on the other, and this asks for each record that a node says it read.
+		all.Go(func() {
+			s.lookForLostEmail(ctx, running, by.register.judged(), looks[i].stats, errors.Join(by.rowsErr, looks[i].err))
+		})
 	}
 	all.Wait()
 	return found
@@ -61,17 +66,22 @@ func (s *stateLog) beatsOn(ctx context.Context, held []*runningLog, looks []logL
 
 // beatOn asks running's log all that a beat does, and hands its runner what comes out.
 func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook, by beatReading) (of logBeat) {
-	name, at := running.domain.Name(), look.stance.At
+	name, at, rows := running.domain.Name(), look.stance.At, by.register.judged()
+	var refusedOver []string // the peers whose rows show a generation this node's was passed by
 	of.unanswered, of.generations = look.err != nil, by.rowsErr
 	if by.rowsErr == nil {
 		// The fleet's generation, for the one way a node falls out of step that
 		// its own log cannot show: a peer re-anchored past it. An evicted peer's
 		// is not the fleet's, so a decommissioned peer that re-anchored does not
 		// send this node after a donor that no longer exists.
-		fleet := s.fleetGenerationOf(ctx, running.domain, by.rows, by.floors, running.log,
+		fleet := s.fleetGenerationOf(ctx, running.domain, by.register, by.floors, running.log,
 			func(context.Context, string) (jetstream.LogStats, error) { return look.stats, look.err }, at.Generation)
 		if of.generations = fleet.err; fleet.err == nil {
-			of.below, of.holder = s.observePassed(ctx, running, at, fleet, look.err)
+			if of.below = passedByAReanchor(running.domain, at, true, fleet.newest); of.below {
+				refusedOver = fleet.over
+				s.keepShown(ctx, running, by.register, refusedOver)
+			}
+			of.holder = s.observePassed(ctx, running, at, of.below, fleet, look.err)
 		}
 	}
 	of.pos = positionOf(running, look.stance)
@@ -109,6 +119,8 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// exactly to its checkpoint), a stopped one, and a broker
 	// restored between the loop's moments. One direct read a beat.
 	s.verifyCheckpoint(ctx, name, running.runner)
+	// AFTER THAT, so that no beat takes this question back before the other stands.
+	s.judgesReadAgain(ctx, running)
 	of.below = s.observeLacking(ctx, running, at, stats) || of.below
 	// ON THE READING THE PASSED VERDICT WAS JUDGED FROM, both of these: whether the
 	// log lost the record this node applies next, which a peer that applied it brings
@@ -116,15 +128,18 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// which refuses this node's writes of it.
 	if of.generations == nil {
 		var lost bool
-		lost, of.lost = s.observeGap(ctx, running, look.stance, stats, by.rows)
+		lost, of.lost = s.observeGap(ctx, running, look.stance, stats, rows)
 		of.below = of.below || lost
 		var truncation *statelog.Truncation
-		truncation, of.truncation = s.truncation(ctx, running, truncationReading{
-			rows: by.rows, at: at, first: stats.FirstSeq, last: stats.LastSeq,
+		var over []string
+		truncation, over, of.truncation = s.truncation(ctx, running, truncationReading{
+			register: by.register, at: at, first: stats.FirstSeq, last: stats.LastSeq,
 			standing: running.runner.Truncation(), looks: &running.looks,
 		})
 		if of.truncation == nil {
+			s.keepShown(ctx, running, by.register, over)
 			s.observeTruncation(ctx, name, running.runner, look.stance, truncation)
+			s.dropShown(ctx, running, by.register, slices.Concat(refusedOver, over))
 		}
 	}
 	// A recreation verdict the live instant contradicts
@@ -136,18 +151,17 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	return of
 }
 
-// observePassed hands running's runner the generation the fleet is on, and is whether a peer re-anchored the log
-// past the one at is of: the join's own predicate, so the rejoin this requests is one the join acts on. The
-// runner is told first, which refuses reads and writes of the domain until the adoption lands. unheard is why
-// the log said nothing, nil where it did.
+// observePassed hands running's runner the generation the fleet is on, passed being whether a peer re-anchored
+// the log past the one at is of: the join's own predicate, so the rejoin this requests is one the join acts on.
+// The runner is told first, which refuses reads and writes of the domain until the adoption lands. unheard is
+// why the log said nothing, nil where it did.
 //
 // WHO HOLDS THE GENERATION a verdict names comes from the same reading: the remedy its refusals name moves
 // (evicting the peer that opened it leaves nothing to adopt, [statelog.Runner.RecheckPassed]).
 func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at statelog.Position,
-	fleet fleetGeneration, unheard error) (passed bool, holder error) {
+	passed bool, fleet fleetGeneration, unheard error) (holder error) {
 
 	name := running.domain.Name()
-	passed = passedByAReanchor(running.domain, at, true, fleet.newest)
 	if passed && running.runner.ObserveFleetGeneration(fleet.newest) {
 		log.WarnContext(ctx, "statelog_generation_passed",
 			"domain", name, "stream", running.spec.Name,
@@ -158,7 +172,7 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 				"the domain and adopts a snapshot from a peer at the new "+
 				"generation")
 	}
-	_, lifted, holder := running.runner.RecheckPassed(ctx, s.passedHolders(running, fleet.newest, fleet.given, unheard))
+	_, lifted, holder := running.runner.RecheckPassed(ctx, s.passedHolders(running, fleet, unheard))
 	if lifted {
 		log.InfoContext(ctx, "statelog_generation_not_passed",
 			"node", s.nodeID, "domain", name, "stream", running.spec.Name, "generation", at.Generation,
@@ -166,7 +180,7 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 				"and the log holds no record that opened a later one: this node goes on "+
 				"from its own rows")
 	}
-	return passed, holder
+	return holder
 }
 
 // positionOf is where this node stands on running's log, as its row says it.

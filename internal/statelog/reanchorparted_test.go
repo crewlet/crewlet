@@ -1,7 +1,9 @@
 package statelog_test
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,24 +12,37 @@ import (
 )
 
 // WHETHER THESE ROWS WENT THROUGH A LOST RECORD has three answers, and what the ledger can't show is none of
-// the other two: a gate or a read's barrier leaves no trace in it, and nor does a record with no instant.
+// the other two: a read's barrier leaves no trace in it, and nor does a record with no instant.
 //
 // Mutations: ask about a peer that has read nothing; take a record of the same number for that one; take what the ledger doesn't show for held, or for
-// another; look at the ledger's rows of any generation.
+// another; look at the ledger's rows of any generation; leave out what names those that a gate dropped.
 func TestRowsHoldHasThreeAnswers(t *testing.T) {
 	t.Parallel()
-	h := appliedThrough(t, 3)
+	h := newApplyHarness(t, probeDomain{})
+	h.applier.gated[2] = true
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
+	}
 	barrier(h, 4, probeStoredAt(4))
 	h.fetch.offer(5, env(5, "edit", "5", "op-5", nil))
 	if err := h.run(5); err != nil {
 		t.Fatalf("run through 5: %v", err)
 	}
 	own := h.runner.Committed().Generation
+	// ANOTHER LOG'S RECORD of that number and instant is none of this one's.
+	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES ('ANOTHER', ?, ?)`,
+			int64(own)*int64(statelog.GenerationStride)+4, otherHistory.UnixMicro())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		at   statelog.GivenUp
 		want statelog.Held
 	}{
 		"a record they applied":                {statelog.GivenUp{Seq: 3, StoredAt: probeStoredAt(3)}, statelog.HeldThere},
+		"one that a gate dropped":              {statelog.GivenUp{Seq: 2, StoredAt: probeStoredAt(2)}, statelog.HeldThere},
 		"the one they stand on":                {statelog.GivenUp{Seq: 5, StoredAt: probeStoredAt(5)}, statelog.HeldThere},
 		"another of that number":               {statelog.GivenUp{Seq: 3, StoredAt: otherHistory}, statelog.HeldAnother},
 		"a later one where they have none":     {statelog.GivenUp{Seq: 4, StoredAt: otherHistory}, statelog.HeldAnother},
