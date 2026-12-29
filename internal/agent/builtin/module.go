@@ -338,7 +338,7 @@ func parts(reads []module.Kept, whole bool, answer *call.Answer) string {
 	}
 	parts := map[string]any{}
 	for _, part := range reads {
-		switch all := part.From.Values(answer.Doc); len(all) {
+		switch all := part.From.All(answer.Doc); len(all) {
 		case 0:
 		case 1:
 			parts[part.Name] = all[0]

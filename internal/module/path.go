@@ -104,6 +104,27 @@ func (p Path) Values(d Doc) []string {
 	return out
 }
 
+// All is everything at the path, for whoever reads JSON: a word or a number as its text, as
+// [Path.Values] has it, and an object or a list whole. null is nothing.
+func (p Path) All(d Doc) []any {
+	var out []any
+	if p.root == inHeader || p.root == inQuery {
+		for _, s := range p.Values(d) {
+			out = append(out, s)
+		}
+		return out
+	}
+	for _, v := range p.in(p.document(d)) {
+		if s, ok := scalarText(v); ok {
+			v = s
+		}
+		if v != nil {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // document is what p's steps go into, for one that is of neither a header nor the query.
 func (p Path) document(d Doc) any {
 	if p.root == inFetched {

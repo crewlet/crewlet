@@ -242,13 +242,16 @@ func TestAModulesAnswerIsCutToItsParts(t *testing.T) {
 	o, all := toolsOf(t, moduletest.Desk+`  newest:
     about: The newest ticket.
     get: "{company.url}/api/newest"
-    answer: {title: ticket.title, tags: "ticket.tags[]"}
+    answer: {title: ticket.title, tags: "ticket.tags[]", people: people, by: ticket.by}
 `)
 	turn := asked(t)
 	for body, want := range map[string]string{
 		`{"ticket": {"title": "Login fails", "tags": ["web", "ios"], "note": "for us"}}`: `{"tags":["web","ios"],"title":"Login fails"}`,
 		`{"ticket": {"title": "Login fails", "tags": ["web"]}}`:                          `{"tags":"web","title":"Login fails"}`,
-		`{"ticket": null}`: "",
+		`{"ticket": null, "people": null}`:                                               "",
+		// An object or a list that the file names is shown whole, and an empty one is an answer.
+		`{"ticket": {"by": {"id": 12345678901234567, "team": null}}, "people": [{"name": "Ana", "on": true}, {"name": "Bo"}]}`: `{"by":{"id":12345678901234567,"team":null},"people":[{"name":"Ana","on":true},{"name":"Bo"}]}`,
+		`{"people": []}`: `{"people":[]}`,
 	} {
 		o.answer = &modulecall.Answer{Status: 200, Body: body, Doc: module.Doc{Body: module.Decode(body)}}
 		res, err := all["desk_eu_newest"].CallForTurn(t.Context(), turn, map[string]any{})
