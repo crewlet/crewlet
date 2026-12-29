@@ -2081,20 +2081,21 @@ var table = []rule{
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Emails to your agents are turned away",
-		person: "People who write to your agents get no answer for now, because their emails are turned away. " +
+		title: "Emails to your agents don't arrive",
+		person: "People who write to your agents get no answer for now, because their emails don't arrive. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("emails to the agents have been turned away for %s, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have not come in for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
 			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
 				r.EmailHidden, spoken(r.EmailHiddenFor), r.EmailHiddenWhy), r.EmailHiddenFor > EmailNotTakenAlarm
 		},
-		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
-			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
+		remedy: "An email that your servers didn't take isn't lost yet: other mail servers keep it and come again, for a " +
+			"day or more, before they tell its writer that it didn't arrive. Where the mail server's name leads to a " +
+			"server that isn't yours, that one decides what becomes of it. `crewlet email status` says what each " +
+			"test of each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
 			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
 			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
 			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +
