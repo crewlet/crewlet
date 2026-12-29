@@ -425,8 +425,9 @@ func nodeStatusKeys() []keyClass {
 // before it is presumed stalled: [jsapi.PassIdle], and the RAW crossing of the
 // largest value a key under keys may hold at the bucket's pace (a delivery
 // carries a value as stored, never base64), behind the protocol line
-// [jsapi.Sending] counts. 185 s for a run's value across a link; 5 s in
-// process and for a class read at the term.
+// [jsapi.Sending] counts. 185 s for a run's value across a link, which a pass
+// waits only while one may be crossing ([jsapi.Pass]); 5 s in process and for a
+// class read at the term.
 func (b settledBucket) quiet(keys string) time.Duration {
 	sized := b.holding.most(keys).sized()
 	if sized == 0 {

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nuid"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // A STREAM'S MESSAGES IN ONE PASS, FROM THE LEADER'S OWN COPY: the newest of every subject
@@ -46,8 +49,9 @@ type Pass struct {
 	// has not heard from every member ([Index.Settled]): one that led before may still answer
 	// as the leader, from a copy that ends sooner.
 	Prove bool
-	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
-	// consumer is taken for lost: across a link, the crossing of the largest message too.
+	// Quiet is the longest that nothing may arrive, not even a heartbeat ([passBeat]), before the
+	// consumer is taken for lost: across a link, the crossing of the largest message too. Where
+	// the leader shows that nothing is crossing, it is taken for lost sooner ([word]).
 	Quiet time.Duration
 
 	// from has the pass deliver every message from that sequence on, and 0 the newest of every
@@ -108,10 +112,43 @@ func (l *Leader) over(ctx context.Context, p Pass, visit func(Delivery)) error {
 		return err
 	}
 	resume := func(subject string) error { return l.nc().Publish(subject, nil) }
-	if err := deliveries(ctx, pending, p, next, resume, visit); err != nil {
+	heard := func(ctx context.Context) (*nats.Msg, error) { return word(ctx, p.Quiet, next, behind{l, p.Quiet}) }
+	if err := deliveries(ctx, pending, p, heard, resume, visit); err != nil {
 		return l.lost(ctx, err)
 	}
 	return nil
+}
+
+// word is the next word of a pass's consumer, waited for as long as quiet.
+//
+// SILENT FOR [PassIdle] ACROSS A LINK, a message of megabytes may be crossing, for minutes, or the
+// consumer is gone, as one is that a link lost for longer than [passLinger]. So ask puts a small
+// question to the leader: its answer comes after all that was sent before it, and a consumer that
+// is there says so every [passBeat]. A second of silence more is a consumer that is gone.
+func word(ctx context.Context, quiet time.Duration, next func(context.Context) (*nats.Msg, error),
+	ask jsprovision.Question) (*nats.Msg, error) {
+
+	ctx, cancel := context.WithTimeout(ctx, quiet)
+	defer cancel()
+	msg, err := waited(ctx, PassIdle, next)
+	if err == nil || quiet <= PassIdle || ctx.Err() != nil {
+		return msg, err
+	}
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	ctx, heard := context.WithCancel(ctx)
+	defer heard()
+	asking.Go(func() {
+		if ask.Ask(ctx) != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(jsprovision.ReadTerm):
+			heard()
+		}
+	})
+	return next(ctx)
 }
 
 // deliveries hands visit the pending messages of p as next gives them, and answers
@@ -128,7 +165,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 	reached := !p.Prove
 	var short *uint64 // where the last beat short of p.UpTo stood, which every delivery moves
 	for read := uint64(0); read < pending || !reached; {
-		msg, err := waited(ctx, p.Quiet, next)
+		msg, err := next(ctx)
 		if err != nil {
 			return fmt.Errorf("after %d of %d messages: %w", read, pending, err)
 		}

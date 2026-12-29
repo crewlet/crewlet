@@ -549,6 +549,27 @@ func (s *Server) StoredThrough(stream string) (uint64, error) {
 	return 0, nil
 }
 
+// PassesOver is how many passes ([jsapi.Pass]) this member's own copy of stream is read by now, 0
+// where it keeps none. Test-facing: such a consumer is on no list the broker's API answers.
+func (s *Server) PassesOver(stream string) (int, error) {
+	if s.embedded == nil {
+		return 0, errors.New("jetstream: server is shut down")
+	}
+	// The server lists these beside the others or not at all (nats-server monitor.go, accountDetail).
+	jsz, err := s.embedded.ns.Jsz(&server.JSzOptions{Accounts: true, Streams: true, Consumer: true, DirectConsumer: true})
+	if err != nil {
+		return 0, fmt.Errorf("jetstream: read this member's streams: %w", err)
+	}
+	for _, account := range jsz.AccountDetails {
+		for _, detail := range account.Streams {
+			if detail.Name == stream {
+				return len(detail.DirectConsumer), nil
+			}
+		}
+	}
+	return 0, nil
+}
+
 // Stores is what each member of this one's cluster says of its own store now, this one among them
 // ([shortcopy.Watch.Members]). None of a server that has no cluster.
 func (s *Server) Stores(ctx context.Context) ([]shortcopy.Member, error) {
