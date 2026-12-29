@@ -295,7 +295,7 @@ A fault is normally reported as `activating`, owned by the engine, since almost 
 The status says how a surface stands; the list of passes says how it got there. A look right after a save finds a webhook still to be made, since a look makes nothing, and the loop's pass behind it makes it: the list has both, the later on top.
 
 - **Each node remembers its own**, in its process, the last ten of each surface. The loop runs on one node at a time, so on the others the list lacks its passes, and says that it is this node's.
-- **A pass of the loop's that found what its last one did takes that one's row**, so ten rows are ten changes rather than an hour and a half of "nothing outstanding". A pass that a person started always has a row of its own.
+- **A pass of the loop's that found what its last one did takes that one's row**, so ten rows are ten changes rather than an hour and a half of "nothing outstanding". The row says both when it was last looked at and since when it has been so: a webhook made at 12:01 reads as made then, not at the last look. A pass that a person started always has a row of its own.
 
 ## Adding a surface to the loop
 

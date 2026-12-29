@@ -206,6 +206,10 @@ type Run struct {
 	EndedAt   *time.Time            `json:"ended_at,omitempty"`
 	Findings  []integration.Finding `json:"findings,omitempty"`
 
+	// Since is when the first of the loop's passes that share this row started,
+	// each having found the same; nil where one pass has the row alone.
+	Since *time.Time `json:"since,omitempty"`
+
 	// Error is the fault, if the pass could not run. NEVER the third-party app's
 	// raw message when that message can quote a config value: the caller
 	// maps it before it lands here.
@@ -215,8 +219,8 @@ type Run struct {
 	// same phase and actor the reconcile status carries.
 	Report *integration.Report `json:"report,omitempty"`
 
-	// Cause is what started it, and By the name of the person who did,
-	// empty for the loop's.
+	// Cause is what started it, and By who did ([iam.Actor.Name]), empty for
+	// the loop's.
 	Cause Cause  `json:"cause,omitempty"`
 	By    string `json:"by,omitempty"`
 }
@@ -614,11 +618,12 @@ func (r *Runner) begin(run Run) {
 
 // end remembers how a run ended, or forgets the loop's look at a surface that is gone.
 //
-// THE LOOP'S PASS THAT FOUND WHAT ITS LAST ONE DID TAKES THAT ONE'S ROW, with its
-// own times: the loop comes round every few minutes for ever, and ten rows of
-// "nothing outstanding" would push out the pass somebody looks for. The row keeps
-// the id it had, so a reader who has it open keeps it. What a person started has
-// a row of its own, whatever it found.
+// THE LOOP'S PASS THAT FOUND WHAT ITS LAST ONE DID TAKES THAT ONE'S ROW: the loop
+// comes round every few minutes for ever, and ten rows of "nothing outstanding"
+// would push out the pass somebody looks for. The row has the later pass's times,
+// and says since when it has been so: without that, what was made at once reads as
+// made hours later. It keeps the id it had, so a reader who has it open keeps it.
+// What a person started has a row of its own, whatever it found.
 func (r *Runner) end(run Run, forget bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -634,7 +639,10 @@ func (r *Runner) end(run Run, forget bool) {
 	// Its own copy: the caller goes on with the findings it was handed.
 	run.Findings = slices.Clone(run.Findings)
 	if at > 0 && run.Cause == CauseLoop && runs[at-1].Cause == CauseLoop && run.foundAsBefore(runs[at-1]) {
-		run.ID = runs[at-1].ID
+		run.ID, run.Since = runs[at-1].ID, runs[at-1].Since
+		if run.Since == nil {
+			run.Since = new(runs[at-1].StartedAt)
+		}
 		runs = slices.Delete(runs, at-1, at)
 		at--
 	}

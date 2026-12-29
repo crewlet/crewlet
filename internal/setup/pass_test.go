@@ -740,12 +740,23 @@ func TestTheLoopsPassTakesTheRowOfItsLastOneThatFoundTheSame(t *testing.T) {
 	}
 	refused := errors.New("the app refused this pass")
 
+	// WHAT WAS MADE AT ONCE READS AS MADE AT ONCE, however often it is looked at
+	// after: the row has the last look's times, and says since when it has been so.
 	person("save", CauseSave, missing)
 	loop("l1", nil, nil)
-	loop("l2", nil, nil)
-	loop("l3", nil, nil)
-	if again := r.Recent("desk")[0]; !again.EndedAt.Equal(now) || !again.StartedAt.Equal(now.Add(-time.Second)) {
-		t.Errorf("the row reads %v to %v, want the last one's times, up to %v", again.StartedAt, again.EndedAt, now)
+	first := r.Recent("desk")[0]
+	if first.Since != nil {
+		t.Errorf("one pass alone in its row says it has been so since %v", first.Since)
+	}
+	for _, id := range []string{"l2", "l3"} {
+		loop(id, nil, nil)
+		again := r.Recent("desk")[0]
+		if !again.EndedAt.Equal(now) || !again.StartedAt.Equal(now.Add(-time.Second)) {
+			t.Errorf("after %s the row reads %v to %v, want the last one's times, up to %v", id, again.StartedAt, again.EndedAt, now)
+		}
+		if again.Since == nil || !again.Since.Equal(first.StartedAt) {
+			t.Errorf("after %s the row says it has been so since %v, want %v", id, again.Since, first.StartedAt)
+		}
 	}
 	person("check", CauseCheck, nil)
 	person("again", CauseCheck, nil)
@@ -764,6 +775,9 @@ func TestTheLoopsPassTakesTheRowOfItsLastOneThatFoundTheSame(t *testing.T) {
 		t.Errorf("the runner remembers\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	for _, run := range r.Recent("desk") {
+		if shared := run.ID == "l1" || run.ID == "l7"; shared != (run.Since != nil) {
+			t.Errorf("%s says it has been so since %v; only l1 and l7 share their rows", run.ID, run.Since)
+		}
 		if by := map[bool]string{false: "jane"}[run.Cause == CauseLoop]; run.By != by {
 			t.Errorf("%s says it was started by %q, want %q", run.ID, run.By, by)
 		}
