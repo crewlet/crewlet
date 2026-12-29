@@ -782,8 +782,8 @@ type Engine struct {
 	// reading. Monotonic like core.
 	native atomic.Pointer[native]
 
-	// remote is native on a node holding no data: which halves its seats'
-	// tools reach through the router. At most one of the two is set, on the
+	// remote is native on a node holding no data, whose seats' tools reach every
+	// service through the router. At most one of the two is set, on the
 	// same terms (remote.go).
 	remote atomic.Pointer[remoteNative]
 
@@ -1302,7 +1302,7 @@ type Engine struct {
 	intakes intakeMemo
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat
-	// writer ([Engine.chatHalves]).
+	// writer ([Engine.chatUsedOrNot]).
 	receipts receiptTaker
 	// codeSearchWire is this node's code search scatter envelopes, both
 	// halves, and codeSearchLocal the answerer its own searches go to where it
