@@ -199,7 +199,8 @@ func (b *lossBench) replaced() {
 	b.reads("node-b", kept)
 }
 
-// goesOn beats until the n-th email is written, which it is under whatever stop stands.
+// goesOn beats until the n-th email is written, which it is under whatever stop stands. A MINUTE, since a beat asks the broker
+// about every log, which takes seconds on a busy machine, and one that can't look costs three more.
 func (b *lossBench) goesOn(n int) {
 	b.Helper()
 	b.refused = nil
@@ -208,7 +209,7 @@ func (b *lossBench) goesOn(n int) {
 			b.Logf("emails were refused last over: %v", b.refused)
 		}
 	}()
-	waitUntil(b, 20*time.Second, "emails to be written again", func() bool { b.beat(true); return b.takes(n) })
+	waitUntil(b, time.Minute, "emails to be written again", func() bool { b.beat(true); return b.takes(n) })
 }
 
 // leftAlone fails the case where email is stopped, though nothing was lost, or somebody lifted what was put for it. It is

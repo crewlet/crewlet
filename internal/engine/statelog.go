@@ -880,7 +880,8 @@ type applierRun struct {
 // from base, at boot and after every adoption, over the same runners
 // ([statelog.Runner.Run] resumes from the file's checkpoint). base is the state
 // log's own lifetime ([stateLog.run]), never the caller's, which would stop the
-// loop when the boot call or heartbeat tick returned.
+// loop when the boot call or heartbeat tick returned. A no-op while the set is
+// launched, one loop of it halted or not: [stateLog.resumeApplier] is that one's.
 func (s *stateLog) launchAppliers(base context.Context) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
