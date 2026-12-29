@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -136,6 +137,7 @@ type theirBook struct {
 
 	mu     sync.Mutex
 	emails []email.Message
+	more   bool // more than a list has room for
 	unread error
 }
 
@@ -151,7 +153,7 @@ func (b *theirBook) List(_ context.Context, f email.Filter) ([]email.Message, bo
 	case !f.UpToDate:
 		return nil, false, nil
 	}
-	return slices.DeleteFunc(slices.Clone(b.emails), func(m email.Message) bool { return m.Thread != f.Thread }), false, nil
+	return slices.DeleteFunc(slices.Clone(b.emails), func(m email.Message) bool { return m.Thread != f.Thread }), b.more, nil
 }
 
 // away has nobody read the book while it is.
@@ -164,13 +166,13 @@ func (b *theirBook) away(is bool) {
 	}
 }
 
-// bobAnswers has bob write in his conversation.
-func (b *theirBook) bobAnswers() {
+// bobAnswers has bob write in his conversation, which is agent's, now.
+func (b *theirBook) bobAnswers(agent string) {
 	thread, _ := types.EmailThread(bob.Login)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.emails = append(b.emails, email.Message{ID: uuid.New(), Thread: thread, Agent: "swe", Kind: email.KindMail,
-		State: email.StateAccepted, Party: email.Party{Who: email.WhoOutsider}})
+	b.emails = slices.Insert(b.emails, 0, email.Message{ID: uuid.New(), Thread: thread, Agent: agent, Kind: email.KindMail,
+		State: email.StateAccepted, Party: email.Party{Who: email.WhoOutsider}, At: time.Now().UTC()})
 }
 
 // WHERE NOBODY CAN TELL WHOSE WORDS A TURN WOULD CARRY IT DOESN'T BEGIN, and what woke it comes again as a failure of
@@ -283,7 +285,7 @@ func TestAnAnswerThatCameWhileARunWasOutStandsInWhatFollows(t *testing.T) {
 				of, _ := sandbox.CarrierOf(rig.row(t, "run-1")).OutsidersWords()
 				return of
 			}
-			book.bobAnswers()
+			book.bobAnswers("swe")
 			if fails != nil {
 				fails(book, rows)
 				if err := rig.collect(t, "run-1"); err != nil || len(rig.started()) != 1 {
@@ -411,5 +413,115 @@ func TestASeatWhoseStartedTurnFailedLeavesTheMeet(t *testing.T) {
 				t.Errorf("swe, whose turn had no run, is %s %q, want left %q", p.State, p.Reason, why)
 			}
 		})
+	}
+}
+
+// AN AGENT THAT A MEET BRINGS INTO ANOTHER ONE'S CONVERSATION WITH AN OUTSIDER HAS THE WORDS THAT IT WAS HANDED, and none
+// that the outsider writes there: no tool shows it those. So whatever wakes it there works as its wake says, unless
+// earlier work of its own that is over had the words, whose session it may go on with.
+//
+// Mutations, each red: mark it once anybody wrote there; ask nothing of its earlier work; count that whosever words it
+// had, or that it was over before they first wrote; take a page of their emails for all; or take what there was no room
+// for, or what can't be read, to have had none.
+func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T) {
+	t.Parallel()
+	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Lead", DeclaredHandle: "lead"}, {Name: "SWE", DeclaredHandle: "swe"}}}
+	o.Normalize()
+	wrote := time.Now().UTC() // before bob does
+	had := func(words string, ended time.Duration) coord.RunOver {
+		return coord.RunOver{WordsOf: words, Began: wrote.Add(-time.Hour), Ended: wrote.Add(ended)}
+	}
+	crowd := func(ended time.Duration) []coord.RunOver {
+		over := []coord.RunOver{had(mia.Login, ended)}
+		for i := range coord.MaxRunsOver {
+			over = append(over, had(mia.Login, time.Hour+time.Duration(i)*time.Second))
+		}
+		return over
+	}
+	for name, tc := range map[string]struct {
+		over   []coord.RunOver
+		more   bool
+		unread string
+		of     string // whose words it has
+	}{
+		"it has worked for nobody from outside":        {},
+		"it had bob's words":                           {over: []coord.RunOver{had(bob.Login, time.Minute)}, of: bob.Login},
+		"it had mia's":                                 {over: []coord.RunOver{had(mia.Login, time.Minute)}},
+		"it had somebody's, and nobody can tell whose": {over: []coord.RunOver{had(types.WordsUntold, time.Minute)}, of: bob.Login},
+		"it had those before bob wrote":                {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}},
+		"nobody can tell when bob first wrote":         {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}, more: true, of: bob.Login},
+		"it had so many that not all are known":        {over: crowd(time.Minute), of: bob.Login},
+		"those were over before bob wrote":             {over: crowd(-time.Minute)},
+		"nobody can read what it had":                  {unread: "over"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, book := coordmem.NewFleet(), &theirBook{more: tc.more}
+			for _, run := range tc.over {
+				if err := fleet.AddRunOver(t.Context(), "swe", run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := &Engine{}
+			e.notify.registry, e.email.book = notify.NewRegistry(o, nil), book
+			e.sandbox.Store(&sandboxRuntime{pending: &seatRuns{PendingStore: sandbox.NewCoordStore(fleet, unmeasuredFleet), unread: tc.unread}})
+			book.bobAnswers("lead")
+			said := types.MeetMessage{MeetID: uuid.New(), Seq: 1, From: "lead", For: "swe", WorkingFor: forSeat("lead")}
+			for wake, w := range map[string]struct {
+				ev   *events.Event
+				whom *types.WorkingFor
+			}{
+				"a meet's call":     {inConversation(bob.Login, events.New(types.MeetStart{Seat: "swe", Caller: "lead", Message: said}, events.TraceContext{})), forSeat("lead")},
+				"a message in it":   {inConversation(bob.Login, events.New(said, events.TraceContext{})), forSeat("lead")},
+				"its own follow-up": {plannedFor("swe", bob.Login, nobodys()), nil},
+			} {
+				req := Request{Handle: "swe", RunID: "run-1", ConversationKey: bob.Login, Events: []*events.Event{w.ev}}
+				tel, err := e.describeTurn(t.Context(), &Company{Org: o}, req)
+				if tc.unread != "" {
+					if !nodesFailure(t.Context(), err) {
+						t.Errorf("%s: its turn begins for %+v (%v), want that it waits", wake, tel.workingFor, err)
+					}
+					continue
+				}
+				want := types.WithWords(w.whom, "swe", tc.of)
+				if err != nil || !reflect.DeepEqual(tel.workingFor, want) {
+					t.Errorf("%s: its turn works for %+v (%v), want %+v", wake, tel.workingFor, err, want)
+				}
+			}
+		})
+	}
+}
+
+// AND THE MEET GOES ON HEARING IT where the outsider wrote while its run waited there: a message, an outcome, and why it
+// leaves. That another run of its had their words meanwhile, elsewhere, says nothing of this one.
+//
+// Mutations, each red: mark a run that goes on once anybody wrote there, or by what other runs of its agent's had.
+func TestAMeetGoesOnHearingAnAgentInAnotherOnesConversation(t *testing.T) {
+	t.Parallel()
+	r, book := newMeetRig(t), &theirBook{}
+	r.e.email.book = book
+	waitHeld(t, r.e, "swe")
+	m := r.openMeet(t, "lead-turn", map[string]string{"swe": "swe-work"})
+	r.launchSwe(t, "swe-work", bob.Login, m.ID)
+	r.joinsMeet(t, "lead-turn", m.ID)
+	book.bobAnswers("lead")
+	if err := r.rt.pending.KeepOver(t.Context(), sandbox.PendingRun{TurnID: "swe-elsewhere", AgentHandle: "swe", WorkingFor: withWordsOf("swe", bob),
+		CreatedAt: time.Now().UTC(), Status: sandbox.StatusFinishing, Ending: &sandbox.RecordedEnding{At: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := r.e.wordsSince(t.Context(), r.row(t, "swe-work"))
+	if _, came := run.WorkingFor.OutsidersWords(); err != nil || came {
+		t.Fatalf("swe's run goes on for %+v, %v; want its own work", run.WorkingFor, err)
+	}
+	desk, swe := newMeetDesk(r.e), &turnctx.Turn{RunID: "swe-work"}
+	job := r.row(t, "swe-work").LaunchID
+	if _, err := desk.Speak(t.Context(), swe, job, m.ID, builtin.MeetSaid{Text: "The rungs are here."}); err != nil {
+		t.Errorf("a message of swe's comes to %v", err)
+	}
+	if _, err := desk.PutOutcome(t.Context(), swe, job, m.ID, "forty rungs are here"); err != nil {
+		t.Errorf("an outcome of swe's comes to %v", err)
+	}
+	if _, err := desk.Leave(t.Context(), swe, job, m.ID, "there is other work"); err != nil {
+		t.Errorf("why swe leaves comes to %v", err)
 	}
 }
