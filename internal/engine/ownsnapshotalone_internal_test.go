@@ -250,11 +250,15 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 		t.Errorf("it says that %v wait for a reanchor, want %s among them", decide, stream)
 	}
 
-	// ONCE, however often it asks or a beat looks while its logs wait.
+	// ONCE, however often it asks or a beat looks while its logs wait. With nothing missing the snapshot isn't even weighed.
+	weighed := len(said("statelog_own_snapshot_not_put_back"))
 	for range 2 {
 		if err := e.rejoin(t.Context(), s); err != nil {
 			t.Fatalf("asked again, it answers %v", err)
 		}
+	}
+	if got := len(said("statelog_own_snapshot_not_put_back")); got != weighed {
+		t.Errorf("asked twice more with nothing missing it weighed its snapshot %d time(s), want none", got-weighed)
 	}
 	s.rejoinMu.Lock()
 	s.rejoin = func(ctx context.Context) error { return e.rejoin(ctx, s) }
