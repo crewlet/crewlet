@@ -99,7 +99,7 @@
 // ([Spend]) and has no other. Whoever installs a module is told what every tool may do
 // (internal/module/asks), and again where an update changes it.
 //
-// Nor can one know what stood in a thread of the company's chat, and whose words they are
+// Nor can one know what stood in a thread of the app's chat, and whose words they are
 // ([Chat].Thread). An agent reads what the program says of it as other people's words.
 //
 // Or what the company's wiki has ([Knowledge]): its search, and the pages of a space, which

@@ -163,7 +163,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// set internal/browser holds and the admission rule reads.
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
-		{"Chat", "backend", strs(ChatBackends)},
 		{"Chat", "typing_status", strs(WorkingStatuses)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
@@ -1184,9 +1183,9 @@ units:
 				"    default_channel_private: true\n",
 		},
 		{
-			name: "a chat backend that is a product name", tier: TierCompany,
-			editorCatches: true,
-			yaml:          "name: Acme\nchat: {backend: lounge}\n",
+			// NO LIST AN EDITOR COULD HOLD: a chat may be a connection, by its name.
+			name: "a chat backend the company is not connected to", tier: TierCompany, validatorOnly: true,
+			yaml: "name: Acme\nchat: {backend: lounge}\n",
 		},
 		// A UNIT CHANNEL IS AN ADDRESS, and the pattern is on the field, so
 		// an editor catches the `#` an author renders it with before the

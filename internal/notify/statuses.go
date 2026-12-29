@@ -10,8 +10,8 @@ import (
 //
 // # Why a set rather than "the" driver
 //
-// A company is on one chat, and a turn is triggered by the chat its message
-// came on, which after a move is the one the company left. A driver refuses a
+// A company may be connected to several chats beside its own, and a turn is
+// triggered by the one its message came on. A driver refuses a
 // trigger whose `transport` key is not its own ([StatusDriver.Begin] answers nil
 // for a conversation it does not own), so this walks the drivers and keeps the
 // one that claims the trigger; at most one can. And no chat at all is an

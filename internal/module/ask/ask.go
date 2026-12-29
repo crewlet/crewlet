@@ -67,7 +67,7 @@ const (
 	DoTrip     Do = "trip"
 	DoTripBack Do = "trip_back"
 
-	// DoChatThread is what was said in a thread of the company's chat ([Asker.ChatThread]).
+	// DoChatThread is what was said in a thread people talk in there ([Asker.ChatThread]).
 	DoChatThread Do = "chat_thread"
 
 	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the

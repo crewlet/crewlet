@@ -3,10 +3,10 @@
  * held by `internal/api`'s `TestTheDashboardReadsExactlyTheSettingsTheEngineSends`:
  * `company` is the company's clock, `code` Gitlet's commit identity,
  * `knowledge` where the company keeps its pages and which spaces are what, `tracker` where the company
- * keeps its work, `sign_in` the company's sign-in policy, and `advisor` what
+ * keeps its work, `chat` where it talks, `sign_in` the company's sign-in policy, and `advisor` what
  * the Advisor may do with nobody asked.
  */
-type SettingGroup = "company" | "code" | "knowledge" | "tracker" | "sign_in" | "advisor";
+type SettingGroup = "company" | "code" | "knowledge" | "tracker" | "chat" | "sign_in" | "advisor";
 
 /**
  * What a setting's value is, and so how it is typed. COPIES of

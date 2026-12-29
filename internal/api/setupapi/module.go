@@ -45,6 +45,10 @@ type ModuleState struct {
 	// typed, the secret a person pastes at the vendor among them.
 	Kept []connection.Kept `json:"kept,omitempty"`
 
+	// CanBe is what its app could also be for the company: its chat, its work tracker or its
+	// knowledge base, where the company has not made it that already.
+	CanBe []config.Use `json:"can_be,omitempty"`
+
 	of *connection.Connection
 }
 
