@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
@@ -1951,6 +1952,86 @@ func endsOf(made []change) string {
 	}
 	slices.Sort(states)
 	return strings.Join(states, " ")
+}
+
+// WHAT ARRIVED WHILE EMAIL WAS TAKEN OUT OF THE SETTINGS IS NOT SENT AGAIN once it is back: that it
+// arrived is written down, though the company has no mail domain at that moment.
+//
+// Mutation: ask for the domain in book.End.
+func TestWhatArrivedAsEmailWasTakenOutIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		answers := w.outside.hangs(w.outside.behind, "taken.example")
+		id, words := w.toDana("taken.example")
+		synctest.Wait()
+		var had config.Email
+		hasEmail(w.servers[0].e, func(m *config.Email) { had, *m = *m, config.Email{} })
+		w.shared.moves("")
+		answers()
+		w.sleeps(2 * emailEvery)
+		if m := w.servers[0].message(id); m.State != email.StateDelivered {
+			t.Errorf("an email that arrived without a mail domain in the settings is %q", m.State)
+		}
+		hasEmail(w.servers[0].e, func(m *config.Email) { *m = had })
+		w.shared.moves(string(had.Domain))
+		w.bookPasses(time.Hour)
+		if n := w.outside.has(words); n != 1 {
+			t.Errorf("it arrived %d times", n)
+		}
+		w.holds()
+	})
+}
+
+// THE COMPANY'S MAIL DOMAIN IS ONE NAME, HOWEVER ITS SETTINGS WRITE IT. After three days on which it sent
+// somebody writes it in capitals. Then an email of an agent's arrives as before, whoever writes back goes
+// on in its thread, and the days go on counting, where another domain begins with fifty emails a day.
+//
+// Mutation: have config.DomainName keep the capitals.
+func TestAMailDomainInCapitalsIsNoOtherOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		arrives := func() uuid.UUID {
+			t.Helper()
+			id, words := w.toDana("client.example")
+			w.comesToRest(nil)
+			if n := w.outside.has(words); n != 1 {
+				t.Errorf("%q arrived %d times", words, n)
+			}
+			return id
+		}
+		aDay := func() int {
+			t.Helper()
+			used, err := w.shared.Used(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, u := range used {
+				if u.Agent == "" && u.Counter == book.CounterSent && u.Period == string(period.Day) {
+					return u.Ceiling
+				}
+			}
+			return 0
+		}
+		for range 3 {
+			arrives()
+			w.shared.passes(24 * time.Hour)
+		}
+		before := aDay()
+
+		capitals := emailCompany(t, strings.Replace(twoAgentsDoc, "agents.example.com", "Agents.Example.com", 1)).Config.Email.Domain
+		hasEmail(s.e, func(m *config.Email) { m.Domain = capitals })
+		w.shared.moves(string(capitals))
+		if after := aDay(); before != 75 || after != before {
+			t.Errorf("after three days the domain may send %d, and written in capitals %d, want 75 both times", before, after)
+		}
+		ours := arrives()
+		if theirs := s.answersThat(ours); s.message(theirs).Thread != s.message(ours).Thread {
+			t.Error("whoever writes back begins a thread of their own")
+		}
+	})
 }
 
 // A CHANGED ADDRESS HOLDS BACK SENDING ALONE. A server that the SPF entry doesn't list sends

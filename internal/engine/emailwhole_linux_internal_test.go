@@ -102,6 +102,8 @@ func (m lenient) Complete(ctx context.Context, req llm.Request) (*llm.Completion
 // is left of its budgets.
 //
 // Everything of it is real but the models, the DNS, and where the other server stands.
+//
+// The settings write the company's names in capitals, which makes them no other names.
 func TestAStrangersEmailIsAnswered(t *testing.T) {
 	t.Parallel()
 	const answer = "Yes, it is good until the end of January."
@@ -121,7 +123,7 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 	}
 	briefs, play := make(chan string, 8), modelPlayer(t, run)
 	// The agent's runs start on the second model of its two, since the first is played, which no box can run.
-	doc := strings.NewReplacer("{name: Maya, llm: big}", "{name: Maya, llm: [big, "+runnerKey+"]}",
+	doc := strings.NewReplacer("agents.example.com", "Agents.Example.com", "{name: Maya, llm: big}", "{name: Maya, llm: [big, "+runnerKey+"]}",
 		"    big: {model: sonnet}\n", "    big: {model: sonnet}\n    "+runnerKey+": {model: sonnet}\n").Replace(emailDoc)
 	s := aRealMailServerOf(t, doc, lenient{ours: answer}, func(opts *Options) {
 		opts.Bootstrap.Node.Roles, opts.Bridge = nil, servedBridge(t) // its agents work here as well
@@ -186,6 +188,7 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 	words, _ := io.ReadAll(letter.Body)
 	for what, has := range map[string]bool{
 		"from the agent":   strings.Contains(letter.Header.Get("From"), "<maya@agents.example.com>"),
+		"to write back to": letter.Header.Get("Message-ID") == "<"+out.MessageID+">",
 		"to her letter":    letter.Header.Get("In-Reply-To") == "<1@client.example>" && letter.Header.Get("Subject") == "Re: The offer",
 		"the agent's":      strings.Contains(string(words), answer),
 		"saying who wrote": strings.Contains(string(words), "I am an AI agent of Acme."),
