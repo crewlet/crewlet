@@ -2141,7 +2141,7 @@ holder ends, and clears and re-extracts an entry that will not verify.
   each node compiled them, in `<cache>/crewlet-modules/`.
 - **Point `TURSO_GO_CACHE_DIR` at a writable, persistent path** in an ephemeral
   container, such as a folder of the data volume. A read-only or per-restart cache costs a 20 MB
-  extraction on every start, and some seconds of two processors for each installed module's
+  extraction on every start, and some seconds of up to four processors for each installed module's
   program, during which its connection waits; a cache root that cannot be created fails the
   store open with an error naming the directory.
 - **A cache that cannot be repaired names the way out** (there is no second
