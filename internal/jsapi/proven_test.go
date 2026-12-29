@@ -368,6 +368,87 @@ func storeRaw(t *testing.T, srv *server.Server, subject, header, payload string)
 	}
 }
 
+// NO WORD IS KEPT OF A LEADER THAT DIDN'T HEAR FROM EVERY MEMBER: the one that is away may lead by the
+// next read, which asks and holds the copy that answers to the stream's end as the first did.
+//
+// Mutation: in [jsapi.Leader.Proven] keep whatever word came.
+func TestNoWordIsKeptWhileAMemberIsAway(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, true, oneAway, theOld, truly)
+	word := new(jsapi.Proof)
+	for n := 1; n <= 3; n++ {
+		got, err := p.read(t, jsapi.Reading{Proof: word})
+		isNew(t, fmt.Sprintf("read %d", n), got, err)
+		if infos, gets := p.info.Count(), p.get.Count(); infos != n || gets != 0 {
+			t.Fatalf("after %d reads the leader was asked %d times for its word and %d times for the message, want %d and 0",
+				n, infos, gets, n)
+		}
+	}
+}
+
+// A WORD COUNTS FROM WHEN IT WAS ASKED FOR, not from when it came: whoever gave it may lead no more
+// since the moment it looked, and an answer that was as long under way as a word is good for is over
+// as it comes.
+//
+// Mutation: in [jsapi.Leader.Proven] keep the word as asked for when it came.
+func TestAWordCountsFromWhenItWasAskedFor(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, true, func(_ *nats.Conn, asked *jsapitest.Read) error {
+		time.Sleep(jsapi.ProvenFor) //fixedwait:simulated an answer that takes that long to come
+		return asked.Pass()
+	}, truly, truly)
+	word := new(jsapi.Proof)
+	for n := 1; n <= 2; n++ {
+		got, err := p.read(t, jsapi.Reading{Proof: word})
+		isNew(t, fmt.Sprintf("read %d", n), got, err)
+		if infos := p.info.Count(); infos != n {
+			t.Fatalf("after %d reads the leader was asked %d times for its word, want each to ask", n, infos)
+		}
+	}
+}
+
+// A PASS OVER A COPY THAT ENDS BEFORE THE STREAM DOES IS NO ANSWER, whatever it found on the subject:
+// another is made, on a word of its own.
+//
+// Mutation: in [jsapi.Leader.Proven] make the pass without the end it has to reach.
+func TestAPassForOneSubjectReachesTheStreamsEnd(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, false, func(_ *nats.Conn, asked *jsapitest.Read) error {
+		return asked.Changed(func(info *server.StreamInfo) {
+			info.Cluster = awayCluster()
+			if asked.N == 1 {
+				info.State.LastSeq = 99
+			}
+		})
+	}, theOld, truly)
+	got, err := p.read(t, jsapi.Reading{})
+	isNew(t, "the pass that reached it", got, err)
+	if infos, passes := p.info.Count(), p.passes.Count(); infos != 2 || passes != 2 {
+		t.Errorf("asked for the leader's word %d times and made %d passes; want 2 and 2, the first short of the end", infos, passes)
+	}
+}
+
+// A READ THAT CAN'T YET BE ANSWERED DOESN'T HAMMER THE BROKER: while a leader that was replaced goes on
+// answering from before the process's own write, it is asked again after a pause.
+//
+// Mutation: leave out the pause between two tries.
+func TestAReadWaitsBeforeItAsksAnOldLeaderAgain(t *testing.T) {
+	t.Parallel()
+	p := provenBy(t, true, truly, theOld, truly)
+	word := new(jsapi.Proof)
+	word.WroteForGood("log.a", 2)
+	const pauses = 10
+	ctx, cancel := context.WithTimeout(t.Context(), pauses*jsapi.BetweenTries)
+	defer cancel()
+	if d, err := p.leader.Proven(ctx, "log.a", jsapi.Reading{Proof: word, Term: time.Minute, Quiet: time.Minute}); err == nil {
+		t.Errorf("read %q@%d from before the process's own write", d.Data, d.Sequence)
+	}
+	// TWICE AS MANY AT MOST, for a box where the end of the wait is noticed late.
+	if gets := p.get.Count(); gets < 2 || gets > 2*pauses {
+		t.Errorf("asked an old leader %d times while %d pauses last, want 2 to %d", gets, pauses, 2*pauses)
+	}
+}
+
 // ONE BOUND HOLDS ALL THAT A READ ASKS, its last resort too, where nothing can say whose copy it hears:
 // a caller without a deadline waits for a leader that takes long for its word and then says nothing no
 // longer than for one that says nothing at all.

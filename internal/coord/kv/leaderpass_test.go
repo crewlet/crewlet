@@ -406,6 +406,59 @@ func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	}
 }
 
+// WHAT A LISTING READS BY ITSELF WHILE A MEMBER IS AWAY SHOWS THAT IT IS CURRENT, as its pass did: a
+// leader that was replaced isn't asked for it, neither because it says it leads nor on a word that was
+// good before the member went.
+//
+// Mutations: in [answerUnder] have every such key read by [leaderReader.led], or by [leaderReader.last].
+func TestAListingsOwnReadIsHeldToItsIndexWhileAMemberIsAway(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	f, peer := openFleetForTest(t, nc, "listed"), openFleetForTest(t, nc, "listed")
+	putBudget(t.Context(), t, f.budgets, "a", 1)
+	old := oldLeaderOf(t, ns, f.budgets, encodeKey("a"))
+	// BY ANOTHER NODE, so that this one's own writes say nothing of it.
+	putBudget(t.Context(), t, peer.budgets, "a", 2)
+	var away atomic.Bool
+	infos := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(f.budgets)))
+	go func() {
+		for {
+			asked, err := infos.Next(t.Context())
+			if err != nil {
+				return
+			}
+			if !away.Load() {
+				_ = asked.Pass()
+				continue
+			}
+			_ = asked.Changed(func(info *server.StreamInfo) {
+				info.Cluster = &server.ClusterInfo{Name: "three", Leader: "a", Replicas: []*server.PeerInfo{
+					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
+			})
+		}
+	}()
+	read, err := newLeaderReader(f.js, f.budgets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// THE WORD FROM BEFORE is kept by a read of a key that isn't there.
+	if _, err := read.last(t.Context(), encodeKey("none")); !errors.Is(err, jetstream.ErrKeyNotFound) {
+		t.Fatalf("read of a key that isn't there = %v", err)
+	}
+	away.Store(true)
+	old.left.Store(1 << 30)
+	found, err := answerUnder(t.Context(), f.js, read, losing(f.budgets, encodeKey("a")), []string{jetstream.AllKeys}, "the budgets", false)
+	if err != nil {
+		t.Fatalf("the listing = %v", err)
+	}
+	if got := scopesOf(t, found.latest); !maps.Equal(got, map[string]int{"a": 2}) {
+		t.Errorf("listed %v, want a at the 2 that another node wrote", got)
+	}
+	if n := old.held.Count(); n != 0 {
+		t.Errorf("whoever takes itself for the leader was asked for the key %d times, want never", n)
+	}
+}
+
 // A NODE'S OWN WRITE COUNTS WHERE NOTHING CAN PROVE A READ, on a broker of somebody else's with a
 // member away: the record was just stored, so whoever takes itself for the leader and holds the one
 // before it is not to be believed, and is asked until one that holds it answers. A node that didn't
