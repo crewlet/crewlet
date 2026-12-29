@@ -805,6 +805,12 @@ func seamsSpec(entry registration) statelog.StreamSpec { return entry.Domain.Str
 // authority, over the same estate, with a consumer that delivers nothing.
 func seamsRunner(t *testing.T, s *stateLog, entry registration) *statelog.Runner {
 	t.Helper()
+	return runnerAt(t, s, entry, statelog.Position{Generation: 1}, time.Time{})
+}
+
+// runnerAt is that runner where this node's rows stand at at, on the log made at created.
+func runnerAt(t *testing.T, s *stateLog, entry registration, at statelog.Position, created time.Time) *statelog.Runner {
+	t.Helper()
 	applier, err := entry.NewApplier(s)
 	if err != nil {
 		t.Fatalf("build %s's applier: %v", entry.Domain.Name(), err)
@@ -817,7 +823,7 @@ func seamsRunner(t *testing.T, s *stateLog, entry registration) *statelog.Runner
 		Domain: entry.Domain, Spec: seamsSpec(entry), Applier: applier,
 		Fetch: nothingToFetch{}, Log: nothingOnLog{}, Node: s.db,
 		DB: s.estate(), Verifier: verifier,
-		Checkpoint: statelog.Position{Generation: 1},
+		Checkpoint: at, CheckpointKeyedTo: created, StreamCreatedAt: created,
 	})
 	if err != nil {
 		t.Fatalf("build %s's runner: %v", entry.Domain.Name(), err)

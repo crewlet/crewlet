@@ -837,6 +837,37 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	}
 }
 
+// WHERE A REFUSED TOKEN IS PUT RIGHT HAS A KEY OF ITS OWN in the answer to the save, and stands
+// in no sentence: the program names the page, and the form draws the button to it.
+func TestARefusedSaveSaysWhereItIsPutRight(t *testing.T) {
+	t.Parallel()
+	const keys = "https://robots.example.com/keys"
+	for name, c := range map[string]struct {
+		says string
+		want any
+	}{
+		"a page":       {keys, keys},
+		"no page":      {"", nil},
+		"no safe page": {"http://robots.example.com/keys", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, pastedDigest, 1))
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+				return map[string]any{"refused": map[string]string{"said": "It is a person's.", "remedy": "Paste a robot's.", "url": c.says}}, nil
+			}})
+			res := s.do(t, http.MethodPost, "/setup/integrations/robots/inputs", `{"seat": "sre-lead", "values": {"token": "typed"}}`, nil)
+			body := decode(t, res)
+			if text, _ := body["detail"].(string); res.Code != http.StatusBadRequest || body["field"] != "token" || body["action_url"] != c.want ||
+				!strings.HasSuffix(text, " does not work with this. It is a person's. Paste a robot's.") {
+				t.Errorf("the save answered %d: %s", res.Code, res.Body)
+			}
+		})
+	}
+}
+
 // WHAT A SAVE REPLACES IS KEPT until its vendor has ended it, since nobody could name it to
 // the vendor afterwards. A refused save keeps nothing, and neither does the first one.
 func TestAReplacedTokenIsKeptUntilItIsEnded(t *testing.T) {

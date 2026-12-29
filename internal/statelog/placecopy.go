@@ -141,7 +141,7 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 				}
 				continue
 			}
-			if placeErr := t.reanchorCursor(ctx, tx, cp, reanchorRow{from: place.From}, 0, now); placeErr != nil {
+			if placeErr := t.reanchorCursor(ctx, tx, cp, reanchorRow{from: place.From}, 0, cp.At.Seq+1, now); placeErr != nil {
 				return placeErr
 			}
 		}
@@ -162,7 +162,7 @@ func (t tables) restCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, now t
 		t.stream, cp.At.Packed()).Scan(&subject)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return t.placeCursor(ctx, tx, cp, now)
+		return t.placeCursor(ctx, tx, cp, cp.At.Seq+1, now)
 	case err != nil:
 		return fmt.Errorf("read which subjects of %s were written past %s: %w", t.stream, cp.At, err)
 	}

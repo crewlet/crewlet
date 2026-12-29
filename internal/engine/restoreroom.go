@@ -103,14 +103,14 @@ func freeForStreams(ctx context.Context, b *config.Bootstrap) int64 {
 
 // mayHold is how much the stream named name may hold on broker, 0 where there is none.
 func mayHold(ctx context.Context, broker *jetstream.Coordination, name string) (int64, error) {
-	info, err := jsprovision.LookupStream(ctx, broker.JetStream(), name)
+	set, err := jsapi.SettingsOf(ctx, jsprovision.Clustered(true).Timing(), broker.JetStream(), name)
 	switch {
 	case errors.Is(err, natsjs.ErrStreamNotFound):
 		return 0, nil
 	case err != nil:
 		return 0, fmt.Errorf("engine: ask %s how much the stream %s may hold: %w", broker.Where(), name, err)
 	}
-	return max(info.Config.MaxBytes, 0), nil
+	return max(set.Config.MaxBytes, 0), nil
 }
 
 // intoBroker reports whether m's files go into the broker's own bucket: the backup has
