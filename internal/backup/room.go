@@ -13,7 +13,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -349,9 +349,7 @@ func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact, witho
 		if err := json.Unmarshal(was.State, &stored); err != nil || stored.Bytes == 0 || was.Name == without {
 			continue
 		}
-		stream, err := jsprovision.ReadWith(ctx, s.timing, func(ctx context.Context) (jetstream.Stream, error) {
-			return js.Stream(ctx, was.Name)
-		}, nil)
+		info, err := jsapi.LookupStream(ctx, js, was.Name)
 		if errors.Is(err, jetstream.ErrStreamNotFound) {
 			continue
 		}
@@ -360,7 +358,7 @@ func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact, witho
 		}
 		// ROUNDED, so a stream nothing was added to since weighs what its last
 		// snapshot took, to the byte.
-		bytes += int64(math.Round(float64(stream.CachedInfo().State.Bytes) *
+		bytes += int64(math.Round(float64(info.State.Bytes) *
 			(float64(was.Bytes) / float64(stored.Bytes))))
 	}
 	return bytes, nil

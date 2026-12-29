@@ -174,6 +174,14 @@ type Candidate struct {
 	// refused rather than passed unasked. See [ABarrierWritesNoRow].
 	EncodeBarrier func(statelog.Envelope) ([]byte, error)
 	NoBarrier     bool
+
+	// Lost is what becomes of each kind of record where one it builds on is missing, which a decided loss
+	// leaves behind: an answer for every record the domain has, by hand, so that a new one asks for its own.
+	Lost []Lost
+
+	// History is records of this domain in an order in which its writers may have made them, the later ones
+	// about what the earlier ones made. Required of an Applier that is a [statelog.Builder]. See [LostRows].
+	History func() ([][]byte, error)
 }
 
 // spec is the domain's own stream, which every case runs the candidate on.
@@ -200,6 +208,7 @@ func Run(t *testing.T, new Factory) {
 	t.Run("trimmed anchors", func(t *testing.T) { runTrimmed(t, new) })
 	t.Run("barrier", func(t *testing.T) { runBarrier(t, new) })
 	t.Run("broker instant", func(t *testing.T) { runInstant(t, new) })
+	t.Run("lost rows", func(t *testing.T) { runLostRows(t, new) })
 }
 
 // openEstate brings up a replicated estate with the framework's tables and

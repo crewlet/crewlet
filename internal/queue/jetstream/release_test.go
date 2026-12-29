@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
@@ -227,9 +228,8 @@ func TestAStreamsLeaderOfARefusedReleaseIsNamedOnce(t *testing.T) {
 	}
 
 	// Two leaders, one that stamps nothing: only a cluster shows both.
-	led := func(by string, stamps map[string]string) *jetstream.StreamInfo {
-		return &jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{Leader: by},
-			Config: jetstream.StreamConfig{Metadata: stamps}}
+	led := func(by string, stamps map[string]string) jsapi.Settings {
+		return jsapi.Settings{Leader: by, Config: jetstream.StreamConfig{Metadata: stamps}}
 	}
 	for _, tc := range []struct {
 		q     *Queue
@@ -242,6 +242,7 @@ func TestAStreamsLeaderOfARefusedReleaseIsNamedOnce(t *testing.T) {
 		{q, "nats-2", map[string]string{serverVersionKey: "2.14.9"}, "server=nats-2"},
 		{q, "nats-3", map[string]string{serverVersionKey: "2.14.10"}, ""},
 		{q, "nats-3", nil, "none before 2.11 does"},
+		{q, "", map[string]string{serverVersionKey: "2.14.9"}, ""}, // a member's word, which leads nothing
 		{&Queue{log: q.log}, "crewlet-0", nil, ""},
 	} {
 		logged.Reset()

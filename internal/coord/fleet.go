@@ -1681,7 +1681,8 @@ type Mailboxes interface {
 type Markers interface {
 	// SweepMarkers removes every marker written before cutoff from the
 	// record families no clock ages, reporting how many went. A failure
-	// part-way reports the markers already removed beside the error.
+	// part-way reports the markers already removed beside the error. A marker
+	// removed by a request that was then refused, or not answered, isn't counted.
 	//
 	// It also removes a part ([RunParts]) written before cutoff whose run's
 	// record, read after the part is found, is gone ([SandboxRuns]).

@@ -149,9 +149,10 @@ bound, the listing is **unavailable** — the third answer — never short.
 **The record of the nodes away** has a second way to be read, because no node is told to
 restart without it. A member that [no longer writes its list of
 streams](../guides/deployment.md#a-stream-that-is-no-longer-written) refuses the reads of
-every leader until it restarts. The reader then asks for a write at a revision that can't
-exist: the leader refuses it and names the newest one, which any member's copy answers. Only
-a value counts, since a leader that names no revision may hold a record it can't read.
+the streams it leads until it restarts, and nobody else can answer them. The reader then
+asks for a write at a revision that can't exist: the leader refuses it and names the newest
+one, which any member's copy answers. Only a value counts, since a leader that names no
+revision may hold a record it can't read.
 
 A server that **can't open its files for a moment** (no file handles left, a
 disk or a mount that fails it) runs on and answers "no message" for a record it
@@ -433,9 +434,40 @@ needed. So:
   for again the same way: the third value once the election outlasts the bound,
   never a short list.
 - **A create's step over a removal reads the marker from the leader.**
+- **A member's refusal never stands for the leader's word.** A member whose
+  [copy stopped](../guides/deployment.md#a-stream-that-is-no-longer-written)
+  while it led the stream refuses these reads until its node restarts, though
+  another member leads and answers. Its refusal mostly comes first, and the
+  JetStream API hands an asker the first answer alone. So every node's embedded
+  broker also takes these requests under `$CREWLET.API`, where every answer
+  comes back. A request that was refused is sent there next, and the asker
+  listens past a refusal; one that was answered never goes there. Nobody reaches
+  more by it: whoever can publish to `$CREWLET.API` can put the same requests to
+  the JetStream API. A leaf node uses it across its link. An external cluster
+  doesn't have it, so there the first answer counts. A removal that was refused
+  may have been made all the same, by the leader; asked for again, it is
+  answered as done, and counts nothing.
+- **What a stream is set to, a member may say too.** A node that starts asks it
+  of every stream and bucket it opens. The leader's word goes first. But where
+  two of the three members that keep a stream are down, it has no leader, and
+  the one left answers. Each has the settings from the cluster's metadata, not
+  from its copy of the stream. So a node opens a stream that has no leader,
+  though nothing can be written there until one of the two is back. **To come up
+  it still needs a leader** for what it reads and writes as it starts: the
+  `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
+  mailbox's consumer. Where one of them has none, the node ends, or for the
+  secrets [waits](secret-store.md).
+- **A changed setting is written back with all the others**, since the broker
+  takes no part of them alone. A start changes one where the `duties` bucket
+  keeps its records for a shorter time than the node needs, or the file bucket
+  has no ceiling and the configuration names one. It reads them right before
+  each request, from a leader that had just heard from a majority, so a node
+  that was cut off takes back nothing that others have set since. Only a request
+  that is on its way as they set it can. Where the stream has no leader the
+  start ends, and its error names the bucket.
 
-No answer a caller gets is a replica's alone, even where a stale one looked
-harmless.
+No other answer a caller gets is a replica's alone, even where a stale one
+looked harmless.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was
