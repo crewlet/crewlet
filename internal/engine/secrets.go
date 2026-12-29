@@ -25,7 +25,7 @@ import (
 // Resolve answers what a config value's ${VAR} references currently resolve
 // to, through this node's chain: the secret store, then the environment.
 // Exported for the webhook edge, which must verify with the VALUE: a literal
-// "${JIRA_WEBHOOK_SECRET}" reaching a verifier refuses every delivery.
+// "${DESK_WEBHOOK_SECRET}" reaching a verifier refuses every delivery.
 func (e *Engine) Resolve(value string) string { return e.resolver().Value(value) }
 
 // LookupSecret answers what ONE ${VAR} name resolves to on this node, and

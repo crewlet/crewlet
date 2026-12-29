@@ -154,7 +154,7 @@ type Seat struct {
 	// off-boarded. Nil withholds nothing.
 	Withheld func(handle string) bool
 
-	// Chatlet says the company runs the engine's own chat
+	// Chatlet says the seat writes on the engine's own chat
 	// (`chat.backend: chatlet`), where every seat, a person's included,
 	// answers to its HANDLE (`@jane`, `send_dm`) with no vendor account
 	// behind it. So a human report with no contact identity is still

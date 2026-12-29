@@ -24,7 +24,6 @@ import {
   Text,
   Textarea,
 } from "@crewlethq/ui";
-import { VENDORS, VendorMark, type Vendor } from "@crewlethq/icons";
 import {
   BuildingComplexGlyph,
   CircleDashedGlyph,
@@ -34,7 +33,6 @@ import {
   ShieldUserGlyph,
   UserGlyph,
 } from "@crewlethq/icons/glyphs";
-import { href } from "~/app/router.tsx";
 import type {
   McpCheckAnswer,
   McpCheckedTool,
@@ -46,7 +44,6 @@ import {
   MCP_DEFAULT_STARTUP_TIMEOUT_SECONDS,
 } from "~/contract/mcp.ts";
 import type { Seat } from "~/lib/seats.ts";
-import type { AccessAnswer } from "~/contract/access.ts";
 import { listed, plural } from "~/lib/format.ts";
 import type { ConfigProblem } from "~/protocol/types.ts";
 import { Testing, TestResult } from "../flows/TestDialog.tsx";
@@ -344,9 +341,7 @@ export function ConnectionStep({
               />
             )}
           </FormField>
-          {draft.signIn !== "integration" || rowsOf(draft).length > 0 ? (
-            <ValueRows draft={draft} set={set} problems={problems} missing={missing} />
-          ) : null}
+          <ValueRows draft={draft} set={set} problems={problems} missing={missing} />
           <section className="mcp-field-group" aria-labelledby="mcp-runs-label">
             <Text as="p" variant="label" id="mcp-runs-label">
               Where it runs
@@ -448,10 +443,8 @@ export function ConnectionStep({
 
 // ---- sign-in ---------------------------------------------------------------------
 
-const isVendor = (v: string): v is Vendor => (VENDORS as readonly string[]).includes(v);
-
 /** The methods this step offers, each a card: what a person picks between. */
-const METHOD: Record<Exclude<SignInChoice, "integration">, { line: string; icon: ReactNode }> = {
+const METHOD: Record<SignInChoice, { line: string; icon: ReactNode }> = {
   oauth: { line: "Sign in once at the vendor", icon: <LogInGlyph size="lg" /> },
   headers: { line: "A token or key", icon: <KeyGlyph size="lg" /> },
   client_credentials: { line: "A service identity", icon: <ShieldUserGlyph size="lg" /> },
@@ -463,40 +456,8 @@ function detectedWords(draft: Draft): string | null {
   const d = draft.detected;
   if (!d) return null;
   const what =
-    d.auth === "integration"
-      ? `the ${draft.catalogue?.title ?? "vendor"} integration`
-      : d.auth === "oauth" && d.client
-        ? `OAuth, ${OAUTH_CLIENT[d.client].noun}`
-        : SIGN_IN[d.auth].noun;
+    d.auth === "oauth" && d.client ? `OAuth, ${OAUTH_CLIENT[d.client].noun}` : SIGN_IN[d.auth].noun;
   return `${d.from === "server" ? "Detected from the server" : "From the catalogue"}: ${what}`;
-}
-
-/** Where a server an integration signs in for is given to agents. */
-function IntegrationNote({ draft }: { draft: Draft }) {
-  const entry = draft.catalogue;
-  if (!entry?.integration) return null;
-  const keys = [...entry.headers, ...entry.env]
-    .filter((i) => i.from_integration)
-    .map((i) => i.name);
-  const typed = draft.transport === "http" && rowsOf(draft).length > 0;
-  return (
-    <Callout
-      variant="info"
-      title={`${entry.title} decides which agents get it`}
-      action={
-        <a
-          className="t-link"
-          href={href(["company", "integrations", entry.integration], { tab: "agents" })}
-        >
-          Open its Agents tab
-        </a>
-      }
-    >
-      Each agent turned on at the {entry.title} integration gets its own instance, signed in as
-      itself{keys.length > 0 ? ` with the ${listed(keys)} the integration sends` : ""}.
-      {typed ? " What it does not send is below." : " Nothing is stored here."}
-    </Callout>
-  );
 }
 
 /**
@@ -610,9 +571,7 @@ export function SignInStep({
 }) {
   const entry = draft.catalogue;
   if (draft.transport === "stdio") {
-    return draft.signIn === "integration" ? (
-      <IntegrationNote draft={draft} />
-    ) : (
+    return (
       <Text as="p" tone="secondary">
         A local server signs in with the variables it starts with, set on the previous step.
       </Text>
@@ -626,18 +585,13 @@ export function SignInStep({
   const choose = (m: SignInChoice) =>
     set({
       signIn: m,
-      // AN OAUTH SIGN-IN IS THE COMPANY'S, so it runs one instance; a new
-      // server an integration signs in for runs one per agent; an edit
+      // AN OAUTH SIGN-IN IS THE COMPANY'S, so it runs one instance; an edit
       // otherwise keeps what its entry says.
-      ...(m === "oauth" || m === "client_credentials"
-        ? { shared: true }
-        : editing
-          ? {}
-          : { shared: m !== "integration" }),
+      ...(m === "oauth" || m === "client_credentials" || !editing ? { shared: true } : {}),
       // THE ROWS THE SIGN-IN TAKES: a catalogue entry's keys for it, else
       // a header sign-in's Authorization.
       ...(entry
-        ? { headers: catalogueRows(entry, m, draft.headers) }
+        ? { headers: catalogueRows(entry, draft.headers) }
         : m === "headers" && draft.headers.length === 0
           ? { headers: [newRow("Authorization", { required: true })] }
           : {}),
@@ -709,21 +663,6 @@ export function SignInStep({
     </div>
   );
   const methods = [
-    ...(entry?.integration
-      ? [
-          {
-            value: "integration",
-            label: entry.title,
-            tag: "Recommended",
-            media: isVendor(entry.vendor) ? (
-              <VendorMark vendor={entry.vendor} size="lg" />
-            ) : (
-              <ServerMark server={entry} size="lg" />
-            ),
-            description: "Each agent signs in as itself",
-          },
-        ]
-      : []),
     ...(["oauth", "headers", "client_credentials", "none"] as const).map((m) => ({
       value: m,
       label: SIGN_IN[m].label,
@@ -743,14 +682,7 @@ export function SignInStep({
     })),
   ];
   const detected = detectedWords(draft);
-  const header = entry?.headers.find((h) => !h.from_integration && h.format);
-  // A REQUIRED HEADER THE ENGINE FOUND NOTHING SENDING, on a key with no row
-  // here: an integration that does not hold its value.
-  const rowKeys = new Set(draft.headers.map((r) => r.key.trim()));
-  const unrowed = problems
-    .filter((p) => p.segments?.[0] === "mcp_servers" && p.segments[2] === "headers")
-    .filter((p) => !rowKeys.has(String(p.segments?.[3] ?? "")))
-    .map((p) => p.said || p.message)[0];
+  const header = entry?.headers.find((h) => h.format);
   return (
     <>
       {detected ? (
@@ -767,25 +699,11 @@ export function SignInStep({
         onChange={(v) => choose(v as SignInChoice)}
         options={methods}
       />
-      {draft.signIn === "integration" ? <IntegrationNote draft={draft} /> : null}
-      {draft.signIn === "integration" && unrowed ? (
-        <Callout variant="danger" title="A header nothing sends">
-          {unrowed}
-        </Callout>
-      ) : null}
-      {draft.signIn === "headers" ||
-      (draft.signIn === "integration" && draft.headers.length > 0) ? (
+      {draft.signIn === "headers" ? (
         <ValueRows draft={draft} set={set} problems={problems} missing={missing} />
       ) : null}
       <Disclosure title="How this works" size="compact" headingLevel="none" flush>
         <ul className="mcp-list mcp-howto">
-          {entry?.integration ? (
-            <li>
-              <span className="mcp-lead">{entry.title}.</span> Each agent turned on at the{" "}
-              {entry.title} integration gets its own instance, signed in with the credential the
-              integration keeps for it. Nothing is stored here.
-            </li>
-          ) : null}
           <li>
             <span className="mcp-lead">OAuth.</span> An administrator signs the company in once at
             the vendor, from the server's page once it is saved, and approves the access it asks
@@ -816,27 +734,6 @@ export function SignInStep({
 }
 
 // ---- test --------------------------------------------------------------------------
-
-/**
- * Who a per-agent server can be tested as: every agent, or, for a server an
- * integration signs in, the agents it has turned on, in the chart's order.
- * Null until that integration's access is read; a read that failed lists
- * every agent, and the engine says which one it refuses.
- */
-export function testersOf(
-  agents: readonly Seat[],
-  bound: string | null,
-  access: { data: AccessAnswer | null; error: unknown },
-): readonly Seat[] | null {
-  if (bound === null || access.error) return agents;
-  if (!access.data) return null;
-  const on = new Set(
-    access.data.seats
-      .filter((seat) => Object.values(seat.lanes).some((lane) => lane?.desired.enabled))
-      .map((seat) => seat.handle),
-  );
-  return agents.filter((seat) => on.has(seat.handle));
-}
 
 /** Where the wizard's test stands. */
 export type TestState =
@@ -872,17 +769,14 @@ export function TestStep({
   test: TestState;
   /** The draft's signature now, so an answer for an older draft says so. */
   current: string;
-  /** Who it can be tested as ([testersOf]); null while the integration's access is read. */
-  agents: readonly Seat[] | null;
+  /** Who a per-agent server can be tested as. */
+  agents: readonly Seat[];
   seat: string;
   onSeat: (handle: string) => void;
   /** Whether the test is of the draft rather than of the saved server as it runs. */
   ofDraft: boolean;
 }) {
   const stale = test.kind !== "idle" && test.kind !== "running" && test.for !== current;
-  const bound = draft.signIn === "integration" ? (draft.catalogue?.integration ?? "") : "";
-  const title = draft.catalogue?.title ?? "The integration";
-  const testers = agents ?? [];
   return (
     <div className="mcp-stack">
       {ofDraft && draft.signIn === "oauth" ? (
@@ -891,21 +785,17 @@ export function TestStep({
           one. Sign in on the server's page once it is saved.
         </Callout>
       ) : null}
-      {!draft.shared && (!bound || testers.length > 0) ? (
+      {!draft.shared ? (
         <FormField
           label="Test as"
-          helper={
-            bound
-              ? `An agent with ${title} on, signed in with the credential ${title} keeps for it.`
-              : "A per-agent server runs as one agent, with its own credentials."
-          }
+          helper="A per-agent server runs as one agent, with its own credentials."
         >
           {(field) => (
             <Select
               id={field.id}
               value={seat}
-              disabled={test.kind === "running" || agents === null}
-              options={testers.map((s) => ({
+              disabled={test.kind === "running"}
+              options={agents.map((s) => ({
                 value: s.handle,
                 label: s.name,
                 leading: <ChoiceFace seat={s} />,
@@ -915,31 +805,7 @@ export function TestStep({
           )}
         </FormField>
       ) : null}
-      {!draft.shared && bound && agents === null ? (
-        <Text as="p" variant="caption" tone="secondary">
-          Reading which agents have {title} on.
-        </Text>
-      ) : null}
-      {/* NO TEST THAT CANNOT PASS: a server an integration signs in runs only
-          as an agent it has turned on, so with none on there is nobody to
-          test it as, and the fix is on the integration. */}
-      {!draft.shared && bound && agents !== null && testers.length === 0 ? (
-        <Callout
-          variant="warning"
-          title={`No agent has ${title} on`}
-          action={
-            <a
-              className="t-link"
-              href={href(["company", "integrations", bound], { tab: "agents" })}
-            >
-              Open its Agents tab
-            </a>
-          }
-        >
-          Turn {title} on for an agent first, then test it as that agent.
-        </Callout>
-      ) : null}
-      {!draft.shared && !bound && testers.length === 0 ? (
+      {!draft.shared && agents.length === 0 ? (
         <Callout variant="info" title="No agent to test it as">
           A per-agent server runs as one agent, and the company has none yet. Add the server, and
           test it from its page once an agent is given it.
@@ -964,29 +830,6 @@ export function TestStep({
 // ---- who gets it ---------------------------------------------------------------
 
 export function AccessStep({ draft, set }: { draft: Draft; set: Set }) {
-  const entry = draft.catalogue;
-  if (draft.signIn === "integration") {
-    const title = entry?.title ?? "The integration";
-    return (
-      <Callout
-        variant="info"
-        title={`${title} decides which agents get it`}
-        action={
-          entry?.integration && (
-            <a
-              className="t-link"
-              href={href(["company", "integrations", entry.integration], { tab: "agents" })}
-            >
-              Open its Agents tab
-            </a>
-          )
-        }
-      >
-        Each agent turned on at the {title} integration, with the access it has there, gets its own
-        instance of this server. Who has it is changed on the integration&apos;s Agents tab.
-      </Callout>
-    );
-  }
   return (
     <>
       <section className="mcp-field-group" aria-labelledby="mcp-scope-label">
@@ -1144,17 +987,14 @@ export function ReviewStep({
   const where =
     draft.transport === "http" ? draft.url : [draft.command, ...argsOf(draft.args)].join(" ");
   const { units, seats, except } = draft.access;
-  const who =
-    draft.signIn === "integration"
-      ? `The agents turned on at ${draft.catalogue?.title ?? "the integration"}`
-      : draft.access.every
-        ? "Every agent, and any that joins"
-        : units.length + seats.length === 0
-          ? "No agent yet"
-          : `${listed([
-              ...(units.length ? [plural(units.length, "team")] : []),
-              ...(seats.length ? [plural(seats.length, "agent")] : []),
-            ])}${except.length ? `, ${except.length} left out` : ""}`;
+  const who = draft.access.every
+    ? "Every agent, and any that joins"
+    : units.length + seats.length === 0
+      ? "No agent yet"
+      : `${listed([
+          ...(units.length ? [plural(units.length, "team")] : []),
+          ...(seats.length ? [plural(seats.length, "agent")] : []),
+        ])}${except.length ? `, ${except.length} left out` : ""}`;
   const levelOf = (t: McpCheckedTool): McpToolLevel =>
     draft.levels[t.raw] ?? draft.baseline ?? t.starting_level;
   const counts: Record<McpToolLevel, number> = { allow: 0, approve: 0, blocked: 0 };
@@ -1171,19 +1011,17 @@ export function ReviewStep({
         : `Listed once it runs: ${BASELINE.hints.detail.toLowerCase()}`;
   const unasked = draft.listed.filter((t) => t.risk === "destructive" && levelOf(t) === "allow");
   const signIn =
-    draft.signIn === "integration"
-      ? `${draft.catalogue?.title ?? "The integration"}, as each agent`
-      : draft.transport === "stdio" || draft.signIn === "headers"
-        ? rows.length > 0
-          ? `${listed(rows.map((r) => r.key.trim()))}${
-              typed.length === 0
-                ? ", as stored"
-                : typed.length === rows.length
-                  ? ", sealed when you save"
-                  : `, ${listed(typed)} sealed when you save`
-            }`
-          : "No credential"
-        : SIGN_IN[draft.signIn].label;
+    draft.transport === "stdio" || draft.signIn === "headers"
+      ? rows.length > 0
+        ? `${listed(rows.map((r) => r.key.trim()))}${
+            typed.length === 0
+              ? ", as stored"
+              : typed.length === rows.length
+                ? ", sealed when you save"
+                : `, ${listed(typed)} sealed when you save`
+          }`
+        : "No credential"
+      : SIGN_IN[draft.signIn].label;
   return (
     <div className="mcp-stack">
       {/* THE SERVER FIRST, as the Models review opens with the entry it
@@ -1206,14 +1044,7 @@ export function ReviewStep({
         dense
         items={[
           [draft.transport === "http" ? "Sign-in" : "Variables", signIn],
-          [
-            "Instances",
-            draft.shared
-              ? "One for the company"
-              : draft.signIn === "integration"
-                ? `One for each agent ${draft.catalogue?.title ?? "the integration"} is turned on for`
-                : "One for each agent it is given to",
-          ],
+          ["Instances", draft.shared ? "One for the company" : "One for each agent it is given to"],
           ["Who gets it", who],
           ["Tools", tools],
           ...(draft.autoAccept ? ([["Tool changes", "Accepted automatically"]] as const) : []),

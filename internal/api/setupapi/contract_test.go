@@ -31,7 +31,6 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 	}{
 		{"SetupStep", reflect.TypeFor[setup.Step](), nil},
 		{"VendorTextPart", reflect.TypeFor[vendortext.Part](), nil},
-		{"SetupCaution", reflect.TypeFor[setup.Caution](), nil},
 		{"SetupRequirement", reflect.TypeFor[setup.Requirement](), map[string]bool{"value": true, "multiline": true, "accept": true}},
 		{"SetupToolState", reflect.TypeFor[setupapi.ToolState](), nil},
 		{"SetupModule", reflect.TypeFor[setupapi.ModuleState](), nil},

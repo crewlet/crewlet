@@ -2,25 +2,14 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
-
-	"github.com/crewlet/crewlet/internal/atlassian"
-	// Atlassian's per-seat access registers from its own package, because
-	// jira imports atlassian.
-	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
-	"github.com/crewlet/crewlet/internal/config"
 )
 
 // Provisioning a third-party app from the API. The reconcile loop runs each
@@ -34,10 +23,7 @@ import (
 // The agents' own SSH access is the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
-		&jiraPass{engine: e},
-		&confluencePass{engine: e},
 		&sshPass{engine: e},
-		&atlassianPass{engine: e},
 	}
 }
 
@@ -47,163 +33,13 @@ func (e *Engine) ownSurfaces() []integration.Registration {
 	drop := e.disconnectors()
 	out := make([]integration.Registration, 0, len(integration.Kinds))
 	for _, pass := range e.setupPasses() {
-		reg := integration.Registration{
+		out = append(out, integration.Registration{
 			Reconciler:   &passConverger{pass: pass, engine: e},
 			Disconnector: drop[pass.Kind()],
-		}
-		switch pass.Kind() {
-		case integration.KindJira, integration.KindConfluence:
-			reg.RestsOn = integration.KindAtlassian // its pass makes the accounts they sign in as
-		}
-		out = append(out, reg)
+		})
 	}
 	return out
 }
-
-// atlassianPass creates one Atlassian service account per agent. It is its
-// own pass because it authenticates as the ORGANIZATION, the only place an
-// identity can be created, where Jira and Confluence authenticate as an
-// account on a site.
-type atlassianPass struct{ engine *Engine }
-
-func (*atlassianPass) Kind() integration.Kind { return integration.KindAtlassian }
-
-// Needs is nil: the organization key is held in the company document like
-// every other credential.
-func (*atlassianPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *atlassianPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *atlassianPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Atlassian
-	if cfg == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	env := p.engine.resolver()
-	key := strings.TrimSpace(env.Value(cfg.APIKey))
-	// Through the resolver like the key: a sealed org id would otherwise
-	// reach Atlassian as the literal "${ATLASSIAN_ORG_ID}", refused with no
-	// cause named.
-	org := strings.TrimSpace(env.Value(cfg.OrgID))
-	if org == "" || key == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Atlassian organization id and its API key did not both " +
-				"resolve, and the admin APIs need the organization as the " +
-				"subject and the key as the authority",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	res, err := atlassian.Reconcile(ctx, atlassian.Options{
-		Client: atlassian.NewClient(atlassian.ClientOptions{}),
-		OrgID:  org, Key: key,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: atlassian pass: %w", err)
-	}
-	return p.recordSite(ctx, company, res.Site, in.Sink != nil), nil
-}
-
-// recordSite writes the site this pass discovered (the org key lists it) into
-// the Jira and Confluence blocks naming no address, or says why it could not.
-// Only a writing pass, one handed a sink, records: the dashboard's read-only
-// check must not advance the config epoch. The cloud ID is load-bearing: a
-// provisioned service account's token is accepted only at the API gateway, and
-// a Forge token is bound to it. A value the company set itself is left alone.
-func (p *atlassianPass) recordSite(
-	ctx context.Context, company *Company, site atlassian.Site, writing bool,
-) []integration.Finding {
-	patch := sitePatch(company.Config.Integrations, site)
-	if !writing || len(patch) == 0 {
-		return nil
-	}
-	if note := p.applySite(ctx, patch, site); note != "" {
-		return []integration.Finding{{Kind: integration.FindingGrantShort, Detail: note}}
-	}
-	return nil
-}
-
-// forgeFindings is the Forge relay's hold on product as its pass reports it:
-// an ingress_blocked finding in the words every surface uses, for a block with
-// no address yet, or a url-named site whose cloud id sites cannot read now.
-// Reading it here is what looks a site up when the integration starts, before
-// any event arrives.
-func forgeFindings(ctx context.Context, in config.Integrations, resolve func(string) string,
-	sites interface {
-		Resolve(context.Context, string) (string, error)
-	}, product string,
-) []integration.Finding {
-	if strings.TrimSpace(resolve(in.ForgeAppID)) == "" {
-		return nil
-	}
-	relay := in.ForgeRelay(resolve)
-	var findings []integration.Finding
-	for _, hold := range relay.Held {
-		if hold.Product == product {
-			findings = append(findings, integration.Finding{
-				Kind: integration.FindingIngressBlocked, Title: config.ForgeHoldTitle, Detail: hold.Reason,
-			})
-		}
-	}
-	if site, ok := relay.Lookups[product]; ok {
-		if _, err := sites.Resolve(ctx, site); err != nil {
-			findings = append(findings, integration.Finding{
-				Kind: integration.FindingIngressBlocked, Title: config.ForgeHoldTitle,
-				Detail: config.ForgeLookupHold(product, err).Reason,
-			})
-		}
-	}
-	return findings
-}
-
-// sitePatch is the cloud id and site address for each product block naming
-// no address of its own; empty when the site is unknown or every block names
-// one. A block naming a url is never given a cloud id beside it, which config
-// refuses as two names for one instance.
-func sitePatch(in config.Integrations, site atlassian.Site) map[string]map[string]string {
-	patch := map[string]map[string]string{}
-	if site.CloudID == "" {
-		return patch
-	}
-	if j := in.Jira; j != nil && j.CloudID == "" && j.URL == "" {
-		patch["jira"] = map[string]string{"cloud_id": site.CloudID, "site_url": site.HostURL}
-	}
-	if c := in.Confluence; c != nil && c.CloudID == "" && c.URL == "" {
-		patch["confluence"] = map[string]string{
-			"cloud_id": site.CloudID, "site_url": site.HostURL + "/wiki",
-		}
-	}
-	return patch
-}
-
-// applySite writes patch into the company document, or says why it could not.
-func (p *atlassianPass) applySite(
-	ctx context.Context, patch map[string]map[string]string, site atlassian.Site,
-) string {
-	writer := p.engine.configWriterOrNil()
-	if writer == nil {
-		return "this node cannot write the company configuration, so the Atlassian " +
-			"site it discovered was not recorded: set integrations.jira.cloud_id " +
-			"and integrations.confluence.cloud_id to " + site.CloudID
-	}
-	body, err := json.Marshal(map[string]any{"integrations": patch})
-	if err != nil {
-		return "the discovered Atlassian site could not be encoded: " + err.Error()
-	}
-	if err := writer.Apply(ctx, body, "record the Atlassian site", loopActor()); err != nil {
-		return "the Atlassian site could not be recorded: " + err.Error()
-	}
-	return ""
-}
-
-// NO TEARDOWN for Atlassian: it registers no webhook (Cloud events arrive
-// through the Forge relay), and every agent's account is the disconnect's
-// access sync's ([Engine.tearDownSeatAccess]).
 
 // SetupRunner is the pass runner this node serves, built once
 // ([Engine.setupRunner]), or nil on an Engine with no fleet store (a test's
@@ -265,9 +101,8 @@ func (e *Engine) setupDuty(kind integration.Kind) setup.Duty {
 	return setup.Duty(hold)
 }
 
-// SetupSink is the recorder a pass writes minted credentials through: the
-// same write-through sink `crewlet <integration> provision -secret-store`
-// builds, so a value is durable before the next is minted.
+// SetupSink is the recorder a pass writes minted credentials through, each
+// durable before the next is minted.
 //
 // by is who the run is for (the person who pressed Connect, or [loopActor]
 // for a timer's pass), recorded on every sealed row and on the revision the
@@ -382,8 +217,8 @@ func (s *refreshingSink) Flush(ctx context.Context) error {
 }
 
 // rebuildForSealedSecrets re-activates the current revision so everything
-// built at apply time (seat identities, parsers, transports, provider
-// clients, MCP children; the vendor reconcilers run only in the apply) is
+// built at apply time (parsers, transports, provider clients, MCP
+// children) is
 // rebuilt against credentials a pass just sealed. A snapshot refresh reaches
 // only what resolves from then on.
 //
@@ -417,220 +252,13 @@ func (e *Engine) rebuildForSealedSecrets(ctx context.Context, by iam.Actor) {
 		"reload after provisioning sealed a credential", by); err != nil {
 		log.ErrorContext(ctx, "sealed_credentials_not_republished", "error", err,
 			"detail", "the credentials are sealed and resolvable, and this node's "+
-				"seat tool servers are brought onto them, but the seat "+
-				"identities, parsers and transports built at the last apply — and "+
-				"every other node's tool servers — still hold what they resolved "+
-				"then; POST /config/reload")
+				"seat tool servers are brought onto them, but the "+
+				"parsers and transports built at the last apply — and every other "+
+				"node's tool servers — still hold what they resolved then; "+
+				"POST /config/reload")
 		return
 	}
 	log.InfoContext(ctx, "sealed_credentials_republished",
 		"detail", "the revision was re-activated so every node rebuilds against "+
 			"the credentials this pass sealed")
-}
-
-// jiraPass adapts jira.Reconcile to the pass contract.
-type jiraPass struct{ engine *Engine }
-
-func (*jiraPass) Kind() integration.Kind { return integration.KindJira }
-
-// Needs is nil: the org account already in the config is what registers the
-// hook, so there is no second administrator credential to ask for.
-func (*jiraPass) Needs() *setup.Requirement { return nil }
-
-func (p *jiraPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Jira
-	if cfg == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	forge := forgeFindings(ctx, company.Config.Integrations, p.engine.Resolve, p.engine.cloudIDs, "jira")
-	env := p.engine.resolver()
-	base := jiraBaseURL(cfg, env)
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if base == "" || token == "" {
-		// A finding, as the loop reports it: a pass that cannot reach the
-		// instance observed nothing, and a fault would send an operator
-		// hunting an outage.
-		return append(forge, integration.Finding{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Jira site address or the org token did not resolve, so " +
-				"this pass could not reach the instance",
-		}), nil
-	}
-	client, err := jira.NewClient(jira.ClientOptions{
-		URL: base, Email: env.Value(cfg.Email), Token: token,
-		Declared: company.Config.Integrations.Atlassian.Declared(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: jira pass: %w", err)
-	}
-	res, err := jira.Reconcile(ctx, jira.Options{
-		Client: client, Config: cfg, Org: company.Org, Value: env.Value,
-		Sink: in.Sink, WebhookBase: in.WebhookBase, WebhookBaseKey: in.WebhookBaseKey,
-		RecreateWebhook: in.Recreate,
-		// The credential's age alone separates "Atlassian is still
-		// granting this new account" from "this credential is wrong":
-		// both are the same 401.
-		CredentialSealed: p.engine.atlassianCredentialSealed(company),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: jira pass: %w", err)
-	}
-	return append(forge, res.Findings()...), nil
-}
-
-// Teardown removes the webhook this pass registered, through the function a
-// command-line decommission calls. Its Removed is always empty: an agent
-// works in Jira as the Atlassian account [atlassianPass] made, so a Jira
-// teardown strands no credential.
-func (p *jiraPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Jira
-	if cfg == nil {
-		// The block already left the document, so there is nothing to
-		// authenticate with and nothing this engine still holds.
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	base := jiraBaseURL(cfg, env)
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if base == "" || token == "" {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: jira teardown: the site address or the org token did not " +
-				"resolve, so the webhook cannot be removed: fix the credential " +
-				"or force the disconnect and remove the hook by hand")
-	}
-	client, err := jira.NewClient(jira.ClientOptions{
-		URL: base, Email: env.Value(cfg.Email), Token: token,
-		Declared: company.Config.Integrations.Atlassian.Declared(),
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: jira teardown: %w", err)
-	}
-	return provision.Removed{}, jira.Teardown(ctx, jira.Options{
-		Client: client, Config: cfg,
-		WebhookBase: p.engine.webhookBase,
-	})
-}
-
-// confluencePass adapts confluence.Reconcile to the pass contract.
-type confluencePass struct{ engine *Engine }
-
-func (*confluencePass) Kind() integration.Kind { return integration.KindConfluence }
-
-func (*confluencePass) Needs() *setup.Requirement { return nil }
-
-func (p *confluencePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Confluence
-	if cfg == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	forge := forgeFindings(ctx, company.Config.Integrations, p.engine.Resolve, p.engine.cloudIDs, "confluence")
-	env := p.engine.resolver()
-	base := confluenceBaseURL(cfg, env)
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if base == "" || token == "" {
-		return append(forge, integration.Finding{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Confluence site address or the org token did not resolve, " +
-				"so this pass could not reach the instance",
-		}), nil
-	}
-	client, err := confluence.NewClient(confluence.ClientOptions{
-		URL: base, Email: env.Value(cfg.Email), Token: token,
-		Declared: company.Config.Integrations.Atlassian.Declared(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: confluence pass: %w", err)
-	}
-	res, err := confluence.Reconcile(ctx, confluence.Options{
-		Client: client, Config: cfg, Value: env.Value,
-		Sink: in.Sink, WebhookBase: in.WebhookBase, WebhookBaseKey: in.WebhookBaseKey,
-		Recreate: in.Recreate,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: confluence pass: %w", err)
-	}
-	return append(forge, res.Findings()...), nil
-}
-
-// Teardown removes the hooks this pass registered, and strands no credential:
-// both Atlassian products authenticate as the service account [atlassianPass]
-// made, which the disconnect's access sync removes.
-func (p *confluencePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Confluence
-	if cfg == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	base := confluenceBaseURL(cfg, env)
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if base == "" || token == "" {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: confluence teardown: the site address or the org token did " +
-				"not resolve, so the hooks cannot be removed: fix the credential " +
-				"or force the disconnect and remove them by hand")
-	}
-	client, err := confluence.NewClient(confluence.ClientOptions{
-		URL: base, Email: env.Value(cfg.Email), Token: token,
-		Declared: company.Config.Integrations.Atlassian.Declared(),
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: confluence teardown: %w", err)
-	}
-	return provision.Removed{}, confluence.Teardown(ctx, confluence.Options{Client: client, Config: cfg})
-}
-
-// The passes that register something stay [setup.Teardowner]s, asserted at
-// compile time: the interface is optional, so a renamed or re-signed method
-// would silently drop the teardown and a disconnect would leave a live
-// webhook behind.
-var (
-	_ setup.Teardowner = (*jiraPass)(nil)
-	_ setup.Teardowner = (*confluencePass)(nil)
-)
-
-// atlassianCredentialSealed answers when a seat's Atlassian credential was
-// sealed into this company's secret store: a refusal means opposite things
-// by the credential's age ([atlassian.GrantPropagation]), and the tracker is
-// handed this because internal/jira must not import the coordination layer.
-//
-// Nil where nothing can say (no derivable plan, no provisioned accounts): a
-// refusal is then reported as a failure, since guessing "still propagating"
-// would hide every broken seat. The variables come from the plan the
-// provisioning mints by ([seatMinter]), so only a seat this engine
-// provisions gets a clock; a hand-made account's refusal is real.
-func (e *Engine) atlassianCredentialSealed(
-	company *Company,
-) func(context.Context, string) (time.Time, bool) {
-	if e.cipher == nil || e.backends == nil || e.backends.Fleet == nil {
-		return nil
-	}
-	plan, err := (&atlassianPass{engine: e}).seatPlan(company)
-	if err != nil || len(plan.Seats) == 0 {
-		// NO SEAT THIS ENGINE PROVISIONS, so no clock: an account made by
-		// hand has no grant of this engine's to be waiting on.
-		return nil
-	}
-	vars := make(map[string]string, len(plan.Seats))
-	for _, seat := range plan.Seats {
-		if seat.TokenVar != "" {
-			vars[seat.Handle] = seat.TokenVar
-		}
-	}
-	store := fleetsecrets.New(e.backends.Fleet, e.cipher)
-	return func(ctx context.Context, handle string) (time.Time, bool) {
-		name, planned := vars[handle]
-		if !planned {
-			// Not a seat this engine provisions: no grant to wait on.
-			return time.Time{}, false
-		}
-		rec, found, err := store.Describe(ctx, name)
-		if err != nil || !found {
-			return time.Time{}, false
-		}
-		return rec.UpdatedAt, true
-	}
 }

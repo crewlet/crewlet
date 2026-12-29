@@ -37,12 +37,6 @@ type Pass interface {
 	// a fault: something the engine or the third-party app could not do at all,
 	// which is a different fact from anything the findings can express.
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
-
-	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A credential that can create accounts is asked for on every run and never
-	// stored: it can create accounts, and a permanently held one turns a
-	// one-time grant into a standing power.
-	Needs() *Requirement
 }
 
 // Teardowner is a [Pass] that can also remove what it created.
@@ -82,11 +76,6 @@ type TeardownInput struct {
 	// third-party app with history attached, and deleting one because somebody
 	// pressed Disconnect is not a decision a button gets to make.
 	RemoveSeats bool
-
-	// Operator is the transient third-party app credential, for an
-	// integration whose [Pass.Needs] asks for one. Removing an account
-	// usually needs the same authority creating it did.
-	Operator string
 
 	// By is who asked for the teardown, which a step that writes the
 	// company's own document or store records the write under. A step that only
@@ -134,21 +123,6 @@ type PassInput struct {
 	// implementing plan-without-write; they return with the passes that read
 	// them.
 
-	// Recreate re-registers hooks with a fresh secret. DESTRUCTIVE across
-	// deployments: the previous secret stops working everywhere else this
-	// company runs, so a caller must confirm it deliberately.
-	//
-	// SPELLED BY THE CALLER that set it ([provision.FreshSwitch]) — the
-	// setup route's own body field — and handed to the vendor's pass as
-	// it is, so a refusal of it names the field that caller sent rather
-	// than a command-line flag. Empty is not asked, which is what the
-	// reconcile loop hands every pass.
-	Recreate provision.FreshSwitch
-
-	// Operator is the transient third-party app credential, when the pass needs
-	// one. Never persisted, and never logged.
-	Operator string
-
 	// By is who the run is for: the person who pressed the button, or the
 	// reconcile loop. It is what a credential the run seals is recorded as
 	// sealed by, where the Agents tab says who sealed a seat's key and when.
@@ -159,7 +133,7 @@ type PassInput struct {
 
 // BaseKey is the Tier A key a webhook base was read from, as a pass names it
 // when it had no address to register a delivery path at: key as its caller
-// handed it ([PassInput.WebhookBaseKey], or a vendor's Options field), or the
+// handed it ([PassInput.WebhookBaseKey]), or the
 // key a deployment with NO PUBLIC LISTENER reads when key is empty.
 //
 // EMPTY IS THAT DEPLOYMENT, not a guess: it is what the zero [config.API]
@@ -339,14 +313,14 @@ func (r *Runner) Module(kind integration.Kind) string {
 // that of itself, and nothing where it can't be read now.
 func (r *Runner) Ingress(kind integration.Kind) integration.Ingress {
 	if r == nil {
-		return kind.Ingress()
+		return integration.IngressNone
 	}
 	if pass, served := r.pass(kind); served {
 		if of, ok := pass.(interface{ Ingress() integration.Ingress }); ok {
 			return of.Ingress()
 		}
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // Serves reports whether this build can provision a third-party app from the
@@ -357,19 +331,6 @@ func (r *Runner) Serves(kind integration.Kind) bool {
 	}
 	_, ok := r.pass(kind)
 	return ok
-}
-
-// Needs is the transient credential this third-party app's pass asks for, or
-// nil.
-func (r *Runner) Needs(kind integration.Kind) *Requirement {
-	if r == nil {
-		return nil
-	}
-	pass, ok := r.pass(kind)
-	if !ok {
-		return nil
-	}
-	return pass.Needs()
 }
 
 // Execute runs a pass, blocking until it finishes.

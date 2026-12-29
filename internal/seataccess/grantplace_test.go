@@ -11,10 +11,7 @@ import (
 // set it, finds a card of that name with an Agents tab.
 func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	t.Parallel()
-	card := map[seataccess.Lane]string{
-		seataccess.LaneJira: "Atlassian", seataccess.LaneConfluence: "Atlassian",
-		seataccess.LaneSSH: "SSH",
-	}
+	card := map[seataccess.Lane]string{seataccess.LaneSSH: "SSH"}
 	for _, lane := range seataccess.Lanes() {
 		name, ok := card[lane]
 		if !ok {

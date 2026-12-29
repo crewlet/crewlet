@@ -38,7 +38,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (an Atlassian account id).
+	// ID is the vendor's identifier for the account.
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.
@@ -102,11 +102,10 @@ func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
 	return lr.Applied
 }
 
-// GrantWords is one seat's grant at a lane in its vendor's names: the levels
-// its level is (one, or each of a set), and the names of its scope entries the
-// vendor names apart from their ids.
+// GrantWords is one seat's grant at a lane in its vendor's names: its level, and
+// the names of its scope entries the vendor names apart from their ids.
 type GrantWords struct {
-	Levels     []Level           `json:"levels,omitempty"`
+	Level      *Level            `json:"level,omitempty"`
 	ScopeNames map[string]string `json:"scope_names,omitempty"`
 }
 
@@ -114,14 +113,8 @@ type GrantWords struct {
 // nor any of its scope entries. Only a level's id, name and note are kept.
 func GrantWordsOf(offer Options, d Desired) *GrantWords {
 	var out GrantWords
-	found, ok := offer.LevelsOf(d.Level)
-	if !ok && d.Level != "" {
-		found, ok = Options{Levels: offer.Levels, Multiple: true}.LevelsOf(d.Level)
-	}
-	if ok {
-		for _, l := range found {
-			out.Levels = append(out.Levels, Level{ID: l.ID, Name: l.Name, Note: l.Note})
-		}
+	if l, _, ok := offer.Level(d.Level); ok {
+		out.Level = &Level{ID: l.ID, Name: l.Name, Note: l.Note}
 	}
 	for _, entry := range d.Scope {
 		if name := offer.ScopeNames[entry]; name != "" && name != entry {
@@ -131,7 +124,7 @@ func GrantWordsOf(offer Options, d Desired) *GrantWords {
 			out.ScopeNames[entry] = name
 		}
 	}
-	if len(out.Levels) == 0 && len(out.ScopeNames) == 0 {
+	if out.Level == nil && len(out.ScopeNames) == 0 {
 		return nil
 	}
 	return &out

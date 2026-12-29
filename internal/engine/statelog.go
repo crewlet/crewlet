@@ -613,7 +613,7 @@ func estateLogs() int { return len(register()) }
 // holdEstate opens this node's replicated estate for the node's life; a node
 // without `data` ([HoldsEstate]) opens nothing. At boot, before any company is
 // applied, not by the state-log runtime: a company that moved its tracker to
-// Jira still leaves the file on disk, and a backup must not leave it out.
+// a connected app still leaves the file on disk, and a backup must not leave it out.
 // Idempotent.
 func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
@@ -895,7 +895,8 @@ type applierRun struct {
 // from base, at boot and after every adoption, over the same runners
 // ([statelog.Runner.Run] resumes from the file's checkpoint). base is the state
 // log's own lifetime ([stateLog.run]), never the caller's, which would stop the
-// loop when the boot call or heartbeat tick returned.
+// loop when the boot call or heartbeat tick returned. A no-op while the set is
+// launched, one loop of it halted or not: [stateLog.resumeApplier] is that one's.
 func (s *stateLog) launchAppliers(base context.Context) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
@@ -1453,8 +1454,8 @@ func ofAnotherStream(floor coord.TrimFloor, created time.Time) bool {
 // publishedFloors is one read of the fleet's published trim floors for every
 // domain a caller judges at one instant ([stateLog.judgeCopy], ADR-0079): per
 // domain, its row, no row, or why it could not be read. Each domain by its key
-// ([readFloorsOf]), never a listing of the register, whose ordered consumer is
-// two metadata-group proposals on a clustered broker and timed out under load
+// ([readFloorsOf]), never a listing of the register, which is an index and a pass
+// over every row beside one request a key, and fails whole where one part of it does
 // (`BenchmarkAFloorRead`, internal/coord/kv). A bad row or a timed-out request
 // fails that key alone ([publishedFloors.row]); only a reader needing every
 // domain at once (the join) refuses on any unread.

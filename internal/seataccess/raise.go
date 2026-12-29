@@ -14,13 +14,7 @@ import (
 // (unlisted, or any level of a lane whose offer could not be read) is a raise
 // where a seat turns on or moves to it, so a vendor that did not answer never
 // lets one through. Turning off, lowering and changing nothing never are.
-//
-// A LANE MANAGED OUTSIDE CREWLET IS NEVER A RAISE: the engine grants nothing
-// on it ([ManagedExternal]).
 func AsksStepUp(opts Options, before, after Desired) bool {
-	if opts.Managed == ManagedExternal {
-		return false
-	}
 	return NeedsStepUp(opts, before.Normalized(), after.Normalized())
 }
 
@@ -40,9 +34,9 @@ type Offers func(kind integration.Kind) map[Lane]Options
 // RaisesBetween is every agent seat's lane that moving the company document
 // from prior (nil for a first one) to next raises ([AsksStepUp]).
 //
-// A KIND THE ENGINE STARTS GRANTING IS A TURN-ON FOR EVERY SEAT ON IT: with
-// credentials handed in from outside a seat's setting granted nothing, so judged
-// as it was, the next sync would grant that level with no person asked.
+// A KIND THE ENGINE STARTS GRANTING IS A TURN-ON FOR EVERY SEAT ON IT: while it
+// was off a seat's setting granted nothing, so judged as it was, the next sync
+// would grant that level with no person asked.
 //
 // WHAT THE DOCUMENT SHOWS TO BE LOWER IS NO RAISE ([config.RaisesSeatAccess]),
 // even to a level that administers or where the offer could not be read: a
@@ -60,8 +54,7 @@ func RaisesBetween(prior, next *config.Company, offers Offers) []Raise {
 	}
 	for _, kind := range kinds {
 		startsGranting := prior != nil &&
-			prior.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine &&
-			next.SeatCredentialMode(string(kind)) == config.SeatCredentialEngine
+			!prior.SeatAccessProvisioned(string(kind)) && next.SeatAccessProvisioned(string(kind))
 		var offer map[Lane]Options
 		for _, seat := range SeatsOf(next) {
 			for _, lane := range LanesOf(kind) {
@@ -93,9 +86,7 @@ func RaisesBetween(prior, next *config.Company, offers Offers) []Raise {
 // where c has one (the permissions it gives, whether a lane is
 // scoped and requires a scope). What [RaisesBetween]
 // judges by when no vendor is asked, failing closed.
-// external is a company whose credentials for kind are handed in from outside
-// Crewlet ([config.Company.SeatCredentialMode]).
-func UnreadOffers(c *config.Company, kind integration.Kind, external bool) map[Lane]Options {
+func UnreadOffers(c *config.Company, kind integration.Kind) map[Lane]Options {
 	vendor, registered := VendorOf(c, kind)
 	out := map[Lane]Options{}
 	for _, lane := range LanesOf(kind) {
@@ -105,9 +96,6 @@ func UnreadOffers(c *config.Company, kind integration.Kind, external bool) map[L
 			if spec, ok := vendor.Catalog().Lane(lane); ok {
 				o.Permissions = spec.Permissions
 			}
-		}
-		if external {
-			o.Managed = ManagedExternal
 		}
 		out[lane] = o
 	}

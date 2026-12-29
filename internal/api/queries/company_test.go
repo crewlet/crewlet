@@ -29,12 +29,9 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
-	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
-	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -49,8 +46,7 @@ import (
 // and a next-run projection are both measured against it.
 var pinned = time.Date(2026, 8, 23, 16, 0, 0, 0, time.UTC)
 
-// Nothing here is about which third-party apps the fixture names: the org block plus
-// a seat's own part in it is the shape these answers project.
+// companyDoc is a company of two agents and no app of anybody's.
 const companyDoc = `
 name: Acme
 providers:
@@ -59,15 +55,6 @@ providers:
     zulu:
       model: claude-sonnet-5
       auth: {mode: api-key, api_key: "${K}"}
-integrations:
-  confluence:
-    url: https://wiki.example.com
-    token: "${WIKI_TOKEN}"
-    webhook_secret: "${WIKI}"
-  jira:
-    url: https://jira.example.com
-    token: "${JIRA_TOKEN}"
-    webhook_secret: "${JR}"
 roles:
   - name: CEO
     handle: ceo
@@ -82,26 +69,32 @@ roles:
     llm: zulu
 `
 
+// company is that company with two connections to the made-up desk, `desk` and `desk_eu`.
 func company(t *testing.T) *config.Company {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(companyDoc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return cfg
+	return attached(t, moduletest.Installed+"integrations: {desk: {}, desk_eu: {module: desk}}\n",
+		moduletest.Packages{moduletest.Digest: moduletest.Desk})
 }
 
-// companyOnTheLounge is that company with a connection to the made-up chat,
+// companyOnTheLounge is that company with a connection to the made-up chat too,
 // whose address a person types at the chat.
 func companyOnTheLounge(t *testing.T) *config.Company {
 	t.Helper()
-	doc := strings.Replace(companyDoc, "integrations:\n", strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+
-		"integrations:\n  lounge: {}\n", 1)
-	cfg, err := config.ParseCompanyDocument([]byte(doc))
+	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
+	return attached(t, moduletest.Installed+
+		`  lounge: {source: ghcr.io/acme/crewlet-lounge, version: 1.0.0, digest: "`+other+"\"}\n"+
+		"integrations: {desk: {}, lounge: {}}\n",
+		moduletest.Packages{moduletest.Digest: moduletest.Desk, other: moduletest.Lounge})
+}
+
+// attached is [companyDoc] with connections, its modules read from packages.
+func attached(t *testing.T, connections string, packages moduletest.Packages) *config.Company {
+	t.Helper()
+	cfg, err := config.ParseCompanyDocument([]byte(companyDoc + connections))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Lounge}); err != nil {
+	if err := cfg.AttachModules(t.Context(), packages); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
 	return cfg
@@ -231,93 +224,13 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	for _, kind := range []string{"jira", "confluence"} {
+	for _, kind := range []string{"desk", "desk_eu"} {
 		if _, present := byKind[kind]; !present {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
 	}
 	if _, present := byKind["ssh"]; present {
 		t.Error("an integration the company does not configure was reported")
-	}
-	// LISTED rather than counted: "which seats reach Confluence" is the
-	// question that follows "how many", and the answer is already in the
-	// config. By HANDLE, which a reader can follow to the seat — a name is
-	// prose two seats may share.
-	seats, _ := byKind["confluence"]["seats"].([]any)
-	if len(seats) != 1 || seats[0] != "ceo" {
-		t.Errorf("confluence seats = %v, want the one seat with a space of its own",
-			byKind["confluence"]["seats"])
-	}
-}
-
-func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
-	t.Parallel()
-	// THREE-VALUED, and the third value is the point: null means this
-	// surface uses no secret at all, false means a route is refusing every
-	// delivery, and only an operator can tell those apart.
-	cfg := company(t)
-	cfg.Integrations.Jira.WebhookSecret = ""
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg),
-	}, "integrations", nil))
-
-	rows, _ := body["integrations"].([]any)
-	for _, row := range rows {
-		entry, _ := row.(map[string]any)
-		if entry["key"] != "jira" {
-			continue
-		}
-		present, ok := entry["secret_present"]
-		if !ok {
-			t.Fatal("the answer omits secret_present entirely")
-		}
-		if present != false {
-			t.Fatalf("secret_present = %v, want false — the route is refusing "+
-				"every delivery and that is not the same as using no secret", present)
-		}
-		return
-	}
-	t.Fatal("jira was not in the answer")
-}
-
-func TestASurfaceWithNoSecretReportsNull(t *testing.T) {
-	t.Parallel()
-	// Forge's app id is the JWT AUDIENCE, in every manifest the operator
-	// installs, so the relay has no secret of its own at all. Reporting it as
-	// a secret that is present would invite an operator to go looking for
-	// the one they had not set.
-	cfg := company(t)
-	// SET DIRECTLY rather than parsed, because the assertion is about the
-	// FIELD: the row is built from it, and it has to answer null however
-	// the field got there.
-	cfg.Integrations.ForgeAppID = "app-123"
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg),
-	}, "integrations", nil))
-
-	want := map[string]bool{"forge": false}
-	rows, _ := body["integrations"].([]any)
-	for _, row := range rows {
-		entry, _ := row.(map[string]any)
-		kind, _ := entry["key"].(string)
-		if _, wanted := want[kind]; !wanted {
-			continue
-		}
-		want[kind] = true
-		value, present := entry["secret_present"]
-		if !present {
-			t.Fatalf("%s OMITS secret_present, so \"uses no secret\" and "+
-				"\"this build forgot to say\" are one answer", kind)
-		}
-		if value != nil {
-			t.Fatalf("%s secret_present = %v, want null for a surface with no secret",
-				kind, value)
-		}
-	}
-	for kind, seen := range want {
-		if !seen {
-			t.Fatalf("%s was not in the answer", kind)
-		}
 	}
 }
 
@@ -1139,20 +1052,19 @@ func (unreadUses) ListSeatBoxUses(context.Context) ([]coord.SeatBoxUse, error) {
 
 // CONFIGURED IS NOT ROUTED, and the answer says which.
 //
-// A third-party app's webhook route verifies and stores deliveries as soon as its
-// config block is present; whether one then wakes a seat needs a parser, and
-// this build has parsers for three of the seven. Without this field the two
-// render identically — configured, secret present, deliveries arriving — so
-// a tracker ingesting hundreds of events that reach nobody looks exactly like
-// one that works.
+// An app's webhook route verifies and stores deliveries as soon as the company is
+// connected to it; whether one then wakes a seat needs a parser on this node.
+// Without this field the two render identically (configured, secret present,
+// deliveries arriving), so an app whose hundreds of events reach nobody looks
+// exactly like one that works.
 func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		// The engine names jira and nothing else, so confluence is the
+		// The engine names one of the two, so the other is the
 		// configured-but-unrouted side of the comparison.
-		Routed: func(context.Context) []string { return []string{"jira"} },
+		Routed: func(context.Context) []string { return []string{"desk"} },
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
@@ -1161,60 +1073,13 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["jira"]["routes"]; got != true {
-		t.Errorf("jira routes = %v, want true", got)
+	if got := byKind["desk"]["routes"]; got != true {
+		t.Errorf("desk routes = %v, want true", got)
 	}
-	if got := byKind["confluence"]["routes"]; got != false {
-		t.Errorf("confluence routes = %v, want false — a surface the engine "+
+	if got := byKind["desk_eu"]["routes"]; got != false {
+		t.Errorf("desk_eu routes = %v, want false — a surface the engine "+
 			"registered no parser for ingests and wakes nobody, and that is "+
 			"the whole point of the field", got)
-	}
-}
-
-// CONFIGURED IS NOT RESOLVED EITHER, and the answer says which.
-//
-// A secret lives in the config as a ${VAR}. secret_present says an operator
-// wrote one down; only this process knows what it resolved to. The gap is
-// the failure that hides everywhere else: an unset variable renders as a
-// secret present, the third-party app's settings page shows a healthy hook, and the
-// route answers 503 to every delivery with nothing naming the variable.
-func TestIntegrationsTellsAResolvedSecretFromAConfiguredOne(t *testing.T) {
-	t.Parallel()
-	// Its own document rather than the shared fixture: the comparison needs
-	// two secret-bearing surfaces, one resolved and one not.
-	cfg, err := config.ParseCompany([]byte(`
-name: Acme
-integrations:
-  confluence: {url: https://wiki.example.com, token: t, webhook_secret: "${WIKI}"}
-  jira: {url: https://jira.example.com, token: t, webhook_secret: "${JR}"}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg),
-		// The engine resolved confluence's secret and not jira's — which is
-		// exactly what an unset ${VAR} on one of them looks like.
-		Verifiable: func(context.Context) []string { return []string{"confluence"} },
-	}, "integrations", nil))
-
-	byKind := map[string]map[string]any{}
-	rows, _ := body["integrations"].([]any)
-	for _, row := range rows {
-		entry, _ := row.(map[string]any)
-		byKind[entry["key"].(string)] = entry
-	}
-	if got := byKind["confluence"]["secret_usable"]; got != true {
-		t.Errorf("confluence secret_usable = %v, want true", got)
-	}
-	if got := byKind["jira"]["secret_present"]; got != true {
-		t.Errorf("jira secret_present = %v — the fixture must configure one, "+
-			"or the comparison below proves nothing", got)
-	}
-	if got := byKind["jira"]["secret_usable"]; got != false {
-		t.Errorf("jira secret_usable = %v, want false — its secret is written "+
-			"down and this process could not resolve it, which is a route "+
-			"refusing every delivery", got)
 	}
 }
 
@@ -1311,44 +1176,29 @@ func TestAnEngineRoutingNothingIsNotUnknown(t *testing.T) {
 func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	t.Parallel()
 
-	// EVERY third-party app, because the per-integration detail fields (url,
-	// seats) only appear on the rows that have them: a fixture missing one
-	// reports its field as a mismatch that is really a gap in the fixture.
-	// And ONE RECONCILE REPORT whose finding carries everything a finding can
-	// — a remedy and a list of subjects are both conditional — because the
-	// report and its findings are shapes the room reads too.
-	cfg := company(t)
-	cfg.Integrations.Jira = &config.Jira{
-		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
-	}
-	// AND A CONNECTION TO A MODULE'S PRODUCT, the one row that names all three: its module,
-	// the product and its title.
-	suite, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
-		"integrations: {suite: {}, suite_ads: {base: suite}}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Modules, cfg.Integrations.Connections = suite.Modules, suite.Integrations.Connections
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
-		t.Fatal(err)
-	}
+	// A CONNECTION TO A MODULE'S PRODUCT, the one row that names all three: its module,
+	// the product and its title. And ONE RECONCILE REPORT whose finding carries
+	// everything a finding can (a remedy and a list of subjects are both conditional),
+	// because the report and its findings are shapes the room reads too.
+	cfg := attached(t, moduletest.InstalledSuite+"integrations: {suite: {}, suite_ads: {base: suite}}\n",
+		moduletest.Packages{moduletest.Digest: moduletest.Suite()})
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		Routed:  func(context.Context) []string { return []string{"jira"} },
+		Routed:  func(context.Context) []string { return []string{"suite"} },
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
-				Kind: integration.KindJira,
+				Kind: "suite",
 				Report: integration.Report{
 					Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin,
 					Detail:    "2 seats need maintainer on api-gateway",
-					ActionURL: "https://jira.example.com/projects/api-gateway/settings",
+					ActionURL: "https://suite.example.com/projects/api-gateway/settings",
 				},
 				Findings: []integration.Finding{{
 					// An agent's own, so `seat` is sent.
 					Kind: integration.FindingGrantShort, Subject: "ceo", Seat: true,
 					Detail:    "2 seats need maintainer on api-gateway",
 					Remedy:    "grant maintainer on api-gateway",
-					ActionURL: "https://jira.example.com/projects/api-gateway/settings/access",
+					ActionURL: "https://suite.example.com/projects/api-gateway/settings/access",
 					Subjects:  []string{"ceo", "cto"},
 					// A list its record cut, so `subjects_omitted` is sent.
 					SubjectsOmitted: 3,
@@ -1356,9 +1206,9 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 					// The one kind with a date, so `expires_at` is sent, and
 					// an advisory, so it carries the lead the notes list sets.
 					Kind:      integration.FindingCredentialExpiring,
-					Subject:   "integrations.jira.provisioning.admin_token",
-					Title:     "Admin token expires soon",
-					Detail:    "the organization's token expires on 2026-10-01",
+					Subject:   "integrations.suite.settings.key",
+					Title:     "Key expires soon",
+					Detail:    "the suite's key expires on 2026-10-01",
 					ExpiresAt: pinned.Add(5 * 24 * time.Hour),
 				}},
 				// A record cut to fit, so every count of what it left out is sent.
@@ -1374,9 +1224,8 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 
 	rows := rowsOf(t, body["integrations"])
 	holdShape(t, "IntegrationsAnswer", []map[string]any{body}, false)
-	// OPEN, because the interface is: a row's per-surface detail (`url`,
-	// `seats`, `org_id`, …) rides its index signature, and which of them a
-	// row carries depends on the surface.
+	// OPEN, because the interface is: a row's per-surface detail (`hosts`, …) rides
+	// its index signature, and which of them a row carries depends on the surface.
 	holdShape(t, "IntegrationRow", rows, true)
 
 	var reports, findings []map[string]any
@@ -1397,18 +1246,13 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 // The answer carries one roll-up per catalogue tool whether or not the company
 // configured it, so a screen never invents a state for a missing one; and the
 // roll-up is taken from the same values the rows carry, so the header of a card
-// cannot disagree with the row it names. Jira and Confluence stand for surfaces
-// this build converges with no pass: without the build's own answer an
-// unreported one would read "connecting" for as long as it was configured.
+// cannot disagree with the row it names.
 func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		Converges: func(kind integration.Kind) bool {
-			return kind != integration.KindJira && kind != integration.KindConfluence
-		},
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
 				Kind:   integration.KindSSH,
@@ -1434,15 +1278,15 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	for _, tool := range integration.Tools {
 		want = append(want, tool.Key)
 	}
+	want = append(want, "desk", "desk_eu")
 	if !slices.Equal(order, want) {
 		t.Fatalf("the answer rolls up %v, want every catalogue tool in order %v", order, want)
 	}
 	for key, state := range map[string]string{
 		// Ready, and a credential about to lapse: a person's deadline.
 		"ssh": "attention",
-		// Configured, and no pass converges either surface: judged on their
-		// ingress, which nothing here says is broken.
-		"atlassian": "connected",
+		// Connected in the document, and no pass has reported on it yet.
+		"desk": "not_connected",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -1455,6 +1299,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	// NOTHING CONFIGURED is a state of its own, for every tool.
 	bare := company(t)
 	bare.Integrations = config.Integrations{}
+	bare.Modules = nil
 	body = asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, bare)},
 		"integrations", nil))
 	for _, tool := range rowsOf(t, body["tools"]) {
@@ -1507,7 +1352,6 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 		Company:    companySource(t, cfg),
 		Routed:     func(context.Context) []string { return []string{"desk_eu"} },
 		Verifiable: func(context.Context) []string { return []string{"desk_eu"} },
-		Converges:  func(kind integration.Kind) bool { return kind == "desk_eu" },
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{Kind: "desk_eu", Module: "desk", Endpoint: "https://crewlet.example.com",
 				Report: integration.Report{Phase: integration.PhaseReady}, Outcome: integration.OutcomeSettled}}
@@ -1539,7 +1383,7 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 		tools[tool["key"].(string)] = fmt.Sprint(tool["state"])
 	}
 	if want := map[string]string{
-		"desk": "not_in_use", "desk_eu": "connected", "unread": "connected",
+		"desk": "not_in_use", "desk_eu": "connected", "unread": "not_connected",
 	}; !maps.Equal(tools, want) {
 		t.Errorf("the modules roll up as %v, want %v", tools, want)
 	}
@@ -1736,19 +1580,19 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 			t.Fatalf("append: %v", err)
 		}
 	}
-	// Two inbound deliveries on the edge's own category, Jira's…
+	// Two inbound deliveries on the edge's own category, one connection's…
 	for i := range 2 {
 		if err := log.Append(t.Context(), store.EventRecord{
 			ID: "w" + strconv.Itoa(i), Type: "webhook:push", Time: now,
-			Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push",
+			Source: "desk", Category: "webhook", Summary: "push",
 		}); err != nil {
 			t.Fatalf("append: %v", err)
 		}
 	}
 	// …and what became of them, on the engine's.
-	write("s1", "notification_skipped", "jira")
-	write("s2", "notification_skipped", "jira")
-	write("c1", "notifications_coalesced", "confluence")
+	write("s1", "notification_skipped", "desk")
+	write("s2", "notification_skipped", "desk")
+	write("c1", "notifications_coalesced", "desk_eu")
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1760,88 +1604,18 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["jira"]["skipped"]; got != float64(2) {
-		t.Errorf("jira skipped = %v, want 2", got)
+	if got := byKind["desk"]["skipped"]; got != float64(2) {
+		t.Errorf("desk skipped = %v, want 2", got)
 	}
-	if got := byKind["jira"]["coalesced"]; got != float64(0) {
-		t.Errorf("jira coalesced = %v, want 0", got)
+	if got := byKind["desk"]["coalesced"]; got != float64(0) {
+		t.Errorf("desk coalesced = %v, want 0", got)
 	}
-	if got := byKind["confluence"]["coalesced"]; got != float64(1) {
-		t.Errorf("confluence coalesced = %v, want 1", got)
+	if got := byKind["desk_eu"]["coalesced"]; got != float64(1) {
+		t.Errorf("desk_eu coalesced = %v, want 1", got)
 	}
 	// The inbound count is unchanged and still comes from the edge's rows.
-	if got := byKind["jira"]["inbound"]; got != float64(2) {
-		t.Errorf("jira inbound = %v, want 2", got)
-	}
-}
-
-// appendDelivery files one delivery's record exactly as a node's publish
-// listener does — through observe.Record, the one rule for what a delivery row
-// is — so these cases count the rows production writes rather than rows a
-// fixture imagined.
-func appendDelivery(t *testing.T, log *store.EventLog, source string, d types.InboundDelivery,
-	at time.Time) {
-
-	t.Helper()
-	ev := events.New(d, events.TraceContext{})
-	ev.Source, ev.Timestamp = source, at
-	row, ok := observe.Record(ev)
-	if !ok {
-		t.Fatalf("a %s delivery's record is not filed as a row", source)
-	}
-	if err := log.Append(t.Context(), row); err != nil {
-		t.Fatalf("append %s delivery: %v", source, err)
-	}
-}
-
-// A RELAYED DELIVERY COUNTS AT THE INGRESS IT ARRIVED AT, and only there.
-//
-// The Forge relay hands Jira and Confluence events on under its own token and
-// files them under the product they belong to, so counted by source the relay's
-// row read 0 and "never" on every Cloud tenant whose relay carried everything.
-// Counted under BOTH, the Atlassian card — which sums its surfaces — would
-// count each relayed event twice.
-//
-// Mutation: count by source alone, and forge reads 0; count by route AND
-// source, and the three surfaces sum to more deliveries than arrived.
-func TestARelayedDeliveryCountsAtItsIngressOnce(t *testing.T) {
-	t.Parallel()
-	log := openStore(t).Events()
-	at := time.Now().UTC().Add(-time.Hour)
-	appendDelivery(t, log, "jira", types.InboundDelivery{
-		Label: "forge:avi:jira:created:issue", Route: "forge", Text: "issue created",
-	}, at)
-	appendDelivery(t, log, "confluence", types.InboundDelivery{
-		Label: "forge:avi:confluence:created:page", Route: "forge", Text: "page created",
-	}, at.Add(time.Second))
-	appendDelivery(t, log, "jira", types.InboundDelivery{
-		Label: "webhook:jira:issue_updated", Route: "jira", Text: "issue updated",
-	}, at.Add(2*time.Second))
-	cfg := company(t)
-	cfg.Integrations.Jira = nil
-	cfg.Integrations.ForgeAppID = "app-123"
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg), Events: fleetOf(log),
-	}, "integrations", nil))
-	rows := surfacesOf(t, body)
-	if got := rows["forge"]["inbound"]; got != float64(2) {
-		t.Errorf("forge inbound = %v, want the 2 deliveries the relay carried", got)
-	}
-	if rows["forge"]["last_at"] == nil {
-		t.Error("forge last_at is null over two relayed deliveries")
-	}
-	var total float64
-	for _, row := range rows {
-		if n, ok := row["inbound"].(float64); ok {
-			total += n
-		}
-	}
-	// jira is not configured here, so its direct row is counted under a
-	// surface the answer has no row for: the configured
-	// rows hold exactly the relay's two.
-	if total != 2 {
-		t.Errorf("the rows sum to %v deliveries, want 2 — a relayed delivery counted at "+
-			"its ingress and nowhere else", total)
+	if got := byKind["desk"]["inbound"]; got != float64(2) {
+		t.Errorf("desk inbound = %v, want 2", got)
 	}
 }
 
@@ -1866,9 +1640,9 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	}, nil)
 	edge := first.Add(-store.EventHistory).Add(time.Second)
 	for _, r := range []store.EventRecord{
-		{ID: "w0", Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push"},
+		{ID: "w0", Type: "webhook:push", Source: "desk", Category: "webhook", Summary: "push"},
 		{ID: "s0", Type: "notification_skipped", Source: "engine", Category: "notification",
-			Summary: "skipped", Tags: map[string]string{"notification_source": "jira"}},
+			Summary: "skipped", Tags: map[string]string{"notification_source": "desk"}},
 	} {
 		r.Time = edge
 		if err := log.Append(t.Context(), r); err != nil {
@@ -1883,16 +1657,16 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
-		if entry["key"] != "jira" {
+		if entry["key"] != "desk" {
 			continue
 		}
 		if entry["inbound"] != float64(1) || entry["skipped"] != float64(1) {
-			t.Errorf("jira inbound %v, skipped %v — want the delivery and its outcome "+
+			t.Errorf("desk inbound %v, skipped %v — want the delivery and its outcome "+
 				"both counted, at the one instant the row was read at", entry["inbound"], entry["skipped"])
 		}
 		return
 	}
-	t.Fatalf("no jira row in %v", rows)
+	t.Fatalf("no desk row in %v", rows)
 }
 
 // surfacesOf reads an integrations answer's rows, keyed by surface — beside the
@@ -1949,23 +1723,23 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 	// the window's top: it is no more an arrival than the drop beside it.
 	for i, when := range []time.Time{oldest, at.Add(-2 * time.Hour), at} {
 		if err := log.Append(t.Context(), store.EventRecord{
-			ID: fmt.Sprintf("w%d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
+			ID: fmt.Sprintf("w%d", i), Type: "webhook:push", Source: "desk", Category: "webhook",
 			Summary: "push", Time: when,
 		}); err != nil {
 			t.Fatalf("append: %v", err)
 		}
 	}
 	floor := at.Add(-store.EventHistory)
-	appendOutcome(t, log, "at-oldest", "notification_skipped", "jira", oldest)
-	appendOutcome(t, log, "before-oldest", "notification_skipped", "jira", oldest.Add(-time.Second))
-	appendOutcome(t, log, "at-floor", "notification_skipped", "jira", floor)
-	appendOutcome(t, log, "under-floor", "notification_skipped", "jira", floor.Add(-time.Microsecond))
-	appendOutcome(t, log, "inside", "notification_skipped", "jira", at.Add(-3*time.Hour))
-	appendOutcome(t, log, "at-instant", "notification_skipped", "jira", at)
+	appendOutcome(t, log, "at-oldest", "notification_skipped", "desk", oldest)
+	appendOutcome(t, log, "before-oldest", "notification_skipped", "desk", oldest.Add(-time.Second))
+	appendOutcome(t, log, "at-floor", "notification_skipped", "desk", floor)
+	appendOutcome(t, log, "under-floor", "notification_skipped", "desk", floor.Add(-time.Microsecond))
+	appendOutcome(t, log, "inside", "notification_skipped", "desk", at.Add(-3*time.Hour))
+	appendOutcome(t, log, "at-instant", "notification_skipped", "desk", at)
 	merges := make([]store.EventRecord, 0, queries.MaxEventPage)
 	for i := range queries.MaxEventPage {
 		merges = append(merges, outcomeEvent(fmt.Sprintf("merge-%03d", i), "notifications_coalesced",
-			"confluence", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
+			"desk_eu", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
 	}
 	storetest.WriteEvents(t, log, merges)
 
@@ -1977,19 +1751,19 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 		t.Errorf("traffic_since = %v, want the history floor, %s — the page held every delivery", got, want)
 	}
 	rows := surfacesOf(t, body)
-	if got := rows["jira"]["inbound"]; got != float64(2) {
-		t.Errorf("jira inbound = %v, want the two deliveries before the instant read", got)
+	if got := rows["desk"]["inbound"]; got != float64(2) {
+		t.Errorf("desk inbound = %v, want the two deliveries before the instant read", got)
 	}
-	if got, want := rows["jira"]["last_at"], at.Add(-2*time.Hour).Format(time.RFC3339Nano); got != want {
-		t.Errorf("jira last_at = %v, want the newest delivery in the window, %s", got, want)
+	if got, want := rows["desk"]["last_at"], at.Add(-2*time.Hour).Format(time.RFC3339Nano); got != want {
+		t.Errorf("desk last_at = %v, want the newest delivery in the window, %s", got, want)
 	}
-	if got := rows["jira"]["skipped"]; got != float64(4) {
-		t.Errorf("jira skipped = %v, want 4 — the drops at and before the oldest delivery, "+
+	if got := rows["desk"]["skipped"]; got != float64(4) {
+		t.Errorf("desk skipped = %v, want 4 — the drops at and before the oldest delivery, "+
 			"at the floor and inside the window, and neither the one under the floor nor the "+
 			"one at the instant", got)
 	}
-	if got := rows["confluence"]["coalesced"]; got != float64(queries.MaxEventPage) {
-		t.Errorf("confluence coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
+	if got := rows["desk_eu"]["coalesced"]; got != float64(queries.MaxEventPage) {
+		t.Errorf("desk_eu coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
 	}
 }
 
@@ -2010,10 +1784,10 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 	floor := at.Add(-store.EventHistory)
-	appendOutcome(t, log, "drop-1", "notification_skipped", "confluence", floor.Add(time.Hour))
-	appendOutcome(t, log, "drop-2", "notification_skipped", "confluence", at.Add(-time.Hour))
-	appendOutcome(t, log, "drop-old", "notification_skipped", "confluence", floor.Add(-time.Second))
-	appendOutcome(t, log, "merge", "notifications_coalesced", "confluence", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-1", "notification_skipped", "desk_eu", floor.Add(time.Hour))
+	appendOutcome(t, log, "drop-2", "notification_skipped", "desk_eu", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-old", "notification_skipped", "desk_eu", floor.Add(-time.Second))
+	appendOutcome(t, log, "merge", "notifications_coalesced", "desk_eu", at.Add(-time.Hour))
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2026,13 +1800,13 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 		t.Errorf("traffic_since = %v, want the history floor, %s", got, want)
 	}
 	rows := surfacesOf(t, body)
-	wiki := rows["confluence"]
+	wiki := rows["desk_eu"]
 	if wiki["skipped"] != float64(2) || wiki["coalesced"] != float64(1) {
-		t.Errorf("confluence skipped %v, coalesced %v — want the month's two drops and its "+
+		t.Errorf("desk_eu skipped %v, coalesced %v — want the month's two drops and its "+
 			"merge, never the drop under the floor", wiki["skipped"], wiki["coalesced"])
 	}
-	if got := rows["jira"]["skipped"]; got != float64(0) {
-		t.Errorf("jira skipped = %v, want 0 — a measured zero over the month", got)
+	if got := rows["desk"]["skipped"]; got != float64(0) {
+		t.Errorf("desk skipped = %v, want 0 — a measured zero over the month", got)
 	}
 }
 
@@ -2058,16 +1832,16 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 	deliveries := make([]store.EventRecord, 0, queries.MaxEventPage+1)
 	for i := range queries.MaxEventPage + 1 {
 		deliveries = append(deliveries, store.EventRecord{
-			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
+			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "desk", Category: "webhook",
 			Summary: "push", Time: newest.Add(-time.Duration(i) * time.Second),
 		})
 	}
 	storetest.WriteEvents(t, log, deliveries)
 	// The oldest delivery the page holds is the 400th newest.
 	edge := newest.Add(-time.Duration(queries.MaxEventPage-1) * time.Second)
-	appendOutcome(t, log, "at-edge", "notification_skipped", "jira", edge)
-	appendOutcome(t, log, "under-edge", "notification_skipped", "jira", edge.Add(-time.Second))
-	appendOutcome(t, log, "past-edge", "notification_skipped", "jira", edge.Add(time.Microsecond))
+	appendOutcome(t, log, "at-edge", "notification_skipped", "desk", edge)
+	appendOutcome(t, log, "under-edge", "notification_skipped", "desk", edge.Add(-time.Second))
+	appendOutcome(t, log, "past-edge", "notification_skipped", "desk", edge.Add(time.Microsecond))
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2077,12 +1851,12 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 		t.Errorf("traffic_since = %v, want a microsecond past the page's oldest delivery, %s", got, want)
 	}
 	rows := surfacesOf(t, body)
-	if got := rows["jira"]["inbound"]; got != float64(queries.MaxEventPage-1) {
-		t.Errorf("jira inbound = %v, want %d — the page's deliveries after its oldest instant",
+	if got := rows["desk"]["inbound"]; got != float64(queries.MaxEventPage-1) {
+		t.Errorf("desk inbound = %v, want %d — the page's deliveries after its oldest instant",
 			got, queries.MaxEventPage-1)
 	}
-	if got := rows["jira"]["skipped"]; got != float64(1) {
-		t.Errorf("jira skipped = %v, want 1 — the drop inside the window, and neither "+
+	if got := rows["desk"]["skipped"]; got != float64(1) {
+		t.Errorf("desk skipped = %v, want 1 — the drop inside the window, and neither "+
 			"the one at the page's oldest instant nor the one under it", got)
 	}
 }
@@ -2108,7 +1882,7 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	for i := range queries.MaxEventPage + 1 {
 		newest = second.Add(time.Duration(i+1) * time.Microsecond)
 		deliveries = append(deliveries, store.EventRecord{
-			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
+			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "desk", Category: "webhook",
 			Summary: "push", Time: newest,
 		})
 	}
@@ -2126,13 +1900,13 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	if since.Truncate(time.Second) != second {
 		t.Fatalf("traffic_since = %s, want an edge inside the deliveries' one second", raw)
 	}
-	jira := surfacesOf(t, body)["jira"]
-	if got, want := jira["last_at"], newest.Format(time.RFC3339Nano); got != want {
-		t.Errorf("jira last_at = %v, want the newest delivery to the microsecond, %s", got, want)
+	desk := surfacesOf(t, body)["desk"]
+	if got, want := desk["last_at"], newest.Format(time.RFC3339Nano); got != want {
+		t.Errorf("desk last_at = %v, want the newest delivery to the microsecond, %s", got, want)
 	}
-	if rawLast, _ := jira["last_at"].(string); rawLast != "" {
+	if rawLast, _ := desk["last_at"].(string); rawLast != "" {
 		if last, err := time.Parse(time.RFC3339Nano, rawLast); err != nil || last.Before(since) {
-			t.Errorf("jira last_at %s reads before traffic_since %s (%v) — the newest "+
+			t.Errorf("desk last_at %s reads before traffic_since %s (%v) — the newest "+
 				"delivery outside the window holding it", rawLast, raw, err)
 		}
 	}
@@ -2215,7 +1989,7 @@ func TestAnUncountableOutcomeIsNullBesideItsDeliveries(t *testing.T) {
 	t.Parallel()
 	log := openStore(t).Events()
 	if err := log.Append(t.Context(), store.EventRecord{
-		ID: "w0", Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
+		ID: "w0", Type: "webhook:push", Source: "desk", Category: "webhook",
 		Summary: "push", Time: time.Now().UTC().Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("append: %v", err)
@@ -2228,13 +2002,13 @@ func TestAnUncountableOutcomeIsNullBesideItsDeliveries(t *testing.T) {
 	if body["traffic_known"] != true {
 		t.Fatalf("traffic_known = %v, want the deliveries reported as measured", body["traffic_known"])
 	}
-	jira := surfacesOf(t, body)["jira"]
-	if jira["inbound"] != float64(1) {
-		t.Errorf("jira inbound = %v, want the delivery counted", jira["inbound"])
+	desk := surfacesOf(t, body)["desk"]
+	if desk["inbound"] != float64(1) {
+		t.Errorf("desk inbound = %v, want the delivery counted", desk["inbound"])
 	}
 	for _, field := range []string{"skipped", "coalesced"} {
-		if got, present := jira[field]; !present || got != nil {
-			t.Errorf("jira %s = %v, want null when the count failed", field, got)
+		if got, present := desk[field]; !present || got != nil {
+			t.Errorf("desk %s = %v, want null when the count failed", field, got)
 		}
 	}
 }
@@ -2270,11 +2044,11 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 			Company: companySource(t, cfg),
 			Reconciles: func(context.Context) []integration.State {
 				return []integration.State{{
-					Kind: integration.KindJira,
+					Kind: "desk",
 					Report: integration.Report{
 						Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin,
 						Detail:    "ceo needs maintainer on api-gateway",
-						ActionURL: "https://jira.example.com/projects/api-gateway/settings",
+						ActionURL: "https://desk.example.com/projects/api-gateway/settings",
 					},
 					Findings: []integration.Finding{
 						{Kind: integration.FindingGrantShort, Subject: "ceo"},
@@ -2286,9 +2060,9 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 			},
 		})
 
-		got, _ := rows["jira"]["reconcile"].(map[string]any)
+		got, _ := rows["desk"]["reconcile"].(map[string]any)
 		if got == nil {
-			t.Fatalf("jira carries no reconcile status: %v", rows["jira"]["reconcile"])
+			t.Fatalf("desk carries no reconcile status: %v", rows["desk"]["reconcile"])
 		}
 		if got["phase"] != "degraded" || got["actor"] != "admin" {
 			t.Errorf("phase/actor = %v/%v, want degraded/admin", got["phase"], got["actor"])
@@ -2333,8 +2107,8 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		// asserted, which is not the same as the process being unable to
 		// say: the field is null either way, and only the presence of
 		// OTHER rows' answers tells them apart.
-		if got := rows["confluence"]["reconcile"]; got != nil {
-			t.Errorf("confluence reconcile = %v, want null until the loop reaches it", got)
+		if got := rows["desk_eu"]["reconcile"]; got != nil {
+			t.Errorf("desk_eu reconcile = %v, want null until the loop reaches it", got)
 		}
 	})
 }
@@ -2350,66 +2124,6 @@ func integrationRows(t *testing.T, sources queries.Sources) map[string]map[strin
 		out[entry["key"].(string)] = entry
 	}
 	return out
-}
-
-// A SEAT IN A UNIT IS A SEAT.
-//
-// Top-level `roles:` is the seats in NO unit, and a company of any size puts
-// its agents in units; listing only the top level reported no seat for a
-// company running seven.
-//
-// The walk is the COMPANY'S OWN ORG, because a stored revision carries no
-// `roles:` or `units:` at all. What a seat carries is on the seat.
-func TestSeatsInUnitsAreReported(t *testing.T) {
-	t.Parallel()
-	const doc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
-units:
-  - name: Engineering
-    roles:
-      - name: SWE
-        handle: swe
-        llm: zulu
-        project: WEB
-    children:
-      - name: Platform
-        roles:
-          - name: SRE
-            handle: sre
-            llm: zulu
-            project: OPS
-`
-	cfg, err := config.ParseCompany([]byte(doc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg),
-	}, "integrations", nil))
-
-	rows, _ := body["integrations"].([]any)
-	byKind := map[string]map[string]any{}
-	for _, row := range rows {
-		entry, _ := row.(map[string]any)
-		byKind[entry["key"].(string)] = entry
-	}
-
-	// A seat one unit deep and a seat two deep, both carrying a project of
-	// their own, and neither at the top level.
-	seats, _ := byKind["jira"]["seats"].([]any)
-	if len(seats) != 2 {
-		t.Fatalf("jira seats = %v, want the two seats in units", seats)
-	}
-	if seats[0] != "sre" || seats[1] != "swe" {
-		t.Errorf("jira seats = %v, want their handles, sorted", seats)
-	}
 }
 
 // A SURFACE'S REGISTRATION IS COMPARED WITH THE ADDRESS IN FORCE.
@@ -2430,7 +2144,7 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{
 				{Kind: "lounge", Endpoint: "https://old.example.com"},
-				{Kind: integration.KindJira, Endpoint: "https://now.example.com"},
+				{Kind: "desk", Endpoint: "https://now.example.com"},
 			}
 		},
 	}, "integrations", nil))
@@ -2454,8 +2168,8 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 	if got := byKind["lounge"]["reconcile"]; got != nil {
 		t.Errorf("the lounge's reconcile = %v, want null: no pass has reported on it", got)
 	}
-	if got := byKind["jira"]["endpoint_current"]; got != true {
-		t.Errorf("jira endpoint_current = %v, want true", got)
+	if got := byKind["desk"]["endpoint_current"]; got != true {
+		t.Errorf("desk endpoint_current = %v, want true", got)
 	}
 }
 
@@ -2473,7 +2187,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 		// WebhookBase deliberately unset: this process cannot say.
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{
-				{Kind: integration.KindConfluence, Endpoint: "https://now.example.com"},
+				{Kind: "desk_eu", Endpoint: "https://now.example.com"},
 			}
 		},
 	}, "integrations", nil))
@@ -2481,7 +2195,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
-		if entry["key"] != "confluence" {
+		if entry["key"] != "desk_eu" {
 			continue
 		}
 		if got := entry["endpoint_current"]; got != nil {
@@ -2493,7 +2207,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("no confluence row")
+	t.Fatal("no desk_eu row")
 }
 
 // AND A SURFACE NOTHING HAS RECORDED AN ADDRESS FOR SAYS NOTHING.
@@ -2507,7 +2221,7 @@ func TestAnUnrecordedEndpointIsNullRatherThanMoved(t *testing.T) {
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Reconciles: func(context.Context) []integration.State {
-			return []integration.State{{Kind: integration.KindJira}}
+			return []integration.State{{Kind: "desk"}}
 		},
 	}, "integrations", nil))
 
@@ -2525,8 +2239,7 @@ func TestAnUnrecordedEndpointIsNullRatherThanMoved(t *testing.T) {
 // The answer is a hand-written ladder, one branch per vendor, and the loop
 // writes a status row for every `integration.Kind`. When the two drift the
 // symptom is silence: the reconcile records what it found and the one screen
-// an operator watches has nowhere to draw it. Atlassian was exactly that — a
-// registered pass, a status row, and no row on the card.
+// an operator watches has nowhere to draw it.
 //
 // DERIVED FROM integration.Kinds rather than from a list beside it, because a
 // hardcoded list in the test is how this happened the first time: the guard
@@ -2535,11 +2248,7 @@ func TestAnUnrecordedEndpointIsNullRatherThanMoved(t *testing.T) {
 func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	// Every block present, so each ladder branch is reachable. The values
-	// only have to be non-nil: what is asserted is that a row appears.
-	cfg.Integrations.Jira = &config.Jira{}
-	cfg.Integrations.Confluence = &config.Confluence{}
-	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
+	// Every block present, so each ladder branch is reachable.
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2561,183 +2270,28 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	}
 }
 
-// THE ORGANIZATION IS NOT AN INBOUND SURFACE, AND ITS ROW MUST NOT PRETEND TO
-// BE ONE. Atlassian is where an agent's ACCOUNT is created; Jira and
-// Confluence carry the webhooks and parsers, and nothing is addressed to the
-// organization.
-//
-// Its API key is a PROVISIONING credential, not a delivery-verification
-// secret, so `secret_usable` and `routes` must be null ("not applicable", which
-// the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere".
-func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
+// A SURFACE THAT RECEIVES NOTHING CLAIMS NO INGRESS: it has no delivery to verify
+// or to route, so each of those answers is null ("not applicable", which the screen
+// hides) and never false, which the dashboard draws as "every delivery is refused" and
+// "routes nowhere"; and it advertises no address, since no route is served at one.
+func TestASurfaceThatReceivesNothingClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	cfg.Integrations.Atlassian = &config.Atlassian{
-		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
-	}
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+	cfg.Integrations.SSH = &config.SSH{Enabled: true}
+	row := integrationRows(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
-		// than a process that could not say: with these nil every row
-		// reports null and the test would pass over the old code too.
-		Routed:     func(context.Context) []string { return []string{"jira"} },
-		Verifiable: func(context.Context) []string { return []string{"jira"} },
-	}, "integrations", nil))
-
-	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian"} {
-		var org map[string]any
-		for _, row := range rows {
-			if entry, _ := row.(map[string]any); entry["key"] == key {
-				org = entry
-			}
+		// than a process that could not say.
+		Routed:     func(context.Context) []string { return []string{"desk"} },
+		Verifiable: func(context.Context) []string { return []string{"desk"} },
+	})["ssh"]
+	if row == nil {
+		t.Fatal("ssh has no row at all")
+	}
+	for _, field := range []string{"secret_present", "secret_usable", "routes", "inbound_path"} {
+		if got, present := row[field]; !present || got != nil {
+			t.Errorf("ssh's %s = %v (sent: %v), want null: nothing is ever addressed to it", field, got, present)
 		}
-		if org == nil {
-			t.Fatalf("%s has no row at all", key)
-		}
-		for _, field := range []string{"secret_present", "secret_usable", "routes"} {
-			if got := org[field]; got != nil {
-				t.Errorf("%s %s = %v, want null: it receives no delivery, so it has "+
-					"none to verify and none to route", key, field, got)
-			}
-		}
-		// AND IT ADVERTISES NO ADDRESS: `/webhooks/atlassian` is a route
-		// webhooks.go does not register, so no address to check a settings
-		// page against.
-		if got := org["inbound_path"]; got != nil {
-			t.Errorf("%s inbound_path = %v, want null: nothing is ever addressed to it, "+
-				"and no such route is served", key, got)
-		}
-	}
-}
-
-// A HELD FORGE RELAY IS NOT SILENT: the row and the Atlassian card both say
-// what holds it, in the route's words, field included. Mutation: drop the
-// row's held field or the status's Held and a check goes red.
-func TestAHeldForgeRelayNamesTheFieldThatClearsIt(t *testing.T) {
-	t.Parallel()
-	const why = "Forge relay events for Jira are refused until integrations.jira.cloud_id (with site_url) is set"
-	cfg := company(t)
-	cfg.Integrations.ForgeAppID = "ari:cloud:ecosystem::app/a1b2"
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company:   companySource(t, cfg),
-		Converges: func(integration.Kind) bool { return false },
-		Held: func(context.Context) map[string]string {
-			return map[string]string{"forge": why}
-		},
-	}, "integrations", nil))
-	if got := surfacesOf(t, body)["forge"]["held"]; got != why {
-		t.Errorf("forge held = %v, want %q", got, why)
-	}
-	for _, tool := range rowsOf(t, body["tools"]) {
-		if tool["key"] == "atlassian" {
-			if tool["state"] != "attention" || tool["reason"] != why {
-				t.Errorf("atlassian card = %v, want attention naming the field", tool)
-			}
-			return
-		}
-	}
-	t.Fatal("no atlassian roll-up")
-}
-
-// A FORGE LOOKUP HOLD IS THE FLEET'S, NOT ONE NODE'S: a node that never looked
-// the site up still shows it, from the Jira pass's finding in the shared
-// status store, beside the static hold config names, each once. Mutation:
-// read the hold only from this node's Held, or add a finding already named,
-// and a check goes red.
-func TestAForgeLookupHoldShowsOnANodeThatNeverAskedTheSite(t *testing.T) {
-	t.Parallel()
-	const (
-		lookup = "Forge relay events for Jira are refused: the site's cloud id could not be read " +
-			"from https://acme.atlassian.net/_edge/tenant_info (HTTP 502); check the site is " +
-			"reachable, or set integrations.jira.cloud_id with site_url in place of url"
-		static = "Forge relay events for Confluence are refused until " +
-			"integrations.confluence.cloud_id (with site_url) is set"
-	)
-	finding := func(detail string) integration.Finding {
-		return integration.Finding{Kind: integration.FindingIngressBlocked, Title: config.ForgeHoldTitle, Detail: detail}
-	}
-	cfg := company(t)
-	cfg.Integrations.ForgeAppID = "ari:cloud:ecosystem::app/a1b2"
-	for _, tc := range []struct {
-		name  string
-		local map[string]string
-		want  string
-	}{
-		{"no hold of its own", map[string]string{}, lookup + "; " + static},
-		{"the static hold of its own", map[string]string{"forge": static}, static + "; " + lookup},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-				Company:   companySource(t, cfg),
-				Converges: func(integration.Kind) bool { return true },
-				Held:      func(context.Context) map[string]string { return tc.local },
-				Reconciles: func(context.Context) []integration.State {
-					return []integration.State{
-						{Kind: integration.KindJira, Report: integration.Report{Phase: integration.PhaseReady},
-							Findings: []integration.Finding{finding(lookup)}},
-						{Kind: integration.KindConfluence, Report: integration.Report{Phase: integration.PhaseReady},
-							Findings: []integration.Finding{finding(static)}},
-					}
-				},
-			}, "integrations", nil))
-			if got := surfacesOf(t, body)["forge"]["held"]; got != tc.want {
-				t.Errorf("forge held = %v, want %q", got, tc.want)
-			}
-			for _, tool := range rowsOf(t, body["tools"]) {
-				if tool["key"] == "atlassian" && tool["state"] != "attention" {
-					t.Errorf("atlassian card = %v, want attention", tool)
-				}
-			}
-		})
-	}
-}
-
-// THE FORGE RELAY ROUTES AS THE PRODUCT IT RELAYS, and the row has to answer
-// for that rather than for its own name.
-//
-// A Cloud event the Forge app relays is republished as `jira` or `confluence`
-// and parsed by that product's parser, so no parser is registered under
-// `forge`; asked about itself the relay would answer `routes: false` on every
-// Cloud deployment.
-func TestTheForgeRelayRoutesAsTheProductItRelays(t *testing.T) {
-	t.Parallel()
-	forgeRow := func(t *testing.T, routed []string) map[string]any {
-		t.Helper()
-		cfg := company(t)
-		cfg.Integrations.ForgeAppID = "ari:cloud:ecosystem::app/a1b2"
-		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, cfg),
-			Routed:  func(context.Context) []string { return routed },
-		}, "integrations", nil))
-		rows, _ := body["integrations"].([]any)
-		for _, row := range rows {
-			if entry, _ := row.(map[string]any); entry["key"] == "forge" {
-				return entry
-			}
-		}
-		t.Fatal("the Forge relay has no row at all")
-		return nil
-	}
-
-	// The relay's own name is in nothing and never will be: this is the
-	// answer the old code gave for every Cloud company.
-	if got := forgeRow(t, []string{"jira", "confluence"})["routes"]; got != true {
-		t.Errorf("forge routes = %v with both products parsed, want true: a "+
-			"relayed event is published as the product it belongs to", got)
-	}
-	// ONE PRODUCT IS ENOUGH, because a relayed event is one or the other and
-	// the finer answer is on those two rows, immediately below this one.
-	if got := forgeRow(t, []string{"confluence"})["routes"]; got != true {
-		t.Errorf("forge routes = %v with Confluence parsed, want true", got)
-	}
-	// AND FALSE IS STILL REACHABLE, which is what stops this being "null
-	// anything awkward": with neither product parsed, a relayed delivery
-	// really does reach nobody.
-	if got := forgeRow(t, []string{"lounge"})["routes"]; got != false {
-		t.Errorf("forge routes = %v with neither product parsed, want false", got)
 	}
 }
 
@@ -2755,10 +2309,9 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 	// EVERY SEAT CARRYING ITS PART in a surface whose block is gone, which is
 	// the shape a disconnect strands.
 	cfg := company(t)
-	cfg.Integrations.Confluence = nil
 	eachAuthoredSeat(cfg, func(role *config.Role) {
 		if role.Seat().IsAgent() {
-			role.Integrations.Confluence = &config.RoleConfluence{}
+			role.Integrations.SSH = &config.RoleSSH{}
 		}
 	})
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),

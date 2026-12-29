@@ -96,9 +96,9 @@ func trackerDelivery(body []byte, at time.Time, id string) map[string]string {
 
 const trackerComment = `{"type": "comment", "action": "created", "issue": {"title": "Fix the login", "number": 7}, "comment": {"body": "@ana look"}}`
 
-// TestAModulesDeliveryIsTakenAsABuiltInsIs is the whole road: proven, queued
+// TestAModulesDeliveryIsTakenOnce is the whole road: proven, queued
 // once with its exact bytes, recorded once, and a repeat of it dropped.
-func TestAModulesDeliveryIsTakenAsABuiltInsIs(t *testing.T) {
+func TestAModulesDeliveryIsTakenOnce(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t, oneTracker(t).option)
 	body := []byte(trackerComment)
@@ -424,40 +424,17 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 	})
 }
 
-// TestAModuleNeverTakesABuiltInAddress holds the built-in routes over a module
-// whose connection has the same name, also for the method they do not take.
-func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
+// TestAModuleNeverTakesAnAddressOfTheEnginesOwn holds the engine's own route
+// over a module whose connection has the same name, also for the method it does
+// not take.
+func TestAModuleNeverTakesAnAddressOfTheEnginesOwn(t *testing.T) {
 	t.Parallel()
-	company := oneTracker(t)
-	for _, name := range []string{"jira", "confluence", "forge"} {
-		company.made[name] = company.made["tracker"]
-	}
+	company := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
+	company.made["mcp-oauth"] = company.made["tracker"]
 	e := newEdge(t, company.option)
-	body := []byte(trackerComment)
-	for name := range company.made {
-		want := http.StatusUnauthorized
-		if name == "tracker" {
-			want = http.StatusOK
-		}
-		if res := e.post(t, "/webhooks/"+name, body, trackerDelivery(body, pinned, "d-1")); res.Code != want {
-			t.Errorf("a module's delivery at /webhooks/%s is answered %d, want %d: %s", name, res.Code, want, res.Body)
-		}
-	}
-
-	trial := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
-	for _, name := range []string{"jira", "mcp-oauth"} {
-		trial.made[name] = trial.made["tracker"]
-	}
-	e = newEdge(t, trial.option)
-	for _, c := range []struct{ method, path, allow string }{
-		{http.MethodGet, "/webhooks/jira", http.MethodPost},
-		{http.MethodPost, "/webhooks/mcp-oauth", "GET, HEAD"},
-	} {
-		res := httptest.NewRecorder()
-		e.mux.ServeHTTP(res, httptest.NewRequest(c.method, c.path+"?mode=subscribe&challenge=c-1", strings.NewReader("{}")))
-		if res.Code != http.StatusMethodNotAllowed || res.Header().Get("Allow") != c.allow {
-			t.Errorf("%s %s is answered %d with Allow %q, want a 405 with %q",
-				c.method, c.path, res.Code, res.Header().Get("Allow"), c.allow)
-		}
+	res := httptest.NewRecorder()
+	e.mux.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/webhooks/mcp-oauth?mode=subscribe&challenge=c-1", strings.NewReader("{}")))
+	if res.Code != http.StatusMethodNotAllowed || res.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("a POST to it is answered %d with Allow %q, want a 405 with GET, HEAD", res.Code, res.Header().Get("Allow"))
 	}
 }

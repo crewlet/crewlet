@@ -1142,6 +1142,7 @@ func TestAnAskerNeedsItsParts(t *testing.T) {
 		"no connection": func(o *Options) { o.Connection = "" },
 		"no runner":     func(o *Options) { o.Runner = nil },
 		"no sender":     func(o *Options) { o.Sender = nil },
+		"a nil caller":  func(o *Options) { o.Sender = (*call.Caller)(nil) },
 		"no store":      func(o *Options) { o.Stored = nil },
 		"nobody to look as": func(o *Options) {
 			d, p := *o.Definition, *o.Definition.Program

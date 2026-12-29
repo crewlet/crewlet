@@ -69,7 +69,6 @@ export const RISK: Record<McpRisk, { label: string; tone: Tone }> = {
 export const AUTH: Record<McpAuth, string> = {
   none: "None",
   headers: "Values the configuration sets",
-  integration: "The integration's own credential, per agent",
   oauth: "OAuth, signed in for the company",
 };
 
@@ -105,7 +104,6 @@ export type SignInChoice = McpAuthMethod | "client_credentials";
 
 /** A sign-in method in a few words, for a card, a fact or a sentence. */
 export const SIGN_IN: Record<SignInChoice, { label: string; noun: string }> = {
-  integration: { label: "Integration", noun: "an integration" },
   oauth: { label: "OAuth", noun: "OAuth" },
   headers: { label: "Header", noun: "a header" },
   client_credentials: { label: "Client credentials", noun: "client credentials" },
@@ -463,7 +461,6 @@ export const REASON: Record<McpReachReason, string> = {
   every_agent: "Every agent",
   unit: "Through its team",
   seat: "Granted to it",
-  integration: "On at its integration",
 };
 
 /**

@@ -20,8 +20,8 @@ import (
 // Both are a request's, recorded by the middleware alone: an open socket's
 // re-decision ([Guard.ResolveOpen]) is not a credential being presented. A
 // refusal counts only where the guard RELIED on the credential: Resolve also
-// runs on [Unguarded] requests, whose credentials were never its to check (the
-// Forge relay's JWT; a retired cookie), so it only MARKS the refusal
+// runs on [Unguarded] requests, whose credentials were never its to check (an
+// app's own token on a webhook; a retired cookie), so it only MARKS the refusal
 // ([refusedCredential]); the middleware counts it where it decided something
 // (a guarded route's 401, `POST /auth/token`, the socket handshake).
 

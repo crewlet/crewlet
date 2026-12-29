@@ -49,10 +49,10 @@ func TestAConnectionHoldsThePagesOnlyWhereTheCompanySaysSo(t *testing.T) {
 
 // WHAT IS NAMED HOLDS PAGES, and a refusal says what can be written instead.
 //
-// Mutations: take any connection; leave Confluence beside a wiki.
+// Mutation: take any connection.
 func TestAKnowledgeBaseWithoutPagesIsRefused(t *testing.T) {
 	t.Parallel()
-	const own = `Write "doclet", "confluence" or "none"`
+	const own = `Write "doclet" or "none"`
 	for name, c := range map[string]struct {
 		file, rest string
 		want       string
@@ -62,8 +62,6 @@ func TestAKnowledgeBaseWithoutPagesIsRefused(t *testing.T) {
 			"conflicting settings: lounge is a connection to Acme Desk, which is no app that keeps pages. " + own + ", since the company is connected to no app that keeps pages"},
 		"none of that name": {moduletest.Shelf, "integrations: {lounge: {}}\nknowledge: {backend: notion}\n",
 			`value not in the allowed set: "notion" is no connection of the company's. ` + own + `, or name a connection to an app that keeps pages: "lounge"`},
-		"beside Confluence": {moduletest.Shelf, "integrations: {lounge: {}, confluence: {url: \"https://wiki.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n" +
-			"knowledge: {backend: lounge}\n", "conflicting settings: Acme Shelf and integrations.confluence can't both run, because pages would be split between them. Remove one"},
 	} {
 		got := map[string]string{}
 		for _, p := range config.Problems(lounging(t, c.file, c.rest).Validate()) {
@@ -79,9 +77,5 @@ func TestAKnowledgeBaseWithoutPagesIsRefused(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%s: the refusals are\n%q\nwant\n%q", name, got, want)
 		}
-	}
-	company := lounging(t, moduletest.Shelf, "integrations: {lounge: {}}\nknowledge: {backend: lounge}\n")
-	if held, title := company.ConfluenceHeldBy(), company.ConfluenceHeldByTitle(); held != "lounge" || title != "Acme Shelf" {
-		t.Errorf("Confluence's place is held by %q, %q", held, title)
 	}
 }

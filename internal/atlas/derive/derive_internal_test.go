@@ -56,7 +56,7 @@ func TestEveryHarnessReachesAVendor(t *testing.T) {
 func TestTheSettingsTheAtlasReadsHoldNoSecret(t *testing.T) {
 	t.Parallel()
 	c := AcmeCompany()
-	if planted := PlantSecrets(c); planted < 40 {
+	if planted := PlantSecrets(c); planted < 30 {
 		t.Fatalf("planted %d secrets: the walk no longer reaches the document's secret positions", planted)
 	}
 	held, err := json.Marshal(FromSettings(c, "r1", AcmeDeployment).company)

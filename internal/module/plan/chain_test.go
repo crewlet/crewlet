@@ -251,3 +251,72 @@ func undos(card growth.Card) map[string]bool {
 	}
 	return out
 }
+
+// maker shows each request by its address, and answers it unless it is told to refuse it.
+type maker struct {
+	refuses string
+	made    []string
+}
+
+func (m *maker) Show(_ context.Context, r call.Passed) (*call.Drawn, error) {
+	if r.URL == m.refuses {
+		return nil, errors.New("not at this app")
+	}
+	return &call.Drawn{Method: r.Method, Address: r.URL, As: "company", Body: string(r.Body)}, nil
+}
+
+func (m *maker) Make(ctx context.Context, r call.Passed) (*call.Answer, error) {
+	if m.made = append(m.made, r.URL+" "+string(r.Body)); strings.HasSuffix(r.URL, "/publish") {
+		return nil, refused
+	}
+	return body(`{"id": "e-1"}`)(ctx)
+}
+
+// WHAT IS SENT IS WHAT WAS SHOWN, with the ids that only the answers bring: in the order that
+// the program gave, each by its name, and what throws it away again where it stops.
+//
+// Mutation: lose a request's name, what it wants or reads, or the plan's undo in [plan.Plan.Through].
+func TestAProgramsRequestsAreShownAndThenMade(t *testing.T) {
+	t.Parallel()
+	id, err := module.ParsePath("id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const at = "https://desk.example.com/api/edits"
+	write := func(does, name, url, text string, reads ...module.Kept) ask.PlanWrite {
+		r := call.Passed{Method: "POST", URL: url}
+		if text != "" {
+			r.Body, r.InBody = call.Append([]byte(text), nil, "open.id")
+		}
+		return ask.PlanWrite{To: does, Name: name, Sends: r, Reads: reads}
+	}
+	undo := write("throw the edit away", "", at+"/undo", "of=")
+	of := func(p *ask.Plan) {
+		p.Staged, p.Undo = true, &undo
+		p.Writes = []ask.PlanWrite{write("open an edit", "open", at, "", module.Kept{Name: "id", From: id}), write("write to it", "", at+"/text", "in="), write("publish it", "", at+"/publish", "")}
+	}
+
+	p, m := planned(t, of), &maker{}
+	if err := p.Through(t.Context(), m); err != nil || len(m.made) != 0 {
+		t.Fatalf("it came to %v, and made %q before anybody allowed it", err, m.made)
+	}
+	var shown []string
+	for _, s := range append(slices.Clone(p.Sends), *p.Undoes) {
+		shown = append(shown, s.Does+": "+s.Address+" "+s.Body)
+	}
+	if want := []string{"open an edit: " + at + " ", "write to it: " + at + "/text in={open.id}", "publish it: " + at + "/publish ", "throw the edit away: " + at + "/undo of={open.id}"}; !slices.Equal(shown, want) {
+		t.Errorf("it shows %q, want %q", shown, want)
+	}
+	if _, left := p.Make(t.Context()); left != nil {
+		t.Errorf("it leaves %v behind", left)
+	}
+	if want := []string{at + " ", at + "/text in=e-1", at + "/publish ", at + "/undo of=e-1"}; !slices.Equal(m.made, want) {
+		t.Errorf("it made %q, want %q", m.made, want)
+	}
+
+	for _, url := range []string{at + "/text", at + "/undo"} {
+		if p := planned(t, of); p.Through(t.Context(), &maker{refuses: url}) == nil {
+			t.Errorf("a plan is taken whose request to %s is refused", url)
+		}
+	}
+}

@@ -4,7 +4,7 @@
  * (`totals=spend_tokens:median` — nearest rank, so the figure is one task's
  * real spend rather than an average of two), with how many tasks it is over.
  *
- * ABSENT ON A COMPANY WHOSE TRACKER IS NOT WORKLET. A Jira or GitHub
+ * ABSENT ON A COMPANY WHOSE TRACKER IS NOT WORKLET. Another app's
  * tracker is not charged per task here, so `work_items` is not served at all
  * (`unknown_query`) — and a tile saying "no finished tasks" there would be a
  * claim about the company's work this node cannot see. Any other refusal is

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -108,155 +107,6 @@ func TestTheValveIsOffWithoutAStore(t *testing.T) {
 	}
 }
 
-// AN INTEGRATION'S ADDRESS IS RESOLVED, and every integration resolves it.
-//
-// A ${VAR} stays verbatim in the stored config, so re-activating an unchanged
-// revision picks up a rotated value, and every wiring resolves it at
-// construction. A wiring that forgets fails silently, so this checks both.
-// Each address is unreachable, which is an ordinary state: the company runs
-// without that surface rather than not at all.
-func TestEveryIntegrationResolvesItsAddress(t *testing.T) {
-	t.Parallel()
-	env := config.MapSource{
-		"TEST_JIRA_URL": "http://127.0.0.1:2",
-		"TEST_CF_URL":   "http://127.0.0.1:3",
-	}
-
-	doc := companyDoc + `
-integrations:
-  jira:
-    url: ${TEST_JIRA_URL}
-    token: jira-token
-    webhook_secret: jira-secret
-  confluence:
-    url: ${TEST_CF_URL}
-    token: cf-token
-    webhook_secret: cf-secret
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc), Environment: env})
-	// Both refuse an unresolved url outright, taking the surface down, so a
-	// live company with every seat addressable is their assertion.
-	if e.Company() == nil {
-		t.Fatal("the company stopped, which is what an unresolved address does")
-	}
-	if _, ok := e.Registry().ByHandle("ceo"); !ok {
-		t.Fatal("parties were not indexed")
-	}
-}
-
-// THE INBOUND EDGE VERIFIES WITH VALUES, never with references.
-//
-// Secrets are ${VAR}s in the config. An edge built from it unresolved refuses
-// every delivery while the vendor shows a healthy hook, and the literal is no
-// secret: the dashboard renders it, so a forged delivery could verify against
-// a string an attacker can read.
-func TestTheWebhookEdgeGetsResolvedSecrets(t *testing.T) {
-	t.Parallel()
-	doc := companyDoc + `
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: t
-    webhook_secret: ${TEST_JIRA_SECRET}
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"TEST_JIRA_SECRET": "resolved-value"}})
-
-	got := e.WebhookSecrets().Jira
-	if strings.Contains(got, "${") {
-		t.Fatalf("the edge verifies against %q, which is the reference and "+
-			"not a secret at all", got)
-	}
-	if got != "resolved-value" {
-		t.Errorf("jira secret = %q, want the resolved value", got)
-	}
-}
-
-// A NODE WITH NO COMPANY VERIFIES NOTHING, which is the safe direction: a
-// route with no secret answers 503 rather than accepting what arrives.
-func TestAnUnconfiguredNodeHasNoWebhookSecrets(t *testing.T) {
-	t.Parallel()
-	e := newEngine(t, engine.Options{})
-	// The fixture company declares no integrations, so every field is
-	// empty — the same answer a node mid-boot gives.
-	if s := e.WebhookSecrets(); s.Confluence != "" || s.Jira != "" {
-		t.Errorf("secrets appeared with no integration configured: %+v", s)
-	}
-}
-
-// A CONFIGURED VENDOR MUST ACTUALLY ROUTE, the distinction RoutedSources
-// draws: a vendor whose config ships without its parser, or whose wiring a
-// refactor drops from startNotifications, validates and shows in the
-// dashboard's Integrations yet wakes nobody.
-func TestAConfiguredTrackerActuallyRoutes(t *testing.T) {
-	t.Parallel()
-	doc := companyDoc + `
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: t
-    webhook_secret: jira-secret
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "jira") {
-		t.Fatalf("a company on the Atlassian tracker routes %v", e.RoutedSources())
-	}
-	// And the route has a secret: without one it answers 503 to every
-	// delivery the parser would have routed.
-	if got := e.WebhookSecrets().Jira; got != "jira-secret" {
-		t.Errorf("jira webhook secret = %q", got)
-	}
-}
-
-// A COMPANY WITH NO TRACKER BLOCK ROUTES NO TRACKER EVENTS. The parser list
-// is built from the config, so a source that appeared without one would mean
-// the wiring stopped reading it.
-func TestAnAbsentTrackerRoutesNothing(t *testing.T) {
-	t.Parallel()
-	e := newEngine(t, engine.Options{})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if slices.Contains(e.RoutedSources(), "jira") {
-		t.Fatalf("a company with no jira block routes %v", e.RoutedSources())
-	}
-}
-
-// THE KNOWLEDGE BASE IS THE ONE INTEGRATION WHOSE ABSENCE IS INVISIBLE: a
-// search gap is a search_knowledge that finds nothing on every turn,
-// indistinguishable from a company that wrote nothing down, so a configured
-// Confluence has to produce a searcher.
-func TestAConfiguredKnowledgeBaseProducesASearcher(t *testing.T) {
-	t.Parallel()
-	doc := companyDoc + `
-integrations:
-  confluence:
-    url: https://wiki.example.com
-    token: t
-    webhook_secret: cf
-knowledge:
-  backend: confluence
-  scope: [HANDBOOK]
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "confluence") {
-		t.Fatalf("a company on Confluence routes %v", e.RoutedSources())
-	}
-	searcher := e.Knowledge()
-	if searcher == nil {
-		t.Fatal("a configured knowledge base produced no searcher")
-	}
-	if got := searcher.Backend(); got != "confluence" {
-		t.Errorf("the searcher answers for %q", got)
-	}
-}
-
 // A COMPANY WITH NO KNOWLEDGE BACKEND ANSWERS A NIL INTERFACE, not a typed
 // nil: consumers check `searcher == nil`, and a typed nil passes it and
 // answers as though a search found nothing. A company that declares nothing
@@ -294,199 +144,49 @@ func TestTheDefaultKnowledgeBackendIsDoclet(t *testing.T) {
 	}
 }
 
-// A VENDOR A REVISION RETIRES STOPS ROUTING, AND STOPS INGESTING: removing
-// its block, or `enabled: false` after a credential leak, must take its
-// parser, its RoutedSources entry and its webhook secret, or deliveries go on
-// being handled under the credential being revoked.
-func TestAVendorARevisionRetiresStopsRouting(t *testing.T) {
-	t.Parallel()
-	with := companyDoc + `
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: t
-    webhook_secret: jira-secret
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, with)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "jira") {
-		t.Fatalf("the boot epoch does not route jira: %v", e.RoutedSources())
-	}
-
-	// The same company with the block removed.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-
-	if slices.Contains(e.RoutedSources(), "jira") {
-		t.Errorf("a retired vendor still routes: %v\n"+
-			"its parser is live and handling deliveries under the credential "+
-			"the revision revoked", e.RoutedSources())
-	}
-	// And the ingest half agrees: a route with nothing to verify with
-	// answers 503 rather than accepting a delivery that goes nowhere.
-	if got := e.WebhookSecrets().Jira; got != "" {
-		t.Errorf("a retired third-party app still verifies deliveries with %q", got)
-	}
-}
-
-// A RECONCILER THAT ONLY RETIRES IS NOT A RECONCILER.
+// ROUTING FOLLOWS THE COMPANY THAT RUNS: a connection routes from the node's start or
+// from the apply that brings it, stops with the apply that takes it out, which is the
+// gesture after a leaked secret, and routes again once it is back. A parser built once at
+// boot would go on waking agents, or never begin to, until a restart.
 //
-// The parser set is assembled once, in New, so a reconciler acting only on a
-// running parser never registers one a revision adds after boot.
-// Disconnecting and reconnecting, the sequence an operator makes most, would
-// leave the route verifying and storing every delivery while nothing turned
-// one into work for a seat, until a restart.
-func TestConfluenceRoutesAgainAfterBeingRemovedAndAddedBack(t *testing.T) {
-	t.Parallel()
-	with := companyDoc + `
-integrations:
-  confluence:
-    url: https://wiki.example.com
-    token: t
-    webhook_secret: cf
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, with)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "confluence") {
-		t.Fatalf("a company on Confluence routes %v", e.RoutedSources())
-	}
-
-	// Disconnected: the parser goes.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
-		t.Fatalf("Apply without confluence: %v", err)
-	}
-	if slices.Contains(e.RoutedSources(), "confluence") {
-		t.Fatalf("a removed knowledge base still routes %v", e.RoutedSources())
-	}
-
-	// Connected again: the parser has to come back.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, with), time.Now()); err != nil {
-		t.Fatalf("Apply with confluence: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "confluence") {
-		t.Fatalf("a reconnected knowledge base does not route: %v", e.RoutedSources())
-	}
-	// AND ITS SEARCHER COMES BACK WITH IT. A revived parser beside a dead
-	// searcher would route page activity while no seat could search.
-	if searcher := e.Knowledge(); searcher == nil || searcher.Backend() != "confluence" {
-		t.Error("the knowledge searcher did not come back with the parser")
-	}
-}
-
-// integrationBlocks is one configuration block per integration whose parser
-// builds without reaching the network, keyed by the source it routes.
-var integrationBlocks = []struct {
-	source string
-	block  string
-}{
-	{source: "jira", block: `
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: t
-    webhook_secret: s
-`},
-	{source: "confluence", block: `
-integrations:
-  confluence:
-    url: https://wiki.example.com
-    token: t
-    webhook_secret: s
-`},
-}
-
-// EVERY INTEGRATION HAS TO SURVIVE BEING ADDED AFTER BOOT.
-//
-// The parser set is assembled once, in New, so an integration not rebuilt on
-// an apply routes only if configured when the process started; connected
-// later, its route verifies and stores every delivery while nothing turns one
-// into work for a seat. TestConfluenceRoutesAgainAfterBeingRemovedAndAddedBack
-// asks it of one; this asks every integration, since a reconciler nobody
-// calls looks like one that converges in one direction.
-func TestEveryIntegrationRoutesWhenAddedAfterBoot(t *testing.T) {
-	t.Parallel()
-	for _, tc := range integrationBlocks {
-		t.Run(tc.source, func(t *testing.T) {
-			t.Parallel()
-			// BOOTED WITHOUT IT, which is the case that matters: a company
-			// that has never configured this integration.
-			e := newEngine(t, engine.Options{Company: parsedCompany(t, companyDoc)})
-			if err := e.Start(t.Context()); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			if slices.Contains(e.RoutedSources(), tc.source) {
-				t.Fatalf("%s routes before it is configured: %v", tc.source, e.RoutedSources())
-			}
-
-			if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc+tc.block), time.Now()); err != nil {
-				t.Fatalf("Apply: %v", err)
-			}
-			if !slices.Contains(e.RoutedSources(), tc.source) {
-				t.Errorf("%s was connected and does not route: %v", tc.source, e.RoutedSources())
-			}
-		})
-	}
-}
-
-// AND ON A NODE THAT BOOTED WITH NO COMPANY AT ALL, as every company created
-// from the dashboard, or by the first PUT /config, begins: boot starts the
-// inbound edge only for a company it has, and the reconcilers rebuild a
-// running edge, so the apply must start one or nothing routes until a restart.
-func TestTheFirstCompanyOnAnUnconfiguredNodeRoutesItsIntegrations(t *testing.T) {
-	t.Parallel()
-	for _, tc := range integrationBlocks {
-		t.Run(tc.source, func(t *testing.T) {
-			t.Parallel()
-			e := unconfiguredEngine(t)
-			if err := e.Start(t.Context()); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			// Nil, not empty: an unconfigured node cannot say what routes.
-			if got := e.RoutedSources(); got != nil {
-				t.Fatalf("an unconfigured node reports routed sources %v", got)
-			}
-
-			if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc+tc.block), time.Now()); err != nil {
-				t.Fatalf("Apply: %v", err)
-			}
-			if !slices.Contains(e.RoutedSources(), tc.source) {
-				t.Errorf("the first company on a fresh node connected %s and routes %v",
-					tc.source, e.RoutedSources())
-			}
-		})
-	}
-}
-
-// AND A SURFACE STOPS ROUTING WITHOUT A RESTART, and routes again when it is
-// connected again: a parser built once at boot would go on waking seats after an
-// apply removed its integration, which is the gesture after a leaked secret.
+// The first company of a node that booted with none is such an apply, as every company
+// created from the dashboard begins: boot starts the inbound edge only for a company it
+// has, so the apply must start one.
 func TestRoutingFollowsTheAppliedRevision(t *testing.T) {
 	t.Parallel()
-	const with = companyDoc + `
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: t
-    webhook_secret: s
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, with)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	for _, step := range []struct {
-		doc    string
-		routes bool
-	}{{companyDoc, false}, {with, true}} {
-		if _, _, err := e.Apply(t.Context(), parsedCompany(t, step.doc), time.Now()); err != nil {
-			t.Fatalf("Apply: %v", err)
-		}
-		if got := e.RoutedSources(); slices.Contains(got, "jira") != step.routes {
-			t.Errorf("with Jira connected = %v, the node routes %v", step.routes, got)
-		}
+	for name, booted := range map[string]func(*testing.T) *engine.Engine{
+		"booted with it": func(t *testing.T) *engine.Engine {
+			return newEngine(t, engine.Options{Company: moduletest.CompanyAtDesk(t, companyDoc)})
+		},
+		"booted without it":      func(t *testing.T) *engine.Engine { return newEngine(t, engine.Options{}) },
+		"booted with no company": unconfiguredEngine,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := booted(t)
+			if err := e.Start(t.Context()); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			routed := e.RoutedSources()
+			if got, want := slices.Contains(routed, "desk"), name == "booted with it"; got != want {
+				t.Errorf("at its start the node routes %v", routed)
+			}
+			// Nil, not empty: an unconfigured node cannot say what routes.
+			if (routed == nil) != (name == "booted with no company") {
+				t.Errorf("at its start the node says it routes %#v", routed)
+			}
+			for _, connected := range []bool{true, false, true} {
+				next := parsedCompany(t, companyDoc)
+				if connected {
+					next = moduletest.CompanyAtDesk(t, companyDoc)
+				}
+				if _, _, err := e.Apply(t.Context(), next, time.Now()); err != nil {
+					t.Fatalf("Apply: %v", err)
+				}
+				if got := e.RoutedSources(); slices.Contains(got, "desk") != connected {
+					t.Errorf("with the desk connected = %v, the node routes %v", connected, got)
+				}
+			}
+		})
 	}
 }
