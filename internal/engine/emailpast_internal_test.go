@@ -299,9 +299,10 @@ func (unheld) HoldEmails(context.Context, string, executorkeep.EmailHeld) (execu
 	return executorkeep.EmailNone, sandbox.ErrRunGone
 }
 
-// THE TOOLS SAY WHAT A RUN HOLDS ON ITS ROW, and a node without rows says that it can't. THE EVENT OF A TOOL HAS IT
-// OFF THAT ROW, and holds some where the row can't be read: what an agent looked up of an email would be shown to
-// everybody otherwise. A node that keeps no runs has none that read an email, so there its conversation says it all.
+// THE TOOLS SAY WHAT A RUN HOLDS ON ITS ROW, and whose words came with its work, and a node without rows says that it
+// can't. THE EVENT OF A TOOL HAS IT OFF THAT ROW, and holds some where the row can't be read: what an agent looked up
+// of an email would be shown to everybody otherwise. A node that keeps no runs has none that read an email, so there
+// its conversation says it all.
 //
 // Mutation: let an unread row hold none, or some where there are no rows.
 func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
@@ -309,9 +310,21 @@ func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
 	if _, err := (&Engine{}).holdEmails(t.Context(), "own", hersThread); !errors.Is(err, errNoRunRows) {
 		t.Errorf("a node with no runs answers %v", err)
 	}
+	if err := (&Engine{}).holdWords(t.Context(), "own", hersThread); !errors.Is(err, errNoRunRows) {
+		t.Errorf("a node with no runs says whose words came with one: %v", err)
+	}
 	r := newRunsRig(t)
 	r.launch(t, "own", "", "claude-code", "x", "")
 	past := r.e.emailPast()
+	if err := past.Words(t.Context(), "own", hersThread); err != nil {
+		t.Fatal(err)
+	}
+	if of, _ := sandbox.CarrierOf(mustRow(t, r.store, "own")).OutsidersWords(); of != hersThread {
+		t.Errorf("its row says that the words of %q came with it", of)
+	}
+	if err := past.Words(t.Context(), "gone", hersThread); !errors.Is(err, sandbox.ErrRunGone) {
+		t.Errorf("the words for a run with no row are taken: %v", err)
+	}
 	if _, err := past.Holds(t.Context(), "own", hersThread); err != nil {
 		t.Fatal(err)
 	}
