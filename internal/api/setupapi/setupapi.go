@@ -1238,13 +1238,10 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// Nor is one queued, or forced, that the document will refuse: a product
 	// works only with the connection to its module that it rests on.
 	if resting := company.RestOn(string(kind)); len(resting) > 0 {
-		names := make([]string, len(resting))
-		for i, name := range resting {
-			names[i] = seataccess.KindNameIn(company, integration.Kind(name))
-		}
+		names := words.And(seataccess.KindNamesIn(company, resting))
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
-			"hint":   "disconnect " + words.And(resting) + " first",
+			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + names,
+			"hint":   "disconnect " + names + " first",
 		})
 		return
 	}

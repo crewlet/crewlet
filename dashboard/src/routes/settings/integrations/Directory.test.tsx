@@ -1107,6 +1107,14 @@ test("a reader without Admin is told on an app's page who manages it, and offere
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
+// WHAT IS CONNECTED IS AN ADMIN'S TO KNOW, so nobody else is told that an app isn't there.
+// Mutation: say there is no such integration.
+test("a reader without Admin is told of no app whether it is connected", async () => {
+  mount(MEMBER, "acme_ads");
+  expect(await screen.findByText("Admins connect and manage apps")).toBeTruthy();
+  expect(screen.queryByText(/no integration called|isn't installed/)).toBeNull();
+});
+
 // THE DOOR FOR A READER WHO IS NOBODY, and none for a signed-in reader, whom
 // signing in again as themselves would not change.
 test("a reader nobody signed in is offered the sign-in", async () => {

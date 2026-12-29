@@ -277,6 +277,29 @@ test("an app being taken away says so, unless the settings hold it", () => {
   ).toBe("Needs attention");
 });
 
+// NOTHING IS BEING SET UP while an app gives no answer, on a first connection too. What a
+// person owes and a disconnect come before it. Mutation: call it "Setting up".
+test("an app that gives no answer can't be reached", () => {
+  const standsAs = (over: Partial<ReconcileStatus>, row: Partial<IntegrationRow> = {}) =>
+    BUCKET_WORDS[
+      deriveTool(
+        acme,
+        inputs({
+          rows: rowsOf({
+            key: "acme_crm",
+            configured: true,
+            reconcile: { phase: "activating", last_error: "dial tcp", ...over },
+            ...row,
+          }),
+        }),
+      ).bucket
+    ].label;
+  expect(standsAs({ unreached: true })).toBe("Can't be reached");
+  expect(standsAs({ unreached: false })).toBe("Setting up");
+  expect(standsAs({ unreached: true, disconnecting: true })).toBe("Disconnecting");
+  expect(standsAs({ unreached: true }, { secret_usable: false })).toBe("Needs attention");
+});
+
 // A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
 // offers what a refused credential does, and the form knows which field it is. Mutation:
 // offer it for a refused credential alone.
