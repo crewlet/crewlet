@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -70,6 +71,42 @@ func TestASessionThatCannotSayWhatItHoldsIsNotKept(t *testing.T) {
 		}
 		if run := rig.get("t1"); run.Kept != nil && run.Kept.State == CaptureLanded {
 			t.Errorf("the row keeps %+v, want a capture refused", run.Kept)
+		}
+	})
+}
+
+// A CAPTURE ASKED AGAIN SAYS WHAT IT HOLDS BY THE ROW THAT SHOWS IT UNANSWERED, which was read after its
+// pack. It asks for no other read: an end settles the capture where the row can't be read back too, or it
+// would name a session lost that the log holds.
+//
+// Mutation: leave the row's word off the record that is sent again.
+func TestACaptureAskedAgainSaysWhatItHoldsOfEmail(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, _ := keepingRig(t)
+		rig.launchKept(t, "t1")
+		one := executorkeep.EmailOf("email:" + uuid.NewString())
+		if _, err := rig.pending.HoldEmails(t.Context(), "t1", one); err != nil {
+			t.Fatal(err)
+		}
+		session := rig.runner.Session
+		writes.answer(errors.New("estate: the write was sent to a data node that did not answer"))
+		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
+		collectHeld(t, rig, "t1")
+		sent := len(writes.captured())
+		writes.answer(nil)
+		if owed, err := rig.coordinator.OweEnd(t.Context(), "t1", executorkeep.Ending{
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
+			t.Fatalf("OweEnd = %v, %v", owed, err)
+		}
+		owing := rig.get("t1")
+		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Get"}}
+		if _, err := rig.coordinator.publishEnd(t.Context(), owing); err != nil {
+			t.Fatalf("publishEnd: %v", err)
+		}
+		again := writes.captured()[sent:]
+		if len(again) != 1 || again[0].err != nil || again[0].Emails != one {
+			t.Errorf("the log was asked again for %+v, want one capture that landed and holds %q", again, one)
 		}
 	})
 }

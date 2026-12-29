@@ -3813,12 +3813,12 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 	record := CaptureRecord{
 		Handle: handle, Turn: turn, ConversationKey: run.ConversationKey, WorkKey: run.WorkKey,
 		Object: objstore.Object{Key: key, Hash: objstore.Hash(stamp.ObjectHash), Size: stamp.ObjectSize},
-		Stamp:  stamp,
+		Stamp:  stamp, Emails: run.Emails,
 	}
 	if read := run.Base; read != nil && read.ReadThrough > 0 {
 		record.ReadThrough, record.Absorbs = read.ReadThrough, read.Absorbs
 	}
-	sent, marked := false, false
+	sent, marked := false, fence == nil // An ask again goes by run ([Coordinator.heldNow]).
 	c.askRecord(ctx, "capture", turn, c.recordBudget, func(ctx context.Context) (bool, error) {
 		attempt := ctx
 		if fence != nil {
@@ -3839,10 +3839,7 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 		if !marked {
 			var err error
 			if record.Emails, err = c.heldNow(attempt, run); err != nil {
-				outcome, why = CaptureUnresolved, fmt.Sprintf("what the session holds of emails could not be read: %v", err)
-				if fence != nil { // A keep's first attempt: nothing of it was sent, by this call or another.
-					outcome = CaptureRefused
-				}
+				outcome, why = CaptureRefused, fmt.Sprintf("what the session holds of emails could not be read: %v", err)
 				return false, err
 			}
 			marked = true
