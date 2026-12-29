@@ -3067,6 +3067,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
+	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
 	held := map[string]jetstream.LogStats{}
 	floors := s.readFloors(ctx)
 	on := s.fleetGenerations(ctx, rows, floors, logs, above)
@@ -4394,6 +4395,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	register, rowsErr := s.readRegister(ctx)
+	register = s.goByReadmissions(ctx, s.openLogs(), register, s.readmittedTo)
 	rows := register.judged()
 	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)

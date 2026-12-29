@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -116,6 +118,15 @@ func evictsX(t *testing.T, e *Engine) {
 	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
 	if err != nil || !res.Complete() {
 		t.Fatalf("the eviction of node-x = %+v (%v), want every log to hold it", res, err)
+	}
+}
+
+// readmitsX readmits node-x on every log, as its row stands.
+func readmitsX(t *testing.T, e *Engine) {
+	t.Helper()
+	res, err := e.NodeGate().Readmit(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "readmit-x"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the readmission of node-x = %+v (%v), want every log to hold it", res, err)
 	}
 }
 
@@ -287,6 +298,48 @@ func TestAnEvictionSaysWhetherItsOwnNodesRowCantBeRead(t *testing.T) {
 		if err != nil || !res.Complete() || res.ReadKnown == nil || res.ReadKnown.Unread != unread {
 			t.Errorf("the eviction of %s answers %+v (%v), want every log to hold it and its row unread: %v", node, res.ReadKnown, err, unread)
 		}
+	}
+}
+
+// A LOG THAT DOESN'T ANSWER KEEPS NO OTHER WAITING where this node asks who was readmitted: every other is judged in the same beat, it
+// ends in time for the row that the beat writes, and of the silent one the row's own word stays.
+//
+// Mutations: ask log after log; give each the broker's own time; judge none where one is silent.
+func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
+	t.Parallel()
+	domains := registeredDomains()
+	for _, silent := range []int{0, len(domains) - 1} {
+		synctest.Test(t, func(t *testing.T) {
+			s, was := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{}}, coord.DomainPosition{Seq: 9}
+			row, logs := coord.NodePositions{NodeID: "node-x", Domains: map[string]coord.DomainPosition{}}, map[string]*jetstream.DomainLog{}
+			for _, d := range domains {
+				row.Domains[d.Name()], logs[d.Name()] = was, nil
+			}
+			now, start := coord.DomainPosition{Seq: 3}, time.Now()
+			got := s.goByReadmissions(t.Context(), logs, registerRows{unread: []string{"node-x"}, last: []coord.NodePositions{row}},
+				func(ctx context.Context, d statelog.Domain, _ *jetstream.DomainLog, _ string, at coord.DomainPosition) (coord.DomainPosition,
+					*statelog.Readmission, error) {
+					if d.Name() == domains[silent].Name() {
+						<-ctx.Done()
+					}
+					if ctx.Err() != nil {
+						return at, nil, ctx.Err()
+					}
+					return now, &statelog.Readmission{When: start}, nil
+				})
+			if took := time.Since(start); took >= statelog.PositionHeartbeat {
+				t.Errorf("with %s silent the beat waits %v, longer than until the next one", domains[silent].Name(), took)
+			}
+			for i, d := range domains {
+				want := now
+				if i == silent {
+					want = was
+				}
+				if at := got.last[0].Domains[d.Name()]; at != want || s.lastRows["node-x"].Domains[d.Name()] != want {
+					t.Errorf("with %s silent %s has node-x at %+v, want %+v", domains[silent].Name(), d.Name(), at, want)
+				}
+			}
+		})
 	}
 }
 
