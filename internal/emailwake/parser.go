@@ -59,8 +59,8 @@ func (Parser) Source() string { return Source }
 // email's own, the same on every copy.
 //
 // NOTHING IS STATED OF IT AS A COMMENT OR A HAPPENING ([notify.Inbound.Comment]), which
-// would let it into a run that is under way: an email waits for the run of its own thread,
-// and none is ever read in work for somebody else.
+// would let it into a run that is under way, and that can work for somebody else: an email
+// waits for a turn of its own thread.
 func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
 	r, err := Decode(w)
 	if err != nil {

@@ -14,7 +14,7 @@ type fate struct {
 	// became follows "An email of yours", because is the reason in a sentence, and next what
 	// the agent does about it. THE TURN OF AN EMAIL THAT ANSWERS NOBODY WORKS FOR WHOEVER ASKED FOR
 	// IT, so the agent can write to somebody else for them, or tell them that nobody gets it. That of
-	// an answer works for whom it went to, and writes to nobody but them.
+	// an answer works for whom it went to, and for somebody outside it writes to nobody but them.
 	became  string
 	because func(why Why) string
 	next    func(why Why, kind email.Kind) string

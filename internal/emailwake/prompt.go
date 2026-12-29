@@ -131,14 +131,14 @@ func (t *telling) date(field string) string {
 	return at.UTC().Format("2 January 2006, 15:04 UTC")
 }
 
-// person is the colleague on the other side as the roster has them, or their seat.
-func (t *telling) person() string {
+// colleague is whoever is in seat, as the roster has them, or the seat.
+func (t *telling) colleague(seat string) string {
 	if t.parties != nil {
-		if party, ok := t.parties.ByHandle(t.Metadata[seatField]); ok {
-			return provenance.OneLine(t.Fence, party.Label(), maxShown)
+		if party, ok := t.parties.ByHandle(seat); ok {
+			seat = party.Label()
 		}
 	}
-	return t.plain(seatField, maxShown)
+	return provenance.OneLine(t.Fence, seat, maxShown)
 }
 
 // from is the other side's address, and what proves it where it wrote.
@@ -162,7 +162,7 @@ func (t *telling) waits() string {
 func (t *telling) ofOneThatCame() {
 	switch t.who {
 	case email.WhoPerson:
-		t.say("**Email.** One of the company's own people wrote you an email: ", t.person(), ".")
+		t.say("**Email.** One of the company's own people wrote you an email: ", t.colleague(t.Metadata[seatField]), ".")
 	case email.WhoSystem:
 		t.say("**Email.** A system that the company listed sent you an email. The company calls it ", t.quoted(seatField), ".")
 	case email.WhoSite:
@@ -292,13 +292,14 @@ func (t *telling) mayGet() string {
 }
 
 // asker is whom the turn works for that tells of an email which answers nobody, and what they may get.
+// THEY ARE NAMED HERE, since the order that names them can't be read where the email can't.
 func (t *telling) asker() string {
 	if t.Writer != nil && t.Writer.WorkingFor != nil {
-		switch types.ActingAs(t.Metadata[notify.RecipientField], "", "", nil, t.Writer.WorkingFor).Kind {
+		switch by := types.ActingAs(t.Metadata[notify.RecipientField], "", "", nil, t.Writer.WorkingFor); by.Kind {
 		case types.ActsAsNobody:
 			return "the company itself, as it did when you wrote it."
-		case types.ActsAsSeat, types.ActsAsCredential:
-			return "whoever asked you for it. " + colleaguesGet
+		case types.ActsAsSeat:
+			return t.colleague(by.Seat) + ", who asked you for it. " + colleaguesGet
 		}
 	}
 	return "whoever asked you for it, and nobody can tell who that was. " + othersGet
@@ -317,8 +318,8 @@ func (t *telling) ofItsOwn(state email.State) {
 	t.say("**Email.** ", what, " of yours ", says.became, "\n\n")
 
 	to := t.quoted(addressField) + ", somebody outside the company."
-	if t.who == email.WhoPerson {
-		to = t.quoted(addressField) + ", " + t.person() + "."
+	if t.who == email.WhoPerson { // who may have left, and somebody else has the seat
+		to = t.quoted(addressField) + ", the colleague who had the seat " + t.plain(seatField, maxShown) + " when you wrote it."
 	}
 	t.line("To:", to)
 	if subject := t.quoted(begunSubjectField); subject != "" {

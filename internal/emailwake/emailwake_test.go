@@ -134,6 +134,7 @@ func TestARequestReadsBackAsItWasSent(t *testing.T) {
 		"a state nobody is told":   func(r *emailwake.Request) { r.State = email.StateHeld },
 		"nobody on the other side": func(r *emailwake.Request) { r.Who = "" },
 		"a person without a seat":  func(r *emailwake.Request) { r.Who, r.Account = email.WhoPerson, "x" },
+		"a receiver without one":   func(r *emailwake.Request) { r.Who, r.State = email.WhoPerson, email.StateStopped },
 		"or without an account":    func(r *emailwake.Request) { r.Who, r.Seat = email.WhoPerson, "ceo" },
 		"no time":                  func(r *emailwake.Request) { r.At = time.Time{} },
 		"a reason off the list":    func(r *emailwake.Request) { r.Why = "550 go away" },
@@ -637,7 +638,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	m := first(t)
 	m.Kind, m.Party.Who, m.Party.Seat = email.KindColleague, email.WhoPerson, "ceo"
 	if got := told(t, asked(m, "x", "")); !strings.Contains(got, "An email of yours has not left.") ||
-		!strings.Contains(got, `"ben@client.example", ceo.`) || strings.Contains(got, "until you do") ||
+		!strings.Contains(got, `"ben@client.example", the colleague who had the seat ceo when you wrote it.`) || strings.Contains(got, "until you do") ||
 		strings.Contains(got, "had written it in chat") {
 		t.Errorf("an email of its own to a colleague is told as:\n%s", got)
 	}
@@ -765,23 +766,20 @@ func TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote(t *testing.T) {
 }
 
 // WHAT BECAME OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what they held as it
-// was written, whomever it went to and also where what it says can't be read any more. Of its own accord
-// the agent wrote it for the company. One that names nobody is a stranger's, never the receiver's.
+// was written, whomever it went to, and named also where what it says can't be read any more. Of its own
+// accord the agent wrote it for the company. One that names nobody is a stranger's, never the receiver's.
 //
 // Mutation: have the turn work for whom the email went to, for the agent where nobody is named, or for
-// whoever asked without what they held.
+// whoever asked without what they held; or leave who asked to the order, which is gone with the words.
 func TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt(t *testing.T) {
 	t.Parallel()
-	const theirApps = "They may get what they may see in the Crewlet apps."
-	credential := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}
 	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
 	own := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "maya"}
 	for name, c := range map[string]struct {
 		by, want *types.WorkingFor
 		says     string
 	}{
-		"a colleague":    {first(t).For, first(t).For, "whoever asked you for it. " + theirApps},
-		"a credential":   {credential, credential, "whoever asked you for it. " + theirApps},
+		"a colleague":    {first(t).For, first(t).For, "dana, who asked you for it. They may get what they may see in the Crewlet apps."},
 		"nobody but her": {own, own, "the company itself, as it did when you wrote it."},
 		"somebody else":  {stranger, stranger, "whoever asked you for it, and nobody can tell who that was. They may get what is public"},
 		"it doesn't say": {nil, stranger, "whoever asked you for it, and nobody can tell who that was. They may get what is public"},
@@ -804,6 +802,33 @@ func TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// roster is who has which seat now, as a prompt is given it.
+type roster map[string]notify.Party
+
+func (roster) ByExternalID(string, string) (notify.Party, bool) { return notify.Party{}, false }
+func (r roster) ByHandle(seat string) (notify.Party, bool)      { p, ok := r[seat]; return p, ok }
+
+// WHOM AN EMAIL WENT TO IS NAMED AS THEY WERE THEN: whoever has their seat by now never had that address,
+// and the next line can say that nobody has it. Who asked for it has their seat still, or no turn starts.
+//
+// Mutation: name the receiver as the roster has their seat now.
+func TestTheSeatsNewHolderIsNotWhoAnEmailWentTo(t *testing.T) {
+	t.Parallel()
+	m := first(t)
+	m.State, m.Reason, m.Kind = email.StateStopped, book.ReasonLeft, email.KindColleague
+	m.Party = email.Party{Who: email.WhoPerson, Address: address(t, "lena.lane@example.com"), Seat: "lena"}
+	n := wakeOf(t, emailwake.Of(m, "Our price is 40.", "")).Inbound
+	n.Fence, n.Metadata[notify.RecipientField] = token, m.Agent
+	got := notify.Render(emailwake.Prompt{}, n, roster{"lena": {Handle: "lena", Name: "Lee Newcomer", Human: true},
+		"dana": {Handle: "dana", Name: "Dana Founder", Human: true}})
+	if to := lineOf(got, "- **To:** "); to != `"lena.lane@example.com", the colleague who had the seat lena when you wrote it.` {
+		t.Errorf("an email that a colleague who has left was to get is told as one to %s", to)
+	}
+	if works := lineOf(got, "- **This turn works for** "); !strings.HasPrefix(works, "Dana Founder (dana, human colleague), who asked you for it.") {
+		t.Errorf("it is told for %s", works)
 	}
 }
 
