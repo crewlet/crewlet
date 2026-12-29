@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -127,6 +128,8 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		verdict = setup.Verdict{Summary: err.Error()}
+	case refuseUnready(w, err):
+		return false
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed", "kind", state.Kind, "field", field, "seat", seat, "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
@@ -140,6 +143,17 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
 	return false
+}
+
+// refuseUnready answers w for err where a module's program had not begun as whoever asked it
+// stopped waiting: a 503 to ask again after, since nothing typed is at fault.
+func refuseUnready(w http.ResponseWriter, err error) bool {
+	run, _ := errors.AsType[*host.RunError](err)
+	if !host.Unready(err) {
+		return false
+	}
+	httpjson.UnavailableWith(w, httpjson.CodeModuleNotReady, 1, httpjson.Detail{"reason": run.Why})
+	return true
 }
 
 // setAside keeps what an agent of a module's signs in with until its vendor has ended it,

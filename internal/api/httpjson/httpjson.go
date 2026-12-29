@@ -286,6 +286,12 @@ const (
 	// work" is an answer a person acts on.
 	CodeUnavailable Code = "unavailable"
 
+	// CodeModuleNotReady is a question for an installed module's program that has not begun
+	// on this node: the program is still being compiled, which each node does once, or others
+	// have what the node keeps for programs. The Retry-After is there, since waiting is all it
+	// takes. DISTINCT FROM CodeUnavailable, for a form that asks again by itself and says so.
+	CodeModuleNotReady Code = "module_not_ready"
+
 	// CodeIdentityUnavailable is a request this node could not decide WHO made,
 	// because the identity estate could not be read.
 	//
@@ -1775,6 +1781,7 @@ var codes = map[Code]string{
 		"The detail names the field.",
 	CodeInvalidInput: "One of the values was not accepted, and nothing was " +
 		"saved. The detail names the value and what it may be.",
+	CodeModuleNotReady: "This integration is still getting ready on this server. Try again in a moment.",
 	CodeSurfaceBusy: "Something else is writing to this integration right now. " +
 		"Try again in a moment; nothing was changed.",
 	CodeNoSeatAccess: "This integration has no access to set per agent. The " +
