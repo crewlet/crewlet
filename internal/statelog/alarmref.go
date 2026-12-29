@@ -257,8 +257,8 @@ var alarmMeaning = map[Kind]string{
 		"behind another email to the same domain or for a receiver whose mail server is slow does " +
 		"not count, and neither does the time in which email was off. Raised by the mail server " +
 		"that it is about, and where none works on emails by each that is meant to. A server that " +
-		"the mail server's name doesn't lead to says what its tests lack only once that has led to " +
-		"none that runs for " + spoken(EmailNotTakenAlarm) + ".",
+		"the mail server's name doesn't lead to says what its tests lack only while that leads to " +
+		"none that runs, and no server has taken email for " + spoken(EmailNotTakenAlarm) + ".",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
