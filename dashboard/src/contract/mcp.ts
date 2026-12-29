@@ -385,6 +385,8 @@ export interface McpServersStatusAnswer {
    * on. The administrator's reading alone.
    */
   approvals: McpApproval[];
+  /** Why an approval comes without what it would send — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
   /**
    * Every agent seat in the chart's order, with the servers its grants reach
    * and how many MCP tools they hand it. Null where the answering node cannot
@@ -419,8 +421,12 @@ export interface McpApproval {
   /** The decision the call carries out: the newest question the seat asked on
    *  that item which a person answered; null for none. */
   acting: McpApprovalActing | null;
-  /** What the call would send; null where its seal does not open on this node. */
+  /** What the call would send; null where its seal does not open on this node, and where withheld. */
   args: Record<string, unknown> | null;
+  /** What the run holds of its agent's emails, absent for none — see [FeedRow.emails]. */
+  emails?: string;
+  /** Whether `args` are left out as words of an email that the reader may not read. */
+  args_withheld?: boolean;
   status: McpApprovalStatus;
   /** `once`, `always` or `deny` once answered; "" while waiting or where the answer's seal does not open. */
   answer: string;

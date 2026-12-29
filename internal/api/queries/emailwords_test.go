@@ -263,3 +263,37 @@ func TestAQuestionOutOfAnEmailIsReadByWhoIsAsked(t *testing.T) {
 		}
 	}
 }
+
+// WHAT A HELD CALL WOULD SEND CAN REPEAT THE EMAILS ITS RUN HOLDS, so the list of the calls that wait for a person asks
+// the right to those, as the run's own row does. Ask Crewlet is told of the call, its tool and its agent, that what it
+// would send is withheld, and why: never as a call whose seal this node can't open. Of a run without emails it reads all.
+//
+// Mutations, each red: list what a call would send by the administrator's reading alone, or don't say that it is left out.
+func TestAHeldCallOutOfAnEmailIsListedWithoutWhatItWouldSend(t *testing.T) {
+	t.Parallel()
+	seal := heldSeal(t)
+	call := func(id string) sandbox.HeldCall {
+		return sandbox.HeldCall{ID: id, Server: "github", Tool: "gh_create_issue", Raw: "create_issue", Digest: "sha256:d1"}
+	}
+	emailed, _, _ := heldOn(t, seal, "backend-dev", "t-email", call("0190f3a8-0000-7000-8000-0000000000c4"), zebra)
+	plain, _, _ := heldOn(t, seal, "backend-dev", "t-chat", call("0190f3a8-0000-7000-8000-0000000000c5"), "a chat's word")
+	emailed.Emails = executorkeep.EmailHeld("email:" + uuid.NewString())
+	s := mcpSources(t, mcpFleet(t))
+	s.Sandbox, s.HeldCalls, s.Chart = fixedRuns{emailed, plain}, seal, leadsChart{lead: "lead", report: "backend-dev"}
+	for name, assisted := range map[string]bool{"an administrator": false, "the assistant for one": true} {
+		got, raw := sentTo(t, asked(t, "ana", assisted, iam.GrantAdmin), s, "mcp_servers_status", nil)
+		if strings.Contains(raw, zebra) == assisted || !strings.Contains(raw, "a chat's word") {
+			t.Errorf("%s reads what the calls would send as %s", name, raw)
+		}
+		if said, _ := got["emails_withheld"].(string); strings.Contains(said, "You may not read those emails") != assisted {
+			t.Errorf("%s is told %q", name, said)
+		}
+		for _, row := range rowsOf(t, got["approvals"]) {
+			held, withheld := row["turn_id"] == "t-email", row["args_withheld"] == true
+			if _, marked := row["emails"]; withheld != (held && assisted) || marked != held || row["tool"] != "gh_create_issue" ||
+				row["seat"] != "backend-dev" {
+				t.Errorf("%s reads the call %v", name, row)
+			}
+		}
+	}
+}

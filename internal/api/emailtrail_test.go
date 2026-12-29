@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/config"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -39,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -64,7 +66,8 @@ func (t *trailTurn) held() executorkeep.EmailHeld {
 
 // emailTrail is the trail of one agent, cto, in every place that keeps one or shows it: the event log, the live state,
 // the records of its runs with what they print, its kept sessions and its follow-ups. An email started one of its turns,
-// another read an email in a chat, and a third holds none. The run of each waits on a question to whoever asks here.
+// another read an email in a chat, and a third holds none. The run of each holds a call, and asks whoever asks here if it
+// may make it.
 type emailTrail struct {
 	queries.Sources
 	state *livestate.LiveState
@@ -89,6 +92,10 @@ func newEmailTrail(t *testing.T, chart leadOf) *emailTrail {
 	}
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "trail.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = db.Close() })
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	thread := "email:" + uuid.NewString()
 	out := &emailTrail{agent: rosterSeatID(t, "cto"), state: livestate.New(), turns: []*trailTurn{
 		{conversation: thread, word: emailsWord},
@@ -97,7 +104,8 @@ func newEmailTrail(t *testing.T, chart leadOf) *emailTrail {
 	}}
 	out.Sources = queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company), Chart: chart, State: out.state,
 		Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)), Sandbox: trailRuns{out}, ExecutorTail: trailTails{out},
-		ExecutorSessions: trailSessions{out}, SessionObjects: trailObjects{out}, FollowUps: trailFollowUps{out}}
+		ExecutorSessions: trailSessions{out}, SessionObjects: trailObjects{out}, FollowUps: trailFollowUps{out},
+		HeldCalls: sandbox.NewCallSeal(cipher), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet()}
 	for n, turn := range out.turns {
 		turn.id, turn.launch, turn.trace = uuid.NewString(), uuid.NewString(), strings.ReplaceAll(uuid.NewString(), "-", "")
 		for i, ev := range out.happened(turn) {
@@ -163,9 +171,14 @@ func (e *emailTrail) happened(turn *trailTurn) []*events.Event {
 func (e trailRuns) ListActive(context.Context) ([]sandbox.PendingRun, error) {
 	var out []sandbox.PendingRun
 	for _, turn := range e.turns {
+		call := sandbox.HeldCall{ID: turn.id, LaunchID: turn.launch, Server: "github", Tool: "create_issue", Raw: "create_issue"}
+		var err error
+		if call.Arguments, err = e.HeldCalls.SealArguments(turn.id, call, map[string]any{"body": turn.word}); err != nil {
+			return nil, err
+		}
 		out = append(out, sandbox.PendingRun{TurnID: turn.id, LaunchID: turn.launch, AgentHandle: "cto", AgentID: e.agent.String(), Role: "CTO",
 			Harness: executor.ClaudeCodeName, Status: sandbox.StatusAwaiting, TaskDescription: turn.word, Question: turn.word,
-			QuestionContext: turn.word, AudienceHandles: []string{assistSeat}, ConversationKey: turn.conversation,
+			QuestionContext: turn.word, AudienceHandles: []string{assistSeat}, HeldCall: &call, ConversationKey: turn.conversation,
 			Emails: turn.read, CreatedAt: time.Now().UTC()})
 	}
 	return out, nil
@@ -356,7 +369,7 @@ var unasked = map[string][]string{
 	"the company's settings, its people and its machines' state": {
 		"assistant_instructions", "backups", "brand", "GET /brand", "GET /brand/", "changes", "colleague", "config", "config_",
 		"GET /config", "GET /config/", "containers", "email_status", "GET /feeds/", "fleet", "fleet_broker", "GET /fleet/",
-		"go_live_review", "GET /iam/", "integrations", "limits", "link_hosts", "llm_", "machine_", "GET /mcp-", "mcp_servers_status",
+		"go_live_review", "GET /iam/", "integrations", "limits", "link_hosts", "llm_", "machine_", "GET /mcp-",
 		"GET /modules", "GET /modules/", "node_profile", "node_programs", "operator_notices", "GET /org", "retention", "GET /secrets",
 		"GET /secrets/", "settings", "GET /setup/", "sign_in_policy", "GET /tools", "viewer"},
 	"the engine's own log, which belongs to no turn and never says what the company wrote": {
@@ -430,7 +443,7 @@ func TestEveryReadOfATrailAsksTheRightToItsEmails(t *testing.T) {
 		grants []iam.Grant
 		want   []string
 	}{
-		"an administrator":     {grants: []iam.Grant{iam.GrantAdmin}, want: append([]string{"event", "events", "trace", "turn"}, seats...)},
+		"an administrator":     {grants: []iam.Grant{iam.GrantAdmin}, want: append([]string{"event", "events", "mcp_servers_status", "trace", "turn"}, seats...)},
 		"the agent's lead":     {chart: leadOf{lead: assistSeat, report: "cto"}, want: seats},
 		"who its runs ask for": {want: []string{"GET /stream/snapshot", "decisions", "executors"}},
 	} {

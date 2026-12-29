@@ -523,6 +523,24 @@ test("a call held for approval is answered on the server's overview, and its tab
   expect(screen.getByText("Waiting")).toBeDefined();
 });
 
+// WHAT A CALL WOULD SEND IS LEFT OUT where it can repeat an email that its
+// reader may not read, and a call without it for that is never said to be one
+// this node could not open. Mutation: draw a withheld call by its null alone.
+test("a held call whose email its reader may not read isn't said to be unopened", () => {
+  detail = LINEAR_DETAIL;
+  const unopened = "What it would send could not be opened on this node.";
+  for (const withheld of [true, false]) {
+    const call = { ...LINEAR_APPROVAL, args: null, emails: "written", args_withheld: withheld };
+    mountAt(
+      "",
+      mcpData("admin", () => {}, { approvals: [call] }),
+    );
+    expect(screen.getByText("Waiting for your approval")).toBeDefined();
+    expect(screen.queryAllByText(unopened)).toHaveLength(withheld ? 0 : 1);
+    cleanup();
+  }
+});
+
 // A CHANGED TOOL IS SAID ON THE TOOLS TAB: marked on its row and its tab, the
 // changes counted with a Review that opens the dialog, and a filter of them.
 test("a changed tool is marked on the tools tab, with a review of the changes", () => {
