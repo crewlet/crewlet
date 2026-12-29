@@ -76,4 +76,5 @@ test("the home says every app works only where each does and is used", () => {
     "Acme Board needs attention.",
     "Crewlet is still setting up Acme Chat.",
   ]);
+  expect(words(app("Acme Chat", "leaving", [ON]))).toEqual(["Crewlet is disconnecting Acme Chat."]);
 });

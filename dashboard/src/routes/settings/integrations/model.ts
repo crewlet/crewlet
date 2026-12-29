@@ -58,6 +58,7 @@ import {
   presentSurfaces,
   type Entry,
   type EntryState,
+  type Present,
 } from "./entries.ts";
 import { useInstalled } from "./store/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
@@ -100,13 +101,14 @@ export const STORIES: Record<string, ToolStory> = {
   },
 };
 
-/** Where a tool stands, in the four words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "ready";
+/** Where a tool stands, in the few words a person sorts by. */
+export type Bucket = "available" | "attention" | "working" | "leaving" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
+  leaving: { label: "Disconnecting", tone: "info" },
   ready: { label: "Connected", tone: "success" },
 };
 
@@ -515,8 +517,14 @@ function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   return out;
 }
 
-function bucketOf(configured: boolean, state: EntryState, issues: Issue[]): Bucket {
-  if (!configured) return "available";
+function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucket {
+  if (present.length === 0) return "available";
+  // BEING TAKEN AWAY IS NOT BEING SET UP: a key is given back only once this word
+  // is gone. One the settings hold waits for a person instead.
+  const leaving = present.some(
+    ({ row }) => row.reconcile?.disconnecting && row.reconcile.teardown_held_by !== "settings",
+  );
+  if (leaving) return "leaving";
   if (issues.some((i) => i.owner === "you")) return "attention";
   if (state.busy || state.tone === "warning")
     return issues.length > 0 || state.busy ? "working" : "attention";
@@ -719,7 +727,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     configured,
     state,
     action,
-    bucket: bucketOf(configured, state, issues),
+    bucket: bucketOf(present, state, issues),
     sections,
     roster,
     seats: seatRowsOf(roster, findings, what.avatarOf),

@@ -74,7 +74,7 @@ export interface Standing {
 
 /**
  * How the connected apps stand once nothing is left for a person to fix. THAT ALL
- * OF THEM WORK IS SAID OF ALL OF THEM: not over one still being set up, nor over
+ * OF THEM WORK IS SAID OF ALL OF THEM: not over one being set up or taken away, nor over
  * one that no agent is on, which is connected and does nothing yet.
  */
 export function standing(tools: readonly Tool[]): Standing[] {
@@ -83,6 +83,7 @@ export function standing(tools: readonly Tool[]): Standing[] {
   const names = (of: readonly Tool[]) => andList(of.map((t) => t.entry.name));
   const attention = connected.filter((t) => t.bucket === "attention");
   const working = connected.filter((t) => t.bucket === "working");
+  const leaving = connected.filter((t) => t.bucket === "leaving");
   const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
   const lines: Standing[] = [];
   if (attention.length > 0)
@@ -92,6 +93,8 @@ export function standing(tools: readonly Tool[]): Standing[] {
     });
   if (working.length > 0)
     lines.push({ tone: "info", words: `Crewlet is still setting up ${names(working)}.` });
+  if (leaving.length > 0)
+    lines.push({ tone: "info", words: `Crewlet is disconnecting ${names(leaving)}.` });
   if (idle.length > 0)
     lines.push({
       tone: "neutral",

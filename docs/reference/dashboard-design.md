@@ -4753,7 +4753,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Code | Gitlet |
 | Cloud and Infrastructure | SSH |
 
-A connection to a module stands under its module's category. A line stands at the rail's row step (30px) with its mark, its name (a product's vendor inline after it, in the quiet ink: Crewlet after Worklet, Doclet, Chatlet and Gitlet) and a state only where it has one: **In use** or **Not in use** for a service (never *connected*; none on a node running no company, which is "not known yet"), and for an app the engine's bucket (*Connected*, *Needs attention*, *Setting up*), never *Not connected*.
+A connection to a module stands under its module's category. A line stands at the rail's row step (30px) with its mark, its name (a product's vendor inline after it, in the quiet ink: Crewlet after Worklet, Doclet, Chatlet and Gitlet) and a state only where it has one: **In use** or **Not in use** for a service (never *connected*; none on a node running no company, which is "not known yet"), and for an app the engine's bucket (*Connected*, *Needs attention*, *Setting up*, *Disconnecting*), never *Not connected*.
 
 **The home** (the bare address) is **what the company has in use**, under one fixed description, the same for every reader and never a count (*The tools your agents work with: Crewlet's own services and the apps your company connects for them.*). Then:
 
