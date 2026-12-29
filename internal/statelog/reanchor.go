@@ -2431,7 +2431,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// moved leaves nothing committed: the broker never moves a consumer's
 	// start itself, and one left at the old checkpoint on a rebuilt stream
 	// starts past every record the applier waits for.
-	if err := d.Consumer.Reset(post, plan.Cursor); err != nil {
+	if err = d.Consumer.Reset(post, plan.Cursor); err != nil {
 		return ReanchorPlan{}, stoppedReanchor(err, "this node's %s consumer "+
 			"couldn't be moved to sequence %d of the adopted stream. Nothing is "+
 			"committed, so re-running the reanchor repeats it", d.Domain.Name(),
