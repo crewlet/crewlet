@@ -36,12 +36,22 @@ const (
 	calmTime   = 24 * time.Hour
 )
 
+// A STORE THAT SOMEBODY GAVE UP WORKS ALL THE SAME, but for the outage that had them do it, which is over in fewer minutes than this. After that one of so
+// many of its calls fails, however many do elsewhere, and none is held up longer than this, as a power of two. What it left without an answer for as
+// long as it is asked would be lost by their word.
+const (
+	outage  = 6
+	hiccup  = 200
+	briefly = 3
+)
+
 // likes are what a world may be like, of which each draws one a row, so that much of one thing leaves room for another elsewhere: in one call of
 // so many is one held up, one fails, in one turn of so many somebody uploads a file, wishes the files elsewhere, and a node starts anew, and the
-// one before it is cut off for so many turns at most. Of so many files that the company names one is in no listing, and none for 0.
-var likes = struct{ heldUp, fails, puts, wishes, starts, cutOff, unlisted []int }{
+// one before it is cut off for so many turns at most. Of so many files that the company names one is in no listing, and none for 0. In one turn of so
+// many somebody gives up a store that the files are on their way out of, and never for 0.
+var likes = struct{ heldUp, fails, puts, wishes, starts, cutOff, unlisted, gives []int }{
 	heldUp: []int{4, 12, 40}, fails: []int{15, 40, 200}, puts: []int{30, 100}, wishes: []int{100, 300, 900}, starts: []int{100, 300, 900},
-	cutOff: []int{50, 1000}, unlisted: []int{0, 3, 10},
+	cutOff: []int{50, 1000}, unlisted: []int{0, 3, 10}, gives: []int{0, 60, 300},
 }
 
 var worldStores = []string{"a", "b", "c"}
@@ -57,7 +67,7 @@ type world struct {
 	record *coordmemory.Fleet
 	stores map[string]*memobj.Backend
 
-	heldUp, fails, puts, wishes, starts, cutOff, unlisted int // what it is like
+	heldUp, fails, puts, wishes, starts, cutOff, unlisted, gives int // what it is like
 
 	mu      sync.Mutex
 	calm    bool // no call fails or is held up any more
@@ -71,6 +81,7 @@ type world struct {
 	files   map[int]objstore.Object
 	behind  map[int]objstore.Object // the files as a node's rows have them, which are older
 	at      coord.ObjectBackends    // where the files are
+	out     map[string]time.Time    // until when a store gives nobody an answer
 	nodes   map[string]*node
 	unseen  []*node                      // the ones that work where none of the others sees them
 	said    map[string]whereabouts.State // what each node last said of itself
@@ -87,15 +98,16 @@ type world struct {
 }
 
 // sum is how much of what came about: the files that were named, those that were put where nobody looks any more, those that the rows alone said a
-// store lacked, and the moves that were made.
-type sum struct{ named, late, asked, moved int }
+// store lacked, the moves that were made, the stores that were given up, and the passes that one of those left something open to.
+type sum struct{ named, late, asked, moved, givenUp, open int }
 
 // call is one that waits for its turn, which it doesn't get before so many went by, nor while its way is cut off.
 type call struct {
-	what string
-	from int
-	cut  *int // the turn until which that is
-	goes chan struct{}
+	what  string
+	store string // the one that is to answer it, "" for none
+	from  int
+	cut   *int // the turn until which that is
+	goes  chan struct{}
 }
 
 // node is one of the company's, which the others know by its name. The next one that is started under that takes it over.
@@ -144,12 +156,12 @@ func (w *world) draw(what string, n int) int {
 
 // turn waits until it is that call's turn, and answers that it failed for some.
 func (w *world) turn(ctx context.Context, format string, args ...any) error {
-	return w.passes(ctx, 0, new(int), fmt.Sprintf(format, args...))
+	return w.passes(ctx, 0, new(int), "", fmt.Sprintf(format, args...))
 }
 
 // passes is a turn that comes once so many others went by, on a way that is cut off until the turn that cut says. Of what is said meanwhile half
-// is lost.
-func (w *world) passes(ctx context.Context, after int, cut *int, what string) error {
+// is lost. Where a store answers it, that is the one.
+func (w *world) passes(ctx context.Context, after int, cut *int, store, what string) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx) // Chance has it whether somebody who is stopped still calls, so that draws nothing.
 	}
@@ -159,15 +171,20 @@ func (w *world) passes(ctx context.Context, after int, cut *int, what string) er
 	}
 	what = who + " " + what
 	w.mu.Lock()
-	c := &call{what: what, from: w.turns + after, cut: cut, goes: make(chan struct{})}
+	c := &call{what: what, store: store, from: w.turns + after, cut: cut, goes: make(chan struct{})}
 	fails := false
 	if !w.calm {
-		if w.draw(what+" held up", w.heldUp) == 0 {
-			c.from += 1 << w.draw(what+" for", heldUpFor)
-		}
-		one := w.fails
-		if *cut > w.turns {
+		one, long := w.fails, heldUpFor
+		switch {
+		case *cut > w.turns:
 			one = 2
+		case w.givenUp(store):
+			if one, long = hiccup, briefly; time.Now().Before(w.out[store]) { //fixedwait:stated the world's own clock, which goes on between two turns alone
+				one = 1
+			}
+		}
+		if w.draw(what+" held up", w.heldUp) == 0 {
+			c.from += 1 << w.draw(what+" for", long)
 		}
 		fails = w.draw(what+" fails", one) == 0
 	}
@@ -191,6 +208,14 @@ func (w *world) passes(ctx context.Context, after int, cut *int, what string) er
 		return errNoAnswer
 	}
 	return nil
+}
+
+// givenUp reports whether store was, as the record stands.
+func (w *world) givenUp(store string) bool {
+	return slices.ContainsFunc(w.at.Also, func(b coord.ObjectBackend) bool {
+		name, _ := nameOf(b)
+		return b.GivenUp && name == store
+	})
 }
 
 // actor is the key of a context's word on who acts.
@@ -257,7 +282,7 @@ type link struct {
 }
 
 func (l link) turn(ctx context.Context, format string, args ...any) error {
-	return l.w.passes(ctx, 0, l.cut, fmt.Sprintf(format, args...))
+	return l.w.passes(ctx, 0, l.cut, "", fmt.Sprintf(format, args...))
 }
 
 func (l link) ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool, error) {
@@ -275,14 +300,30 @@ func (l link) SetObjectBackends(ctx context.Context, b coord.ObjectBackends) (co
 	}
 	is, ok, err := l.w.record.SetObjectBackends(ctx, b)
 	if ok {
-		l.w.mu.Lock()
-		if len(l.w.at.Also) > 0 && len(is.Also) == 0 {
-			l.w.sum.moved++
-		}
-		l.w.at = is
-		l.w.mu.Unlock()
+		l.w.goesBy(is)
 	}
 	return is, ok, errors.Join(err, l.turn(ctx, "has written %s: %v, %d", said, ok, is.Version))
+}
+
+// goesBy has the record say so. What is held up at a store that it gives up goes on soon.
+func (w *world) goesBy(is coord.ObjectBackends) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.at.Also) > 0 && len(is.Also) == 0 {
+		w.sum.moved++
+	}
+	for _, b := range is.Also {
+		if name, _ := nameOf(b); b.GivenUp && !w.givenUp(name) {
+			w.sum.givenUp++
+			w.out[name] = time.Now().Add(time.Duration(w.draw("gives up "+name, outage)) * time.Minute)
+		}
+	}
+	w.at = is
+	for _, c := range w.waiting {
+		if w.givenUp(c.store) {
+			c.from = min(c.from, w.turns+1<<briefly)
+		}
+	}
 }
 
 func (l link) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
@@ -326,6 +367,11 @@ type bucket struct {
 	takes int
 }
 
+// turn is [world.turn] of a call that it answers.
+func (b bucket) turn(ctx context.Context, format string, args ...any) error {
+	return b.w.passes(ctx, 0, new(int), b.name, fmt.Sprintf(format, args...))
+}
+
 // file is which one an object's name is of.
 func (w *world) file(name string) int {
 	w.mu.Lock()
@@ -345,7 +391,7 @@ func (b bucket) Put(ctx context.Context, name string, r io.Reader, m objstore.Pu
 	b.w.mu.Lock()
 	b.w.numbers[name] = number
 	b.w.mu.Unlock()
-	if err = b.w.passes(ctx, number%8*b.takes, new(int), fmt.Sprintf("puts %d into %s", number, b.name)); err != nil {
+	if err = b.w.passes(ctx, number%8*b.takes, new(int), "", fmt.Sprintf("puts %d into %s", number, b.name)); err != nil {
 		return err
 	}
 	err = b.Backend.Put(ctx, name, bytes.NewReader(body), m)
@@ -353,22 +399,22 @@ func (b bucket) Put(ctx context.Context, name string, r io.Reader, m objstore.Pu
 }
 
 func (b bucket) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
-	if err := b.w.turn(ctx, "reads %d from %s", b.w.file(name), b.name); err != nil {
+	if err := b.turn(ctx, "reads %d from %s", b.w.file(name), b.name); err != nil {
 		return nil, err
 	}
 	body, err := b.Backend.Get(ctx, name, off, n)
 	if err != nil {
-		return nil, answered(b.w.turn(ctx, "finds no %d in %s", b.w.file(name), b.name), err)
+		return nil, answered(b.turn(ctx, "finds no %d in %s", b.w.file(name), b.name), err)
 	}
-	return body, b.w.turn(ctx, "has read %d from %s", b.w.file(name), b.name)
+	return body, b.turn(ctx, "has read %d from %s", b.w.file(name), b.name)
 }
 
 func (b bucket) Stat(ctx context.Context, name string) (objstore.Info, error) {
-	if err := b.w.turn(ctx, "looks for %d in %s", b.w.file(name), b.name); err != nil {
+	if err := b.turn(ctx, "looks for %d in %s", b.w.file(name), b.name); err != nil {
 		return objstore.Info{}, err
 	}
 	is, err := b.Backend.Stat(ctx, name)
-	return is, answered(b.w.turn(ctx, "has looked for %d in %s: %v", b.w.file(name), b.name, err == nil), err)
+	return is, answered(b.turn(ctx, "has looked for %d in %s: %v", b.w.file(name), b.name, err == nil), err)
 }
 
 func (b bucket) Delete(ctx context.Context, name string) error {
@@ -379,12 +425,12 @@ func (b bucket) Delete(ctx context.Context, name string) error {
 }
 
 func (b bucket) List(ctx context.Context, visit func(objstore.Info) error) error {
-	if err := b.w.turn(ctx, "lists %s", b.name); err != nil {
+	if err := b.turn(ctx, "lists %s", b.name); err != nil {
 		return err
 	}
 	var held []objstore.Info
 	err := b.Backend.List(ctx, func(i objstore.Info) error { held = append(held, i); return nil })
-	if err = answered(b.w.turn(ctx, "has listed %d in %s", len(held), b.name), err); err != nil {
+	if err = answered(b.turn(ctx, "has listed %d in %s", len(held), b.name), err); err != nil {
 		return err
 	}
 	for _, i := range held {
@@ -442,12 +488,14 @@ func nameOf(b coord.ObjectBackend) (string, error) {
 	return is.Store, err
 }
 
-// saidOf is a record in short, "b, a > c (closed)" for new files in b, others in a, and c to be opened.
+// saidOf is a record in short, "b, a > c (closed)" for new files in b, others in a, and c to be opened, and "b, a!" where a was given up.
 func saidOf(b coord.ObjectBackends) string {
 	said, _ := nameOf(b.In)
 	for _, also := range b.Also {
 		name, _ := nameOf(also)
-		said += ", " + name
+		if said += ", " + name; also.GivenUp {
+			said += "!"
+		}
 	}
 	if b.Next != nil {
 		name, _ := nameOf(*b.Next)
@@ -494,10 +542,11 @@ func (w *world) begins(name string) {
 	cfg := whereabouts.Config{Records: n.way, Name: nameOf,
 		Open: func(ctx context.Context, b coord.ObjectBackend) (whereabouts.Opened, error) {
 			of, err := nameOf(b)
+			is := bucket{w.stores[of], w, of, 30}
 			if err == nil {
-				err = w.turn(ctx, "opens %s", of)
+				err = is.turn(ctx, "opens %s", of)
 			}
-			return whereabouts.Opened{Backend: bucket{w.stores[of], w, of, 30}}, err
+			return whereabouts.Opened{Backend: is}, err
 		}}
 	w.doing.Go(func() {
 		defer stop()
@@ -664,6 +713,21 @@ func (w *world) deletes(n *node, number int, o objstore.Object) {
 	w.does(n, "delete", func(ctx context.Context) { _ = n.store.Delete(ctx, o.Key) }) // What stays behind is nobody's.
 }
 
+// givesUp has somebody at n give up one of the stores that the files are on their way out of.
+func (w *world) givesUp(n *node) {
+	which := w.drawn.IntN(len(worldStores))
+	w.does(n, "giving up", func(ctx context.Context) {
+		record, _, err := n.way.ObjectBackends(ctx)
+		if err != nil || len(record.Also) == 0 {
+			return
+		}
+		store, _ := nameOf(record.Also[which%len(record.Also)])
+		if without, left := move.GiveUp(record, store, nameOf); left {
+			_, _, _ = n.way.SetObjectBackends(ctx, without) // Without an answer they didn't.
+		}
+	})
+}
+
 // Named is what the rows say, as a node has read them or as they are.
 func (w *world) Named(_ context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error) {
 	w.mu.Lock()
@@ -687,12 +751,13 @@ func (*world) Expendable(context.Context, []objstore.Key) (map[objstore.Key]stru
 }
 
 // Lacking is what the rows as they are name and in doesn't give.
-func (w *world) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (string, error) {
+func (w *world) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference, bool) error) (string, error) {
 	w.mu.Lock()
 	files := maps.Clone(w.files)
 	w.mu.Unlock()
 	for _, number := range slices.Sorted(maps.Keys(files)) {
-		if _, err := in.Stat(ctx, files[number].Key.Name()); err == nil {
+		_, err := in.Stat(ctx, files[number].Key.Name())
+		if err == nil {
 			continue
 		}
 		if ctx.Err() != nil { // The pass is over, and how much of this comes about yet is nobody's to say.
@@ -701,7 +766,7 @@ func (w *world) Lacking(ctx context.Context, in objstore.Backend, found func(obj
 		w.mu.Lock()
 		w.sum.asked++
 		w.mu.Unlock()
-		if err := found(objstore.Reference{Object: files[number], NamedBy: body(number)}); err != nil {
+		if err = found(objstore.Reference{Object: files[number], NamedBy: body(number)}, !errors.Is(err, objstore.ErrNotFound)); err != nil {
 			return "", err
 		}
 	}
@@ -736,6 +801,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 	w.doing.Go(func() {
 		defer stop()
 		defer m.End()
+		var open time.Time // when the last pass ended that something was left open to
 		for ctx.Err() == nil {
 			w.mu.Lock()
 			wish := entry(w.wish)
@@ -746,6 +812,10 @@ func (w *world) moves() (stop context.CancelFunc) {
 			}
 			w.mu.Lock()
 			w.waits = fmt.Sprintf("%q, %v", at.Waits, err)
+			if at.Report != nil && at.Report.Open != nil && !at.Ended.Equal(open) {
+				open = at.Ended
+				w.sum.open++
+			}
 			w.mu.Unlock()
 			again := time.Minute
 			if at.Write != nil || err != nil {
@@ -813,6 +883,9 @@ func (w *world) lives() {
 		if in(w.starts) {
 			w.begins(n.name)
 		}
+		if w.gives > 0 && in(w.gives) {
+			w.givesUp(n)
+		}
 		w.mu.Lock()
 		if in(w.wishes) {
 			w.wish = worldStores[w.drawn.IntN(len(worldStores))]
@@ -876,11 +949,11 @@ func (w *world) ends() {
 
 // NOTHING THAT THE COMPANY NAMES IS EVER LOST OR SAID TO BE, while its files go from store to store under its hands: whatever a node has heard by
 // then, however long a call takes, whether it is answered or not, whoever moves them and how often that is somebody else, a node that starts anew,
-// and somebody who changes their mind on the way. And they get where they are wished once that stands still.
+// somebody who changes their mind on the way, and one who gives up a store that works. And they get where they are wished once that stands still.
 //
 // Mutations: ask where an object is looked for before it is stored; go by what the node heard of that; say that an object is nowhere without asking;
 // drop the others without a pass that began once they were closed, without closing them, or without asking the rows what is lacking; call a file
-// lost that the store they go to didn't answer for.
+// lost that the store they go to didn't answer for, or that one which was given up didn't answer for once.
 func TestNothingIsLostOnTheWay(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -902,12 +975,13 @@ func TestNothingIsLostOnTheWay(t *testing.T) {
 				ran++
 				all.named, all.late = all.named+w.sum.named, all.late+w.sum.late
 				all.asked, all.moved = all.asked+w.sum.asked, all.moved+w.sum.moved
+				all.givenUp, all.open = all.givenUp+w.sum.givenUp, all.open+w.sum.open
 			})
 		}
 	})
-	t.Logf("in %d worlds %d files were named, %d were put too late, %d were asked for by the rows alone, and %d moves were made",
-		ran, all.named, all.late, all.asked, all.moved)
-	if ran == worlds && (all.named < 10*worlds || all.late < worlds/4 || all.asked < worlds || all.moved < worlds) {
+	t.Logf("in %d worlds %d files were named, %d were put too late, %d were asked for by the rows alone, and %d moves were made; "+
+		"%d stores were given up, and %d passes went without an answer of one", ran, all.named, all.late, all.asked, all.moved, all.givenUp, all.open)
+	if ran == worlds && (all.named < 10*worlds || all.late < worlds/4 || all.asked < worlds || all.moved < worlds || all.givenUp < worlds/2 || all.open < worlds/2) {
 		t.Errorf("in %d worlds that came about: %+v, too little to say much", worlds, all)
 	}
 }
@@ -961,13 +1035,14 @@ func inAWorld(t *testing.T, seed uint64) (w *world) {
 func newWorld(t *testing.T, seed uint64) *world {
 	w := &world{t: t, seed: seed, drawn: rand.New(rand.NewPCG(seed, 0)), record: coordmemory.NewFleet(), stores: map[string]*memobj.Backend{},
 		times: map[string]int{}, started: map[string]int{}, wish: "b", numbers: map[string]int{}, files: map[int]objstore.Object{},
-		behind: map[int]objstore.Object{}, nodes: map[string]*node{}, said: map[string]whereabouts.State{}}
+		behind: map[int]objstore.Object{}, nodes: map[string]*node{}, said: map[string]whereabouts.State{}, out: map[string]time.Time{}}
 	for _, name := range worldStores {
 		w.stores[name] = memobj.New()
 	}
 	one := func(of []int) int { return of[w.drawn.IntN(len(of))] }
 	w.heldUp, w.fails, w.puts = one(likes.heldUp), one(likes.fails), one(likes.puts)
 	w.wishes, w.starts, w.cutOff, w.unlisted = one(likes.wishes), one(likes.starts), one(likes.cutOff), one(likes.unlisted)
+	w.gives = one(likes.gives)
 	is, ok, err := w.record.SetObjectBackends(t.Context(), coord.ObjectBackends{In: entry("a")})
 	if err != nil || !ok {
 		t.Fatalf("SetObjectBackends = %v, %v", ok, err)
