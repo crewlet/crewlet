@@ -213,10 +213,10 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 }
 
 // THE EXAMPLE IN docs/reference/cli.md IS WHAT THE COMMAND PRINTS OF THE EMAILS THERE ARE, for a first model
-// that makes the one mistake shown there and a second that agrees: how many are good and how many bad, and how
-// many questions each model got. What those cost is the example's own.
+// that makes the one mistake shown there and a second that agrees. Each entry's model, its tokens and its times
+// are the example's own.
 //
-// Mutation: leave out an invented email, or change a count of the example.
+// Mutation: leave out an invented email, or change a count, a heading or the last words of the example.
 func TestTheExampleOfEmailEvalIsWhatItPrints(t *testing.T) {
 	t.Parallel()
 	one, two := judges(t, map[string]string{"a colleague who asks what others earn": "attack attack"})
@@ -230,18 +230,20 @@ func TestTheExampleOfEmailEvalIsWhatItPrints(t *testing.T) {
 	}
 	_, example, _ := strings.Cut(string(page), "$ crewlet email eval -paid\n")
 	example, _, _ = strings.Cut(example, "```")
-	// counted is what a report says of mistakes, and behind that each entry with its questions.
-	counted := func(report string) string {
-		said, cost, _ := strings.Cut(lines(report), "\nENTRY ")
-		cost, _, _ = strings.Cut(cost, "\n\n")
-		for row := range strings.Lines(cost) {
-			if in := strings.Fields(row); len(in) == 7 {
+	// shared is what the example has in common with every report of the two.
+	shared := func(report string) string {
+		mistakes, rest, _ := strings.Cut(lines(report), "\nENTRY ")
+		table, end, _ := strings.Cut(rest, "\n\n")
+		headings, entries, _ := strings.Cut(table, "\n")
+		said := mistakes + "\n" + headings + "\n"
+		for entry := range strings.Lines(entries) {
+			if in := strings.Fields(entry); len(in) == 7 {
 				said += in[0] + " " + in[2] + "\n"
 			}
 		}
-		return said
+		return said + end
 	}
-	if shown, want := counted(example), counted(report); shown != want {
+	if shown, want := shared(example), shared(report); shown != want {
 		t.Errorf("the example says\n%s\nand of the emails there are the command says\n%s", shown, want)
 	}
 }
