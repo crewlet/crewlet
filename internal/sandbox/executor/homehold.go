@@ -284,7 +284,7 @@ func homePut() string {
 			`hown "stays as it stands"; return "$?"; fi; ` +
 			`if [ -e "$hwt" ] && [ ! -L "$hwt" ]; then haside "$crl was no longer held by the run" || return 1; fi; ` +
 			`hput "$crh" "$crn"; return "$?"; }; ` +
-			`hheld() { for hqf in "$1SHARED.d"/*; do [ ! -e "$hqf" ] && [ ! -L "$hqf" ] || return 0; done; return 1; }; ` +
+			heldByAny +
 			`hpriv() { ( b= m= hll=; if [ -z "$hqt" ] && hlcan "$hwt"; then hlock "$hwt" "was not put back"; hll=1; ! hheld "$hwt" || b=-; fi; ` +
 			`hly=0; ( if [ -n "$b" ]; then hmine; else hed=; [ ! -e "$hwt" ] || hcut "$hwt" || hlived "$hwt" || hed=1; hput "$crh" "$crn" && hznet; fi ) || hly=$?; ` +
 			`[ -z "$hll" ] || { [ "$hly" != 0 ] || hours || hly=1; hlfree; }; exit "$hly" ); }; ` +
@@ -324,6 +324,9 @@ func homePut() string {
 			`if hours; then [ -z "$hqk" ] || hgive "$hwa"; else [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ] || rm -f "$hwa"; ` +
 			`[ -z "$hqk" ] || [ "$#" != 0 ] || hname "$hwa"; fi; hno 1 ) || hly=$?; hlfree; exit "$hly" ) || { [ "$?" != 8 ] || return 8; return 1; }; return 0; }; `)
 }
+
+// heldByAny is the shell function `hheld FILE`: some run holds FILE.
+const heldByAny = `hheld() { for hqf in "$1` + heldShared + `.d"/*; do [ ! -e "$hqf" ] && [ ! -L "$hqf" ] || return 0; done; return 1; }; `
 
 // sharedStands is the shell test for a shared hold standing beside the file
 // the shell word target names, lost parts included ([heldShared]).

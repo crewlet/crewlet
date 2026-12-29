@@ -434,6 +434,89 @@ func TestWhatWasTakenUpAtAPathOutlastsTheLinksFile(t *testing.T) {
 	}
 }
 
+// WHAT IS SAVED OVER A LINK BETWEEN A RUN'S HOLD AND ITS LAUNCH STAYS, whichever link on the way it was, and the path is the link again as the
+// last run ends: also where another run has taken hold of it as a file by then, which that launch then leaves one.
+//
+// Mutations, red: have a launch look at the home's own path alone; have it go by the hold of the file the link led to, whoever holds the path.
+func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, ours = "a = 1\nc = 1\n", "model = \"of %s\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s123456789abcdef.c2VhdA\"\n"
+	for name, c := range map[string]struct {
+		further bool // each home's own path is a link to the one that is saved over
+		steps   string
+	}{
+		"a link on the way":                          {true, "hold one, save, launch one, end one"},
+		"a link on the way, before a second look":    {true, "hold one, launch one, save, launch one, end one"},
+		"a link on the way, a second run at work":    {true, "hold one, launch one, hold two, save, launch two, end one, end two"},
+		"a link on the way another run holds by now": {true, "hold one, save, hold two, save, launch one, save the file, launch two, end one, end two"},
+		"the home's own path":                        {false, "hold one, save, launch one, end one"},
+		"the home's own path another run holds":      {false, "hold one, save, hold two, save, launch one, save the file, launch two, end one, end two"},
+		"the same, the other one ending first":       {false, "hold one, save, hold two, save, launch one, save the file, launch two, end two, end one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, program := root+"/dotfiles/config.toml", t.TempDir()+"/helper"
+				h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+				putAt(t, h.target, own)
+				linkTo(t, "../elsewhere/tool.toml", path)
+				writeHostProgram(t, program, helper, 0o700)
+				var added, said []string
+				for _, step := range strings.Split(c.steps, ", ") {
+					does, of, _ := strings.Cut(step, " ")
+					s, p := h.settingsOf(of, root+"/holds/"+of+"/config.toml"), Paths{Home: root + "/" + of, Box: of}
+					s.harness, s.helper, s.live = "codex", program, root+"/"+of+"/.tool/config.toml"
+					switch does {
+					case "hold":
+						if c.further {
+							linkTo(t, "../../dotfiles/config.toml", s.live)
+						} else {
+							linkTo(t, "../dotfiles", filepath.Dir(s.live))
+						}
+						h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+					case "launch":
+						putAt(t, p.LaunchedSettings(), own+fmt.Sprintf(ours, of, of))
+						h.runsWhole(launchedStands(s, p) + "ownhome")
+						if readAt(s.live) != readAt(p.LaunchedSettings()) {
+							t.Errorf("launched, %s reads %q, want what the launch wrote", s.live, readAt(s.live))
+						}
+					case "save":
+						at := path
+						if of != "" {
+							at = h.target
+						}
+						added = append(added, fmt.Sprintf("k%d = 1\n", len(added)))
+						h.savedOver(at, added[len(added)-1]+readAt(at))
+					case "end":
+						_, says := h.runs(s.putBack())
+						said = append(said, says)
+					}
+				}
+				now := readAt(h.target)
+				for _, line := range append(added, strings.SplitAfter(strings.TrimSpace(own), "\n")...) {
+					if !strings.Contains(now, line) {
+						t.Errorf("%q is lost, the file reading %q; said %q", line, now, said)
+					}
+				}
+				if to, err := os.Readlink(path); err != nil || to != "../elsewhere/tool.toml" {
+					t.Errorf("the path is %q (%v), want the link again; said %q", to, err, said)
+				}
+				if strings.Contains(now, "model") || strings.Contains(now, "crewlet") || len(h.kept()) != 0 {
+					t.Errorf("the file reads %q, kept %q, want nothing of a run's and nothing kept; said %q", now, h.kept(), said)
+				}
+			})
+		})
+	}
+}
+
 // A LINK THAT WAS DELETED OR POINTED ELSEWHERE IS THERE AGAIN AS THE RUN WHOSE OWN PATH IT IS ENDS, or its clear, though another
 // run has it further on its way: that one sees to a plain file there alone, so the end doesn't leave it to it, nor say so.
 //
