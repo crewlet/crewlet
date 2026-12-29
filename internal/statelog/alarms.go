@@ -3353,7 +3353,8 @@ var table = []rule{
 		}),
 		remedy: "Crewlet goes on by itself as soon as what the line names is there. A server that is away or " +
 			"stopped: start it, or remove that one first. The server itself, where it is down and it alone may have " +
-			"something: start it, so that the others can be given that. If it is lost for good, `crewlet fleet remove " +
+			"something: start it, so that the others can be given that. One that runs and asks about more than a log " +
+			"holds: re-anchor that log on it, or stop it to go without that. If it is lost for good, `crewlet fleet remove " +
 			"<node> -without-copies` says what was there alone, and goes on without that once `-confirm <node>` is " +
 			"added. A role that no other server has: give one that role, or go on without it in the same way with " +
 			"`-without-roles`. `crewlet fleet readmit <node>` takes the removal back, and `crewlet fleet removals` " +

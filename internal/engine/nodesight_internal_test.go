@@ -50,6 +50,7 @@ type seenFleet struct {
 	more    map[string]readMore // what a node had read that the logs don't hold
 	asks    []string            // the nodes that serve nothing of a log until somebody answers them
 	report  time.Time           // when each wrote its row, where a case goes by that
+	stood   uint64              // how far it had read then
 	needed  []placement.NodeRole
 	streams []jetstream.FleetStream
 	copies  map[string]map[string]shortcopy.Copy // by stream and server, where that isn't known to be whole
@@ -117,7 +118,7 @@ func (f seenFleet) sight() *fleetSight {
 		profile.Labels = f.labels[node]
 		stands(profile)
 		if out.evicted[node] = f.evicted[node]; !slices.Contains(f.rowless, node) {
-			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {}}
+			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {Stood: coord.StoodIn{Seq: f.stood}}}
 			out.rows = append(out.rows, coord.NodePositions{NodeID: node, At: f.report, Domains: asks})
 			out.known[node], out.counted[node] = true, len(dataLogs)
 		}
@@ -678,21 +679,26 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 			"and remove it without that.", steps}},
 		"one that is down, and had read more than a log holds": {fleet: seenFleet{data: four, silent: []string{goes}, more: kbRead},
 			whys: []string{`node-c is down, and it had read KB up to record 90 of generation 1, which the log doesn't hold.`}, unless: coord.LosesCopies},
-		"the same, without that": {fleet: seenFleet{data: four, silent: []string{goes}, more: kbRead, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)},
+		"the same, without that": {fleet: seenFleet{data: four, silent: []string{goes}, more: kbRead, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)},
 			gives: []coord.RemovalLoss{coord.LosesCopies}, up: coord.LosesCopies, down: true, warns: []string{
 				"node-c is down, and it had read KB up to record 90 of generation 1, which the log doesn't hold.", "Whatever only node-c has is lost for good then.",
 				"What it had read of the logs is known by its report of 2031-04-02T03:00:00Z: whatever it read after that and they don't hold is lost with it.", steps}},
+		"the same, while it runs and asks": {fleet: seenFleet{data: four, more: kbRead}, gives: []coord.RemovalLoss{coord.LosesCopies}, warns: []string{
+			"It has to wait for something first: it had read KB up to record 90 of generation 1, which the log doesn't hold: re-anchor that log on it, as " +
+				"`crewlet retention status` there says, or stop it and remove it without that.", steps}},
+		"one that is down, and whose row says nothing of what it had read": {fleet: seenFleet{data: four, silent: []string{goes},
+			report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, down: true, warns: []string{steps}},
 		"one that is down, while whoever sees to it asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b", "node-d"}},
 			down: true, warns: []string{"Nobody sees to it yet: node-a, node-b and node-d had read more of a log than that holds. Re-anchor what one of them " +
 				"asks about, as `crewlet retention status` there says, and it goes on.", steps}},
-		"the same, where one of them sees to it": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"},
+		"the same, where only one could see to it": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"},
 			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-d": {placement.RoleData}}}, down: true,
 			warns: []string{"Nobody sees to it yet: node-a had read more of a log than that holds. Re-anchor what it asks about, as `crewlet retention status` " +
 				"there says, and it goes on.", steps}},
 		"one that is down, while one of the others asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"}},
 			down: true, warns: []string{steps}},
 		"one that runs, while the others ask":        {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
-		"one that runs says itself what it had read": {fleet: seenFleet{data: four, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, warns: []string{steps}},
+		"one that runs says itself what it had read": {fleet: seenFleet{data: four, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, warns: []string{steps}},
 		"one that is down with the only copy": {fleet: seenFleet{data: four, silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("A", 10, goes)}},
 			whys: []string{`node-c is down, and nothing else has a copy of A.`}, unless: coord.LosesCopies},
 		"one that is down with more than the record names": {fleet: seenFleet{data: four, silent: []string{goes}, streams: only("A", "B", "C", "D", "E")},

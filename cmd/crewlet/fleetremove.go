@@ -34,8 +34,9 @@ const fleetRemovalsUsage = "usage: crewlet fleet remove <node-id> [<config.yaml>
 
 // lossUsage is what each loss that a removal may be asked to go past means, for the flag that says so ([lossFlag]).
 var lossUsage = map[coord.RemovalLoss]string{
-	coord.LosesRoles:  "remove it although it alone has a role that the company needs, and does without then",
-	coord.LosesCopies: "remove one that is down although it alone may have a copy of something, which is lost for good then",
+	coord.LosesRoles: "remove it although it alone has a role that the company needs, and does without then",
+	coord.LosesCopies: "remove one that is down although it alone may have a copy of something, or it had read records " +
+		"that a state log doesn't hold, which are lost for good then",
 }
 
 // lossFlag is the flag for loss: the request's own name for it, spelled as a flag is.

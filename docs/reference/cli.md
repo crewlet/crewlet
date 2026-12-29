@@ -2085,7 +2085,7 @@ crewlet: nothing was done yet: run this again with -confirm node-c
 | `-confirm <node>` | The node id again: remove it |
 | `-now` | Don't wait for the work it runs: its turns and what its agents run in boxes there are ended, and run again elsewhere |
 | `-without-roles` | Remove it although no other node has a role that the company needs, and do without each that was named |
-| `-without-copies` | Remove one that is down although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then. Of a node that runs nothing is lost: others are given it first |
+| `-without-copies` | Remove one that is down although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then. Of a node that runs nothing is given up: others are given its copies first, and it answers for those records before it goes |
 | `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
 
 The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -304,6 +305,11 @@ func (n *nodeSight) judged(all []coord.NodeRemoval, is coord.NodeRemoval, ask No
 	return out, is, nil
 }
 
+// saysRead is whether a node's row says how far it had read any log, and when it wrote that.
+func saysRead(row coord.NodePositions) bool {
+	return !row.At.IsZero() && slices.ContainsFunc(slices.Collect(maps.Values(row.Domains)), func(at coord.DomainPosition) bool { return at.Stood.Seq > 0 })
+}
+
 // goesWith is the nodes that count as gone where somebody asks for the removal of the one called id: itself, and all others that go.
 func goesWith(all []coord.NodeRemoval, id string) map[string]bool {
 	goes := map[string]bool{}
@@ -321,7 +327,8 @@ func (n *nodeSight) givesUp(is coord.NodeRemoval, ask NodeRemovalAsk, goes map[s
 	if ask.WithoutRoles && loss != coord.LosesRoles && is.WithoutRoles == "" {
 		said = append(said, "No role is given up: the removal of "+n.id+" doesn't wait for one.")
 	}
-	if ask.WithoutCopies && loss != coord.LosesCopies && !is.WithoutCopies {
+	// ONE THAT RUNS AND ASKS is told what it waits for, and how to go without that ([nodeSight.answersFirst]).
+	if asks := n.there() && n.answersFirst() != ""; ask.WithoutCopies && loss != coord.LosesCopies && !is.WithoutCopies && !asks {
 		held := "the others have all that " + n.id + " has"
 		switch {
 		case n.answers():
@@ -455,7 +462,7 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
 			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
 	}
-	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id }); !n.there() && i >= 0 && !n.rows[i].At.IsZero() {
+	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id && saysRead(row) }); !n.there() && i >= 0 {
 		out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+n.rows[i].At.UTC().Format(time.RFC3339)+
 			": whatever it read after that and they don't hold is lost with it.")
 	}
