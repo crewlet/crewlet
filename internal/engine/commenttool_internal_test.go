@@ -48,13 +48,16 @@ import (
 )
 
 // sweptTrackers is what a company's document says of each tracker it can run
-// on: Worklet, Jira and none.
-var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration string }{
-	config.TrackerWorklet: {tracker: "tracker: {backend: worklet}\n"},
-	config.TrackerJira: {tracker: "tracker: {backend: jira}\n",
-		integration: "  jira:\n    url: https://acme.atlassian.net\n    token: \"${JIRA_ORG_TOKEN}\"\n"},
-	config.TrackerNone: {tracker: "tracker: {backend: none}\n"},
+// on: Worklet, an app's module and none.
+var sweptTrackers = map[config.TrackerBackend]struct{ module, integration string }{
+	config.TrackerWorklet: {},
+	"desk": {module: "  desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: \"" + sweptDesk + "\"}\n",
+		integration: "  desk: {settings: {url: \"https://desk.example.com\"}}\n"},
+	config.TrackerNone: {},
 }
+
+// sweptDesk is what the desk's package is pinned by, beside the robots'.
+const sweptDesk = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
@@ -70,7 +73,8 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 name: Acme
 modules:
   robots: {source: ghcr.io/acme/crewlet-robots, version: 1.0.0, digest: "` + moduletest.Digest + `"}
-` + on.tracker + `providers:
+` + on.module + `tracker: {backend: ` + string(tracker) + `}
+providers:
   sandbox: {fake: true}
   llm:
     zulu:
@@ -84,8 +88,6 @@ roles:
     handle: ana
     kind: human
     manages: [web]
-    contact:
-      atlassian_account_id: acc-ana
   - name: Web
     handle: web
     llm: ` + chain + `
@@ -229,7 +231,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots}); err != nil {
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots, sweptDesk: moduletest.Backlog()}); err != nil {
 		t.Fatalf("the robots: %v", err)
 	}
 	c, err := NewCompany(cfg)
@@ -426,7 +428,7 @@ func TestARunOfAnEmailsTurnReadsNoWayToAskAPerson(t *testing.T) {
 // A RUN IS TOLD OF COMMENT_ON_WORK_ITEM AND REQUEST_ACCESS ONLY WHERE ITS
 // COMPANY RUNS WORKLET, which alone offers them, and of no tool it is not
 // listed (ADR-0214). A browser seat's run, launched by a node equipped as every
-// node is, of a company on Jira or none reads neither in any text it is handed,
+// node is, of a company on an app's tracker or none reads neither in any text it is handed,
 // any tool its bridge lists, or the refusal of a call that asks a person,
 // withdraws, offers a grant or reaches above its level; it reads what it holds
 // instead. A Worklet run reads each in each place that names it, every section

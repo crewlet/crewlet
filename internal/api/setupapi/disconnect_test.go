@@ -17,133 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/secrets"
 )
-
-// A DISCONNECT NAMES WHAT IT LEAVES BEHIND, ON THE PATH THE DASHBOARD USES.
-//
-// The store is the company's, so a credential an operator may be sharing with
-// another deployment is not something a Disconnect button removes. What the
-// answer owes them is the list of what survives, on the ordinary path as on
-// the FORCE one.
-//
-// It has to be computed HERE, before the intent is recorded, because every
-// name in it is derived from a `${VAR}` in the company document and both paths
-// end with that block gone.
-func TestAnOrdinaryDisconnectNamesTheCredentialsItLeaves(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-
-	// WITH A STATUS STORE, because the ordinary path records the intent on
-	// the fleet row and refuses without one.
-	s.withPass(t, &recordingPass{kind: integration.KindAtlassian},
-		&recordingPass{kind: integration.KindJira})
-
-	// THE WHOLE CARD, in the order the dashboard takes it: the products
-	// first, the organization last, because the organization's credential
-	// is what removes the accounts. The list an operator sees is the union,
-	// and a shared credential is named by whichever request is the last to
-	// still see a sibling using it.
-	orphans := map[string]bool{}
-	for _, kind := range []string{"jira", "atlassian"} {
-		out := s.do(t, http.MethodDelete, "/setup/integrations/"+kind,
-			`{"remove_seats": true}`, nil)
-		if out.Code != http.StatusAccepted {
-			t.Fatalf("disconnect %s = %d: %s", kind, out.Code, out.Body)
-		}
-		named, _ := decode(t, out)["orphaned_secrets"].([]any)
-		for _, name := range named {
-			orphans[fmt.Sprint(name)] = true
-		}
-	}
-
-	// THE ORGANIZATION'S OWN KEY, which the old list would have named.
-	if !orphans["ORG_KEY"] {
-		t.Errorf("orphaned_secrets = %v, want the organization key named", orphans)
-	}
-	// AND THE SEAT'S, which it never did. A pass mints a token under the
-	// name that seat's own mcp_env points at, and Atlassian seals the
-	// ADDRESS beside it because its products authenticate
-	// base64(address:token) — so a disconnect orphans two values per agent
-	// and named neither.
-	for _, want := range []string{"ATLASSIAN_TOKEN_SRE_LEAD", "ATLASSIAN_EMAIL_SRE_LEAD"} {
-		if !orphans[want] {
-			t.Errorf("orphaned_secrets = %v, want the seat's %s named", orphans, want)
-		}
-	}
-}
-
-// AND ONE PRODUCT GOING ALONE DOES NOT NAME THE CREDENTIAL THE OTHER USES.
-//
-// A seat opts in by naming a token, and the ordinary place is the SHARED
-// `mcp_env.atlassian` block: Atlassian issues one API token per account and
-// both products authenticate with it. Disconnecting Jira alone listed that
-// token and the address beside it as orphaned while Confluence went on
-// resolving both — measured on a live deployment, on the one list an operator
-// reads to decide what to unset. Following it takes the product that stayed
-// down.
-func TestASingleAtlassianProductLeavesTheSharedCredentialUnnamed(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	// CONFLUENCE STAYS, reading the same shared credential Jira does.
-	patch := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"confluence":{"url":"https://acme.atlassian.net/wiki","token":"${OPS_TOKEN}"}}}`,
-		map[string]string{"X-Summary": "connect confluence"})
-	if patch.Code != http.StatusCreated {
-		t.Fatalf("connect confluence = %d: %s", patch.Code, patch.Body)
-	}
-	s.withPass(t, &recordingPass{kind: integration.KindJira},
-		&recordingPass{kind: integration.KindConfluence})
-
-	out := s.do(t, http.MethodDelete, "/setup/integrations/jira",
-		`{"remove_seats": true}`, nil)
-	if out.Code != http.StatusAccepted {
-		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
-	}
-	orphans, _ := decode(t, out)["orphaned_secrets"].([]any)
-
-	for _, shared := range []string{"ATLASSIAN_TOKEN_SRE_LEAD", "ATLASSIAN_EMAIL_SRE_LEAD"} {
-		if slices.Contains(orphans, any(shared)) {
-			t.Errorf("orphaned_secrets = %v names %s, which Confluence still "+
-				"resolves: an operator who unsets it takes the product that "+
-				"stayed down", orphans, shared)
-		}
-	}
-	// AND JIRA'S OWN COMPANY-LEVEL CREDENTIAL IS STILL NAMED, because
-	// nothing else reads it.
-	if !slices.Contains(orphans, any("OPS_TOKEN")) {
-		t.Errorf("orphaned_secrets = %v, want Jira's own credential named", orphans)
-	}
-}
-
-// AND IT NAMES ONLY WHAT IS THERE.
-//
-// A list to act on has to be a list of things that exist: telling an operator
-// to unset a variable nobody ever set is a step they cannot take, over an
-// optional credential this company chose not to use.
-func TestADisconnectNamesNoCredentialNobodySet(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-
-	s.withPass(t, &recordingPass{kind: integration.KindJira})
-	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
-	if out.Code != http.StatusAccepted {
-		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
-	}
-	orphans, _ := decode(t, out)["orphaned_secrets"].([]any)
-
-	// The webhook secret is optional and this company never set one.
-	if slices.Contains(orphans, any("JIRA_WEBHOOK_SECRET")) {
-		t.Errorf("orphaned_secrets = %v, naming a credential nobody stored", orphans)
-	}
-	// What it DID set is still named.
-	if !slices.Contains(orphans, any("OPS_TOKEN")) {
-		t.Errorf("orphaned_secrets = %v, want the token named", orphans)
-	}
-}
 
 // A SEAT WHOSE ACCOUNT WAS REMOVED STOPS READING AS SATISFIED.
 //
@@ -208,37 +82,24 @@ func seatRow(t *testing.T, s *surface, kind, handle string) map[string]any {
 // still shown ready on it.
 func TestASeatIsNotSatisfiedOnASurfaceTheCompanyDoesNotDeclare(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	for name, value := range map[string]string{
-		"ATLASSIAN_TOKEN_SRE_LEAD": "atlassian-token",
-		"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-	} {
-		if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatalf("seal %s: %v", name, err)
-		}
-	}
-	if seat := seatRow(t, s, "jira", "sre-lead"); seat["satisfied"] != true {
+	s := workingAtDesk(t)
+	if seat := seatRow(t, s, "desk", "sre-lead"); seat["satisfied"] != true {
 		t.Fatalf("precondition: a provisioned seat reads as %v", seat["satisfied"])
 	}
 
 	// THE INTEGRATION GOES, and the seat's sealed credentials stay — which
 	// is what a disconnect that keeps the accounts deliberately leaves.
-	drop := s.do(t, http.MethodPatch, "/config", `{"integrations":{"jira":null}}`,
-		map[string]string{
-			"Content-Type": "application/merge-patch+json", "X-Summary": "disconnect jira",
-		})
-	if drop.Code != http.StatusCreated {
+	if drop := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil); drop.Code != http.StatusOK {
 		t.Fatalf("drop = %d: %s", drop.Code, drop.Body)
 	}
 
-	seat := seatRow(t, s, "jira", "sre-lead")
+	seat := seatRow(t, s, "desk", "sre-lead")
 	if seat["satisfied"] == true {
 		t.Error("the seat reads as satisfied on an integration this company " +
 			"no longer declares, so nothing reads what it holds")
 	}
 	detail, _ := seat["detail"].(string)
-	if !strings.Contains(detail, "connected") {
+	if detail != "Waiting for Acme Desk to be connected" {
 		t.Errorf("detail = %q, want the sentence to be about the integration "+
 			"rather than about a variable", detail)
 	}
@@ -264,9 +125,9 @@ func TestASeatTheLoopFoundBrokenIsNotSatisfied(t *testing.T) {
 	// usable credential. Nothing about the document or the store changed.
 	mustSaveStatus(t, status, integration.State{
 		Kind:   "desk",
-		Report: integration.Report{Phase: integration.PhaseProvisioning, Actor: integration.ActorEngine},
+		Report: integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin},
 		Findings: []integration.Finding{{
-			Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
+			Kind: integration.FindingIdentityFailed, Subject: "sre-lead",
 			Detail: "sre-lead's account holds no application key",
 		}},
 	})

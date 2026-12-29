@@ -16,23 +16,23 @@ import { Problems, marked, paths, split, withProblems } from "./Problems.tsx";
 
 afterEach(cleanup);
 
-// The two the engine refuses a half-filled Atlassian form with, verbatim.
+// Two refusals of a half-filled form, as the engine words one.
 const refusal =
-  "integrations.confluence: required value missing: give url (a Data Center " +
-  "instance or a Cloud site) or cloud_id (an Atlassian Cloud id): without one " +
+  "integrations.acme_wiki: required value missing: give url (a Data Center " +
+  "instance or a Cloud site) or cloud_id (the id of a hosted site): without one " +
   "there is nowhere to search\n" +
-  "integrations.confluence.webhook_secret: required value missing: required " +
-  "for a Data Center instance: the /webhooks/confluence route has nothing to " +
+  "integrations.acme_wiki.webhook_secret: required value missing: required " +
+  "for a Data Center instance: the /webhooks/acme_wiki route has nothing to " +
   "verify a delivery with otherwise, and answers 503 to every one";
 
 // TWO PROBLEMS ARE TWO LINES. Joined, the second one's path read as the end
 // of the first one's sentence: "…nowhere to search
-// integrations.confluence.webhook_secret: required value missing…".
+// integrations.acme_wiki.webhook_secret: required value missing…".
 test("a refusal is split into the problems it holds", () => {
   const problems = split(refusal);
   expect(problems.length).toBe(2);
-  expect(problems[0]?.path).toBe("integrations.confluence");
-  expect(problems[1]?.path).toBe("integrations.confluence.webhook_secret");
+  expect(problems[0]?.path).toBe("integrations.acme_wiki");
+  expect(problems[1]?.path).toBe("integrations.acme_wiki.webhook_secret");
   // THE ENGINE'S OWN WORDS, unaltered: a message this screen rewrote would
   // be a second, quieter statement of a rule that lives in Go.
   expect(problems[0]?.text).toContain("nowhere to search");
@@ -52,8 +52,8 @@ test("values, routes, references and links are picked out of a sentence", () => 
   render(
     <span>
       {marked(
-        'set ${ATLASSIAN_ORG_ID}, the /webhooks/confluence route, "auto", ' +
-          "integrations.jira.cloud_id, or see https://example.com/docs",
+        'set ${ACME_ORG_ID}, the /webhooks/acme_wiki route, "auto", ' +
+          "integrations.acme_crm.cloud_id, or see https://example.com/docs",
       )}
     </span>,
   );
@@ -70,15 +70,15 @@ test("values, routes, references and links are picked out of a sentence", () => 
   // The kit draws a reference's ends as runs of their own so a long name can
   // break, so the chip is found by the whole text of its `code` element.
   const ref = screen.getByText(
-    (_, el) => el?.tagName === "CODE" && el.textContent === "${ATLASSIAN_ORG_ID}",
+    (_, el) => el?.tagName === "CODE" && el.textContent === "${ACME_ORG_ID}",
   );
-  const path = screen.getByText("integrations.jira.cloud_id");
+  const path = screen.getByText("integrations.acme_crm.cloud_id");
   expect(ref.tagName).toBe("CODE");
   expect(path.tagName).toBe("CODE");
   expect(ref.className).toContain("crewlet-inline-code--reference");
   expect(path.className).not.toContain("crewlet-inline-code--reference");
 
-  expect(screen.getByText("/webhooks/confluence").tagName).toBe("CODE");
+  expect(screen.getByText("/webhooks/acme_wiki").tagName).toBe("CODE");
   expect(screen.getByText('"auto"').tagName).toBe("CODE");
 
   // A LINK IS SOMEWHERE TO GO, and it opens in a new tab: this sits in a
@@ -87,6 +87,31 @@ test("values, routes, references and links are picked out of a sentence", () => 
   const link = screen.getByRole("link", { name: "https://example.com/docs" });
   expect(link.getAttribute("href")).toBe("https://example.com/docs");
   expect(link.getAttribute("target")).toBe("_blank");
+});
+
+// THE ENGINE NAMES A PAGE OF THE DOCS BY ITS FILE, which nobody has in front of a
+// dashboard: it is a link to where the page is published, and the sentence around
+// it stays as written.
+// Mutation: drop the page's pattern and the route takes the middle of its name.
+test("a page of the docs is a link to where it is published", () => {
+  const { container } = render(
+    <span>
+      {marked(
+        "Evict the node (see docs/guides/retention.md#evicting-a-node). It may be `docs/a/b.md`.",
+      )}
+    </span>,
+  );
+  const link = screen.getByRole("link", { name: "docs/guides/retention.md#evicting-a-node" });
+  expect(link.getAttribute("href")).toBe(
+    "https://docs.crewlet.com/engine/latest/guides/retention/#evicting-a-node",
+  );
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect([...container.querySelectorAll("code")].map((c) => c.textContent)).toEqual([
+    "docs/a/b.md",
+  ]);
+  expect(container.textContent).toBe(
+    "Evict the node (see docs/guides/retention.md#evicting-a-node). It may be docs/a/b.md.",
+  );
 });
 
 // A VARIABLE'S BARE NAME IS ONE TOKEN A READER COPIES BACK, so it wears the
@@ -118,7 +143,9 @@ test("the domain of an address is not a config path", () => {
   render(<span data-testid="said">{marked(sentence)}</span>);
   expect(screen.getByTestId("said").querySelector("code")).toBeNull();
   expect(screen.getByText(sentence)).toBeTruthy();
-  expect(paths(`${sentence}, then set integrations.jira.url`)).toEqual(["integrations.jira.url"]);
+  expect(paths(`${sentence}, then set integrations.acme_crm.url`)).toEqual([
+    "integrations.acme_crm.url",
+  ]);
 });
 
 // A LINK GOES WHERE THE SENTENCE PUTS IT.
@@ -151,9 +178,9 @@ test("a sentence carries its own link and its own literals", () => {
 // ONE PROBLEM IS A SENTENCE, not a list of one: a bullet on its own reads as
 // the first of several and sets a reader looking for the rest.
 test("a single problem is not drawn as a list", () => {
-  const { container } = render(<Problems detail="integrations.jira: required value missing" />);
+  const { container } = render(<Problems detail="integrations.acme_crm: required value missing" />);
   expect(container.querySelector("ul")).toBeNull();
-  expect(screen.getByText("integrations.jira").tagName).toBe("CODE");
+  expect(screen.getByText("integrations.acme_crm").tagName).toBe("CODE");
 });
 
 // AND SEVERAL ARE, one per line.
@@ -161,7 +188,7 @@ test("several problems are one line each", () => {
   const { container } = render(<Problems detail={refusal} />);
   expect(container.querySelectorAll("li").length).toBe(2);
   // The route inside the second one is still picked out.
-  expect(screen.getByText("/webhooks/confluence").tagName).toBe("CODE");
+  expect(screen.getByText("/webhooks/acme_wiki").tagName).toBe("CODE");
 });
 
 // A CHIP INSIDE A REFUSAL CARRIES THE REFUSAL'S INK.
@@ -173,12 +200,14 @@ test("several problems are one line each", () => {
 // what says "this is a string you type", so the two are checked together:
 // the tone is a fact about where the sentence is drawn, not about the chip.
 test("a path inside a refusal takes the message's ink, and one in prose does not", () => {
-  const { unmount } = render(<Problems detail="integrations.jira: required value missing" />);
-  expect(screen.getByText("integrations.jira").className).toContain("crewlet-inline-code--inherit");
+  const { unmount } = render(<Problems detail="integrations.acme_crm: required value missing" />);
+  expect(screen.getByText("integrations.acme_crm").className).toContain(
+    "crewlet-inline-code--inherit",
+  );
   unmount();
 
-  render(<span>{marked("see integrations.jira.webhook_secret for the key")}</span>);
-  expect(screen.getByText("integrations.jira.webhook_secret").className).not.toContain(
+  render(<span>{marked("see integrations.acme_crm.webhook_secret for the key")}</span>);
+  expect(screen.getByText("integrations.acme_crm.webhook_secret").className).not.toContain(
     "crewlet-inline-code--inherit",
   );
 });
@@ -207,7 +236,7 @@ test("an instant in a sentence is drawn as a time in the reader's zone", () => {
 // rendered as prose, and a caller acting on `paths` never heard about it.
 describe("a path through map keys", () => {
   const upper = "roles[2].mcp_env.tracker.TOKEN";
-  const hyphenated = "units[0].children[1].mcp_env.jira-cloud.API_TOKEN";
+  const hyphenated = "units[0].children[1].mcp_env.crm-cloud.API_TOKEN";
 
   test("opens a problem line", () => {
     expect(split(`${upper}: literal value is masked`)[0]?.path).toBe(upper);
@@ -237,8 +266,8 @@ describe("a path through map keys", () => {
     expect(paths("remove roles[0].contact.emails[1] and retry")).toEqual([
       "roles[0].contact.emails[1]",
     ]);
-    expect(paths("check mcp_env.jira-cloud.API_TOKEN - then retry")).toEqual([
-      "mcp_env.jira-cloud.API_TOKEN",
+    expect(paths("check mcp_env.crm-cloud.API_TOKEN - then retry")).toEqual([
+      "mcp_env.crm-cloud.API_TOKEN",
     ]);
   });
 
@@ -250,8 +279,8 @@ describe("a path through map keys", () => {
   // may be lost at the end is the dash, never the path.
   test("a dash run straight onto a path does not lose the path", () => {
     expect(paths(`check ${hyphenated}- then retry`)).toEqual([hyphenated]);
-    expect(paths("see roles[0].mcp_env.jira-cloud- for the key")).toEqual([
-      "roles[0].mcp_env.jira-cloud",
+    expect(paths("see roles[0].mcp_env.crm-cloud- for the key")).toEqual([
+      "roles[0].mcp_env.crm-cloud",
     ]);
   });
 
@@ -278,8 +307,10 @@ describe("a refusal as a field's error line", () => {
   });
 
   test("a refusal is the problems, marked up", () => {
-    render(<span>{withProblems("integrations.jira.webhook_secret: required value missing")}</span>);
-    expect(screen.getByText("integrations.jira.webhook_secret").tagName).toBe("CODE");
+    render(
+      <span>{withProblems("integrations.acme_crm.webhook_secret: required value missing")}</span>,
+    );
+    expect(screen.getByText("integrations.acme_crm.webhook_secret").tagName).toBe("CODE");
     expect(screen.getByText(/required value missing/)).toBeTruthy();
   });
 });

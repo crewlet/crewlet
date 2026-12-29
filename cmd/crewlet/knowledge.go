@@ -232,3 +232,13 @@ func knowledgeResync(environ config.Source, args []string, stdout, stderr io.Wri
 	printPages(stdout, words.Count(len(found.Undecodable), "page", "pages")+" that can't be read as the tool skill it says it is", found.Undecodable)
 	return fmt.Errorf("%s could not be read", words.Count(len(found.Undecodable), "tool skill", "tool skills"))
 }
+
+func printNotes(w io.Writer, notes []string) {
+	if len(notes) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%d note(s):\n", len(notes))
+	for _, note := range notes {
+		fmt.Fprintf(w, "  - %s\n", note)
+	}
+}

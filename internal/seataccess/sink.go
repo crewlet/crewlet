@@ -6,16 +6,13 @@ import (
 )
 
 // SinkName is the one name a seat's credential field is sealed under:
-// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`ATLASSIAN_EMAIL_SRE`,
-// `ATLASSIAN_TOKEN_SENIOR_ENGINEER`).
+// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`SSH_KEY_SENIOR_ENGINEER`).
 //
 // ONE NAMING FUNCTION. It is [envref.SealedName], which setup.SecretNameFor
-// (the connect form) and the org model's tool
-// binding use too, and which the operator's `ProvisionedName` mirrors, so the
-// engine's rendering and the operator's agree by construction. The name is
-// never written in the company document: the org model binds it to the seat's
-// tool ([ToolBinding]), and nothing a writer submits can point a seat's
-// credential anywhere else (D4).
+// (the connect form) uses too, and which the operator's `ProvisionedName`
+// mirrors, so the engine's rendering and the operator's agree by construction.
+// The name is never written in the company document, and nothing a writer
+// submits can point a seat's credential anywhere else (D4).
 func SinkName(kind integration.Kind, field, handle string) string {
 	return envref.SealedName(string(kind), field, handle)
 }

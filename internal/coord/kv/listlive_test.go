@@ -15,15 +15,14 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
-// A HELD LEASE IS LISTED, WHATEVER A COPY THAT IS BEHIND SAYS OF IT.
+// A HELD LEASE IS LISTED, WHATEVER THE LISTING'S PASS SAID OF IT.
 //
-// A lease given up, half claimed or lapsed is a VALUE, so a member that was away
-// for less than a lease's term still delivers one for a lease somebody took
-// since. Taken as the answer, it listed a held seat, or a node that runs, as
-// nobody's until that member had caught up. Each case has the lease taken by
+// A lease given up, half claimed or lapsed is a VALUE, and is judged by a clock read
+// after the pass: one taken or renewed since is held. Taken as the answer, the pass
+// listed a held seat, or a node that runs, as nobody's. Each case has the lease taken by
 // node-b and replays the pass recorded before that: the listing holds it, by ONE
 // read, and that one the leader's.
-func TestAHeldLeaseIsListedWhateverACopyThatIsBehindSaysOfIt(t *testing.T) {
+func TestAHeldLeaseIsListedWhateverTheListingsPassSaidOfIt(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	seat, duty := coord.ClassSeat.Resource("ceo"), coord.WorkerResource("scheduler")
@@ -69,7 +68,7 @@ func TestAHeldLeaseIsListedWhateverACopyThatIsBehindSaysOfIt(t *testing.T) {
 			behind := tc.taken(ctx, t, s, l, tc.resource)
 			if heldIn(ctx, t, s, l, behind, tc.resource) {
 				t.Fatalf("the recorded pass holds a tenure of %s, so this case replays nothing "+
-					"a member that is behind would leave out", tc.resource)
+					"that has changed since", tc.resource)
 			}
 			l.list = replayKV{KeyValue: l.list, pass: behind}
 
@@ -79,8 +78,7 @@ func TestAHeldLeaseIsListedWhateverACopyThatIsBehindSaysOfIt(t *testing.T) {
 				t.Fatalf("ListLive(%s): %v", tc.class, err)
 			}
 			if got, want := ownersOf(live), map[string]string{tc.resource: "node-b:1"}; !maps.Equal(got, want) {
-				t.Fatalf("ListLive(%s) = %v, want %v: node-b held it before the listing began and "+
-					"throughout it, and what a member that is behind delivers says nothing of that",
+				t.Fatalf("ListLive(%s) = %v, want %v: node-b holds it, and the pass is from before that",
 					tc.class, got, want)
 			}
 			if n := wire.leaderReads(t); n != 1 {

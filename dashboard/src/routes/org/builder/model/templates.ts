@@ -34,17 +34,10 @@
  *   template seat may share a name, and never a handle.
  */
 
-import type { HumanContactKey } from "~/protocol/index.ts";
 import type { DraftSeat, DraftUnit } from "./draft.ts";
 import { mintHandle, mintUnitKey } from "./identity.ts";
 import { mintKey, type KeySource } from "./keys.ts";
 import type { Intent, TemplateId } from "./operations.ts";
-
-/** The accounts a human seat's contact has a field of its own for, in the order the forms list them. */
-export const CONTACT_IDENTITIES: readonly {
-  readonly key: HumanContactKey;
-  readonly label: string;
-}[] = [{ key: "atlassian_account_id", label: "Atlassian account ID" }];
 
 /** Who leads the units of the Established company template. */
 export type LeadsAre = "people" | "agents";
@@ -52,8 +45,6 @@ export type LeadsAre = "people" | "agents";
 /** The operator's own seat, from "Your seat" in the create form. */
 export interface FounderSeat {
   readonly name: string;
-  /** Their Atlassian account ID, empty for none. */
-  readonly account: string;
 }
 
 export interface TemplateOptions {
@@ -266,14 +257,12 @@ export function templateIntent(options: TemplateOptions, keys: KeySource): Templ
 
   const roles: DraftSeat[] = [];
   if (founder && founderName && founderHandle) {
-    const account = founder.account.trim();
     roles.push({
       key: mintKey(keys),
       data: {
         name: founderName,
         handle: founderHandle,
         kind: "human",
-        ...(account ? { contact: { atlassian_account_id: account } } : {}),
         ...(shape.top ? { manages: [handleOf(shape.top.name)] } : {}),
       },
     });

@@ -121,14 +121,14 @@ func TestANodeWithAPublicListenerBindsTwoSockets(t *testing.T) {
 	if status, code := answer(t, http.MethodGet, public+"/health"); status != http.StatusNotFound || code != "no_route" {
 		t.Errorf("GET /health on the public listener = %d %q, want the 404 no_route", status, code)
 	}
-	// An unsigned delivery reaches the webhook edge's own refusal there,
-	// and the 404 on api.port.
-	if status, code := answer(t, http.MethodPost, public+"/webhooks/jira"); status == http.StatusNotFound {
-		t.Errorf("POST /webhooks/jira on the public listener = %d %q: the edge is not served there",
+	// A delivery to a connection the company does not have reaches the webhook
+	// edge's own refusal there, and the router's 404 on api.port.
+	if status, code := answer(t, http.MethodPost, public+"/webhooks/desk"); code == "no_route" {
+		t.Errorf("POST /webhooks/desk on the public listener = %d %q: the edge is not served there",
 			status, code)
 	}
-	if status, code := answer(t, http.MethodPost, admin+"/webhooks/jira"); status != http.StatusNotFound || code != "no_route" {
-		t.Errorf("POST /webhooks/jira on api.port = %d %q, want the 404 no_route", status, code)
+	if status, code := answer(t, http.MethodPost, admin+"/webhooks/desk"); status != http.StatusNotFound || code != "no_route" {
+		t.Errorf("POST /webhooks/desk on api.port = %d %q, want the 404 no_route", status, code)
 	}
 	if !strings.Contains(logged.String(), "public_addr=127.0.0.1:"+strconv.Itoa(boot.API.Public.Port)) {
 		t.Errorf("the node did not say where its public routes are served:\n%s", logged.String())

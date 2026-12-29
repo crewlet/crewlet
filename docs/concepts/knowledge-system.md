@@ -2,25 +2,24 @@
 
 The knowledge system (`internal/knowledge`) is the read path agents use to find context not in their system prompt: the team knowledge base. **Exactly one backend per company**, chosen by `knowledge.backend`, behind a `knowledge.Searcher` seam every consumer reads through. A `Searcher` takes plain text (never a backend fragment or space key) and answers ranked hits. The executor writes that text itself and searches with `search_knowledge`; no turn-start block carries pages.
 
-**One backend is a rule, not a limitation.** "What do we already know about this" must not depend on which searcher was asked, so the config refuses a company that wires two.
+**One backend is a rule, not a limitation.** "What do we already know about this" must not depend on which searcher was asked, so `knowledge.backend` holds one name.
 
 ## The two backends
 
 ```yaml
 knowledge:
   backend: doclet      # the default: Doclet, the engine's own pages
-# backend: confluence  # a live search against Confluence at query time
-# backend: acme_wiki   # the same, for an app that an installed module connects
+# backend: acme_wiki   # an app that an installed module connects, by the connection's name
 # backend: none        # no knowledge base, and no search_knowledge
 ```
 
-| | `doclet` | `confluence` |
+| | `doclet` | a module's connection |
 |---|---|---|
-| Where pages live | the fleet's own ordered log, applied into every data node's database | a Confluence site |
-| How search works | keyword (BM25 over the node's own index) | CQL against the site's search API, live at query time |
-| Who it searches as | the engine: every seat reads every page, so no per-seat credential can be missing | **the agent's own user**, so Confluence enforces its page permissions natively |
+| Where pages live | the fleet's own ordered log, applied into every data node's database | the app's own site |
+| How search works | keyword (BM25 over the node's own index) | the app's own search, live at query time |
+| Who it searches as | the engine: every seat reads every page, so no per-seat credential can be missing | **the agent's own account** where it has one, so the app enforces its page permissions itself; otherwise the company's, held to the [read scope](#accessible-containers) |
 | Staleness | the index is built behind the node's own applied rows; a node still indexing SAYS SO rather than answering empty | none: no local copy |
-| What it costs to set up | nothing | a site, a space, and a per-seat account |
+| What it costs to set up | nothing | what the module asks for |
 
 ### Doclet: an index, and what that means
 
@@ -49,9 +48,9 @@ It is unrelated to anything else the engine partitions on (stream, project, cont
 
 The count is fixed for the life of a deployment and not configurable: changing it re-buckets every document, costing a full index rebuild rather than a rebalance.
 
-### Confluence: no local copy at all
+### Another app: no local copy at all
 
-Shared knowledge is read straight from the backend on demand: no sync worker, no index to keep fresh, no staleness window. It authenticates as the agent's own user, so the backend's own permissions apply.
+Shared knowledge is read straight from the backend on demand: no sync worker, no index to keep fresh, no staleness window. It authenticates as the agent's own account where the agent has one, so the backend's own permissions apply, and otherwise as the company, within the [read scope](#accessible-containers).
 
 There is no scope ladder for shared docs on this backend.
 
@@ -63,13 +62,13 @@ There is no scope ladder for shared docs on this backend.
 flowchart TD
     KS["KnowledgeSearcher<br/>search_knowledge: the seat's own query"]
     DOCLET["doclet: this node's own rows,<br/>through its BM25 index"]
-    CQL["confluence: live CQL at the site,<br/>as the seat's own user"]
+    APP["a module's connection: the app's own search,<br/>as the agent or as the company"]
     RESULT["tool result"]
     KS --> DOCLET --> RESULT
-    KS --> CQL --> RESULT
+    KS --> APP --> RESULT
 ```
 
-The knowledge base is read on demand, by `search_knowledge`, through the backend the company wired (this node's own applied rows on Doclet, a live query at the site on Confluence), scoped to the role's accessible containers.
+The knowledge base is read on demand, by `search_knowledge`, through the backend the company wired (this node's own applied rows on Doclet, a live query at the app a connection names), scoped to the role's accessible containers.
 
 ---
 
@@ -81,7 +80,7 @@ The knowledge base is read on demand, by `search_knowledge`, through the backend
 type Hit struct {
     Title     string
     URL       string   // shareable human link; "" when unbuildable
-    Container string   // Confluence space key
+    Container string   // the space's key
     PageID    string
     Snippet   string   // the page's text around the query's words, about 200 bytes; may be ""
     Matched   []string // what of the title and the page the query matched, as they write it
@@ -89,7 +88,7 @@ type Hit struct {
 }
 
 type Query struct {
-    Text             string            // plain language, never a CQL fragment
+    Text             string            // plain language, never a backend's query syntax
     Seat             *org.Role         // whose credential the search runs as
     Org              *org.Organization // supplies the read scope, per call
     Limit            int               // 0 takes DefaultLimit (8)
@@ -114,14 +113,14 @@ type Searcher interface {
 
 Contract semantics every backend honors:
 
-- **Scope lives behind the seam.** `Search` derives its container scope from the organization ([`knowledge.scope`](#accessible-containers)); callers pass a role and a plain-text query, never CQL fragments, space keys or project lists. The organization is a per-call parameter, so live edits to `knowledge.scope` need no refresh hook.
+- **Scope lives behind the seam.** `Search` derives its container scope from the organization ([`knowledge.scope`](#accessible-containers)); callers pass a role and a plain-text query, never query fragments, space keys or project lists. The organization is a per-call parameter, so live edits to `knowledge.scope` need no refresh hook.
 - **Unscoped-vs-nothing is enforced inside `Search`**: empty scope + a self-authenticating role searches unscoped (the backend's ACLs bound the hits); empty scope + a credential-less role returns no results.
 - **`CanSearch` is a cheap, no-I/O pre-gate** ("could a search hit anything?"). It lets `search_knowledge` tell a seat that could hit nothing so without a round trip.
 - **Best-effort, never silent**: `Search` never reports an error; a failure returns no hits, and a search that did not run covers no node, so `search_knowledge` says the knowledge base "could not be searched just now" instead of "no team documents match". The `Result` carries a `Coverage{nodes, complete, buckets_missing}`, so a caller can also tell "nothing matched" from "part of the corpus was not scanned", which `search_knowledge` says to the seat in words.
 
-**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the Confluence one, the one of the module's connection it names, or none. One home keeps every reader agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
+**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the one of the module's connection it names, or none. One home keeps every reader agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
 
-An empty `backend` **derives**: a company that declares `integrations.confluence` gets `confluence`, one that declares nothing gets `doclet`.
+An empty `backend` is `doclet`. A connection is never the knowledge base until it is named: an app that keeps pages may be connected for its tools alone.
 
 The seam has two implementations because consumers (the `search_knowledge` builtin, the dashboard's knowledge queries) declare `knowledge.Searcher`, so a new backend is a new implementation, not a rewrite.
 
@@ -290,13 +289,7 @@ A trashed page is out of every reader's way and restorable by anybody who could 
 - **Nobody is woken.** Watchers were told when the page went into the trash; the purge carries no notification.
 - **What a pass did** is recorded in the coordination store (the `objects` bucket's trash reap record) by whichever node held the duty, and logged as `trash_reap_pass` at `info` when it purged, skipped or failed anything. A failed purge logs `trash_reap_purge_failed` with the page and the error.
 
-The trash on Confluence is Confluence's own: this duty empties Doclet's trash only.
-
-### Confluence backend — the Confluence searcher
-
-`internal/confluence` (`confluence.Searcher`). The query text is wrapped into a CQL `text ~ "..."` clause (`confluence.BuildCQL`), optionally narrowed by `space IN (...)` from the [read scope](#accessible-containers), and run against the Confluence REST API (`/rest/api/content/search`), so Confluence does the matching and ranking. Authentication is **as the agent's own Atlassian user**, using the seat's Confluence credential from its `mcp_env` (the `atlassian` or `confluence` server entry, read by `atlassian.CredentialOf`, which accepts `CONFLUENCE_API_TOKEN`, `CONFLUENCE_PERSONAL_TOKEN`, `CONFLUENCE_TOKEN` or `ATLASSIAN_API_TOKEN`, and a `JIRA_API_TOKEN` on the shared `atlassian` entry). Confluence enforces page permissions natively: a restricted page the agent's user cannot see does not come back, with no engine-side handling. Seats without their own credential fall back to the **org token** (`integrations.confluence.token`) and see whatever that account sees, subject to the empty-scope rule below.
-
----
+Another app's trash is its own: this duty empties Doclet's trash only.
 
 ### A module's wiki
 
@@ -316,7 +309,7 @@ knowledge.scope: []             # empty ⇒ unscoped / ACL-bound for
 
 It is **role- and unit-independent**: every agent has the same read scope.
 
-> **Read scope ≠ team identity.** A unit's own container, `space` (runtime `org.Unit.Space`), is *integration identity*: it decides webhook routing (page activity → the unit lead) and is the team's write / skill-promotion home. It does **not** narrow reads: an Engineering agent searches everything its own account can read, not just `ENG`. (See [Confluence § integration identity](../integrations/confluence.md).)
+> **Read scope ≠ team identity.** A unit's own container, `space` (runtime `org.Unit.Space`), is *integration identity*: it decides webhook routing (page activity → the unit lead) and is the team's write / skill-promotion home. It does **not** narrow reads: an Engineering agent searches everything its own account can read, not just `ENG`.
 
 **The list is optional, and empty is the useful default.** With an empty list, behaviour depends on how the search authenticates:
 
@@ -325,7 +318,7 @@ It is **role- and unit-independent**: every agent has the same read scope.
 
 Set `knowledge.scope` only to *narrow* reads to a curated floor (e.g. a company handbook); a fully per-agent-credentialled org leaves it unset. The backend's permissions remain the hard boundary regardless.
 
-> **Single-homed, and validation enforces it.** A company that sets `knowledge.backend: doclet` *and* declares `integrations.confluence` is refused, because "what do we already know about this" would depend on which searcher was asked. Also refused: a read scope with no backend behind it (`knowledge.scope` under `backend: none` narrows nothing).
+> **A read scope with no backend behind it is refused**: `knowledge.scope` under `backend: none` narrows nothing.
 
 ---
 
@@ -335,7 +328,7 @@ Shared knowledge **is** the backend; there is no separate engine-managed store t
 
 | Writer | Read by | Reach |
 |---|---|---|
-| Humans + agents via the backend's MCP tools (`confluence_create_page` / `confluence_update_page` / `confluence_add_comment`) | `knowledge.Searcher` (live query) | Whoever the page's backend permissions allow |
+| Humans in the backend's own editor, and agents with its tools | `knowledge.Searcher` (live query) | Whoever the page's backend permissions allow |
 | `crewlet knowledge import` ([below](#publishing-knowledge-docs)) | `knowledge.Searcher` (live query) | Same |
 
 **The company's chat is not in this corpus, by design.** Chat has its own index and tool (`search_messages`); a knowledge query never reaches it. A work item's comment thread is not indexed either: a thread is a conversation *about* something, and one busy conversation would outrank every page written on purpose for any word said in passing. See [Chatlet § Search](chatlet.md#search) and [ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md).
@@ -346,7 +339,7 @@ Static org configuration (mission, vision, policies, role profile, team roster, 
 
 ## Publishing knowledge docs
 
-Most shared knowledge is authored directly: a seat calls `write_page` (Doclet) or the vendor's MCP tools (Confluence). For docs kept in **version control** (onboarding pages, runbooks, playbooks) there are two paths: your own assistant on Doclet, and a command for every other app.
+Most shared knowledge is authored directly: a seat calls `write_page` (Doclet) or the tools of the app that is the wiki. For docs kept in **version control** (onboarding pages, runbooks, playbooks) there are two paths: your own assistant on Doclet, and a command for every other app.
 
 ### On Doclet: your own assistant
 
@@ -361,7 +354,7 @@ It calls `write_page` per file, and each page names its author as every write th
 
 The [reserved containers](#who-may-write-where) are **not** refused to it, unlike a seat: publishing the tool skills and the company's root pages on purpose is what a person does there. The root takes the token's ordinary `doclet`; the tool skills take **`admin`**, because each is injected into every seat's turn. It is also how [tool skills](tool-skills.md) are seeded on Doclet: a file with a `trigger:` in its frontmatter belongs in the skills container, where it is injected into a phase as an instruction, and every other file belongs anywhere else. Which containers those are is read from the running company at each write, so a revision that moves `knowledge.skills_container` or `knowledge.root_space` moves the rule with no restart.
 
-### In Confluence or a module's app: the import command
+### In a module's app: the import command
 
 ```
 crewlet knowledge import <folder>
@@ -374,7 +367,7 @@ Knowledge docs follow a **directory-based convention**; files are pure prose, no
 - **Container = the file's immediate parent directory name.** `<root>/ENG/onboarding.md` publishes to the space `ENG`.
 - **Title = the file's first `# H1` heading.** That line is stripped from the body, since the backend shows the title separately.
 
-`examples/nimbus-docs/` holds the Nimbus company's pages. The bundled example runs **Doclet**, so its pages are published through the assistant path above; at a company in Confluence the same folder is the command's argument.
+`examples/nimbus-docs/` holds the Nimbus company's pages. The bundled example runs **Doclet**, so its pages are published through the assistant path above; at a company whose wiki is a module's app the same folder is the command's argument.
 
 ```
 examples/nimbus-docs/
@@ -417,15 +410,15 @@ Docs are **searched live, not registered**: they are read through the query-time
 
 ## Wiring it up
 
-There is no orchestrator object. Engine start builds **the `knowledge.Searcher`** from the backend `knowledge.backend` names (see [the seam](#the-knowledgesearcher-seam)). Confluence's needs the site connection and nothing local; Doclet's needs this node's own store and lexical index. Neither calls a model: `search_knowledge` searches by the executor's own words. With `backend: none`, or a `confluence` company missing its integration, no searcher is wired and `search_knowledge` is not offered.
+There is no orchestrator object. Engine start builds **the `knowledge.Searcher`** from the backend `knowledge.backend` names (see [the seam](#the-knowledgesearcher-seam)). A module's needs its connection and nothing local; Doclet's needs this node's own store and lexical index. Neither calls a model: `search_knowledge` searches by the executor's own words. With `backend: none`, no searcher is wired and `search_knowledge` is not offered.
 
 ---
 
 ## How a seat searches
 
-With `search_knowledge`, on a query it writes once it knows what the task needs: a turn's prompt carries no knowledge-base pages. The searcher runs it live (scoped to the role's accessible containers), and the executor sees title + snippet bullets, inside one [fence](agent-runtime.md#text-somebody-else-wrote) of the turn's token, under the label the backend stamped on each hit (`knowledge.Hit.Provenance`: a Doclet page is a colleague's with nobody named, a Confluence page `external` with nobody named). The search runs as the agent's own backend user, so restricted pages it cannot see never appear; no draft or restriction filter is applied engine-side.
+With `search_knowledge`, on a query it writes once it knows what the task needs: a turn's prompt carries no knowledge-base pages. The searcher runs it live (scoped to the role's accessible containers), and the executor sees title + snippet bullets, inside one [fence](agent-runtime.md#text-somebody-else-wrote) of the turn's token, under the label the backend stamped on each hit (`knowledge.Hit.Provenance`: a Doclet page is a colleague's with nobody named, a page of another app `external` with nobody named). The search runs as the agent's own backend user, so restricted pages it cannot see never appear; no draft or restriction filter is applied engine-side.
 
-Full page bodies open via the backend's page-read MCP tool, further searches via its search tool (`confluence_get_page` / `confluence_search`).
+Full page bodies open with the backend's page-read tool: `get_page` on Doclet, the app's own elsewhere.
 
 ## What agents read
 
@@ -452,8 +445,6 @@ A search's `query` is clipped to 200 bytes on a character boundary (trailing `�
 
 ## Configuration
 
-The block is `knowledge.backend`, `knowledge.scope`, `knowledge.skills_container` and `knowledge.root_space`, field by field in [Configuration](../getting-started/configuration.md#knowledge). On Doclet an administrator changes the last three in place on Settings under Company › Integrations (**Company pages**, **Tool skills**, **Search reaches**), each shown as applied beside its default (the derived one included) and checked by the engine before storing.
+The block is `knowledge.backend`, `knowledge.scope`, `knowledge.skills_container` and `knowledge.root_space`, field by field in [Configuration](../getting-started/configuration.md#knowledge). On Doclet an administrator changes the last three in place on Settings under Company › Integrations (**Company pages**, **Tool skills**, **Search reaches**), each shown as applied beside its default and checked by the engine before storing.
 
-`integrations.confluence` is required by `backend: confluence`, and refused beside `backend: doclet` (pages would live in two places with nothing keeping them in step). The query-time search authenticates with each role's per-agent token (`mcp_env.atlassian`), falling back to the org-level `confluence.token`; a `confluence` company missing both has no searcher, so `search_knowledge` answers that the knowledge base is not searchable from the seat. Doclet needs none of it: it searches as the engine, over this node's applied rows.
-
-See [Configuration](../getting-started/configuration.md) for the YAML shape and [Confluence integration](../integrations/confluence.md) for setup.
+A module's connection is searched as [A module's wiki](#a-modules-wiki) says. Doclet needs no credential: it searches as the engine, over this node's applied rows.

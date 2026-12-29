@@ -52,7 +52,7 @@ func longest[T ~string](names []T) T {
 // status is refused or the address is not kept.
 func TestTheWidestStatusFitsItsBound(t *testing.T) {
 	t.Parallel()
-	report, _ := bound(Report{Phase: longest(Phases), Actor: ActorProvider,
+	report, _ := bound(Report{Phase: longest(Phases), Actor: longest(Actors),
 		Detail: sixFold(MaxDetailLength + 10), ActionURL: widestLink()}, nil)
 	address := strings.Repeat("\u2028", config.MaxExternalURLLength)
 	state := State{
@@ -104,9 +104,9 @@ func widestFinding(kind FindingKind, seat bool, subjects int) Finding {
 
 // A SURFACE'S FINDINGS ARE CUT TO WHAT THEIR RECORD KEEPS, every word before
 // any name and what nobody owes before what a person does, each step only as
-// far as the bound needs: agents' own words, then the vendor's, then a
-// person's; then findings about nothing, the vendor's first; then subject
-// lists, the reported finding's last; then the rest, the vendor's first. Each
+// far as the bound needs: agents' own words, then the engine's, then a
+// person's; then findings about nothing, the engine's first; then subject
+// lists, the reported finding's last; then the rest, the engine's first. Each
 // case is sized so the step before it is not enough and its own is, and each
 // finding is counted once, by what the cut left of it. The first finding, even
 // at its widest as stored, stays first and keeps its words.
@@ -144,10 +144,10 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 		return Finding{Kind: FindingApprovalRequired, Seat: true, Subject: s, Detail: words(400), Remedy: words(400)}
 	}
 	ownWordless := func(s string) Finding { return Finding{Kind: FindingApprovalRequired, Seat: true, Subject: s} }
-	vendor := func(s string) Finding {
-		return Finding{Kind: FindingGrantPending, Subject: s, Title: "grant", Detail: words(400)}
+	engine := func(s string) Finding {
+		return Finding{Kind: FindingIngressPending, Subject: s, Title: "webhook", Detail: words(400)}
 	}
-	vendorWordless := func(s string) Finding { return Finding{Kind: FindingGrantPending, Subject: s} }
+	engineWordless := func(s string) Finding { return Finding{Kind: FindingIngressPending, Subject: s} }
 	admin := func(s string) Finding {
 		return Finding{Kind: FindingGrantShort, Subject: s, Detail: words(300), Remedy: words(150),
 			ActionURL: "https://example.com/grant"}
@@ -181,16 +181,16 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 		findings []Finding
 		check    func(kept []Finding, rec FindingsRecord) error
 	}{
-		{"agents' own words go before the vendor's",
-			slices.Concat([]Finding{refused(10)}, many(150, "agent", own), many(50, "vendor", vendor)),
+		{"agents' own words go before the engine's",
+			slices.Concat([]Finding{refused(10)}, many(150, "agent", own), many(50, "engine", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.SeatOmitted == 0 || rec.WordsOmitted != 0 {
 					return fmt.Errorf("the cut counts %+v, want agents' own words alone left out", rec)
 				}
-				return keepsWords(kept, FindingGrantPending, true)
+				return keepsWords(kept, FindingIngressPending, true)
 			}},
-		{"the vendor's words go before a person's",
-			slices.Concat([]Finding{refused(10)}, many(60, "seat", admin), many(200, "vendor", vendor)),
+		{"the engine's words go before a person's",
+			slices.Concat([]Finding{refused(10)}, many(60, "seat", admin), many(200, "engine", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.WordsOmitted == 0 || rec.Omitted != 0 {
 					return fmt.Errorf("the cut counts %+v, want only words left out", rec)
@@ -198,27 +198,27 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				return keepsWords(kept, FindingGrantShort, true)
 			}},
 		{"a person's words go before a name nobody owes",
-			slices.Concat([]Finding{refused(10)}, many(150, "seat", admin), many(1, "new", vendor)),
+			slices.Concat([]Finding{refused(10)}, many(150, "seat", admin), many(1, "new", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
-				if of(kept, FindingGrantPending) != 1 || rec.NamesOmitted != 0 || rec.WordsOmitted < 2 {
-					return fmt.Errorf("the vendor's one name is kept %d times, the cut counting %+v, want it "+
-						"kept and a person's words left out", of(kept, FindingGrantPending), rec)
+				if of(kept, FindingIngressPending) != 1 || rec.NamesOmitted != 0 || rec.WordsOmitted < 2 {
+					return fmt.Errorf("the engine's one name is kept %d times, the cut counting %+v, want it "+
+						"kept and a person's words left out", of(kept, FindingIngressPending), rec)
 				}
 				return nil
 			}},
 		{"a person's words go before findings about nothing",
-			slices.Concat([]Finding{refused(10)}, many(120, "seat", admin), many(700, "", vendor)),
+			slices.Concat([]Finding{refused(10)}, many(120, "seat", admin), many(700, "", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted != 0 {
 					return fmt.Errorf("the cut dropped %d findings, want only words left out", rec.Omitted)
 				}
 				return nil
 			}},
-		{"findings about nothing go before any name, the vendor's first",
-			slices.Concat([]Finding{refused(400)}, many(2000, "", vendorWordless), many(1000, "", expiring)),
+		{"findings about nothing go before any name, the engine's first",
+			slices.Concat([]Finding{refused(400)}, many(2000, "", engineWordless), many(1000, "", expiring)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted == 0 || rec.OwedOmitted != 0 || rec.NamesOmitted != 0 || len(kept[0].Subjects) != 400 {
-					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the vendor's "+
+					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the engine's "+
 						"findings about nothing alone dropped", rec, len(kept[0].Subjects))
 				}
 				return nil
@@ -233,7 +233,7 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				return nil
 			}},
 		{"subject lists are cut before a name is dropped",
-			slices.Concat([]Finding{refused(10), listed(6000)}, many(100, "vendor", vendorWordless)),
+			slices.Concat([]Finding{refused(10), listed(6000)}, many(100, "engine", engineWordless)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted != 0 || rec.NamesOmitted != 1 || kept[1].SubjectsOmitted == 0 {
 					return fmt.Errorf("the cut counts %+v, the list losing %d, want one list cut and no finding "+
@@ -250,12 +250,12 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				}
 				return nil
 			}},
-		{"the vendor's names go before a person's",
-			slices.Concat([]Finding{refused(10)}, many(400, "vendor", vendorWordless), many(2000, "agent", ownWordless)),
+		{"the engine's names go before a person's",
+			slices.Concat([]Finding{refused(10)}, many(400, "engine", engineWordless), many(2000, "agent", ownWordless)),
 			func(kept []Finding, rec FindingsRecord) error {
-				if of(kept, FindingGrantPending) != 0 || rec.Omitted-rec.OwedOmitted != 400 || rec.OwedOmitted == 0 {
-					return fmt.Errorf("the cut counts %+v with %d of the vendor's kept, want every one of the "+
-						"vendor's dropped before a person's", rec, of(kept, FindingGrantPending))
+				if of(kept, FindingIngressPending) != 0 || rec.Omitted-rec.OwedOmitted != 400 || rec.OwedOmitted == 0 {
+					return fmt.Errorf("the cut counts %+v with %d of the engine's kept, want every one of the "+
+						"engine's dropped before a person's", rec, of(kept, FindingIngressPending))
 				}
 				return nil
 			}},
@@ -268,11 +268,11 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				}
 				return nil
 			}},
-		{"the widest reported finding beside the vendor's findings about nothing",
-			slices.Concat([]Finding{widest}, many(3000, "", vendor)),
+		{"the widest reported finding beside the engine's findings about nothing",
+			slices.Concat([]Finding{widest}, many(3000, "", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted == 0 || rec.NamesOmitted != 0 || len(kept[0].Subjects) != 400 {
-					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the vendor's "+
+					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the engine's "+
 						"dropped and the widest finding whole", rec, len(kept[0].Subjects))
 				}
 				return nil
@@ -383,7 +383,7 @@ func TestAPassOfAnySizeIsCutInLinearWork(t *testing.T) {
 // Mutation: cut a list that fits, and the agent's finding is folded away.
 func TestAPassThatFitsItsRecordIsKeptWhole(t *testing.T) {
 	t.Parallel()
-	findings := []Finding{{Kind: FindingIdentityMissing, Subjects: []string{"a", "b"}},
+	findings := []Finding{{Kind: FindingIngressPending, Subjects: []string{"a", "b"}},
 		{Kind: FindingGrantShort, Subject: "sre", Seat: true, Detail: "sre needs more"}}
 	kept, rec := FitFindings(findings)
 	if !SameAll(kept, findings) || rec != (FindingsRecord{}) {

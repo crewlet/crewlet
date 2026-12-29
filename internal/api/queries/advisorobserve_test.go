@@ -22,7 +22,7 @@ func TestTheDutysReadingCarriesEachCutRecord(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, companyDoc)
 	cut := integration.State{Kind: "wiki", Findings: []integration.Finding{
-		{Kind: integration.FindingGrantPending, Subject: "pm"}}}
+		{Kind: integration.FindingIngressPending, Subject: "pm"}}}
 	cut.FindingsRecord.Omitted = 2
 	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, Reconciles: func(context.Context) []integration.State {
 		return []integration.State{cut, {Kind: "tracker"}}

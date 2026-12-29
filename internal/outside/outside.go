@@ -1,8 +1,9 @@
 // Package outside is how Crewlet links a page at an integration's vendor: a
 // closed set of roots, each an address prefix every value of which is the
-// company's, that a page's path extends. An integration's setup steps link
-// these pages, and Ask Crewlet offers them as a card a person opens in a new
-// tab.
+// company's, that a page's path extends. A module's file names them
+// ([module.Page]), and [Of] makes each connection to one a [Vendor]. The setup
+// steps link these pages, and Ask Crewlet offers them as a card a person opens
+// in a new tab.
 //
 // # An outside page is the engine's, never the model's
 //
@@ -26,18 +27,10 @@
 // path that equals a place's tail is labelled with that place's words, so a
 // declared page and a composed one read apart.
 //
-// # A module's pages
+// # The file is the vendor's table
 //
-// An installed module's file names its vendor's pages ([module.Page]), and [Of]
-// makes each connection to one a [Vendor] beside this build's own. The file is
-// the vendor's table: it writes the addresses, a value is the company's, and
-// [everywhere] is refused whatever it says.
-//
-// # A leaf
-//
-// Integration packages import this one for the URL constants their setup
-// steps link, so it imports no integration package; the assistant reaches
-// it without reaching any vendor's client.
+// It writes the addresses, a value is the company's, and [everywhere] is
+// refused whatever it says.
 package outside
 
 import (
@@ -49,7 +42,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -92,38 +84,30 @@ type Place struct {
 // Param is the grammar a parameter's value is held to.
 type Param struct {
 	Pattern *regexp.Regexp
-	// Host marks a parameter whose value, held to Pattern, is a host the
-	// company configured (a self-hosted server); it fills an address's host
-	// and joins the vendor's hosts for that company.
-	Host bool
 }
 
-// Vendor is one integration's roots, shortcuts, the hosts they open, and
-// where its values come from.
+// Vendor is one integration's roots, shortcuts and the hosts they open.
 type Vendor struct {
-	// Kind is the integration's kind ("atlassian").
+	// Kind is the integration: the connection's name.
 	Kind string
-	// Names are what the vendor is called in prose, beside its home's label and
-	// [consoleNames].
+	// Names are what the vendor is called in prose.
 	Names []string
 	// Hosts are every fixed host a root may open, and HostsOf those that hold
 	// parameters ("app.{company.site}").
 	Hosts   []string
 	HostsOf []string
-	// Params are the grammar and source of each bound value.
+	// Params are the grammar of each bound value.
 	Params map[string]Param
-	// Roots are the vendor's roots, its home first: a home takes nothing but
-	// [Vendor.Values]' defaults, so it can always be offered.
+	// Roots are the vendor's roots, its home first.
 	Roots []Root
 	// Places are labelled shortcuts, each a root plus a fixed tail.
 	Places []Place
 	// Deny are tail prefixes refused: sign-in, consent, install, download and
 	// off-host redirects. A `*` segment matches any one segment.
 	Deny []string
-	// Values are the company's values of each parameter, read from c, each
-	// passed through deref (a `${VAR}` resolved where the caller can). A nil
-	// c answers only the defaults, such as a vendor's own host.
-	Values func(c *config.Company, deref func(string) string) Values
+	// Defaults are what a parameter stands for where the company's own value of it
+	// is not known: its choice's first answer.
+	Defaults Values
 }
 
 // Values are a company's values of each parameter.
@@ -414,16 +398,6 @@ func (g Param) check(value string) error {
 // hostsFor are v's fixed hosts and every host the company's values fill.
 func (v Vendor) hostsFor(values Values) []string {
 	out := slices.Clone(v.Hosts)
-	for name, g := range v.Params {
-		if !g.Host {
-			continue
-		}
-		for _, h := range values[name] {
-			if g.check(h) == nil && !slices.Contains(out, h) {
-				out = append(out, h)
-			}
-		}
-	}
 	for _, of := range v.HostsOf {
 		filled := true
 		host := placeholder().ReplaceAllStringFunc(of, func(m string) string {
@@ -551,7 +525,7 @@ func (v Vendor) Sites(host string, limit int) []string {
 	return out
 }
 
-// Set is vendors whose pages may be shown: [BuiltIn], or a company's ([Of]).
+// Set is the vendors whose pages a company's people may be shown ([Of]).
 type Set []Vendor
 
 // Vendor is the vendor of integration kind.
@@ -572,40 +546,11 @@ func (s Set) Kinds() []string {
 	return out
 }
 
-// RootIDs are every root id of s, each once: home, which every built-in vendor
-// holds, then the rest sorted.
-func (s Set) RootIDs() []string {
-	var out []string
-	for _, v := range s {
-		for _, r := range v.Roots {
-			if r.ID != "home" && !slices.Contains(out, r.ID) {
-				out = append(out, r.ID)
-			}
-		}
-	}
-	slices.Sort(out)
-	return append([]string{"home"}, out...)
-}
-
-// PlaceIDs are every shortcut id of s, each once, sorted.
-func (s Set) PlaceIDs() []string {
-	var out []string
-	for _, v := range s {
-		for _, p := range v.Places {
-			if !slices.Contains(out, p.ID) {
-				out = append(out, p.ID)
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // Built are v's home and every shortcut the company's values fill, one per
 // value of a shortcut's Which: what the company's places route answers.
 func (v Vendor) Built(values Values) []Link {
 	var out []Link
-	if home, err := v.Resolve(Target{Root: v.Home().ID}, merged(v.Values(nil, nil), values)); err == nil {
+	if home, err := v.Resolve(Target{Root: v.Home().ID}, Merged(v.Defaults, values)); err == nil {
 		out = append(out, home)
 	}
 	for _, p := range v.Places {
@@ -628,8 +573,9 @@ func (v Vendor) Built(values Values) []Link {
 	return out
 }
 
-// merged is defaults with the company's own values over them.
-func merged(defaults, values Values) Values {
+// Merged is defaults with the company's own values over them, as a home
+// that takes a default (a vendor's own host) is built.
+func Merged(defaults, values Values) Values {
 	out := Values{}
 	for k, v := range defaults {
 		out[k] = v
@@ -641,7 +587,3 @@ func merged(defaults, values Values) Values {
 	}
 	return out
 }
-
-// Merged is defaults with the company's own values over them, as a home
-// that takes a default (a vendor's own host) is built.
-func Merged(defaults, values Values) Values { return merged(defaults, values) }

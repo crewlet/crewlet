@@ -350,8 +350,7 @@ func (r *refusingRows) PutPositions(ctx context.Context, row coord.NodePositions
 func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
-	between := &readBetween{fleetRegister: n.back.Fleet}
-	n.back.Fleet = between
+	n.back.Fleet = readBetween{n.back.Fleet}
 	e, back, q := n.start(t), n.back, n.q
 	presentAsDataNode(t, e, e.id)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -405,17 +404,12 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	defer s.publishing.Unlock()
 	running.runner.GivesUpRead()
 	running.unjudged.Store(true)
-	starts := func(ctx context.Context) {
-		if ctx.Value(readsAs{}) != theJudgement {
-			return
-		}
+	starts := func() {
 		if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
 			t.Error(err)
 		}
 	}
-	between.happens.Store(&starts)
-	s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
-	between.happens.Store(nil)
+	s.judgesReadAgain(onRead(ctx, starts), running)
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("a judgement that the applier's start overtook counts: the node asks %+v", running.runner.LostRead())
 	}
@@ -437,14 +431,12 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n := openRejoinNode(t)
-			between := &readBetween{fleetRegister: n.back.Fleet}
-			n.back.Fleet = between
+			n.back.Fleet = readBetween{n.back.Fleet}
 			e, back, q := n.start(t), n.back, n.q
 			presentAsDataNode(t, e, e.id)
 			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 			s := e.core.Load().log
 			quietHeartbeat(s)
-			quietRetention(t, e) // which reads the register as well
 			running, at, last := pushBelowTheFloor(t, e, q)
 			rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
 			copyAdvancedTo(t, back, running, at, last, rows)
@@ -461,6 +453,14 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			if _, _, err := running.runner.ObserveRead(running.runner.Stance(), &statelog.LostRead{By: statelog.WitnessNode,
 				Read: statelog.HeldRecord{Generation: had.Generation, Seq: had.Seq, StoredAt: had.StoredAt}}); err != nil {
 				t.Fatal(err)
+			}
+			var overtaken atomic.Bool
+			starts := func() { // as the loop that starts beside the beat does, once
+				if !overtaken.Swap(true) {
+					if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
+						t.Error(err)
+					}
+				}
 			}
 			// One that never ticks in its place: it judges when it is asked to, and is held there until the test lets it.
 			ctx, stop := context.WithCancel(t.Context())
@@ -484,7 +484,10 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 					case <-ctx.Done():
 						return
 					}
-					s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
+					if lacks {
+						ctx = onRead(ctx, starts)
+					}
+					s.judgesReadAgain(ctx, running)
 				})
 			}()
 			defer func() { stop(); <-ended }()
@@ -501,17 +504,6 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			}
 			refuses("on the new rows, before a beat has judged them,")
 			waitUntil(t, 20*time.Second, "the loop to have started", func() bool { return !running.runner.Stance().StoredAt.IsZero() })
-			var overtaken atomic.Bool
-			starts := func(ctx context.Context) { // as the loop that starts beside the beat does, once
-				if ctx.Value(readsAs{}) == theJudgement && !overtaken.Swap(true) {
-					if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
-						t.Error(err)
-					}
-				}
-			}
-			if lacks {
-				between.happens.Store(&starts)
-			}
 			waitUntil(t, 20*time.Second, "a beat asked for once the rows are replaced", func() bool {
 				select {
 				case <-judged:
@@ -549,14 +541,12 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
-	between := &readBetween{fleetRegister: n.back.Fleet}
-	n.back.Fleet = between
+	n.back.Fleet = readBetween{n.back.Fleet}
 	e, back, q := n.start(t), n.back, n.q
 	presentAsDataNode(t, e, e.id)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	s, ctx := e.core.Load().log, t.Context()
 	quietHeartbeat(s)
-	quietRetention(t, e) // which reads the register as well
 	running, at, last := pushBelowTheFloor(t, e, q)
 	rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
 	copyAdvancedTo(t, back, running, at, last, rows)
@@ -576,19 +566,10 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	joins, goesOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	held := sync.OnceFunc(func() { close(joins); <-goesOn })
 	swaps := sync.OnceFunc(func() {
-		go func() { done <- e.rejoin(context.WithValue(s.run, readsAs{}, theSwap), s) }()
+		go func() { done <- e.rejoin(onRead(s.run, held), s) }()
 		<-joins
 	})
-	reads := func(ctx context.Context) {
-		switch ctx.Value(readsAs{}) {
-		case theJudgement:
-			swaps()
-		case theSwap:
-			held()
-		}
-	}
-	between.happens.Store(&reads)
-	s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
+	s.judgesReadAgain(onRead(ctx, swaps), running)
 	began := running.unjudged.Load()
 	running.runner.GivesUpRead() // as where the rows before held it after all
 	close(goesOn)
@@ -756,24 +737,22 @@ func standsStill(t *testing.T, s *stateLog) {
 	waitUntil(t, 20*time.Second, "the heartbeat to stand", func() bool { return len(s.heartbeatNudge) == 0 })
 }
 
-// readsAs marks a context by who reads with it ([readBetween]).
-type readsAs struct{}
+// readBetween is a register where a read under [onRead] has something else happen first.
+//
+// THE CONTEXT SAYS WHAT, not the register: the node's snapshots and its directory read it as well, whenever they are due.
+// One that took what is meant for another read would run it at the wrong moment, or wait for itself.
+type readBetween struct{ fleetRegister }
 
-const (
-	theJudgement = "the judgement"
-	theSwap      = "the swap"
-)
+type onReadKey struct{}
 
-// readBetween is a register on whose reads something else happens first, once it is told what. THAT GOES BY THE READER'S
-// CONTEXT ([readsAs]): the snapshot loop and the seat directory read this register as well.
-type readBetween struct {
-	fleetRegister
-	happens atomic.Pointer[func(context.Context)]
+// onRead is ctx for work where happens comes before each of its reads of a [readBetween].
+func onRead(ctx context.Context, happens func()) context.Context {
+	return context.WithValue(ctx, onReadKey{}, happens)
 }
 
-func (r *readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if happens := r.happens.Load(); happens != nil {
-		(*happens)(ctx)
+func (r readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
+		happens()
 	}
 	return r.fleetRegister.Positions(ctx)
 }

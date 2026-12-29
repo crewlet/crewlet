@@ -307,7 +307,7 @@ test("a partial fan-out is a callout naming the node that did not answer", async
 // A WIKI THAT DID NOT ANSWER IS NOT AN EMPTY WIKI: nothing was searched, so the
 // empty list says so and never calls itself the wiki's answer.
 test("a wiki that did not answer says so, and one that did owns its empty answer", async () => {
-  const wiki = { ...ran, backend: "confluence", hits: [] };
+  const wiki = { ...ran, backend: "acme_wiki", hits: [] };
   mount({ ...wiki, coverage: UNCOVERED });
   expect(await screen.findByText(/did not complete because the backend did not/)).toBeTruthy();
   expect(screen.queryByText(/the wiki's own answer/)).toBeNull();
@@ -341,13 +341,13 @@ test("a complete search draws no partial callout", async () => {
 test.each([
   [
     "no_scope",
-    "the confluence backend is configured but knowledge.scope lists no container",
-    "Search can’t run: the confluence backend is configured but knowledge.scope lists no container. Add spaces to knowledge.scope.",
+    "the acme_wiki backend is configured but knowledge.scope lists no container",
+    "Search can’t run: the acme_wiki backend is configured but knowledge.scope lists no container. Add spaces to knowledge.scope.",
   ],
   [
     "no_backend",
     "this company has no knowledge backend",
-    "Search can’t run: this company has no knowledge backend. Set knowledge.backend to doclet or confluence.",
+    "Search can’t run: this company has no knowledge backend. Set knowledge.backend to doclet or to the connection of an app that is a wiki.",
   ],
   // NOT A MISCONFIGURATION, so no remedy and no note: the node is indexing.
   ["building", "this node is still indexing", "Still indexing. Try again shortly."],

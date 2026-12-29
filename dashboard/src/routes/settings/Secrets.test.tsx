@@ -76,7 +76,7 @@ const body = {
 const references = {
   revision: "rev-1",
   references: [
-    { path: "integrations.jira.token", name: "GITHUB_TOKEN" },
+    { path: "integrations.desk.token", name: "GITHUB_TOKEN" },
     { path: "roles[0].mcp_env.github.GITHUB_TOKEN", name: "GITHUB_TOKEN" },
   ],
 };
@@ -336,7 +336,7 @@ test("a removal names every config field that points at the secret", async () =>
   const dialog = await openRemove("GITHUB_TOKEN");
 
   const group = screen.getByRole("group", { name: "2 fields use it" });
-  expect(group.textContent).toContain("integrations.jira.token stops working");
+  expect(group.textContent).toContain("integrations.desk.token stops working");
   expect(group.textContent).toContain("roles[0].mcp_env.github.GITHUB_TOKEN stops working");
   expect(screen.getByText("Repoint them first to keep them working.")).toBeDefined();
   // AND IT IS GATED. A referenced credential does not go on one click, nor on Enter.
@@ -706,6 +706,63 @@ test("the tiles count what the answers say, never where a value lives", async ()
   // PAGER_WEBHOOK_TOKEN has no reader in the fixture; GITHUB_TOKEN has two.
   expect(tile.textContent).toContain("1");
   expect(tile.textContent).toContain("no config field names them");
+});
+
+/** A key made as the setup of AWS was opened, which nobody finished. */
+const waiting = {
+  ...body.secrets[0]!,
+  name: "MODULE_AWS__AUTHORITY",
+  made_for: { connection: "aws", title: "AWS", name: "AWS" },
+};
+
+/** The screen over that key and the two others, `read` by those fields of the company. */
+const withWaiting = (read: { path: string; name: string }[] = []) =>
+  stubLoaded((path) => {
+    if (path === "/secrets") return ok({ secrets: [waiting, ...body.secrets] });
+    if (path !== "/config/references") return null;
+    return ok({ ...references, references: [...references.references, ...read] });
+  });
+
+// A KEY MADE FOR A SETUP NOBODY FINISHED IS NOT ONE NOBODY NEEDS: no field reads it yet, so it
+// stood among the forgotten ones, to be cleared out. Mutation: count it as read by nothing, or
+// leave out of the removal what was run at the app with it.
+test("a key made for an unfinished setup says which, and what removing it does", async () => {
+  withWaiting();
+  render(<Secrets />);
+  expect(await screen.findByText("Setup of AWS")).toBeTruthy();
+  const tile = screen.getByText("Read by nothing").closest(".crewlet-statcard")!;
+  expect(tile.querySelector(".crewlet-statcard__number")?.textContent).toBe("1");
+
+  const dialog = await openRemove("MODULE_AWS__AUTHORITY");
+  for (const said of [
+    "Crewlet made this key for the setup of AWS, which isn’t finished.",
+    "You can remove it while AWS isn’t connected: Crewlet makes a new one when the setup is opened again.",
+    "If you already used what the setup gave you for AWS, use the new one there afterwards: the old one carries this key.",
+  ]) {
+    expect(dialog.textContent).toContain(said);
+  }
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  expect(dialog.textContent).not.toContain("Nothing uses it.");
+});
+
+// ONCE A FIELD READS IT THE FIELD SAYS WHAT IT IS FOR, and removing it breaks that field.
+test("a key a field reads is that field's, whatever it was made for", async () => {
+  withWaiting([{ path: "integrations.aws", name: "MODULE_AWS__AUTHORITY" }]);
+  render(<Secrets />);
+  await screen.findByText("MODULE_AWS__AUTHORITY");
+  expect(screen.queryByText("Setup of AWS")).toBeNull();
+  const dialog = await openRemove("MODULE_AWS__AUTHORITY");
+  expect(dialog.textContent).toContain("integrations.aws stops working");
+  expect(dialog.textContent).not.toContain("You can remove it");
+});
+
+test("the key's own answer says what it waits for", async () => {
+  withWaiting();
+  render(<Secrets name="MODULE_AWS__AUTHORITY" />);
+  expect(
+    await screen.findByText(/^Nothing yet\. Crewlet made this key for the setup of AWS/),
+  ).toBeTruthy();
+  expect(screen.getByText(/^You can remove it while AWS isn’t connected/)).toBeTruthy();
 });
 
 // AND AN UNANSWERED CHECK IS NOT A COUNT: every name would read as unread.

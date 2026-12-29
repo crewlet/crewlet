@@ -9,11 +9,8 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions) and is drawn under the vendor's exact
- * name, which `options` carries. Jira's and
- * Confluence's lists are read live from the vendor, so no list of them lives
- * here. A lane with no levels has permissions, one at a time.
+ * and is drawn under the vendor's exact name, which `options` carries. A list
+ * may be read live from the vendor, so none lives here. A lane with no levels has permissions, one at a time.
  */
 
 import type { GrowthBilledAccount } from "./growth.ts";
@@ -21,18 +18,14 @@ import type { GrowthBilledAccount } from "./growth.ts";
 /** How much of one permission is held. Absent from a map means No access. */
 export type PermissionLevel = "read" | "write";
 
-/** "external" on a lane the engine does not provision for the company. */
-type AccessManaged = "external";
-
 /** Who wrote the company document instead of the dashboard: the Kubernetes operator. */
 type AccessManagedBy = "operator";
 
 /**
- * Whether Crewlet minted and sealed a seat's credential, it was provided from
- * outside Crewlet, or Crewlet issues it at use and never seals it (a token
+ * Whether Crewlet minted and sealed a seat's credential, or issues it at use and never seals it (a token
  * that lasts an hour, issued by each node for its own runs).
  */
-type AccessCredentialSource = "minted" | "external" | "issued";
+type AccessCredentialSource = "minted" | "issued";
 
 /** Who turned an account off: this engine, or somebody at the vendor by hand. */
 type AccessDisabledBy = "crewlet" | "hand";
@@ -49,11 +42,9 @@ interface AccessLevel {
   id: string;
   /** The vendor's exact name. */
   name: string;
-  /** A role the company defined at the vendor rather than one the vendor ships. */
-  custom?: boolean;
   /** An administration grant: raising a seat to it asks for a fresh step-up (D10). */
   administers?: boolean;
-  /** What a seat on it then sees, where the name alone does not say (product access only). */
+  /** What a seat on it then sees, where the name alone does not say. */
   note?: string;
   /** Why no seat can be given it yet: offered disabled, with this as the reason. */
   unavailable?: string;
@@ -119,7 +110,7 @@ export const GRANT_REQUEST_OPTION_PREFIX = "grant-r";
 export interface AccessGrantRequest {
   id: string;
   kind: string;
-  /** The product: an integration's kind, `jira` or `confluence`, or a module's connection. */
+  /** The product: an integration's kind, or a module's connection. */
   lane: string;
   handle: string;
   permission: string;
@@ -162,7 +153,7 @@ export interface AccessOptions {
   scope?: string[];
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
-   * where the two differ (a Jira project's key). Absent where the
+   * where the two differ (a project's key). Absent where the
    * identifier is the name.
    */
   scope_names?: Record<string, string>;
@@ -212,29 +203,6 @@ export interface AccessOptions {
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
   /**
-   * The `mcp_servers` entry a per-seat tool server for this lane is started
-   * from, where one takes the seat's credential; absent where none does.
-   */
-  tool_server?: string;
-  /**
-   * The lane's access is a SET of levels rather than one (Confluence's space
-   * permissions by operation, on a site without space roles): a seat's level
-   * is the chosen ids, sorted and space-separated.
-   */
-  multiple?: boolean;
-  /**
-   * On a `multiple` lane, the level every other level in a set needs, so a set
-   * naming any level holds this one too: Confluence's View (`read:space`).
-   * The engine refuses a set without it. Absent where no level is required.
-   */
-  required_level?: string;
-  /**
-   * "external" where the engine does not provision this lane for the company:
-   * a seat's switch still binds its tool to the credential, and its access is
-   * managed outside Crewlet.
-   */
-  managed?: AccessManaged;
-  /**
    * Every permission a seat may be granted beside its level, from the
    * vendor's live catalogue; absent on a lane that takes no grants.
    */
@@ -271,7 +239,7 @@ export interface AccessDesired {
 /** A seat's credential: the engine-owned variable it is sealed in, and when. Never the value. */
 interface AccessCredential {
   variable: string;
-  /** Further variables the same credential seals (an Atlassian account address). */
+  /** Further variables the same credential seals. */
   others?: string[];
   /** The vendor's own id for it, where a later change deletes it by that. */
   id?: string;
@@ -395,9 +363,8 @@ interface AccessSync {
   error?: AccessFailure;
 }
 
-/** Whether the seat can use its credential through a tool right now.
- *  `server_off`: every tool server reading the credential is turned off. */
-type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_off" | "off";
+/** Whether the seat can use its credential through a tool right now. */
+type AccessToolState = "builtin" | "waiting" | "off";
 
 /**
  * One seat's lane as one word, computed by the engine once so the Agents tab
@@ -412,6 +379,7 @@ export type AccessLaneStatus =
   | "in_sync"
   | "off_account_kept"
   | "off"
+  | "unconnected"
   | "departed";
 
 /**
@@ -500,6 +468,8 @@ export interface AccessAnswer {
   name: string;
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
+  /** The company has the integration off, or never set it up: an agent that is on waits for it. */
+  unconnected: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
@@ -570,8 +540,6 @@ export interface AccessRefusal {
   detail: string;
   /** What the lane offers instead, where it lists them. */
   offered?: string[];
-  /** The level every other level in a set needs, where the refusal is its absence. */
-  required?: string;
 }
 
 /**

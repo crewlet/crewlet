@@ -49,8 +49,8 @@ closed catalogue, and the grant is made only by a person who previewed it.**
   write needs Contents at Read and write, since a workflow change is a push),
   the grant merges what the agent lacks of both and says so, so a granted
   request is one the document admits.
-- **An integration's levels are not in the catalogue.** A level at Jira,
-  Datadog, AWS or any other vendor is a role that replaces the agent's role
+- **An integration's levels are not in the catalogue.** A level at a
+  vendor is a role that replaces the agent's role
   there, not one more permission beside it. Administering is not the reason:
   the catalogue holds two administration grants, Contents and Workflows at
   Read and write, which the config entity write applies behind the same

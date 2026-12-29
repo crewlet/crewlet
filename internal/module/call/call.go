@@ -303,6 +303,26 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return nil, failed
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return c.weigh(p, resp, came, failed)
+}
+
+// SendRecorded is what [Caller.Send] would make of resp, had the vendor given it to r. It
+// signs and sends nothing, and asks nobody for a credential.
+func (c *Caller) SendRecorded(ctx context.Context, r *module.Request, to For, resp *http.Response) (*Answer, error) {
+	p, err := c.fill(ctx, r, to, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c.connection, err)
+	}
+	answer, failed := c.weigh(p, resp, c.now(), &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends})
+	if failed != nil {
+		return nil, failed
+	}
+	return answer, nil
+}
+
+// weigh reads the vendor's answer to p, which came at came, and says by the definition what
+// it is. failed is what is known of a no so far.
+func (c *Caller) weigh(p *prepared, resp *http.Response, came time.Time, failed *Error) (*Answer, *Error) {
 	failed.Status = resp.StatusCode
 	raw, err := io.ReadAll(io.LimitReader(&roomed{from: resp.Body, room: p.room}, maxAnswer+1))
 	full, isFull := errors.AsType[*noRoom](err)

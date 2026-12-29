@@ -211,8 +211,10 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	ask.Discard = true
 	plan, err := e.Reanchor(t.Context(), ask)
-	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil {
-		t.Fatalf("the answer = %+v (%v), want case %s in generation %d", plan, err, statelog.ReanchorServed, before.Generation)
+	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil ||
+		plan.ReadBefore.String() != lost.Read.String() {
+		t.Fatalf("the answer = %+v (%v), want case %s in generation %d, naming %s", plan, err, statelog.ReanchorServed,
+			before.Generation, lost.Read)
 	}
 	if again := running.runner.LostRead(); again != nil {
 		t.Fatalf("answered, it asks %+v", again)
@@ -498,7 +500,7 @@ email:
 				t.Logf("email %d: %v", i, last)
 			}
 		}()
-		waitUntil(t, 20*time.Second, "an email to be accepted", func() bool {
+		waitUntil(t, emailsWithin, "an email to be accepted", func() bool {
 			var s email.Standing
 			s, last = emailBook(t, e).Take(t.Context(), mail)
 			return last == nil && s.State == email.StateAccepted
@@ -531,6 +533,11 @@ email:
 	quietRetention(t, a)
 	servesEveryLog(t, "the other node", a)
 	n.drops(t, false)
+	// SOMEBODY HAS LIFTED THE STOP OF THIS LOSS BEFORE, or the second look of either node stops email itself, five seconds
+	// after its first, and where the questions about the other logs take longer the answer finds that one.
+	if err := tellEmailLoss(t.Context(), a.backends.Fleet, coord.EmailLoss{Upto: time.Now(), Stopped: true}); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	stands := func() coord.EmailStop {
@@ -1931,6 +1938,8 @@ func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
 	asks := func() *statelog.LostRead {
 		t.Helper()
+		s.publishing.Lock() // as a beat does, which judges too
+		defer s.publishing.Unlock()
 		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
 			t.Fatal(err)
 		}

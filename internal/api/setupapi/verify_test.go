@@ -4,99 +4,65 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
-	"github.com/crewlet/crewlet/internal/api/setupapi"
-	"github.com/crewlet/crewlet/internal/atlassianhost"
-	"github.com/crewlet/crewlet/internal/config"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
-	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// inertProbes is a probe for every kind that answers works and asks nothing,
-// for a case that is not about checking a credential.
-func inertProbes() map[integration.Kind]setup.Probe {
-	out := make(map[integration.Kind]setup.Probe, len(integration.Kinds))
-	for _, kind := range integration.Kinds {
-		out[kind] = func(context.Context, setup.Check) (setup.Verdict, error) {
-			return setup.Works("inert"), nil
-		}
-	}
-	return out
+// deskVendor is the made-up desk's vendor: what it answers a check, and the two
+// keys each request came with.
+type deskVendor struct {
+	URL string
+
+	mu    sync.Mutex
+	asked []string
 }
 
-// seenCheck is what one probe call was handed, read out of the Value
-// function while the call was live.
-type seenCheck struct {
-	field    string
-	values   map[string]string
-	declared atlassianhost.Deployment
-}
-
-// recordingProbe answers a fixed verdict and remembers every check.
-type recordingProbe struct {
-	mu      sync.Mutex
-	verdict setup.Verdict
-	err     error
-	// read are the fields each call reads through Value.
-	read  []string
-	calls []seenCheck
-}
-
-func (p *recordingProbe) probe(_ context.Context, check setup.Check) (setup.Verdict, error) {
-	seen := seenCheck{field: check.Field, values: map[string]string{}, declared: check.Declared}
-	for _, field := range append([]string{check.Field}, p.read...) {
-		seen.values[field] = check.Value(field)
-	}
-	p.mu.Lock()
-	p.calls = append(p.calls, seen)
-	p.mu.Unlock()
-	return p.verdict, p.err
-}
-
-func (p *recordingProbe) seen(t *testing.T) seenCheck {
+// newDeskVendor answers every request status and body.
+func newDeskVendor(t *testing.T, status int, body string) *deskVendor {
 	t.Helper()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.calls) != 1 {
-		t.Fatalf("the probe was asked %d times, want once", len(p.calls))
-	}
-	return p.calls[0]
+	v := &deskVendor{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v.mu.Lock()
+		v.asked = append(v.asked, r.Header.Get("X-Api-Key")+" "+r.Header.Get("X-Audit-Key"))
+		v.mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	v.URL = srv.URL
+	return v
 }
 
-// withProbe rebuilds the surface's service with probe answering kind and the
-// inert one answering every other.
-func (s *surface) withProbe(t *testing.T, kind integration.Kind, probe setup.Probe) {
+// keys is the key and the audit key of every request, in order.
+func (v *deskVendor) keys() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.asked)
+}
+
+// deskAt is a company connected to the desk at vendor, on the plan with an audit
+// key, both its keys stored.
+func deskAt(t *testing.T, vendor *deskVendor) *surface {
 	t.Helper()
-	probes := inertProbes()
-	probes[kind] = probe
-	s.mux = http.NewServeMux()
-	s.setup = newService(t, setupapi.Options{
-		Config: s.config, Secrets: s.vault,
-		Resolve:        s.vault.get,
-		Status:         s.status,
-		Probes:         probes,
-		Now:            func() time.Time { return pinned },
-		WebhookBase:    s.webhookBase,
-		WebhookBaseKey: s.webhookBaseKey,
-	})
-	mount(t, s.mux, s.setup, s.config)
+	s := installed(t, "")
+	s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "`+vendor.URL+`",
+		"plan": "pro", "key": "stored-key", "audit_key": "stored-audit"}}`)
+	return s
 }
 
 // snapshot is every value the vault holds.
@@ -113,21 +79,6 @@ func (v *vault) put(t *testing.T, name, value string) {
 	}
 }
 
-// jiraDoc is a company that has connected Jira, with both secrets in the
-// sealed store.
-const jiraDoc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "jira": {"url": "https://acme.atlassian.net", "email": "ops@example.com",
-             "webhook_secret": "${JIRA_WEBHOOK_SECRET}", "token": "${JIRA_TOKEN}"}
-  },
-  "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"},
-    {"name": "CTO", "handle": "cto", "llm": "zulu"}
-  ]
-}`
-
 func verifyBody(field, value string, extra string) string {
 	body := `{"field": "` + field + `", "value": "` + value + `"`
 	if extra != "" {
@@ -136,25 +87,28 @@ func verifyBody(field, value string, extra string) string {
 	return body + "}"
 }
 
-// THE PROBE'S VERDICT IS THE ANSWER, whole, as a 200: a refusal and an
+// WHAT THE VENDOR SAID IS THE ANSWER, whole, as a 200: a refusal and an
 // outage at the vendor are what the check found, not a failure of the route.
-func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
+func TestAVerifyAnswersWhatTheVendorSaid(t *testing.T) {
 	t.Parallel()
-	for _, want := range []setup.Verdict{
-		setup.Works("Works. The token is valid.",
-			setup.Fact{Label: "Organization", Value: "Acme"},
-			setup.Warning{Title: "It is broad.", Action: "Narrow it."}),
-		setup.Refused("Jira refused it.", setup.SaidBy("Jira", "Forbidden")),
-		setup.Unreachable("Jira did not answer."),
+	for _, c := range []struct {
+		status int
+		body   string
+		want   setup.Verdict
+	}{
+		{http.StatusOK, `{"key": {"ends_at": "2020-01-02T00:00:00Z"}}`, setup.Works("Works. Acme Desk accepts it.",
+			setup.Fact{Label: "Expires", Value: "2020-01-02"},
+			setup.Warning{Title: "Its expiry date has passed.", Action: "Create its replacement now."})},
+		{http.StatusUnauthorized, `{"error": "No such key"}`,
+			setup.Refused("Acme Desk refused it.", setup.SaidBy("Acme Desk", "No such key"))},
+		{http.StatusServiceUnavailable, "",
+			setup.Unreachable("Acme Desk could not answer, so it could not say whether this works.")},
 	} {
-		t.Run(string(want.Outcome), func(t *testing.T) {
+		t.Run(string(c.want.Outcome), func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
-			s.seed(t)
-			probe := &recordingProbe{verdict: want}
-			s.withProbe(t, integration.KindJira, probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-				verifyBody("token", "a-jira-token", `"values": {"webhook_secret": "a-typed-secret"}`), nil)
+			vendor := newDeskVendor(t, c.status, c.body)
+			res := installed(t, "").do(t, http.MethodPost, "/setup/integrations/desk/verify",
+				verifyBody("key", "sk-1", `"values": {"url": "`+vendor.URL+`"}`), nil)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
@@ -162,8 +116,8 @@ func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 			if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("answered %+v, want %+v", got, want)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("answered %+v, want %+v", got, c.want)
 			}
 			for field := range decode(t, res) {
 				if !slices.Contains([]string{"outcome", "summary", "facts", "warnings"}, field) {
@@ -178,11 +132,8 @@ func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 // reconcile finding: a check is a read the vendor answers.
 func TestAVerifyWritesNothing(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraDoc)
-	s.vault.put(t, "JIRA_WEBHOOK_SECRET", "stored-secret")
-	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindJira, probe.probe)
+	vendor := newDeskVendor(t, http.StatusOK, `{}`)
+	s := deskAt(t, vendor)
 
 	before, err := s.configs.List(t.Context(), 100, 0)
 	if err != nil {
@@ -190,13 +141,19 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	}
 	active := s.active(t)
 	sealed := s.vault.snapshot()
+	row, _ := s.status.get("desk")
 
 	for _, body := range []string{
-		verifyBody("token", "a-new-token", ""),
-		verifyBody("webhook_secret", "a-typed-secret", ""),
+		verifyBody("key", "a-new-key", ""),
+		verifyBody("key", "a-new-key", `"values": {"audit_key": "a-typed-secret"}`),
 	} {
-		if res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify", body, nil); res.Code != http.StatusOK {
+		res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", body, nil)
+		if res.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", res.Code, res.Body)
+		}
+		// AND THE CHECKED VALUE NEVER COMES BACK.
+		if strings.Contains(res.Body.String(), "a-new-key") || strings.Contains(res.Body.String(), "a-typed-secret") {
+			t.Errorf("the answer carries the checked value: %s", res.Body)
 		}
 	}
 
@@ -213,68 +170,30 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	if got := s.vault.snapshot(); !maps.Equal(got, sealed) {
 		t.Errorf("a check changed the sealed store: %v, was %v", got, sealed)
 	}
-	if _, recorded := s.status.get(integration.KindJira); recorded {
-		t.Error("a check wrote a reconcile row")
-	}
-	// AND THE CHECKED VALUE NEVER COMES BACK.
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "a-new-token", ""), nil)
-	if strings.Contains(res.Body.String(), "a-new-token") {
-		t.Errorf("the answer carries the checked value: %s", res.Body)
+	if got, _ := s.status.get("desk"); !reflect.DeepEqual(got, row) {
+		t.Errorf("a check changed the reconcile row to %+v, from %+v", got, row)
 	}
 }
 
 // EVERY FIELD THE PERSON DID NOT TYPE IS READ THE WAY THE WRITE WOULD READ IT:
-// what the document holds, resolved through the store, else the default. A
-// token changed on a working integration is checked against the address and
-// the other token already in force.
+// what the document holds, resolved through the store. A key changed on a
+// working integration is checked at the address and with the other key already
+// in force, and a typed value wins over the stored one.
 func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraDoc)
-	s.vault.put(t, "JIRA_WEBHOOK_SECRET", "stored-secret")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "webhook_secret"}}
-	s.withProbe(t, integration.KindJira, probe.probe)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "typed-token", ""), nil)
-	if res.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", res.Code, res.Body)
-	}
-	seen := probe.seen(t)
-	for field, want := range map[string]string{
-		"token": "typed-token", "url": "https://acme.atlassian.net", "webhook_secret": "stored-secret",
-	} {
-		if seen.values[field] != want {
-			t.Errorf("Value(%q) = %q, want %q", field, seen.values[field], want)
+	first, second := newDeskVendor(t, http.StatusOK, `{}`), newDeskVendor(t, http.StatusOK, `{}`)
+	s := deskAt(t, first)
+	for _, also := range []string{"", `"values": {"url": "` + second.URL + `", "audit_key": "typed-audit"}`} {
+		res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", verifyBody("key", "typed-key", also), nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", res.Code, res.Body)
 		}
 	}
-
-	// AND A TYPED VALUE WINS over the stored one.
-	typed := newSurface(t)
-	typed.seedDocument(t, jiraDoc)
-	typed.vault.put(t, "JIRA_WEBHOOK_SECRET", "stored-secret")
-	again := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "webhook_secret"}}
-	typed.withProbe(t, integration.KindJira, again.probe)
-	typed.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "typed-token", `"values": {"url": "https://other.atlassian.net", "webhook_secret": "typed-secret"}`), nil)
-	if got := again.seen(t).values; got["url"] != "https://other.atlassian.net" || got["webhook_secret"] != "typed-secret" {
-		t.Errorf("the typed values were not what was checked: %v", got)
+	if got := first.keys(); !slices.Equal(got, []string{"typed-key stored-audit"}) {
+		t.Errorf("with nothing else typed, the stored address was asked with %q", got)
 	}
-}
-
-// AND WHERE THE DOCUMENT HOLDS NOTHING, THE FIELD'S DEFAULT, which is what the
-// form shows and a first connect would write.
-func TestAVerifyFallsBackToTheFieldsDefault(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"deployment"}}
-	s.withProbe(t, integration.KindAtlassian, probe.probe)
-	s.do(t, http.MethodPost, "/setup/integrations/atlassian/verify",
-		verifyBody("api_key", "typed", ""), nil)
-	if got := probe.seen(t).values["deployment"]; got != config.AtlassianCloud {
-		t.Errorf("deployment = %q, want the field's default", got)
+	if got := second.keys(); !slices.Equal(got, []string{"typed-key typed-audit"}) {
+		t.Errorf("the typed address was asked with %q", got)
 	}
 }
 
@@ -284,23 +203,21 @@ func TestAVerifyFallsBackToTheFieldsDefault(t *testing.T) {
 // key that may be fine.
 func TestAVerifyResolvesAReferenceAndRefusesOneNamingNothing(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-	s.vault.put(t, "SPARE_JIRA_TOKEN", "the-spare-token")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"webhook_secret"}}
-	s.withProbe(t, integration.KindJira, probe.probe)
+	vendor := newDeskVendor(t, http.StatusOK, `{}`)
+	s := deskAt(t, vendor)
+	s.vault.put(t, "SPARE_DESK_KEY", "the-spare-key")
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "${SPARE_JIRA_TOKEN}", `"values": {"webhook_secret": "  ${SPARE_JIRA_TOKEN} "}`), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		verifyBody("key", "${SPARE_DESK_KEY}", `"values": {"audit_key": "  ${SPARE_DESK_KEY} "}`), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
-	if got := probe.seen(t).values; got["token"] != "the-spare-token" || got["webhook_secret"] != "the-spare-token" {
-		t.Errorf("the references were not resolved: %v", got)
+	if got := vendor.keys(); !slices.Equal(got, []string{"the-spare-key the-spare-key"}) {
+		t.Errorf("the references were not resolved: %q", got)
 	}
 
-	missing := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "${NO_SUCH_SECRET}", ""), nil)
+	missing := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		verifyBody("key", "${NO_SUCH_SECRET}", ""), nil)
 	if missing.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d: %s", missing.Code, missing.Body)
 	}
@@ -312,54 +229,26 @@ func TestAVerifyResolvesAReferenceAndRefusesOneNamingNothing(t *testing.T) {
 }
 
 // A FIELD NOTHING CAN CHECK AHEAD answers its own sentence, and no vendor is
-// asked: a signing secret is proved by the first delivery the vendor signs.
+// asked: SSH's authority is proved by each server that trusts it.
 func TestAnUncheckableFieldAnswersItsNoteAndAsksNoVendor(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindJira, probe.probe)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("webhook_secret", "a-typed-secret", ""), nil)
+	typed, err := setup.ShapeSSHCertificateAuthority.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendor := newDeskVendor(t, http.StatusOK, `{}`)
+	res := deskAt(t, vendor).do(t, http.MethodPost, "/setup/integrations/ssh/verify",
+		verifyBody("certificate_authority", strings.ReplaceAll(typed, "\n", `\n`), ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	got := decode(t, res)
 	if got["outcome"] != string(setup.VerifyUnchecked) ||
-		got["summary"] != "Jira proves it with the first delivery it signs." {
+		got["summary"] != "Each server proves it with Test connection." {
 		t.Errorf("answered %v", got)
 	}
-	if len(probe.calls) != 0 {
-		t.Errorf("a vendor was asked about a field it cannot check: %+v", probe.calls)
-	}
-}
-
-// THE COMPANY'S ATLASSIAN DECLARATION TRAVELS WITH THE CHECK, because Jira's
-// and Confluence's REST version and credential scheme follow it.
-func TestAVerifyCarriesTheDeclaredAtlassianDeployment(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "atlassian": {"deployment": "data_center"},
-    "jira": {"url": "https://jira.acme.internal", "token": "${JIRA_TOKEN}",
-             "webhook_secret": "${JIRA_WEBHOOK_SECRET}"}
-  },
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-}`)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url"}}
-	s.withProbe(t, integration.KindJira, probe.probe)
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "a-pat", ""), nil)
-	if res.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", res.Code, res.Body)
-	}
-	seen := probe.seen(t)
-	if seen.declared != atlassianhost.DataCenter || seen.values["url"] != "https://jira.acme.internal" {
-		t.Errorf("the probe was handed %+v", seen)
+	if asked := vendor.keys(); len(asked) != 0 {
+		t.Errorf("a vendor was asked about a field it cannot check: %q", asked)
 	}
 }
 
@@ -375,33 +264,33 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	}{
 		{"an unknown kind", "/setup/integrations/zendesk/verify",
 			verifyBody("token", "x", ""), http.StatusNotFound, httpjson.CodeUnknownKind},
-		{"a field the kind does not take", "/setup/integrations/jira/verify",
+		{"a field the kind does not take", "/setup/integrations/desk/verify",
 			verifyBody("password", "x", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field nothing checks on its own", "/setup/integrations/jira/verify",
-			verifyBody("email", "ops@example.com", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field with no check and no note", "/setup/integrations/jira/verify",
-			verifyBody("site_url", "https://acme.atlassian.net", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"an empty value", "/setup/integrations/jira/verify",
-			verifyBody("token", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"no field", "/setup/integrations/jira/verify",
+		{"a field nothing checks on its own", "/setup/integrations/desk/verify",
+			verifyBody("url", "https://desk.example.com", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"a field with no check and no note", "/setup/integrations/desk/verify",
+			verifyBody("owner", "ops@example.com", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"an empty value", "/setup/integrations/desk/verify",
+			verifyBody("key", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"no field", "/setup/integrations/desk/verify",
 			`{"value": "x"}`, http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a form value the kind does not take", "/setup/integrations/jira/verify",
-			verifyBody("token", "x", `"values": {"region": "eu"}`),
+		{"a form value the kind does not take", "/setup/integrations/desk/verify",
+			verifyBody("key", "x", `"values": {"region": "eu"}`),
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a per-seat field asked of the company", "/setup/integrations/desk/verify",
 			verifyBody("token", "pat-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a seat that takes no setup", "/setup/integrations/desk/verify",
 			verifyBody("token", "pat-1", `"seat": "nobody"`), http.StatusNotFound,
 			httpjson.CodeInvalidInput},
-		{"an unknown key", "/setup/integrations/jira/verify",
-			`{"field": "token", "value": "x", "store": true}`,
+		{"an unknown key", "/setup/integrations/desk/verify",
+			`{"field": "key", "value": "x", "store": true}`,
 			http.StatusBadRequest, httpjson.CodeInvalidBody},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			vendor := newDeskVendor(t, http.StatusOK, `{}`)
 			s := staffed(t, "false")
-			probe := &recordingProbe{verdict: setup.Works("Works.")}
-			s.withProbe(t, integration.KindJira, probe.probe)
+			s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
@@ -409,8 +298,8 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 			if got := decode(t, res)["error"]; got != string(c.code) {
 				t.Errorf("error = %v, want %s", got, c.code)
 			}
-			if len(probe.calls) != 0 {
-				t.Errorf("a vendor was asked about a refused request: %+v", probe.calls)
+			if asked := vendor.keys(); len(asked) != 0 {
+				t.Errorf("a vendor was asked about a refused request: %q", asked)
 			}
 		})
 	}
@@ -421,8 +310,8 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 func TestAVerifyWithNoActiveRevisionIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-		verifyBody("token", "x", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		verifyBody("key", "x", ""), nil)
 	if res.Code != http.StatusConflict ||
 		decode(t, res)["error"] != string(httpjson.CodeNoActiveRevision) {
 		t.Fatalf("answered %d %s, want 409 no_active_revision", res.Code, res.Body)
@@ -430,117 +319,64 @@ func TestAVerifyWithNoActiveRevisionIsRefused(t *testing.T) {
 }
 
 // WHAT THE ENGINE DECIDES, as distinct from what the vendor does: a check the
-// inputs cannot make is the request's fault with the probe's own sentence, and
-// a probe's fault or an outcome this build does not know is the engine's.
-func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
+// inputs cannot make is the request's fault with the check's own sentence, and
+// a check this node could not start is the engine's, whose words stay in the log.
+func TestAChecksOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name   string
-		probe  *recordingProbe
-		status int
-		detail string
-	}{
-		{"unusable input", &recordingProbe{err: setup.Unusable(
-			"Jira checks the token at its address.")},
-			http.StatusBadRequest, "Jira checks the token at its address."},
-		{"a wiring fault", &recordingProbe{err: setup.NotCheckable("Jira", "token")},
-			http.StatusInternalServerError, ""},
-		{"an engine fault", &recordingProbe{err: errors.New("boom")},
-			http.StatusInternalServerError, ""},
-		{"an unknown outcome", &recordingProbe{verdict: setup.Verdict{Outcome: "maybe"}},
-			http.StatusInternalServerError, ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			s := newSurface(t)
-			s.seed(t)
-			s.withProbe(t, integration.KindJira, c.probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
-				verifyBody("token", "x", ""), nil)
-			if res.Code != c.status {
-				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
-			}
-			if c.detail != "" && decode(t, res)["detail"] != c.detail {
-				t.Errorf("detail = %v, want %q", decode(t, res)["detail"], c.detail)
-			}
-			if strings.Contains(res.Body.String(), "boom") {
-				t.Errorf("an engine fault reached the caller: %s", res.Body)
-			}
-		})
+	missing := installed(t, "").do(t, http.MethodPost, "/setup/integrations/desk/verify", verifyBody("key", "x", ""), nil)
+	if missing.Code != http.StatusBadRequest || decode(t, missing)["detail"] != "Fill in Address first." {
+		t.Errorf("a check with no address = %d %s, want 400 naming it", missing.Code, missing.Body)
 	}
-}
-
-// A PROBE SET MISSING A KIND IS REFUSED BY NAME at construction, because the
-// Test button on that integration's form would otherwise answer 500.
-func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
-	t.Parallel()
-	probes := inertProbes()
-	delete(probes, integration.KindJira)
-	cfg := newConfigSurface(t).svc
-	v := &vault{}
-	_, err := setupapi.New(setupapi.Options{
-		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
-		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
-		Means:       noMeans,
-		Sink:        func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
-		Status:      &statusStore{},
-		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
-		WebhookBaseKey: oneListener, Access: &fakeAccess{}, SSHTests: coordmemory.NewFleet(), SSH: &fakeSSHAccess{},
-		FleetTime: fleettime.New(nil, nil),
-	})
-	if err == nil || !strings.Contains(err.Error(), "jira") {
-		t.Fatalf("a probe set without jira built a surface: %v", err)
+	// Its module's program makes the check, and the fixture runs none.
+	fault := staffedBy(t, programmedDigest, "false").do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		verifyBody("key", "x", ""), nil)
+	if fault.Code != http.StatusInternalServerError || strings.Contains(fault.Body.String(), "fixture") {
+		t.Errorf("an engine's fault = %d %s, want 500 and none of its words", fault.Code, fault.Body)
 	}
 }
 
 // EVERY CREDENTIAL A FORM SHOWS IS EITHER CHECKABLE OR SAYS WHEN IT IS
 // PROVED. A secret that is neither is a field whose Test button answers a
 // blank sentence, and the form cannot tell the person when to expect an
-// answer. Walked over what the surface SERVES, for both Atlassian
-// deployments (each drops the other's fields), so a field added to any
-// vendor's list is held to the same line.
+// answer. Walked over what the surface SERVES, for every integration of the
+// engine's own and a module's, so a field added to a list is held to the same line.
 func TestEveryCredentialIsCheckableOrSaysWhenItIsProved(t *testing.T) {
 	t.Parallel()
-	dataCenter := strings.Replace(companyDoc, `"providers"`,
-		`"integrations": {"atlassian": {"deployment": "data_center"}}, "providers"`, 1)
 	seen := 0
-	for _, doc := range []string{companyDoc, dataCenter} {
-		s := newSurface(t)
-		s.seedDocument(t, doc)
-		for _, kind := range integration.Kinds {
-			res := s.do(t, http.MethodGet, "/setup/integrations/"+string(kind), "", nil)
-			if res.Code != http.StatusOK {
-				t.Fatalf("%s: %d %s", kind, res.Code, res.Body)
-			}
-			state := decode(t, res)
-			lists := [][]any{}
-			if rows, ok := state["requirements"].([]any); ok {
+	s := staffed(t, "true")
+	for _, kind := range append([]integration.Kind{"desk"}, integration.Kinds...) {
+		res := s.do(t, http.MethodGet, "/setup/integrations/"+string(kind), "", nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", kind, res.Code, res.Body)
+		}
+		state := decode(t, res)
+		lists := [][]any{}
+		if rows, ok := state["requirements"].([]any); ok {
+			lists = append(lists, rows)
+		}
+		seats, _ := state["seats"].([]any)
+		for _, row := range seats {
+			seat, _ := row.(map[string]any)
+			if rows, ok := seat["requirements"].([]any); ok {
 				lists = append(lists, rows)
 			}
-			seats, _ := state["seats"].([]any)
-			for _, row := range seats {
-				seat, _ := row.(map[string]any)
-				if rows, ok := seat["requirements"].([]any); ok {
-					lists = append(lists, rows)
+		}
+		for _, rows := range lists {
+			for _, row := range rows {
+				r, _ := row.(map[string]any)
+				if r["kind"] != string(setup.KindSecret) || r["hidden"] == true {
+					continue
 				}
-			}
-			for _, rows := range lists {
-				for _, row := range rows {
-					r, _ := row.(map[string]any)
-					if r["kind"] != string(setup.KindSecret) || r["hidden"] == true {
-						continue
-					}
-					seen++
-					checkable := r["checkable"] == true
-					note, _ := r["check_note"].(string)
-					switch {
-					case checkable && note != "":
-						t.Errorf("%s.%s is checkable and carries a note saying it is not",
-							kind, r["field"])
-					case !checkable && strings.TrimSpace(note) == "":
-						t.Errorf("%s.%s is neither checkable nor says when it is proved",
-							kind, r["field"])
-					}
+				seen++
+				checkable := r["checkable"] == true
+				note, _ := r["check_note"].(string)
+				switch {
+				case checkable && note != "":
+					t.Errorf("%s.%s is checkable and carries a note saying it is not",
+						kind, r["field"])
+				case !checkable && strings.TrimSpace(note) == "":
+					t.Errorf("%s.%s is neither checkable nor says when it is proved",
+						kind, r["field"])
 				}
 			}
 		}
@@ -566,25 +402,17 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 		// secret is the credential's text, which no answer may carry.
 		secret string
 	}{
-		{"a wrapped paste", integration.KindJira,
-			verifyBody("token", "jira_wrapped paste", ""), "token", "1 space", "wrapped"},
+		{"a wrapped paste", "desk",
+			verifyBody("key", "desk_wrapped paste", ""), "key", "1 space", "wrapped"},
 		{"a value its shape refuses", integration.KindSSH,
 			verifyBody("certificate_authority", "no-key-at-all", ""), "certificate_authority", "not an SSH certificate authority", "no-key-at-all"},
-		{"another field typed with a space", integration.KindJira,
-			verifyBody("token", "jira_fine_token", `"values": {"webhook_secret": "typed secret"}`),
-			"webhook_secret", "1 space", "jira_fine"},
+		{"another field typed with a space", "desk",
+			verifyBody("key", "desk_fine_key", `"values": {"audit_key": "typed secret"}`),
+			"audit_key", "1 space", "desk_fine"},
 	} {
-		s := newSurfaceSeeded(t)
-		probe := &recordingProbe{verdict: setup.Works("Works.")}
-		s.withProbe(t, tc.kind, probe.probe)
+		vendor := newDeskVendor(t, http.StatusOK, `{}`)
+		s := deskAt(t, vendor)
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+string(tc.kind)+"/verify", tc.body, nil)
-		if tc.field == "" {
-			if res.Code != http.StatusOK || len(probe.calls) != 1 {
-				t.Errorf("%s: %d %s, asked %d times; want the probe's verdict", tc.name, res.Code, res.Body,
-					len(probe.calls))
-			}
-			continue
-		}
 		body := decode(t, res)
 		path, _ := body["path"].(string)
 		detail, _ := body["detail"].(string)
@@ -595,8 +423,8 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 		if strings.Contains(res.Body.String(), tc.secret) {
 			t.Errorf("%s: the refusal quotes the credential: %s", tc.name, res.Body)
 		}
-		if len(probe.calls) != 0 {
-			t.Errorf("%s: the vendor was asked %d times", tc.name, len(probe.calls))
+		if asked := vendor.keys(); len(asked) != 0 {
+			t.Errorf("%s: the vendor was asked %d times", tc.name, len(asked))
 		}
 	}
 }
