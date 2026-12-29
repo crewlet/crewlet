@@ -431,7 +431,6 @@ function AskDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -559,7 +558,6 @@ function AskDialog({
             </FormField>
           </div>
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -631,7 +629,6 @@ function LinkTaskDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -685,7 +682,6 @@ function LinkTaskDialog({
             />
           </FormField>
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -762,7 +758,6 @@ function AttachPageDialog({
           <WriteButton
             write={link}
             variant="primary"
-            showRefusal={false}
             blocked={chosen ? undefined : "Choose a page first."}
             onPress={() => chosen && void attach(chosen)}
           >
@@ -770,6 +765,7 @@ function AttachPageDialog({
           </WriteButton>
         </>
       }
+      outcome={<RefusalNote write={save} />}
     >
       <div className="col gap-4">
         <FormField
@@ -801,7 +797,6 @@ function AttachPageDialog({
                   : "No page has that in its title."
           }
         />
-        <RefusalNote write={link} />
         <div className="composer-attach-save col gap-2">
           <FormField
             label="Or save what you wrote as a new page"
@@ -824,6 +819,7 @@ function AttachPageDialog({
             write={save}
             variant="secondary"
             leadingIcon={<FileTextGlyph size="sm" />}
+            showRefusal={false}
             blocked={
               !draft.trim()
                 ? "Write the reply first."

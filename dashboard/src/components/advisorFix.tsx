@@ -137,6 +137,13 @@ export function FixDialog({
           </Button>
         </>
       }
+      outcome={
+        refused && (
+          <Callout variant="danger" role="alert" title="Couldn't save that">
+            {refused}
+          </Callout>
+        )
+      }
     >
       <div className="col gap-3">
         {options.length > 1 && (
@@ -161,11 +168,6 @@ export function FixDialog({
         )}
         {finding.fix.unchanged && <Text as="p">{finding.fix.unchanged}</Text>}
         {blocked && <Callout variant="info">{blocked}</Callout>}
-        {refused && (
-          <Callout variant="danger" title="Couldn't save that">
-            {refused}
-          </Callout>
-        )}
       </div>
     </Modal>
   );

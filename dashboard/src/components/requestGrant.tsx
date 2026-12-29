@@ -44,7 +44,7 @@ export function RequestGrantDialog({
   onGrant: () => void;
   /** Whether that answer is on its way. */
   granting: boolean;
-  /** Why the answer was refused, drawn under the grant; nothing while it was not. */
+  /** Why the answer was refused, drawn on the foot; nothing while it was not. */
   refusal?: ReactNode;
 }) {
   const [read, setRead] = useState<Read>({ state: "reading" });
@@ -118,6 +118,7 @@ export function RequestGrantDialog({
           </Button>
         </>
       }
+      outcome={refusal}
     >
       <Stack gap={3}>
         {missing ? (
@@ -166,7 +167,6 @@ export function RequestGrantDialog({
             {`${entry.unavailable}. Add ${(entry.missing ?? [entry.name]).join(", ")} to it, then grant.`}
           </Callout>
         )}
-        {refusal}
       </Stack>
     </Modal>
   );

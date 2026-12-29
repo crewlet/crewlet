@@ -244,15 +244,15 @@ export function RevokeTrustDialog({
           </>
         )
       }
-    >
-      <div className="col gap-3">
-        <p>{revokeWords(trust, seatName)}</p>
-        {refused && (
+      outcome={
+        refused && (
           <Callout variant="danger" role="alert">
             {refused.words}
           </Callout>
-        )}
-      </div>
+        )
+      }
+    >
+      <p>{revokeWords(trust, seatName)}</p>
     </Modal>
   );
 }
