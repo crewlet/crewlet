@@ -717,7 +717,10 @@ outlives the node and the turn that set it
 - **It takes along who asked for it.** The turn it wakes knows whose order the
   turn that set it worked on, in their own words, and what the agent had said to
   them, so the [check of an email](email.md#writing-first) that it writes goes by
-  that order and not by the agent's note to itself.
+  that order and not by the agent's note to itself. What one of your people wrote
+  to the agent in work that came with [an outsider's
+  words](email.md#whose-words-came-with-the-work) counts for the turn of a
+  follow-up that fires once too, and never for one that recurs.
 - **One planned in a turn that held an email holds it too.** Its task can repeat
   the email, so `list_followups` lists it only for a turn that
   [may see that email](email.md#in-chat), and a person without the right to the

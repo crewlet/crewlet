@@ -217,7 +217,7 @@ With an address and a subject, `send_email` also writes to a colleague, or to so
 An order is often said in several messages, and all of these count:
 
 - what whoever asked had said before in that thread, or in the last ten emails of the conversation;
-- their answers to the agent's questions while it works, and what they or the agent's lead write to it meanwhile.
+- their answers to the agent's questions while it works, and what they or the agent's lead write to it meanwhile. An [approval](code-sandbox.md#a-call-held-for-approval) is no such answer: what somebody chooses there orders nothing, and what they write beside it does.
 
 What the agent itself had said there stands beside the order as its own words. So the check knows what a "Yes, send it" is about, though nothing the agent says bears out a number. The same holds for a turn that the agent [planned for itself](scheduling.md#a-seats-follow-ups): its order is the one of the turn that planned it, and what the agent noted for itself is its own.
 
@@ -227,13 +227,14 @@ What the agent itself had said there stands beside the order as its own words. S
 
 ### Whose words came with the work
 
-An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. Of the agent's emails it sees that outsider's conversation at most, since what it finds may stand on the item for them to ask about. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
+An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. Of the agent's emails it sees that outsider's conversation at most, since what it finds may stand on the item for them to ask about. The agent hears that, and asks one of your people: what any of them writes to it themselves is then the order, whether or not they asked for the work or lead the agent.
 
+- **An answer to what the agent [wrote first](#writing-first) brings it too**, to the agent's work in that conversation for anybody else, or for itself: as such a turn begins or goes on, or before the agent is shown the answer. While Crewlet can't read whether they have written, no such turn begins.
 - **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
 - **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
 - **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
 
-What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an older email that it looks up, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
 
 ### When a first email doesn't leave
 
