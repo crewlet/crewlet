@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"math/rand"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ func (p *fleetCopies) readsAlone() {
 	defer func() { p.r = was }()
 	ends := len(w.log.recs)
 	if uint64(ends) > w.log.first && w.asks.rare.Intn(3) == 0 {
-		w.trimmedTo(uint64(ends)) // so that rows that are gone can't be read again from the log
+		p.trimsTo(uint64(ends)) // so that rows that are gone can't be read again from the log
 	}
 	w.say("  %s reads on alone", n.id)
 	for range 1 + p.r.Intn(3) {
@@ -109,11 +110,75 @@ func (p *fleetCopies) byTheQuestion(n *fleetNode) func() {
 // the log does, or somebody gave it up.
 func (p *fleetCopies) silent() {
 	for _, n := range p.w.nodes {
-		// Not one whose log moved past its generation: it answers nothing from its rows, and takes a snapshot.
-		if rooms := p.owes(n); n.up() && n.runner.StreamIdentity() == nil && len(rooms) > 0 && p.w.asks != nil {
-			p.finds("SILENT: %s serves the log without %q, which its replaced database had read", n.id, rooms)
-			p.settles(n, rooms, true, true)
-		}
+		p.unasked(n)
+	}
+}
+
+// unasked is that rule for n.
+func (p *fleetCopies) unasked(n *fleetNode) {
+	// Not one whose log moved past its generation: it answers nothing from its rows, and takes a snapshot.
+	if p.w.asks == nil || !n.up() || n.runner.StreamIdentity() != nil {
+		return
+	}
+	if rooms := p.owes(n); len(rooms) > 0 {
+		p.finds("SILENT: %s serves the log without %q, which its replaced database had read", n.id, rooms)
+		p.settles(n, rooms, true, func(string) bool { return true })
+	}
+}
+
+// ROWS THAT WENT ON PAST A LOST RECORD DON'T HOLD IT: a read record 3 alone, the log came back without it, and b wrote on
+// past its place. a's own rows are gone, and it reads the log to its end. It asks, and the model misses the room as long as
+// nobody is asked.
+//
+// ONLY WHERE A TRIM PASSED THAT PLACE WHILE a WAS AWAY IS NOBODY ASKED, as docs/guides/retention.md says. Right before it,
+// a is.
+//
+// Mutations: in the engine take rows stored later, or ones that end below the record, for ones that hold it; in the model
+// go by when they were stored; let it miss what a trim passed.
+func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		first uint64 // where the log begins as a comes back
+		asks  bool
+	}{
+		"the log holds what was written in its place": {1, true},
+		"a trim stands right before it":               {3, true},
+		"a trim passed it":                            {4, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newFleetCopies(t, 1, "a", "b")
+			p.w.asksAs(1)
+			w, a, b := p.w, p.w.nodes[0], p.w.nodes[1]
+			p.writes(a)
+			p.writes(a)
+			b.sync()
+			p.writes(a)
+			lost := "room-" + strconv.Itoa(p.next)
+			p.keepsLog()
+			w.restored(2)
+			p.goneAgain()
+			b.build()
+			b.sync()
+			p.writes(b)
+			p.writes(b)
+			if tc.first > 1 {
+				p.trimsTo(tc.first)
+			}
+			p.replacesWith(a, len(p.copies))
+			if tc.first > 1 {
+				p.takes(a)
+			}
+			a.sync()
+			p.silent()
+			if a.asking() != tc.asks || a.up() == tc.asks || p.holds(a)[lost] || len(p.found) > 0 {
+				w.fails("a asks %v, is up %v and holds %v, and the model finds %q; want it to ask: %v", a.asking(), a.up(),
+					p.holds(a), p.found, tc.asks)
+			}
+			if owed := slices.Contains(p.owes(a), lost); owed != tc.asks {
+				w.fails("the model says that a misses %s: %v, want %v", lost, owed, tc.asks)
+			}
+		})
 	}
 }
 
@@ -124,13 +189,16 @@ func (p *fleetCopies) silent() {
 // EACH SEED IS THERE FOR A RULE THAT IT BREAKS WITHOUT, all of them within a minute under the race detector. More of them
 // are played by CREWLET_FLEET_SEEDS.
 //
-// Mutations: let no node ask, or find nobody that serves the log, or count no peer (8000003); have an answer beside a node
-// that serves the log open a generation (8000008); take nobody that holds nothing of the log yet for one that serves it
-// (8000010); let a node that asks evict nobody (9000015); take each opener of a generation for a node's own (13000005).
+// Mutations: let no node ask, or find nobody that serves the log, or count no peer (8000003); name another record in an
+// answer that opens a generation (8000007); have one beside a node that serves the log open one (8000008); take nobody that
+// holds nothing of the log yet for one that serves it (8000010); end the question as rows grow, or by a trim (8000037), or by
+// any eviction (8000092); never ask by the register's word, or go on alone without the flag, or without saying so (8000095);
+// let a node that asks evict nobody (9000015); take each opener of a generation for a node's own (13000005).
 func TestAFleetAsksWhatItHadRead(t *testing.T) {
 	t.Parallel()
-	seeds := []int{8000003, 8000008, 8000010, 9000015, 13000005}
-	if os.Getenv("CREWLET_FLEET_SEEDS") != "" {
+	seeds := []int{8000003, 8000007, 8000008, 8000010, 8000037, 8000092, 8000095, 9000015, 13000005}
+	chosen := os.Getenv("CREWLET_FLEET_SEEDS") != ""
+	if chosen {
 		seeds = fleetSeeds(t)
 	}
 	var mu sync.Mutex
@@ -151,7 +219,7 @@ func TestAFleetAsksWhatItHadRead(t *testing.T) {
 		}
 	})
 	t.Logf("%d seeds: nodes asked %d times, and were answered: %v", len(seeds), asked, given)
-	if asked == 0 || given[statelog.ReanchorServed] == 0 {
+	if !chosen && (asked == 0 || given[statelog.ReanchorServed] == 0) {
 		t.Errorf("no node asked, or nobody served the log for one that did, so these seeds hold nothing")
 	}
 }
