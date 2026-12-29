@@ -304,6 +304,16 @@ func (c *Cache) codeIndex(ctx context.Context, s Synced, verify bool) (*CodeInde
 		e.mu.Lock()
 		inc.codeIndexOpening = nil
 		close(opening.done)
+		if inc.codeIndexRecord() != rec || inc.discarded || inc.codeIndex != nil {
+			// The record moved, or was dropped, while this one mapped: this
+			// opening is nobody's, and its failure none of the index's, whose
+			// next state takes the files it no longer names off the disk.
+			e.mu.Unlock()
+			if err == nil {
+				c.unmapCodeIndex(o)
+			}
+			continue
+		}
 		switch {
 		case errors.Is(err, errUnverified):
 			e.mu.Unlock()
@@ -319,13 +329,6 @@ func (c *Cache) codeIndex(ctx context.Context, s Synced, verify bool) (*CodeInde
 			c.log.Warn("code_cache_codeindex_unreadable", "repo", e.id, "incarnation", inc.n, "error", err)
 			c.dropCodeIndex(ctx, e, inc, rec)
 			return nil, false
-		}
-		if inc.codeIndexRecord() != rec || inc.discarded || inc.codeIndex != nil {
-			// The record moved, or was dropped, while this one mapped: this
-			// opening is nobody's.
-			e.mu.Unlock()
-			c.unmapCodeIndex(o)
-			continue
 		}
 		inc.codeIndex = o
 		c.holdCodeIndex(inc, s.Repairer, o) // made now and held by nobody: the bound took nothing of it
@@ -408,6 +411,7 @@ func (c *Cache) openCodeIndex(e *entry, inc *incarnation, rec *codeIndexState, v
 	o := &openedCodeIndex{rec: rec, view: &CodeIndexView{}}
 	mapFile := func(rel string, size int64) ([]byte, error) {
 		path := filepath.Join(inc.dir, rel)
+		c.mapping(path)
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, err
