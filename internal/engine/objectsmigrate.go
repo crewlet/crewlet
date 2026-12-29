@@ -238,10 +238,11 @@ func (e *Engine) stillStoring(ctx context.Context) error {
 
 // publishing is the nodes that may be publishing, in node order: each that holds an
 // admission, but for one that was removed and that nothing was heard of since. That goes by
-// its positions row, which a node with an admission writes for as long as it runs, and by
-// its presence, which one that joined unasked has before.
+// its positions row, which a node with an admission writes for as long as it runs, whether or not
+// it can be read here, and by its presence, which one that joined unasked has before.
 func (e *Engine) publishing(ctx context.Context) ([]string, error) {
-	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Admissions: true, Removals: true})
+	records, err := e.backends.Fleet.NodeRecords(ctx,
+		coord.NodeRecordsRead{Positions: true, Unread: true, Admissions: true, Removals: true})
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +259,7 @@ func (e *Engine) publishing(ctx context.Context) ([]string, error) {
 			delete(gone, node)
 		}
 	}
-	for _, row := range records.Positions {
+	for _, row := range slices.Concat(records.Positions, records.Unread) {
 		rows[row.NodeID] = row.StoredAt
 	}
 	var nodes []string

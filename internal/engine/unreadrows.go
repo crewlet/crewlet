@@ -38,6 +38,15 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// idsOf is the node of each of rows.
+func idsOf(rows []coord.NodePositions) []string {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.NodeID
+	}
+	return ids
+}
+
 // mayHoldEveryLog is a row for each of nodes, whose own can't be read, that names every log and no place in one: such a node may
 // hold any of them, and counts on each that hasn't evicted it.
 func mayHoldEveryLog(nodes []string) []coord.NodePositions {

@@ -1,0 +1,195 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// rowUnread is a fleet's store in which node's positions row doesn't decode, answered for as the KV store does.
+type rowUnread struct {
+	wholeFleet
+	node string
+}
+
+var errRowDamaged = errors.New("unexpected end of JSON input")
+
+// parted is rows without node's, and what is known of that one: nothing where it has none.
+func (f rowUnread) parted(rows []coord.NodePositions) (read, unread []coord.NodePositions) {
+	for _, row := range rows {
+		if row.NodeID == f.node {
+			unread = append(unread, coord.NodePositions{NodeID: row.NodeID, StoredAt: row.StoredAt})
+		} else {
+			read = append(read, row)
+		}
+	}
+	return read, unread
+}
+
+func (f rowUnread) fault(unread []coord.NodePositions) error {
+	if len(unread) == 0 {
+		return nil
+	}
+	return &coord.UnreadableRow{Node: f.node, Err: errRowDamaged}
+}
+
+func (f rowUnread) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+	rows, err := f.wholeFleet.Positions(ctx)
+	read, unread := f.parted(rows)
+	return read, errors.Join(err, f.fault(unread))
+}
+
+func (f rowUnread) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	rows, err := f.wholeFleet.Positions(ctx)
+	read, unread := f.parted(rows)
+	return read, idsOf(unread), err
+}
+
+func (f rowUnread) NodeRecords(ctx context.Context, ask coord.NodeRecordsRead) (coord.NodeRecords, error) {
+	out, err := f.wholeFleet.NodeRecords(ctx, ask)
+	read, unread := f.parted(out.Positions)
+	out.Positions = read
+	if !ask.Unread {
+		return out, errors.Join(err, f.fault(unread))
+	}
+	out.Unread = unread
+	return out, err
+}
+
+// A SILENT NODE WHOSE ROW CAN'T BE READ IS GIVEN UP AS ANY OTHER, late at worst and never early: the time counts from when that row
+// was stored, since no engine ran there later. One whose starts go on failing waits for as long as they do, since each stores a
+// row that can't say it. And another node's row that can't be read changes nothing for this one.
+//
+// Mutations: decide nothing beside such a row; pass over it, as if the node had none; give the node up at once.
+func TestASilentNodeWhoseRowCantBeReadIsGoneOnceTheHostGraceIsOver(t *testing.T) {
+	t.Parallel()
+	const grace, long, beat, night = sandbox.DefaultHostGrace, 20 * time.Minute, statelog.PositionHeartbeat, 8 * time.Hour
+	for name, tc := range map[string]struct {
+		unread string
+		before []spell
+		left   time.Duration
+	}{
+		"it wrote its last row ten minutes ago":     {"node-a", []spell{{long, "a b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
+		"it wrote it just now":                      {"node-a", []spell{{long, "a b"}}, grace},
+		"it wrote it long ago":                      {"node-a", []spell{{long, "a b"}, {long, "b"}}, 0},
+		"it gave data up, and went ten minutes ago": {"node-a", []spell{{long, "a b"}, {long, "a/clock b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
+		"its starts have failed for long":           {"node-a", []spell{{long, "a b"}, {long, "a/starts b"}}, grace},
+		"the whole company was down for a night":    {"node-a", []spell{{long, "a b"}, {night, ""}, {beat, "b"}}, grace},
+		"another's can't, ten minutes ago":          {"node-c", []spell{{long, "a b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
+		"another's can't, long ago":                 {"node-c", []spell{{long, "a b"}, {long, "b"}}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newHeardFleet(t)
+				if err := f.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-c"}); err != nil {
+					t.Fatal(err)
+				}
+				f.backends.Fleet = rowUnread{f.backends.Fleet, tc.unread}
+				f.goesBy(t, tc.before...)
+				waits, left := f.waits(t)
+				if waits != (tc.left > 0) || left != tc.left {
+					t.Fatalf("asked about, it is waited for: %v, for %v more, want %v", waits, left, tc.left)
+				}
+				if !waits {
+					return
+				}
+				f.goesBy(t, spell{tc.left - beat, "b"})
+				if waits, _ := f.waits(t); !waits {
+					t.Error("a heartbeat before the grace is over it is gone")
+				}
+				f.goesBy(t, spell{beat, "b"})
+				if waits, left := f.waits(t); waits {
+					t.Errorf("once the grace is over it is waited for, for %v more", left)
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT RUNS KEEPS ITS WORK THOUGH ITS ROW CAN'T BE READ, however old that row is: its presence says that it runs, and nobody ends
+// its runs over what its row can't say.
+//
+// Mutation: go by the row alone.
+func TestANodeThatRunsIsNotSilentThoughItsRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newHeardFleet(t)
+		f.backends.Fleet = rowUnread{f.backends.Fleet, "node-a"}
+		f.goesBy(t, spell{20 * time.Minute, "a b"}, spell{20 * time.Minute, "b"})
+		if silent, err := (nodeRoster{f.Engine}).Silent(t.Context(), "node-a"); err != nil || silent < sandbox.DefaultHostGrace {
+			t.Fatalf("the premise: without its presence it has been silent for %v (%v), want the grace at least", silent, err)
+		}
+		holdsPresence(t, f.backends.Coord, "node-a", "node-a:1")
+		if silent, err := (nodeRoster{f.Engine}).Silent(t.Context(), "node-a"); err != nil || silent != 0 {
+			t.Errorf("a node that runs has been silent for %v (%v), want not at all", silent, err)
+		}
+		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host != (sandbox.BoxHost{Boot: "node-a:1"}) {
+			t.Errorf("the box's host is %+v (%v), want its engine", host, err)
+		}
+	})
+}
+
+// THE MEDIA GATE JUDGES A NODE WHOSE ROW CAN'T BE READ BY WHAT IT SAID IT READS, on a record of its own: it counts on the
+// executor log, where that row can't say that it doesn't, and holds a take back only where that record would.
+//
+// Mutations: leave the gate unread beside such a row; pass over the node.
+func TestTheMediaGateCountsANodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	needs := executordomain.MediaCaptureNeeds()
+	for name, tc := range map[string]struct {
+		reads []string
+		is    func(sandbox.SessionPolicy) bool
+	}{
+		"it reads media": {readsAll(), func(p sandbox.SessionPolicy) bool { return p.MediaApart }},
+		"it doesn't":     {readsWithout(needs...), func(p sandbox.SessionPolicy) bool { return strings.Contains(p.MediaBelow, "data-b") }},
+		"it hasn't said": {nil, func(p sandbox.SessionPolicy) bool { return strings.Contains(p.MediaUnread, "data-b has not said") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmem.NewFleet()}, coordmem.New()
+			mediaRow("data-a", readsAll()).join(t, fleet)
+			mediaRow("data-b", tc.reads).join(t, fleet)
+			sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = rowUnread{mediaFleet{rosterFleet: fleet}, "data-b"}
+			if policy := mediaPolicy(t, e); !tc.is(policy) {
+				t.Errorf("beside data-b's row that can't be read the gate answers %+v", policy)
+			}
+		})
+	}
+}
+
+// A NODE WITHOUT DATA MEASURES ITS CLOCK BY THE ROWS THAT READ, as a data node does: one that can't be read has no say, and the
+// measure goes on.
+//
+// Mutation: miss the beat over that row.
+func TestAClockBeatGoesByTheRowsThatRead(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	e := &Engine{testNode: "leaf-self", fleetTime: newFleetClock()}
+	for range 2 {
+		for _, node := range []string{"data-1", "data-2", "data-3"} {
+			caseWrote(t, fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: node,
+				At: time.Now().UTC(), AckWithin: time.Millisecond}))
+		}
+		e.clockBeat(t.Context(), rowUnread{fleet, "data-1"})
+	}
+	var reading statelog.Reading
+	e.fleetTime.skewReading(&reading)
+	if _, _, ok := e.fleetTime.Offset(); !ok || reading.ClockSkewNodes != 2 {
+		t.Errorf("beside a row that can't be read fleet time is measured: %v, against %d nodes, want against the two whose rows read",
+			ok, reading.ClockSkewNodes)
+	}
+}
