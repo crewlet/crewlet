@@ -3,12 +3,13 @@
  * where nothing can, and what a save comes to. What a real form asks for is its own suite's.
  */
 
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import {
   engineAnswer,
   mountSettings,
+  savedAnswer,
   stubEngine,
   validAnswer,
   type EngineCall,
@@ -23,7 +24,6 @@ afterEach(() => {
 });
 
 const WORDS: SettingWords = {
-  unread: "The name could not be read",
   unopened: "The name could not be opened",
   reread: "Reload to see the name as it is now.",
   unchanged: "It is called that already.",
@@ -53,7 +53,11 @@ function NameSheet() {
                   ? null
                   : { patch: { name }, summary: "Change the name" }
       }
-      place={(problems) => ({ fields: {}, rest: problems.map((p) => p.message).join(" ") })}
+      place={([problem]) =>
+        problem?.path === "name"
+          ? { fields: { name: problem.message } }
+          : { fields: {}, rest: problem?.message }
+      }
       onClose={onClose}
       onReload={onReload}
     >
@@ -72,44 +76,63 @@ function NameSheet() {
   );
 }
 
-/** The sheet over a company called `name()`, whose engine answers a check with `check`. */
-function open(name: () => unknown, check: () => Response = () => validAnswer()): EngineCall[] {
+/** The sheet over a company called `name()`, whose engine answers a check and a save so. */
+function open(
+  name: () => unknown,
+  check: (call: EngineCall) => Response = () => validAnswer(),
+  save: () => Response | Promise<Response> = savedAnswer,
+): EngineCall[] {
   const calls = stubEngine((call) =>
     call.method === "GET"
       ? engineAnswer({ name: name() }, 200, { ETag: '"r1"' })
       : call.path.includes("dry_run")
-        ? check()
-        : engineAnswer({ error: "internal" }, 500),
+        ? check(call)
+        : save(),
   );
   mountSettings(<NameSheet />, {});
   return calls;
 }
 
 const company = () => screen.findByRole<HTMLInputElement>("textbox", { name: "Company" });
-const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+/** Presses Save from the button itself, which has the focus then as it has for a reader. */
+const save = () => {
+  button("Save").focus();
+  fireEvent.click(button("Save"));
+};
 const sent = (calls: EngineCall[]) => calls.filter((call) => call.method !== "GET");
+/** What stands on the foot. */
+const foot = () => document.querySelector(".modal-outcome")!.textContent;
+/** An answer that never came. */
+const lost = (): never => {
+  throw new TypeError("Failed to fetch");
+};
 
 // WHY THERE IS NO FORM stands where the fields would, with nothing to save and the way on.
 test.each([
   ["the document has nothing for it", () => "", /^The company has no name\.$/],
-  [
-    "nobody can read the document",
-    () => {
-      throw new TypeError("Failed to fetch");
-    },
-    // NOTHING WAS WRITTEN, so nothing may have landed either.
-    /^The name could not be read\. The engine did not answer\.$/,
-  ],
+  // NOTHING WAS WRITTEN, so nothing may have landed either.
+  ["nobody can read the document", lost, /^The engine did not answer\. Reload to try again\.$/],
 ])("a sheet says why it has no fields where %s", async (_, name, why) => {
   open(name);
   expect(await screen.findByText("The name could not be opened")).toBeTruthy();
   expect(screen.getByText(why)).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  expect(button("Save").disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(onReload).toHaveBeenCalledOnce();
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+const refusal = (path: string) => () =>
+  engineAnswer(
+    {
+      error: "invalid_patch",
+      detail: path,
+      problems: [{ path, segments: [path], kind: "invalid", message: "It is taken." }],
+    },
+    400,
+  );
 
 test("what the form itself finds wrong is said at its field, and nothing is sent", async () => {
   const calls = open(() => "Example");
@@ -125,19 +148,85 @@ test("what the form itself finds wrong is said at its field, and nothing is sent
 // THE FORM SAYS WHAT BELONGS TO NONE OF ITS FIELDS, on the foot. Mutation: leave out what `place`
 // has left over, and the reader is sent to a marked field that isn't there.
 test("a refusal that belongs to no field is said on the foot in the form's words", async () => {
-  const taken = { path: "name", segments: ["name"], kind: "invalid", message: "It is taken." };
-  open(
+  open(() => "Example", refusal("roles[0]"));
+  fireEvent.change(await company(), { target: { value: "Example Inc." } });
+  save();
+  await screen.findByText("Nothing was saved");
+  expect(foot()).toBe("Nothing was savedIt is taken.");
+});
+
+// A WARNING IS OF THE CHANGE THAT WAS CHECKED. Mutation: keep it as a field is edited, and "Save
+// anyway" stores the value the warning was about, not the one that stands there.
+test("an edit after a warning is checked again, and it is what gets saved", async () => {
+  const warned = { path: "name", message: "It is a long one." };
+  const calls = open(
     () => "Example",
-    () => engineAnswer({ error: "invalid_patch", detail: "name", problems: [taken] }, 400),
+    ({ body }) => validAnswer((body as { name?: string }).name === "Example Inc." ? [warned] : []),
   );
   fireEvent.change(await company(), { target: { value: "Example Inc." } });
   save();
-  const said = (await screen.findByText("Nothing was saved")).closest<HTMLElement>(
-    ".modal-outcome",
-  )!;
-  expect(within(said).getByText("It is taken.")).toBeTruthy();
-  expect(screen.queryByText("Fix the fields marked above.")).toBeNull();
+  expect(await screen.findByRole("button", { name: "Save anyway" })).toBeTruthy();
+  fireEvent.change(await company(), { target: { value: "Example Ltd." } });
+  save();
+  const stored = () => sent(calls).filter((call) => !call.path.includes("dry_run"));
+  await waitFor(() => expect(stored()).toHaveLength(1));
+  expect(stored()[0]!.body).toMatchObject({ name: "Example Ltd." });
 });
+
+// LEAVING ABORTS THE REQUEST and says nothing of what it came to. Mutation: let Escape or Cancel
+// through, and the sheet is gone while its save is out.
+test("the sheet stays until a save that is out has its answer", async () => {
+  let answer = (_: Response) => {};
+  const calls = open(
+    () => "Example",
+    () => validAnswer(),
+    () => new Promise((settle) => (answer = settle)),
+  );
+  fireEvent.change(await company(), { target: { value: "Example Inc." } });
+  save();
+  await waitFor(() => expect(sent(calls)).toHaveLength(3));
+  fireEvent.keyDown(await company(), { key: "Escape" });
+  fireEvent.click(button("Cancel"));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  answer(engineAnswer({ error: "draining" }, 503));
+  await waitFor(() => expect(button("Cancel").disabled).toBe(false));
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+// ONLY A SAVE MAY HAVE LANDED. Mutation: ask the same of both before the sheet is left, and a
+// reader whose save did land is told that the change isn't saved.
+test.each([
+  {
+    of: "check",
+    engine: [lost],
+    says: "Nothing was savedThe engine did not answer. Nothing was saved. Try again.",
+    asks: "Discard your changes?",
+    why: "Your change to the name isn’t saved.",
+    leaves: "Discard changes",
+  },
+  {
+    of: "save",
+    engine: [() => validAnswer(), lost],
+    says: "Couldn’t confirm the saveThe engine did not answer. The change may or may not have landed. Reload before trying again.Reload",
+    asks: "Close this form?",
+    why: "The engine didn’t say whether your changes were saved. If they weren’t, closing loses them.",
+    leaves: "Close it",
+  },
+] as const)(
+  "where the answer to a $of was lost, the sheet says what that leaves open",
+  async (c) => {
+    open(() => "Example", ...c.engine);
+    fireEvent.change(await company(), { target: { value: "Example Inc." } });
+    save();
+    await waitFor(() => expect(foot()).toBe(c.says));
+    fireEvent.click(button("Cancel"));
+    const asks = await screen.findByRole("alertdialog", { name: c.asks });
+    expect(within(asks).getByText(c.why)).toBeTruthy();
+    fireEvent.click(within(asks).getByRole("button", { name: c.leaves }));
+    expect(onClose).toHaveBeenCalledOnce();
+  },
+);
 
 test("saving what stands there already says so, and closing it asks nothing", async () => {
   const calls = open(() => "Example");

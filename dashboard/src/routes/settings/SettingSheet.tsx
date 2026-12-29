@@ -22,15 +22,12 @@ import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { configRefusalWords } from "~/lib/configRefusal.ts";
 import type { SettingPlan, SettingWrite } from "~/lib/useSettingWrite.ts";
-import { unsettledSentence } from "~/protocol/configAnswer.ts";
 import { readConfig } from "~/protocol/configWrite.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { CompanyDocument, ConfigProblem } from "~/protocol/types.ts";
 
 /** What the sheet says of the setting it changes, in the page's words. */
 export interface SettingWords {
-  /** Nobody could read the document: "The rules could not be read". */
-  readonly unread: string;
   /** The title over why there is no form to fill in: "The rule could not be opened". */
   readonly unopened: string;
   /** How a conflict with somebody else's change ends: "Reload to see the rules as they are now." */
@@ -106,6 +103,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
   children,
 }: SettingSheetProps<Was, Draft, Field>) {
   const [filled, setFilled] = useState<Filled<Was, Draft>>({ kind: "reading" });
+  /** What the form itself found wrong at the last press. */
   const [errors, setErrors] = useState<FieldErrors<Field>>({});
   /** What waits for the question whether what was typed may be lost. */
   const [losing, setLosing] = useState<(() => void) | null>(null);
@@ -117,14 +115,8 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
     void (async () => {
       try {
         const read = await readConfig(controller.signal);
-        if (read.kind === "unsettled") {
-          // NO WRITE WAS OUT, so nothing may have landed, which is what a save's words say.
-          const message = `${words.unread}. ${unsettledSentence(read)}`;
-          setFilled({ kind: "refused", message, reload: true });
-          return;
-        }
         if (read.kind !== "document") {
-          setFilled({ kind: "refused", ...configRefusalWords(read, words.reread) });
+          setFilled({ kind: "refused", ...configRefusalWords(read, words.reread, "read") });
           return;
         }
         const from = fill(read.document);
@@ -137,7 +129,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
         if (isAbort(err)) return;
         setFilled({
           kind: "refused",
-          message: `${words.unread}: ${err instanceof Error ? err.message : String(err)}.`,
+          message: `The settings could not be read: ${err instanceof Error ? err.message : String(err)}.`,
           reload: true,
         });
       }
@@ -180,10 +172,11 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
   }
 
   function unlessTyped(act: () => void) {
-    if (write.busy) return;
     if (dirty) setLosing(() => act);
     else act();
   }
+  // WHERE THE ANSWER TO THE SAVE WAS LOST, nobody can say that the changes aren't saved.
+  const unconfirmed = write.state.kind === "refused" && write.state.unconfirmed;
 
   // THE ENGINE'S REFUSAL, each problem under the field it names.
   const placed =
@@ -255,10 +248,14 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
       <ConfirmModal
         open={losing !== null}
         destructive
-        title="Discard your changes?"
-        message={words.unsaved}
+        title={unconfirmed ? "Close this form?" : "Discard your changes?"}
+        message={
+          unconfirmed
+            ? "The engine didn’t say whether your changes were saved. If they weren’t, closing loses them."
+            : words.unsaved
+        }
         cancelLabel="Keep editing"
-        confirmLabel="Discard changes"
+        confirmLabel={unconfirmed ? "Close it" : "Discard changes"}
         onClose={() => setLosing(null)}
         onConfirm={() => {
           setLosing(null);

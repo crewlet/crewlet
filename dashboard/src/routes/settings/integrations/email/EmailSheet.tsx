@@ -64,7 +64,6 @@ const TITLES: Record<EmailForm, { title: string; subtitle: string }> = {
 };
 
 const WORDS: SettingWords = {
-  unread: "The settings could not be read",
   unopened: "The settings could not be opened",
   reread: REREAD,
   unchanged: "Nothing has changed.",

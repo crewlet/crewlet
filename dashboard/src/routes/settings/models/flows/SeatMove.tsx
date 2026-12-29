@@ -6,12 +6,12 @@
  */
 
 import { useState } from "react";
-import { Callout } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { applySeatTarget, type SeatJob } from "~/lib/modelUses.ts";
 import { SEAT_JOB_WORDS } from "~/lib/seatJobs.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
-import { managedSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
+import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
 import { getConfig, type ConfigWriteOutcome } from "~/protocol/configWrite.ts";
 import { writeDocument } from "../api.ts";
 import type { ModelsData } from "../data.ts";
@@ -31,8 +31,15 @@ export interface SeatMoveAsk {
   to: string;
 }
 
-/** Why a write was not saved, in one sentence a person can act on; `unsure` where it may have been. */
-export function notSaved(outcome: ConfigWriteOutcome, unsure: string): string {
+/**
+ * Why a change was not saved, in one sentence a person can act on. `unsure` is what a write leaves
+ * open where its answer was lost, and null for the read and the check before it, which store
+ * nothing whoever answered.
+ */
+export function notSaved(
+  outcome: ConfigWriteOutcome | ConfigRefusal,
+  unsure: string | null,
+): string {
   switch (outcome.kind) {
     case "valid":
     case "saved":
@@ -49,13 +56,11 @@ export function notSaved(outcome: ConfigWriteOutcome, unsure: string): string {
     case "conflict":
       return "The configuration changed while this was open. Choose again.";
     case "unsettled":
-      return `${unsettledSentence(outcome)} ${unsure}; reload the page to see.`;
+      return `${unsettledSentence(outcome)} ${unsure ? `${unsure}; reload the page to see.` : "Nothing was saved. Try again."}`;
     default:
       return `Nothing was saved${"detail" in outcome && outcome.detail ? `: ${outcome.detail}` : "."}`;
   }
 }
-
-const MAYBE = "The seat may or may not have moved";
 
 export function SeatMoveDialog({
   ask,
@@ -79,13 +84,17 @@ export function SeatMoveDialog({
     setRefused("");
     const read = await getConfig();
     if (read.kind !== "document") {
-      setRefused("No company is configured, so there is nothing to move.");
+      setRefused(
+        read.kind === "none"
+          ? "No company is configured, so there is nothing to move."
+          : notSaved(read, null),
+      );
       return;
     }
     const { doc } = applySeatTarget(read.document, pick.seat, pick.jobs, pick.value);
     const checked = await writeDocument(doc, { etag: read.etag, summary: "", dryRun: true });
     if (checked.kind !== "valid") {
-      setRefused(notSaved(checked, MAYBE));
+      setRefused(notSaved(checked, null));
       return;
     }
     const jobs =
@@ -96,7 +105,7 @@ export function SeatMoveDialog({
       dryRun: false,
     });
     if (saved.kind !== "saved") {
-      setRefused(notSaved(saved, MAYBE));
+      setRefused(notSaved(saved, "The seat may or may not have moved"));
       return;
     }
     data.reload();
@@ -125,13 +134,7 @@ export function SeatMoveDialog({
         tone: "warning" as const,
         text: droppedWords(d, (h) => seatName(data.seats, h)),
       }))}
-      outcome={
-        refused ? (
-          <Callout variant="danger" title="Not moved" live="polite">
-            {refused}
-          </Callout>
-        ) : null
-      }
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }

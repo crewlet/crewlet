@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { KeyedRefused, Refused } from "./Refused.tsx";
+import { ConfigRefused, KeyedRefused, Refused } from "./Refused.tsx";
 
 afterEach(cleanup);
 
@@ -25,4 +25,15 @@ test.each([
 ] as const)("a keyed write's answer %j is said as what it is", (answer, words) => {
   render(<KeyedRefused answer={answer} />);
   expect(said()).toEqual(words);
+});
+
+test.each([
+  [{ message: "It is taken.", reload: false }, [false, "Nothing was savedIt is taken."]],
+  [
+    { message: "No answer came.", reload: true, unconfirmed: true },
+    [true, "Couldn’t confirm the saveNo answer came."],
+  ],
+] as const)("a change of the company's document is said as what it came to: %j", (words, drawn) => {
+  render(<ConfigRefused words={words} />);
+  expect(said()).toEqual(drawn);
 });

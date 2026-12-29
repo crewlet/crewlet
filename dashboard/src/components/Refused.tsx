@@ -10,6 +10,7 @@
 
 import type { ReactNode } from "react";
 import { Callout } from "@crewlethq/ui";
+import type { RefusalWords } from "~/lib/configRefusal.ts";
 
 export function Refused({
   variant = "danger",
@@ -44,5 +45,16 @@ export function KeyedRefused({
     </Refused>
   ) : (
     <Refused>{answer.text}</Refused>
+  );
+}
+
+/** [Refused] for a change to the company document, in the words of `lib/configRefusal.ts`. */
+export function ConfigRefused({ words }: { words: RefusalWords }) {
+  return words.unconfirmed ? (
+    <Refused variant="warning" title="Couldn’t confirm the save">
+      {words.message}
+    </Refused>
+  ) : (
+    <Refused title="Nothing was saved">{words.message}</Refused>
   );
 }

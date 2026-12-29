@@ -33,6 +33,7 @@ import {
   type SelectOption,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { ConfigRefused, Refused } from "~/components/Refused.tsx";
 import {
   PauseGlyph,
   PencilGlyph,
@@ -342,18 +343,12 @@ function list(items: readonly string[]): string {
  */
 function WriteOutcome({ write }: { write: ScheduleWrite }) {
   const { state } = write;
-  if (state.kind === "refused") {
-    return (
-      <Callout variant="danger" title="Couldn’t save that" role="alert">
-        {state.message}
-      </Callout>
-    );
-  }
+  if (state.kind === "refused") return <ConfigRefused words={state} />;
   if (state.kind === "problems") {
     return (
-      <Callout variant="danger" title="The engine refused the change" role="alert">
+      <Refused title="The engine refused the change">
         {[...Object.values(state.fields), ...state.general].join(" ")}
-      </Callout>
+      </Refused>
     );
   }
   if (state.kind === "warned") {
@@ -527,7 +522,7 @@ export function ScheduleDialog({
     void readEntity(entityPath(at), at.id, controller.signal).then(
       (read) => {
         if (read.kind !== "entity") {
-          setReading({ refused: scheduleRefusalWords(read, at).message });
+          setReading({ refused: scheduleRefusalWords(read, at, "read").message });
           return;
         }
         const written = writtenScheduleOf(read.entity, editing.name);
@@ -809,28 +804,18 @@ export function ScheduleDialog({
   );
 }
 
-/** A refusal or a warning the dialog's last check or save came back with. */
+/** What the engine answered the dialog's last press with. */
 function DialogOutcome({ write }: { write: ScheduleWrite }): ReactNode {
   const { state } = write;
   if (state.kind === "checking") return <Text as="p">Checking the change with the engine…</Text>;
   if (state.kind === "unchanged")
     return <Text as="p">Nothing changed, so there is nothing to save.</Text>;
   if (state.kind === "problems" && state.general.length > 0) {
-    return (
-      <Callout variant="danger" title="The engine refused the change" role="alert">
-        {state.general.join(" ")}
-      </Callout>
-    );
+    return <Refused title="The engine refused the change">{state.general.join(" ")}</Refused>;
   }
   if (state.kind === "warned") {
     return <ConfigWarnings warnings={state.warnings} title={brings} />;
   }
-  if (state.kind === "refused") {
-    return (
-      <Callout variant="danger" title="Couldn’t save that" role="alert">
-        {state.message}
-      </Callout>
-    );
-  }
+  if (state.kind === "refused") return <ConfigRefused words={state} />;
   return null;
 }

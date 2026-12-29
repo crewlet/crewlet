@@ -33,7 +33,7 @@ export function CeilingWriteStatus({
       {state.kind === "warned" && <ConfigWarnings warnings={state.warnings} title={brings} />}
       {state.kind === "refused" && (
         <Callout
-          variant="danger"
+          variant={state.unconfirmed ? "warning" : "danger"}
           action={
             state.planPage ? (
               <PlanLink planPage={state.planPage} />

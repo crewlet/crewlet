@@ -34,7 +34,7 @@ import type { TokenBudget } from "~/protocol/types.ts";
 import { PERIOD_ADJECTIVE, readCeiling } from "./budget.ts";
 import type { OrgTarget } from "./useWriteAccess.ts";
 import { fmtCount, possessive } from "./format.ts";
-import { configRefusalWords } from "./configRefusal.ts";
+import { configRefusalWords, type Asked, type RefusalWords } from "./configRefusal.ts";
 
 export type Period = (typeof BUDGET_WINDOWS)[number]["period"];
 
@@ -249,14 +249,15 @@ export function ceilingSummary(
 }
 
 /**
- * A refused write in one sentence a person can act on, and whether a fresh
+ * What refused `asked` in one sentence a person can act on, and whether a fresh
  * read is the remedy: `lib/configRefusal.ts`'s reading of a refusal, in a
  * ceiling's words where the answer is about the ceilings themselves.
  */
 export function refusalWords(
   refusal: ConfigRefusal | { readonly kind: "missing" } | { readonly kind: "none" },
   scope: CeilingScope,
-): { message: string; reload: boolean; planPage?: string } {
+  asked: Asked,
+): RefusalWords {
   if (refusal.kind === "missing") {
     return {
       message:
@@ -266,9 +267,5 @@ export function refusalWords(
       reload: true,
     };
   }
-  const { message, reload, planPage } = configRefusalWords(
-    refusal,
-    "Reload to see the ceilings as they are now.",
-  );
-  return { message, reload, ...(planPage ? { planPage } : {}) };
+  return configRefusalWords(refusal, "Reload to see the ceilings as they are now.", asked);
 }

@@ -115,7 +115,6 @@ export function DelegatedRuleDialog({
       subtitle="An agent decides these requests first. What it can't decide goes to people."
       icon={<ShieldCheckGlyph size="sm" />}
       words={{
-        unread: "The rules could not be read",
         unopened: "The rule could not be opened",
         reread: RULES_REREAD,
         unchanged: "The rule already says that.",
