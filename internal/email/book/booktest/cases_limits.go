@@ -27,6 +27,7 @@ var limitCases = []suiteCase{
 	{"TheTenantsOfOneDomainCountEachForItself", theTenantsOfOneDomain},
 	{"ACopySpeaksAgainstNobodysServer", aCopySpeaksAgainstNobodysServer},
 	{"AllStraysShareOneDay", allStraysShareOneDay},
+	{"AStrayCountsAgainstStraysAlone", aStrayCountsAgainstStraysAlone},
 	{"YourOwnPeopleAndSystemsAreNeverShutOut", yourOwnAreNeverShutOut},
 	{"OnlyWhoWeWroteToAnswersOurEmail", onlyWhoWeWroteToAnswers},
 	{"AnAddressThatDoesNotExistIsNotUsedAgain", anAddressThatDoesNotExist},
@@ -593,6 +594,32 @@ func allStraysShareOneDay(w *world) {
 	}
 	if s := w.look(w.stray(eve, "maya")); s.Room.Limit != book.LimitShutOut {
 		w.Errorf("behind three stopped strays in one name, a fourth is %s", words(s))
+	}
+}
+
+// THE WRITER OF A STRAY MAY HAVE WRITTEN IT TO ANYBODY. So it takes nothing of his day here and shuts him
+// out of nothing but strays, also where what he sends the company comes without SPF, as through an
+// address of its own that sends it on.
+func aStrayCountsAgainstStraysAlone(w *world) {
+	sentOn := func(from email.Party) email.Arrival {
+		a := w.mail(from, "maya")
+		a.SPF, a.Own = false, false
+		return a
+	}
+	for range 5 { // as many as one writer has in a day
+		w.accepted(w.take(fine(w.stray(tom, "maya"))))
+	}
+	for range 3 { // and as many as shut one out
+		w.take(says(w.stray(eve, "maya"), email.WordSpam))
+	}
+	w.take(says(sentOn(eve), email.WordSpam)) // which is the first of hers
+	for from, limit := range map[email.Party]string{tom: book.LimitWriter, eve: book.LimitShutOut} {
+		if s := w.look(w.stray(from, "maya")); s.Room.Limit != limit {
+			w.Errorf("behind as many as reach the limit %s, one more stray is %s", limit, words(s))
+		}
+		if s := w.look(sentOn(from)); s.Room.May != email.MayYes {
+			w.Errorf("strays count against what their writer sent here: %s", words(s))
+		}
 	}
 }
 

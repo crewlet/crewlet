@@ -109,8 +109,9 @@
 // it listed and whoever was answered before have the rest.
 //
 // ALL STRAYS TOGETHER HAVE THE DAY OF ONE DOMAIN THAT NOBODY KNOWS, whoever wrote them: that says
-// nothing of who brought them, and there are as many copies as there are domains that sign. Three that
-// are stopped shut out the one who wrote them, as far as they speak against him, and no other stray.
+// nothing of who brought them, and there are as many copies as there are domains that sign. One counts
+// against nothing that its writer sent here himself, so three that are stopped shut out more strays in
+// the same name, and nothing else.
 //
 // # Threads
 //

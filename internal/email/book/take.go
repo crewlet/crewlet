@@ -915,8 +915,11 @@ func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAtt
 // signature holds on every copy, and SPF where a server of his domain's sends it on, so whoever
 // has three bad ones, such as automatic answers that quote him, would shut out everybody there.
 // SPF counts beside his own return address, or it would be so for everybody who writes under
-// another one, as help desks and shops do. Against what is no surer everything counts.
-func (t *arriving) speaks(r Row) bool { return r.Own || !t.a.Own && (r.SPF || !t.a.SPF) }
+// another one, as help desks and shops do. Against what is no surer everything counts but a stray,
+// which its writer may have written to anybody.
+func (t *arriving) speaks(r Row) bool {
+	return (t.a.Stray || !r.Stray) && (r.Own || !t.a.Own && (r.SPF || !t.a.SPF))
+}
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the
