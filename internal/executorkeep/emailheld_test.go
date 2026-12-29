@@ -11,6 +11,7 @@ import (
 
 const (
 	noEmail   = executorkeep.EmailNone
+	itsOwn    = executorkeep.EmailWritten
 	manyMails = executorkeep.EmailOfMany
 	ofASite   = executorkeep.EmailOfSite
 	ofANewer  = executorkeep.EmailHeld("a word of a newer build")
@@ -33,6 +34,11 @@ func TestATurnHoldsEveryEmailItEverGot(t *testing.T) {
 		"another conversation":          {toms, anas, manyMails},
 		"one more beside many":          {manyMails, toms, manyMails},
 		"many beside one":               {toms, manyMails, manyMails},
+		"one that it wrote":             {noEmail, itsOwn, itsOwn},
+		"two that it wrote":             {itsOwn, itsOwn, itsOwn},
+		"one that it wrote beside one":  {toms, itsOwn, manyMails},
+		"one beside one that it wrote":  {itsOwn, toms, manyMails},
+		"a site's beside its own":       {itsOwn, ofASite, ofASite},
 		"a site's beside one":           {toms, ofASite, ofASite},
 		"one beside a site's":           {ofASite, toms, ofASite},
 		"many beside a site's":          {ofASite, manyMails, ofASite},
@@ -60,13 +66,13 @@ func TestAPastTurnIsShownByTheEmailsItHolds(t *testing.T) {
 	thread := executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread, Conversation: conversation, Turn: self}
 	none := executorkeep.EmailSight{Scope: executorkeep.EmailsNone, Turn: self}
 	newer := executorkeep.EmailSight{Scope: "a newer build's", Turn: self}
-	for _, held := range []executorkeep.EmailHeld{noEmail, toms, anas, manyMails, ofASite, ofANewer, "email:no-thread"} {
+	for _, held := range []executorkeep.EmailHeld{noEmail, itsOwn, toms, anas, manyMails, ofASite, ofANewer, "email:no-thread"} {
 		for name, c := range map[string]struct {
 			sight executorkeep.EmailSight
 			want  bool
 		}{
 			"no bound":           {executorkeep.EmailSight{}, true},
-			"every conversation": {all, held == noEmail || held == toms || held == anas || held == manyMails},
+			"every conversation": {all, held == noEmail || held == itsOwn || held == toms || held == anas || held == manyMails},
 			"one conversation":   {thread, held == noEmail || held == toms},
 			"none":               {none, held == noEmail},
 			"a newer build's":    {newer, held == noEmail},

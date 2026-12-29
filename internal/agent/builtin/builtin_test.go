@@ -674,8 +674,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 		Sessions: newKeptSessions(t).deps(),
 		// AND ITS OWN FOLLOW-UPS, the three tools over one book.
 		FollowUps: (&followUpLedger{}).deps(),
-		// AND ITS OWN EMAIL, over a book that holds none.
-		Email: emailDepsOver(&shelf{}),
+		// AND ITS OWN EMAIL, over a book that holds none, and where a run says that it holds some.
+		Email: emailDepsOver(&shelf{}), Emails: emailPastOver(&heldRows{}),
 	}
 }
 

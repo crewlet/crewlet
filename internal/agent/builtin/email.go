@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -79,6 +80,9 @@ type EmailDeps struct {
 	Chart      authz.Chart
 	Clock      fleettime.Clock
 
+	// Holds is [EmailPast.Holds], which [Register] sets.
+	Holds func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+
 	// SignUp is the address that agent signs up at site with, and empty where the company's
 	// settings list no such site; sites are those they list. Nil where they list none, and then
 	// there is no [SignUpEmailTool].
@@ -89,7 +93,12 @@ type EmailDeps struct {
 }
 
 func (d EmailDeps) serves() bool {
-	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Chart != nil
+	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Chart != nil && d.Holds != nil
+}
+
+// past is what decides who sees these emails, and where a run says that it holds some.
+func (d EmailDeps) past() EmailPast {
+	return EmailPast{EmailRights: EmailRights{Requesters: d.Requesters, Chart: d.Chart, Clock: d.Clock}, Holds: d.Holds}
 }
 
 // isOff is whether the company has no email now.
@@ -174,6 +183,9 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 		default:
 			t.woke = append(t.woke, m.ID)
 		}
+	}
+	if refusal := d.past().hold(ctx, turn, heldOf(t.emails), tool); refusal != nil {
+		return mailTalk{}, refusal
 	}
 	return t, nil
 }
@@ -362,6 +374,9 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
+		if no := t.deps.past().hold(ctx, turn, executorkeep.EmailWritten, tool); no != nil {
+			return *no, nil
+		}
 	}
 	stands, err := t.deps.Book.Write(ctx, draft)
 	switch {

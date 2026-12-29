@@ -829,7 +829,7 @@ func (e *Engine) runEnded(ctx context.Context, turnID string) bool {
 func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID,
 		ConversationKey: run.ConversationKey, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
-		Ask: run.TaskDescription, Ending: ending}
+		Ask: run.TaskDescription, Ending: ending, Emails: run.Emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(run)
 	return end
 }
@@ -839,7 +839,7 @@ func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.Turn
 // then abandoned, so no row is left to owe it on.
 func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
-		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending}
+		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending, Emails: tel.emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: tel.handle,
 		WorkItem: tel.workItem, WorkingFor: tel.workingFor, Requester: tel.requester,
 		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps})

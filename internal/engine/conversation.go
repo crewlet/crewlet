@@ -61,6 +61,19 @@ type conversationRead struct {
 	// base is the read as the turn's first launch freezes it
 	// ([sandbox.LaunchRequest.Base]), nil where the turn read none.
 	base *sandbox.ConversationBase
+
+	// emails is what the turn holds of its agent's emails from its first launch on
+	// ([sandbox.LaunchRequest.Emails]).
+	emails executorkeep.EmailHeld
+}
+
+// holds is what a turn's first launch says that it holds of its agent's emails, none on a resumed
+// segment, whose run's row says it.
+func (r *conversationRead) holds() executorkeep.EmailHeld {
+	if r == nil {
+		return executorkeep.EmailNone
+	}
+	return r.emails
 }
 
 // endingsBlock is the rendered block a turn's runner is handed, "" for a turn

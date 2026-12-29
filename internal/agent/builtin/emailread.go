@@ -163,6 +163,9 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 	if len(talk.emails) == 0 {
 		return no(failedArg("conversation", sentence(tool+": you have no such conversation.", lists)))
 	}
+	if refusal := t.deps.past().hold(ctx, turn, heldOf(talk.emails), tool); refusal != nil {
+		return mailTalk{}, refusal
+	}
 	return talk, nil
 }
 

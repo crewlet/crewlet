@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -10,8 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -104,6 +104,9 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		}
 		newest = newest[i:]
 	}
+	if no := t.deps.past().hold(ctx, turn, heldOf(newest[:min(len(newest), talksShown)]), tool); no != nil {
+		return *no, nil
+	}
 	build := func(k int) (*foreignRead, any) {
 		read, page := newForeignRead(turn, turn.Handle()), emailTalks{Conversations: []emailTalk{}}
 		for _, m := range newest[:k] {
@@ -158,6 +161,20 @@ func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.M
 // has that from [SignUpEmailTool], whose answer no record keeps, or in the turn that the email started.
 func isLookedUp(m email.Message) bool { return shownToAgent(m) && m.Party.Who != email.WhoSite }
 
+// heldOf is what a run holds that was shown emails.
+func heldOf(emails []email.Message) (held executorkeep.EmailHeld) {
+	for _, m := range emails {
+		switch {
+		case !shownToAgent(m):
+		case m.Party.Who == email.WhoSite:
+			held = held.With(executorkeep.EmailOfSite)
+		default:
+			held = held.With(executorkeep.EmailOf(types.EmailConversation(m.Thread)))
+		}
+	}
+	return held
+}
+
 // asTalk is the conversation whose newest email is m.
 func asTalk(m email.Message) emailTalk {
 	e := asRead(m)
@@ -169,22 +186,10 @@ func asTalk(m email.Message) emailTalk {
 	return talk
 }
 
-// maySee is nil where a turn may look at the agent's conversations, and why not otherwise: in the
-// agent's own work and a schedule's, and in work for a person who may read this agent's email
-// themselves ([authz.ActionEmailRead]). WORK THAT AN EMAIL STARTED SEES ITS OWN CONVERSATION AND NO
-// OTHER ONE, and an outsider's never does: what somebody else wrote is not theirs to hear of.
+// maySee is nil where a turn may look at all of the agent's conversations, by the one decision about
+// them ([EmailSightOf]), and why not otherwise.
 func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) *tools.Result {
-	no := func(why string) *tools.Result {
-		r := refused(tools.RefusalForbidden, tool+" shows nothing here: "+why)
-		return &r
-	}
-	undecided := func(err error) *tools.Result {
-		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err), tool+" shows nothing now: whether "+
-			"whoever this turn works for may see your emails can't be told. Try again shortly.")
-		return &r
-	}
-	seat, err := turn.RequireSeat()
-	if err != nil {
+	if _, err := turn.RequireSeat(); err != nil {
 		r := notInATurn(tool)
 		return &r
 	}
@@ -192,26 +197,15 @@ func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) 
 		r := refusedBy(tools.RefusalUnavailable, waitless(), tool+" is unavailable: this node has no book of emails.")
 		return &r
 	}
-	if _, _, isMail := mailThread(turn); isMail {
-		return no(sentence("an email started this work, and in it you see that conversation and no other one.",
-			ifOffers(ctx, ReadEmailTool, "`"+ReadEmailTool+"` without `conversation` shows it.")))
-	}
-	ceiling, err := ceilingOf(ctx, turn, seat.Handle(), d.Requesters)
+	sight, why, err := d.past().sight(ctx, turn)
 	switch {
 	case err != nil:
-		return undecided(err)
-	case ceiling.Kind == authz.CeilingNone:
+		return unseen(tool, "your emails", err)
+	case sight.Scope == executorkeep.EmailsAll:
 		return nil
-	case ceiling.Kind != authz.CeilingRequester:
-		return no("somebody the company doesn't know started this turn.")
+	case sight.Scope == executorkeep.EmailsOfThread:
+		why = sentence(why, ifOffers(ctx, ReadEmailTool, "`"+ReadEmailTool+"` without `conversation` shows it."))
 	}
-	theirs := authz.Decide(ctx, ceiling.Principal, authz.ActionEmailRead,
-		authz.Object{Kind: authz.KindPerson, ID: seat.Handle(), Owner: seat.Handle()}, d.Chart, d.Clock)
-	switch {
-	case theirs.Unknown():
-		return undecided(theirs.Err)
-	case !theirs.Allowed:
-		return no("only the people who lead you may read your email, and this turn works for somebody else.")
-	}
-	return nil
+	r := refused(tools.RefusalForbidden, tool+" shows nothing here: "+why)
+	return &r
 }

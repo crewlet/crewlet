@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -130,6 +131,10 @@ type turnTelemetry struct {
 	// asked is who asked for the turn's work and for what ([askedOf],
 	// [turnctx.Turn.Asked]), read off the park on a resume.
 	asked types.TurnAsked
+
+	// emails is what the turn holds of its agent's emails as this segment begins, beyond those of its
+	// own conversation, which its key says ([emailsBrought]); off the parked row on a resume.
+	emails executorkeep.EmailHeld
 
 	// senders is who spoke to this seat ([sendersSpoken] over the
 	// interactions, on every segment), whom a tool's ceiling is judged over
@@ -299,6 +304,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.askParts = e.askOf(req)
 	t.ask, t.askLabel = t.askParts.Text(), t.askParts.Label()
 	t.senders = sendersSpoken(t.interactions)
+	t.emails = emailsBrought(req.Events)
 	t.requester = requesterIdentity(company, requesterOf(req.Events, t.interactions, req.Handle))
 	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
 		t.interactions, req.Handle)
@@ -865,8 +871,9 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		// And what its run is listed under, off the row its first launch
 		// wrote, for the same reason: a run this segment launches is listed
 		// as that one is.
-		title: in.Run.TaskDescription,
-		asked: in.State.Asked,
+		title:  in.Run.TaskDescription,
+		asked:  in.State.Asked,
+		emails: in.Run.Emails,
 		// AND WHO SAID IT, off the park for the same reason — and who
 		// asked, read off them as a dispatch reads it.
 		interactions: in.State.Interactions,

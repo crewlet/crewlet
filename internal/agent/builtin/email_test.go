@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -62,6 +63,7 @@ type mails struct {
 	lost   error                     // what comes in the place of the word that an email was saved
 	broken map[uuid.UUID]error       // why what an email says can't be read
 	said   map[string][]builtin.Said // to each run since it began, by its turn
+	rows   heldRows                  // on which a run says what it holds of emails
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -132,6 +134,14 @@ func newMails(t *testing.T) *mails {
 	})
 	deps := gated(fullDeps(t))
 	deps.Requesters = mailRequesters()
+	deps.Emails = emailPastOver(&m.rows)
+	holds := deps.Emails.Holds
+	deps.Emails.Holds = func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+		if err := m.begin("Holds"); err != nil {
+			return "", err
+		}
+		return holds(ctx, run, held)
+	}
 	deps.SaidSince = func(_ context.Context, turn string) ([]builtin.Said, error) {
 		if err := m.begin("SaidSince"); err != nil {
 			return nil, err

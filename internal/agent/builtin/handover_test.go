@@ -485,6 +485,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		Email:      emailDepsOver(emails),
+		Emails:     emailPastOver(&heldRows{}),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),

@@ -126,6 +126,10 @@ type Deps struct {
 	// omits its tools.
 	Email EmailDeps
 
+	// Emails is what every tool that reads the seat's past asks about the emails in it, and where a
+	// run says that it holds some (emailsight.go). [Register] sets its requesters.
+	Emails EmailPast
+
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
 	Withdraw WithdrawDeps
@@ -179,7 +183,8 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		deps.Health.Requesters, deps.Email.Requesters = deps.Requesters, deps.Requesters
 	}
 
-	deps.Email.SaidSince = deps.SaidSince
+	deps.Emails.Requesters = deps.Requesters
+	deps.Email.SaidSince, deps.Email.Holds = deps.SaidSince, deps.Emails.Holds
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw

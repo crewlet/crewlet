@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -114,6 +115,11 @@ func (t *signUpEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 		if address == "" {
 			return failedArg("site", tool+": the company's settings don't list this site, so you have no address for it. "+
 				listedSites(sites)+" An administrator adds a site with `email.signups`."), nil
+		}
+		if answer.Address == "" { // which is as private as what comes there
+			if no := t.deps.past().hold(ctx, turn, executorkeep.EmailOfSite, tool); no != nil {
+				return *no, nil
+			}
 		}
 		answer.Address = address
 		res, ends, failed := t.came(ctx, turn, agent, answer, had)

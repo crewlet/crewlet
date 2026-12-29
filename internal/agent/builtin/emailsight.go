@@ -1,0 +1,112 @@
+package builtin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/tools"
+)
+
+// EmailRights is what the decision who sees an agent's emails is made of ([EmailSightOf]).
+type EmailRights struct {
+	Requesters Requesters
+	Chart      authz.Chart
+	Clock      fleettime.Clock
+}
+
+// EmailSightOf is THE DECISION which of its agent's emails a turn sees: in the book (emaillist.go), and
+// in the agent's past, which holds them word for word. Every way there asks it: the session tools, the
+// follow-ups, the session a conversation goes on with, and what a launch hands a harness that searches.
+//
+// All of them in the agent's own work and a schedule's, and in work for a person who may read this
+// agent's email themselves ([authz.ActionEmailRead]). WORK THAT AN EMAIL STARTED SEES ITS OWN
+// CONVERSATION AND NO OTHER ONE, and an outsider's never does: what somebody else wrote is not theirs
+// to hear of. None for anybody else. An error is that it can't be told, and never one of these.
+//
+// NOT WHETHER THE COMPANY HAS EMAIL: the past holds what was read while it had.
+func EmailSightOf(ctx context.Context, turn *turnctx.Turn, r EmailRights) (executorkeep.EmailSight, error) {
+	sight, _, err := r.sight(ctx, turn)
+	return sight, err
+}
+
+// sight is [EmailSightOf] with why there is less than all, as the agent is told it.
+func (r EmailRights) sight(ctx context.Context, turn *turnctx.Turn) (_ executorkeep.EmailSight, why string, err error) {
+	seat, err := turn.RequireSeat()
+	if err != nil {
+		return executorkeep.EmailSight{}, "", err
+	}
+	sees := executorkeep.EmailSight{Scope: executorkeep.EmailsNone, Turn: turn.RunID}
+	if thread, _, isMail := mailThread(turn); isMail {
+		sees.Scope, sees.Conversation = executorkeep.EmailsOfThread, types.EmailConversation(thread)
+		return sees, "an email started this work, and in it you see that conversation and no other one.", nil
+	}
+	ceiling, err := ceilingOf(ctx, turn, seat.Handle(), r.Requesters)
+	switch {
+	case err != nil:
+		return executorkeep.EmailSight{}, "", err
+	case types.InEmail(turn.ConversationKey), ceiling.Kind != authz.CeilingNone && ceiling.Kind != authz.CeilingRequester:
+		return sees, "somebody the company doesn't know started this turn.", nil
+	case ceiling.Kind == authz.CeilingRequester:
+		if r.Chart == nil {
+			return executorkeep.EmailSight{}, "", errNoChart
+		}
+		theirs := authz.Decide(ctx, ceiling.Principal, authz.ActionEmailRead,
+			authz.Object{Kind: authz.KindPerson, ID: seat.Handle(), Owner: seat.Handle()}, r.Chart, r.Clock)
+		switch {
+		case theirs.Unknown():
+			return executorkeep.EmailSight{}, "", theirs.Err
+		case !theirs.Allowed:
+			return sees, "only the people who lead you may read your email, and this turn works for somebody else.", nil
+		}
+	}
+	sees.Scope = executorkeep.EmailsAll
+	return sees, "", nil
+}
+
+// errNoChart is the decision asked of a surface that was wired with no chart.
+var errNoChart = errors.New("builtin: this surface knows no chart to decide by who reads an agent's email")
+
+// EmailPast is what a tool that reads or writes an agent's past does about the emails in it: it asks
+// whose turn sees which, and says on the run's own row what that holds of them now.
+type EmailPast struct {
+	EmailRights
+
+	// Holds says on run's row that it holds held too, and answers all that it holds then
+	// ([executorkeep.EmailHeld]). BEFORE A TOOL HANDS ANY OUT: the kept session of a run that has them
+	// and doesn't say so would show them to everybody ([sandbox.PendingStore.HoldEmails]).
+	Holds func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+}
+
+// unseen is why tool shows nothing now: that whoever the turn works for may see it can't be told.
+func unseen(tool, what string, err error) *tools.Result {
+	r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err), tool+" shows nothing now: whether "+
+		"whoever this turn works for may see "+what+" can't be told. Try again shortly.")
+	return &r
+}
+
+// hold says on the turn's row that it holds held too, or why tool can't go on. The conversation that an
+// email started says so by its own key.
+func (p EmailPast) hold(ctx context.Context, turn *turnctx.Turn, held executorkeep.EmailHeld, tool string) *tools.Result {
+	if held == executorkeep.EmailNone || held == executorkeep.EmailOf(turn.ConversationKey) {
+		return nil
+	}
+	err := errNoEmailRow
+	if p.Holds != nil {
+		_, err = p.Holds(ctx, turn.RunID, held)
+	}
+	if err == nil {
+		return nil
+	}
+	r := refusedBy(tools.RefusalUnavailable, err, tool+" did nothing: that this run holds emails could not be noted just now, "+
+		"and without that it gets none and sends none. Try again shortly.")
+	return &r
+}
+
+// errNoEmailRow is a tool that holds emails, on a surface that was wired with no row to say so on.
+var errNoEmailRow = errors.New("builtin: this surface keeps no record of what a run holds of emails")

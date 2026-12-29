@@ -57,6 +57,9 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// somebody woke: each app verb is held to the apps that somebody uses
 	// (ADR-0109). Left out, a seat would use every app for anybody.
 	deps.Requesters = turnRequesters{engine: e}
+	// AND WHICH EMAILS EACH TURN SEES IN ITS AGENT'S PAST, whether the company has email now
+	// or not: a session holds what was read while it had (emailpast.go).
+	deps.Emails = e.emailPast()
 	deps.Work = e.workDeps(c)
 	deps.Pages = e.pageDeps(c)
 	// AND WITHDRAWING A SEAT'S OWN QUESTION (ADR-0111): resolved as its

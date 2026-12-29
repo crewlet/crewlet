@@ -21,7 +21,11 @@ const (
 	// EmailNone is a turn that no email's words reached.
 	EmailNone EmailHeld = ""
 
-	// EmailOfMany is a turn that has more than one conversation.
+	// EmailWritten is a turn that began emails to somebody and has read none: words of its own, which
+	// whoever it worked for asked for.
+	EmailWritten EmailHeld = "written"
+
+	// EmailOfMany is a turn that has more than one conversation, or one and what it began itself.
 	EmailOfMany EmailHeld = "email"
 
 	// EmailOfSite is one that has what a site sent for a sign-up: a code or a link that signs somebody
@@ -45,7 +49,7 @@ func EmailOf(conversation string) EmailHeld {
 
 // Valid reports whether h is a word of this build.
 func (h EmailHeld) Valid() bool {
-	return slices.Contains([]EmailHeld{EmailNone, EmailOfMany, EmailOfSite}, h) || h.isThread()
+	return slices.Contains([]EmailHeld{EmailNone, EmailWritten, EmailOfMany, EmailOfSite}, h) || h.isThread()
 }
 
 func (h EmailHeld) isThread() bool {
@@ -118,7 +122,7 @@ func (s EmailSight) Shows(turn string, held EmailHeld) bool {
 	case s.IsZero(), held == EmailNone, s.Turn != "" && turn == s.Turn:
 		return true
 	case s.Scope == EmailsAll:
-		return held == EmailOfMany || held.isThread()
+		return held.Valid() && held != EmailOfSite
 	case s.Scope == EmailsOfThread:
 		return held.isThread() && string(held) == s.Conversation
 	}
