@@ -130,6 +130,18 @@ type Runner interface {
 	Prepare(ctx context.Context, p host.Program) error
 }
 
+// Sender sends what a program asks for: a [call.Caller], or what answers from a recording.
+type Sender interface {
+	// Pass sends r, and answers whatever the vendor said ([call.Caller.Pass]).
+	Pass(ctx context.Context, r call.Passed) (*call.Answer, error)
+
+	// SignsForAgent reports whether what is called as signs with an agent's own.
+	SignsForAgent(as string) bool
+
+	// SignedIn is how the sign-in stands that fills a place, nil for none.
+	SignedIn(ctx context.Context, place string) (*call.SignIn, error)
+}
+
 // Keeper seals a value the program brought, under the definition's name for it:
 // agent's own, or the company's where agent is empty. The value is there for good once
 // it returns. One question calls it for one value at a time.
@@ -148,7 +160,7 @@ type Options struct {
 
 	// Sender sends the program's requests, and Stored gives what stands in a
 	// place, both as for a definition's own ([call.Options]).
-	Sender *call.Caller
+	Sender Sender
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
 	// Addresses are this deployment's for an agent, nil where there are none.
