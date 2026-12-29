@@ -986,23 +986,29 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 // makes none of them.
 func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	var claims int
-	// Held for the first two asks — the tick's own, and the first
-	// surface's — then lost, as a lapsed TTL looks from here.
-	claim := func(context.Context) (bool, error) {
-		claims++
-		return claims <= 2, nil
-	}
-	first, second := &fakeReconciler{kind: KindSSH}, &fakeReconciler{kind: "desk"}
-	w := at(t, now, newStore(), claim, Registration{Reconciler: first})
-	w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
-	w.Tick(context.Background())
+	// WITH THE FIRST AND BESIDE IT: what rests on a surface is visited in its place, anything
+	// else in one of its own, and the duty is claimed again before either.
+	for _, base := range []Kind{"", KindSSH} {
+		var claims int
+		// Held for the first two asks — the tick's own, and the first
+		// surface's — then lost, as a lapsed TTL looks from here.
+		claim := func(context.Context) (bool, error) {
+			claims++
+			return claims <= 2, nil
+		}
+		first, second := &fakeReconciler{kind: KindSSH}, &fakeReconciler{kind: "desk"}
+		w := at(t, now, newStore(), claim, Registration{Reconciler: first})
+		w.connections = func([]State) []Registration {
+			return []Registration{{Reconciler: second, Module: "desk", RestsOn: base}}
+		}
+		w.Tick(context.Background())
 
-	if first.count() != 1 {
-		t.Errorf("the first surface ran %d times, want 1", first.count())
-	}
-	if second.count() != 0 {
-		t.Errorf("the second ran after the duty was lost: %d passes", second.count())
+		if first.count() != 1 {
+			t.Errorf("before one that rests on %q the first surface ran %d times, want 1", base, first.count())
+		}
+		if second.count() != 0 {
+			t.Errorf("one that rests on %q ran after the duty was lost: %d passes", base, second.count())
+		}
 	}
 }
 

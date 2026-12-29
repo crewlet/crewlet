@@ -22,6 +22,7 @@ type passes struct {
 	at    int    // how many are at work
 	most  int    // the most that were at once
 	hold  map[Kind]chan error
+	rests map[Kind]Kind // what a surface rests on
 }
 
 // holding has the passes at kinds wait until they are let go or their time is over.
@@ -100,7 +101,7 @@ func looped(t *testing.T, p *passes, store Store, claim DutyFunc, connected []Ki
 	t.Helper()
 	regs := func(kinds []Kind, module string) (out []Registration) {
 		for _, kind := range kinds {
-			out = append(out, Registration{Reconciler: pass{kind, p}, Module: module})
+			out = append(out, Registration{Reconciler: pass{kind, p}, Module: module, RestsOn: p.rests[kind]})
 		}
 		return out
 	}
@@ -212,10 +213,61 @@ func TestNoMoreThanAFewSurfacesAreVisitedTogether(t *testing.T) {
 	})
 }
 
+// WHAT RESTS ON ONE SURFACE IS VISITED ONE AFTER ANOTHER, that one first, whatever their names
+// say: a module's products share a guard with the connection they rest on. Nothing else
+// waits for them, and a sweep passes over all of them while one is at work.
+//
+// Mutation: give each a place of its own, keep the order of their names, or begin a visit
+// beside a row at work, and this goes red.
+func TestWhatRestsOnOneSurfaceIsVisitedOneAfterAnother(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := holding("suite", "mail")
+		p.rests = map[Kind]Kind{"ads": "suite", "docs": "suite", "mail": "suite"}
+		store := newStore(State{Kind: "docs", Module: "app", NextAttemptAt: time.Now().Add(time.Minute)})
+		w := looped(t, p, store, nil, []Kind{"ads", "desk", "docs", "mail", "suite"}, KindSSH)
+		w.Start(t.Context())
+		defer w.Stop()
+		visited := func(when string, want ...Kind) {
+			t.Helper()
+			synctest.Wait()
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if order := slices.DeleteFunc(slices.Clone(p.order), func(k Kind) bool {
+				return !slices.Contains([]Kind{"suite", "ads", "docs", "mail"}, k)
+			}); !slices.Equal(order, want) {
+				t.Errorf("%s, what rests on the suite was visited as %v, want %v", when, order, want)
+			}
+		}
+		visited("at first", "suite")
+		if p.begun("desk") != 1 || p.begun(KindSSH) != 1 {
+			t.Errorf("while the suite is at work the passes began at %v", p.order)
+		}
+		p.hold["suite"] <- nil
+		visited("with the suite done", "suite", "ads", "mail")
+		time.Sleep(time.Minute + Interval)
+		visited("with one at work and another come due", "suite", "ads", "mail")
+		before := p.begun("desk")
+		delete(p.rests, "mail") // the save takes it off the suite
+		w.MarkStale()
+		time.Sleep(WakeSettle)
+		visited("with one at work and a setting saved", "suite", "ads", "mail")
+		if p.begun("desk") != before+1 {
+			t.Errorf("the save's look at what rests on nothing waited: %v", p.order)
+		}
+		p.rests["mail"] = "suite"
+		p.hold["mail"] <- nil
+		time.Sleep(Interval)
+		visited("a sweep after they were done", "suite", "ads", "mail", "suite")
+		p.hold["suite"] <- nil
+		visited("with the suite done again", "suite", "ads", "mail", "suite", "ads", "docs", "mail")
+	})
+}
+
 // A SAVE'S LOOK IS STILL OWED WHERE ITS SWEEP STOPPED SHORT, on a duty the coordination store
 // could not say is held: the next sweep makes it, whatever the surface's cadence, and once.
 //
-// Mutation: drop what the stopped sweep had left, and this goes red.
+// Mutation: drop what the stopped sweep had left, at either place it stops, and this goes red.
 func TestASavesLookOutlivesASweepThatStops(t *testing.T) {
 	t.Parallel()
 	connected := apps(3)
@@ -234,6 +286,7 @@ func TestASavesLookOutlivesASweepThatStops(t *testing.T) {
 				rows = append(rows, State{Kind: kind, NextAttemptAt: time.Now().Add(24 * time.Hour)})
 			}
 			p := holding()
+			p.rests = map[Kind]Kind{connected[1]: connected[0]}
 			w := looped(t, p, newStore(rows...), claim, connected, KindSSH)
 			w.MarkStale()
 			for range 3 {

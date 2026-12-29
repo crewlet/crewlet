@@ -27,6 +27,20 @@ func (e *Engine) setupPasses() []setup.Pass {
 	}
 }
 
+// ownSurfaces is what the loop looks at of this build's own: each one's pass, paired with
+// the seam that removes the surface.
+func (e *Engine) ownSurfaces() []integration.Registration {
+	drop := e.disconnectors()
+	out := make([]integration.Registration, 0, len(integration.Kinds))
+	for _, pass := range e.setupPasses() {
+		out = append(out, integration.Registration{
+			Reconciler:   &passConverger{pass: pass, engine: e},
+			Disconnector: drop[pass.Kind()],
+		})
+	}
+	return out
+}
+
 // SetupRunner is the pass runner this node serves, built once
 // ([Engine.setupRunner]), or nil on an Engine with no fleet store (a test's
 // hand-built one; [New] refuses that). A second runner in the engine would be
