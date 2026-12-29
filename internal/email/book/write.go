@@ -196,7 +196,7 @@ func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
 // and somebody reads the answer.
 func answerable(in Row) bool {
 	return !in.Out && in.Kind == email.KindMail && !in.Party.Who.Program() && in.Reason != ReasonCopy &&
-		slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}, in.State)
+		slices.Contains(email.LetIn, in.State)
 }
 
 // standsThere is whether r is an email of ours that is on its way, or has arrived, or may

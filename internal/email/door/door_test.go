@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
@@ -1276,6 +1278,47 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 	w := newWorld(t)
 	w.standing(func(s *email.Standing) { s.Rest = time.Now().Add(-time.Second) })
 	w.hears(brings(w.door(), letterTo("maya")), Accepted) // the rest is over
+}
+
+// TestWhatComesTogetherIsReadTogether: the check is told where the writer wrote before. A word that it
+// gave while another email of his was let in there is about half of what he says, so the email has to be
+// brought once more, and is read with both.
+//
+// Mutation: hand Standing.Joins on to the check or to the book no more, or leave it out of what tells one
+// check under way from another.
+func TestWhatComesTogetherIsReadTogether(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	first := w.taken()[0]
+	w.message.Header.MessageID, w.message.Header.References = "2@customer.example", []string{first.MessageID}
+	w.in = func(ctx context.Context, _ email.Case) (email.Word, []email.Look, error) {
+		fine := []email.Look{{Entry: "strong", Word: email.WordFine}}
+		if w.times("in") == 2 { // while the second is read for the first time
+			other := first
+			other.Original, other.Size, other.Copy = nil, 0, "Another one."
+			other.MessageID, other.Refers = "3@customer.example", []string{first.MessageID}
+			stands, err := w.book.Look(ctx, other)
+			if err != nil {
+				t.Error(err)
+			}
+			other.Joins = stands.Joins
+			if stands, err = w.book.Take(ctx, other); err != nil || stands.State != email.StateAccepted {
+				t.Errorf("the premise: the third is %q: %v", stands.State, err)
+			}
+		}
+		return email.WordFine, fine, nil
+	}
+	w.hears(brings(d, letterTo("maya")), LaterRoom)
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	if len(w.checked) != 3 {
+		t.Fatalf("the models were asked %d times", len(w.checked))
+	}
+	none, one, both := w.checked[0].Joins, w.checked[1].Joins, w.checked[2].Joins
+	if none != (email.Joined{}) || one.Thread == uuid.Nil || one.Thread != both.Thread || one.Before == both.Before {
+		t.Errorf("the check was told that the emails join %+v, %+v and %+v", none, one, both)
+	}
 }
 
 // TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and

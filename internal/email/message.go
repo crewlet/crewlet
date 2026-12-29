@@ -131,6 +131,9 @@ var States = []State{
 	StateDropped,
 }
 
+// LetIn are those of [States] that an email has which came in and which an agent was given, or will be.
+var LetIn = []State{StateAccepted, StateHanded, StateAnswered, StateClosed}
+
 // Valid reports one of [States].
 func (s State) Valid() bool { return slices.Contains(States, s) }
 
@@ -249,7 +252,25 @@ type Case struct {
 	// Copy is the email as one text (internal/email/mailread). The agent gets exactly
 	// this one.
 	Copy string `untrusted:"fence"`
+	// Joins is where the writer wrote before, as the book had it when it was asked about the email
+	// ([Standing.Joins]).
+	Joins Joined
+	// Earlier is what they wrote there, the newest first. It was let in, and is there to read Copy by.
+	Earlier string `untrusted:"fence"`
 }
+
+// Joined is a conversation that an email goes on with, and zero where its writer wrote nothing in it yet.
+type Joined struct {
+	Thread uuid.UUID
+	// Before is a digest of which emails of his were let in there before, the last [MaxBefore] of them. It
+	// is another one as soon as one more was.
+	Before [sha256.Size]byte
+}
+
+// MaxBefore is how many of the emails before one its check reads at most. Somebody outside, who may write
+// five in a day (internal/email/book), needs ten days for as many. Each is a file of its own: at 200 ms,
+// which a store across the network may take for one, they are ten of the 90 seconds that a check has.
+const MaxBefore = 50
 
 // Arrival is an email that came in, before and after its check gave its word.
 type Arrival struct {
@@ -312,10 +333,10 @@ func (a Arrival) Printed() Print {
 }
 
 // Unread is a for whoever decides about it and keeps none of what it says: with the print of
-// its Copy and its Facts, and without those and the Original. So the server that has an email
-// can ask another one about it, and no text of it goes there.
+// its Copy and its Facts, and without those, what was written before it and the Original. So the
+// server that has an email can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Facts, a.Original = a.Printed(), "", nil, nil
+	a.Print, a.Copy, a.Earlier, a.Facts, a.Original = a.Printed(), "", "", nil, nil
 	return a
 }
 
@@ -356,7 +377,9 @@ type Standing struct {
 	// New is a writer no agent has answered yet, and Ours an email that answers one of
 	// ours to this very writer.
 	New, Ours bool
-	Room      Room
+	// Joins is where the writer wrote before.
+	Joins Joined
+	Room  Room
 }
 
 // Message is one email of the book.

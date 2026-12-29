@@ -56,9 +56,9 @@ func Reasons(out bool) []string {
 // word tells what the check was asked: who wrote and how that is proven, what a model is
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
 // nor the address that brought it is in it, nor its Message-ID and date, so the same words
-// sent twice cost one check. One thing that a model is shown is left out: whether an agent
-// has answered the writer before. The answer to one of his emails changes it, and the copy
-// that comes next would be judged anew.
+// sent twice cost one check, unless they stand in another conversation, or in one that has grown.
+// One thing that a model is shown is left out: whether an agent has answered the writer before. The
+// answer to one of his emails changes it, and the copy that comes next would be judged anew.
 func Prints(a email.Arrival) (same, word [32]byte) {
 	says, address := a.Printed(), a.Writer.Address.Key()
 	text := string(says.Sum[:])
@@ -74,7 +74,7 @@ func Prints(a email.Arrival) (same, word [32]byte) {
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
 	return same, digest(address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
-		a.With, fmt.Sprint(a.Postmaster), string(says.Facts[:]))
+		a.With, fmt.Sprint(a.Postmaster), string(says.Facts[:]), string(a.Joins.Before[:]))
 }
 
 // digest is of the parts and of where each ends, so that none can take a letter from the
@@ -129,7 +129,8 @@ func Look(v View, l Limits, a email.Arrival) (email.Standing, error) {
 // The first word about an email stands: where the book has one, the arrival's is not
 // looked at. THE LOOKS OF AN ARRIVAL SAY THAT A MODEL WAS ASKED about it, whatever came of
 // that. Without them its Word counts for nothing, and where it can't be taken nothing of it
-// is kept.
+// is kept. Nor does it count where another email of the conversation was let in since [Look]: no model
+// has read the two together, so it has to be brought once more.
 func Take(v View, l Limits, a email.Arrival) (Change, email.Standing, error) {
 	t, err := arrive(v, l, a)
 	if err != nil {
@@ -181,12 +182,22 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 		return nil, errors.New("book: Arrival.With is not set: a word holds only for the prompt and the models it is from")
 	}
 	t := &arriving{decision: d, a: a, about: map[string]Row{}, known: map[string]Row{}}
-	same, word := Prints(a)
-	t.print = digest(string(same[:]), string(word[:]), a.Rule)
-	t.sameKey, t.wordKey = d.key(ColumnSame, string(same[:])), d.key(ColumnWord, string(word[:]))
 	if err = t.targets(); err != nil {
 		return nil, err
 	}
+	if err = t.context(); err != nil {
+		return nil, err
+	}
+	same, _ := Prints(a)
+	t.sameKey = d.key(ColumnSame, string(same[:]))
+	if t.a.Joins, err = t.joins(); err != nil {
+		return nil, err
+	}
+	if t.a.Joins != a.Joins {
+		t.a.Word = ""
+	}
+	_, word := Prints(t.a)
+	t.wordKey, t.print = d.key(ColumnWord, string(word[:])), digest(string(same[:]), string(word[:]), a.Rule)
 	rows, err := t.pick(Pick{Column: ColumnSame, Key: t.sameKey})
 	if err != nil {
 		return nil, err
@@ -206,7 +217,7 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 			t.known[r.Keys.Agent] = r
 		}
 	}
-	return t, t.context()
+	return t, nil
 }
 
 // wasTaken is whether whoever brought r heard yes.
@@ -290,6 +301,37 @@ func (t *arriving) context() error {
 	return err
 }
 
+// joins is where the writer wrote before: of the conversations whose emails he names, that of the first of
+// his receivers who is in one, since that is who answers. For an agent who is new to all of them it is the
+// one he names last. The email itself is no earlier one, also where another agent has it already: so its
+// copies are the same question, and cost one check.
+func (t *arriving) joins() (email.Joined, error) {
+	if len(t.named) == 0 {
+		return email.Joined{}, nil
+	}
+	in := t.named[0]
+	for _, agent := range t.agents {
+		if i := slices.IndexFunc(t.named, func(n Row) bool { return n.Keys.Agent == agent }); i >= 0 {
+			in = t.named[i]
+			break
+		}
+	}
+	rows, err := t.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread), States: email.LetIn, Most: email.MaxBefore + 1})
+	if err != nil {
+		return email.Joined{}, err
+	}
+	rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Keys.Same == t.sameKey })
+	if len(rows) == 0 {
+		return email.Joined{}, nil
+	}
+	var before []string
+	for _, r := range rows[:min(len(rows), email.MaxBefore)] {
+		before = append(before, r.Keys.Same)
+	}
+	slices.Sort(before) // two that came at one moment stand in no order
+	return email.Joined{Thread: in.Thread, Before: digest(before...)}, nil
+}
+
 // knowsDomain is whether anybody at the writer's domain is a person of the company, a listed
 // system or site, or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
@@ -336,7 +378,8 @@ func (t *arriving) stands() email.Standing {
 }
 
 func (t *arriving) standing(r Row) email.Standing {
-	return email.Standing{ID: r.ID, State: r.State, Reason: r.Reason, Word: r.Word, New: t.isNew, Ours: t.isOurs, Room: roomy}
+	return email.Standing{ID: r.ID, State: r.State, Reason: r.Reason, Word: r.Word, New: t.isNew, Ours: t.isOurs,
+		Joins: t.a.Joins, Room: roomy}
 }
 
 // saying is what the check has said to the same question before: a word, or how often in a

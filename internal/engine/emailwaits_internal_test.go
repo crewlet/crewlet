@@ -285,14 +285,18 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 	})
 }
 
-// threeAtATime is a book that shows three emails at a time. Where it is set, reads says what
-// becomes of reading an email's text.
+// threeAtATime is a book that shows three emails at a time, and counts the lists that hold what
+// other servers took. Where it is set, reads says what becomes of reading an email's text.
 type threeAtATime struct {
 	*sharedBook
-	reads func(text string) (string, error)
+	reads    func(text string) (string, error)
+	upToDate int
 }
 
 func (b *threeAtATime) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	if f.UpToDate {
+		b.upToDate++
+	}
 	shown, _, err := b.sharedBook.List(ctx, f)
 	return shown[:min(len(shown), 3)], len(shown) > 3, err
 }
@@ -346,10 +350,16 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	want := ""
 	for i := range 8 {
 		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
-		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: dana, Copy: text},
+		a := email.Arrival{Case: email.Case{Writer: dana, Copy: text},
 			With: "prompt 1", SPF: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
 			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
-			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
+			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+		stands, err := b.Look(t.Context(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Joins = stands.Joins
+		got, err := b.Take(t.Context(), a)
 		if err != nil || got.State != email.StateAccepted {
 			t.Fatalf("email %d is %q for %q: %v", i, got.State, got.Reason, err)
 		}

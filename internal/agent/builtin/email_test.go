@@ -332,10 +332,13 @@ func (m *mails) written(who email.Who, text string, agents ...string) email.Arri
 	return a
 }
 
-// takes has the book take an email, and is what it holds then.
+// takes has the book take an email whose check read all that stands before it, and is what it holds then.
 func (m *mails) takes(a email.Arrival) email.Message {
 	m.Helper()
-	s, err := m.Take(m.Context(), a)
+	s, err := m.Look(m.Context(), a)
+	m.must(err)
+	a.Joins = s.Joins
+	s, err = m.Take(m.Context(), a)
 	m.must(err)
 	return m.message(s.ID)
 }

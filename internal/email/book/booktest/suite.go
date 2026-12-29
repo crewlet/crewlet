@@ -237,8 +237,13 @@ func (w *world) look(a email.Arrival) email.Standing {
 	return s
 }
 
+// take is what becomes of an email. The word that it has was given about its conversation as it stands now,
+// as whoever brings one in asks for it.
 func (w *world) take(a email.Arrival) email.Standing {
 	w.Helper()
+	if a.Word != "" {
+		a.Joins = w.look(again(a)).Joins
+	}
 	s, err := w.book.Take(w.Context(), a)
 	w.must(err, "take")
 	return s

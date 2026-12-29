@@ -41,7 +41,7 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	arrival := func(text string) email.Arrival {
-		return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: from}, Copy: text,
+		return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: from}, Copy: text, Earlier: "Before",
 			Facts: []email.Fact{{Name: "a link with another name", Value: "bank.example"}}},
 			With: "both", Kind: email.KindMail, MessageID: "1@customer.example", Date: now, To: []email.Target{{Agent: "maya"}},
 			Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine, Looks: []email.Look{{Word: email.WordFine}}}
@@ -84,8 +84,8 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	}
 	want := history(whole, func(a email.Arrival) email.Arrival { return a }, func(d email.Draft) email.Draft { return d })
 	got := history(without, func(a email.Arrival) email.Arrival {
-		if a = a.Unread().Unread(); a.Copy != "" || a.Original != nil || len(a.Facts) > 0 {
-			t.Errorf("an arrival goes with %q and %q", a.Copy, a.Facts)
+		if a = a.Unread().Unread(); a.Copy+a.Earlier != "" || a.Original != nil || len(a.Facts) > 0 {
+			t.Errorf("an arrival goes with %q, %q and %q", a.Copy, a.Earlier, a.Facts)
 		}
 		return a
 	}, func(d email.Draft) email.Draft {

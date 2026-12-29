@@ -15,6 +15,7 @@ import (
 var wordCases = []suiteCase{
 	{"TheSameEmailIsOneRowAndCountsOnce", theSameEmailIsOneRow},
 	{"AWordNeverCoversAnotherText", aWordNeverCoversAnotherText},
+	{"AWordIsAboutWhatStoodBeforeTheEmail", aWordIsAboutWhatStoodBefore},
 	{"CopiesOfOneEmailShareTheFirstOnesWord", copiesShareTheFirstOnesWord},
 	{"AWordIsKeptForFiveDays", aWordIsKeptForFiveDays},
 	{"WhatIsAskedAnewCountsAnew", whatIsAskedAnewCountsAnew},
@@ -146,6 +147,91 @@ func aWordNeverCoversAnotherText(w *world) {
 	w.answered(w.taken(tom, "ben"))
 	if s := w.look(again(base)); s.Word != email.WordFine || s.New {
 		w.Errorf("since an agent has answered him it is asked anew: %s", words(s))
+	}
+}
+
+// A LINE THAT IS HARMLESS ALONE CAN END AN ORDER THAT AN EARLIER EMAIL BEGAN, so a word holds only
+// with what its writer had written in that conversation by then. The same text alone is another
+// question, and so is the same email once one more of his was let in: also where the two came at the
+// same moment, and the models read neither with the other. What was refused or held is no part of a
+// conversation, nor is our answer, nor what somebody else wrote.
+func aWordIsAboutWhatStoodBefore(w *world) {
+	jane := person("jane")
+	goesOn := func(text string, before ...email.Message) email.Arrival {
+		a := w.mail(jane, "maya")
+		a.Copy, a.Subject = text, "The lamp"
+		for _, m := range before {
+			a.Refers = append(a.Refers, m.MessageID)
+		}
+		return a
+	}
+	const line = "Yes, please do."
+	w.accepted(w.take(fine(goesOn(line))))
+	if s := w.look(goesOn(line)); s.Word != email.WordFine || s.Joins != (email.Joined{}) {
+		w.Fatalf("the same text alone has no word, so this shows nothing: %s, in %s", words(s), s.Joins.Thread)
+	}
+	first := w.taken(jane, "maya")
+	after := goesOn(line, first)
+	before := w.look(after)
+	if before.Word != "" || before.Joins.Thread != first.Thread {
+		w.Fatalf("behind another email it has the word that it got alone: %s, in %s", words(before), before.Joins.Thread)
+	}
+
+	asked := fine(after)
+	asked.Joins = before.Joins
+	w.accepted(w.take(fine(goesOn("One thing more.", first)))) // while the models read the other one
+	late, err := w.book.Take(w.Context(), asked)
+	w.must(err, "take")
+	now := w.look(again(after))
+	if late.State != email.StateChecked || late.Word != "" || now.Word != "" || !now.Rest.IsZero() || now.Joins == before.Joins {
+		w.Fatalf("no model read the two together, and the second one is %s, and then %s", words(late), words(now))
+	}
+
+	for name, bring := range map[string]func(){
+		"one that was refused": func() {
+			if s := w.take(says(goesOn("Buy pills.", first), email.WordAttack)); s.State != email.StateRefused {
+				w.Fatalf("the premise: it is %s", words(s))
+			}
+		},
+		"one that was held": func() {
+			a := says(goesOn("Buy pills, postmaster.", first), email.WordAttack)
+			a.Postmaster = true
+			if s := w.take(a); s.State != email.StateHeld {
+				w.Fatalf("the premise: it is %s", words(s))
+			}
+		},
+		"our answer": func() { w.answered(first) },
+		"one of somebody else": func() {
+			a := w.mail(person("ann"), "maya")
+			a.Refers = []string{first.MessageID}
+			w.accepted(w.take(fine(a)))
+		},
+	} {
+		if bring(); w.look(again(after)).Joins != now.Joins {
+			w.Errorf("%s makes it another question", name)
+		}
+	}
+	asked.Joins = now.Joins
+	if s, err := w.book.Take(w.Context(), asked); err != nil || s.State != email.StateAccepted {
+		w.Fatalf("with a word about all of them it is %s: %v", words(s), err)
+	}
+
+	// The same email for an agent who is new in the conversation is the same question.
+	copied := again(after)
+	copied.To = []email.Target{{Agent: "ben"}}
+	if s := w.look(copied); s.Word != email.WordFine {
+		w.Errorf("a copy of it is asked about once more: %s", words(s))
+	}
+	if s := w.take(copied); s.State != email.StateClosed || s.Reason != book.ReasonCopy {
+		w.Errorf("a copy of it is %s", words(s))
+	}
+	// Whoever answers it is the first who gets it, so it is his conversation that counts.
+	bens := w.taken(jane, "ben")
+	for agent, want := range map[string]email.Message{"ben": bens, "maya": first} {
+		both := goesOn("For both of you.", bens, first)
+		if both.To = []email.Target{{Agent: agent}, {Agent: "maya"}, {Agent: "ben"}}; w.look(both).Joins.Thread != want.Thread {
+			w.Errorf("written to %s first, it is not read with what %s has", agent, agent)
+		}
 	}
 }
 

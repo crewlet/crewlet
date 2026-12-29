@@ -80,6 +80,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	other := w.taken(eve, "ben")
 	closing, writes := w.taken(tom, "maya"), w.draft(w.taken(tom, "maya"))
 	coming := answers(w.mail(tom, "maya", "ben"), first)
+	coming.Joins = w.look(coming).Joins
 	postmaster := says(w.mail(eve, "ben"), email.WordSpam)
 	postmaster.Postmaster = true
 	judged := w.mail(outsider("new@fresh.example"), "ben") // of a new writer, and its word is in the book

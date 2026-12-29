@@ -293,7 +293,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 
 	// What do the models say?
-	a.New, a.Word = standing.New, standing.Word
+	a.New, a.Joins, a.Word = standing.New, standing.Joins, standing.Word
 	if a.Word == "" {
 		if standing.Rest.After(time.Now()) {
 			return verdict{Outcome: LaterWord}

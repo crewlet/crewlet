@@ -435,6 +435,7 @@ func (h *history) bring(l *letter, to []email.Target, server int) bool {
 		case s.Room.May != email.MayYes || !s.Rest.IsZero():
 			return answer(email.Standing{})
 		}
+		a.Joins = s.Joins // which another server's email can have changed by the time the word is there
 		return &job{run: func(choice int) *job {
 			switch {
 			case choice%7 == 6:
