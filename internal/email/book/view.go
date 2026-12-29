@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // View is the book as it stands, which every decision reads and none changes. All its
@@ -64,9 +65,10 @@ type Limits struct {
 	// Now is the log's clock, and Windows the company's day, week and month.
 	Now     time.Time
 	Windows coord.Windows
-	// Domain is what stands behind the @ of the company's addresses. A company that has taken
-	// email out of its settings has none. Then no email of ours is written, tried or answered,
-	// and everything else goes on.
+	// Domain is what stands behind the @ of the company's addresses, as [mailtext.ParseDomain] writes
+	// it, since it is compared with an address's letter for letter. A company that has taken email out of
+	// its settings has none. Then no email of ours is written, tried or answered, and everything else goes
+	// on.
 	Domain string
 	// Received and Sent are the ceilings of the whole company, nil where there is none.
 	Received, Sent coord.Caps
@@ -88,6 +90,9 @@ func (l Limits) Validate() error {
 		return errors.New("book: Limits.Agent or Limits.Agents is not set: every agent has ceilings of its own")
 	case l.Space <= 0:
 		return errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
+	}
+	if domain, err := mailtext.ParseDomain(l.Domain); l.Domain != "" && (err != nil || domain != l.Domain) {
+		return errors.New("book: Limits.Domain is not written as mailtext.ParseDomain writes one, which every address has it as")
 	}
 	if err := l.Windows.Validate(); err != nil {
 		return err

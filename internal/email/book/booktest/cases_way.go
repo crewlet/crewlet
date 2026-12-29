@@ -53,6 +53,7 @@ var wayCases = []suiteCase{
 	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
+	{"TheDomainHasOneSpelling", theDomainHasOneSpelling},
 }
 
 var tom, eve = outsider("tom@customer.example"), outsider("eve@other.example")
@@ -1337,4 +1338,28 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	}
 	w.check(again, email.WordSend)
 	w.deliver(again)
+}
+
+// THE COMPANY'S DOMAIN HAS ONE SPELLING, the one that every address is read in, since the two are
+// compared letter for letter. In another it is refused by its name at the first question, whatever that
+// is, and nothing changes.
+func theDomainHasOneSpelling(w *world) {
+	in := w.taken(tom, "maya")
+	id := w.written(w.draft(in))
+	w.check(id, email.WordSend)
+	ready, ctx := w.message(id), w.Context()
+	w.set(func(l *book.Limits) { l.Domain = "Agents.Example.com" })
+	for what, err := range map[string]error{
+		"the claim of an answer": errOf(w.book.Claim(ctx, ready, "one")), "an answer": errOf(w.book.Write(ctx, w.draft(in))),
+		"an email": errOf(w.book.Take(ctx, fine(w.mail(eve, "maya")))), "a wake": w.book.End(ctx, in.ID, "", email.Outcome{State: email.StateHanded}),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "Limits.Domain") {
+			w.Errorf("%s with the domain in capitals: %v, want that refused by its name", what, err)
+		}
+	}
+	if m := w.message(id); !reflect.DeepEqual(m, ready) || len(w.list(email.Filter{})) != 2 {
+		w.Errorf("a domain in capitals changed %+v to %+v", ready, m)
+	}
+	w.set(func(l *book.Limits) { l.Domain = domain })
+	w.deliver(id)
 }

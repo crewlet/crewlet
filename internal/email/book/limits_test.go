@@ -2,6 +2,7 @@ package book_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,10 @@ func (v unread) Key(string) string {
 
 // A LIMIT THAT NOBODY GAVE IS NOT ONE THAT NOBODY SET. The zero value of Limits has no
 // ceiling, no clock and no room, and every verb refuses it, and each field that is missing,
-// before it reads the book.
+// before it reads the book. So it does with a domain that is written in a second way, by the name
+// of the field.
+//
+// Mutation: pass over the domain in Validate.
 func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 	t.Parallel()
 	whole := book.Limits{Now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC), Domain: "agents.example.com", Space: 1 << 30,
@@ -74,6 +78,15 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 		for name, verb := range verbs {
 			if err := verb(l); err == nil || errors.Is(err, email.ErrLost) {
 				t.Errorf("%s without %s: %v", name, missing, err)
+			}
+		}
+	}
+	for _, domain := range []string{"Agents.Example.com", "agents.example.com.", "agents", " "} {
+		l := whole
+		l.Domain = domain
+		for name, verb := range verbs {
+			if err := verb(l); err == nil || !strings.Contains(err.Error(), "Limits.Domain") {
+				t.Errorf("%s with the domain %q: %v, want it refused by its name", name, domain, err)
 			}
 		}
 	}
