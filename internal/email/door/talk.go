@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/netip"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -210,7 +209,7 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	switch {
 	case errors.Is(err, email.ErrNobody):
 		return none, verdict{Outcome: NoSuchAddress}
-	case err == nil && (target == none || !strings.EqualFold(to.Domain(), t.domain)):
+	case err == nil && (target == none || to.Domain() != t.domain):
 		// NOTHING IS PASSED ON FOR OTHERS, whatever is said of their address. It is no no for
 		// good, since the domain may have been changed a moment ago.
 		err = errors.New("an address that is none of the company's is said to be one, or stands for nobody")
