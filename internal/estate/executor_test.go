@@ -116,13 +116,18 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		Summary:    fullSummary(),
 		WorkItem:   "worklet:t-1",
 		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"},
+		Emails:     executorkeep.EmailHeld(sightOf.Conversation),
 	}
 }
+
+// sightOf is a turn's bound with every field set.
+var sightOf = executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread,
+	Conversation: "email:0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7", Turn: liveTurn}
 
 // endedSinceOf is an ask for the turns of swe ended since, every field set.
 func endedSinceOf() executordomain.EndedSinceAsk {
 	return executordomain.EndedSinceAsk{Handle: "swe", ConversationKey: conversation, WorkItem: "worklet:t-1",
-		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed()}
+		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed(), Sight: sightOf}
 }
 
 // captureOf is a capture of one of swe's turns with every field set.
@@ -137,7 +142,7 @@ func captureOf(turn string) executordomain.NewCapture {
 		Media:     []executordomain.NewMedia{{MediaObject: mediaOf(), Carried: true}}, ArchiveBytes: 3 << 20,
 		PlainBytes:  9 << 20,
 		ReadThrough: atLog(4), Absorbs: []string{endedTurn},
-		SeatBudget: 64 << 20,
+		SeatBudget: 64 << 20, Emails: executorkeep.EmailOfMany,
 	}
 }
 
@@ -147,6 +152,7 @@ func beginOf(turn string) executordomain.NewBegin {
 		Handle: "swe", Turn: turn, ConversationKey: conversation, WorkKey: "wk-1",
 		ReadThrough: atLog(4), Absorbs: []string{endedTurn}, BaseTurn: endedTurn,
 		BaseObject: objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(endedTurn)), Size: 42},
+		Emails:     executorkeep.EmailOfSite,
 	}
 }
 
@@ -270,10 +276,12 @@ var searchedWithin = executorkeep.SearchedKept{After: time.Date(2026, 12, 10, 7,
 	Before: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
 
 func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
-	kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	kept executorkeep.SearchedKept, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	l.asked("searched", fresh)
-	if kept != searchedWithin {
-		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v, want %+v", kept, searchedWithin)
+	if kept != searchedWithin || sight != sightOf {
+		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v by %+v, want %+v by %+v", kept, sight,
+			searchedWithin, sightOf)
 	}
 	s := sessionOf(handle, endedTurn, conversationKey+"/other")
 	s.Harness = harness
@@ -302,6 +310,27 @@ func (l *logbook) Session(_ context.Context, handle, turn string,
 		Position: atLog(7), Complete: true}, nil
 }
 
+// SeenSession and SeenSessions answer as a person's reads do, and refuse a bound that is not the case's.
+func (l *logbook) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (executordomain.SessionRead, error) {
+	if sight != sightOf {
+		return executordomain.SessionRead{}, fmt.Errorf("asked by %+v, want %+v", sight, sightOf)
+	}
+	read, err := l.Session(ctx, handle, turn, fresh)
+	read.Session.AskExcerpt = "seen"
+	return read, err
+}
+
+func (l *logbook) SeenSessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (executordomain.Page, error) {
+	if sight != sightOf {
+		return executordomain.Page{}, fmt.Errorf("asked by %+v, want %+v", sight, sightOf)
+	}
+	page, err := l.Sessions(ctx, handle, cursor, limit, fresh)
+	page.Next = "seen/" + page.Next
+	return page, err
+}
+
 func (l *logbook) Sessions(_ context.Context, handle, cursor string, limit int,
 	fresh statelog.Freshness) (executordomain.Page, error) {
 	l.asked("sessions", fresh)
@@ -317,6 +346,9 @@ func (l *logbook) Search(_ context.Context, handle string, ask executordomain.Se
 	l.asked("search", fresh)
 	if ask.Query == "" {
 		return executordomain.SearchPage{}, fmt.Errorf("%w: the query holds no word", executordomain.ErrInvalid)
+	}
+	if ask.Sight != sightOf {
+		return executordomain.SearchPage{}, fmt.Errorf("asked by %+v, want %+v", ask.Sight, sightOf)
 	}
 	return executordomain.SearchPage{
 		Hits: []executordomain.SearchHit{{Session: sessionOf(handle, liveTurn, conversation),
@@ -464,6 +496,7 @@ func followUpOf(handle string) executordomain.FollowUp {
 			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
 		Asked:    types.Asked{Order: "ada, in chat: Ask Tom.", Proposed: "Shall I ask Tom?"},
+		Emails:   executorkeep.EmailOfMany,
 		ByKind:   string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
 		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214Z"}
 }
@@ -777,7 +810,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
 
-	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedWithin, sightOf,
 		executordomain.SearchedRead())
 	if err != nil || len(searched.Sessions) != 1 || searched.Sessions[0].Harness != "hermes" ||
 		searched.Sessions[0].ConversationKey != conversation+"/other" ||
@@ -785,7 +818,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Fatalf("searched = (%+v, %v)", searched, err)
 	}
 	whole(t, "a searched session", searched.Sessions[0])
-	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedWithin, sightOf,
 		executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
 
@@ -816,7 +849,29 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a turn with no row crossed as %v", err)
 	}
 
+	whole(t, "the case's bound", sightOf)
+	seen, err := reads.SeenSession(ctx, "swe", liveTurn, sightOf, sessionLevel)
+	if err != nil || seen.Session.AskExcerpt != "seen" {
+		t.Errorf("a turn's read of a session = (%+v, %v), want it answered within its bound", seen, err)
+	}
+	hereSeen, err := here.SeenSession(ctx, "swe", liveTurn, sightOf, sessionLevel)
+	sameHere(t, "a turn's read of a session", seen, hereSeen, err)
+
 	prefix := statelog.Freshness{Level: statelog.ReadConsistentPrefix}
+	seenPage, err := reads.SeenSessions(ctx, "swe", "c", 5, sightOf, prefix)
+	if err != nil || seenPage.Next != "seen/c+5" {
+		t.Errorf("a turn's read of a page = (%+v, %v), want it answered within its bound", seenPage, err)
+	}
+	hereSeenPage, err := here.SeenSessions(ctx, "swe", "c", 5, sightOf, prefix)
+	sameHere(t, "a turn's read of a page", seenPage, hereSeenPage, err)
+	for _, none := range []executorkeep.EmailSight{{}, {Turn: liveTurn}} {
+		_, one := reads.SeenSession(ctx, "swe", liveTurn, none, sessionLevel)
+		_, many := reads.SeenSessions(ctx, "swe", "c", 5, none, prefix)
+		if !errors.Is(one, executordomain.ErrInvalid) || !errors.Is(many, executordomain.ErrInvalid) {
+			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v): on the wire it is a person's", none, one, many)
+		}
+	}
+
 	page, err := reads.Sessions(ctx, "swe", "c", 5, prefix)
 	if err != nil || page.Next != "c+5" || len(page.Sessions) != 1 {
 		t.Errorf("sessions = (%+v, %v)", page, err)
@@ -825,11 +880,11 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	herePage, err := here.Sessions(ctx, "swe", "c", 5, prefix)
 	sameHere(t, "sessions", page, herePage, err)
 
-	ask := executordomain.SessionSearch{Query: "zebra deploy", Cursor: "c", Limit: 4}
+	ask := executordomain.SessionSearch{Query: "zebra deploy", Cursor: "c", Limit: 4, Sight: sightOf}
 	whole(t, "the case's search", ask)
 	found, err := reads.Search(ctx, "swe", ask, linearizable)
 	if err != nil || len(found.Hits) != 1 || found.Hits[0].Snippet != ask.Query || found.Next != "c+4" ||
-		found.Hits[0].Session.Handle != "swe" {
+		found.Hits[0].Session.Handle != "swe" || found.Position != atLog(6) {
 		t.Errorf("search = (%+v, %v)", found, err)
 	}
 	whole(t, "a search's page", found)
@@ -1144,7 +1199,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
 			Grants: &[]iam.Grant{iam.GrantWorklet}},
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
-		Asked:    types.Asked{Order: "founder, in chat: Ask Tom."}}
+		Asked:    types.Asked{Order: "founder, in chat: Ask Tom."}, Emails: executorkeep.EmailOfMany}
 	whole(t, "the case's follow-up", newFollowUp)
 	scheduled, err := writes.SetFollowUp(ctx, seat, newFollowUp)
 	if err != nil || !scheduled.Recorded || scheduled.Outcome != statelog.OutcomeApplied ||
@@ -1790,6 +1845,9 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 			in[0] = reflect.ValueOf(t.Context())
 			for j := 1; j < len(in); j++ {
 				in[j] = reflect.Zero(m.Type().In(j))
+				if in[j].Type() == reflect.TypeFor[executorkeep.EmailSight]() {
+					in[j] = reflect.ValueOf(sightOf) // a turn's read that names no bound is refused unasked
+				}
 			}
 			before := len(asker.requests())
 			m.Call(in)

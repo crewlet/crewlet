@@ -40,6 +40,10 @@ type EndedSinceAsk struct {
 	// Briefed is the packed position the run's last brief told through, zero
 	// where no brief of it told any.
 	Briefed int64
+
+	// Sight is which emails the run's turn sees. A turn that it doesn't show is not told of, and
+	// not counted.
+	Sight executorkeep.EmailSight
 }
 
 // EndedSince is the turns [Reader.EndedSince] found.
@@ -88,8 +92,13 @@ const (
 	// takenTurnStatement is one ended turn as [keepEnded] keeps it, by its key.
 	takenTurnStatement = `
 		SELECT conversation_key, end_seq, ended_at, outcome, delivered, ending, ask_excerpt, work_item,
-		       worked_for_kind, worked_for
+		       worked_for_kind, worked_for, emails
 		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
+
+	// emailsStatement and takenEmailsStatement are what one of them holds of its agent's emails,
+	// on its row and once a later turn's end took that.
+	emailsStatement      = `SELECT emails FROM executor_sessions INDEXED BY ` + sessionKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	takenEmailsStatement = `SELECT emails FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 )
 
 // EndedSince reads the seat's turns that ended after ask's mark in its
@@ -100,6 +109,9 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 	fresh statelog.Freshness) (EndedSince, error) {
 
 	if err := checkSeat(ask.Handle, ask.ConversationKey); err != nil {
+		return EndedSince{}, err
+	}
+	if err := checkSight(ask.Sight); err != nil {
 		return EndedSince{}, err
 	}
 	var at int64
@@ -127,6 +139,13 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 		}
 		turns := make([]string, 0, len(ended))
 		for turn, seq := range ended {
+			shown, err := shows(ctx, tx, ask.Sight, ask.Handle, turn)
+			if err != nil {
+				return err
+			}
+			if !shown {
+				continue
+			}
 			turns = append(turns, turn)
 			if seq > ask.Briefed {
 				out.Unbriefed++
@@ -167,7 +186,7 @@ func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, 
 	)
 	s := &Session{Handle: handle, Turn: turn, Ending: &executorkeep.Ending{}}
 	err := tx.QueryRowContext(ctx, takenTurnStatement, handle, turn).Scan(&s.ConversationKey, &endSeq, &endedAt,
-		&outcome, &delivered, &ending, &s.AskExcerpt, &s.WorkItem, &forKind, &forName)
+		&outcome, &delivered, &ending, &s.AskExcerpt, &s.WorkItem, &forKind, &forName, &s.Emails)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -185,16 +204,33 @@ func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, 
 	return s, nil
 }
 
+// shows reports whether sight shows handle's ended turn, whose row stands or was taken. One that is on
+// neither is shown: that the seat has it nowhere is its reader's to say.
+func shows(ctx context.Context, tx *sql.Tx, sight executorkeep.EmailSight, handle, turn string) (bool, error) {
+	for _, statement := range []string{emailsStatement, takenEmailsStatement} {
+		var held executorkeep.EmailHeld
+		err := tx.QueryRowContext(ctx, statement, handle, turn).Scan(&held)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return false, fmt.Errorf("executordomain: read what %s's turn %s holds of emails: %w", handle, turn, err)
+		}
+		return sight.Shows(turn, held), nil
+	}
+	return true, nil
+}
+
 // takenOf is the [TakenError] of handle's turn, nil where the seat keeps nothing
-// of its end.
-func takenOf(ctx context.Context, tx *sql.Tx, handle, turn string) (*TakenError, error) {
+// of its end, or keeps one that sight doesn't show.
+func takenOf(ctx context.Context, tx *sql.Tx, handle, turn string, sight executorkeep.EmailSight) (*TakenError, error) {
 	s, err := takenTurn(ctx, tx, handle, turn)
-	if err != nil || s == nil {
+	if err != nil || s == nil || !sight.Shows(turn, s.Emails) {
 		return nil, err
 	}
 	out := &TakenError{Handle: handle, Turn: turn, Ending: *s.Ending}
 	head, err := headOf(ctx, tx, handle, s.ConversationKey)
-	if err == nil && head != nil {
+	if err == nil && head != nil && sight.Shows(head.Turn, head.Emails) {
 		out.CarriedIn = head.Turn
 	}
 	return out, err

@@ -181,6 +181,9 @@ executorkeep.BoxRelease setup_changed
 executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
+executorkeep.EmailHeld email
+executorkeep.EmailHeld site
+executorkeep.EmailHeld written
 executorkeep.Ending.blocked_on
 executorkeep.Ending.completed_work
 executorkeep.Ending.decision

@@ -44,7 +44,7 @@ func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 	ended("ana", "chat:d", "worklet:t-2", nil)
 	ended("ben", "chat:a", "worklet:t-1", nil)
 
-	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
+	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", Sight: allEmails,
 		ConversationKey: "chat:a", WorkItem: "worklet:t-1", After: after, Briefed: briefed},
 		statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
@@ -82,7 +82,7 @@ func TestOnlyTheNewestEndedTurnsAreHandedOver(t *testing.T) {
 		turns = append(turns, turn)
 	}
 	first := n.session("ana", turns[0]).EndedAt
-	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
+	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", Sight: allEmails,
 		ConversationKey: "chat:a", At: first.Add(-1)}, statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestEachOfSeveralTurnsInARowIsTold(t *testing.T) {
 	last := n.launched("chat:s", "")
 	fourth := n.launched("chat:a", "")
 
-	told := n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:a", After: after})
+	told := n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Sight: allEmails, ConversationKey: "chat:a", After: after})
 	if got, want := turnsOf(told), []string{first, second, third, fourth}; !slices.Equal(got, want) {
 		t.Fatalf("the conversation's run is told %v, want each of %v", got, want)
 	}
@@ -169,11 +169,11 @@ func TestEachOfSeveralTurnsInARowIsTold(t *testing.T) {
 		s.EndedAt.IsZero() || s.HasObject() {
 		t.Errorf("a turn whose row went is told as %+v", s)
 	}
-	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:z",
+	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Sight: allEmails, ConversationKey: "chat:z",
 		WorkItem: "worklet:t-1", After: after})); !slices.Equal(got, []string{first}) {
 		t.Errorf("a run on the item is told %v, want %s", got, first)
 	}
-	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:s",
+	if got := turnsOf(n.toldSince(executordomain.EndedSinceAsk{Handle: "ana", Sight: allEmails, ConversationKey: "chat:s",
 		After: after})); len(got) != 3 || got[0] != first || got[2] != last {
 		t.Errorf("a run of the conversation the turn served is told %v, want %s first and %s last", got, first, last)
 	}

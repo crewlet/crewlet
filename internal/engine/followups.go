@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -37,10 +38,15 @@ func (e *Engine) followUpReaders(ctx context.Context) string {
 // ([executordomain.FollowUpAskedNeeds]) or its work item
 // ([executordomain.FollowUpItemNeeds]) n is set WITHOUT IT, never refused: a
 // rolling upgrade then costs its fires their charge, and the check of an email
-// they write the order, where a refusal would cost the seat the follow-up.
+// they write the order, where a refusal would cost the seat the follow-up. WHAT IT HOLDS
+// OF EMAILS IS NEVER LEFT OUT: every turn of the seat would be shown the task then, so
+// one planned out of an email is refused until every node reads that.
 func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
 	string) {
 	// THE WIDEST SET ANSWERS FOR ALL, so an upgraded fleet is read once.
+	if executorkeep.EmailOf(n.ConversationKey).With(n.Emails) != executorkeep.EmailNone {
+		return n, e.executorRecordReaders(ctx, executordomain.FollowUpEmailsNeeds(), "a follow-up planned out of an email")
+	}
 	if n.Asked != (types.Asked{}) {
 		why := e.executorRecordReaders(ctx, executordomain.FollowUpAskedNeeds(), "who asked for a follow-up")
 		if why == "" {

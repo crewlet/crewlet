@@ -82,7 +82,7 @@ func (r executorRestore) Searched(ctx context.Context, handle, conversationKey, 
 		return sandbox.SearchedRows{}, errors.New("this node has no estate router to read the executor log through")
 	}
 	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, kept,
-		executordomain.SearchedRead())
+		executorkeep.EmailSight{Scope: executorkeep.EmailsNone}, executordomain.SearchedRead())
 	if err != nil {
 		return sandbox.SearchedRows{}, err
 	}

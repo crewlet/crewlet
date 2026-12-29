@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -133,6 +134,39 @@ func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 			}
 			if ordered := n.Asked.Order != ""; ordered != tc.ordered {
 				t.Errorf("the follow-up is set for %+v, want its order named: %v", n.Asked, tc.ordered)
+			}
+		})
+	}
+}
+
+// WHAT A FOLLOW-UP HOLDS OF EMAILS IS NEVER LEFT OUT: beside a node that would not read it the follow-up is refused,
+// or its row would show an email's words to every turn of the seat. One planned in an email's own conversation says so
+// by that alone; and one that holds none waits for nobody.
+//
+// Mutation: leave the mark out as the order is, or ask it of a follow-up that holds none, and a case goes red.
+func TestAFollowUpOutOfAnEmailWaitsForEveryReader(t *testing.T) {
+	t.Parallel()
+	const thread = "email:0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7"
+	all, before := executordomain.FollowUpEmailsNeeds(), executordomain.FollowUpAskedNeeds()
+	older := readsWithout(slices.DeleteFunc(slices.Clone(all), func(f string) bool { return slices.Contains(before, f) })...)
+	for name, tc := range map[string]struct {
+		other        []string
+		conversation string
+		emails       executorkeep.EmailHeld
+		why          string
+	}{
+		"every node reads it":                      {other: all, conversation: thread, emails: executorkeep.EmailOfMany},
+		"planned in chat, with an older node":      {other: older, conversation: "chat:a"},
+		"read an email in chat, with an older one": {other: older, conversation: "chat:a", emails: thread, why: "node data-b does not read"},
+		"planned in an email, with an older one":   {other: older, conversation: thread, why: "node data-b does not read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := beforeReaders(t, mediaRow("data-a", readsAll()), mediaRow("data-b", tc.other))
+			n, why := e.followUpAsRead(t.Context(), executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe",
+				Turn: uuid.NewString(), Task: "x", ConversationKey: tc.conversation, Emails: tc.emails})
+			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) || n.Emails != tc.emails {
+				t.Errorf("the follow-up holding %q waits for %q, want %q and what it holds kept", n.Emails, why, tc.why)
 			}
 		})
 	}

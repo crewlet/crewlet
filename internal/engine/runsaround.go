@@ -350,7 +350,7 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 		return prompts.Meanwhile{}, err
 	}
 	ask := executordomain.EndedSinceAsk{Handle: run.AgentHandle, ConversationKey: run.ConversationKey,
-		At: takenUpAt(run), Briefed: briefed}
+		At: takenUpAt(run), Briefed: briefed, Sight: executorkeep.EmailSight{Scope: executorkeep.EmailsNone}}
 	ask.WorkItem, _ = sandbox.WorkedOn(run)
 	if run.Base != nil {
 		ask.After = run.Base.ReadThrough

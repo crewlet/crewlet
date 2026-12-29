@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -34,36 +32,42 @@ const (
 )
 
 // EmailHeldMaxBytes bounds one on a record and a row: an email conversation's key, the longest there is.
+// IT NEVER MOVES: every node folds a longer one to the same word ([EmailHeld.With]), and one that held
+// it to another bound would write another row.
 const EmailHeldMaxBytes = len(emailConversations) + len("00000000-0000-0000-0000-000000000000")
 
-// emailConversations begins the key of every email's conversation (events/types.EmailConversation).
-const emailConversations = string(provenance.SourceEmail) + ":"
+// emailConversations begins the key of every email's conversation (events/types.EmailConversation), and
+// conversationsEnd is past the last one, for a read that seeks them by their order.
+const (
+	emailConversations = string(provenance.SourceEmail) + ":"
+	conversationsEnd   = string(provenance.SourceEmail) + ";"
+)
 
 // EmailOf is what a turn of conversation holds by that alone: the emails of its own thread.
 func EmailOf(conversation string) EmailHeld {
-	if strings.HasPrefix(conversation, emailConversations) {
-		return EmailHeld(conversation)
+	switch {
+	case !strings.HasPrefix(conversation, emailConversations):
+		return EmailNone
+	case len(conversation) > EmailHeldMaxBytes: // no thread's, and so one that nobody can weigh
+		return EmailOfSite
 	}
-	return EmailNone
+	return EmailHeld(conversation)
 }
 
 // Valid reports whether h is a word of this build.
 func (h EmailHeld) Valid() bool {
-	return slices.Contains([]EmailHeld{EmailNone, EmailWritten, EmailOfMany, EmailOfSite}, h) || h.isThread()
+	return slices.Contains([]EmailHeld{EmailNone, EmailWritten, EmailOfMany, EmailOfSite}, h) || h.isConversation()
 }
 
-func (h EmailHeld) isThread() bool {
-	id, ok := strings.CutPrefix(string(h), emailConversations)
-	if !ok {
-		return false
-	}
-	thread, err := uuid.Parse(id)
-	return err == nil && thread.String() == id
-}
+func (h EmailHeld) isConversation() bool { return EmailOf(string(h)) == h && h != EmailNone }
 
 // With is what a turn holds that held h and then got more. A WORD OF A NEWER BUILD STAYS, since nobody
-// here can weigh it and [EmailSight.Shows] hands it to no other turn.
+// here can weigh it and [EmailSight.Shows] hands it to no other turn. One past its bound is no word: it
+// counts as what no other turn is shown.
 func (h EmailHeld) With(more EmailHeld) EmailHeld {
+	if len(more) > EmailHeldMaxBytes {
+		more = EmailOfSite
+	}
 	switch {
 	case h == more, more == EmailNone, !h.Valid():
 		return h
@@ -116,6 +120,27 @@ func (s EmailSight) Valid() bool {
 		(s.Scope == EmailsOfThread || s.Conversation == "")
 }
 
+// SeenSQL is [EmailSight.Shows] over a turn's row whose columns are turn and emails, and [EmailSight.SeenArgs]
+// what it is asked with. THE TWO ARE ONE RULE, which a test holds over every word and every sight: a page
+// that left out a row after it was read would tell by its count and its cursor that there is one.
+func SeenSQL(turn, emails string) string {
+	return "(? = '' OR " + emails + " = '' OR " + turn + " = ? OR " + emails + " = ? OR (? = '" + string(EmailsAll) +
+		"' AND (" + emails + " IN ('" + string(EmailWritten) + "', '" + string(EmailOfMany) + "') OR (" + emails +
+		" >= '" + emailConversations + "' AND " + emails + " < '" + conversationsEnd + "'))))"
+}
+
+// SeenArgs is what a statement of [SeenSQL] is asked with, for s, in its order.
+func (s EmailSight) SeenArgs() []any {
+	scope, conversation := string(s.Scope), ""
+	if s.Scope == EmailsOfThread {
+		conversation = s.Conversation
+	}
+	if scope == "" && !s.IsZero() { // no scope is no bound, and this names one
+		scope = string(EmailsNone)
+	}
+	return []any{scope, s.Turn, conversation, scope}
+}
+
 // Shows reports whether s sees turn, which holds held. What it can't tell is not shown.
 func (s EmailSight) Shows(turn string, held EmailHeld) bool {
 	switch {
@@ -124,7 +149,7 @@ func (s EmailSight) Shows(turn string, held EmailHeld) bool {
 	case s.Scope == EmailsAll:
 		return held.Valid() && held != EmailOfSite
 	case s.Scope == EmailsOfThread:
-		return held.isThread() && string(held) == s.Conversation
+		return string(held) == s.Conversation
 	}
 	return false
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -229,6 +230,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		// WHAT IS KEPT OF A TURN WHOSE ROW A LATER END TOOK, by its key.
 		"how a turn ended, before its row goes": seek(sessionKey, readEndedStatement, seat, turn),
 		"how a taken turn ended":                seek(endedTurnKey, takenTurnStatement, seat, turn),
+		"what a turn holds of emails":           seek(sessionKey, emailsStatement, seat, turn),
+		"what a taken turn held of emails":      seek(endedTurnKey, takenEmailsStatement, seat, turn),
 		"a taken turn's end deleted":            seek(endedTurnKey, deleteEndedStatement, seat, turn),
 		"a taken turn's served rows deleted":    seek(endedServesKey, deleteEndedServesStatement, seat, turn),
 		"that a turn served one kept": {
@@ -292,7 +295,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
 		// A SEAT'S PAGE, the latest begun first.
-		"a seat's page": inOrder(seatIdx, pageStatement, seat, 1<<62, DefaultPageSize+1),
+		"a seat's page": inOrder(seatIdx, pageStatement, pageArgs(seat, 1<<62,
+			executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: turn}, DefaultPageSize+1)...),
 
 		// THE RETENTION'S NOMINATIONS, the oldest first.
 		"the rows past the retention":       inOrder(expiryIdx, expiredRowsStatement, 1, 10),
@@ -401,17 +405,17 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 // updateCaptureArgs are updateCaptureStatement's arguments, in its order.
 func updateCaptureArgs() []any {
 	return []any{"w", "claude-code", "2.1", "entry", "session", "object", "hash", 1, "k1", 1, 1, 1,
-		"/home", "/work", 1, 0, 0, "", 0, 0, 1, 1, "", 1, 1, "ana", "turn", 1}
+		"/home", "/work", 1, 0, 0, "", 0, 0, 1, 1, "", 1, 1, "email", "ana", "turn", 1}
 }
 
 // updateBeginArgs are updateBeginStatement's arguments, in its order.
 func updateBeginArgs() []any {
-	return []any{"w", 1, "", "base", 1, "ana", "turn", 1}
+	return []any{"w", 1, "", "base", 1, "email", "ana", "turn", 1}
 }
 
 // endRowArgs are endRowStatement's arguments, in its order.
 func endRowArgs() []any {
-	return []any{"w", 1, 1, "completed", 0, "{}", "ask", "worklet:t-1", "seat", "lead", 1, 1, "ana", "turn"}
+	return []any{"w", 1, 1, "completed", 0, "{}", "ask", "worklet:t-1", "seat", "lead", 1, 1, "email", "ana", "turn"}
 }
 
 // executorCensuses is every statement whose question names a set of rows it

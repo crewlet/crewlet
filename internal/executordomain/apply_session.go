@@ -117,7 +117,7 @@ const (
 	// readSessionStatement is one turn's row, by its key.
 	readSessionStatement = `
 		SELECT conversation_key, work_key, session_id, launch_seq, capture_seq, read_through,
-		       absorbs, end_seq, object, object_hash, object_size, base_turn, last_at
+		       absorbs, end_seq, object, object_hash, object_size, base_turn, last_at, emails
 		FROM executor_sessions INDEXED BY ` + sessionKey + ` WHERE agent_handle = ? AND turn_id = ?`
 
 	// readTombStatement is one turn's tombstone, by its key.
@@ -223,8 +223,8 @@ const (
 			agent_handle, turn_id, conversation_key, work_key, harness, harness_version,
 			entry, session_id, object, object_hash, object_size, content_key, archive_format,
 			launch_seq, capture_seq, home, workspace, context_tokens, interrupted, trimmed, shed_plans,
-			archive_bytes, plain_bytes, captured_at, read_through, absorbs, last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			archive_bytes, plain_bytes, captured_at, read_through, absorbs, last_at, first_seq, version, emails)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// updateCaptureStatement is a later capture of a live turn, or its first
@@ -236,7 +236,7 @@ const (
 			entry = ?, session_id = ?, object = ?, object_hash = ?, object_size = ?,
 			content_key = ?, archive_format = ?, launch_seq = ?, capture_seq = ?,
 			home = ?, workspace = ?, context_tokens = ?, interrupted = ?, trimmed = ?, shed_plans = ?, archive_bytes = ?,
-			plain_bytes = ?, captured_at = ?, read_through = ?, absorbs = ?, last_at = ?, version = ?
+			plain_bytes = ?, captured_at = ?, read_through = ?, absorbs = ?, last_at = ?, version = ?, emails = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL AND version < ?`
 
 	// insertBeginStatement is the row of a turn whose begin landed before
@@ -244,8 +244,8 @@ const (
 	// at launch 0, so the bases' index lists it while it holds one.
 	insertBeginStatement = `
 		INSERT INTO executor_sessions (agent_handle, turn_id, conversation_key, work_key,
-			read_through, absorbs, base_turn, last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			read_through, absorbs, base_turn, last_at, first_seq, version, emails)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// updateBeginStatement is a begin landing on the row a capture of the
@@ -254,7 +254,7 @@ const (
 	// value is the one [applyBegin] decided from the row.
 	updateBeginStatement = `
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, read_through = ?,
-			absorbs = ?, base_turn = ?, version = ?
+			absorbs = ?, base_turn = ?, version = ?, emails = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL AND version < ?`
 
 	// endRowStatement stamps a turn's end on the row a capture of it, or its
@@ -262,7 +262,7 @@ const (
 	endRowStatement = `
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, ended_at = ?, end_seq = ?,
 			outcome = ?, delivered = ?, ending = ?, ask_excerpt = ?, work_item = ?, worked_for_kind = ?,
-			worked_for = ?, last_at = ?, version = ?
+			worked_for = ?, last_at = ?, version = ?, emails = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL`
 
 	// insertEndingStatement is the ended row of a turn that has none: it
@@ -271,8 +271,8 @@ const (
 	insertEndingStatement = `
 		INSERT INTO executor_sessions (agent_handle, turn_id, conversation_key,
 			work_key, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
-			work_item, worked_for_kind, worked_for, last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			work_item, worked_for_kind, worked_for, last_at, first_seq, version, emails)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// attemptsStatement is the older ended attempts at one unit of work in
@@ -326,13 +326,13 @@ const (
 	// row, read before a later turn's end takes it.
 	readEndedStatement = `
 		SELECT conversation_key, end_seq, ended_at, outcome, delivered, ending, ask_excerpt, work_item,
-		       worked_for_kind, worked_for
+		       worked_for_kind, worked_for, emails
 		FROM executor_sessions INDEXED BY ` + sessionKey + `
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NOT NULL`
 	keepEndedStatement = `
 		INSERT INTO executor_ended_turns (agent_handle, turn_id, conversation_key, end_seq, ended_at,
-			outcome, delivered, ending, ask_excerpt, work_item, worked_for_kind, worked_for)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			outcome, delivered, ending, ask_excerpt, work_item, worked_for_kind, worked_for, emails)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// deleteEndedStatement and deleteEndedServesStatement remove what is kept of
@@ -444,6 +444,20 @@ type sessionRow struct {
 	objectSize      int64
 	baseTurn        string
 	lastAt          int64
+	emails          executorkeep.EmailHeld
+}
+
+// holds is what row's turn, of conversation, holds of its agent's emails now that a record says more.
+func (row sessionRow) holds(conversation string, more executorkeep.EmailHeld) string {
+	return string(holding(conversation, row.emails).With(more))
+}
+
+// holding is what a turn of conversation that holds more has of its agent's emails: its own
+// conversation's too, which a row says like any other so that a read asks one thing of it. A RECORD SAYS IT
+// AS WELL, though its applier adds it: an older build, which keeps no such column, then retains the record
+// rather than hold a row that says nothing once it is upgraded.
+func holding(conversation string, more executorkeep.EmailHeld) executorkeep.EmailHeld {
+	return executorkeep.EmailOf(conversation).With(more)
 }
 
 // readSession is one turn's row, and false where there is none.
@@ -456,7 +470,7 @@ func readSession(ctx context.Context, tx *sql.Tx, handle, turn string) (sessionR
 	err := tx.QueryRowContext(ctx, readSessionStatement, handle, turn).Scan(
 		&row.conversationKey, &row.workKey, &row.sessionID, &row.launchSeq, &row.captureSeq,
 		&row.readThrough, &row.absorbs, &endSeq, &object, &row.objectHash, &row.objectSize,
-		&row.baseTurn, &row.lastAt)
+		&row.baseTurn, &row.lastAt, &row.emails)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return sessionRow{}, false, nil
@@ -1192,14 +1206,15 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 			work, p.Harness, p.HarnessVersion, p.Entry, p.SessionID, p.Object, p.ObjectHash, p.ObjectSize,
 			p.ContentKey, p.ArchiveFormat, p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace,
 			p.ContextTokens, flag(p.Interrupted), flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes,
-			p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, p.Handle, p.Turn, c.packed)
+			p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, row.holds(p.ConversationKey, p.Emails),
+			p.Handle, p.Turn, c.packed)
 	} else {
 		res, err = tx.ExecContext(ctx, insertCaptureStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, p.Harness, p.HarnessVersion, p.Entry,
 			p.SessionID, p.Object, p.ObjectHash, p.ObjectSize, p.ContentKey, p.ArchiveFormat,
 			p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace, p.ContextTokens, flag(p.Interrupted),
 			flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough, absorbed,
-			c.at(), c.packed, c.packed)
+			c.at(), c.packed, c.packed, row.holds(p.ConversationKey, p.Emails))
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: record %s's capture of turn %s at %s: %w",
@@ -1267,11 +1282,12 @@ func applyBegin(ctx context.Context, tx *sql.Tx, c applyContext, p Begin) (int, 
 			work = row.workKey
 		}
 		res, err = tx.ExecContext(ctx, updateBeginStatement,
-			work, p.ReadThrough, absorbed, base, c.packed, p.Handle, p.Turn, c.packed)
+			work, p.ReadThrough, absorbed, base, c.packed, row.holds(p.ConversationKey, p.Emails),
+			p.Handle, p.Turn, c.packed)
 	} else {
 		res, err = tx.ExecContext(ctx, insertBeginStatement,
 			p.Handle, p.Turn, p.ConversationKey, p.WorkKey, p.ReadThrough, absorbed, base,
-			c.at(), c.packed, c.packed)
+			c.at(), c.packed, c.packed, row.holds(p.ConversationKey, p.Emails))
 	}
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: record %s's begin of turn %s at %s: %w",
@@ -1399,7 +1415,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		res, err = tx.ExecContext(ctx, endRowStatement,
 			work, c.at(), c.packed, string(p.Ending.Outcome), flag(delivered),
 			ending, p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
-			c.at(), c.packed, p.Handle, p.Turn)
+			c.at(), c.packed, row.holds(p.ConversationKey, p.Emails), p.Handle, p.Turn)
 	} else {
 		// NOTHING WAS CAPTURED OR BEGUN: an ended row naming no object keeps
 		// the ending alone for the conversation's next turn. It absorbs
@@ -1407,7 +1423,8 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		res, err = tx.ExecContext(ctx, insertEndingStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, c.at(), c.packed,
 			string(p.Ending.Outcome), flag(delivered), ending, p.AskExcerpt,
-			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed)
+			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed,
+			row.holds(p.ConversationKey, p.Emails))
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: end %s's turn %s at %s: %w",
@@ -1651,9 +1668,9 @@ func takeServed(ctx context.Context, tx *sql.Tx, c applyContext, statement, hand
 
 // endedTurn is what [keepEnded] keeps of an ended turn's row.
 type endedTurn struct {
-	conversationKey, outcome, ending, ask, workItem, workedForKind, workedFor string
-	endSeq, endedAt                                                           int64
-	delivered                                                                 int
+	conversationKey, outcome, ending, ask, workItem, workedForKind, workedFor, emails string
+	endSeq, endedAt                                                                   int64
+	delivered                                                                         int
 }
 
 // readEnded is handle's turn's ended row as [keepEnded] keeps it, false where
@@ -1664,7 +1681,8 @@ func readEnded(ctx context.Context, tx *sql.Tx, handle, turn string) (endedTurn,
 		raw string
 	)
 	err := tx.QueryRowContext(ctx, readEndedStatement, handle, turn).Scan(&row.conversationKey, &row.endSeq,
-		&row.endedAt, &row.outcome, &row.delivered, &raw, &row.ask, &row.workItem, &row.workedForKind, &row.workedFor)
+		&row.endedAt, &row.outcome, &row.delivered, &raw, &row.ask, &row.workItem, &row.workedForKind, &row.workedFor,
+		&row.emails)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, false, nil
 	}
@@ -1686,7 +1704,7 @@ func readEnded(ctx context.Context, tx *sql.Tx, handle, turn string) (endedTurn,
 // own ask and what it landed.
 func keepEnded(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string, row endedTurn) (int, error) {
 	res, err := tx.ExecContext(ctx, keepEndedStatement, handle, turn, row.conversationKey, row.endSeq, row.endedAt,
-		row.outcome, row.delivered, row.ending, row.ask, row.workItem, row.workedForKind, row.workedFor)
+		row.outcome, row.delivered, row.ending, row.ask, row.workItem, row.workedForKind, row.workedFor, row.emails)
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: keep how %s's turn %s ended at %s: %w", handle, turn, c.position, err)
 	}

@@ -55,10 +55,14 @@ func SearchedRead() statelog.Freshness {
 // heads past the bound are named cut, up to as many again, and the
 // conversations past those counted unread. A conversation whose newest such row
 // was kept outside kept is none of these: its harness has no use for it yet, or
-// any more.
+// any more. NOR IS ONE WHOSE HEAD SIGHT DOES NOT SHOW, whatever else of it does: what
+// the harness is handed it reads whole.
 func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness string,
-	kept executorkeep.SearchedKept, fresh statelog.Freshness) (SearchedHeads, error) {
+	kept executorkeep.SearchedKept, sight executorkeep.EmailSight, fresh statelog.Freshness) (SearchedHeads, error) {
 
+	if err := checkSight(sight); err != nil {
+		return SearchedHeads{}, err
+	}
 	if conversationKey == "" {
 		return SearchedHeads{}, invalid("a turn with no conversation continues no session beside which to search")
 	}
@@ -91,7 +95,7 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 			// that read the conversation earlier was.
 			if head == nil || head.Harness != harness || !head.HasObject() ||
 				head.ConversationKey == conversationKey || seen[head.Turn] ||
-				!kept.Holds(head.CapturedAt, head.EndedAt) {
+				!kept.Holds(head.CapturedAt, head.EndedAt) || !sight.Shows(head.Turn, head.Emails) {
 				continue
 			}
 			seen[head.Turn] = true

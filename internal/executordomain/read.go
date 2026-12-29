@@ -158,6 +158,10 @@ type Session struct {
 	WorkItem  string
 	WorkedFor *executorkeep.WorkedFor
 
+	// Emails is what the turn holds of its agent's emails, its own conversation's among them: what
+	// decides which other turns are shown the row ([executorkeep.EmailSight]).
+	Emails executorkeep.EmailHeld `json:",omitempty"`
+
 	// Summary is the newest compaction summary a box read of the turn kept,
 	// as its end named it, which the row keeps until it goes ([nameSummary]):
 	// nil where none is. Its words are in its object alone
@@ -357,7 +361,7 @@ func (s Session) Kept() executorkeep.TurnRow {
 		WentOn:  s.HasObject() && s.endWentPast(),
 		Lost:    s.Ending != nil && s.Ending.Outcome == executorkeep.OutcomeLost,
 		EndedAt: s.EndedAt, BaseTurn: s.BaseTurn, KeptOn: s.keptOn(),
-		PlansReset: s.PlansResetBeforeRead(),
+		PlansReset: s.PlansResetBeforeRead(), Emails: s.Emails,
 	}
 }
 
@@ -489,7 +493,7 @@ const sessionColumns = `agent_handle, turn_id, conversation_key, work_key, harne
 	archive_format, launch_seq, capture_seq, home, workspace, captured_at,
 	read_through, absorbs, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
 	base_turn, context_tokens, interrupted, retired_by, retired_loss, entry, trimmed,
-	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for`
+	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for, emails`
 
 // scanSession reads one row.
 func scanSession(row rowScanner) (Session, error) {
@@ -512,7 +516,7 @@ func scanSession(row rowScanner) (Session, error) {
 		&readThrough, &absorbs, &endedAt, &endSeq, &outcome, &delivered, &ending,
 		&s.AskExcerpt, &s.BaseTurn, &s.ContextTokens, &interrupted, &s.RetiredBy, &s.RetiredLoss,
 		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed, &s.WorkItem,
-		&worked.Kind, &worked.Name); err != nil {
+		&worked.Kind, &worked.Name, &s.Emails); err != nil {
 		return Session{}, err
 	}
 	if worked.Kind != "" {
@@ -1006,6 +1010,31 @@ type SessionRead struct {
 // whole seat, since an undecodable capture is exactly a row this node lacks.
 func (r *Reader) Session(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (SessionRead, error) {
+	return r.session(ctx, handle, turn, executorkeep.EmailSight{}, fresh)
+}
+
+// SeenSession is [Reader.Session] for a turn of the seat, which sees what sight says of its agent's
+// emails: a turn that holds one it may not see is answered as a turn that the seat never had, in the
+// same words, whether its row stands or a later turn's end took it.
+func (r *Reader) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (SessionRead, error) {
+	if err := checkSight(sight); err != nil {
+		return SessionRead{}, err
+	}
+	return r.session(ctx, handle, turn, sight, fresh)
+}
+
+// checkSight refuses a turn's read of its seat's past that doesn't say which emails the turn sees:
+// answered whole, it would show it all of them.
+func checkSight(sight executorkeep.EmailSight) error {
+	if !sight.Valid() {
+		return invalid("a turn's read of its seat's sessions says which emails the turn may see, and this one names none")
+	}
+	return nil
+}
+
+func (r *Reader) session(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (SessionRead, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
 		return SessionRead{}, err
@@ -1035,15 +1064,19 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 			return readErr
 		}
 		if out == nil {
-			taken, readErr = takenOf(ctx, tx, handle, turn)
+			taken, readErr = takenOf(ctx, tx, handle, turn, sight)
 			return readErr
+		}
+		if !sight.Shows(out.Turn, out.Emails) {
+			out = nil
+			return nil
 		}
 		one := []Session{*out}
 		if readErr = withJoined(ctx, tx, one); readErr != nil {
 			return readErr
 		}
 		out = &one[0]
-		heads, readErr := headsOf(ctx, tx, handle, one)
+		heads, readErr := headsOf(ctx, tx, handle, one, sight)
 		head = heads[out.ConversationKey]
 		return readErr
 	})
@@ -1065,8 +1098,10 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 // conversation names none, and is not keyed.
 //
 // One seek per conversation, in the caller's transaction: never a head chosen
-// among the rows in hand, since a conversation's head may be on no page.
-func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session) (map[string]string, error) {
+// among the rows in hand, since a conversation's head may be on no page. ONE THAT
+// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of.
+func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
+	sight executorkeep.EmailSight) (map[string]string, error) {
 	var out map[string]string
 	for _, s := range sessions {
 		if s.ConversationKey == "" {
@@ -1083,7 +1118,7 @@ func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session)
 			out = map[string]string{}
 		}
 		out[s.ConversationKey] = ""
-		if head != nil {
+		if head != nil && sight.Shows(head.Turn, head.Emails) {
 			out[s.ConversationKey] = head.Turn
 		}
 	}
@@ -1108,11 +1143,17 @@ type Page struct {
 	Complete bool
 }
 
-// pageStatement is a seat's rows after a cursor, the latest begun first.
-const pageStatement = `SELECT ` + sessionColumns + `, first_seq
+// pageStatement is a seat's rows after a cursor, the latest begun first, those alone that a sight shows
+// ([pageArgs]).
+var pageStatement = `SELECT ` + sessionColumns + `, first_seq
 	FROM executor_sessions INDEXED BY ` + seatIdx + `
-	WHERE agent_handle = ? AND first_seq < ?
+	WHERE agent_handle = ? AND first_seq < ? AND ` + executorkeep.SeenSQL("turn_id", "emails") + `
 	ORDER BY first_seq DESC LIMIT ?`
+
+// pageArgs is what [pageStatement] is asked with.
+func pageArgs(handle string, after int64, sight executorkeep.EmailSight, limit int) []any {
+	return slices.Concat([]any{handle, after}, sight.SeenArgs(), []any{limit})
+}
 
 // Sessions is one page of a seat's rows, the latest begun first, after cursor
 // (empty for the first page), at the level fresh asks for: the seat's sessions
@@ -1124,6 +1165,22 @@ const pageStatement = `SELECT ` + sessionColumns + `, first_seq
 // row moves with a capture, its end or a release, and a cursor over one would
 // skip or repeat a row that moved between two pages.
 func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
+	fresh statelog.Freshness) (Page, error) {
+	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, fresh)
+}
+
+// SeenSessions is [Reader.Sessions] for a turn of the seat, which sees what sight says of its agent's
+// emails. The rows it doesn't show are LEFT OUT WHERE THEY ARE READ, so that neither a page's length
+// nor its cursor says that there is one.
+func (r *Reader) SeenSessions(ctx context.Context, handle, cursor string, limit int,
+	sight executorkeep.EmailSight, fresh statelog.Freshness) (Page, error) {
+	if err := checkSight(sight); err != nil {
+		return Page{}, err
+	}
+	return r.sessions(ctx, handle, cursor, limit, sight, fresh)
+}
+
+func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
 	fresh statelog.Freshness) (Page, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
@@ -1142,7 +1199,7 @@ func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 	var out Page
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = Page{}
-		rows, queryErr := tx.QueryContext(ctx, pageStatement, handle, after, limit+1)
+		rows, queryErr := tx.QueryContext(ctx, pageStatement, pageArgs(handle, after, sight, limit+1)...)
 		if queryErr != nil {
 			return queryErr
 		}
@@ -1188,7 +1245,7 @@ func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 			out.Next = strconv.FormatInt(begun[len(out.Sessions)-1], 10)
 		}
 		var headErr error
-		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions)
+		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight)
 		return headErr
 	})
 	if err != nil {

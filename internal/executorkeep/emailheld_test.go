@@ -1,6 +1,7 @@
 package executorkeep_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -45,6 +46,7 @@ func TestATurnHoldsEveryEmailItEverGot(t *testing.T) {
 		"a newer build's beside one":    {toms, ofANewer, ofANewer},
 		"one beside a newer build's":    {ofANewer, toms, ofANewer},
 		"a site's beside a newer one's": {ofANewer, ofASite, ofANewer},
+		"what is too long for a word":   {toms, executorkeep.EmailHeld(strings.Repeat("a", 4096)), ofASite},
 	} {
 		if got := c.held.With(c.more); got != c.want {
 			t.Errorf("%s: %q with %q is %q, want %q", name, c.held, c.more, got, c.want)
@@ -72,7 +74,7 @@ func TestAPastTurnIsShownByTheEmailsItHolds(t *testing.T) {
 			want  bool
 		}{
 			"no bound":           {executorkeep.EmailSight{}, true},
-			"every conversation": {all, held == noEmail || held == itsOwn || held == toms || held == anas || held == manyMails},
+			"every conversation": {all, held != ofASite && held != ofANewer},
 			"one conversation":   {thread, held == noEmail || held == toms},
 			"none":               {none, held == noEmail},
 			"a newer build's":    {newer, held == noEmail},
@@ -98,8 +100,11 @@ func TestAnEmailConversationIsKnownByItsKey(t *testing.T) {
 	if held := executorkeep.EmailOf(key); string(held) != key || !held.Valid() || len(held) != executorkeep.EmailHeldMaxBytes {
 		t.Errorf("the conversation %q holds %q (valid %v, %d bytes)", key, held, held.Valid(), len(held))
 	}
-	if held := executorkeep.EmailOf(types.EmailSource + ":no-thread"); held == noEmail || held.Valid() {
-		t.Errorf("an email's conversation of no thread holds %q, which every turn would see", held)
+	if held := executorkeep.EmailOf(types.EmailSource + ":no-thread"); held == noEmail {
+		t.Error("an email's conversation of no thread holds nothing, which every turn would see")
+	}
+	if held := executorkeep.EmailOf(key + strings.Repeat("0", 4096)); held != ofASite {
+		t.Errorf("a key longer than any thread's holds %q, want what no other turn is shown", held)
 	}
 	for _, other := range []string{"", "email", "slack:C1:1", "worklet:email:1"} {
 		if held := executorkeep.EmailOf(other); held != noEmail {
