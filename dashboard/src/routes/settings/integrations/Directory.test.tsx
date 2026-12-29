@@ -724,31 +724,25 @@ test.each([
     () => new Response(JSON.stringify({ message: "Gateway Timeout" }), { status: 504 }),
     /answered 504/,
   ],
-])(
-  "what Check now says of %s goes once a later check stands",
-  async (_whose, check, said) => {
-    const checkedAt = (at: string): IntegrationsAnswer => ({
-      ...answer,
-      integrations: answer.integrations.map((row) =>
-        row.key === "acme_ads"
-          ? { ...row, reconcile: { phase: "ready", findings: [], last_attempt_at: at } }
-          : row,
-      ),
-    });
-    const read = checkedAt("2026-06-01T10:00:00Z");
-    mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
-      check,
-      integrations: read,
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
-    expect(await screen.findByText(said)).toBeTruthy();
-    read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
-    await waitFor(() => expect(screen.queryByText(said)).toBeNull(), {
-      timeout: 10_000,
-    });
-  },
-  15_000,
-);
+])("what Check now says of %s goes once a later check stands", async (_whose, check, said) => {
+  const checkedAt = (at: string): IntegrationsAnswer => ({
+    ...answer,
+    integrations: answer.integrations.map((row) =>
+      row.key === "acme_ads"
+        ? { ...row, reconcile: { phase: "ready", findings: [], last_attempt_at: at } }
+        : row,
+    ),
+  });
+  const read = checkedAt("2026-06-01T10:00:00Z");
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    check,
+    integrations: read,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
+  await waitFor(() => expect(screen.queryByText(said)).toBeNull());
+});
 
 // THE COMPANY'S OWN CHAT IS NOT DISCONNECTED: the page reads the engine's row of
 // the job as the dialog opens. Mutation: open the question without the jobs.

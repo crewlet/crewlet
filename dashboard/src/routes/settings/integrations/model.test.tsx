@@ -16,6 +16,7 @@ import type {
   IntegrationTool,
   IntegrationToolState,
   ReconcileFinding,
+  ReconcileStatus,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import { FindingSubjects, stuckDisconnecting } from "./catalogue.tsx";
@@ -241,13 +242,13 @@ test("a disconnect that failed is said in the engine's words for a person, where
 // THE DISCONNECT ASKS A PERSON TO WAIT until the app no longer shows Disconnecting, so
 // the app shows it, whatever else was still open there. Mutation: call it "Setting up".
 test("an app being taken away says so, unless the settings hold it", () => {
-  const standsAs = (over: IntegrationRow["reconcile"]) =>
+  const standsAs = (over: Partial<ReconcileStatus>) =>
     BUCKET_WORDS[
       deriveTool(
         acme,
         inputs({
           rows: rowsOf(
-            { key: "acme_crm", configured: true, reconcile: { phase: "disconnecting", ...over } },
+            { key: "acme_crm", configured: true, reconcile: { phase: "activating", ...over } },
             { key: "acme_wiki", configured: true, reconcile: { phase: "ready" } },
           ),
         }),
