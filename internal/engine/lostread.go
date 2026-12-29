@@ -17,15 +17,12 @@ import (
 )
 
 // readKnown takes over what this node knows of how far it read its logs, as it starts: by its row in the register,
-// by its own database, and whether either database says anything at all; and what it keeps of its peers' rows. BY THE BOOT ALONE, which fails without it:
-// a beat writes its row whatever that database answers.
+// by its own database, and whether either database says anything at all. BY THE BOOT ALONE, which fails without it: a beat
+// writes its row whatever that database answers.
 func (s *stateLog) readKnown(ctx context.Context) error {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	if err := s.readStood(ctx); err != nil {
-		return err
-	}
-	if err := s.readShown(ctx); err != nil {
 		return err
 	}
 	readTo, err := statelog.ReadTo(ctx, s.db)

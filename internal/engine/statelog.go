@@ -782,6 +782,13 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		return nil, err
 	}
 
+	// What this node keeps of its peers' rows, before the join goes by them: beside a row
+	// that can't be read it would take an older word of a log for that peer's last.
+	if err = s.readShown(ctx); err != nil {
+		s.Stop()
+		return nil, err
+	}
+
 	// Adopt before any applier runs: a join replaces the replicated file,
 	// which needs no transaction holding it open (an applier mid-batch would
 	// write into an unnamed inode). Each runner is built after this. A fault of

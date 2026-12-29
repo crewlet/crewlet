@@ -236,7 +236,7 @@ func (r registerRows) said(node string) statelog.PeerSaid {
 // peerOnLog is a peer on a log, by its stream.
 type peerOnLog struct{ stream, peer string }
 
-// readShown takes over what this node's own database keeps of its peers' rows, once, as it starts.
+// readShown takes over what this node's own database keeps of its peers' rows, once, as it starts. The boot fails without it.
 func (s *stateLog) readShown(ctx context.Context) error {
 	kept, err := statelog.PeersShown(ctx, s.db)
 	if err != nil {
