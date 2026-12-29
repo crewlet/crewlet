@@ -500,8 +500,9 @@ func (v VoidBehind) refused() *RefusedWrites {
 
 // Behind reads it of the log in describes, where these rows stand on that or did before a restore. NOR WHERE THE LOG HOLDS
 // THE RECORD of a newer reanchor of these rows: what lies behind an older one was decided there, and what the newer one
-// makes void was refused by everybody or asked about then, whatever a later one that is over gave up as well. ONE WHOSE PLACE
-// IS STILL ON THE LOG COUNTS TOO where nothing ends it: it leaves out what it calls void.
+// makes void was refused by whoever read it, or asked about then, whatever a later one that is over gave up as well. ONE WHOSE
+// PLACE IS STILL ON THE LOG COUNTS TOO where nothing ends it: it leaves out what it calls void. Nodes that went past the newer
+// one can have kept such a record, and nothing here says so.
 //
 // WHAT ITS WRITER IS SHOWN TO HAVE WRITTEN ONCE IT WAS EVICTED ([evictedWriters]) nobody accepted, so none of it is named.
 func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
@@ -534,12 +535,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			}
 		}
 	}
-	wrote, err := evictedWritersOf(ctx, d, spec, log, in, func(gen uint32, seq uint64) bool {
-		_, behind := trimmed.voids(gen, seq, true)
-		_, given := over.voids(gen, seq, true)
-		_, decided := stands.voids(gen, seq, true)
-		return behind || given || decided
-	})
+	wrote, err := evictedWritersOf(ctx, d, spec, log, in, own)
 	if err != nil || len(trimmed)+len(over) == 0 && len(wrote.since) == 0 {
 		return VoidBehind{}, err
 	}
@@ -565,7 +561,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 	if reads {
 		kinds = append(kinds, &out.Evicted)
 	}
-	last, after := over.behindWithin(len(trimmed) > 0 || reads, ends)
+	last, after := behindWithin(over, trimmed, reads, ends)
 	// ONE WALK FOR ALL OF THEM: each reads every record back, and a status has no time for more.
 	err = walkBack(ctx, log, last, after, func(seq uint64, read loggedRecord) (bool, error) {
 		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
@@ -606,15 +602,16 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 	return out, err
 }
 
-// behindWithin is from where down to right above where [Behind] reads a log that ends as ends say: all of it where it looks
-// for more than what rows, which are over there, gave up, and else no more than that lies in, since a log can be long.
-func (rows reanchorRows) behindWithin(whole bool, ends LogEnds) (last, after uint64) {
+// behindWithin is from where down to right above where [Behind] reads a log that ends as ends say: all of it where a trim took
+// the record of one of trimmed, or where it looks for what evicted nodes wrote too (reads), and else no more than what those
+// of over gave up lies in, since a log can be long.
+func behindWithin(over, trimmed reanchorRows, reads bool, ends LogEnds) (last, after uint64) {
 	first := max(ends.First, 1) - 1
-	if whole {
+	if len(trimmed) > 0 || reads {
 		return ends.Last, first
 	}
 	after = ends.Last
-	for _, r := range rows {
+	for _, r := range over {
 		past, to := r.gaveUpWithin()
 		last, after = max(last, to), min(after, past)
 	}

@@ -16,9 +16,14 @@ func (evictionSubjects) EvictionSubject(node string) Subject { return Subject{Ki
 // may have been accepted. The gate of another node, one above the record, one whose writer stood evicted, one that a reanchor
 // went past and one of another generation than the record decide nothing.
 //
+// WHAT APPLIED STAYS APPLIED once a later generation record says who counts from there on, but for the gates of a generation
+// that one makes void.
+//
 // Mutations: go by the newest gate, or the first; by anybody's; by one that was dropped, or gone past, or whose writer nobody
 // can place; by these rows' word; by the gate whatever the generation; name nobody's that these rows hold
-// evicted; take a readmission for one that these rows apply though they hold its writer evicted.
+// evicted; take a readmission for one that these rows apply though they hold its writer evicted, or though it is of a later
+// generation, or of one that a reanchor of theirs made void; forget what applied below a later generation record; let a gate
+// of a void generation hide the one below it.
 func TestWhatAnEvictedNodeWroteGoesByTheGateBelowIt(t *testing.T) {
 	t.Parallel()
 	gate := func(seq uint64, writer, node string, gen uint32, evicts bool) gateEvent {
@@ -29,10 +34,17 @@ func TestWhatAnEvictedNodeWroteGoesByTheGateBelowIt(t *testing.T) {
 	opens := func(seq uint64, writer string, gen uint32, from ...uint32) gateEvent {
 		return gateEvent{standingRecord: standingRecord{seq: seq, writer: writer, gen: gen}, opens: true, decided: Decided{From: append([]uint32{}, from...)}}
 	}
+	// says is e, whose rows had read the log up to since when they say who counts.
+	says := func(e gateEvent, since uint64) gateEvent {
+		e.decided.Gates.Since = since
+		return e
+	}
+	gonePast := reanchorRows{{from: 0, opened: 2, openerSeq: 8}} // generation 1 is void to them
 	for name, tc := range map[string]struct {
 		gates   []gateEvent
-		trimmed bool   // whether the log lost its beginning
-		held    string // whom the rows hold evicted
+		trimmed bool         // whether the log lost its beginning
+		held    string       // whom the rows hold evicted
+		own     reanchorRows // the reanchors they stand after
 		gen     uint32
 		refused bool
 		drops   bool
@@ -56,6 +68,10 @@ func TestWhatAnEvictedNodeWroteGoesByTheGateBelowIt(t *testing.T) {
 		"held evicted, and evicted below":                  {gates: []gateEvent{out(3, "b")}, held: "b", refused: true},
 		"held evicted, and evicted by one that was":        {gates: []gateEvent{out(2, "c"), gate(3, "c", "b", 0, true)}, held: "b", drops: true},
 		"held evicted, and evicted in another generation":  {gates: []gateEvent{out(3, "b")}, held: "b", gen: 1, drops: true},
+		"evicted below it, and a generation opened above":  {gates: []gateEvent{out(3, "b"), says(opens(7, "a", 1, 0), 6)}, refused: true},
+		"evicted below it, then in one that was gone past": {gates: []gateEvent{out(2, "b"), opens(3, "c", 1, 0), gate(4, "c", "b", 1, true), says(opens(7, "a", 2, 0), 6)}, refused: true},
+		"held evicted, and taken back in a later one":      {gates: []gateEvent{opens(1, "a", 1, 0), gate(3, "a", "b", 1, false)}, held: "b", drops: true},
+		"held evicted, and taken back in one gone past":    {gates: []gateEvent{gate(3, "c", "b", 1, false)}, held: "b", own: gonePast, gen: 2, drops: true},
 	} {
 		f := foldedGates{events: tc.gates, whole: !tc.trimmed, reader: gateReader{probe: evictionSubjects{}, prefix: "log"}}
 		f.gateView = f.replay(f.events, false)
@@ -63,7 +79,7 @@ func TestWhatAnEvictedNodeWroteGoesByTheGateBelowIt(t *testing.T) {
 		for _, node := range strings.Fields(tc.held) {
 			w.since[node] = time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 		}
-		w.read = f.readBy(w.since, func(e gateEvent) bool { return e.gen > tc.gen })
+		w.read = f.readBy(w.since, tc.gen, tc.own)
 		env := Envelope{Writer: "b", Gen: tc.gen}
 		refused := w.refused(env, 5)
 		if refused != tc.refused {
@@ -128,7 +144,8 @@ func TestTheWalkGoesWhereverSomethingWasGivenUp(t *testing.T) {
 	newer := reanchorRow{from: 2, opened: 3, openerSeq: 12, lacked: 10}
 	for name, tc := range map[string]struct {
 		rows        reanchorRows
-		whole       bool
+		trimmed     reanchorRows
+		reads       bool
 		first       uint64
 		last, after uint64
 	}{
@@ -136,11 +153,12 @@ func TestTheWalkGoesWhereverSomethingWasGivenUp(t *testing.T) {
 		"two":                           {rows: reanchorRows{newer, older}, first: 1, last: 11, after: 3},
 		"the other way round":           {rows: reanchorRows{older, newer}, first: 1, last: 11, after: 3},
 		"a trim has passed the first":   {rows: reanchorRows{newer, older}, first: 5, last: 11, after: 4},
-		"more is looked for":            {rows: reanchorRows{newer, older}, whole: true, first: 1, last: 20, after: 0},
-		"nothing but that":              {whole: true, first: 5, last: 20, after: 4},
+		"a trim took another's record":  {rows: reanchorRows{older}, trimmed: reanchorRows{newer}, first: 1, last: 20, after: 0},
+		"what evicted nodes wrote too":  {rows: reanchorRows{newer, older}, reads: true, first: 1, last: 20, after: 0},
+		"nothing but that":              {reads: true, first: 5, last: 20, after: 4},
 		"none gave up any, nor is more": {first: 1, last: 0, after: 20},
 	} {
-		last, after := tc.rows.behindWithin(tc.whole, LogEnds{First: tc.first, Last: 20})
+		last, after := behindWithin(tc.rows, tc.trimmed, tc.reads, LogEnds{First: tc.first, Last: 20})
 		if last != tc.last || after != tc.after {
 			t.Errorf("%s: the walk goes from %d to right above %d, want from %d to right above %d", name, last, after, tc.last, tc.after)
 		}

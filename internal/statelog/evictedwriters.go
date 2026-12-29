@@ -20,9 +20,9 @@ type evictedWriters struct {
 	read  map[string][]standingRecord
 }
 
-// evictedWritersOf reads it. void is whether these rows leave a record out by an earlier reanchor of theirs.
+// evictedWritersOf reads it, where own is the reanchors that these rows stand after.
 func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, in ReanchorInputs,
-	void func(gen uint32, seq uint64) bool) (evictedWriters, error) {
+	own reanchorRows) (evictedWriters, error) {
 
 	w := evictedWriters{gates: map[string][]standingRecord{}, since: in.evictedSince()}
 	g, gated := gateReaderOf(d, spec, log)
@@ -33,21 +33,20 @@ func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log Standi
 	if err != nil {
 		return w, err
 	}
-	w.gates, w.read = f.appliedByNode(), f.readBy(w.since, func(e gateEvent) bool {
-		return e.gen > in.Generation || void(e.gen, e.seq)
-	})
+	w.gates, w.read = f.appliedByNode(), f.readBy(w.since, in.Generation, own)
 	return w, nil
 }
 
-// readBy is each node's gates on the log that rows apply which hold those of since evicted, but for the ones they leave out.
-// THEY MAY JUDGE A GATE OTHERWISE THAN THE LOG DOES: one written by a node that they hold evicted does nothing to them.
-func (f foldedGates) readBy(since map[string]time.Time, leaveOut func(gateEvent) bool) map[string][]standingRecord {
+// readBy is each node's gates on the log that rows apply which stand in generation gen, after the reanchors own, and hold
+// those of since evicted: none of a later generation, nor of one that a reanchor of theirs made void. THEY MAY JUDGE A GATE
+// OTHERWISE THAN THE LOG DOES: one written by a node that they hold evicted does nothing to them.
+func (f foldedGates) readBy(since map[string]time.Time, gen uint32, own reanchorRows) map[string][]standingRecord {
 	out, read := map[string]bool{}, map[string][]standingRecord{}
 	for node := range since {
 		out[node] = true
 	}
 	for _, e := range f.events {
-		if e.opens || out[e.writer] || leaveOut(e) {
+		if _, void := own.voids(e.gen, e.seq, true); e.opens || out[e.writer] || e.gen > gen || void {
 			continue
 		}
 		out[e.node], read[e.node] = e.evicts, append(read[e.node], e.standingRecord)
