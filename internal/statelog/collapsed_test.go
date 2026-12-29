@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sync"
@@ -190,11 +191,12 @@ func TestWhatALostAnswerLeftIsCollapsedOnlyWhereAnEarlierTryWroteIt(t *testing.T
 		h.rows.afterSnapshot = func() {
 			if rounds++; rounds == 2 {
 				h.lands(subject, op, "this call's")
+				h.appends.inner = callsItADuplicate{h.appends.inner, h.applier.Committed().Seq}
 			}
 		}
 		h.rows.mu.Unlock()
 		res, err := h.write(subject, op, "this call's")
-		if err != nil || rounds != 2 || res.Outcome != statelog.OutcomeApplied || !res.Collapsed {
+		if err != nil || rounds != 2 || res.Rounds != 2 || res.Outcome != statelog.OutcomeApplied || !res.Collapsed {
 			t.Errorf("the write = %+v, %v after %d rounds, want it applied in the second and collapsed, since the "+
 				"broker calls it a duplicate", res, err, rounds)
 		}
@@ -223,4 +225,15 @@ func (h *harness) lands(subject statelog.Subject, op, body string) {
 		return
 	}
 	h.applier.landed(op, on, statelog.Position{Stream: probeStream, Generation: h.gen.Load(), Seq: seq})
+}
+
+// callsItADuplicate is a log whose broker answers an append with the record it holds of that operation at seq, whatever the
+// append expected, as the leader of a replicated stream does. One that runs alone checks the expectation first.
+type callsItADuplicate struct {
+	statelog.Appender
+	seq uint64
+}
+
+func (d callsItADuplicate) Append(context.Context, string, string, *uint64, []byte) (uint64, bool, error) {
+	return d.seq, true, nil
 }
