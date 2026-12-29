@@ -57,8 +57,10 @@ type emailServer struct {
 	// proven is the way out for which every test that can hold back sending has said yes at one time,
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
-	// silent is since when no DNS server has answered this one, zero while one does ([emailServer.heard]).
+	// silent is since when no DNS server has answered this one, zero while one does ([emailServer.heard]),
+	// and led where the mail server's name leads by the last one that did ([emailServer.leads]).
 	silent time.Time
+	led    emailLed
 }
 
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
@@ -231,7 +233,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		clear(s.found)
-		s.proven, s.works, s.silent = emailLeavesBy{}, false, time.Time{}
+		s.proven, s.works, s.silent, s.led = emailLeavesBy{}, false, time.Time{}, emailLed{}
 		return coord.MailOff
 	})
 	e.kickEmail() // for a test that was asked already since email is on again
