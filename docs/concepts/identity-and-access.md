@@ -229,7 +229,7 @@ bridged calls. It goes to **an administrator**, to **whoever leads that
 seat** (`audit.seat.read`, the rule that decides who reads a seat's trail),
 and, for an executor's question, to **the person it is put to**. Everybody
 else gets the status alone, with `body_withheld: true` and the body's version
-counters at zero, so a screen says "not shown to you" and never re-asks.
+counters at zero, so a screen says that it is hidden and never re-asks.
 
 **Their own account** is everybody's too: their own row, credentials and
 sessions, the self arms of the directory ([Your own

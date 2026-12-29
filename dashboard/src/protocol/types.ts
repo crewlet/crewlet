@@ -687,7 +687,7 @@ export interface LiveCall {
    * a reader who may read that seat's trail: an admin, or the seat's lead.
    * Everybody else is sent the call's STATUS with every one of these keys
    * absent, every body version zero and [body_withheld] set — so each is
-   * optional here, and a screen draws a withheld one as "not shown to you",
+   * optional here, and a screen draws a withheld one as hidden (lib/access.ts),
    * never as an empty prompt.
    */
   trigger?: Record<string, unknown> | null;

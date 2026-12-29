@@ -866,8 +866,8 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"command_id":       run.CommandID,
 		"delegation_chain": run.DelegationChain,
 		// WHETHER [runKeys]' body was left out for this reader, so a board
-		// draws "not shown to you" over a run's task rather than a run that
-		// was asked nothing. Set by [serialiseRun].
+		// says that a run's task is hidden rather than that it was asked
+		// nothing. Set by [serialiseRun].
 		"body_withheld": false,
 		// WHAT IT HOLDS OF ITS AGENT'S EMAILS ([sandbox.PendingRun.EmailsHeld]),
 		// "" for none.
