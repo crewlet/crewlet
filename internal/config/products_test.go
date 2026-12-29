@@ -259,7 +259,8 @@ func TestAProductThatIsTheChatReachesPeopleByTheirAccountAtItsModule(t *testing.
 	t.Parallel()
 	for contact, want := range map[string]string{"{}": "Add a `accounts.acme` to its `contact`", "{accounts: {acme: u-jane}}": ""} {
 		c := withModules(t, "  acme: {source: ghcr.io/acme/crewlet-acme, version: 1.0.0, digest: \""+moduletest.Digest+"\"}\n"+
-			"integrations: {acme: {}, lounge: {base: acme}}\nroles: [{name: Jane, handle: jane, kind: human, contact: "+contact+"}]\n")
+			"integrations: {acme: {}, lounge: {base: acme}}\nchat: {backend: lounge}\n"+
+			"roles: [{name: Jane, handle: jane, kind: human, contact: "+contact+"}]\n")
 		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.LoungeOfAcme()}); err != nil {
 			t.Fatal(err)
 		}

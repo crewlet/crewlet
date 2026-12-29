@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -60,7 +61,7 @@ func TestAMessageBehindALeavingSeatsTurnShowsAsQueued(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.heardWaiting(ctx, topics.SeatWaiting(seat.ID), notice)
-		return len(e.notify.chatStatus.Live())
+		return len(shownOn(e, chatlet.Source).Live())
 	}
 	if shown := heard(qa); shown != 0 {
 		t.Errorf("a seat this node does not run shows %d queued lines here", shown)

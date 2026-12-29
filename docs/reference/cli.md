@@ -2365,7 +2365,7 @@ crewlet chatlet channels|read|post|search|erase|prune|retention
 
 The company's own chat from a shell: the
 [`chat.backend: chatlet`](../concepts/chatlet.md) axis. On a company whose chat is
-a vendor's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
+a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
 [`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.

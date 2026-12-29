@@ -19,9 +19,10 @@
  *    service has no inbound edge to count.
  *  - THE SETTINGS. The engine's own rows of what the company document sets
  *    for each service, read only by an Admin: Worklet's inbox horizon
- *    (`limits`), Doclet's `knowledge` block (`settings`) and Chatlet's message
- *    horizon (`limits`), each beside its default and changed in place on the
- *    one write path (`components/SettingEditor.tsx`).
+ *    (`limits`), Doclet's `knowledge` block (`settings`), Chatlet's message
+ *    horizon (`limits`) and which app does each one's job (`settings`), each
+ *    beside its default and changed in place on the one write path
+ *    (`components/SettingEditor.tsx`).
  *  - CHATLET COUNTS NOTHING: the rooms it answers for are the reader's own
  *    seat's, never the company's, so its page names no count and no roster,
  *    only what it gives and the way in, which is offered to a holder of Chatlet
@@ -33,8 +34,9 @@
  *    Gitlet, and an Admin's way to Gitlet's own settings, where the code
  *    log's retention and the rest of `code` are read.
  *
- * A service the company runs elsewhere says what replaces it and what
- * running it here would mean, with no control: switching is not offered yet.
+ * A service the company runs elsewhere, or not at all, says what replaces it
+ * and what running it here would mean, with the row that brings it back: None is
+ * chosen on that row, and an app's own page is there only while one is connected.
  * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
@@ -134,6 +136,9 @@ const HOLDS: Record<BuiltInService["key"], string> = {
   gitlet: "repositories",
 };
 
+/** The job each service does, as the row that gives it to one names it. */
+const JOB_OF = { worklet: "tracker", doclet: "knowledge", chat: "chat" } as const;
+
 /** What replaces a service the company does not run here. */
 function Elsewhere({ service, model }: { service: BuiltInService; model: Model | null }) {
   const by = service.replacedBy;
@@ -165,10 +170,9 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
           : `The company document leaves ${service.name} out and names nothing in its place.`}
       </Callout>
       <Gives service={service} would />
-      <p className="t-caption">
-        The company document decides which system holds the company&apos;s {what}, so this page
-        offers no switch: moving them is a change to plan, not a toggle.
-      </p>
+      <SettingsTable aria-label={`${service.name} settings`}>
+        <JobSetting job={JOB_OF[service.key]} area={service.name} />
+      </SettingsTable>
       {by?.line !== undefined && (
         <div className="int-row-start">
           <ButtonLink
@@ -812,6 +816,7 @@ function ChatPane({ service, head }: { service: BuiltInService; head: Head }) {
       <section aria-label={`${service.name} settings`}>
         <h3 className="t-label">Settings</h3>
         <SettingsTable aria-label={`${service.name} settings`}>
+          <JobSetting job="chat" area="Chatlet" />
           {horizon ? (
             <LimitSetting
               cap={horizon}

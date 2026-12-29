@@ -27,7 +27,7 @@ type Reading struct {
 	By     string
 	ByName string `untrusted:"name"`
 
-	// About is what it belongs to, and Chat where in the company's chat it stands, nil
+	// About is what it belongs to, and Chat where in the app's chat it stands, nil
 	// for what is no message there.
 	About string
 	Chat  *Place
@@ -55,7 +55,7 @@ type Reading struct {
 // [module.WorkItem] says where each stands.
 type WorkItem struct{ ID, Key, Project string }
 
-// Place is where in the company's chat a message stands, as [module.ChatPlace] says.
+// Place is where in the app's chat a message stands, as [module.ChatPlace] says.
 type Place struct {
 	Channel, Message string
 
