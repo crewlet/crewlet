@@ -1149,7 +1149,8 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	heard := trees + "/said"
 	over := trees + "/over"
 	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "[ $_sn -ge "+from+" ]", "if [ $n -ge "+from+" ]; then "+
-		"if [ $n = "+from+" ]; then "+other+"; : > "+over+"; else until [ -e "+over+" ]; do sleep 0.01; done; fi; "+
+		"if [ $n = "+from+" ]; then "+other+"; : > "+over+"; else i=0; until [ -e "+over+" ] || [ $i -ge 12000 ]; do sleep 0.01; i=$((i+1)); done; "+
+		"[ -e "+over+" ] || echo \"$n, the first never ran\" >> "+trees+"/uncopied; fi; "+
 		"cp "+heard+" "+trees+"/$n.said && cp -a "+h.root+" "+trees+"/$n.$name || echo $n >> "+trees+"/uncopied; "+marksCopied(h.root, trees+"/$n.$name")+"fi")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)
@@ -2048,9 +2049,9 @@ func whileNamed(t *testing.T, argv []string, n int, cmd, other string, goesOn, p
 		ran = [2]string{`"$name" "$@"; ran=$?; `, "exit $ran; "}
 	}
 	// The other keeps no output of the program's open, or a `$(...)` around it would wait for the
-	// other, which may wait for the lock.
-	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then printf '%s' \"$name $*\" > "+at+"/program; "+ran[0]+"mkfifo "+told+"; exec 9<> "+told+"; ( "+
-		strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said 9>&-; echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done; "+
+	// other, which may wait for the lock. It runs in a shell of its own, so that one killed is over too.
+	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then printf '%s' \"$name $*\" > "+at+"/program; "+ran[0]+"mkfifo "+told+"; exec 9<> "+told+"; ( ( "+
+		strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said 9>&-; echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done ); : > "+at+"/other-over; "+
 		"echo 1<> "+told+" ) > /dev/null 9>&- & read -r _ <&9; exec 9>&-; "+ran[1]+"fi")
 	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	var stderr strings.Builder
@@ -2070,8 +2071,11 @@ func whileNamed(t *testing.T, argv []string, n int, cmd, other string, goesOn, p
 	if started == 0 {
 		t.Fatal("the script started no program that is stood in for")
 	}
+	if _, err = os.Stat(at + "/program"); err != nil && n <= started {
+		t.Fatalf("program %d took its number and never ran, so the other run never began; the first said %q", n, stderr.String())
+	}
 	if n <= started { // a program whose error stream was put elsewhere holds none open for the other
-		if err = exec.CommandContext(t.Context(), "sh", "-c", "until [ -e "+at+"/other-done ]; do "+sleep+" 0.01; done").Run(); err != nil { //nolint:gosec // the test's own directory
+		if err = exec.CommandContext(t.Context(), "sh", "-c", "until [ -e "+at+"/other-over ]; do "+sleep+" 0.01; done").Run(); err != nil { //nolint:gosec // the test's own directory
 			t.Fatal(err)
 		}
 	}
