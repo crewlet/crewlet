@@ -478,12 +478,13 @@ var errTaskNotApplied = errors.New("worklet: the create's task has not applied h
 // its row.
 //
 // A TASK THAT IS NO LONGER HERE — purged since — still landed, so the
-// outcome stands and the missing key is a warning rather than a refusal.
+// outcome stands and the missing key is a warning rather than a refusal. ONE
+// THAT IS PENDING isn't here yet, or as it was before: its row says nothing.
 func (w *Writer) landedTask(ctx context.Context, result statelog.Result,
 	id string) (WriteResult, error) {
 
 	out := WriteResult{Result: result}
-	if w.db.IsZero() {
+	if w.db.IsZero() || result.Outcome == statelog.OutcomePending {
 		out.Caveats = append(out.Caveats, caveat.FiledEarlierUnread(id))
 		return out, nil
 	}
@@ -750,10 +751,10 @@ func (w *Writer) mintKey(ctx context.Context, opID, project string, k int,
 
 // mintFresh takes k numbers under an operation minted for this call alone:
 // the mint a create resumes on, and a cross-project move's re-mint for what
-// its first range could not carry. A mint whose acknowledgement was lost is
-// answered from the ledger, which cannot say whose copy it names, so it is
-// reported collapsed ([errMintLanded]) and minted again under another fresh
-// operation, leaving a gap. Bounded at [freshMintAttempts].
+// its first range could not carry. A mint whose acknowledgement was lost and
+// whose record can't be read back is reported collapsed ([errMintLanded]) and
+// minted again under another fresh operation, leaving a gap. Bounded at
+// [freshMintAttempts].
 func (w *Writer) mintFresh(ctx context.Context, project string, k int,
 	guard func(*sql.Tx) error) (uint64, statelog.Result, error) {
 
@@ -771,14 +772,14 @@ func (w *Writer) mintFresh(ctx context.Context, project string, k int,
 		}
 	}
 	return 0, minted, fmt.Errorf("worklet: %d fresh key mints for %s in a row "+
-		"were answered from a copy nobody can prove was theirs — each is a lost "+
-		"acknowledgement, which is a broker that is dropping them: %w",
+		"lost their acknowledgement, and the log didn't answer what landed, "+
+		"which is a broker that is dropping its answers: %w",
 		freshMintAttempts, project, err)
 }
 
 // freshMintAttempts is how many fresh mints [Writer.mintFresh] makes before it
-// gives up. Three: only a lost acknowledgement fails one, two in a row on one
-// subject is already unusual, and a third is a failing broker a fourth mint
+// gives up. Three: only a lost acknowledgement whose record can't be read fails
+// one, two in a row are already unusual, and a third is a failing broker a fourth mint
 // does not fix, while each attempt spends a number the project never regains.
 const freshMintAttempts = 3
 

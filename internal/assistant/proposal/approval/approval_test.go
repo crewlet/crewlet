@@ -662,8 +662,10 @@ func TestAWriteWithNoPositionStillInvalidatesTheScreens(t *testing.T) {
 
 // A PAGE ACTION IS CLAIMED ONCE ACROSS TABS: approval sends it to the page,
 // one tab claims it and the other is refused, and the page's report resumes
-// the turn as client-reported. Mutation: let a claim land from any state and
-// both tabs apply it.
+// the turn as client-reported. The same approval again sends the action again,
+// also where this node hasn't applied the first yet: the page may never have
+// heard it. Mutations: let a claim land from any state and both tabs apply it;
+// answer a repeated approval without sending.
 func TestAPageActionIsClaimedOnceAcrossTabs(t *testing.T) {
 	t.Parallel()
 	f := approvaltest.NewFleet()
@@ -685,6 +687,14 @@ func TestAPageActionIsClaimedOnceAcrossTabs(t *testing.T) {
 		t.Fatalf("the same approval again answered %v, %v and sent the page %d actions; "+
 			"want the action sent again", again.Proposal.State, err, len(f.Turns.Emitted()))
 	}
+	f.Store.Put(p) // a node whose rows don't hold the approval yet
+	if again, err := f.Node(t).Approve(ctx, ap); err != nil || len(f.Turns.Emitted()) != 3 ||
+		again.Proposal.State != wire.ProposalApproved {
+		t.Fatalf("the same approval on a node that hasn't applied it answered %v, %v and the page was sent %d "+
+			"actions; want the action sent again", again.Proposal.State, err, len(f.Turns.Emitted()))
+	}
+	p.State = wire.ProposalApproved
+	f.Store.Put(p)
 	action := f.Turns.Emitted()[0].Action
 	if action == nil || action.ActionID != p.ID || action.Name != "work.filters" ||
 		string(action.Payload) != `{"status":"open"}` || action.SourceRevision != "r7" {

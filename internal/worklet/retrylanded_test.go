@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,14 +204,14 @@ func TestARetryOfAWriteThatLandedIsAnsweredWithIt(t *testing.T) {
 // arrives.
 func (r *roundTrip) lossyWriter(t *testing.T) (*worklet.Writer, *lossyLog) {
 	t.Helper()
-	lost := &lossyLog{Appender: r.log}
+	lost := &lossyLog{Appender: r.log, records: r.log}
 	return r.writerOver(t, lost), lost
 }
 
 // writerOver is a second writer over this harness's own log, estate and
-// holding, as this node, whose appends go through appender — a case's hand on
-// the broker between a write's decision and its landing.
-func (r *roundTrip) writerOver(t *testing.T, appender statelog.Appender) *worklet.Writer {
+// holding, as this node, whose appends and reads of a landed record go through
+// lossy — a case's hand on the broker between a write's decision and its landing.
+func (r *roundTrip) writerOver(t *testing.T, lossy *lossyLog) *worklet.Writer {
 	t.Helper()
 	rows, err := worklet.NewRows(r.db.Reader(), worklet.Domain{}.Stream())
 	if err != nil {
@@ -224,8 +225,8 @@ func (r *roundTrip) writerOver(t *testing.T, appender statelog.Appender) *workle
 	}
 	fence.Committed = r.waiter.Committed
 	publisher, err := statelog.NewPublisher(statelog.Deps{
-		Domain: worklet.Domain{}, Spec: worklet.Domain{}.Stream(), Log: appender,
-		Standings: r.log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: r.log, Verifier: r.verifier},
+		Domain: worklet.Domain{}, Spec: worklet.Domain{}.Stream(), Log: lossy,
+		Standings: r.log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: lossy, Verifier: r.verifier},
 		Signer: testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
 		Gates: worklet.NewGates(r.db.Reader()), Waiter: r.waiter, Voids: r.waiter, Identity: r.waiter,
 		NodeID: r.nodeID, Admission: r.reserve,
@@ -372,6 +373,17 @@ type lossyLog struct {
 	// how many appends in a row lose theirs.
 	dropAckOnly bool
 	dropAcks    int
+
+	// records is the log read by position, answering nothing while unreadable.
+	records    statelog.LogReader
+	unreadable atomic.Bool
+}
+
+func (l *lossyLog) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	if l.unreadable.Load() {
+		return "", nil, time.Time{}, false, errors.New("nats: timeout")
+	}
+	return l.records.At(ctx, seq)
 }
 
 // The stages of a targeted drop.
