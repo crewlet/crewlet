@@ -595,7 +595,15 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 			delete(meta, name)
 		}
 	}
-	facts := make([]types.NotificationFact, 0, len(r.Facts))
+	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
+	// event by what it states alone, and one that says "An issue was closed" and not which
+	// is no use to it.
+	facts := make([]types.NotificationFact, 0, len(r.Facts)+2)
+	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: meta[moduleLinkField]}} {
+		if f.Value != "" {
+			facts = append(facts, f)
+		}
+	}
 	for _, f := range r.Facts {
 		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
 	}
@@ -617,7 +625,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		in.Comment = Commented(meta, r.Text, "")
 	}
 	if in.Comment == nil {
-		in.Happened = Happening(r.Event.Did, facts...)
+		in.Happened = HappeningAt(r.Commit, r.Event.Did, facts...)
 	}
 	return in
 }
@@ -714,13 +722,17 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 			line("By", party.Label())
 		}
 	}
-	line("Title", meta[moduleTitleField])
-	line("Link", meta[moduleLinkField])
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
-	if n.Happened != nil {
+	if n.Happened == nil {
+		line("Title", meta[moduleTitleField])
+		line("Link", meta[moduleLinkField])
+	} else {
 		for _, f := range n.Happened.Facts {
 			line(f.Label, f.Value)
+		}
+		if left := n.Happened.Left; left > 0 {
+			line("Not shown", strconv.Itoa(left)+" more, too long to state here")
 		}
 	}
 	if strings.TrimSpace(n.Body) != "" {

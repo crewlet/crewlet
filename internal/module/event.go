@@ -2,6 +2,7 @@ package module
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -68,6 +69,10 @@ type Event struct {
 	Work WorkItem
 
 	Facts []Fact
+
+	// Commit is the commit it is about, by its whole id: what a failed check ran on. Of an
+	// agent's runs at work, the event goes to the one that made that commit.
+	Commit Value
 
 	// Answer is the module's tool that answers here, its arguments filled
 	// from the delivery.
@@ -171,6 +176,9 @@ type Fact struct {
 	Value Value
 }
 
+// CommitFact is the fact that an event's commit is shown as, beside its own ([Event.Facts]).
+const CommitFact = "Commit"
+
 // Answer is a tool of the module and what it is called with.
 type Answer struct {
 	With string
@@ -243,6 +251,7 @@ func (a at) event() Event {
 				e.Facts = append(e.Facts, Fact{Name: p.name.phrase(maxLabel), Value: p.value.value()})
 			}
 		},
+		"commit": func(v at) { e.Commit = v.value() },
 		"answer": func(v at) { e.Answer = v.answer() },
 	}, "when", "did")
 	reads := a.r.fetched[before:]
@@ -268,6 +277,11 @@ func (a at) event() Event {
 		a.fail("has an about beside its chat, which already says what the message belongs to: leave about out")
 	case has["chat"] && has["facts"]:
 		a.fail("has facts beside its chat, and a message there is told by its words alone: leave facts out")
+	case has["commit"] && (has["chat"] || !has["for"]):
+		a.fail("has a commit, by which the engine finds the run of an agent's that the event is for: commit goes with for, " +
+			"and not beside chat")
+	case has["commit"] && slices.ContainsFunc(e.Facts, func(f Fact) bool { return strings.EqualFold(f.Name, CommitFact) }):
+		a.fail("has a fact %s beside its commit, which is shown as that fact already: leave the fact out", CommitFact)
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
 	case e.TellAuthor && e.By.IsZero():
