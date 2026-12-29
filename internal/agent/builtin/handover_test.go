@@ -194,6 +194,7 @@ func TestEveryToolThatHandsOverSomebodysWordsIsFenced(t *testing.T) {
 						a.Seat)
 				}
 			}
+			sweepHeld(t, got.Output)
 			if sweepDefused(t, got.Output) {
 				mu.Lock()
 				found[c.tool] = append(found[c.tool], c.name())
@@ -858,6 +859,26 @@ func (sweepToolSkills) Load(key string) (skills.Loaded, bool) {
 }
 
 func (sweepToolSkills) Keys() []string { return []string{"deploys"} }
+
+// sweepHeld holds what a run is told of output where the call waited for a person's
+// yes ([sandbox.HeldResult]): one fence of the prompt's own token round all of it, no
+// remains of the reader's, and the words still there. HELD TO EVERY TOOL, not only the
+// few that ask today: which one asks is a line in its definition.
+func sweepHeld(t *testing.T, output string) {
+	t.Helper()
+	b := provenance.NewBoundary()
+	result := sandbox.NewHeldResult(tokenIn(output), output, false)
+	told := result.Told(b)
+	if fences := provenance.Fences(told, b); len(fences) != 1 || fences[0] != told {
+		t.Errorf("after a yes the answer is told outside one fence:\n%s", told)
+	}
+	if proseFencesIn(t, b, told); strings.Contains(told, provenance.NewEnvelope(provenance.TrustExternal, nil).Note) {
+		t.Errorf("after a yes the answer still explains the fence it was read in:\n%s", told)
+	}
+	if len(output) < sandbox.MaxHeldResultBytes && strings.Contains(output, sweepWords) != strings.Contains(told, sweepWords) {
+		t.Errorf("after a yes the answer lost its words:\n%s", told)
+	}
+}
 
 // sweepDefused holds output to the fence's property, whatever token it
 // carries, and reports whether it carries the sweep's words: a JSON answer

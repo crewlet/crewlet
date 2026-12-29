@@ -7156,8 +7156,8 @@ type AskedRun struct {
 
 	// Label is who wrote Answer as the fence around the reply's message labelled it
 	// ([AnswerWords.Label]), for a run reading a chat reply inside a fence of its
-	// turn's token; nil for an answer by turn, the person's own instruction, read
-	// defused.
+	// turn's token, or the delegates who denied a held call ([Coordinator.askedWith]);
+	// nil for a person's answer by turn, their own instruction, read defused.
 	Label *provenance.Label
 
 	// Held is the call to a tool at Needs approval the question was about, with the

@@ -67,6 +67,8 @@ func (q queueCloser) CloseWorkItem(ctx context.Context, c gitlethome.TaskClose) 
 	if err != nil {
 		return err
 	}
+	// WHETHER THE COMPANY STILL USES WORKLET OR NOT: the item is held by its id, read when
+	// the change was opened, never by a key that the tracker it moved to may use too.
 	halves, ok := q.engine.trackerHalves()
 	if !ok {
 		return fmt.Errorf("engine: close work item %s: this node writes to no tracker of the engine's own",

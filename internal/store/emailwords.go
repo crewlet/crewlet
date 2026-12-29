@@ -52,7 +52,7 @@ var wordless = map[string]bool{
 	"agent_id": true, "agent_role": true, "task_id": true, "meet_id": true, "turn_id": true, "work_key": true,
 	"conversation_key": true, "partition_key": true, "conversation_id": true, "work_item": true, "trigger_origin": true,
 	"trigger_reason": true, EmailsTagKey: true, "answered_by": true, "requester": true, "target": true,
-	"recipient": true, "closed_by": true, "delivery_key": true, "route": true, "notification_source": true,
+	"recipient": true, "closed_by": true, "delivery_key": true, "notification_source": true,
 	"node": true, "ordered_node": true, "actor_kind": true, "operator_id": true, "tool": true, "repo": true,
 	"dir": true, "revision_id": true, "action": true, "provider_key": true, "mcp_server": true,
 	mcpServersTagKey: true, OutsideUnlinkedTagKey: true, stepMarksTagKey: true, "failed": true,
