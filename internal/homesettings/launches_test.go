@@ -3,6 +3,7 @@ package homesettings
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -297,6 +298,60 @@ func TestAnEntryTakenOutOfTheFileStaysOutThoughASaveHadIt(t *testing.T) {
 	save, serr := run.Changed(over)
 	if got, err := run.Apply(text("a = 1\n"), save); serr != nil || err != nil || !strings.Contains(shown(got.Text), "command") || !strings.Contains(shown(got.Text), "args") {
 		t.Errorf("a server the save had otherwise is %q (%v, %v), want it whole", shown(got.Text), serr, err)
+	}
+}
+
+// THE LAST ENTRY OF A TABLE TAKEN OUT IS OUT, whether the save is held to the launch alone or to the file beside it too: the
+// two agree on when an empty table stands. What the file got in that table meanwhile stays.
+//
+// Mutations, each red: have a table left empty be the home's, in either; have none stand.
+func TestTheLastEntryOfATableStaysOut(t *testing.T) {
+	const (
+		ran    = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4101/mcp/crewlet_rt1.x\"\n"
+		server = "[mcp_servers.docs]\ncommand = \"docs\"\n"
+		other  = "[mcp_servers.other]\ncommand = \"other\"\n"
+	)
+	for name, c := range map[string]struct {
+		home, file, save string
+		want             map[string]any
+	}{
+		"a server":                 {"a = 1\n" + server, "a = 1\n" + server, "a = 1\n", map[string]any{"mcp_servers": map[string]any{}}},
+		"a server, a line more":    {"a = 1\n" + server, "a = 1\n" + server, "a = 1\nz = 1\n", map[string]any{"mcp_servers": map[string]any{}, "z": int64(1)}},
+		"its head left":            {"a = 1\n[tab]\nonly = 5\n", "a = 1\n[tab]\nonly = 5\n", "a = 1\n[tab]\n", map[string]any{"tab": map[string]any{}}},
+		"within a table":           {"a = 1\n[tab.in]\nonly = 5\n", "a = 1\n[tab.in]\nonly = 5\n", "a = 1\n[tab.in]\n", map[string]any{"tab": map[string]any{"in": map[string]any{}}}},
+		"its head gone too":        {"a = 1\n[tab]\nonly = 5\n", "a = 1\n[tab]\nonly = 5\n", "a = 1\n", nil},
+		"a table beside it":        {"a = 1\n[tab]\nonly = 5\n[tab.in]\nx = 1\n", "a = 1\n[tab]\nonly = 5\n[tab.in]\nx = 1\n", "a = 1\n[tab]\n[tab.in]\nx = 1\n", map[string]any{"tab": map[string]any{"in": map[string]any{"x": int64(1)}}}},
+		"another put there since":  {"a = 1\n" + server, "a = 1\n" + server + other, "a = 1\n", map[string]any{"mcp_servers": map[string]any{"other": map[string]any{"command": "other"}}}},
+		"each took one out of two": {"a = 1\n[tab]\nx = 1\ny = 1\n", "a = 1\n[tab]\nx = 1\n", "a = 1\n[tab]\ny = 1\n", map[string]any{"tab": map[string]any{}}},
+		"an empty table made":      {"a = 1\n", "a = 1\n", "a = 1\n[tab]\n", map[string]any{"tab": map[string]any{}}},
+	} {
+		for beside, there := range map[string]string{"the launch alone": none, "the file as it was": c.home + ran, "the file by then": c.file + ran} {
+			run, over := known("codex"), one(c.home, c.home+ran, c.save+ran)
+			over.Beside = text(there)
+			file, ferr := run.Changed(one(c.home, c.home+ran, c.file+ran))
+			save, serr := run.Changed(over)
+			got, err := run.Apply(text(c.home), file, save)
+			want := map[string]any{"a": int64(1)}
+			maps.Copy(want, c.want)
+			if values, verr := run.Form.values(got.Bytes); ferr != nil || serr != nil || err != nil || verr != nil || !same(values, want) {
+				t.Errorf("%s, held to %s: %q (%v, %v, %v, %v), want %v", name, beside, shown(got.Text), ferr, serr, err, verr, want)
+			}
+		}
+	}
+	// WITHIN A SERVER the launch wrote into: a table of its alone goes with the last of what it wrote there.
+	run := known("codex")
+	home := "[mcp_servers.docs]\ncommand = \"docs\"\n"
+	launched := home + "[mcp_servers.docs.env]\nA = \"1\"\nB = \"1\"\n"
+	for save, want := range map[string]map[string]any{
+		home + "cwd = \"/d\"\n[mcp_servers.docs.env]\nA = \"1\"\n": {"command": "docs", "cwd": "/d"},
+		home + "cwd = \"/d\"\n[mcp_servers.docs.env]\n":            {"command": "docs", "cwd": "/d"},
+		home + "[mcp_servers.docs.env]\nA = \"1\"\nC = \"1\"\n":    {"command": "docs", "env": map[string]any{"C": "1"}},
+	} {
+		got, err := Back(one(home, launched, save), run)
+		values, verr := run.Form.values(got.Bytes)
+		if servers, _ := values["mcp_servers"].(map[string]any); err != nil || verr != nil || !same(servers["docs"], want) {
+			t.Errorf("saved as %q the server is %q (%v, %v), want %v", save, shown(got.Text), err, verr, want)
+		}
 	}
 }
 

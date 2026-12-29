@@ -157,11 +157,10 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 				out[key] = e.value
 			}
 		}
-		// EMPTY, it stands where the home had one, or where somebody made it so.
-		if len(path) == 0 || len(out) > 0 || n.set && (h.set || !l.set && len(nt) == 0) {
+		if len(path) == 0 {
 			return entry{out, true}
 		}
-		return entry{}
+		return tabled(out, h, n, !l.set && len(nt) == 0)
 	}
 	return r.untrusted(path, h, n)
 }
@@ -278,7 +277,7 @@ func unwritten(f, l, n entry) entry {
 			out[key] = e.value
 		}
 	}
-	return entry{out, true}
+	return tabled(out, f, n, !l.set && len(nt) == 0)
 }
 
 // beyond is b, an entry as one text has it, but for what a, another's, has as it does: there it is h, the home's. A server is one
@@ -300,10 +299,16 @@ func (r Run) beyond(path []string, h, a, b entry) entry {
 			out[key] = e.value
 		}
 	}
-	if len(out) == 0 {
-		return h
+	return tabled(out, h, b, len(bt) == 0)
+}
+
+// tabled is a table made of h, the home's, and n, a text's, as the entry it is: EMPTY, it stands where the home had one and the
+// text has it still, or where somebody made it so.
+func tabled(out map[string]any, h, n entry, made bool) entry {
+	if len(out) > 0 || n.set && (h.set || made) {
+		return entry{out, true}
 	}
-	return entry{out, true}
+	return entry{}
 }
 
 // both is the entry at path as two texts have it, a and b, each a change of the home's own h
