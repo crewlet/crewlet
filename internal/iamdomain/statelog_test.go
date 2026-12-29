@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,8 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			Applier: iamdomain.NewApplier("suite-node", nil),
 			Record:  iamdomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the tables ship in the replicated estate's
 			// migrations, so the suite proves the schema they create.
 			Encode: encodeSuiteRecord,
@@ -325,10 +328,27 @@ func suitePayload(kind iamdomain.ObjectKind, id string) (
 	return iamdomain.OpUpdate, suitePerson, nil, person
 }
 
+// suiteOps is the ops each kind of record carries: what [iamdomain.Applier] applies on it.
+var suiteOps = map[iamdomain.ObjectKind][]iamdomain.OpKind{
+	iamdomain.KindDirectory: {iamdomain.OpEnrol, iamdomain.OpInvite, iamdomain.OpCancel, iamdomain.OpIdentity,
+		iamdomain.OpLink, iamdomain.OpRemove},
+	iamdomain.KindPerson:       {iamdomain.OpUpdate, iamdomain.OpStatus, iamdomain.OpRevoke, iamdomain.OpPassword},
+	iamdomain.KindSession:      {iamdomain.OpOpen, iamdomain.OpClose},
+	iamdomain.KindInvalidation: {iamdomain.OpInvalidate},
+	iamdomain.KindSweep:        {iamdomain.OpSweep},
+	iamdomain.KindEviction:     {iamdomain.OpEviction},
+	iamdomain.KindGeneration:   {iamdomain.OpGeneration},
+	iamdomain.KindBarrier:      {iamdomain.OpBarrier},
+	iamdomain.KindTrimmed:      {iamdomain.OpTrimmed},
+}
+
 // recordPayload is the zero value of what a record of (kind, op) carries, by the
 // decoder its applier reads the op with. No op is written on two kinds with two
 // payloads, so the kind decides nothing.
-func recordPayload(_, op string) (any, error) {
+func recordPayload(kind, op string) (any, error) {
+	if !slices.Contains(suiteOps[iamdomain.ObjectKind(kind)], iamdomain.OpKind(op)) {
+		return nil, fmt.Errorf("no record of %s is a %s", kind, op)
+	}
 	empty := []byte(`{}`)
 	switch iamdomain.OpKind(op) {
 	case iamdomain.OpInvite:

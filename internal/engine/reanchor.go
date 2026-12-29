@@ -1127,6 +1127,16 @@ type ReanchorView struct {
 	// [ReanchorRequest.Force] goes on without it.
 	ReadElsewhere string
 
+	// LeavesOut says, where the reanchor gives something up, that later records which build on it
+	// may be left out as well ([statelog.Runner.LeavesOut]). Empty where nothing is given up, or
+	// on a log that leaves none out.
+	LeavesOut string
+
+	// GivesBack says, where the reanchor gives something up, what of a domain a loss gives back that
+	// somebody had taken away ([givesBack]), to look at again afterwards. Empty where nothing is given
+	// up, or on a log whose domain names nothing.
+	GivesBack string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1212,7 +1222,34 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)
 	}
+	back, _ := running.domain.(givesBack)
+	view.sayWhatElseGoes(in, running.runner.LeavesOut(), back)
 	return view, nil
+}
+
+// givesBack is a domain some of whose records take something away from somebody, so that giving one up
+// gives it back. The sentence says what, and what to do about it.
+type givesBack interface{ GivesBack() string }
+
+// sayWhatElseGoes sets [ReanchorView.LeavesOut] and [ReanchorView.GivesBack] where the reanchor of in gives something up,
+// once the rest of the view says so. A LOG BUILT AGAIN THAT LOST ITS BEGINNING says it here: the force flag for that is
+// asked for only once somebody has confirmed ([statelog.ReanchorInputs.WithoutBeginning]).
+func (v *ReanchorView) sayWhatElseGoes(in statelog.ReanchorInputs, leavesOut bool, back givesBack) {
+	gone, first := in.WithoutBeginning(), ""
+	if gone != nil {
+		first = fmt.Sprintf("%s lost its first records (%d to %d), so what they wrote is given up unless a node that "+
+			"holds it is left. ", in.Stream, gone.From, gone.To)
+	} else if v.Discarding+v.Lacking+v.ReadElsewhere == "" {
+		return
+	}
+	if leavesOut {
+		v.LeavesOut = first + "Records that were written later and build on what is given up may be left out too. " +
+			"`crewlet retention status` counts them afterwards and names the newest"
+		first = ""
+	}
+	if back != nil {
+		v.GivesBack = first + back.GivesBack()
+	}
 }
 
 // trimOf is what floor says of the log that is as log, read on node self: nothing where it is of an earlier one, or

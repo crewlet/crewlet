@@ -30,6 +30,8 @@ func TestTheAdvisorDomainIsACertifiedDomain(t *testing.T) {
 			Applier: advisordomain.NewApplier(),
 			Record:  advisordomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migration (0193).
 			Encode:        encodeSuiteRecord,

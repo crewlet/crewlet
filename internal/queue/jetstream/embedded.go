@@ -1127,8 +1127,11 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e.said = storeOf(cfg, opts.StoreDir, metaGroup)
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
+		err = jsapi.ServeEveryAnswer(ns)
 	}
-	err = e.watchCopies(ctx)
+	if err == nil {
+		err = e.watchCopies(ctx)
+	}
 	if err == nil {
 		err = e.watchList(ctx)
 	}

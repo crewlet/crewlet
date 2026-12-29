@@ -355,35 +355,16 @@ func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	return names, index, nil
 }
 
-// leaderInfo is stream's info as its LEADER answered it (a lease bucket's last
-// write, the store's clock), asked as a metadata read ([jsprovision.ReadBounded]).
-//
-// ASKED AGAIN WHILE NOBODY ANSWERS: only the leader answers (jetstream_api.go
-// jsStreamInfoRequest), so a member that still believes in a lost leader drops
-// the request, and one request would wait out its caller's deadline or the
-// client's five-second default where a retry reaches the new leader; a late
-// request stays listened for while the next is out. A caller with no deadline
-// is held to those five seconds. AND WHILE THE GROUP HAS NO LEADER, when each
-// member answers its own copy: its sequence and clock are not the leader's. A
-// HANDLE OF EACH REQUEST'S OWN, because they can be out together and the client
-// caches each reply on its handle with no lock (lane.stream's reason).
+// leaderInfo is stream's info as its LEADER states it (a lease bucket's last
+// write, the store's clock), never as a member answers from its own copy, whose
+// sequence and clock are not the leader's ([jsapi.Leader.Info]). A caller with no
+// deadline is held to the client's own five seconds.
 func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*jetstream.StreamInfo, error) {
-	return jsprovision.ReadBounded(ctx, js.Options().DefaultTimeout, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		// js.Stream is itself the info request: the handle carries what it
-		// just fetched, the server's timestamp among it.
-		s, err := js.Stream(ctx, stream)
-		if err != nil {
-			return nil, err
-		}
-		info := s.CachedInfo()
-		switch {
-		case info == nil:
-			return nil, fmt.Errorf("the answer to a read of %s's info carried none", stream)
-		case info.Cluster != nil && info.Cluster.Leader == "":
-			return nil, jsapi.LeaderlessInfo()
-		}
-		return info, nil
-	}, nil)
+	leader, err := jsapi.NewLeader(js, stream)
+	if err != nil {
+		return nil, err
+	}
+	return leader.Info(ctx)
 }
 
 // errUndecodableHeaders is a message the leader holds whose headers do not
