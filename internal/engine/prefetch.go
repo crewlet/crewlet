@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -360,10 +361,14 @@ func sendersOf(registry *notify.Registry, evs []*events.Event) []prefetch.Subjec
 		seen = map[prefetch.Subject]bool{}
 	)
 	add := func(s prefetch.Subject) {
-		if !s.Valid() || seen[s] {
+		// A NAME IS NO PART OF WHO THEY ARE: an app may give it on one event and
+		// not on the next.
+		who := s
+		who.Name = ""
+		if !s.Valid() || seen[who] {
 			return
 		}
-		seen[s] = true
+		seen[who] = true
 		out = append(out, s)
 	}
 	for _, n := range notificationsIn(evs) {
@@ -408,7 +413,10 @@ func subjectOf(registry *notify.Registry, source, sender string, metadata map[st
 		return writerSubject(registry, source, sender, external, *writer)
 	}
 	subject := prefetch.Subject{
-		ExternalID: external, Platform: source, Name: strings.TrimSpace(sender),
+		ExternalID: external, Platform: source,
+		// WHAT THE APP CALLS THEM where it says so, else its sender. A LABEL ONLY: a
+		// stranger may go by a colleague's name, so a seat is found by the account below.
+		Name: cmp.Or(strings.TrimSpace(metadata[notify.ActorNameField]), strings.TrimSpace(sender)),
 	}
 	if registry != nil && external != "" {
 		if party, ok := registry.ByExternalID(source, external); ok {

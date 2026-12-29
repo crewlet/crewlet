@@ -73,6 +73,10 @@ type State struct {
 	// third-party app failing to look at it.
 	LastError string `json:"last_error,omitempty"`
 
+	// LastProblem is what LastError comes to in a person's words, empty
+	// where nothing here knows ([Plain]). Its text is the engine's own.
+	LastProblem string `json:"last_problem,omitempty"`
+
 	// TeardownHeldBy is what the last failed teardown pass was held by,
 	// empty where none failed: the third-party app's half, or the company's
 	// own settings refusing the revision that removes the integration
@@ -400,7 +404,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 		state.Findings = []Finding{finding}
 		state.FindingsRecord = counted(state.Findings)
 		state.Attempts++
-		state.LastError = truncateError(err.Error())
+		state.failed(err)
 	case err != nil:
 		// A FAULT IS A WAIT. Almost every one is a third-party app briefly
 		// unreachable, and none of the rest is fixed by giving up. The
@@ -414,7 +418,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 		}
 		state.Findings, state.FindingsRecord = nil, FindingsRecord{}
 		state.Attempts++
-		state.LastError = truncateError(err.Error())
+		state.failed(err)
 	default:
 		var all []Finding
 		state.Report, all = bound(Classify(findings), Promote(findings))
@@ -423,7 +427,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 		owed := counted(all)
 		counts.PersonOwes, counts.Naming, counts.Expiring = owed.PersonOwes, owed.Naming, owed.Expiring
 		state.FindingsRecord = counts
-		state.LastError = ""
+		state.failed(nil)
 		if state.Report.Phase == PhaseReady {
 			state.Attempts = 0
 			state.SettledAt = now
@@ -466,7 +470,7 @@ func AskTeardown(state State, kind Kind, removeSeats bool, by iam.Actor) State {
 	state.Attempts = 0
 
 	state.Findings, state.FindingsRecord = nil, FindingsRecord{}
-	state.LastError = ""
+	state.failed(nil)
 	state.TeardownHeldBy = ""
 	state.Report = Report{
 		Phase: PhaseDisconnecting, Actor: ActorEngine,
@@ -495,7 +499,7 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	state.Findings, state.FindingsRecord = nil, FindingsRecord{}
 
 	if err == nil {
-		state.LastError = ""
+		state.failed(nil)
 		state.TeardownHeldBy = ""
 		state.SettledAt = now
 		state.Attempts = 0
@@ -515,9 +519,36 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	state.Report = Report{Phase: PhaseDisconnecting, Actor: ActorEngine, Detail: detail}
 	state.Outcome = state.Report.Outcome()
 	state.Attempts++
-	state.LastError = truncateError(err.Error())
+	state.failed(err)
 	return state, false
 }
+
+// failed keeps the fault a pass ended on, with what it comes to where somebody
+// said that, or takes the last one away.
+func (s *State) failed(err error) {
+	s.LastError, s.LastProblem = "", ""
+	if err == nil {
+		return
+	}
+	s.LastError = truncateError(err.Error())
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		s.LastProblem = truncateError(plain.Says)
+	}
+}
+
+// Plain is a fault with what it comes to in a person's words, for one whose own
+// text tells a person nothing: a transport's, or a program's. It reads as the
+// fault itself wherever an error is read.
+type Plain struct {
+	// Says is a sentence: "Acme could not be reached: the address does not resolve."
+	Says string
+	Err  error
+}
+
+func (p *Plain) Error() string { return p.Err.Error() }
+
+// Unwrap is the fault.
+func (p *Plain) Unwrap() error { return p.Err }
 
 // TeardownHold is what a failed teardown pass was held by.
 type TeardownHold string

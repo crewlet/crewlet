@@ -218,6 +218,28 @@ func TestOfTwoNodesEvictingEachOtherTheFirstOnTheLogStands(t *testing.T) {
 	}
 }
 
+// TWO NODES THAT ASK WHAT THEY HAD READ EVICT EACH OTHER, on the log they both stand on: the first one there decides, as
+// between two left behind, though neither node's rows have read it.
+//
+// Mutation: judge the gate of a node that asks by its rows.
+func TestOfTwoNodesThatAskTheFirstEvictionOnTheLogStands(t *testing.T) {
+	t.Parallel()
+	first := newHarnessFor(t, fencedProbe{})
+	first.applier.asks()
+	if res, err := first.evicts("node-b", newOp(0, "evict-b")); err != nil || res.Position.Seq != 1 {
+		t.Fatalf("the first eviction = %+v (%v), want it on the log", res, err)
+	}
+
+	second := newHarnessFor(t, fencedProbe{})
+	second.applier.asks()
+	second.applier.auto = false // its rows never come to either record
+	second.beforeAppend(func() {
+		second.theirs(newOp(0, "evict-a"), gateLine{writer: "node-b", node: "node-a", evicts: true})
+	})
+	_, err := second.evicts("node-b", newOp(0, "evict-b"))
+	second.refused("the second eviction", err, statelog.ReasonEvicted, 2, "applies nowhere")
+}
+
 // THE SAME REQUEST AGAIN IS THE SAME EVICTION, and never undoes what was decided after it.
 //
 // The broker answers a repeat inside its duplicate window with the first record, whatever

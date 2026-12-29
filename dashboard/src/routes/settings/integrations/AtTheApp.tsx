@@ -7,9 +7,9 @@
 import { useState } from "react";
 import { Button, Copyable, DescriptionList, EmptyValue, Section } from "@crewlethq/ui";
 import { pathSegment, rest } from "~/protocol/index.ts";
-import type { SetupKept, SetupStep } from "~/contract/setup.ts";
+import type { SetupKept, SetupRequirement, SetupStep } from "~/contract/setup.ts";
 import { refusalText } from "~/lib/refusal.ts";
-import { fillTemplate, savedPlaces, vendorLink, type Resolve } from "../places.ts";
+import { fillTemplate, savedPlaces, vendorLink } from "../places.ts";
 import { StepsBox } from "../SetupSteps.tsx";
 import type { Tool } from "./model.ts";
 import "~/styles/integrations.css";
@@ -25,7 +25,7 @@ export function AtTheApp({ tool }: { tool: Tool }) {
         announce={announce}
         kept={kept}
         address={state.public_url}
-        places={savedPlaces(state.requirements)}
+        asked={state.requirements}
       />
     </Section>
   );
@@ -36,13 +36,15 @@ export function AtApp({
   announce = [],
   kept = [],
   address,
-  places,
+  asked,
 }: {
   announce?: SetupStep[] | undefined;
   kept?: SetupKept[] | undefined;
   address: string | undefined;
-  places: Resolve;
+  /** What the form asks, whose saved answers fill the steps. */
+  asked: readonly SetupRequirement[];
 }) {
+  const places = savedPlaces(asked);
   const rows: [string, React.ReactNode][] = [];
   if (address) {
     rows.push(["Address for events", <Value label="the address for events" value={address} />]);
@@ -54,7 +56,9 @@ export function AtApp({
       {announce.length > 0 && (
         <StepsBox
           steps={announce}
-          fill={(words) => fillTemplate(words, places)}
+          fill={(words) =>
+            fillTemplate(words, places, (field) => asked.find((r) => r.field === field))
+          }
           resolveUrl={(url) => vendorLink(url, places)}
         />
       )}

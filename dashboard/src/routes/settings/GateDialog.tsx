@@ -623,6 +623,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
+            {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
@@ -633,6 +634,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
           </li>
         ))}
       </ul>
+      {result.gives_up && <span className="t-caption">{result.gives_up}</span>}
       <span className="t-caption">
         Operation <InlineCode>{result.op_id}</InlineCode>
       </span>

@@ -349,7 +349,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
 		var secret *bool
-		if c != nil && c.Module.Webhook != nil {
+		if c != nil && c.Receives() {
 			if written, inDocument := deliverySecretWritten(c); inDocument {
 				secret = boolPtr(written)
 			} else if verifiableKnown {
@@ -844,6 +844,7 @@ func reconcileRow(state integration.State) map[string]any {
 		"outcome":       string(state.Outcome),
 		"attempts":      state.Attempts,
 		"last_error":    state.LastError,
+		"last_problem":  state.LastProblem,
 		// WHAT A FAILED DISCONNECT WAS HELD BY (`vendor` or `settings`), ""
 		// where none failed, so a screen names the real cause.
 		"teardown_held_by": string(state.TeardownHeldBy),

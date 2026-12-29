@@ -766,6 +766,41 @@ func TestSoManyAreCopiedAtOnce(t *testing.T) {
 	})
 }
 
+// NEIGHBOURS ARE COPIED TOGETHER, in the order of their names, while the block of the broker's log that they lie in is still in its memory.
+//
+// Mutation: hand them out as the window has them, those that it lacks or those that it holds otherwise.
+func TestNeighboursAreCopiedTogether(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			c := newCompany(t)
+			var names, read []string
+			for i := range 10 * Copies {
+				name := c.file("", fmt.Sprintf("file %d", i))
+				names = append(names, name)
+				if held {
+					c.hold(c.to, name, "something else")
+				}
+			}
+			var mu sync.Mutex
+			c.at.onGet = func(name string) error {
+				mu.Lock()
+				read = append(read, name)
+				mu.Unlock()
+				time.Sleep(time.Second)
+				return nil
+			}
+			c.done(1000)
+			for atOnce := range slices.Chunk(read, Copies) {
+				slices.Sort(atOnce)
+			}
+			if !slices.Equal(read, names) {
+				t.Errorf("held otherwise %v: read in the order %v, want %v", held, read, names)
+			}
+		})
+	}
+}
+
 // A PASS ENDS WITH ITS CONTEXT, which is no store's failure.
 func TestAPassEndsWithItsContext(t *testing.T) {
 	t.Parallel()

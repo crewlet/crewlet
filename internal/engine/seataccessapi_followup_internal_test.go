@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -132,6 +133,57 @@ func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
 		synctest.Wait()
 		if syncingNow(api, kind) {
 			t.Error("the integration still reads as syncing after the save's sync")
+		}
+	})
+}
+
+// WHAT A COMPANY SAVED FOR A CONNECTION IS TRIED AS SOON AS THIS NODE RUNS IT, and never with
+// the answers before it. That is the check alone: the agents there wait for the loop's pass.
+//
+// Mutations: run it before the answers are there; sync the agents first; leave it to the loop.
+func TestACompanysSaveIsTriedOnceThisNodeRunsIt(t *testing.T) {
+	t.Parallel()
+	of := func(url string) *Company {
+		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + atDesk(url, "true")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Company{Config: cfg}
+	}
+	before, saved := of("https://one.example.com"), of("https://two.example.com")
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{setupRunner: func() *setup.Runner {
+			t.Error("an agent's account is synced, want the check alone")
+			return setup.NewRunner(nil, nil, nil)
+		}}
+		e.epoch.current.Store(before)
+		api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
+			return saved.Config, "rev-2", nil
+		})
+		tried := make(chan time.Time, 1)
+		if err := api.Sync(t.Context(), setupapi.AccessSync{
+			Kind: "desk", Revision: "rev-2", Company: true, AfterSave: true,
+			Then: func(context.Context) { tried <- time.Now() },
+		}); err != nil {
+			t.Fatalf("Sync = %v", err)
+		}
+		time.Sleep(appliedWait / 2)
+		select {
+		case <-tried:
+			t.Fatal("the connection was tried with the answers from before the save")
+		default:
+		}
+		if !syncingNow(api, "desk") {
+			t.Error("the connection reads as idle while its check is owed")
+		}
+		e.epoch.current.Store(saved)
+		ran := time.Now()
+		if waited := (<-tried).Sub(ran); waited > time.Second {
+			t.Errorf("the connection was tried %s after this node ran what was saved, want at once", waited)
+		}
+		synctest.Wait()
+		if syncingNow(api, "desk") {
+			t.Error("the connection still reads as syncing after its check")
 		}
 	})
 }

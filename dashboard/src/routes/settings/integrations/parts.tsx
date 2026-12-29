@@ -26,6 +26,7 @@ import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
 import type { SetupRequirement } from "~/contract/setup.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
+import { WordForWord } from "../VerdictResult.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
 import { DisconnectDialog } from "../DisconnectDialog.tsx";
@@ -254,8 +255,8 @@ export function IssueRow({
         </IconTile>
       )}
       <div className="int-issue-text">
-        <span className="int-issue-problem">{issue.problem}</span>
-        {issue.remedy && <span className="t-caption">{issue.remedy}</span>}
+        <span className="int-issue-problem">{marked(issue.problem)}</span>
+        {issue.remedy && <span className="t-caption">{marked(issue.remedy)}</span>}
         <span className="int-issue-meta">
           <StatusDot
             tone={issue.tone === "danger" ? "danger" : issue.owner === "you" ? "warning" : "info"}
@@ -272,6 +273,7 @@ export function IssueRow({
           )}
         </span>
         <Subjects about={issue} />
+        {issue.said && <WordForWord said={issue.said} />}
       </div>
       {action && <span className="int-issue-act">{action}</span>}
     </div>

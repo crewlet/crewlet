@@ -1205,12 +1205,14 @@ func sendersSpoken(interactions []types.InboundInteraction) []types.CanonicalIde
 		seen = map[types.CanonicalIdentity]bool{}
 	)
 	for _, in := range interactions {
+		// WHO THEY ARE IS NOT WHAT THEY ARE CALLED, as in [sendersOf].
 		id := in.Sender
+		id.DisplayName = ""
 		if (id.Handle == "" && (id.ExternalID == "" || id.Platform == "")) || seen[id] {
 			continue
 		}
 		seen[id] = true
-		out = append(out, id)
+		out = append(out, in.Sender)
 	}
 	return out
 }
