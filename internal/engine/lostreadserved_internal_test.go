@@ -1491,6 +1491,7 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 	repeatedOpensNothing(t, b, running, after.LastSeq)
 	goesOn()
 	retitle(t, a, "op-goes-on", "t-1", "written on by the other node")
+	waitApplied(t, running) // from the log's first record on, which it reads once more
 	retitle(t, b, "op-goes-on-here", "t-1", "written on by the node that answered")
 	servesEveryLog(t, "the node that answered", b)
 }
@@ -1620,7 +1621,8 @@ func offersItsRows(t *testing.T, e *Engine) {
 	})
 }
 
-// takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers.
+// takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers, AND A BEAT HAS HELD
+// THEM to what b had read: until then a question from before still stands ([stateLog.judgesReadAgain]).
 func takesTheRowsOf(t *testing.T, b, a *Engine) {
 	t.Helper()
 	s, bs, want := a.core.Load().log, b.core.Load().log, generations(a)
@@ -1630,7 +1632,8 @@ func takesTheRowsOf(t *testing.T, b, a *Engine) {
 		bs.rejoinMu.Unlock()
 		s.publishPositions(t.Context())
 		bs.publishPositions(t.Context())
-		return maps.Equal(generations(b), want)
+		return maps.Equal(generations(b), want) &&
+			!slices.ContainsFunc(bs.running(), func(running *runningLog) bool { return running.unjudged.Load() })
 	})
 }
 
