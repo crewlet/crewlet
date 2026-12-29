@@ -54,7 +54,7 @@ type shape struct {
 func (s shape) budget() nodebudget.Node {
 	boot := &config.Bootstrap{}
 	boot.Node.Roles, boot.Node.MaxConcurrent, boot.Store.Objects.Backend = s.roles, s.maxConcurrent, s.objects
-	n := Node(boot.Profile(""), boot, s.cores)
+	n := Node(boot.Profile(""), boot, []config.StoreObjects{boot.Store.Objects}, s.cores)
 	n.Runs, n.Parent = s.runs, !s.pod
 	return n
 }

@@ -177,7 +177,7 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	e.keepMCPDown(ctx)
 	return coord.NodeStatusRecord{
 		MCP: mcpRows, Models: e.modelStatus(ctx), Runners: e.runnerStatus(),
-		Infra: NodeInfra(e.boot), ResumesBlocked: e.resumesBlocked(),
+		Infra: NodeInfra(e.backends.Over(e.boot)), ResumesBlocked: e.resumesBlocked(),
 		Clock:        e.refusedClock(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
