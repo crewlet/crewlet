@@ -364,7 +364,9 @@ describe("New room", () => {
     const name = await screen.findByLabelText(/^Name/);
     fireEvent.change(name, { target: { value: "launch" } });
     fireEvent.click(screen.getByRole("button", { name: /create room/i }));
-    expect(await screen.findByText("Another room already has that name. Pick another.")).toBeTruthy();
+    expect(
+      await screen.findByText("Another room already has that name. Pick another."),
+    ).toBeTruthy();
     const foot = screen.getByRole("dialog").querySelector(".modal-outcome")!;
     expect(foot.textContent).toBe("The room wasn’t createdFix what is marked above.");
     await waitFor(() => expect(document.activeElement).toBe(name));

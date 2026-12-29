@@ -86,11 +86,7 @@ export function StopDialog({
       onClose={onClose}
       onConfirm={stop}
       outcome={
-        asked && wrong ? (
-          <FormRefused title="Email wasn’t stopped" />
-        ) : (
-          <Refused>{refused}</Refused>
-        )
+        asked && wrong ? <FormRefused title="Email wasn’t stopped" /> : <Refused>{refused}</Refused>
       }
     >
       <Text as="p">
