@@ -30,7 +30,8 @@
 // address look like another. The domain is kept in lower case. The name keeps its
 // case, which some servers mind when they are written to; [Address.Key] is what two
 // spellings of one address have in common, and what the engine counts by. [Registered] is
-// the domain whose owner has the names below it too.
+// the domain whose owner has the names below it too. A line with one that is refused is refused
+// whole, and of a broken line of receivers [LastAddress] says whom it ends in.
 //
 // # Character sets
 //

@@ -158,3 +158,17 @@ func ParseAddresses(line string) ([]Named, error) {
 	}
 	return named, nil
 }
+
+// LastAddress is the address that a line of receivers ends in, in the only angle brackets on it, and none
+// where there is no such one. It is for a line that [ParseAddresses] refuses: many a program writes the name
+// in front without the quotes it needs, as in `kim@example.com <kim@example.com>`. THAT NAME IS WHAT THE
+// RECEIVER CALLS HIMSELF, so an address in it says nothing, and beside other brackets nobody can tell
+// which ones are the program's.
+func LastAddress(line string) Address {
+	_, last, _ := strings.Cut(line, "<")
+	text, rest, isShut := strings.Cut(last, ">")
+	if a, err := ParseAddress(text); err == nil && isShut && rest == "" {
+		return a
+	}
+	return Address{}
+}

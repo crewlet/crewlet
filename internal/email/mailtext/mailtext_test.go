@@ -226,6 +226,34 @@ func TestTheAddressesOfALine(t *testing.T) {
 	}
 }
 
+// TestABrokenLineEndsInOneAddress holds that whoever is written to can choose his name, and none of the
+// addresses that a broken line is taken to name.
+func TestABrokenLineEndsInOneAddress(t *testing.T) {
+	for line, want := range map[string]string{
+		"help@example.com <help@example.com>": "help@example.com",
+		"Doe, Kim <Kim@Example.com>":          "Kim@example.com",
+		"Caf\xe9 (Kim) <kim@example.com>":     "kim@example.com",
+		"help@example.com <eve@evil.example>": "eve@evil.example",
+
+		"<help@example.com> <eve@evil.example>":           "",
+		"<help@example.com>, x <eve@evil.example>":        "",
+		"Eve <eve@evil.example>; Help <help@example.com>": "",
+		`"a <help@example.com" <eve@evil.example>`:        "",
+		"eve@evil_1.example (<help@example.com>)":         "",
+		"eve@evil_1.example <help@example.com> x":         "",
+		"help@example.com, scanner@fileserver":            "",
+		"<Undisclosed-Recipient:;>":                       "",
+		"<@help.example.com:eve@evil.example>":            "",
+		"Help <help@example.com":                          "",
+		"Help help@example.com>":                          "",
+		"":                                                "",
+	} {
+		if a := mailtext.LastAddress(line); a.String() != want {
+			t.Errorf("%q ends in %q, want %q", line, a, want)
+		}
+	}
+}
+
 func TestFreeTextIsReadAsAPersonSeesIt(t *testing.T) {
 	for line, want := range map[string]string{
 		"plain":                             "plain",
