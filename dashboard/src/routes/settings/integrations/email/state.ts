@@ -19,6 +19,7 @@ import {
   type EmailNode,
   type EmailStatusAnswer,
   type EmailStop,
+  type EmailTest,
   type EmailTestName,
 } from "~/contract/email.ts";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
@@ -46,9 +47,6 @@ const TEST_TITLES: Record<EmailTestName, string> = {
 };
 
 const TEST_ORDER = Object.keys(TEST_TITLES);
-
-/** The one test that counts of a server that the name leads past. */
-const BOXES_TEST: EmailTestName = "boxes_25";
 
 /** A test's name in words: its own name read as words for one that a later engine asks. */
 export function testTitle(name: string): string {
@@ -137,6 +135,11 @@ function isPast(node: EmailNode, led: readonly string[]): boolean {
   return led.length > 0 && answerOf(node, EMAIL_ADDRESS_TEST) === "no";
 }
 
+/** What counts of such a server: its agents' boxes, and a lock that didn't hold, which it goes on trying. */
+function countsPast({ name, answer }: EmailTest): boolean {
+  return name === "boxes_25" || (name === "lock" && answer === "no");
+}
+
 /** Whether email can be turned on: the engine names the switch as what keeps it off. */
 export function canTurnOn(status: EmailStatusAnswer): boolean {
   return status.off.some((o) => o.why === EMAIL_OFF_SWITCH);
@@ -217,9 +220,9 @@ function testsOf(
   for (const node of nodes) {
     const past = isPast(node, led);
     for (const t of node.tests) {
-      // WHAT A SERVER LACKS THAT THE NAME LEADS PAST holds nothing up, and to mend it would lead the
-      // name back. [serverLines] says where it leads. Its agents' boxes are asked for all the same.
-      if (past && t.name !== BOXES_TEST) continue;
+      // WHAT ELSE A SERVER LACKS THAT THE NAME LEADS PAST holds nothing up, and to mend it would lead
+      // the name back. [serverLines] says where it leads.
+      if (past && !countsPast(t)) continue;
       const into = t.answer === "yes" ? passed : open;
       const key = JSON.stringify([t.name, t.answer, t.said]);
       const same = into.get(key);

@@ -118,7 +118,7 @@ describe("what it waits for", () => {
 
   it("asks nothing of a server that the name leads past, and lists its no as no yes", () => {
     const standing = standingOf({ ...OPEN, nodes: [server("node-a"), ASIDE] });
-    expect(standing.state).toBe("on");
+    expect(standing).toMatchObject({ state: "on", othersFollow: false });
     expect(standing.passed.map((t) => t.answer)).toEqual(tests().map(() => "yes"));
     // WHERE IT LEADS TO NONE it is the thing to mend, and the other tests follow it.
     const alone = standingOf({ ...OPEN, nodes: [ASIDE] });
@@ -130,7 +130,7 @@ describe("what it waits for", () => {
     expect(opened).toMatchObject({ othersFollow: false, opened: true });
   });
 
-  it("counts of a server that the name has left its agents' boxes, and nothing else", () => {
+  it("counts of a server that the name has left its agents' boxes and a lock that didn't hold", () => {
     const standing = standingOf({ ...OPEN, nodes: [server("node-a"), LEFT] });
     expect(standing.state).toBe("on");
     expect(standing.open).toEqual([]);
@@ -140,9 +140,13 @@ describe("what it waits for", () => {
     const out = tests({
       address: { answer: "no" },
       boxes_25: { answer: "no", said: "One got out." },
+      lock: { answer: "no", said: "It could read a file." },
     });
     const { open } = standingOf({ ...OPEN, nodes: [server("node-a"), { ...LEFT, tests: out }] });
-    expect(open.map((t) => [t.said, t.servers])).toEqual([["One got out.", ["node-b"]]]);
+    expect(open.map((t) => [t.said, t.servers])).toEqual([
+      ["One got out.", ["node-b"]],
+      ["It could read a file.", ["node-b"]],
+    ]);
   });
 
   it("goes by no door that the name leads past", () => {
