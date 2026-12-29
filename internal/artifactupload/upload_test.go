@@ -241,6 +241,34 @@ func TestAnUploadIsBegunAnewOnceTheStoreTakesNoneFromAClient(t *testing.T) {
 	}
 }
 
+// AN UPLOAD OUTLIVES A NODE THAT DOESN'T REACH THE STORE: asked for again there it is to be tried again, not over, since any
+// other node signs its files' puts all the same.
+//
+// Mutation: take a store out of reach for one that takes none from a client.
+func TestAnUploadOutlivesANodeThatDoesNotReachTheStore(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{presign: true})
+	files := map[string]string{"index.html": "<p>the page</p>"}
+	c := h.client("ada", h.opKey("intent"))
+	was, err := h.svc.Intend(t.Context(), c, artifacts.ID{}, declare(files))
+	if err != nil || !was.Transfers[0].Direct {
+		t.Fatalf("the premise: an upload straight into the bucket = (%+v, %v)", was, err)
+	}
+	shut := errors.New("the bucket refused the node's credentials")
+	out, err := objstore.NewStoreKept(leaving{Backend: h.backend, shut: shut}, h.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := h.node(out, h.deps.Reservations).Intend(t.Context(), c, artifacts.ID{}, declare(files))
+	if !errors.Is(err, objstore.ErrUnanswered) || !errors.Is(err, shut) || errors.Is(err, artifactupload.ErrUploadExpired) {
+		t.Errorf("asked for again on a node that doesn't reach the bucket: (%+v, %v), want it to be tried again", up, err)
+	}
+	up, err = h.svc.Intend(t.Context(), c, artifacts.ID{}, declare(files))
+	if err != nil || up.Upload != was.Upload || !up.Transfers[0].Direct {
+		t.Errorf("asked for again on another node: (%+v, %v), want the same upload %s", up, err, was.Upload)
+	}
+}
+
 func errorsAsMissing(err error) bool {
 	var missing *artifactupload.UploadMissing
 	return errors.As(err, &missing)

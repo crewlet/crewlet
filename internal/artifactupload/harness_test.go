@@ -324,7 +324,7 @@ func newHarness(t *testing.T, o options) *harness {
 	}
 	store, err := objstore.NewStoreAt(h.backend, h.clock.Now)
 	if o.left != nil {
-		store, err = objstore.NewStoreKept(leaving{h.backend, o.left}, h.clock.Now)
+		store, err = objstore.NewStoreKept(leaving{Backend: h.backend, left: o.left}, h.clock.Now)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -960,13 +960,16 @@ func (f *fillableBackend) Put(ctx context.Context, name string, r io.Reader, m o
 }
 
 // leaving is an object store's backend that the company's files may have been
-// moved out of ([options.left]).
+// moved out of ([options.left]), or that this node doesn't reach.
 type leaving struct {
 	objstore.Backend
 	left func() error
+	shut error
 }
 
-func (l leaving) Kept() objstore.Kept { return objstore.Kept{In: objstore.Place{Backend: l.Backend}} }
+func (l leaving) Kept() objstore.Kept {
+	return objstore.Kept{In: objstore.Place{Backend: l.Backend, Shut: l.shut}}
+}
 
 func (l leaving) Putting() (objstore.Place, func()) { return l.Kept().In, func() {} }
 
