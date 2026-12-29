@@ -96,7 +96,7 @@ export function Review() {
   const kind = named === ALL || knownIn(REVIEW_KINDS, named) ? named : ALL;
   const asked = useMemo(() => (kind === ALL ? {} : { kind }), [kind]);
   const first = useQuery("atlas_review", asked, { pollMs: ATLAS_POLL_MS });
-  const namer = useSourceNamer(first.data?.source_titles);
+  const namer = useSourceNamer(first.data);
   const paged = usePaged(
     first,
     asked,
@@ -294,7 +294,7 @@ function Reports({
 
 /** Who reported an entry that waits, for the line a bulk decision lists it on. */
 function reportedBy(item: AtlasReviewItem, namer: SourceNamer): string {
-  const names = [...new Set((item.reports ?? []).map((one) => namer(one.source)))];
+  const names = [...new Set((item.reports ?? []).map((one) => namer.name(one.source)))];
   return names.length > 0 ? `, reported by ${andList(names)}` : "";
 }
 

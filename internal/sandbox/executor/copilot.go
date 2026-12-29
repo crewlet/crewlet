@@ -133,9 +133,9 @@ func (Copilot) Script(req sandbox.RunRequest, session Session, paths Paths, conf
 // THEIR AGENTS ARE THE RUN'S (measured on 1.0.129 through the runner's own
 // launch; TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap): the
 // run's records charge and count them, a stop ends them, and the engine's watch
-// holds them to the turn cap, which Crewlet's extension, stopping the main
-// session at it and refusing the prompt a settling workflow wakes it with
-// (copilot_steer.js, STOPPED IS STOPPED), does not.
+// holds them to the turn cap. Crewlet's extension counts them too, but at the cap
+// it stops the main session alone, and refuses the prompt a settling workflow
+// wakes it with (copilot_steer.js, STOPPED IS STOPPED).
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
 
 // copilotPosture is every flag a run starts Copilot with whatever the run,

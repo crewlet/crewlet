@@ -427,7 +427,7 @@ func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
 		"forbidden": {answers(http.StatusForbidden, `{"error": "Read only."}`),
 			"failed: Acme Desk knows its account, and does not let it do what is needed. It said: Read only", seataccess.ByYou},
 		"unknown": {answers(http.StatusNotFound, `{}`), "failed: Acme Desk does not know what its setup names", seataccess.ByYou},
-		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: GET ", seataccess.ByCrewlet},
+		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: Acme Desk could not answer", seataccess.ByCrewlet},
 		"nobody": {answers(http.StatusOK, `{"mailbox": "a@example.com"}`),
 			"failed: Acme Desk answered nothing at id, where the account's id should be", seataccess.ByCrewlet},
 		"no id": {answers(http.StatusOK, `{"mailbox": "a@example.com", "id": "`+strings.Repeat("x", 300)+`"}`),

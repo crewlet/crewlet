@@ -169,19 +169,20 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		log.ErrorContext(r.Context(), "setup_pass_failed",
 			"integration", kind, "run", run.ID, "error", err.Error(),
 			"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-		httpjson.FailWithFields(w, http.StatusBadGateway,
-			httpjson.CodeVendorRefused, httpjson.Detail{
-				// THE WHOLE RUN, with its findings and attempts: a
-				// refusal detail is typed JSON rather than text, so
-				// the Findings tab renders the same record it would
-				// have read from the runs route.
-				"run": run,
-				// The run carries the third-party app's own sentence, which is what an
-				// operator needs. It is safe here because the one refusal that
-				// could quote a config value no longer does.
-				"hint": "the third-party app refused this pass; nothing it had already done " +
-					"is undone, and re-running is safe",
-			})
+		if refuseUnready(w, err) {
+			return
+		}
+		status, code, detail := passFault(err)
+		// THE WHOLE RUN, with its findings and attempts: a
+		// refusal detail is typed JSON rather than text, so
+		// the Findings tab renders the same record it would
+		// have read from the runs route. It carries the fault's own
+		// words, which quote no config value.
+		detail["run"] = run
+		if !readOnly {
+			detail["hint"] = "nothing this pass had already done is undone, and re-running is safe"
+		}
+		httpjson.FailWithFields(w, status, code, detail)
 		return
 	}
 	log.InfoContext(r.Context(), "setup_pass_ran",
@@ -189,6 +190,16 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		"findings", len(run.Findings),
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.Write(w, http.StatusOK, run)
+}
+
+// passFault is what a pass that ended on err is answered with. NONE SAYS THAT THE APP
+// REFUSED: what it refuses is a finding of a pass that ran, and a person told so of an app
+// nobody reached goes to look for what is wrong with a key that works.
+func passFault(err error) (int, httpjson.Code, httpjson.Detail) {
+	if plain, ok := errors.AsType[*integration.Plain](err); ok && plain.Unreached {
+		return http.StatusBadGateway, httpjson.CodeVendorUnreached, httpjson.Detail{"detail": plain.Says + " Try again."}
+	}
+	return http.StatusInternalServerError, httpjson.CodePassFailed, httpjson.Detail{}
 }
 
 // readOnlyInput is the input every pass starts from, and all a read-only one

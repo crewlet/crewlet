@@ -113,6 +113,13 @@ const (
 	jitterFraction = 0.2
 )
 
+// ErrNoContainer is a [Source.Walk] of a container that the backend doesn't have and the
+// company never named. A COMPANY WITHOUT TOOL SKILLS HAS NONE, which is no fault: the walk
+// found no skill, and the next one looks again. Where the registry holds skills of that
+// container it is one like any other failure, since a wiki says the same of a container
+// that a credential lost sight of, and nothing is taken from the agents on that.
+var ErrNoContainer = errors.New("the knowledge base has no container for tool skills")
+
 // Source is where one epoch's skills come from.
 //
 // Its IDENTITY is Backend, Container and Location, and nothing else: an
@@ -136,7 +143,8 @@ type Source struct {
 	// return a partial list: the registry replaces wholesale, so a
 	// truncated walk silently deletes every skill it did not reach. It may
 	// block until the backend is able to answer, and it is cancelled when
-	// the source changes or the loop stops.
+	// the source changes or the loop stops. [ErrNoContainer] is the one
+	// failure that may be no fault.
 	//
 	// Nil means this node cannot read the source at all, with Unreadable
 	// saying why.
@@ -700,7 +708,8 @@ func (s *Syncer) walked(ctx context.Context, generation uint64, src Source,
 		return 0, false
 	}
 	s.cancelRead = nil
-	if err != nil {
+	none := errors.Is(err, ErrNoContainer) && len(s.seen) == 0
+	if err != nil && !none {
 		if ctx.Err() != nil {
 			s.mu.Unlock()
 			return 0, false
@@ -744,11 +753,18 @@ func (s *Syncer) walked(ctx context.Context, generation uint64, src Source,
 	s.seen = marks
 	s.mu.Unlock()
 
-	log.InfoContext(ctx, "tool_skills_synced", "backend", src.Backend,
-		"container", src.Container, "skills", len(admitted),
-		"pages", report.Pages, "not_skills", report.Ordinary,
-		"undecodable", len(report.Undecodable), "changed", true,
-		"recovered", recovered)
+	if none {
+		log.InfoContext(ctx, "tool_skills_none", "backend", src.Backend,
+			"container", src.Container, "said", err.Error(),
+			"detail", "the company runs without tool skills; to have some, make the "+
+				"container there, or name another under knowledge.skills_container")
+	} else {
+		log.InfoContext(ctx, "tool_skills_synced", "backend", src.Backend,
+			"container", src.Container, "skills", len(admitted),
+			"pages", report.Pages, "not_skills", report.Ordinary,
+			"undecodable", len(report.Undecodable), "changed", true,
+			"recovered", recovered)
+	}
 	s.changed()
 	return backoff.Jitter(s.interval, jitterFraction), true
 }

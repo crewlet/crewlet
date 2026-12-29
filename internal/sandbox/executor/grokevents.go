@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -39,7 +40,9 @@ type grokEvent struct {
 	TaskID   string          `json:"task_id"`
 	ExitCode json.RawMessage `json:"exit_code"`
 	// Agent is a [grokAgentMark] line's, whose Status says how it ended.
-	Agent      string `json:"agent"`
+	Agent string `json:"agent"`
+	// Said is a [grokSaidEvent] line's.
+	Said       *string `json:"said"`
 	ModelUsage map[string]struct {
 		ModelCalls int `json:"modelCalls"`
 	} `json:"modelUsage"`
@@ -153,6 +156,11 @@ type grokEvents struct {
 	// words of its last request since the run's brief that made no call.
 	marked   bool
 	recorded string
+	// said is the last words of the turn the engine ended the run on, as Grok's Stop hook
+	// was told them, nil where it ended none ([grokSaidEvent]): the run's answer, whatever
+	// the record shows after them. shown is the message they are, once the record has it.
+	said  *string
+	shown string
 
 	ended bool
 	stop  string
@@ -294,6 +302,8 @@ func (d *grokEvents) Line(line []byte) {
 		d.over = true
 	case grokTurnDone:
 		d.turnDone = true
+	case grokSaidEvent:
+		d.said = e.Said
 	case "max_turns_reached":
 		d.capped = true
 	case "error":
@@ -334,11 +344,13 @@ func (d *grokEvents) flush() {
 
 // record reads a line of the main session's record after the mark, a
 // message as the helper exports it: a brief of the run's (a prompt that is
-// neither a hook's answer nor one of Grok's own, [grokOwnPrompt]) starts its
-// answer over; a request that made a call takes it back,
-// and one with words is it. Grok's notice that a background subagent
-// completed is no brief (its words open with `<system_notification>`), so the
-// answer its wake turn gives stands (measured on 2.0.15).
+// neither a hook's answer nor one of Grok's own) starts its answer over; a
+// request that made a call takes it back, and one with words is it. GROK'S OWN
+// IS NO BRIEF, so the answer before its notice that a sub-agent or a command
+// ended stands until the turn on it gives one: a run interrupted before Grok
+// opened that turn leaves the notice last (measured on 2.0.15 and 2.0.30). WHAT
+// A REPLY PAST THE WORDS THE RUN WAS ENDED ON HEARD, the run did not: they are
+// its answer.
 func (d *grokEvents) record(line []byte) {
 	var l grokRecordLine
 	if json.Unmarshal(line, &l) != nil {
@@ -350,35 +362,58 @@ func (d *grokEvents) record(line []byte) {
 			break
 		}
 		words := l.User.Content[0].words()
-		d.notified(words)
-		if grokOwnPrompt(words) {
+		if l.Own {
+			d.notified(words)
 			break
 		}
-		d.recorded = ""
+		d.recorded, d.shown = "", ""
 		// A BRIEF: the record is the session's whole, and a sub-agent an earlier
 		// run started, heard or cut, is none of this one's.
 		if !strings.HasPrefix(words, grokFeedbackOpen) {
 			d.subagentLedger, d.agents = subagentLedger{}, peakMap[string, string]{}
 		}
 	case l.Assistant != nil:
-		d.mainAnswered()
+		var words strings.Builder
+		called := false
+		for _, p := range l.Assistant.Content {
+			called = called || p.ToolCall != nil
+			words.WriteString(p.words())
+		}
+		text := strings.TrimSpace(words.String())
+		ends := !called && d.endedOn(text)
+		if ends || d.shown == "" {
+			d.mainAnswered()
+		}
+		if ends {
+			d.shown = text
+		}
 		for _, p := range l.Assistant.Content {
 			if p.ToolCall != nil && p.ToolCall.Name == grokRecordSpawn {
 				d.spawned(p.ToolCall.ID)
 			}
 		}
-		var words strings.Builder
-		for _, p := range l.Assistant.Content {
-			if p.ToolCall != nil {
-				d.recorded = ""
-				return
-			}
-			words.WriteString(p.words())
-		}
-		if text := strings.TrimSpace(words.String()); text != "" {
+		switch {
+		case called:
+			d.recorded = ""
+		case text != "":
 			d.recorded = text
 		}
 	}
+}
+
+// endedOn reports whether text is the message the engine ended the run on.
+func (d *grokEvents) endedOn(text string) bool {
+	return d.said != nil && text != "" && (text == strings.TrimSpace(*d.said) || grokSaidOf(*d.said, text))
+}
+
+// grokSaidCut is what Grok ends a message with that it told its hooks cut, past 32,768
+// characters (measured on 2.0.15 and 2.0.30).
+var grokSaidCut = regexp.MustCompile(`… \[\+[0-9]+ chars\]$`)
+
+// grokSaidOf reports whether text is the whole message said is the cut words of.
+func grokSaidOf(said, text string) bool {
+	cut := grokSaidCut.FindStringIndex(said)
+	return cut != nil && strings.HasPrefix(text, strings.TrimRight(said[:cut[0]], "\ufffd \t\r\n"))
 }
 
 // The tool that starts a sub-agent, as Grok's stream names it and as its record
@@ -500,13 +535,6 @@ func (d *grokEvents) cutAgain() bool {
 // grokCut is whether a sub-agent whose latest turn ended as how was stopped at
 // work, "" being a turn that never ended.
 func grokCut(how string) bool { return how == "" || how == "aborted" }
-
-// grokOwnPrompt reports whether a prompt's words are Grok's own: its notice
-// that a background task finished, or a compaction's summary (both measured
-// on 2.0.15), never a brief of the run's.
-func grokOwnPrompt(words string) bool {
-	return strings.HasPrefix(words, "<system_notification>") || strings.HasPrefix(words, grokSummaryOpen)
-}
 
 // spawning notes a sub-agent's call as the stream shows it.
 func (d *grokEvents) spawning(call string) {
@@ -693,9 +721,11 @@ func (d *grokEvents) limitReport() string {
 	return d.limit
 }
 
-// recovered is whether the main agent went on from a turn that failed: a
-// sub-agent's end opened another, and that one ended by itself.
-func (d *grokEvents) recovered() bool { return d.failure != "" && d.turnDone }
+// recovered is whether a turn that failed is not how the run ended: a sub-agent's end
+// opened another, and that one ended by itself, or the engine ended the run on one.
+// GROK'S STOP HOOK, WHERE IT DOES, FIRES FOR NO TURN THAT FAILED OR WAS CAPPED (measured on
+// 2.0.15 and 2.0.31), so any such turn came before the one it ended, or was opened past it.
+func (d *grokEvents) recovered() bool { return d.failure != "" && (d.turnDone || d.said != nil) }
 
 // Ended implements [Decoder]: the run's `end`, its turn cap's event, or an
 // `error`, which 2.0.15 prints with no `end` after it (measured).
@@ -730,6 +760,12 @@ func (d *grokEvents) Result() sandbox.Result {
 	if d.marked {
 		text = d.recorded
 	}
+	switch {
+	case d.shown != "":
+		text = d.shown
+	case d.said != nil && *d.said != "" && !d.endedOn(text):
+		text = strings.TrimSpace(*d.said)
+	}
 	// TURNS ARE THE PROVIDER CALLS (tokens.LaunchCalls), every agent's
 	// ([grokEvents.Requests]); Grok's own `num_turns` counts the main agent's
 	// alone.
@@ -739,9 +775,9 @@ func (d *grokEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
-	over := d.over || d.recovered()
+	over := d.over || d.recovered() || d.said != nil
 	switch {
-	case d.capped || d.stop == grokCapped:
+	case (d.capped || d.stop == grokCapped) && d.said == nil:
 		res.Error = "the run reached its turn cap before it answered"
 		res.StoppedAtCap = true
 	case d.failure != "" && !d.recovered():
