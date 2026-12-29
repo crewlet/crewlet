@@ -163,14 +163,16 @@ func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 
 // emailToSay is those of waits, as this server's loop has found them, that are its own to say. WHERE THE MAIL
 // SERVER'S NAME LEADS TO ANOTHER ONE THAT WORKS ON EMAILS that one is to send them all, and knows which only wait
-// behind another one or for a slow receiver. Where it works on none nobody else says that they wait, so this
-// one does, and where to look.
+// behind another one or for a slow receiver. Where it works on none, or hears itself that the name leads elsewhere,
+// nobody else says that they wait, so this one does, and where to look.
 func (e *Engine) emailToSay(ctx context.Context, waits []emailWaits) []emailWaits {
 	toSend := slices.IndexFunc(waits, func(w emailWaits) bool { return w.lane == emailDeliveries })
 	if toSend < 0 || emailAnswer(e.mailTested().Tests, emailAddressTest).Answer != coord.MailNo {
 		return waits
 	}
 	switch _, others := e.emailNotTaken(ctx); {
+	case others.split:
+		waits[toSend].why = others.hearOtherwise()
 	case others.meantWorks:
 		return slices.Delete(waits, toSend, toSend+1)
 	case len(others.meant) > 0:
@@ -199,7 +201,7 @@ func (e *Engine) emailIdles(ctx context.Context, lanes func(book allEmails) []em
 	switch {
 	case err != nil: // Nothing is known that wasn't, so what was said stands.
 		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
-	case others.work, others.sayFor(own):
+	case others.work, others.sayFor(own) && !others.split: // Of two that hear different things each would leave it to the other.
 		e.noteEmailWaits(nil)
 		return nil
 	}
@@ -208,6 +210,9 @@ func (e *Engine) emailIdles(ctx context.Context, lanes func(book allEmails) []em
 		return err
 	}
 	why, waits := emailShutWhy(e.emailIdledBy(own)), []emailWaits{}
+	if others.sayFor(own) {
+		why = others.hearOtherwise()
+	}
 	for _, lane := range lanes(book) {
 		l := &emailLaneAtWork{emailLane: lane, engine: e, book: book}
 		is, _ := l.measure(ctx) // What failed before the loop stopped is no longer what they wait for.
@@ -237,8 +242,9 @@ func (e *Engine) emailReading(ctx context.Context, out *statelog.Reading) {
 // once, "" for silence.
 //
 // WHERE THE NAME LEADS TO ANOTHER LIVE SERVER THIS ONE HOLDS NOTHING UP: that one is to send them all, and says
-// itself what keeps it from it. Where none is seen that it leads to, this one says it no sooner than that nobody
-// takes email: each hears in its own minute that the name has moved, and one that starts anew is soon back.
+// itself what keeps it from it. Where none is seen that it leads to, or nobody can tell whether it leads here, this
+// one says it no sooner than that nobody takes email: one that starts anew is soon back, and so is a DNS server
+// that lost a question.
 func (e *Engine) emailHeldBack(ctx context.Context) string {
 	held, own := e.emailSendingHeld(), e.mailTested()
 	switch {
@@ -246,7 +252,7 @@ func (e *Engine) emailHeldBack(ctx context.Context) string {
 		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
 		// where it lasts the emails that wait for it say so.
 		return ""
-	case emailAnswer(own.Tests, emailAddressTest).Answer != coord.MailNo:
+	case TakesEmail(own), emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailYes:
 		return held.Said
 	}
 	if since, others := e.emailNotTaken(ctx); len(others.meant) > 0 || since <= statelog.EmailNotTakenAlarm {

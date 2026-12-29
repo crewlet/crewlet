@@ -131,6 +131,12 @@ const (
 	// that came meanwhile come again within half an hour.
 	EmailNotTakenAlarm = 5 * time.Minute
 
+	// EmailMovingAlarm is the same while the company's mail servers hear different
+	// things of where the mail server's name leads. AN HOUR: a DNS server goes on
+	// saying an entry that was changed for as long as that allowed, which is no
+	// longer at most providers, and nobody can hurry it. Nobody has measured it.
+	EmailMovingAlarm = time.Hour
+
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
 	// restart or a model's short limit is over within. Whoever wrote is promised
@@ -673,7 +679,8 @@ type Reading struct {
 	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
 	// what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
-	// a mail server that the name doesn't lead to while it leads to another live one.
+	// a mail server that the name doesn't lead to while it leads to another live one,
+	// unless that one has heard otherwise itself for [EmailMovingAlarm].
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration

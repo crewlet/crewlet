@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -184,7 +185,10 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
-	case others.sayFor(own): // Nobody meant this one to take email.
+	case others.sayFor(own): // Nobody meant this one to take email, as long as anybody could know whom they did.
+		if others.split && since > statelog.EmailMovingAlarm {
+			out.EmailShutFor, out.EmailShutWhy = since, others.hearOtherwise()
+		}
 	case TakesEmail(own): // Who has the room keeps email out, and only the time counts in which strangers found none.
 		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
@@ -215,8 +219,11 @@ func (e *Engine) emailNotTaken(ctx context.Context) (since time.Duration, others
 // whether one of these works on it.
 type mailPeers struct {
 	there, take, work bool
+	// meant are those that hear so themselves, and those whose address the name leads to by what this node
+	// hears. EACH ASKS A DNS SERVER OF ITS OWN, and one that says the old entry on for an hour, or loses a
+	// question, says nothing of where email goes. split is that each of them hears itself that it leads elsewhere.
 	meant             []string
-	meantWorks        bool
+	meantWorks, split bool
 }
 
 // sayFor is whether what keeps the company's email is theirs to say, and not that of this server, which
@@ -224,6 +231,15 @@ type mailPeers struct {
 // DNS BACK, whichever of its tests says no: the SPF entry too is right without its address.
 func (p mailPeers) sayFor(own *coord.MailStatus) bool {
 	return len(p.meant) > 0 && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+}
+
+// hearOtherwise is what a server says that waits for them while they hear themselves that the name leads elsewhere.
+// NOBODY IS TOLD TO CHANGE THE DNS: that is what somebody has just done.
+func (p mailPeers) hearOtherwise() string {
+	they := words.And(p.meant)
+	return fmt.Sprintf("The mail server's name leads to %s by what the DNS says to this server, and elsewhere by what it says to %s. A DNS "+
+		"server goes on saying an entry that was changed for as long as that allowed, an hour as a rule and seldom more than a day, so "+
+		"leave the entries as they are. If it lasts longer, see which DNS servers /etc/resolv.conf names on each of these servers.", they, they)
 }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
@@ -235,15 +251,19 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		n, ok := placement.FromLease(lease)
 		is.there = is.there || ok && n.RunsMail()
 	}
+	leads, sure := e.email.server.ledTo(e.emailSettings().ServerName), false
 	for node, r := range coord.LiveNodeStatuses(records, leases) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
 		is.take, is.work = is.take || TakesEmail(r.Mail), is.work || r.Mail.Works
-		if r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes {
-			is.meant, is.meantWorks = append(is.meant, node), is.meantWorks || r.Mail.Works
+		hears := emailAnswer(r.Mail.Tests, emailAddressTest).Answer
+		its, err := netip.ParseAddr(r.Mail.Address)
+		if r.Mail.State != coord.MailOff && (hears == coord.MailYes || err == nil && slices.Contains(leads, its)) {
+			is.meant, is.meantWorks, sure = append(is.meant, node), is.meantWorks || r.Mail.Works, sure || hears != coord.MailNo
 		}
 	}
+	is.split = len(is.meant) > 0 && !sure
 	slices.Sort(is.meant)
 	return is, nil
 }
