@@ -58,9 +58,7 @@ func (e *Engine) emailSightOfRun(ctx context.Context, run sandbox.PendingRun) ex
 // goesOnWith is which turns of its conversation turn goes on with, and is told of.
 func (e *Engine) goesOnWith(ctx context.Context, turn *turnctx.Turn) executordomain.HeadSight {
 	out := executordomain.HeadSight{Emails: e.emailSight(ctx, turn)}
-	_, worked := sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: turn.Handle(), Requester: turn.Requester,
-		RequesterLogin: turn.RequesterLogin, RequesterApps: turn.RequesterApps, WorkingFor: turn.WorkingFor,
-		CeilingKind: builtin.TurnCeilingKind(turn, turn.Handle())})
+	_, worked := sandbox.WorkedOn(asRun(turn, turn.Handle()))
 	if worked != nil && worked.Name != "" {
 		out.WorksFor = *worked
 	}

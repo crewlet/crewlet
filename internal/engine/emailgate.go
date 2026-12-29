@@ -26,8 +26,9 @@ import (
 //   - EMAIL CAN BE OFF, and the turn would have nothing to answer with. The wake waits aside on
 //     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
-// WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once more. Where
-// nobody can tell whether whom it works for is still there it waits, since nothing later asks that again.
+// WHERE THE BOOK CAN'T BE ASKED THE WAKE GOES ON, since what its turn writes is held to the book once more, and one
+// that works for somebody else than who wrote asks it anew as it begins (emailwords.go). Where nobody can tell
+// whether whom it works for is still there it waits, since nothing later asks that again.
 
 // emailAskedFor is how long a delivery waits for each of the two answers about its emails. A
 // node without the rows asks one that has them, and a second one where the first is silent, so
@@ -47,7 +48,7 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 	left, unread := askOfEmails(ctx, handle, evs, e.emailStands)
 	if unread != nil {
 		log.WarnContext(ctx, "email_wake_unasked", "agent", handle, "error", unread.Error(),
-			"detail", "whether an email still waits for a turn can't be read, so its turn runs")
+			"detail", "whether an email still waits for a turn can't be read, so it is not kept from one")
 	}
 	if len(emailWakesIn(left)) == 0 {
 		return left, besideAnswer{}
