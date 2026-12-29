@@ -74,7 +74,7 @@ const chatPruneDutyTTL = 3 * chatPruneInterval
 // vendor's now) and "keep for ever" (still prune the rooms with a horizon of
 // their own, per [chatlet.Eligible]) are different facts one int cannot carry.
 type chatRetentionPolicy struct {
-	// Chatlet says this company still runs Chatlet.
+	// Chatlet says that this company still uses Chatlet.
 	Chatlet bool
 
 	// CompanyDays is the company-wide horizon in days, and
