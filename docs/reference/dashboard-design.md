@@ -5044,10 +5044,12 @@ does.
   the node last said and says that it is that.
 
 **Settings for all nodes** (`?view=settings`) is the page's other view: what the streams that the nodes
-keep together have one value of, on the cards and in the rows of a node's own settings. A row says what
-the setting is to be or, where nobody set it, what the streams have. Under that it says how far the
+keep together have one value of, and the company's files, on the cards and in the rows of a node's own
+settings. A row says what the setting is to be or, where nobody set it, what the streams have. Under that it says how far the
 nodes are from it and what they wait for, as `crewlet fleet settings` does, in the warning ink only
-where somebody may have to do something.
+where somebody may have to do something. Where the company's files are is one row, though several
+settings say it together: which store, and how far the files are on the way there. Its pencil is held,
+and says that the command changes them.
 - **Each is changed by itself**, as no node restarts for one: the pencil's panel leads to the review,
   where the engine says what the change comes to. One that deletes for good says that first, and so
   does its button.
