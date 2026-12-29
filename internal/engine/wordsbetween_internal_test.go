@@ -7,10 +7,12 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -22,21 +24,16 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// WHAT AN AGENT WRITES IN SOMEBODY ELSE'S APP STARTS WORK THAT SAYS WHOSE WORDS IT CAME WITH: the app names the
-// agent and nobody it worked for, so the engine says it, by the runs the agent had as it wrote. A comment in Jira
-// and a message in a module's chat alike come the whole way here, from the delivery through the engine's own
-// service to the turn. Written at work for an outsider, or with an outsider's words, swe's turn is cto's with those;
-// written at work for a colleague it is cto's and nothing more, and may join that colleague's run. Where nothing
-// says, the turn starts and says that.
-//
-// ONLY A RUN THAT MAY HAVE WRITTEN IT SAYS ANYTHING, for it and against it: none that began since, by a second, and
-// none that had stopped, on a person's answer or at its end.
-//
-// AND ONLY THE AGENT'S OWN COMMENT IS THE AGENT'S: Jira gives the name that whoever wrote it has there beside their
-// account, and a stranger who takes the agent's account for a name is a stranger.
+// WHAT AN AGENT WRITES IN SOMEBODY ELSE'S APP STARTS WORK THAT SAYS WHOSE WORDS IT CAME WITH, by the runs the
+// agent had as it wrote: the app names the agent and nobody it worked for. A comment in Jira and a message in a
+// module's chat come the whole way here, from the delivery through the engine's own service to the turn. ONLY A RUN
+// THAT MAY HAVE WRITTEN IT SAYS ANYTHING, none that began since, by a second, or had stopped before, and one that
+// is gone since says it too. Jira gives the name that whoever wrote has there beside their account, and a stranger
+// who takes the agent's account for a name is a stranger.
 //
 // Mutations: take the runs of anybody but the writer, or none for clean work; take a run that began later, or one
-// that had stopped, for the one that wrote; take the first run for the one; or build the service without the lookup.
+// that had stopped, for the one that wrote; take the first run for the one; leave out one that is gone, or that
+// there was no room for; or build the service without the lookup.
 func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
@@ -55,6 +52,16 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 		return run
 	}
 	before := now.Add(-time.Hour)
+	// One more that is over than there is room for: the first ended at first, and the others have begun since.
+	crowd := func(first time.Time) []sandbox.PendingRun {
+		over := []sandbox.PendingRun{ended(ran("t-0", before, bob), first)}
+		for i := range coord.MaxRunsOver {
+			began := now.Add(time.Duration(i+1) * time.Second)
+			over = append(over, ended(ran("t-"+strconv.Itoa(i+1), began, bob), began.Add(time.Minute)))
+		}
+		return over
+	}
+	hers := []sandbox.PendingRun{ran("t-1", before, forSeat("ada"))}
 	for app, wrote := range map[string]func(from, calls string) (notify.Parser, notify.Prompt, []byte){
 		jira.Backend: func(from, calls string) (notify.Parser, notify.Prompt, []byte) {
 			by := map[string]any{"accountId": "u-" + from, "displayName": calls}
@@ -75,8 +82,9 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	} {
 		for name, tc := range map[string]struct {
 			from, calls string // cto where empty, and the name they have there
-			runs        []sandbox.PendingRun
-			unread      bool
+			runs, over  []sandbox.PendingRun
+			leaves      string // the one of runs that is over once either of the two was read
+			unread      string // which of the two can't be
 			want        *types.WorkingFor
 		}{
 			"at work for bob":            {runs: []sandbox.PendingRun{ran("t-1", before, bob)}, want: withWordsOf("cto", bob)},
@@ -99,9 +107,20 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 				ended(ran("t-2", before, bob), now.Add(-time.Minute))}, want: withWordsOf("cto", bob)},
 			"with one left, waiting for days": {runs: []sandbox.PendingRun{
 				asked(ran("t-1", now.Add(-72*time.Hour), forSeat("ada")), now.Add(-48*time.Hour))}, want: untold},
-			"where its runs can't be read": {runs: []sandbox.PendingRun{ran("t-1", before, forSeat("ada"))},
-				unread: true, want: untold},
-			"a person, beside it": {from: "ada", runs: []sandbox.PendingRun{ran("t-1", before, bob)}},
+			"at his, over since":                   {over: []sandbox.PendingRun{ended(ran("t-2", before, bob), now.Add(-time.Minute))}, want: withWordsOf("cto", bob)},
+			"at a colleague's and his, over since": {runs: hers, over: []sandbox.PendingRun{ended(ran("t-2", before, bob), now)}, want: withWordsOf("cto", bob)},
+			"at mia's and his, over since": {runs: []sandbox.PendingRun{ran("t-1", before, mia)},
+				over: []sandbox.PendingRun{ended(ran("t-2", before, bob), now)}, want: untold},
+			"at a colleague's, his over before": {runs: hers, over: []sandbox.PendingRun{ended(ran("t-2", before, bob), now.Add(-3*time.Minute))}},
+			"at a colleague's, his begun and over since": {runs: hers,
+				over: []sandbox.PendingRun{ended(ran("t-2", now.Add(time.Second), bob), now.Add(time.Minute))}},
+			"at a colleague's and his, over as it is asked": {runs: append(slices.Clone(hers), ended(ran("t-2", before, bob), now)), leaves: "t-2",
+				want: withWordsOf("cto", bob)},
+			"at a colleague's and one over that there is no room for":     {runs: hers, over: crowd(now.Add(-time.Minute)), want: untold},
+			"at a colleague's, one over before that there is no room for": {runs: hers, over: crowd(now.Add(-3 * time.Minute))},
+			"where its runs can't be read":                                {runs: hers, unread: "runs", want: untold},
+			"where those that are over can't be read":                     {runs: hers, unread: "over", want: untold},
+			"a person, beside it":                                         {from: "ada", runs: []sandbox.PendingRun{ran("t-1", before, bob)}},
 			"a stranger under the agent's account for a name": {from: "tom", calls: "u-cto",
 				runs: []sandbox.PendingRun{ran("t-1", before, bob)}},
 		} {
@@ -119,9 +138,12 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 				e := &Engine{backends: &Backends{}}
 				e.epoch.current.Store(&Company{Org: o, Config: &config.Company{Email: config.Email{Enabled: true}}})
 				e.notify.registry = reg
-				store := keptRuns{PendingStore: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), runs: tc.runs}
-				if tc.unread {
-					store.err = errors.New("the store is away")
+				store := &seatRuns{PendingStore: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), runs: slices.Clone(tc.runs),
+					leaves: tc.leaves, unread: tc.unread}
+				for _, run := range tc.over {
+					if err := store.KeepOver(t.Context(), run); err != nil {
+						t.Fatal(err)
+					}
 				}
 				e.sandbox.Store(&sandboxRuntime{pending: store})
 				parser, prompt, body := wrote(tc.from, cmp.Or(tc.calls, "Somebody"))
@@ -141,17 +163,59 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	}
 }
 
-// keptRuns is a store that answers for a seat's runs with runs, or with err.
-type keptRuns struct {
-	sandbox.PendingStore
-	runs []sandbox.PendingRun
-	err  error
+// WHAT AN AGENT'S OWN ACT CAME TO IS ASKED OF NO RUN THAT IS OVER: it doesn't say when the agent acted, so each one
+// it ever had would answer, and an agent that served somebody outside once would do nothing of its own for days.
+//
+// Mutation: ask them from no instant too.
+func TestAnAgentsOwnActIsAskedOfNoRunThatIsOver(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	store := &seatRuns{PendingStore: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)}
+	if err := store.KeepOver(t.Context(), sandbox.PendingRun{TurnID: "t-1", AgentHandle: "cto", WorkingFor: bob,
+		CreatedAt: now.Add(-time.Hour), Ending: &sandbox.RecordedEnding{At: now.Add(-time.Minute)}}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{}
+	e.sandbox.Store(&sandboxRuntime{pending: store})
+	if of, kept := e.wordsBetween(t.Context(), "cto", time.Time{}, now); of != "" || kept {
+		t.Errorf("it answers %q and %v, want nobody's and that no run of then is known", of, kept)
+	}
+	if of, kept := e.wordsBetween(t.Context(), "cto", now.Add(-time.Hour), now); of != bob.Login || !kept {
+		t.Errorf("the premise: from an instant it answers %q and %v, want his words", of, kept)
+	}
 }
 
-func (k keptRuns) ListActiveForSeat(_ context.Context, handle string) ([]sandbox.PendingRun, error) {
-	return slices.DeleteFunc(slices.Clone(k.runs), func(run sandbox.PendingRun) bool {
-		return run.AgentHandle != handle
-	}), k.err
+// seatRuns is a store whose seats have runs, of which the one of the turn leaves ends once either of the two lists
+// of a seat's was read; unread names the list that can't be.
+type seatRuns struct {
+	sandbox.PendingStore
+	runs           []sandbox.PendingRun
+	leaves, unread string
+}
+
+func (s *seatRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+	had := slices.DeleteFunc(slices.Clone(s.runs), func(run sandbox.PendingRun) bool { return run.AgentHandle != handle })
+	return had, s.answered(ctx, "runs")
+}
+
+func (s *seatRuns) RunsOver(ctx context.Context, handle string) (coord.RunsOver, error) {
+	over, err := s.PendingStore.RunsOver(ctx, handle)
+	return over, errors.Join(err, s.answered(ctx, "over"))
+}
+
+// answered is what the read of list ends in, once the run that leaves is kept as its ending keeps it and gone.
+func (s *seatRuns) answered(ctx context.Context, list string) error {
+	if i := slices.IndexFunc(s.runs, func(run sandbox.PendingRun) bool { return run.TurnID == s.leaves }); i >= 0 {
+		run := s.runs[i]
+		s.runs = slices.Delete(s.runs, i, i+1)
+		if err := s.KeepOver(ctx, run); err != nil {
+			return err
+		}
+	}
+	if s.unread == list {
+		return errors.New("the store is away")
+	}
+	return nil
 }
 
 // wakeBy is the one wake that a vendor's delivery of body puts on swe's inbox at the instant at, routed by e's own

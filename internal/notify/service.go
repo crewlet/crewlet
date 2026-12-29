@@ -192,7 +192,8 @@ type Options struct {
 	// WordsBetween is whose words from outside the company were in the work that the agent
 	// handle did between from and to, as [types.WorkingFor.WordsOf] spells them: "" for none,
 	// and [types.WordsUntold] where that can't be told, which a nil one answers. kept is false
-	// where no run of then is left to go by, and of what is said of that.
+	// where no run of then is known, and of what is said of that. From the zero instant, which
+	// asks of all it did until then, the runs answer that are not over yet.
 	//
 	// ASKED OF EVERY VENDOR'S NOTICE THAT AN AGENT CAUSED (ADR-0109): the app that sends it
 	// doesn't know whom the agent worked for, and the engine's own runs do. AS IT IS
