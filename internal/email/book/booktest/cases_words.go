@@ -22,6 +22,8 @@ var wordCases = []suiteCase{
 	{"OfOneMomentEachIsReadWithTheOthers", ofOneMomentEachIsReadWithTheOthers},
 	{"AWordIsAboutTheLastFiftyBeforeTheEmail", aWordIsAboutTheLastFifty},
 	{"WhatIsAskedAnewSinceAnotherWasLetInCountsOnce", askedAnewSinceAnotherWasLetIn},
+	{"EachOrderOfIdsThatFindsOthersCountsAnew", eachOrderThatFindsOthersCountsAnew},
+	{"OneEmailIsOneForWhomeverItIsBrought", oneEmailIsOneForWhomeverItIsBrought},
 	{"CopiesOfOneEmailShareTheFirstOnesWord", copiesShareTheFirstOnesWord},
 	{"AWordIsKeptForFiveDays", aWordIsKeptForFiveDays},
 	{"WhatIsAskedAnewCountsAnew", whatIsAskedAnewCountsAnew},
@@ -506,6 +508,73 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 		}
 		w.pass(24 * time.Hour)
 		w.accepted(w.take(fine(w.goesOn(eve, fmt.Sprint("Detail ", i), bad))))
+	}
+}
+
+// tenAgents are as many as one email is brought for here.
+var tenAgents = []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"}
+
+// NO MORE THAN A HUNDRED ROWS ARE READ FOR THE IDS THAT AN EMAIL NAMES. So whoever has more there finds other
+// conversations with each order of the same ids, and each is another question to the models. So it is one more of
+// his day and of the budgets, or one email would have them asked all day long and count once.
+//
+// Mutation: sort the ids in what an email counts as.
+func eachOrderThatFindsOthersCountsAnew(w *world) {
+	var ids []string
+	for i := range 11 { // of ten rows each, so whichever is named first isn't found
+		if i%5 == 0 {
+			w.newDayKeeping()
+		}
+		in := w.taken(tom, tenAgents...)
+		w.must(w.book.Close(w.Context(), in.ID, false), "close")
+		ids = append(ids, in.MessageID)
+	}
+	w.newDayKeeping()
+	a, questions := w.mail(tom, "maya"), map[[32]byte]bool{}
+	for i := range ids {
+		a.Refers = slices.Concat(ids[i:], ids[:i])
+		s := w.look(again(a))
+		if questions[s.Joins.Before] = true; len(questions) != i+1 {
+			w.Fatalf("the premise: order %d of the ids finds no others", i+1)
+		}
+		if full := s.Room.Limit == book.LimitWriter; full != (i >= 5) || s.Word != "" {
+			w.Errorf("in order %d of its ids it stands %s", i+1, words(s))
+		}
+		left := fine(again(a))
+		left.Gone = true
+		w.take(left)
+	}
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 5 {
+		w.Errorf("behind %d questions the budget counts %d emails, want the five of his day", len(ids), u.Used)
+	}
+}
+
+// ONE EMAIL IS ONE OF A DAY FOR HOWEVER MANY AGENTS IT IS BROUGHT, also where it names another id each time that
+// nobody knows, and whether a model was asked about it or the same words had their word before. Or it would use up
+// its writer's day by itself, and that of everybody new at his domain.
+//
+// Mutation: have a row count as the ids say that this copy names, or take the key over from what costs a budget alone.
+func oneEmailIsOneForWhomeverItIsBrought(w *world) {
+	for i, word := range []email.Word{email.WordFine, email.WordSpam} {
+		at := fmt.Sprintf("@college%d.example", i)
+		first := w.mail(outsider("one"+at), "maya")
+		same := w.mail(first.Writer, "maya")
+		same.Copy, same.Subject = first.Copy, first.Subject
+		w.take(says(first, word))
+		for _, a := range []email.Arrival{first, same} {
+			for _, agent := range tenAgents {
+				a = again(a)
+				a.To, a.Refers = []email.Target{{Agent: agent}}, []string{fmt.Sprintf("%d@nowhere.example", w.next())}
+				if s := w.take(a); s.Word != word || s.State == email.StateChecked {
+					w.Fatalf("%s: brought for %s as well it is %s", word, agent, words(s))
+				}
+			}
+		}
+		for _, who := range []string{"one", "two"} {
+			if s := w.look(w.mail(outsider(who+at), "maya")); s.Room.May != email.MayYes {
+				w.Errorf("%s: behind two emails for ten agents one more of %s%s stands %s", word, who, at, words(s))
+			}
+		}
 	}
 }
 

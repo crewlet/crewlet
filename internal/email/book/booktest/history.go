@@ -147,11 +147,10 @@ type history struct {
 	ours  map[uuid.UUID]*sent
 	went  map[string]int // of a day, how many emails of ours went out for the first time
 	outs  map[string]int // and how many of them went to an outsider who had written
-	// judged is of a day which letters a server had judged, and counted which of them a budget ever had, each with
-	// how often emails were deleted before: one that comes again after that is a new one for the book.
-	judged  map[string]map[[2]int]bool
-	counted map[[2]int]bool
-	deleted int
+	// judged is of a day which questions a server had judged, and counted which of them a budget ever had.
+	judged  map[string]map[question]bool
+	counted map[question]bool
+	deleted int                     // how often emails were
 	had     map[uuid.UUID]time.Time // when an agent first had an outsider's email
 
 	before map[uuid.UUID]email.Message // the book before the last step
@@ -163,9 +162,25 @@ type history struct {
 type letter struct {
 	n       int
 	arrival email.Arrival
+	more    bool               // each time it is brought it names one email more, which nobody knows
 	word    email.Word         // what the models say to it; none: they work and say nothing
 	heard   map[string]string  // of an agent that it is for, what the server that brings it heard
 	refused map[string]refusal // and what it was refused with
+}
+
+// question is what an email counts as: a letter, and how often emails were deleted before, since one that comes
+// again after that is a new one for the book. One that names others each time counts with what is read before it.
+type question struct {
+	letter, deleted int
+	before          [sha256.Size]byte // [email.Joined.Before]
+}
+
+func (h *history) question(l *letter, s email.Standing) question {
+	q := question{letter: l.n, deleted: h.deleted}
+	if l.more {
+		q.before = s.Joins.Before
+	}
+	return q
 }
 
 // refusal is the line that an email was refused with, and what the conversations that it goes on with
@@ -255,8 +270,8 @@ type run struct {
 func newHistory(w *world, busier bool) *history {
 	h := &history{world: w, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
 		worked: map[string]bool{}, runs: map[string]*run{}, texts: map[string]text{}, taken: map[uuid.UUID]*taken{},
-		ours: map[uuid.UUID]*sent{}, went: map[string]int{}, outs: map[string]int{}, judged: map[string]map[[2]int]bool{},
-		counted: map[[2]int]bool{}, had: map[uuid.UUID]time.Time{}, before: map[uuid.UUID]email.Message{}}
+		ours: map[uuid.UUID]*sent{}, went: map[string]int{}, outs: map[string]int{}, judged: map[string]map[question]bool{},
+		counted: map[question]bool{}, had: map[uuid.UUID]time.Time{}, before: map[uuid.UUID]email.Message{}}
 	if busier { // so that a writer and a domain come to their own limits before the company does
 		w.set(func(l *book.Limits) { l.Received, l.Sent = day(80), day(60) })
 		return h
@@ -304,6 +319,10 @@ func (h *history) step(what byte, a, b int) {
 	server := a % 2
 	switch what % 16 {
 	case 0, 1:
+		if what/16%8 == 7 {
+			h.burst(int(what/16), a, b)
+			return
+		}
 		if l := h.letter(int(what/16), a, b); h.bring(l, l.arrival.To, b%2) && what%16 == 1 {
 			h.finish(b%2, len(h.hands[b%2])-1, a/2)
 			if h.look(b%2, 0, a) { // a server looks again whenever something is new
@@ -375,6 +394,20 @@ func (h *history) dies(server int) {
 
 // ---- outside ---- //
 
+// burst has somebody write four emails at once, each of which is brought for one agent after another and names one
+// email more each time, which nobody knows.
+func (h *history) burst(way, a, b int) {
+	for range 4 {
+		l := h.letter(way, a, b)
+		l.more = true
+		for _, to := range l.arrival.To {
+			if h.bring(l, []email.Target{to}, b%2) {
+				h.finish(b%2, len(h.hands[b%2])-1, a/2)
+			}
+		}
+	}
+}
+
 // letter has somebody write. In half of the ways it comes from himself, in others from one of many at
 // tom's domain, or as a copy that shows to be for the company.
 func (h *history) letter(way, a, b int) *letter {
@@ -386,6 +419,9 @@ func (h *history) letter(way, a, b int) *letter {
 		from = site("shop.example")
 	}
 	to := [][]string{{"maya"}, {"maya"}, {"maya"}, {"ben"}, {"maya", "ben"}}[a/6%5]
+	if way%8 == 7 {
+		to = []string{"maya", "ben"}
+	}
 	l := &letter{n: len(h.letters) + 1, arrival: h.mail(from, to...), heard: map[string]string{}, refused: map[string]refusal{},
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
 	l.arrival.Postmaster = b/7%6 == 5
@@ -460,13 +496,14 @@ func (h *history) bring(l *letter, to []email.Target, server int) bool {
 		return &job{run: func(choice int) *job {
 			a.Gone = choice%5 == 4
 			h.call(book.VerbTake, uuid.Nil)
-			if h.judged[h.today()] == nil {
-				h.judged[h.today()] = map[[2]int]bool{}
-			}
-			is, before := [2]int{l.n, h.deleted}, h.used("", book.CounterReceived, "day").Used
-			h.judged[h.today()][is] = true
+			before := h.used("", book.CounterReceived, "day").Used
 			s, err := h.book.Take(h.Context(), a)
 			h.mine(err, "take")
+			if h.judged[h.today()] == nil {
+				h.judged[h.today()] = map[question]bool{}
+			}
+			is := h.question(l, s)
+			h.judged[h.today()][is] = true
 			h.tell("server %d takes email %d, its sender still there: %v: %s", server+1, l.n, !a.Gone, words(s))
 			if h.used("", book.CounterReceived, "day").Used > before {
 				if h.counted[is] && len(a.Looks) == 0 {
@@ -475,16 +512,20 @@ func (h *history) bring(l *letter, to []email.Target, server int) bool {
 				h.counted[is] = true
 			}
 			h.shutOut(l, s)
+			h.fullDay(l, s)
 			h.wasTaken(l, to[0].Agent, s)
 			return answer(s)
 		}}
 	}
 	h.take(server, &job{run: func(int) *job {
 		a := again(l.arrival)
-		a.To = to
+		if a.To = to; l.more {
+			a.Refers = append(slices.Clone(a.Refers), fmt.Sprintf("%d@nobody.example", h.next()))
+		}
 		s, err := h.book.Look(h.Context(), a)
 		h.mine(err, "look")
 		h.shutOut(l, s)
+		h.fullDay(l, s)
 		switch {
 		case s.State != "" && s.State != email.StateChecked:
 			h.wasTaken(l, to[0].Agent, s)
@@ -526,6 +567,33 @@ func (h *history) shutOut(l *letter, s email.Standing) {
 	}
 	if against < 3 {
 		h.breaks("email %d hears that its writer is shut out, and %d speak against it", l.n, against)
+	}
+}
+
+// fullDay holds the word that a day is full to as many others that were judged on it: five of the writer's, or
+// what his domain has together, of which a copy has a part, or all strays.
+func (h *history) fullDay(l *letter, s email.Standing) {
+	most, near := 5, func(o *letter) bool {
+		return o.arrival.Writer.Address == l.arrival.Writer.Address && o.sure() >= l.sure()
+	}
+	switch {
+	case h.wasSetBack || s.Room.Limit != book.LimitWriter && s.Room.Limit != book.LimitDomain:
+		return
+	case s.Room.Limit == book.LimitDomain && l.arrival.Stray:
+		most, near = 10, func(o *letter) bool { return o.arrival.Stray }
+	case s.Room.Limit == book.LimitDomain:
+		most, near = []int{signed: 5, listed: 8, himself: 10}[l.sure()], func(o *letter) bool {
+			return o.arrival.Writer.Address.Domain() == l.arrival.Writer.Address.Domain()
+		}
+	}
+	others := 0
+	for q := range h.judged[h.today()] {
+		if o := h.letters[q.letter-1]; q != h.question(l, s) && near(o) && (l.arrival.Stray || !o.arrival.Stray) {
+			others++
+		}
+	}
+	if others < most {
+		h.breaks("email %d hears %s, and %d others were judged today, want %d", l.n, s.Room.Limit, others, most)
 	}
 }
 
