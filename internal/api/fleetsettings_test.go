@@ -28,6 +28,19 @@ type fakeFleetSettings struct {
 	changed engine.FleetSettingsChanged
 	refuses error
 	asked   []engine.FleetSettingsChange
+	comes   engine.StoreGivenUp // what it comes to that a store is given up
+	gone    []storeGone
+}
+
+// storeGone is a store that somebody gives up, or asks about.
+type storeGone struct {
+	store string
+	check bool
+}
+
+func (f *fakeFleetSettings) GiveUp(_ context.Context, store string, check bool) (engine.StoreGivenUp, error) {
+	f.gone = append(f.gone, storeGone{store, check})
+	return f.comes, f.refuses
 }
 
 func (f *fakeFleetSettings) Said(context.Context) (engine.FleetSettingsSaid, error) {
