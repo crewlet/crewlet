@@ -66,6 +66,42 @@ func TestARunStoppedAtAStepIsToldWhatItMayDoNow(t *testing.T) {
 	}
 }
 
+// WHAT THEY CHOSE AND WHAT THEY SAID ARE READ TOGETHER, though the two are kept apart: a held call's choice in what
+// became of it, and a step's before the words. A chat reply's are fenced as one.
+//
+// Mutation: tell a step's run the words alone, or give a held call's choice for something that they said.
+func TestARunReadsWhatTheyChoseWithWhatTheySaid(t *testing.T) {
+	t.Parallel()
+	const chosen, note = "Chosen option: Deny (`deny`).", "Ask me on Monday."
+	step := prompted(sandbox.PromptStep, sandbox.PromptDeny, note)
+	step.Chosen = chosen
+	held := runner.Asked{Question: "May swe call vendor_post?", Chosen: chosen, By: "founder", BoxKept: true,
+		Held: &runner.HeldCall{Tool: "vendor_post", Choice: sandbox.HeldDeny}}
+	noted := held
+	noted.Answer = note
+	for name, c := range map[string]struct {
+		asked runner.Asked
+		want  string
+		never string
+	}{
+		"a step, with a note":         {step, "founder answered: " + chosen + "\n\n" + note, "They said"},
+		"a held call, without a word": {held, "founder denied it.", "They said"},
+		"a held call, with a note":    {noted, "They said: " + note, chosen},
+	} {
+		for read, tell := range map[string]func(provenance.Boundary) string{"its session's next prompt": c.asked.Continuation, "a fresh run's brief": c.asked.Reseed} {
+			if got := tell(provenance.NewBoundary()); !strings.Contains(got, c.want) || strings.Contains(got, c.never) {
+				t.Errorf("%s, %s: want %q in it and never %q:\n%s", name, read, c.want, c.never, got)
+			}
+		}
+	}
+	label := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
+	step.Label = &label
+	b := provenance.NewBoundary()
+	if got, want := step.Continuation(b), label.Fence(b, chosen+"\n\n"+note); !strings.Contains(got, want) {
+		t.Errorf("a chat reply is told as\n%s\nwant in it\n%s", got, want)
+	}
+}
+
 // THE CALL THAT GOES THROUGH IS THE ONE THAT WAS ASKED ABOUT, so the run is told to make
 // it exactly: the same call again where its session holds it, and the input shown where a
 // fresh run knows it from nowhere else.

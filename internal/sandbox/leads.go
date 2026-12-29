@@ -164,6 +164,10 @@ type LeadAnswer struct {
 	Words string `json:"words"`
 	Cut   int    `json:"cut"`
 
+	// Chosen is what a person chose of an approval, in the engine's words ([AskedRun.Chosen]): Words is then
+	// what they said themselves, "" for nothing, and all of the answer that anybody may take for an order.
+	Chosen string `json:"chosen"`
+
 	// By is who answered, "" where the reply's route did not say; Label who
 	// wrote the words, as a chat reply's fence labelled them or as the
 	// delegates who denied a held call, nil for a person's answer by turn
