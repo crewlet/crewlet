@@ -985,8 +985,8 @@ func TestASpentEmailBudgetTellsTheAdmins(t *testing.T) {
 		said = append(said, n.Subject.Seat+"/"+n.Subject.Name+": "+n.Title)
 	}
 	if want := []string{"/received-day-2026-12-29: No more emails come in today",
-		"ben/outsiders-received-day-2026-12-29-ben: No more emails from outsiders come in for ben today",
-		"maya/new-sent-day-2026-12-29-maya: No more emails from new writers come in for maya today"}; !slices.Equal(said, want) || unread {
+		"maya/new-sent-day-2026-12-29-maya: No more emails from new writers come in for maya today",
+		"ben/outsiders-received-day-2026-12-29-ben: No more emails from outsiders come in for ben today"}; !slices.Equal(said, want) || unread {
 		t.Errorf("the notices are %q (the emails unread: %t), want %q", said, unread, want)
 	}
 	if spent, unread := answer(emailBudgets{err: errors.New("the store blinked")}); len(spent) != 0 || !unread {
