@@ -42,9 +42,10 @@ func siteAddress(keys *emaildomain.Keys, domain, agent, site string) (mailtext.A
 	return email.Private(agent, keys.Private("site", agent, strings.ToLower(site)), domain)
 }
 
-// privateLetters are the letters that nobody can guess in the private addresses that c lists now, small
-// and large, since a mail server takes either: with them anybody has the address, and the names of the
-// agents are no secret. Where c lists none the key they are made with is not asked for.
+// privateLetters are the letters that nobody can guess in the private addresses that c lists now: with them
+// anybody has the address, and the names of the agents are no secret. They are small ones, which
+// [mailout.Faults] finds in any case, as a mail server takes them. Where c lists none the key they are made
+// with is not asked for.
 func (e *Engine) privateLetters(ctx context.Context, c *Company) (letters []string, err error) {
 	listed := c.Config.Email
 	if len(listed.Systems)+len(listed.Signups) == 0 {
@@ -55,8 +56,7 @@ func (e *Engine) privateLetters(ctx context.Context, c *Company) (letters []stri
 		return nil, err
 	}
 	add := func(private mailtext.Address, err error) error {
-		of := private.Local()[strings.LastIndexByte(private.Local(), '.')+1:]
-		letters = append(letters, of, strings.ToUpper(of))
+		letters = append(letters, private.Local()[strings.LastIndexByte(private.Local(), '.')+1:])
 		return err
 	}
 	for _, s := range listed.Systems {

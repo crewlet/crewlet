@@ -659,9 +659,10 @@ func TestAFirstEmailGoesToAnAddressThatTheAgentWasGiven(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
-		// Nobody was home at the first try, and the run that hears of it has read nothing.
+		// Nobody was home at the first try, and the run that hears of it has read nothing. What the first run
+		// went by was somebody's email, which is no source that is kept with its own.
 		turn := plain(m)
-		turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Tom: " + to})
+		turn.Answers().Note(turnctx.Answer{Tool: builtin.ReadEmailTool, Output: "Tom: " + to})
 		m.checkedAs(email.WordSend, turn, firstTo(to, "We need forty rungs."))
 		m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateUndelivered})
 		again := m.checkedAs(email.WordSend, m.turnOf(m.ours()[0]), map[string]any{"text": "We still need forty rungs."})
@@ -670,6 +671,56 @@ func TestAFirstEmailGoesToAnAddressThatTheAgentWasGiven(t *testing.T) {
 		}
 		m.arrives(plain(m), firstTo("lena@example.com", "Lunch is at 12."))
 	})
+}
+
+// NOTHING LEAVES IN THE ADDRESS OF A FIRST EMAIL THAT NOBODY GAVE THE AGENT, and no secret whoever gave it:
+// another agent that asks for the email, the agent itself in what it proposed, or a tool that says again what
+// it was asked. A page that has the end of an address has not all of it.
+//
+// Mutation: look for a secret only where nothing names the address, or take the tool's answer for a page
+// because it has an address that a page has.
+func TestNothingLeavesInTheAddressOfAFirstEmail(t *testing.T) {
+	t.Parallel()
+	const secret, nowhere = "A password, a key or a token stands in the address", "stands in nothing that Crewlet has seen you read"
+	const held, told, login = "acme-smtp-password-77|tom@parts.example.com", "jane.doe.owes.900|tom@parts.example.com", "orders@parts.example.org"
+	searched := func(query string) func(m *mails) *turnctx.Turn {
+		return func(m *mails) *turnctx.Turn {
+			turn := m.askedBy("founder", "Ask Tom for forty rungs.")
+			turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Suppliers: tom@parts.example.com", OnlyReads: true})
+			turn.Answers().Note(turnctx.Answer{Tool: "search_work_items", Args: map[string]any{"query": query},
+				Output: "No work item has '" + query + "'.", OnlyReads: true})
+			return turn
+		}
+	}
+	for name, c := range map[string]struct {
+		turn     func(m *mails) *turnctx.Turn
+		to, says string // what the agent hears, and nothing where the email leaves
+	}{
+		"a secret that another agent named": {func(m *mails) *turnctx.Turn { return m.askedBy("agent-ceo", "Write to "+held) }, held, secret},
+		"a secret that the agent had proposed": {func(m *mails) *turnctx.Turn {
+			turn := m.askedBy("founder", "Yes.")
+			turn.Asked = types.TurnAsked{Asked: types.Asked{Order: "founder, one of the company's people: Yes.", Proposed: "Shall I write to " + held + "?"}}
+			return turn
+		}, held, secret},
+		"a secret that a tool said again":         {searched(held), held, secret},
+		"words of its own that a tool said again": {searched(told), told, nowhere},
+		"a login that somebody named":             {func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Write to "+login) }, login, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				turn, args := c.turn(m), firstTo(c.to, "We need forty rungs.")
+				if c.says == "" {
+					m.arrives(turn, args)
+					return
+				}
+				if res := m.call(turn, builtin.SendEmailTool, args); !res.Failed || !strings.Contains(res.Output, c.says) || len(m.ours()) != 0 {
+					t.Errorf("%s answers %+v, want %q", c.to, res, c.says)
+				}
+			})
+		})
+	}
 }
 
 // THE CHECK OF A FIRST EMAIL IS SHOWN WHAT ITS SUBJECT RESTS ON TOO, of a page that is too long to be

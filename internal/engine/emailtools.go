@@ -106,9 +106,9 @@ func (e *Engine) secretsNotIn(ctx context.Context, c *Company, house mailout.Hou
 	if err != nil {
 		return nil, fmt.Errorf("engine: make the private addresses that no email may hold: %w", err)
 	}
-	said := strings.Join([]string{house.Company, house.Domain, house.Contact, house.Footer}, "\n")
+	said := strings.ToLower(strings.Join([]string{house.Company, house.Domain, house.Contact, house.Footer}, "\n"))
 	values := slices.Collect(maps.Values(stored.Values))
 	return append(slices.DeleteFunc(append(values, redact.Lines(values)...), func(v string) bool {
-		return len(v) < shortestSecret || strings.Contains(said, v)
+		return len(v) < shortestSecret || strings.Contains(said, strings.ToLower(v))
 	}), private...), nil
 }

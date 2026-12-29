@@ -144,9 +144,9 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 // there, nor is a word that is too short to be one. A line of a longer one is as much of a secret:
 // an agent that quotes a key from a file rarely has all of it.
 //
-// Mutation: read the secrets once, go on without them, count the contact, ask for no length, look
-// for a secret of many lines as a whole, leave a subject out, of the email to a colleague alone too, or
-// leave out the address of a first email.
+// Mutation: read the secrets once, go on without them, count the contact, or count it in another case, ask for
+// no length, look for a secret of many lines as a whole, leave a subject out, of the email to a colleague alone
+// too, or leave out the address of a first email.
 func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	t.Parallel()
 	_, cipher := testKeyring(t)
@@ -166,6 +166,7 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	keep("WORKDAY", "Monday")
 	keep("SHIPPING_KEY", "the first line of the key\nits second line\nMonday\n"+c.Config.Email.Contact+"\n")
 	keep("ONE_LINE", "kept with the end of its line\n")
+	keep("IMPRINT", "acme ltd, https://example.com/imprint")
 
 	in := emailToSWE(t, 1)
 	answer := email.Message{ID: uuid.New(), Agent: "maya", Out: true, Kind: email.KindAnswer, Party: in.Writer,
@@ -175,6 +176,7 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 		"In the file I see:\nits second line\nIs that of use?":                                     true,
 		"It is kept with the end of its line.":                                                     true,
 		"We are there on Monday. See https://example.com/contact and https://example.com/imprint.": false,
+		"We are Acme Ltd, https://example.com/imprint.":                                            false,
 	} {
 		finished, faults, err := e.finishEmail(t.Context(), answer, text, nil)
 		if err != nil || (len(faults) > 0) != isSecret || (finished == nil) != isSecret {
@@ -186,28 +188,27 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	}
 
 	// Of an email that answers nobody the agent wrote the subject as well, and chose the address of one
-	// that goes to somebody outside. What only the agent says that it read makes an address no better.
+	// that goes to somebody outside. That it was seen to read a secret makes that no address.
 	keep("SHOP_LOGIN", "shop@parts.example")
 	for _, c := range []struct {
 		kind        email.Kind
 		to, subject string
-		read        email.Source
+		read        string
 		says        string // "" for one that may leave
 	}{
-		{email.KindFirst, "ann@parts.example", "Try correct horse battery", email.Source{Text: "ann@parts.example"}, "stands where the mark is"},
-		{email.KindColleague, "ann@parts.example", "Try correct horse battery", email.Source{}, "stands where the mark is"},
-		{email.KindFirst, "ann@parts.example", "An order", email.Source{Text: "ann@parts.example"}, ""},
-		{email.KindFirst, "ann@parts.example", "An order", email.Source{}, "stands in nothing that Crewlet has seen you read"},
-		{email.KindColleague, "ann@parts.example", "An order", email.Source{}, ""},
-		{email.KindFirst, "Swordfish-2026@evil.example", "An order", email.Source{Text: "Swordfish-2026@evil.example"}, "stands in the address"},
-		{email.KindFirst, "ann@swordfish-2026.evil.example", "An order", email.Source{Text: "ann@Swordfish-2026.evil.example"}, "stands in the address"},
-		{email.KindFirst, "shop@parts.example", "An order", email.Source{Text: "Orders: shop@parts.example"}, "stands in the address"},
-		{email.KindFirst, "shop@parts.example", "An order", email.Source{Text: "Orders: shop@parts.example", Seen: true}, ""},
+		{email.KindFirst, "ann@parts.example", "Try correct horse battery", "ann@parts.example", "stands where the mark is"},
+		{email.KindColleague, "ann@parts.example", "Try correct horse battery", "", "stands where the mark is"},
+		{email.KindFirst, "ann@parts.example", "An order", "ann@parts.example", ""},
+		{email.KindFirst, "ann@parts.example", "An order", "", "stands in nothing that Crewlet has seen you read"},
+		{email.KindColleague, "ann@parts.example", "An order", "", ""},
+		{email.KindFirst, "Swordfish-2026@evil.example", "An order", "Swordfish-2026@evil.example", "stands in the address"},
+		{email.KindFirst, "ann@swordfish-2026.evil.example", "An order", "ann@Swordfish-2026.evil.example", "stands in the address"},
+		{email.KindFirst, "shop@parts.example", "An order", "Orders: shop@parts.example", ""},
 	} {
 		keep("OTHER_PASSWORD", "Swordfish-2026")
 		begins := answer
 		begins.Kind, begins.Subject, begins.Party.Address = c.kind, c.subject, mailAddress(t, c.to)
-		finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", []email.Source{c.read})
+		finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", []email.Source{{Text: c.read, Seen: true}})
 		if err != nil || (finished == nil) != (c.says != "") || !strings.Contains(strings.Join(faults, "\n"), c.says) || len(faults) > 1 ||
 			strings.Contains(strings.ToLower(strings.Join(faults, " ")), "swordfish") {
 			t.Errorf("a %s to %s about %q is made into %q, with the faults %q, %v; want %q", c.kind, c.to, c.subject, finished, faults, err, c.says)
@@ -228,8 +229,8 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 }
 
 // AN AGENT'S PRIVATE ADDRESS IS NOBODY'S TO KNOW, so none that a listed system or a site was given leaves in
-// an email: not one of another agent's, not without its domain or in capitals, and not as a part of the
-// address that somebody is written to at. One that is listed no more is none. Where the key is not to be
+// an email: not one of another agent's, not without its domain, not in capitals or some of them, and not as a
+// part of the address that somebody is written to at. One that is listed no more is none. Where the key is not to be
 // read nothing is made, and a company that lists nobody has no need of it.
 //
 // Mutation: leave out the systems, the sites or the other agents, or go on without the key.
@@ -260,7 +261,9 @@ func TestNoPrivateAddressLeavesInAnEmail(t *testing.T) {
 		local, _, _ := strings.Cut(address, "@")
 		_, letters, _ := strings.Cut(local, ".")
 		first.Party.Address = mailAddress(t, "ann@"+letters+".evil.example")
-		if !stops(answer, "Write to "+address+".") || !stops(answer, "It is "+strings.ToUpper(local)) || !stops(answer, "Mine ends in "+letters) || !stops(first, "Hello") {
+		mixed := strings.ToUpper(local[:len(local)-4]) + local[len(local)-4:]
+		if !stops(answer, "Write to "+address+".") || !stops(answer, "It is "+strings.ToUpper(local)) || !stops(answer, "It is "+mixed) ||
+			!stops(answer, "Mine ends in "+letters) || !stops(first, "Hello") {
 			t.Errorf("%s leaves", address)
 		}
 	}

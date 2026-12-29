@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"mime/quotedprintable"
 	"net/mail"
 	"regexp"
@@ -41,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -69,6 +71,9 @@ type mails struct {
 	said   map[string][]builtin.Said // to each run since it began, by its turn
 }
 
+// keptSecrets are in the secret store of that company: a password, and the login of a shop.
+var keptSecrets = []string{"acme-smtp-password-77", "orders@parts.example.org"}
+
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
 func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 	house := mailout.House{Company: "Nimbus", Domain: "agents.example.com", Contact: "https://nimbus.example/help"}
@@ -80,9 +85,9 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 			}
 			var faults []string
 			if m.Kind == email.KindFirst {
-				faults = mailout.AddressFaults(m.Party.Address, given, nil)
+				faults = mailout.AddressFaults(m.Party.Address, given, keptSecrets)
 			}
-			if faults = append(faults, mailout.Faults(written, given, nil)...); len(faults) > 0 {
+			if faults = append(faults, mailout.Faults(written, given, redact.NewKnown(keptSecrets, math.MaxInt))...); len(faults) > 0 {
 				return nil, faults, nil
 			}
 			finished, err := mailout.Compose(house, m, text)

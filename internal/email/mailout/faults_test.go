@@ -62,6 +62,29 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 	}
 }
 
+// WHAT IS KEPT IN SMALL LETTERS IS FOUND IN ANY CASE, since a private address opens the same door in capitals and
+// in some of them. With a capital in it a secret is another one in small letters, and may be a word of every day.
+//
+// Mutation: look for it as it is written, in capitals alone, or for every secret in any case.
+func TestASecretInSmallLettersIsFoundInAnyCase(t *testing.T) {
+	t.Parallel()
+	held := redact.NewKnown([]string{"k7f3q9m2ab", "Production"}, math.MaxInt)
+	for text, leaves := range map[string]bool{
+		"Écris à system.K7F3Q9M2AB@agents.example.com": false,
+		"It ends in K7f3q9m2AB.":                       false,
+		"It is in production.":                         true,
+		"It is in Production.":                         false,
+	} {
+		if faults := mailout.Faults(text, nil, held); (len(faults) == 0) != leaves {
+			t.Errorf("%q has the faults %q", text, faults)
+		}
+	}
+	faults := mailout.Faults("Écris à system.K7f3Q9m2ab@agents.example.com", nil, held)
+	if len(faults) != 1 || !strings.Contains(faults[0], "Écris à system.[REDACTED:secret]") {
+		t.Errorf("the agent can't find the place by %q", faults)
+	}
+}
+
 // A SECRET IS LOOKED FOR IN EVERY FORM THAT THE WORDS HAVE, which are not quite what the agent wrote: a
 // subject has one blank where there were several signs that are none, a line ends in two signs on the
 // way, and nobody sees the sign that an alphabet needs.

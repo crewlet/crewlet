@@ -41,8 +41,9 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 		return []string{fmt.Sprintf("The text has %d bytes, and an email holds %d. Shorten it.", len(text), MaxText)}
 	}
 	// One that Crewlet holds is looked for in every form that the words leave in, since what is
-	// left out or put in between can part a secret or make one whole.
-	ours := func(as string) int { return heldAt(as, held) }
+	// left out or put in between can part a secret or make one whole. Of small letters alone it is
+	// found in any case: an address or a number to the base 16 is the same one in capitals.
+	ours := func(as string) int { return min(heldAt(as, held), heldAt(inSmall(as), held)) }
 	for _, faults := range [][]string{
 		secretFaults(text, func(as string) int { return min(shapeAt(as), ours(as)) }),
 		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours), // as its lines end on the way
@@ -65,6 +66,17 @@ func allSeen(text string) string {
 		}
 		return r
 	}, text)
+}
+
+// inSmall is text with small letters for its capitals, byte for byte, those of other alphabets as they are.
+func inSmall(text string) string {
+	low := []byte(text)
+	for i, b := range low {
+		if 'A' <= b && b <= 'Z' {
+			low[i] += 'a' - 'A'
+		}
+	}
+	return string(low)
 }
 
 // secretFaults is a sentence for each line of text that a secret begins in, as firstAt finds
