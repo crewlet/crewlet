@@ -177,10 +177,12 @@ func (s *realMailServer) brings(ctx context.Context, first string) error {
 // AN EMAIL COMES ALL THE WAY IN: from another mail server, over a real socket at this server's port, through
 // the processes behind their walls, past the door, the proof and both checks, and into the company's
 // log and its files, before the other server hears a yes. All tests of a mail server have said yes
-// first, by themselves. Once the node is gone its port is, too.
+// first, by themselves. The line that the server puts on top of the letter has its own name, and not the
+// mail domain. Once the node is gone its port is, too.
 //
 // Mutations, each red: say yes before the book has it; leave the port's worker out of
-// Engine.emailWorkers, or a test of the machine out of Engine.emailTests.
+// Engine.emailWorkers, or a test of the machine out of Engine.emailTests; have the server answer by
+// another name in Engine.emailProcessOptions.
 func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	t.Parallel()
 	s := aRealMailServer(t, &promptModel{word: "fine"})
@@ -214,7 +216,8 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if kept, err := io.ReadAll(file); err != nil || !strings.HasSuffix(string(kept), theLetter) {
+	kept, err := io.ReadAll(file)
+	if top, whole := strings.CutSuffix(string(kept), theLetter); err != nil || !whole || !strings.Contains(top, "\r\n\tby mx.agents.example.com with ") {
 		t.Errorf("of what was sent the company keeps %q, %v", kept, err)
 	}
 	counted := map[string]uint64{}
