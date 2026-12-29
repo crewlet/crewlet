@@ -20,7 +20,7 @@ import (
 // from `-company` or `-import-company` is answered to nobody, so this is its
 // only report. Only the company's own advisories: dangling references,
 // admission rules and Tier A warnings each log under their own name
-// ([warnTiers]), and repeating them here would warn twice about one fact.
+// ([Engine.warnTiers]), and repeating them here would warn twice about one fact.
 //
 // The fields are `crewlet run`'s Tier A advisories' (`config` names the tier,
 // so one query finds both), plus the revision, the epoch, and the seat or unit.

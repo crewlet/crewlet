@@ -475,6 +475,7 @@ is rows now, each a key of its own and each held to
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 | the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 11,408 bytes |
+| how far the node is with the record of where the company's files are, and why it can't use a store that this names, at most 3 | `files_status.<node>` | 1,800 bytes |
 
 The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
@@ -482,7 +483,8 @@ beside the machine's, which has no room for them, and the alarms one of their
 own, which no other row has room for: written where none stands too, so a reader
 tells that from a node that has judged none. The node's part in email has a row for
 the same want of room, written in a company without email too, since a record without
-one is a build that knows nothing of it. Each width is every text at exactly
+one is a build that knows nothing of it. How far it is with the files has one for that
+reason, and since it moves while they do, when the own row stands still. Each width is every text at exactly
 its bound as stored, which plain text past it reaches and escaped text never
 passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
