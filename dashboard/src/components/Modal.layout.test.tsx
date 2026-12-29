@@ -191,6 +191,18 @@ test.each([
   }
 });
 
+// THE KIT DRAWS A SHEET'S SUBTITLE AS ITS BODY'S FIRST LINE. Mutation: leave a flush body's line
+// without an inset, and its first letter stands on the sheet's edge.
+test("a flush sheet's first line stands off the edges, as the rest of it does", () => {
+  const { body } = draw(dialog({ flush: true, variant: "sheet", subtitle: "What it is" }));
+  const line = document.createRange();
+  line.selectNodeContents([...body.children].find((el) => el.textContent === "What it is")!);
+  const words = line.getBoundingClientRect();
+  const { left, top } = body.getBoundingClientRect();
+  expect(words.left - left).toBeGreaterThanOrEqual(16);
+  expect(words.top - top).toBeGreaterThanOrEqual(8);
+});
+
 /** The colour that the window shows at each point. */
 async function shownAt(...points: [x: number, y: number][]): Promise<string[]> {
   const image = new Image();
