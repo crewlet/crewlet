@@ -1089,27 +1089,27 @@ func (t *arriving) speaks(r Row) bool {
 
 // stop notes on an email that the check stopped whom it may shut out, as the last of too many different ones:
 // everybody new at its writer's domain where he pays for it ([arriving.paysForDomain]), or him alone. THE NOTE IS
-// ONLY THE SIGN TO COUNT AGAIN for whoever comes next ([arriving.shutOut]). So it doesn't ask how sure each of them
-// is to be his, or their order would decide. A stray shuts nobody else out. Nobody of the company's own and no
+// ONLY THE SIGN TO COUNT AGAIN for whoever comes next ([arriving.shutOut]). So it doesn't ask whom each of them
+// speaks against, or their order would decide. A stray shuts nobody else out. Nobody of the company's own and no
 // listed system is ever shut out.
 func (t *arriving) stop(r *Row) error {
 	if r.Shuts != ShutsNobody || t.a.Writer.Who != email.WhoOutsider {
 		return nil
 	}
-	isLast := func(p Pick, counts func(o Row) bool) (bool, error) {
+	isLast := func(p Pick) (bool, error) {
 		p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
 		rows, err := t.pick(p)
 		if err != nil {
 			return false, err
 		}
-		return different(append(rows, *r), func(o Row) bool { return t.l.fresh(o.Asked, stoppedWithin) && counts(o) }) >= stoppedEmails, nil
+		return different(append(rows, *r), func(o Row) bool { return t.l.fresh(o.Asked, stoppedWithin) }) >= stoppedEmails, nil
 	}
 	pays, err := t.paysForDomain()
 	if err != nil {
 		return err
 	}
 	if pays && !t.a.Stray {
-		if pays, err = isLast(Pick{Column: ColumnDomain, Key: r.Keys.Domain}, wasNew); err != nil {
+		if pays, err = isLast(Pick{Column: ColumnDomain, Key: r.Keys.Domain}); err != nil {
 			return err
 		}
 		if pays {
@@ -1117,7 +1117,7 @@ func (t *arriving) stop(r *Row) error {
 			return nil
 		}
 	}
-	his, err := isLast(Pick{Column: ColumnWriter, Key: r.Keys.Writer}, func(Row) bool { return true })
+	his, err := isLast(Pick{Column: ColumnWriter, Key: r.Keys.Writer})
 	if his {
 		r.Shuts = ShutsWriter
 	}
@@ -1136,9 +1136,6 @@ func different(rows []Row, counts func(r Row) bool) int {
 	return len(asked)
 }
 
-// wasNew leaves out who had been answered when he wrote r: he pays for it alone.
-func wasNew(r Row) bool { return r.New }
-
 // shutOut is a no where the writer is shut out: three different emails that speak against this very one were
 // stopped within 30 days, the last of them in the seven until now. They are his own, or those of all new ones at
 // his domain if he pays for it now. So whoever was answered since, or has a domain that is known by now, is
@@ -1156,7 +1153,9 @@ func (t *arriving) shutOut() (email.Room, error) {
 		return his, err
 	}
 	theirs, err := t.shutBy(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain)},
-		func(r Row) bool { return r.Shuts == ShutsDomain }, func(r Row) bool { return wasNew(r) && t.speaks(r) })
+		func(r Row) bool { return r.Shuts == ShutsDomain }, func(r Row) bool {
+			return r.New && t.speaks(r) // whoever had been answered when he wrote it pays for it alone
+		})
 	if err != nil {
 		return email.Room{}, err
 	}
