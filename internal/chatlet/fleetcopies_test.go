@@ -405,6 +405,9 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 	p.returned(n)
 	for name := range p.holds(n) {
 		delete(p.given, name) // back in these rows: losing it again is a loss of its own
+		if !p.fresh[n.id] {
+			delete(p.voided, name) // so is what a database put back holds: whoever begins empty can take it from there
+		}
 		delete(p.open, name)
 	}
 	missing := p.missing(n)
