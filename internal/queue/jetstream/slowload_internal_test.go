@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
@@ -143,11 +144,17 @@ func TestAReturnGoesBackBehindMailThatLoadsSlowerThanAPoll(t *testing.T) {
 				t.Fatal(err)
 			}
 			ran := make(chan *events.Event, 8)
+			published, counted := make(chan struct{}), make(chan struct{})
 			if err := attach(q, topic, func(ctx context.Context, e *events.Event) queue.Result {
 				first := seen.Add(1) == 1
 				if first {
 					if err := q.Publish(ctx, topic, waiting); err != nil {
 						t.Errorf("publish the one that waits: %v", err)
+					}
+					close(published)
+					select {
+					case <-counted:
+					case <-ctx.Done():
 					}
 				}
 				ran <- e
@@ -160,6 +167,17 @@ func TestAReturnGoesBackBehindMailThatLoadsSlowerThanAPoll(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
+			// Every poll here is over at once, so it gives the broker no time to count the message: "none waits"
+			// would be its true word until it has.
+			select {
+			case <-published:
+			case <-ctx.Done():
+				t.Fatal("the first message never ran")
+			}
+			awaitConsumer(t, q, topic, "g", "the consumer to count the one that waits", func(info *jetstream.ConsumerInfo) bool {
+				return int(info.NumPending)+info.NumAckPending == 2
+			})
+			close(counted)
 			for i, want := range []*events.Event{passed, waiting, passed} {
 				select {
 				case e := <-ran:

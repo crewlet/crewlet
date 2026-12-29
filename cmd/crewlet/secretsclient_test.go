@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -1019,6 +1020,10 @@ func (c *nodeCompany) Reads(_ context.Context, names []string) (map[string][]str
 		}
 	}
 	return out, nil
+}
+
+func (*nodeCompany) SetupKeys(context.Context, []string) (map[string]connection.Setup, error) {
+	return nil, nil
 }
 
 func (c *nodeCompany) Reload(_ context.Context, summary string, _ iam.Actor,
