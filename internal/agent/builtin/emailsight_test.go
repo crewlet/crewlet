@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -111,26 +110,49 @@ func TestARunSaysThatItHoldsEmailsBeforeItGetsOne(t *testing.T) {
 }
 
 // AND BEFORE IT WRITES ONE: what it writes to somebody is an email of its agent's like any other, told
-// apart from one that it read, since whoever asked for it knows of it.
+// apart from one that it read, since whoever asked for it knows of it. FOR A COLLEAGUE'S EMAIL IT IS PART
+// OF THEIR CONVERSATION, where nobody else writes: a turn that said more there would be shown to no other
+// turn of it, and the agent would know nothing at their next email of what it had done for them.
+//
+// Mutation: say the same wherever it writes.
 func TestARunSaysThatItHoldsTheEmailThatItWrites(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		m := newMails(t)
-		turn := m.askedBy("founder", "Write to ben@client.example that the offer stands.")
-		args := map[string]any{"to": "ben@client.example", "subject": "The offer", "text": "It stands."}
-		m.failing("Holds", errors.New("no row can be written"))
-		if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalUnavailable || len(m.ours()) != 0 {
-			t.Fatalf("where the run can't say so, send_email answers %+v, and the book holds %+v", res, m.ours())
-		}
-		m.failing("", nil)
-		m.checkSays(email.WordSend, time.Second)
-		if res := m.call(turn, builtin.SendEmailTool, args); statusOf(t, res) != "on_its_way" {
-			t.Fatalf("send_email answers %+v", res)
-		}
-		if got := m.rows.of(turn.RunID); got != executorkeep.EmailWritten {
-			t.Errorf("the run says that it holds %q, want an email that it wrote", got)
-		}
-	})
+	const asks = "Write to ben@client.example that the offer stands."
+	for name, c := range map[string]struct {
+		turn func(m *mails) *turnctx.Turn
+		want executorkeep.EmailHeld
+	}{
+		"in chat": {func(m *mails) *turnctx.Turn { return m.askedBy("founder", asks) }, executorkeep.EmailWritten},
+		"in chat, beside one that it read": {func(m *mails) *turnctx.Turn {
+			in := m.comes(email.WhoOutsider, "What does a rung cost?")
+			turn := m.askedBy("founder", asks)
+			if res := m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": in.Thread.String()}); res.Failed {
+				t.Errorf("premise: read_email answers %+v", res)
+			}
+			return turn
+		}, executorkeep.EmailOfMany},
+		"in a colleague's email": {func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, asks)) },
+			executorkeep.EmailNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				turn, args := c.turn(m), firstTo("ben@client.example", "It stands.")
+				if c.want != executorkeep.EmailNone {
+					m.failing("Holds", errors.New("no row can be written"))
+					if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalUnavailable || len(m.ours()) != 0 {
+						t.Fatalf("where the run can't say so, send_email answers %+v, and the book holds %+v", res, m.ours())
+					}
+					m.failing("", nil)
+				}
+				m.arrives(turn, args)
+				if got := m.rows.of(turn.RunID); got != c.want {
+					t.Errorf("the run says that it holds %q, want %q", got, c.want)
+				}
+			})
+		})
+	}
 }
 
 // WHAT A SITE SENT IS TOLD APART, since it is for no other turn: the address is as private as the code.

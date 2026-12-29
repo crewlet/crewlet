@@ -1190,6 +1190,7 @@
   - `internal/sandbox.TestWhatADirectBoxPlacedInAPersonsHomeGoesWithIt`
   - `internal/executorkeep.TestAPastTurnIsShownByTheEmailsItHolds`
   - `internal/executorkeep.TestATurnHoldsEveryEmailItEverGot`
+  - `internal/executorkeep.TestWhatATurnWritesForAnEmailIsPartOfItsConversation`
   - `internal/executordomain.TestWhatATurnHoldsOfEmailsStaysOnItsRow`
   - `internal/executordomain.TestTheStatementShowsWhatTheCodeShows`
   - `internal/executordomain.TestAPastTurnThatHoldsEmailIsShownToWhoeverMaySeeThatEmail`
@@ -7309,7 +7310,8 @@ of it ([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-i
 **A conversation goes on from what its next turn may see.** Any other ended turn
 that held an email is neither told, continued nor absorbed, and is there for a turn
 that may. One that only wrote an email also goes on for the same requester, who
-asked for that email in it.
+asked for that email in it. One that wrote it for a colleague's email holds that
+conversation and nothing beside it, since nobody but them writes there.
 
 **Qwen Code's dream is handed none that holds an email**, whoever its run works
 for: its notes are read by every later turn, which no decision about one turn

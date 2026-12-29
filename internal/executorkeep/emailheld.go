@@ -54,6 +54,16 @@ func EmailOf(conversation string) EmailHeld {
 	return EmailHeld(conversation)
 }
 
+// EmailWrittenIn is what a turn of conversation holds once it began an email to somebody. IN AN EMAIL'S
+// CONVERSATION NO MORE THAN BEFORE: one person writes there, who asked for it or gets it. With a word of
+// its own beside that conversation the turn would hold several, which none of its next ones may see.
+func EmailWrittenIn(conversation string) EmailHeld {
+	if of := EmailOf(conversation); of != EmailNone {
+		return of
+	}
+	return EmailWritten
+}
+
 // Valid reports whether h is a word of this build.
 func (h EmailHeld) Valid() bool {
 	return slices.Contains([]EmailHeld{EmailNone, EmailWritten, EmailOfMany, EmailOfSite}, h) || h.isConversation()

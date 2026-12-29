@@ -374,7 +374,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
-		if no := t.deps.past().hold(ctx, turn, executorkeep.EmailWritten, tool); no != nil {
+		if no := t.deps.past().hold(ctx, turn, executorkeep.EmailWrittenIn(turn.ConversationKey), tool); no != nil {
 			return *no, nil
 		}
 	}

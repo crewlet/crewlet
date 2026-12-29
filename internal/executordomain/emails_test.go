@@ -295,8 +295,14 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 			t.Errorf("%s is told of %d sessions beside its head, want %d", tc.name, kept+got.SiblingsOmitted, want)
 		}
 	}
+	// WHAT IT WROTE TO SOMEBODY FOR BOB'S EMAIL IS PART OF BOB'S CONVERSATION, so his next email there goes on with it.
+	keep("wrote for bob's email", bobsThread, executorkeep.EmailWrittenIn(bobsThread), bob, true)
+	got, err := n.reader().SeenHead(t.Context(), "ana", bobsThread, executordomain.HeadSight{Emails: bobsEmail}, stale)
+	if err != nil || got.Session == nil || names[got.Session.Turn] != "wrote for bob's email" {
+		t.Errorf("bob's next email goes on with %+v (%v), want the turn that wrote to somebody for him", got.Session, err)
+	}
 	whole, err := n.reader().Head(t.Context(), "ana", "chat:a", stale)
-	if err != nil || whole.Session == nil || names[whole.Session.Turn] != "site" || len(whole.Endings)+whole.EndingsOmitted != len(names)-1 {
+	if err != nil || whole.Session == nil || names[whole.Session.Turn] != "site" || len(whole.Endings)+whole.EndingsOmitted != len(names)-2 {
 		t.Errorf("the engine weighs the line by %+v and %d more (%v), want all of it", whole.Session, len(whole.Endings)+whole.EndingsOmitted, err)
 	}
 }

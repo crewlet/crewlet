@@ -54,6 +54,30 @@ func TestATurnHoldsEveryEmailItEverGot(t *testing.T) {
 	}
 }
 
+// WHAT A TURN WRITES TO SOMEBODY IS A WORD OF ITS OWN, but for an email's own conversation, which stays what the
+// turn holds: beside what it read elsewhere it is one more.
+//
+// Mutation: answer [executorkeep.EmailWritten] for every conversation.
+func TestWhatATurnWritesForAnEmailIsPartOfItsConversation(t *testing.T) {
+	t.Parallel()
+	conversation := types.EmailConversation(uuid.New())
+	toms := executorkeep.EmailOf(conversation)
+	for name, c := range map[string]struct {
+		conversation  string
+		before, holds executorkeep.EmailHeld
+	}{
+		"in chat":                             {"chat:C1", noEmail, itsOwn},
+		"in chat, after it read one":          {"chat:C1", toms, manyMails},
+		"in no conversation":                  {"", noEmail, itsOwn},
+		"for an email":                        {conversation, toms, toms},
+		"for an email, after it read another": {conversation, manyMails, manyMails},
+	} {
+		if got := c.before.With(executorkeep.EmailWrittenIn(c.conversation)); got != c.holds {
+			t.Errorf("%s: a turn that held %q and wrote to somebody holds %q, want %q", name, c.before, got, c.holds)
+		}
+	}
+}
+
 // WHO SEES WHICH EMAIL DECIDES WHICH PAST TURN THEY SEE: all but a site's for a turn that sees every
 // conversation, its own one for a turn of an email, none for any other, and always what it holds
 // itself. A word that this build doesn't know is shown to no other turn.
