@@ -63,6 +63,10 @@ type emailLane struct {
 	// later. It says nothing out of the email, since it is logged. An email that is gone, or
 	// another server's by now, is no error, and a step that ctx broke off is one.
 	step func(ctx, work context.Context, m email.Message) error
+	// rests is whether m, which isn't due, has its next step in this lane put off by a claim or by a step that came
+	// to nothing. NIL WHERE NO STEP IS CLAIMED: one that comes to nothing leaves its email due there, so whatever
+	// put it off has taken it.
+	rests func(m email.Message) bool
 }
 
 // allEmails is what this node asks of the book of all emails: to take one in, to take one of them a
@@ -101,7 +105,8 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 			most: func() int { return 1 }, ripe: e.emailAgentsAway,
 			step: func(_, work context.Context, m email.Message) error { return e.tellOfEmail(work, book, m) }},
 		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut,
-			step: func(ctx, work context.Context, m email.Message) error { return e.checkEmail(ctx, work, book, since, m) }},
+			step:  func(ctx, work context.Context, m email.Message) error { return e.checkEmail(ctx, work, book, since, m) },
+			rests: func(email.Message) bool { return true }}, // no word of any check yet
 		{name: emailDeliveries, states: []email.State{email.StateWaiting},
 			most: func() int { return mailserver.Deliveries }, ripe: e.emailDeliverable,
 			knows: func(ctx context.Context, r email.Ripe, m email.Message) (bool, error) {
@@ -109,7 +114,9 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 			},
 			step: func(ctx, work context.Context, m email.Message) error {
 				return e.deliverEmail(ctx, work, book, road, since, m)
-			}},
+			},
+			// WHOEVER PUT IT OFF BEHIND A TRY SAID WHY, a receiver or a budget without room. One that broke off says nothing.
+			rests: func(m email.Message) bool { return m.Reason == "" }},
 	}
 }
 

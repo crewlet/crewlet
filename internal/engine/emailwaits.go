@@ -102,7 +102,7 @@ func (l *emailLaneAtWork) measure(ctx context.Context) (w emailWaits, failed err
 			does[m.ID] = true
 		}
 		for id, was := range waiting {
-			does[id] = does[id] || was.undone && l.rests(ctx, id, now)
+			does[id] = does[id] || was.undone && l.stillWaits(ctx, id, inHand, now)
 		}
 		l.waiting(func(all map[uuid.UUID]*emailWait) {
 			for id, still := range does {
@@ -135,12 +135,19 @@ func (l *emailLaneAtWork) measure(ctx context.Context) (w emailWaits, failed err
 	return w, failed
 }
 
-// rests is whether an email that isn't due is still for this lane and has its next step ahead of
-// it at now. One whose step was due by then is left out for another reason, as where its agent was
-// paused, and waits for something else than this server.
-func (l *emailLaneAtWork) rests(ctx context.Context, id uuid.UUID, now time.Time) bool {
+// stillWaits is whether an email that isn't due, and whose last step here came to nothing, still waits for this
+// lane at now, inHand being under way: that step, or a claim, has put the next one off. WHERE ANOTHER SERVER HAS
+// TAKEN ONE SINCE it waits for nothing here ([emailLane.rests]). One whose step was due by then is left out for
+// another reason, as where its agent was paused, and waits for something else than this server.
+func (l *emailLaneAtWork) stillWaits(ctx context.Context, id uuid.UUID, inHand []emailBegun, now time.Time) bool {
+	if slices.ContainsFunc(inHand, func(b emailBegun) bool { return b.ID == id }) {
+		return true
+	}
+	if l.rests == nil {
+		return false
+	}
 	found, _, err := l.book.List(ctx, email.Filter{ID: id, States: l.states})
-	return err != nil || len(found) > 0 && found[0].Due.After(now)
+	return err != nil || len(found) > 0 && found[0].Due.After(now) && l.rests(found[0])
 }
 
 // noteEmailWaits keeps lanes as what waits now. ANY OTHER LANE IS NOT THIS SERVER'S TO SAY, so since when each
