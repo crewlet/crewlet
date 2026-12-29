@@ -401,8 +401,8 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 func heldPutEvent(run PendingRun) (types.ExecutorAsked, *events.Event) {
 	announcement := askedAnnouncement(run)
 	announcement.Held = true
-	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	ev.Source, ev.ID = run.Role, heldPutEventID(run.TurnID, run.LaunchID, run.JobHold().AskedAt)
+	ev := run.event(announcement)
+	ev.ID = heldPutEventID(run.TurnID, run.LaunchID, run.JobHold().AskedAt)
 	return announcement, ev
 }
 

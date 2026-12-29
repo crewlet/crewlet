@@ -18,6 +18,8 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -423,7 +425,10 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		return err
 	}
 	ev := events.New(w, events.NewTrace())
-	ev.Source = emailwake.Source
+	ev.Source, ev.Emails = emailwake.Source, executorkeep.EmailOf(types.EmailConversation(m.Thread))
+	if r.Who == email.WhoSite {
+		ev.Emails = executorkeep.EmailOfSite
+	}
 	// RIGHT BEFORE IT LEAVES, since email can have gone off while the text was read.
 	if err := e.emailOn(); err != nil {
 		return err

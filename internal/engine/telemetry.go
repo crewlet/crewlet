@@ -247,6 +247,12 @@ func (t turnTelemetry) stamp(ev *events.Event) *events.Event {
 	return ev
 }
 
+// emailsHeld is all that the turn holds of its agent's emails as this segment works: those of its own
+// conversation, and those that its wakes, its past or its run brought it.
+func (t turnTelemetry) emailsHeld() executorkeep.EmailHeld {
+	return executorkeep.EmailOf(t.convKey).With(t.emails)
+}
+
 // newRunID mints the identity of ONE EXECUTION of a turn.
 //
 // FRESH, never derived: every derivable identity (the trigger's ids, the
@@ -365,7 +371,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 		SeatEpoch:       t.seatEpoch,
 		AgentID:         t.agentID,
 		Trigger:         t.trigger,
-		ConversationKey: t.convKey, Trace: t.trace,
+		ConversationKey: t.convKey, Emails: t.emailsHeld(), Trace: t.trace,
 		Context: &turnctx.Turn{
 			RunID:     t.runID,
 			WorkKey:   t.workKey,
@@ -483,7 +489,7 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	// outlives this publish, and a listener handed the event keeps it.
 	ev.DelegationChain = slices.Clone(chain)
 	abandon = e.busy.begin(t)
-	e.publishEvent(ctx, ev, t.role)
+	e.publishEvent(ctx, ev, t.role, t.emailsHeld())
 	return abandon
 }
 
@@ -578,7 +584,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		}
 		summary.ErrorKind = string(res.Breach.Kind)
 	}
-	e.publishEvent(ctx, t.stamp(events.New(summary, t.trace)), t.role)
+	e.publishEvent(ctx, t.stamp(events.New(summary, t.trace)), t.role, t.emailsHeld())
 	e.publishFailure(ctx, t, res, err)
 
 	completed := types.TurnCompleted{
@@ -625,7 +631,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 			// gate's own reading; its ledger outcome says so (ADR-0122).
 			Outcome: types.OutcomeOfPickup(t.written.Outcome(), res.PickupAnswer)}
 	}
-	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role)
+	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role, t.emailsHeld())
 }
 
 // measuredWhole reports whether this segment knows the whole turn before it: a
@@ -695,7 +701,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			Detail:   events.Diagnostic(res.Breach.Detail),
 			TurnID:   t.runID,
 			WorkKey:  t.workKey,
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 	}
 	if err == nil {
 		return
@@ -717,7 +723,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			Period:     string(budget.Period),
 			Window:     budget.Window,
 			ResetsAt:   rfc3339(budget.ResetsAt),
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 		return
 	}
 
@@ -735,7 +741,7 @@ func (e *Engine) publishFailure(ctx context.Context, t turnTelemetry,
 			LastError:     events.Diagnostic(exhausted.Error()),
 			TurnID:        t.runID,
 			WorkKey:       t.workKey,
-		}, t.trace), t.role)
+		}, t.trace), t.role, t.emailsHeld())
 	}
 }
 
@@ -810,11 +816,12 @@ func planSummary(res turn.Result) string {
 }
 
 // publishEvent sends one turn-level event, or logs why it could not.
-func (e *Engine) publishEvent(ctx context.Context, ev *events.Event, role string) {
+func (e *Engine) publishEvent(ctx context.Context, ev *events.Event, role string, held executorkeep.EmailHeld) {
 	// The envelope's source is the seat, for the same reason the phase
 	// events set it: a consumer with no other attribution renders an
-	// unsourced event as "system".
-	ev.Source = role
+	// unsourced event as "system". And it says what its turn holds of its
+	// agent's emails, which every caller therefore has to know.
+	ev.Source, ev.Emails = role, held
 	if err := e.backends.Queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "turn_telemetry_publish_failed", "type", ev.Type,
 			"role", role, "error", err)

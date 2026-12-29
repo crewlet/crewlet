@@ -493,7 +493,7 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 	if !when.IsZero() {
 		ev.Timestamp = when.UTC()
 	}
-	ev.Source = ident.turn.Role
+	ev.Source, ev.Emails = ident.turn.Role, ident.emails.With(w.Emails)
 	return s.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }
 

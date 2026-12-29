@@ -334,7 +334,7 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 			ending = logged
 		}
 		out.Left, out.Outcome = types.RunLeftEnded, string(ending.Outcome)
-		out.Report = waitReport(ending, executorkeep.EmailOf(target.ConversationKey).With(target.Emails))
+		out.Report = waitReport(ending, target.EmailsHeld())
 	case slices.Contains(sandbox.Holding, target.Status), target.WaitsOnOwnCalls():
 		// A RUN PARKED ON ITS OWN CALLS has not left: the engine answers that
 		// park at once, and the run carries straight on (internal/sandbox's

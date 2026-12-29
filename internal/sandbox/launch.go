@@ -1945,6 +1945,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	})
 	// SEALED for both copies below, one row in the store ([instant]).
 	ev.Source, ev.Timestamp = req.Turn.Role, instant(c.mint)
+	ev.Emails = executorkeep.EmailOf(req.Turn.ConversationKey).With(req.Emails)
 
 	// TWO PUBLISHES, as for a completion. The events copy is the
 	// announcement the dashboard's running-sandboxes panel reads; the

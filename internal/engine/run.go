@@ -4128,6 +4128,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// its relaunches. No launch reads it again.
 	conversation := e.readConversation(ctx, company, req, turnIdentity.Context, tel.boundary)
 	conversation.emails = conversation.emails.With(tel.emails)
+	// AND WHAT IT BRINGS THE TURN IS IN EVERY PROMPT FROM HERE, so each of its records says so.
+	tel.emails = conversation.emails
+	turnIdentity.Emails = tel.emailsHeld()
 	// The executor's launcher over the pinned company ([Engine.agentRunFor]) and
 	// the box a person's note reaches the turn through until it launches its
 	// executor, which hands what the box holds to the executor's record

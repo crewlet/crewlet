@@ -371,7 +371,7 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 	}
 	out := prompts.Meanwhile{Total: read.Total, Unbriefed: read.Unbriefed, Briefed: briefed,
 		Through: read.Position.Packed()}
-	holds := executorkeep.EmailOf(run.ConversationKey).With(run.Emails)
+	holds := run.EmailsHeld()
 	held := holds
 	for _, s := range read.Turns {
 		held = held.With(s.Emails)
@@ -410,7 +410,7 @@ func (d *runsDesk) endedUnlogged(ctx context.Context, pending sandbox.PendingSto
 	}
 	var out []executordomain.Session
 	for _, other := range runs {
-		ending, held := owedEnding(other), executorkeep.EmailOf(other.ConversationKey).With(other.Emails)
+		ending, held := owedEnding(other), other.EmailsHeld()
 		if other.TurnID == run.TurnID || !ending.Outcome.Valid() || !ask.Sight.Shows(other.TurnID, held) {
 			continue
 		}
@@ -479,7 +479,7 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	}
 	out.Started, out.Branch = run.CreatedAt, run.Branch
 	out.Conversation = conversationKind(run.ConversationKey)
-	if executorkeep.EmailOf(run.ConversationKey).With(run.Emails) == executorkeep.EmailNone {
+	if run.EmailsHeld() == executorkeep.EmailNone {
 		out.Title, out.Label = titleOf(run.TaskDescription), provenance.ExecutorSession(run.AgentHandle)
 	}
 	return out

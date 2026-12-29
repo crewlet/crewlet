@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -2064,6 +2065,20 @@ func (r PendingRun) Paused() bool { return !r.PausedAt.IsZero() }
 
 // HasBox reports whether a box exists for this run at all.
 func (r PendingRun) HasBox() bool { return r.SandboxID != "" }
+
+// EmailsHeld is all that r's turn holds of its agent's emails: those of its own conversation, and what its
+// row says beyond them ([PendingRun.Emails]).
+func (r PendingRun) EmailsHeld() executorkeep.EmailHeld {
+	return executorkeep.EmailOf(r.ConversationKey).With(r.Emails)
+}
+
+// event is payload as an event about r's turn: under its trace, from its seat, and saying what the turn
+// holds of its agent's emails ([events.Event.Emails]).
+func (r PendingRun) event(payload events.Payload) *events.Event {
+	ev := events.NewFrom(payload, events.TraceContext{TraceID: r.TraceID, ParentSpanID: r.SpanID})
+	ev.Source, ev.Emails = r.Role, r.EmailsHeld()
+	return ev
+}
 
 // BridgeLog is what a run made through the MCP bridge: its bridged tool log,
 // kept in the coordination store BESIDE the run's record ([coord.SandboxRuns]).

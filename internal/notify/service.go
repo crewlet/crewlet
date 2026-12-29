@@ -874,6 +874,8 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	wake := events.New(out, events.TraceContext{
 		TraceID: ev.TraceID, ParentSpanID: ev.SpanID,
 	})
+	// AND WHAT IT HOLDS OF AN AGENT'S EMAILS, which its delivery says.
+	wake.Emails = ev.Emails
 	// THE DERIVED ID — see [Routed.WakeID]. It REPLACES the random one
 	// events.New minted rather than riding beside it, because the id is
 	// what the inbox and the fleet completion ledger key on, and a second

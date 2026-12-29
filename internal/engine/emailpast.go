@@ -76,6 +76,24 @@ func (e *Engine) holdEmails(ctx context.Context, run string, held executorkeep.E
 	return rt.pending.HoldEmails(ctx, run, held)
 }
 
+// toolEvents is the queue as a turn's tools publish their own events on it.
+type toolEvents struct{ *Engine }
+
+func (t toolEvents) Publish(ctx context.Context, topic string, ev *events.Event) error {
+	return t.backends.Queue.Publish(ctx, topic, ev)
+}
+
+// EmailsHeld is what turn's run holds of its agent's emails, off its row. WHERE THE ROW CAN'T BE READ IT
+// HOLDS SOME: its event then has no words for whoever may not read them, which costs less than what an
+// agent looked up of an email shown to everybody.
+func (t toolEvents) EmailsHeld(ctx context.Context, turn *turnctx.Turn) executorkeep.EmailHeld {
+	held, err := t.holdEmails(ctx, turn.RunID, executorkeep.EmailNone)
+	if err != nil && !errors.Is(err, errNoRunRows) {
+		held = executorkeep.EmailOfMany
+	}
+	return executorkeep.EmailOf(turn.ConversationKey).With(held)
+}
+
 // errNoRunRows is a node that keeps no runs, and so has none to say anything of.
 var errNoRunRows = errors.New("engine: this node keeps no record of runs, so none can say that it holds emails")
 

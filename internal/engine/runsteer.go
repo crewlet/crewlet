@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -1137,6 +1138,10 @@ type runIdentity struct {
 	turn         steer.Turn
 	trace        events.TraceContext
 	conversation string
+
+	// emails is what the turn holds of its agent's emails, as far as the record it is read off says
+	// ([events.Event.Emails]).
+	emails executorkeep.EmailHeld
 }
 
 func identityOfRef(ref sandbox.TurnRef) runIdentity {
@@ -1144,7 +1149,7 @@ func identityOfRef(ref sandbox.TurnRef) runIdentity {
 		turn: steer.Turn{Agent: ref.AgentID, AgentHandle: ref.AgentHandle, Role: ref.Role,
 			TurnID: ref.TurnID, WorkKey: ref.WorkKey},
 		trace:        events.TraceContext{TraceID: ref.TraceID, ParentSpanID: ref.SpanID},
-		conversation: ref.ConversationKey,
+		conversation: ref.ConversationKey, emails: executorkeep.EmailOf(ref.ConversationKey),
 	}
 }
 
@@ -1153,7 +1158,7 @@ func identityOfRun(run sandbox.PendingRun) runIdentity {
 		turn: steer.Turn{Agent: run.AgentID, AgentHandle: run.AgentHandle, Role: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey},
 		trace:        events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID},
-		conversation: run.ConversationKey,
+		conversation: run.ConversationKey, emails: run.EmailsHeld(),
 	}
 }
 
@@ -1172,7 +1177,7 @@ func (s *runSteers) publish(ctx context.Context, ident runIdentity, note steer.N
 	if !at.IsZero() {
 		ev.Timestamp = at.UTC()
 	}
-	ev.Source = ident.turn.Role
+	ev.Source, ev.Emails = ident.turn.Role, ident.emails
 	return s.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }
 

@@ -93,6 +93,6 @@ func (b browserHolds) Published(ctx context.Context, h control.Held) error {
 	ev := events.New(held, ident.trace)
 	ev.ID = uuid.NewSHA1(browserHeldNamespace, []byte(h.Turn+"/"+h.Launch.String()+"/"+strconv.FormatInt(t.Epoch, 10)))
 	ev.Timestamp = held.To
-	ev.Source = held.RoleName
+	ev.Source, ev.Emails = held.RoleName, ident.emails
 	return b.pub.Publish(ctx, topics.Event(ev.Type), ev)
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -358,7 +359,7 @@ func TestTheSummaryCarriesEveryThreadFact(t *testing.T) {
 	e := &Engine{backends: &Backends{Queue: q}}
 	seat := &org.Role{Name: "Tech Lead", DeclaredHandle: "lead"}
 	began := time.Date(2026, 9, 24, 9, 30, 0, 0, time.UTC)
-	e.publishPrefetchSummary(t.Context(), seat, "agent-1", "run-3", "work-3",
+	e.publishPrefetchSummary(t.Context(), seat, "agent-1", "run-3", "work-3", executorkeep.EmailNone,
 		prefetch.Blocks{
 			ThreadContext:             "- **Ana Ruiz (ana)**: staging redirects in a loop",
 			ThreadContextPosts:        12,

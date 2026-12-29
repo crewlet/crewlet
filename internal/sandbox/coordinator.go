@@ -3268,8 +3268,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	}
 	rec := collectedRecord(run, facts, result, c.now())
 	rec.SpendDays = launchDays(c.spendDay(run), result)
-	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	ev.Source = run.Role
+	ev := run.event(rec)
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "sandbox_collected_publish_failed",
 			"turn_id", run.TurnID, "launch_id", run.LaunchID, "error", err.Error())
@@ -3508,10 +3507,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		asked = run.AskedAt
 	}
 	announcement := askedAnnouncement(run)
-	ev := events.New(announcement, events.TraceContext{
-		TraceID: run.TraceID, ParentSpanID: run.SpanID,
-	})
-	ev.Source = run.Role
+	ev := run.event(announcement)
 	if !announced && h.putClaimed() {
 		// A PUT CLAIMED AND NEVER MARKED, its announcement perhaps out: finished
 		// here under the put's own id, which collapses with any copy, and
@@ -4192,14 +4188,13 @@ func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 	if !run.AskedAt.IsZero() {
 		payload.AskedAt = run.AskedAt.UTC()
 	}
-	ev := events.New(payload, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
+	ev := run.event(payload)
 	if as.id != uuid.Nil {
 		ev.ID = as.id
 	}
 	if !as.at.IsZero() {
 		ev.Timestamp = as.at.UTC()
 	}
-	ev.Source = run.Role
 	return c.queue.Publish(ctx, topics.Event(payload.EventType()), ev)
 }
 
@@ -5061,18 +5056,17 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reaso
 // STOP IS ANNOUNCED AS ONE ([types.ExecutorStopped]), never a loss ([PendingRun.Stop]).
 func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error {
 	ending := run.Ending
-	trace := events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID}
 	var ev *events.Event
 	what := ending.Reason
 	if stop := run.Stop; stop != nil {
 		what = "stopped by " + stop.By
-		ev = events.New(types.ExecutorStopped{
+		ev = run.event(types.ExecutorStopped{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 			Harness: run.Harness, LaunchID: run.LaunchID,
 			StoppedBy: stop.By, StoppedByKind: stop.ByKind,
 			OperatorID: stop.OperatorID, Reason: stop.Reason,
-		}, trace)
+		})
 	} else {
 		detail := ending.Detail
 		switch {
@@ -5081,15 +5075,14 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 		case ending.Returned:
 			detail += replyReturnedDetail
 		}
-		ev = events.New(types.ExecutorFailed{
+		ev = run.event(types.ExecutorFailed{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 			Harness: run.Harness, LaunchID: run.LaunchID,
 			Reason: ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
-		}, trace)
+		})
 	}
 	ev.ID, ev.Timestamp = endingEventID(run), ending.At.UTC()
-	ev.Source = run.Role
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the end of run %s (%s): %w", run.TurnID, what, err)
 	}

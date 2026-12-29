@@ -228,7 +228,7 @@ func (e *Engine) telemetry() builtin.Telemetry {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
 	}
-	return e.backends.Queue
+	return toolEvents{e}
 }
 
 // tuneBatching writes the company's inbox coalescing knobs into the value
