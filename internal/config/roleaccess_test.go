@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -139,5 +140,52 @@ roles:
 	}
 	if again := next.TurnOffDisconnected(next); len(again) != 0 {
 		t.Errorf("a document with nothing disconnected turned off %v", again)
+	}
+}
+
+// AN AGENT KEEPS ITS SERVERS AND ITS LEVEL WHEN SSH IS DISCONNECTED, on or off before, and
+// turning it on again is held to the servers there are then.
+//
+// Mutation: hold an agent that is off to the company's list, and SSH can't be disconnected
+// while any agent names a server.
+func TestSSHIsDisconnectedWithTheAgentsServersKept(t *testing.T) {
+	t.Parallel()
+	const doc = `
+name: Acme
+integrations:
+  ssh: {hosts: [{id: web}, {id: db}]}
+roles:
+  - {name: SRE, handle: sre, integrations: {ssh: {enabled: true, level: operate, hosts: [web]}}}
+  - {name: Writer, handle: writer, integrations: {ssh: {enabled: false, level: read, hosts: [db]}}}
+`
+	prior, next := parsedDoc(t, doc), parsedDoc(t, doc)
+	next.Integrations.SSH = nil
+	if off := next.TurnOffDisconnected(prior); !slices.Equal(off, []string{"sre"}) {
+		t.Errorf("turned off %v, want the one agent that was on", off)
+	}
+	if err := next.validateSeatBlocks(); err != nil {
+		t.Errorf("SSH can't be disconnected: %v", err)
+	}
+	seats := map[string]*RoleSSH{}
+	for role := range next.EachRole() {
+		seats[role.Handle] = role.Integrations.SSH
+	}
+	if b := seats["sre"]; b.Level != SSHLevelOperate || !slices.Equal(b.Hosts, []string{"web"}) {
+		t.Errorf("sre keeps %+v, want its level and its server", b)
+	}
+	if b := seats["writer"]; b.Level != SSHLevelRead || !slices.Equal(b.Hosts, []string{"db"}) {
+		t.Errorf("writer keeps %+v, want its level and its server", b)
+	}
+
+	on := true
+	next.Integrations.SSH = &SSH{Hosts: []SSHHost{{ID: "web"}}}
+	seats["sre"].Enabled = &on
+	if err := next.validateSeatBlocks(); err != nil {
+		t.Errorf("SRE can't be turned on at the server it kept: %v", err)
+	}
+	seats["writer"].Enabled = &on
+	if err := next.validateSeatBlocks(); err == nil || !strings.Contains(err.Error(),
+		`host "db" is not in integrations.ssh.hosts and is granted to "writer"`) {
+		t.Errorf("Writer turned on at a server that is gone: %v, want it refused", err)
 	}
 }

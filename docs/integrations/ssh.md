@@ -42,7 +42,7 @@ A host id is part of every principal for the server (`crewlet.<host id>.read` an
 In the dashboard, an administrator does all four on **Company › Integrations › SSH › Settings**, under **Servers**:
 
 - **Add a server** takes name, address, port, the two login users, a description and whether its read user may list containers. **Read its host keys** runs the scan and lists each fingerprint (a key the engine cannot pin is shown and left out); the server saves only once you tick that you compared each fingerprint with the console. You can paste the key lines instead. Once saved, the setup opens, ready to copy.
-- **Edit** saves the server whole on the revision the list was read from: its allowlist and Atlas switch are kept, and a change somebody made meanwhile is refused rather than overwritten. Its name is fixed. **Server setup** shows the setup again, **Test connection** proves each step and keeps the result under the server, and **Remove** is held while an agent is granted the server.
+- **Edit** saves the server whole on the revision the list was read from: its allowlist and Atlas switch are kept, and a change somebody made meanwhile is refused rather than overwritten. Its name is fixed. **Server setup** shows the setup again, **Test connection** proves each step and keeps the result under the server, and **Remove** is held while an agent that is on is granted the server.
 
 `GET /setup/integrations/ssh` carries what an edit sends back: each server's `host_keys` lines and `read_allowlist` beside its fingerprints, and the `revision_id` the servers were read from, which a `PUT` names as its `if_match`.
 
@@ -206,7 +206,7 @@ roles:
 | `roles[].integrations.ssh.level` | `read` or `operate`, one level for every server the agent names. |
 | `roles[].integrations.ssh.hosts` | The servers the agent may reach, each a host id above. Required when the agent is on. |
 
-An agent at `operate` on a server with no operate user reaches it at read, and the document says so as an advisory. A server an agent names cannot be removed or renamed until it is removed from that agent. A person's seat holds no SSH block.
+An agent at `operate` on a server with no operate user reaches it at read, and the document says so as an advisory. A server can't be removed or renamed while an agent that is on names it: take it from that agent, or turn the agent off. An agent that is off keeps its servers, over a disconnect too, so turning it on again restores them. One that is gone meanwhile is marked *No longer there* on the agent's row, and has to come off before the agent is turned on. A person's seat holds no SSH block.
 
 ## Turning access off
 
