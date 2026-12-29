@@ -78,7 +78,7 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, companyWithEmail(t, true), func(*Options) {})
 	b, c := emailBook(t, e), e.Company()
-	came, err := b.Take(t.Context(), emailToSWE(t, 1))
+	came, err := takeEmail(t, b, emailToSWE(t, 1))
 	if err != nil || came.State != email.StateAccepted {
 		t.Fatalf("an email: %+v, %v", came, err)
 	}

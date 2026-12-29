@@ -51,6 +51,8 @@ type lostEmail struct {
 	said    bool
 	unread  bool
 	again   time.Time
+	// now is the clock that looks go by, nil for the machine's. A case holds its own.
+	now func() time.Time
 
 	// mu is over what every write of an email asks. No look holds it while it asks the broker, so no write waits for one:
 	// whether this node has looked, why it writes no email, nil where it does, and what is closed for whoever waits for the
@@ -145,7 +147,7 @@ func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, ro
 	why := unread
 	if why == nil {
 		if l.unread || s.registerWentBack(rows) {
-			l.again = time.Now()
+			l.again = l.clock()
 		}
 		why = s.lookAt(ctx, running, rows, stats)
 	}
@@ -206,7 +208,7 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 			continue
 		}
 		if !before {
-			is.since = time.Now()
+			is.since = l.clock()
 		}
 		is.recordReader, is.sure = by, verdict == lossSure
 		lost[r], heldAll = is, heldAll && !before
@@ -247,7 +249,7 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 			return err
 		}
 	}
-	if !l.again.IsZero() && time.Since(l.again) < rowsAnewAfter {
+	if !l.again.IsZero() && l.clock().Sub(l.again) < rowsAnewAfter {
 		return errRowsAwaited
 	}
 	l.again = time.Time{}
@@ -308,7 +310,7 @@ func (s *stateLog) answerLostEmail(ctx context.Context, running *runningLog, sta
 	}
 	due := !holds
 	for _, is := range lost {
-		due = due || is.sure || time.Since(is.since) >= lookAgainAfter
+		due = due || is.sure || s.lostEmail.clock().Sub(is.since) >= lookAgainAfter
 	}
 	if !due {
 		return false, nil
@@ -455,6 +457,14 @@ func (e emailGoesOn) Error() string {
 func (e emailGoesOn) Unwrap() error { return e.over }
 
 func (emailGoesOn) Is(target error) bool { return target == statelog.ErrLogTruncated }
+
+// clock is what time it is for a look.
+func (l *lostEmail) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
 
 // refusal is why this node writes no email, nil where it does.
 func (l *lostEmail) refusal() error {

@@ -5248,7 +5248,8 @@ that turns a native half on or off on a node that has run a company (its first
 native half included), or switches one to a vendor or back, changes nothing
 until the node restarts, as
 [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)
-says for every surface. Nothing is held for a client between requests, so a
+says for every surface, except that `search_knowledge` leaves Doclet with the
+company, at once. Nothing is held for a client between requests, so a
 change ends nobody's connection; a listing is answered by whichever node it
 reaches, which in a fleet may not have applied the revision yet.
 
