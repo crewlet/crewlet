@@ -88,6 +88,9 @@ var stays = map[string]map[string]string{
 		"internal/email/mailtext/owner.go":          "atlassian",
 		"internal/providers/llm/harness/doctor.go":  "cloudflare",
 	},
+	"Expo's own tool server, which signs in as a person, so its module leaves it to the company": {
+		"internal/mcp/catalogue/curated.go": "expo",
+	},
 	"where Claude Code gets a plugin from": {
 		"internal/notehelper/claudeplugins.go": "github",
 		"internal/notehelper/claudestart.go":   "github",
@@ -105,7 +108,4 @@ var named = map[string]string{
 	// The links in a text.
 	"dashboard/src/lib/codeHosts.ts":    "github",
 	"dashboard/src/lib/inlineTokens.ts": "atlassian confluence jira slack",
-
-	// The curated tool servers.
-	"internal/mcp/catalogue/curated.go": "atlassian cloudflare confluence datadog digitalocean expo github jira scaleway",
 }
