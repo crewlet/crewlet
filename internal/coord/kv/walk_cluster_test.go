@@ -182,13 +182,15 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 
 // A LISTING IS NEVER ANSWERED FROM A COPY THAT STOPPED, through whichever member it is
 // asked, for a key written again, new, deleted, gone without a marker or made again over
-// one the copy holds, nor while keys are written. WHERE THE STOPPED COPY LED, its member
-// refuses for good, so a listing waits, or fails, and may not answer with what is old.
+// one the copy holds, nor while keys are written. NOR DOES IT FAIL WHERE THE STOPPED COPY
+// LED, though its member then refuses, for a stream without a leader, every question that
+// the leader is asked through it.
 //
 // IT IS THIS CASE THAT HOLDS THE SERVER TO WHAT A PASS RESTS ON ([jsapi.Leader.Newest]): a
 // release that says a consumer is the leader's own and reads another copy turns it red.
 //
-// Mutation: ask for a pass's consumer without the field, and take what comes.
+// Mutation: ask for a pass's consumer without the field, and take what comes; take the first
+// answer to a question of the leader ([jsapi.ServeEveryAnswer]), and the one that led is red.
 func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 	for _, led := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the stopped copy led %t", led), func(t *testing.T) {
@@ -265,18 +267,13 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 			})
 
 			// ENOUGH THAT AN ORDINARY CONSUMER WOULD LAND ON THE STOPPED COPY: none of them
-			// does once in twenty-five million runs. Fewer where it led, each waiting out
-			// refusals.
-			each, within := 14, 5*time.Second
-			if led {
-				each, within = 4, 15*time.Second
-			}
+			// does once in twenty-five million runs.
+			const each = 14
 			var listings sync.WaitGroup
-			var answered atomic.Int32
 			for i, store := range stores {
 				listings.Go(func() {
 					for range each {
-						ctx, cancel := context.WithTimeout(t.Context(), within)
+						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 						latest := map[string]jetstream.KeyValueEntry{}
 						var before [30]int64
 						for i := range before {
@@ -295,23 +292,18 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 							delete(got, scope)
 						}
 						switch {
-						case err == nil && maps.Equal(got, want):
-							answered.Add(1)
-						case err == nil:
+						case err != nil:
+							t.Errorf("list through member %d: %v", i, err)
+							return
+						case !maps.Equal(got, want):
 							t.Errorf("listed through member %d: %v, want %v: member %d's copy stopped before",
 								i, got, want, stopped)
-							return
-						case !led || !errors.Is(err, coord.ErrUnavailable):
-							t.Errorf("list through member %d: %v", i, err)
 							return
 						}
 					}
 				})
 			}
 			listings.Wait()
-			if answered.Load() == 0 {
-				t.Error("no listing was answered, so none was held against the leader")
-			}
 		})
 	}
 }

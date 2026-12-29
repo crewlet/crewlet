@@ -165,7 +165,7 @@ export interface Issue extends About {
   /** What the app or its module said, word for word, where `problem` says it in a person's. */
   said?: string;
   /** Where it is fixed at the vendor, when nothing here can. */
-  external?: { label: string; href: string };
+  external?: string;
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -415,9 +415,7 @@ function issuesOf(
         owner,
         fix,
         ...(key ? { keyAt: key.config_path } : {}),
-        // THE BUTTON SAYS THE FIX: the address is where the person the
-        // finding names goes to make it, so it is the fix, at the vendor.
-        external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
+        external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),

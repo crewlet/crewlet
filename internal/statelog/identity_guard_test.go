@@ -111,7 +111,7 @@ func TestTheStreamInstantWalkJudgesAKnownTree(t *testing.T) {
 }
 
 // TestEveryCreatedFieldOfTheNATSPackagesIsClassified holds [streamInstantRoots]
-// to the NATS packages the module builds against, in both directions: every
+// to the NATS packages the module builds against and to internal/jsapi, in both directions: every
 // exported type there that declares a Created field is either a stream's
 // information or named in [notStreamInstants] with what its instant is, and
 // every type either list names still declares one. So a dependency bump that
@@ -121,7 +121,7 @@ func TestEveryCreatedFieldOfTheNATSPackagesIsClassified(t *testing.T) {
 	root := sourcetree.Root(t)
 	w := decltype.New(root, identityModule, natsDirs(t, root))
 	declared := map[decltype.TypeName]bool{}
-	for _, p := range []string{jetstreamPath, natsPath, serverPath} {
+	for _, p := range []string{jetstreamPath, natsPath, serverPath, settingsPath} {
 		pkg := w.Load(p)
 		if pkg == nil {
 			t.Fatalf("could not read %s", p)
@@ -170,25 +170,28 @@ const (
 	jetstreamPath  = "github.com/nats-io/nats.go/jetstream"
 	natsPath       = "github.com/nats-io/nats.go"
 	serverPath     = "github.com/nats-io/nats-server/v2/server"
+	settingsPath   = identityModule + "/internal/jsapi"
 )
 
 // allowedReads are the functions allowed to read the field, as "file: function",
 // and what each asks of it.
 var allowedReads = map[string]string{
-	"internal/statelog/identity.go: StreamCreatedAt": "the reading every other consumer of a stream's identity goes through",
-	"internal/shortcopy/shortcopy.go: copiesIn":      "whether a stream's COPIES are other ones, which a restore makes them",
+	"internal/statelog/identity.go: StreamCreatedAt":    "the reading every other consumer of a stream's identity goes through",
+	"internal/queue/jetstream/feed.go: feed.streamBorn": "nothing: it hands it to StreamCreatedAt",
+	"internal/shortcopy/shortcopy.go: copiesIn":         "whether a stream's COPIES are other ones, which a restore makes them",
 }
 
 // streamInstantRoots are the types whose Created field is a stream's creation
 // instant as the broker reports it: the client's two views of a stream's
 // information, the server's own, the server's monitoring detail of a stream,
-// and the server's file store's record of one.
+// the server's file store's record of one, and what internal/jsapi reads one is set to.
 var streamInstantRoots = map[decltype.TypeName]bool{
 	{Package: jetstreamPath, Name: "StreamInfo"}:  true,
 	{Package: natsPath, Name: "StreamInfo"}:       true,
 	{Package: serverPath, Name: "StreamInfo"}:     true,
 	{Package: serverPath, Name: "StreamDetail"}:   true,
 	{Package: serverPath, Name: "FileStreamInfo"}: true,
+	{Package: settingsPath, Name: "Settings"}:     true,
 }
 
 // notStreamInstants are the other exported types of those packages that

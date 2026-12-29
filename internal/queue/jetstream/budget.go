@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -422,16 +423,14 @@ var ErrInsufficientStorage = errors.New("jetstream: the broker cannot reserve th
 // the stream exists: held, it is part of what the state logs have reserved;
 // absent, this boot creates it; unknown (an error) is neither.
 //
-// A BOOT-PATH READ, sized and re-asked by [Queue.askRead]: it runs while peers
+// A BOOT-PATH READ, sized and re-asked as one: it runs while peers
 // booting together create these same streams, when a member drops reads of a
 // stream in flight ([jsprovision.ReadTerm]), and the sizing would carry an
 // unknown as absent and fix a ceiling without what the stream holds. An
 // unanswered read costs the whole lookup ceiling, so [internal/engine] asks
 // every log's at once.
 func (q *Queue) DomainStreamCeiling(ctx context.Context, stream string) (int64, bool, error) {
-	s, err := askRead(ctx, q, func(ctx context.Context) (jetstream.Stream, error) {
-		return q.js.Stream(ctx, stream)
-	})
+	set, err := jsapi.SettingsOf(ctx, q.provisioning(), q.js, stream)
 	switch {
 	case errors.Is(err, jetstream.ErrStreamNotFound):
 		return 0, false, nil
@@ -439,5 +438,5 @@ func (q *Queue) DomainStreamCeiling(ctx context.Context, stream string) (int64, 
 		return 0, false, fmt.Errorf("jetstream: read %q's ceiling: %w", stream, err)
 	}
 	// A STREAM WITH NO CEILING (-1) RESERVES NOTHING.
-	return max(s.CachedInfo().Config.MaxBytes, 0), true, nil
+	return max(set.Config.MaxBytes, 0), true, nil
 }
