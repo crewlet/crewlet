@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -304,7 +305,8 @@ func TestADryRunReportsASharedSinkAndKeepsTheLastSync(t *testing.T) {
 // keeps them, and a level the document moves is named as the next writing sync
 // reads it.
 //
-// Mutation: drop the words from the lane's record and a turn is told the id.
+// Mutation: drop the words from the lane's record and a turn is told the id, or have a dry
+// run write them and a turn is told of a level that the vendor was not yet asked for.
 func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
@@ -316,7 +318,7 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 	}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: h.v,
 		Fleet:  fleettime.New(func() time.Time { return at.Add(time.Minute) }, nil),
-		Open:   seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "c"})},
+		Open:   seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "b"})},
 		Ledger: h.ledger, Now: func() time.Time { return at.Add(time.Minute) }}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -440,6 +442,148 @@ func TestSyncReportsAVendorRefusal(t *testing.T) {
 	if got.Outcome != seataccess.OutcomeFailed || got.Error == nil || got.Error.Step != seataccess.VerbCreate ||
 		got.Error.Actor != seataccess.ByYou || got.Error.ActionURL == "" {
 		t.Fatalf("sync = %+v", got)
+	}
+}
+
+// look is a dry run a minute after the harness's writing syncs.
+func (h *harness) look(t *testing.T, c *config.Company) []integration.Finding {
+	t.Helper()
+	later := at.Add(time.Minute)
+	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return later }, nil),
+		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Now: func() time.Time { return later },
+	})
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	return report.Findings
+}
+
+// A LOOK SAYS OF AN AGENT WHAT THE WRITING SYNC SAID, since each is recorded as the
+// integration's state: one that found nothing would call it ready while the agent's row
+// still names a step.
+//
+// Mutation: have a dry run report only what it came upon itself, and every case is empty.
+func TestALookSaysWhatTheLastSyncLeft(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	for name, tc := range map[string]struct {
+		of   *config.Company
+		set  func(t *testing.T, h *harness)
+		kind integration.FindingKind
+	}{
+		"it waits for a person": {on, func(_ *testing.T, h *harness) {
+			h.v.Wait[seataccess.OpCreate] = &seataccess.Waiting{Detail: "Fill in its key", ActionURL: "https://robots.example.com/keys"}
+		}, integration.FindingApprovalRequired},
+		"the vendor refused it": {on, func(_ *testing.T, h *harness) {
+			h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: "No seats left", Remedy: "Buy one", Actor: seataccess.ByYou}
+		}, integration.FindingIdentityFailed},
+		"somebody turned it off there": {on, func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[robots] = false }); err != nil {
+				t.Fatal(err)
+			}
+		}, integration.FindingIdentityFailed},
+		"its level is not offered": {company(&config.RoleConnection{Enabled: yes(), Level: "gone"}), func(*testing.T, *harness) {},
+			integration.FindingUnknownTier},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			tc.set(t, h)
+			said := h.sync(t, tc.of, nil).Findings
+			if len(said) != 1 || said[0].Kind != tc.kind || !said[0].Seat {
+				t.Fatalf("the writing sync says %+v, want one %s of the agent's own", said, tc.kind)
+			}
+			if got := h.look(t, tc.of); !reflect.DeepEqual(got, said) {
+				t.Errorf("a look says  %+v\nthe sync said %+v", got, said)
+			}
+		})
+	}
+}
+
+// WHAT SOMEBODY MENDED AT THE VENDOR is over once a look has seen it, on the agent's row as
+// on the integration. Whoever presses Check now asks just that. When a sync last wrote
+// stays as it was.
+//
+// Mutation: keep the last sync's failure whatever the look saw, and each stays refused.
+func TestALookSeesWhatWasMendedAtTheVendor(t *testing.T) {
+	t.Parallel()
+	level := func(l string) *config.Company { return company(&config.RoleConnection{Enabled: yes(), Level: l}) }
+	for name, tc := range map[string]struct {
+		breaks func(t *testing.T, h *harness)
+		mend   func(*seataccesstest.Account)
+	}{
+		"a level that was refused is set by hand": {func(t *testing.T, h *harness) {
+			h.v.Refuse[seataccess.OpLevel] = &seataccess.Refusal{Said: "Only an owner may", Remedy: "Set it there", Actor: seataccess.ByYou}
+			h.sync(t, level("b"), nil)
+		}, func(a *seataccesstest.Account) { a.Level[robots] = "b" }},
+		"an account that could not be read": {func(t *testing.T, h *harness) {
+			h.sync(t, level("b"), nil)
+			if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+				Fleet:  fleettime.New(func() time.Time { return at }, nil),
+				Vendor: faultingVendor{Vendor: h.v, fault: "sre"}, Open: seataccess.OpenInput{Config: level("b")},
+				Ledger: h.ledger, Sink: h.sink, Now: func() time.Time { return at },
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, func(*seataccesstest.Account) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			h.sync(t, level("a"), nil)
+			tc.breaks(t, h)
+			if got := h.record(t).Lanes[robots].Sync; got.Outcome != seataccess.OutcomeFailed {
+				t.Fatalf("the writing sync ended as %+v, want a failure", got)
+			}
+			if err := h.v.Mutate("sre", tc.mend); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.look(t, level("b")); len(got) != 0 {
+				t.Errorf("a look says %+v of what was mended", got)
+			}
+			if got := h.record(t).Lanes[robots].Sync; got.Outcome != seataccess.OutcomeOK || got.Error != nil || !got.At.Equal(at) {
+				t.Errorf("the row has %+v, want nothing left of the failure and its instant kept", got)
+			}
+		})
+	}
+}
+
+// WHAT A LOOK COMES UPON FIRST is said on the integration, since no record of the agent's
+// has it yet. The writing sync after it says it on the agent's row.
+//
+// Mutation: mark it as the agent's own, and nobody is told: the list leaves it to a row
+// that says nothing.
+func TestWhatALookComesUponFirstIsSaidOnTheIntegration(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	for name, tc := range map[string]struct {
+		then *config.Company
+		set  func(*seataccesstest.Account)
+		kind integration.FindingKind
+	}{
+		"somebody turned it off there": {on, func(a *seataccesstest.Account) { a.Enabled[robots] = false }, integration.FindingIdentityFailed},
+		"its level is not offered": {company(&config.RoleConnection{Enabled: yes(), Level: "gone"}), func(*seataccesstest.Account) {},
+			integration.FindingUnknownTier},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			h.sync(t, on, nil)
+			if got := h.look(t, on); len(got) != 0 {
+				t.Fatalf("of an agent that works a look says %+v", got)
+			}
+			if err := h.v.Mutate("sre", tc.set); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.look(t, tc.then); len(got) != 1 || got[0].Kind != tc.kind || got[0].Seat || got[0].Subject != "sre" {
+				t.Errorf("a look says %+v, want one %s on the integration", got, tc.kind)
+			}
+			if got := h.record(t).Lanes[robots].Sync; got == nil || got.Outcome != seataccess.OutcomeOK {
+				t.Errorf("a look left the last sync as %+v", got)
+			}
+		})
 	}
 }
 

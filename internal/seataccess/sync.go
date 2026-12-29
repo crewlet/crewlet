@@ -25,7 +25,8 @@ type SyncInput struct {
 
 	// Sink seals minted credentials. NIL IS A DRY RUN, as it is for every
 	// pass: the vendor is read back and the ledger's observed state
-	// refreshed, and nothing is changed at the vendor.
+	// refreshed, and nothing is changed at the vendor. It reports of each seat
+	// what a writing sync does, from what the last one left ([syncer.looked]).
 	Sink provision.TokenSink
 
 	// Pass identifies this sync, recorded on every account it creates.
@@ -335,7 +336,7 @@ func (s *syncer) seat(
 	blocked, unread := map[Lane]*Failure{}, map[Lane]bool{}
 	for _, lane := range lanes {
 		d := want[lane]
-		if !d.Enabled || s.in.Sink == nil {
+		if !d.Enabled {
 			continue
 		}
 		f, offerErr := s.offered(ctx, lane, d)
@@ -359,44 +360,28 @@ func (s *syncer) seat(
 		Seat: ref, Want: want, Have: have, Record: &rec, Ask: s.in.Asks[h],
 		Options: s.options,
 	}, func(lane Lane, w Desired, hv Observed, steps []Step) laneEffect {
-		if f := blocked[lane]; f != nil {
-			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Error: f})
-			kind := integration.FindingUnknownTier
-			if unread[lane] {
-				kind = integration.FindingIdentityFailed
-			}
-			s.finding(kind, h, lane, f)
-			return laneEffect{}
-		}
-		sealsShared := sharedFailure != nil && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
-		if s.in.Sink == nil {
-			// A DRY RUN refreshes what the vendor shows and keeps the last
-			// sync's result. A refusal it finds is said on the integration,
-			// since the seat's record does not carry it.
-			lr := rec.Lanes[lane]
-			lr.Observed, lr.ObservedAt = hv, s.now
-			rec.Lanes[lane] = lr
-			if sealsShared {
-				s.report.Findings = append(s.report.Findings, s.seatFinding(
-					integration.FindingIdentityFailed, h, lane, sharedFailure, false))
-			}
-			return laneEffect{}
-		}
-		if sealsShared {
-			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed,
-				Steps: []StepOutcome{}, Error: sharedFailure})
-			s.finding(integration.FindingIdentityFailed, h, lane, sharedFailure)
-			return laneEffect{}
-		}
-		// A LANE WHOSE RECORD WOULD OUTGROW ITS KEY takes no step: a step
-		// whose record cannot be kept is one the next pass cannot tell from a
-		// change made by hand. A lane going off is never held, since taking
-		// access away is what a person asked for.
-		if w.Enabled && !s.fits(rec, lane, w, hv, steps, GrantWordsOf(s.options[lane], want[lane])) {
-			f := s.outgrown(h, lane, want[lane])
-			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: f})
-			s.finding(integration.FindingIdentityFailed, h, lane, f)
+		f, kind := blocked[lane], integration.FindingUnknownTier
+		switch {
+		case f != nil && unread[lane]:
+			kind = integration.FindingIdentityFailed
+		case f != nil:
+		case sharedFailure != nil && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() }):
+			f, kind = sharedFailure, integration.FindingIdentityFailed
+		case w.Enabled && !s.fits(rec, lane, w, hv, steps, GrantWordsOf(s.options[lane], want[lane])):
+			// A LANE WHOSE RECORD WOULD OUTGROW ITS KEY takes no step: a step
+			// whose record cannot be kept is one the next pass cannot tell from a
+			// change made by hand. A lane going off is never held, since taking
+			// access away is what a person asked for.
+			f, kind = s.outgrown(h, lane, want[lane]), integration.FindingIdentityFailed
 			held[lane] = true
+		}
+		if s.in.Sink == nil {
+			s.looked(&rec, lane, w, hv, steps, f, kind)
+			return laneEffect{}
+		}
+		if f != nil {
+			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: f})
+			s.finding(kind, h, lane, f)
 			return laneEffect{}
 		}
 		eff := s.take(ctx, &rec, ref, lane, w, hv, steps)
@@ -411,7 +396,7 @@ func (s *syncer) seat(
 	for _, lane := range lanes {
 		offer, read := s.options[lane]
 		lr, kept := rec.Lanes[lane]
-		if read && kept && want[lane].Enabled && !held[lane] {
+		if s.in.Sink != nil && read && kept && want[lane].Enabled && !held[lane] {
 			lr.Words = GrantWordsOf(offer, want[lane])
 			rec.Lanes[lane] = lr
 		}
@@ -700,6 +685,52 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 	return d
 }
 
+// looked ends a dry run of one lane: what the vendor shows is refreshed, and what the last
+// writing sync ended with is kept, with its clock, and reported again, as it is on the
+// seat's row. f is why that sync would take no step now, and kind the finding that is.
+//
+// ELSE A LOOK CLEARS WHAT NOBODY MENDED: one follows every change on the Agents tab and is
+// recorded as any pass is, so the integration read as ready over an agent that waits.
+func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, steps []Step, f *Failure, kind integration.FindingKind) {
+	lr := rec.Lanes[lane]
+	lr.Observed, lr.ObservedAt = have, s.now
+	if f == nil {
+		f, kind = s.offByHand(lane, want, have, steps), integration.FindingIdentityFailed
+	}
+	failed := lr.Sync != nil && lr.Sync.Error != nil
+	if failed && f == nil && len(steps) == 0 && !lr.Settling.active(s.fleet) &&
+		(want.Enabled && have.Enabled || lr.Sync.Error.Step == VerbObserve) {
+		// MENDED AT THE VENDOR, which is what somebody who asks for a look wants to
+		// know: the lane is as the document asks, so nothing of the failure is left.
+		lr.Sync, failed = &SyncResult{At: lr.Sync.At, Outcome: OutcomeOK, Steps: []StepOutcome{}}, false
+	}
+	rec.Lanes[lane] = lr
+	switch {
+	case failed:
+		if f == nil && lr.Sync.Outcome == OutcomeWaiting {
+			kind = integration.FindingApprovalRequired
+		}
+		s.finding(kind, rec.Handle, lane, lr.Sync.Error)
+	case f != nil:
+		// ON THE INTEGRATION, since no record of the seat's carries it.
+		s.report.Findings = append(s.report.Findings, s.seatFinding(kind, rec.Handle, lane, f, false))
+	}
+}
+
+// offByHand is the failure of a lane that is on and whose account somebody else turned
+// off (D3), which the plan leaves off for a person to decide, or nil.
+func (s *syncer) offByHand(lane Lane, want Desired, have Observed, steps []Step) *Failure {
+	if len(steps) > 0 || !want.Enabled || !have.Exists || have.Enabled || have.DisabledBy != DisabledByHand {
+		return nil
+	}
+	return &Failure{
+		Step: VerbEnable, Actor: ByYou,
+		Said: fmt.Sprintf("the account was turned off at %s by somebody else", LaneNameIn(s.in.Open.Config, lane)),
+		Remedy: "Turn it back on from the integration's Agents tab, or keep it off, " +
+			"which turns the agent off there",
+	}
+}
+
 // take takes one lane's steps in order, stopping at the first that fails or
 // waits on a person, and records how the lane ended.
 func (s *syncer) take(
@@ -707,14 +738,7 @@ func (s *syncer) take(
 ) laneEffect {
 	result := SyncResult{At: s.now, Outcome: OutcomeOK, Steps: []StepOutcome{}}
 	var eff laneEffect
-	if len(steps) == 0 && want.Enabled && have.Exists && !have.Enabled && have.DisabledBy == DisabledByHand {
-		// D3, REPORTED: the plan leaves it off, and a person decides.
-		f := &Failure{
-			Step: VerbEnable, Actor: ByYou,
-			Said: fmt.Sprintf("the account was turned off at %s by somebody else", LaneNameIn(s.in.Open.Config, lane)),
-			Remedy: "Turn it back on from the integration's Agents tab, or keep it off, " +
-				"which turns the agent off there",
-		}
+	if f := s.offByHand(lane, want, have, steps); f != nil {
 		result.Outcome, result.Error = OutcomeWaiting, f
 		s.finish(rec, lane, want, have, result)
 		s.finding(integration.FindingIdentityFailed, ref.Handle, lane, f)
