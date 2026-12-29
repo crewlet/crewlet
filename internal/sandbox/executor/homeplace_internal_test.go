@@ -2562,7 +2562,8 @@ func TestAnEditAPutBackCutShortWroteOverIsSaid(t *testing.T) {
 
 // A FILE SAVED IN THE PLACE OF A PIECE, as the put-back that was cut short in it is finished, is never written over
 // unsaid, though it reads as a beginning of the person's own too: it is another file than the mark names. It stands, or is
-// set aside and named, or its edit is said to be gone. With nobody saving, an empty piece is made whole and nothing said.
+// set aside and named, or its edit is said to be gone, an empty one's too. With nobody saving, an empty piece is made
+// whole and nothing said.
 //
 // Mutations, each red: go by the text alone, whichever file it is in; or by the mark alone, as it stands by then.
 func TestAFileSavedAsAPieceIsFinishedIsNotTakenForIt(t *testing.T) {
@@ -2578,6 +2579,16 @@ func TestAFileSavedAsAPieceIsFinishedIsNotTakenForIt(t *testing.T) {
 				putAt(t, h.held+heldBegun, ":"+inodeOf(t, h.target))
 				if said := h.over(true); said != "" || readAt(h.target) != h.own || len(h.kept()) != 0 {
 					t.Errorf("under %s, with nobody saving, the file holds %q, %q is kept; said %q", argv[0], readAt(h.target), h.kept(), said)
+				}
+				// ANOTHER FILE, AS EMPTY, IS SOMEBODY'S: its number alone says so, and nothing of it can be kept.
+				h = newPlacedHome(t, argv, layout)
+				h.aged()
+				putAt(t, h.target, "")
+				putAt(t, h.held+heldBegun, ":"+inodeOf(t, h.target))
+				putAt(t, h.target+".new", "")
+				h.do(os.Rename(h.target+".new", h.target))
+				if said := h.over(true); readAt(h.target) != h.own || !strings.Contains(said, "changed after the run") {
+					t.Errorf("under %s, emptied by another file, the file holds %q; said %q", argv[0], readAt(h.target), said)
 				}
 			}
 			for n, steps := 1, 1; n <= steps; n++ {

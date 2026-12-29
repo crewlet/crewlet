@@ -52,7 +52,8 @@ const heldPlace = ".place"
 // first byte, gone once its bytes and mode are back. Cut short (a full disk, a SIGKILL), what
 // stands is a beginning of what is held, and such a beginning IN THE FILE THE MARK NAMES, by its
 // number, is the put-back's to finish (`hcut`), however new; anything else is somebody's, a beginning
-// in another file too: they took its last lines out. Saved in place, theirs can't be told from a
+// in another file too: they took its last lines out, or all of them, and an empty text can only be
+// told by its number, there being nothing of it to keep. Saved in place, theirs can't be told from a
 // write cut short, so the piece is kept and named first (`hpiece`); few are, a small file being
 // written in one go. It holds 1 before the colon where the write goes over an edit made since the
 // run died (`hbeg`), for whoever finishes to say ([heldEdited]).
