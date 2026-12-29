@@ -430,10 +430,12 @@ func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
 		defer s.rowsRead.Unlock()
 		return len(s.silentOn)
 	}
+	s.publishing.Lock() // no beat of the node's own is under way, which had read the register before
+	register.armed.Store(true)
 	s.rowsRead.Lock()
 	s.silentOn = map[string][]string{worklet.Domain{}.Name(): {"node-x"}}
 	s.rowsRead.Unlock()
-	register.armed.Store(true)
+	s.publishing.Unlock()
 	p.beats()
 	if silent() != 1 {
 		t.Error("a beat that couldn't read the register forgot that a log was silent")
