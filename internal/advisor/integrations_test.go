@@ -112,7 +112,7 @@ func TestAConnectionIsCalledWhatItsAppIs(t *testing.T) {
 
 func TestADisconnectingIntegrationIsNotAdvisedAbout(t *testing.T) {
 	t.Parallel()
-	state := reconciled(integration.KindMetaAds, integration.Finding{Kind: integration.FindingCredentialRejected})
+	state := reconciled(integration.KindGoogleCloud, integration.Finding{Kind: integration.FindingCredentialRejected})
 	state.Disconnecting = true
 	if got := advisor.FromIntegrations(nil, []integration.State{state}); len(got) != 0 {
 		t.Errorf("findings = %+v, want none for a surface being removed", got)
@@ -161,10 +161,10 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		{1, 0, "1 more finding than", advisor.Cut{Unowed: true}},
 		{1, 1, "1 more finding than", advisor.Cut{Owed: true}},
 	} {
-		cut := reconciled(integration.KindMetaAds, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
+		cut := reconciled(integration.KindGoogleCloud, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
 		cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = c.omitted, c.owed
 		a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{cut}})
-		c.want.Path = advisor.IntegrationPath(integration.KindMetaAds)
+		c.want.Path = advisor.IntegrationPath(integration.KindGoogleCloud)
 		if len(a.Unread) != 0 || !slices.Equal(a.Partial, []advisor.Cut{c.want}) {
 			t.Errorf("%d cut, %d owed: unread %v, partial %+v; want none unread and %+v", c.omitted, c.owed,
 				a.Unread, a.Partial, c.want)
@@ -175,7 +175,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 				said = o.Reason
 			}
 		}
-		if !strings.Contains(said, advisor.SurfaceName(nil, integration.KindMetaAds)+"'s last pass found "+c.said) ||
+		if !strings.Contains(said, advisor.SurfaceName(nil, integration.KindGoogleCloud)+"'s last pass found "+c.said) ||
 			!strings.HasSuffix(said, ", so its open findings the record may have left out stay open until a "+
 				"pass keeps them.") {
 			t.Errorf("%d cut: the run's outcomes say %q, want a silence saying %q of its record", c.omitted, said,
@@ -183,13 +183,13 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		}
 	}
 
-	ads := reconciled(integration.KindMetaAds)
-	ads.FindingsRecord.Omitted = 3
+	cloud := reconciled(integration.KindGoogleCloud)
+	cloud.FindingsRecord.Omitted = 3
 	wiki := reconciled(integration.KindConfluence)
 	wiki.FindingsRecord.Omitted = 1
 	a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{ads, wiki}})
-	want := "Meta Ads Manager's last pass found 3 more findings than its record keeps; Confluence's last pass " +
+		Integrations: []integration.State{cloud, wiki}})
+	want := "Google Cloud's last pass found 3 more findings than its record keeps; Confluence's last pass " +
 		"found 1 more finding than its record keeps, so the open findings their records may have left out stay open " +
 		"until a pass keeps them."
 	if len(a.Silent) != 1 || a.Silent[0].Reason != want {

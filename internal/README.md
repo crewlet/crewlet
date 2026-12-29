@@ -16,7 +16,6 @@
 | `search` | Search by keyword: the BM25 index over pages, work items and the engine's docs, the chat and change indexes, and the fan-out that divides a large corpus over the data nodes. |
 | `events` | The event envelope and the typed-payload registry that reconstructs events off the wire, with the event-type catalogue and its feed and rate rules. |
 | `org` | The organization model: the hierarchy, the seats that hold it, and the derived seat identity every node shares. |
-| `seatname` | The one name Crewlet suggests or creates for an agent seat's identity at any vendor, held to each vendor's rule (ADR-0179). |
 | `iam` | The engine's identity vocabulary, a leaf of values only: principals, the three login grammars, permissions and proof recency, and the one `OwnerOf` that resolves whose record a name is. |
 | `authz` | The one authority table: whether a principal may do a verb to an object, decided by `Decide` over a row per verb, the route policy and refusal envelope, and the artifact, assistant and requester-ceiling rules. |
 | `authz/orgchart` | `authz.Chart` over one `org.Organization`: who leads a person, project, unit or page container, who sits in a unit, and which grants a seat's role carries, as pure arithmetic over a tree for the engine and `/config` writes alike. |
@@ -112,9 +111,8 @@
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |
-| `growth` | The marketing and growth integrations' vocabulary: the six classes, seat levels, each product's catalog of every vendor operation, money in micros, account-local days and report answers (ADR-0170, ADR-0171). |
+| `growth` | What agents do at an app beside reading it: the six classes, the steps the access log keeps, money in micros and account-local days (ADR-0170, ADR-0171). |
 | `spendguard` | Holds an ad product's spend to the company's per-account caps at the ask and again at the apply, under one lease per account; micros only, and `spendguardtest` is the one contract every capacity runs. |
-| `metaads` | Meta Ads as a growth product: every Marketing API operation an ads integration reaches, classed in its catalog, called as one system user of the company's own app through the least privileged token, scoped to the seat's ad accounts, spend held to the caps (ADR-0170, ADR-0171). |
 | `es256` | Signs a typed JWT with ES256 (ECDSA P-256) on the standard library alone, and publishes its key set. |
 | `worklet` | Worklet, the engine's own work tracker and `statelog`'s first domain: its records, subjects, writer, applier, reads and the routing of who hears about a change. |
 | `changefeed` | Durable, fleet-wide pull consumer over a state log that derives a wake from each committed record, with replay and dead-lettering of records a node cannot read |

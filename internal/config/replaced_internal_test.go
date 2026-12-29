@@ -33,15 +33,3 @@ func TestAVendorsOwnServerIsKnownHoweverItIsRun(t *testing.T) {
 		t.Errorf("refused %q, want the one by any pin and the other at its address alone", got)
 	}
 }
-
-// Every one of the engine's own is on the company document, by the name it has there.
-//
-// Mutation: misspell a key of builtinReplaces, and its servers are never refused.
-func TestTheEnginesOwnIntegrationsThatReplaceAServerAreThere(t *testing.T) {
-	t.Parallel()
-	for kind, servers := range builtinReplaces {
-		if !strings.Contains(" "+strings.Join(integrationKeys(), " ")+" ", " "+kind+" ") || len(servers) == 0 {
-			t.Errorf("%s is no integration, or stands in no server's place", kind)
-		}
-	}
-}

@@ -1,81 +1,22 @@
 /**
- * An agent's identity at the vendor, as the engine words it: the kit's
- * AgentIdentity heading the agent's box, and the kit's AgentIdentitySheet
- * that sets one up, the same for every vendor. Nothing here decides a state
- * or a word: the answer's `identity` carries the chip, the line, the problem,
- * the actions and the sheet's steps, so the tab and Ask Crewlet read one
- * engine's words. The row's status folds the identity in on the engine too.
+ * Whose account an agent works with at the vendor: the choice, where the
+ * company has one, or the engine's line saying there is none.
  */
 
-import {
-  AGENT_IDENTITY_STATES,
-  AgentIdentity,
-  AgentIdentitySheet,
-  Callout,
-  DescriptionList,
-  SegmentedControl,
-  Text,
-  type AgentIdentityBrought,
-  type AgentIdentityStepNote,
-  type AgentIdentityVerdict,
-} from "@crewlethq/ui";
-import type {
-  AccessIdentity,
-  AccessIdentityGuide,
-  AccessIdentityMode,
-  AccessSeat,
-} from "~/contract/access.ts";
+import { SegmentedControl, Text } from "@crewlethq/ui";
+import type { AccessIdentityMode, AccessSeat } from "~/contract/access.ts";
 import { useId } from "react";
-import type { SetupVerdict, SetupVerdictStep } from "~/contract/setup.ts";
-import { Modal } from "~/components/Modal.tsx";
-import { VendorWords } from "~/ui/VendorWords.tsx";
 import { identityEffect, type Lane } from "./logic.ts";
 import { IDENTITY_NAMES } from "./words.ts";
 
-export interface IdentityBoxProps {
-  seat: AccessSeat;
-  /** The integration in the reader's words, where the engine sent no guide. */
-  vendor: string;
-  identity: AccessIdentity;
-  /** A check of this agent's identity is running. */
-  checking: boolean;
-  /** Why nothing here may change now (held, read-only, syncing, an answer pending), or undefined. */
-  held: string | undefined;
-  onSetUp: () => void;
-  onUseCompany: () => void;
-}
-
-/** Whether the box offers Set up or Replace identity: a sheet a person opens for this agent. */
-export function identityActs(identity: AccessIdentity): boolean {
-  return identity.offered && (identity.set_up === true || identity.replace === true);
-}
-
-/** The identity line at the top of an agent's box, its one action at the top right. */
-export function IdentityBox({
-  seat,
-  vendor,
-  identity,
-  checking,
-  held,
-  onSetUp,
-  onUseCompany,
-}: IdentityBoxProps) {
-  const acts = identityActs(identity);
-  // A STATUS THIS BUNDLE DOES NOT KNOW is drawn as needing a person, its own
-  // word leading the line, rather than taking the tab down.
-  const known = (AGENT_IDENTITY_STATES as readonly string[]).includes(identity.status);
+/** Whose account the vendor sees, where every agent works with the company's. */
+export function IdentityLine({ said }: { said: string }) {
   return (
-    <AgentIdentity
-      vendor={identity.guide?.vendor ?? vendor}
-      agent={seat.name}
-      state={checking ? "checking" : known ? identity.status : "none"}
-      perAgent={identity.offered}
-      summary={known ? identity.said : `${identity.status_label}. ${identity.said}`}
-      problem={identity.problem}
-      onSetUp={acts ? onSetUp : undefined}
-      onUseCompany={identity.use_company ? onUseCompany : undefined}
-      disabledReason={held}
-    />
+    <div className="agent-access-identity">
+      <Text as="p" variant="caption" tone="secondary">
+        {said}
+      </Text>
+    </div>
   );
 }
 
@@ -127,100 +68,5 @@ export function IdentityChoice({
         {held ?? (want !== saved ? identityEffect(lane, seat.name, want) : (closed ?? said))}
       </Text>
     </div>
-  );
-}
-
-/**
- * The engine's verdict as the sheet draws it: the sentence, then what each
- * read found; a refused check marks the read it stopped at, with the reason
- * and the vendor's answers under each read that ran.
- */
-export function verdictOf(verdict: SetupVerdict): AgentIdentityVerdict {
-  const steps: Record<string, AgentIdentityStepNote> = {};
-  for (const s of verdict.steps ?? []) steps[s.id] = stepNote(s);
-  const ok = verdict.outcome === "works";
-  return {
-    ok,
-    ...(verdict.failed_at ? { failedAt: verdict.failed_at } : {}),
-    ...(verdict.steps?.length ? { steps } : {}),
-    // WHAT HAPPENED, THE FACTS, THEN WHAT TO DO: each read is said on its own
-    // step above, so the verdict repeats none of them.
-    view: (
-      <div className="agent-access-verdict">
-        <Text as="p" className="agent-access-verdict__headline">
-          {verdict.summary}
-        </Text>
-        {(verdict.facts?.length ?? 0) > 0 && (
-          <DescriptionList
-            dense
-            fit
-            items={verdict.facts!.map((f) => [
-              f.label,
-              f.identifier ? <Text mono>{f.value}</Text> : f.value,
-            ])}
-          />
-        )}
-        {verdict.warnings?.map((w) => (
-          <Callout key={w.action} variant={ok ? "info" : "warning"} title={w.title ?? "Next step"}>
-            {w.action}
-          </Callout>
-        ))}
-      </div>
-    ),
-  };
-}
-
-/** What one read found, as the sheet draws it under that read. */
-function stepNote(s: SetupVerdictStep): AgentIdentityStepNote {
-  return {
-    ...(s.said ? { note: s.said } : {}),
-    ...(s.detail ? { detail: s.detail } : {}),
-  };
-}
-
-export interface IdentitySheetProps {
-  seat: AccessSeat;
-  identity: AccessIdentity;
-  guide: AccessIdentityGuide;
-  onClose: () => void;
-  onCheck: (brought: AgentIdentityBrought) => Promise<AgentIdentityVerdict>;
-}
-
-/** The three-step sheet, driven by the engine's guide alone. */
-export function IdentitySheet({ seat, identity, guide, onClose, onCheck }: IdentitySheetProps) {
-  return (
-    <AgentIdentitySheet
-      open
-      onClose={onClose}
-      agent={seat.name}
-      vendor={guide.vendor}
-      why={guide.why}
-      replacing={identity.replace}
-      steps={guide.steps.map((s) => ({
-        text: <VendorWords text={s.text} />,
-        ...(s.copy ? { copy: s.copy } : {}),
-      }))}
-      link={guide.link ? { label: guide.link.label, href: guide.link.url } : undefined}
-      note={guide.note ? <VendorWords text={guide.note} /> : undefined}
-      caution={identity.blocked}
-      make={
-        guide.make
-          ? {
-              title: guide.make.label,
-              body: <VendorWords text={guide.make.does} />,
-              disabledReason: guide.make.unavailable,
-              reads: guide.make.reads,
-            }
-          : undefined
-      }
-      handIn={{
-        kind: "token",
-        label: guide.back.label,
-        hint: guide.back.hint ? <VendorWords text={guide.back.hint} /> : undefined,
-      }}
-      reads={guide.checks}
-      onCheck={onCheck}
-      modal={Modal}
-    />
   );
 }

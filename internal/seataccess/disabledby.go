@@ -22,14 +22,3 @@ func DisabledByOf(marked bool, rec Record, recorded bool) DisabledBy {
 	}
 	return DisabledByHand
 }
-
-// LeavesOn reports an op that leaves the account on, on which a vendor's
-// marker saying this engine turned the account off is stale and is taken off.
-func (o Op) LeavesOn() bool {
-	switch o {
-	case OpDisable, OpRevoke, OpRemove:
-		return false
-	default:
-		return true
-	}
-}

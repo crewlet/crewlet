@@ -61,11 +61,6 @@ export const DIRECTORY: Group[] = [
       { kind: "app", key: "ssh" },
     ],
   },
-  {
-    key: "advertising",
-    label: "Advertising",
-    lines: [{ kind: "app", key: "meta_ads" }],
-  },
 ];
 
 /** The lines of the entries that are connections to installed modules, which no table here names. */

@@ -95,7 +95,6 @@ const SURFACE_NAMES: Record<string, string> = {
   forge: "Forge relay",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  meta_ads: "Meta Ads Manager",
 };
 
 /** The tool an engine surface belongs to (`google_cloud` is Google Cloud's). */
@@ -121,15 +120,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.atlassian,
     surfaces: surfacesOf("atlassian"),
     doc: "jira",
-  },
-  {
-    key: "meta_ads",
-    name: "Meta Ads Manager",
-    description:
-      "Ad accounts, campaigns, ad sets, budgets and insights for Facebook and Instagram ads.",
-    vendor: INTEGRATION_VENDORS.meta_ads,
-    surfaces: surfacesOf("meta_ads"),
-    doc: "meta-ads",
   },
   {
     key: "google_cloud",

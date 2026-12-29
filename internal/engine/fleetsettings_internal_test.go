@@ -158,7 +158,10 @@ func (w *fleetOfStreams) members(_ context.Context, streams []jetstream.FleetStr
 	return membersOf(group.Peers, stores, streams), nil
 }
 
-func (w *fleetOfStreams) write(name, what string, set func(*servedStream)) error {
+func (w *fleetOfStreams) write(name string, left bool, what string, set func(*servedStream)) error {
+	if w.streams[name].Refilling && !left {
+		return fmt.Errorf("jetstream: write %s: %w", name, jetstream.ErrCopyTakenAnew)
+	}
 	if w.refuses != nil {
 		if err := w.refuses(name); err != nil {
 			return fmt.Errorf("jetstream: write %s: %w", name, err)
@@ -170,27 +173,27 @@ func (w *fleetOfStreams) write(name, what string, set func(*servedStream)) error
 }
 
 // SetStreamCopies has the servers that run take the copies that are to come before the others do, as the broker does.
-func (w *fleetOfStreams) SetStreamCopies(_ context.Context, name string, copies int) error {
-	return w.write(name, fmt.Sprintf("=%d", copies), func(s *servedStream) {
-		s.Copies, s.Sure, s.Placed, s.Moving = copies, min(s.Sure, s.Has, copies), copies, true
+func (w *fleetOfStreams) SetStreamCopies(_ context.Context, name string, copies int, left bool) error {
+	return w.write(name, left, fmt.Sprintf("=%d", copies), func(s *servedStream) {
+		s.Copies, s.Sure, s.Placed, s.Moving, s.Refilling = copies, min(s.Sure, s.Has, copies), copies, true, false
 		free := slices.DeleteFunc(slices.Clone(fleetServers), func(server string) bool { return slices.Contains(s.on, server) })
 		slices.SortStableFunc(free, func(a, b string) int { return slices.Index(w.down, a) - slices.Index(w.down, b) })
 		s.on = append(s.on, free[:max(copies-len(s.on), 0)]...)
 	})
 }
 
-func (w *fleetOfStreams) SetStreamSure(_ context.Context, name string, copies int) error {
+func (w *fleetOfStreams) SetStreamSure(_ context.Context, name string, copies int, left bool) error {
 	if w.led(name).Full < copies {
 		return fmt.Errorf("jetstream: count %d copies of %s: %w", copies, name, jetstream.ErrNotFull)
 	}
-	return w.write(name, fmt.Sprintf("~%d", copies), func(s *servedStream) { s.Sure = copies })
+	return w.write(name, left, fmt.Sprintf("~%d", copies), func(s *servedStream) { s.Sure = copies })
 }
 
 // SetStreamAge has each server with a copy take the age for itself, as the broker does: one that has promised more than it may store
 // keeps the one that it had, and says so.
-func (w *fleetOfStreams) SetStreamAge(_ context.Context, name string, age time.Duration) error {
+func (w *fleetOfStreams) SetStreamAge(_ context.Context, name string, age time.Duration, left bool) error {
 	var refused error
-	err := w.write(name, "="+age.String(), func(s *servedStream) {
+	err := w.write(name, left, "="+age.String(), func(s *servedStream) {
 		for _, server := range s.on {
 			if room, limited := w.room[server]; !limited || w.promised[server] <= room {
 				delete(s.ages, server)
@@ -217,9 +220,9 @@ func (s *servedStream) size(server string) uint64 {
 
 // SetStreamSize has each server with a copy take the size for itself, as the broker does: one that lacks the room keeps the one that it
 // had, and says so.
-func (w *fleetOfStreams) SetStreamSize(_ context.Context, name string, bytes uint64) error {
+func (w *fleetOfStreams) SetStreamSize(_ context.Context, name string, bytes uint64, left bool) error {
 	var refused error
-	err := w.write(name, fmt.Sprintf("=%d", bytes), func(s *servedStream) {
+	err := w.write(name, left, fmt.Sprintf("=%d", bytes), func(s *servedStream) {
 		for _, server := range s.on {
 			room, limited := w.room[server]
 			own := s.size(server)
@@ -706,6 +709,99 @@ func TestARefusedCopyHoldsNoOtherUp(t *testing.T) {
 	}
 	w.refuses = nil
 	w.looks(f, copiesPath, "3 of 3 have 3", "C~3")
+}
+
+// A STREAM WHOSE COPY IS TAKEN ANEW IS LEFT UNTIL IT IS THERE, which is no failure: the look goes on with the others, counts their copies,
+// says of none that it can't be changed, and the next one writes what this one couldn't.
+//
+// Mutations: end the look with it, where copies are asked for or where they count; or take it for a refusal of the broker's.
+func TestAStreamWhoseCopyIsTakenAnewIsLeftForNow(t *testing.T) {
+	t.Parallel()
+	w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
+	f := w.holder("node-a")
+	anew := func(marked string) func(string) error {
+		return func(stream string) error {
+			if stream == marked {
+				return jetstream.ErrCopyTakenAnew
+			}
+			return nil
+		}
+	}
+	w.wants(`{"stream":{"replicas":3}}`)
+	w.refuses = anew("A")
+	w.looks(f, copiesPath, "0 of 2 have 1", "B=3")
+	w.refuses = nil
+	w.made("B")
+	w.looks(f, copiesPath, "1 of 2 have 1", "B~3", "A=3")
+	w.made("A")
+	w.refuses = anew("A")
+	w.looks(f, copiesPath, "1 of 2 have 1")
+	w.refuses = nil
+	w.looks(f, copiesPath, "2 of 2 have 3", "A~3")
+}
+
+// A MARK THAT NOBODY LIFTS KEEPS A SETTING OUT FOR A MINUTE AND NO LONGER, counted from the first look that saw it, whatever was
+// asked for then. After that all of them go through at once, and what isn't about the copies leaves the mark to the stream's leader.
+// Another number of copies replaces it, and is written again where the leader has put the old one back meanwhile.
+//
+// Mutations: refuse for as long as the mark stands; count from when a setting is asked for, or from the last look; keep the time over
+// a look without the mark; or have only one setting through.
+func TestAMarkThatNobodyLiftsKeepsASettingOutForAMinute(t *testing.T) {
+	t.Parallel()
+	w := streamsOf(t, map[string]uint64{"E": 10})
+	w.has("E", 3)
+	f, e := w.holder("node-a"), w.streams["E"]
+	mark := func(on bool) { e.Refilling, e.Moving = on, on }
+	mark(true)
+	w.looks(f, agePath, "1 of 1 have 24")
+	w.wants(`{"stream":{"event_retention_hours":48}}`)
+	w.now = w.now.Add(58 * time.Second)
+	w.looks(f, agePath, "0 of 1 have 24")
+	w.looks(f, agePath, "0 of 1 have 24", "E=48h0m0s")
+	if !e.Refilling {
+		t.Error("another age takes the mark off")
+	}
+
+	mark(false)
+	w.looks(f, agePath, "1 of 1 have 48")
+	mark(true) // Another refill's.
+	w.wants(`{"stream":{"replicas":1,"event_retention_hours":72}}`)
+	w.looks(f, agePath, "0 of 1 have 48")
+	w.now = w.now.Add(58 * time.Second)
+	w.looks(f, agePath, "0 of 1 have 48")
+	w.looks(f, copiesPath, "0 of 1 have 3", "E=1", "E=72h0m0s")
+	if e.Refilling {
+		t.Error("another number of copies leaves the mark of the old one")
+	}
+
+	e.Copies, e.Sure = 3, 3 // The leader read it before that write, and puts the old number back.
+	w.looks(f, copiesPath, "0 of 1 have 3", "E=1")
+	w.made("E")
+	w.looks(f, copiesPath, "1 of 1 have 1")
+}
+
+// A SMALLER SIZE AND A COPY THAT HOLDS ALL GET PAST SUCH A MARK TOO, a minute after it was first seen: that size may be just what makes
+// the room which the mark waits for, and the copy counts whatever becomes of another one. Neither takes the mark off.
+//
+// Mutations: hold the size to the mark for good; hold there how many copies count.
+func TestASmallerSizeGetsPastAMarkThatNobodyLifts(t *testing.T) {
+	t.Parallel()
+	const gib = 1 << 30
+	w := streamsOf(t, map[string]uint64{trackerLog: 100})
+	w.has(trackerLog, 3)
+	log := w.streams[trackerLog]
+	log.MaxBytes, log.Sure, log.Refilling, log.Moving = 4*gib, 2, true, true
+	f := w.holder("node-a")
+	w.wants(sizeAt(trackerSize, 2*gib))
+	waits := fmt.Sprintf("0 of 1 have %d", 4*gib)
+	w.looks(f, trackerSize, waits)
+	w.now = w.now.Add(58 * time.Second)
+	w.looks(f, trackerSize, waits)
+	w.looks(f, trackerSize, waits, trackerLog+"~3", fmt.Sprintf("%s=%d", trackerLog, 2*gib))
+	w.looks(f, trackerSize, fmt.Sprintf("1 of 1 have %d", 2*gib))
+	if !log.Refilling {
+		t.Error("another size, or a copy that counts, takes the mark off")
+	}
 }
 
 // WHAT CAN'T BE CARRIED OUT FOR WANT OF THE STREAMS IS TAKEN UP ALL THE SAME: a broker that nobody leads doesn't say which there are, and

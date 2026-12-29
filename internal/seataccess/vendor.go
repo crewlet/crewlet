@@ -75,12 +75,6 @@ type OpenInput struct {
 	// and restores nothing.
 	WebhookBase string
 
-	// Derive is a 32-byte key for one purpose, derived from the fleet's
-	// secrets keyring and alike on every node ([secrets.Keyring.Derive]),
-	// for a fingerprint the ledger may record in place of a value. Nil where
-	// the caller holds no keyring, as a migration's read does.
-	Derive func(info string) []byte
-
 	// Reads is what the company half of the same pass already read at the
 	// vendor, handed on so the session reads it no second time: Google
 	// Cloud's inspection of its projects and roles is one read a pass, not
@@ -488,8 +482,8 @@ type LaneSpec struct {
 	Issued string
 
 	// EngineHeld is a lane whose credential the engine holds and calls with
-	// itself, which no seat, variable or box ever holds (a growth lane,
-	// ADR-0170): it names no sealed or issued field.
+	// itself, which no seat, variable or box ever holds
+	// (ADR-0170): it names no sealed or issued field.
 	EngineHeld bool
 
 	// Grants is a lane that takes extra grants beside its level ([Grant]):
@@ -502,8 +496,7 @@ type LaneSpec struct {
 	// set wherever Grants is.
 	GrantTerms GrantTerms
 
-	// Identity is how the lane offers a seat its own identity at the vendor
-	// ([IdentitySpec]); zero on a lane that offers none.
+	// Identity is whose account the lane's seats work with ([IdentitySpec]).
 	Identity IdentitySpec
 }
 

@@ -92,9 +92,9 @@ A module's webhook heals where its program registers it, the company's and each 
 
 Where a person made an agent's account, its webhook goes before the pass forgets what the agent signs in with: once the agent is turned off, leaves the company, or you disconnect. The program is asked for it once. A webhook the app won't let go keeps none of that from happening: it is a `registration_orphaned` note for a week, and at a disconnect, which leaves no row to say it on, a line in the node's log (`seat_access_left_at_vendor`).
 
-So the address is **recorded and compared**. Every pass stamps the base it ran against onto the surface's status row, and a surface no pass converges is stamped when its setup form is saved. A row whose recorded address is not the one in force is an **ingress fault**: the card reads *Action needed*, the surface carries an `address moved` badge, and the note names both addresses, because the fix is to replace one with the other at the app.
+So the address is **recorded and compared**. A pass that registers the hook stamps the base it ran against onto the surface's status row, and an address that a person pasted is stamped when the setup form is saved. A row whose recorded address is not the one in force is an **ingress fault**: the card reads *Action needed*, the surface carries an `address moved` badge, and the note names both addresses, because the fix is to replace one with the other at the app.
 
-It clears itself: a surface with a pass is re-stamped on the next tick. A surface with no recorded address reports `null` rather than `false` ("nothing here can say" is not "the address moved"), so a fresh company does not open with a warning on every card.
+It clears itself where a pass registers the hook, which is re-stamped on the next tick, and on the next save of the form where a person pasted it. A surface with no recorded address reports `null` rather than `false` ("nothing here can say" is not "the address moved"), so a fresh company does not open with a warning on every card.
 
 ---
 
@@ -151,8 +151,6 @@ flowchart LR
 ## A seat's account is named after its handle
 
 **An agent's account at an app is named after the seat's handle.** None of these apps stores a Crewlet seat id or lets the engine attach a field that survives (Atlassian accepts a description on create, answers `200`, and keeps nothing). So the account's **own name is the only thing a later pass can match on**, and the handle makes it one: it is immutable ([ADR-0013](https://github.com/crewlet/crewlet/blob/main/adr/0013-a-seats-identity-is-derived.md)), and a document that changes it removes the seat and creates another. The new seat gets a new account; the old one is a departed seat's, which `-decommission` removes.
-
-Every `crewlet-<handle>` below is one rule, `internal/seatname`: lowercase letters, digits and hyphens, the handle cut to the vendor's length where it is too long (30 characters where the vendor publishes none). It holds no company name, since the vendor account it sits in is the company's already.
 
 | App | The account's name | What follows the document instead |
 |---|---|---|

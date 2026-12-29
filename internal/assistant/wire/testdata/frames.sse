@@ -40,7 +40,7 @@ data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":
 
 id: 3db96f52-a891-5953-9735-0ae522cf6347.11
 event: card
-data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":"3db96f52-a891-5953-9735-0ae522cf6347","seq":11,"at":"2026-10-24T09:41:01.1Z","kind":"card","card":{"card_id":"43bb26d3-527b-5359-a571-e236e4a3f77d","message_id":"78addea6-fc63-505c-827c-0fd10ce55d12","card":{"type":"open_outside","open_outside":{"integration":"meta_ads","place":"system_users","root":"business_settings","path":"system-users","declared":true,"label":["Meta Business Suite","Business settings","System users"],"url":"https://business.facebook.com/settings/system-users","host":"business.facebook.com"}}}}
+data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":"3db96f52-a891-5953-9735-0ae522cf6347","seq":11,"at":"2026-10-24T09:41:01.1Z","kind":"card","card":{"card_id":"43bb26d3-527b-5359-a571-e236e4a3f77d","message_id":"78addea6-fc63-505c-827c-0fd10ce55d12","card":{"type":"open_outside","open_outside":{"integration":"google_cloud","place":"credentials","root":"console","path":"apis/credentials","declared":true,"label":["Google Cloud console","acme-prod","APIs \u0026 Services","Credentials"],"url":"https://console.cloud.google.com/apis/credentials?project=acme-prod","host":"console.cloud.google.com"}}}}
 
 id: 3db96f52-a891-5953-9735-0ae522cf6347.12
 event: card

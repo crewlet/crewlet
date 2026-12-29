@@ -508,9 +508,9 @@ type Sources struct {
 	// Converges reports whether a reconcile pass converges a surface in
 	// this build, or is nil when this process cannot say.
 	//
-	// The one fact the tool roll-up needs that no row carries: a surface no
-	// pass converges never gets a report, so without this its card would read
-	// "connecting" for as long as it is configured. Nil is "cannot say", and
+	// The one fact the tool roll-up needs that no row carries: the Forge relay
+	// has no pass, so it never gets a report, and without this its card would
+	// read "connecting" for as long as it is configured. Nil is "cannot say", and
 	// the roll-up then reads an unreported surface as connecting rather than
 	// guessing either way.
 	Converges func(kind integration.Kind) bool
@@ -1380,7 +1380,7 @@ func Register(r *Registry, s Sources) {
 		r.Register("delegated_decisions", DecidedBy(authz.ActionDelegatedRead), s.delegatedDecisions)
 	}
 	if s.Growth != nil {
-		// THE RECENT AGENT CHANGES TO THE COMPANY'S GROWTH ACCOUNTS, the
+		// WHAT AGENTS ASKED FOR AT A MODULE'S APP, the
 		// company-wide trail's question (ADR-0171).
 		r.Register("growth_changes", DecidedBy(authz.ActionAuditRead), s.growthChanges)
 	}

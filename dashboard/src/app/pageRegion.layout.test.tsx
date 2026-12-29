@@ -23,14 +23,20 @@ import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 import { withDerived } from "~/test/org.ts";
 import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
-import { metaAdsIdentityAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
+import { storefrontAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 import { Integrations } from "~/routes/settings/integrations/Directory.tsx";
 import "~/styles/integrations.css";
 
 const ADMIN = { login: "ana", owner: "ana", handle: "ana", grants: ["admin"], acts: [] };
 const SESSION = { person: "p-ana", login: "ana", kind: "person", grants: ["admin"] };
 const CONNECTED = {
-  key: "meta_ads",
+  key: "storefront",
+  module: {
+    name: "storefront",
+    version: "1.0.0",
+    title: "Acme Storefront",
+    category: "other",
+  },
   configured: true,
   enabled: true,
   satisfied: true,
@@ -38,11 +44,20 @@ const CONNECTED = {
   requirements: [],
 };
 const INTEGRATIONS = {
-  integrations: [{ key: "meta_ads", configured: true, inbound: 0, reconcile: { phase: "ready" } }],
+  integrations: [
+    {
+      key: "storefront",
+      module: "storefront",
+      title: "Acme Storefront",
+      configured: true,
+      inbound: 0,
+      reconcile: { phase: "ready" },
+    },
+  ],
   tools: [
     {
-      key: "meta_ads",
-      surfaces: ["meta_ads"],
+      key: "storefront",
+      surfaces: ["storefront"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -62,9 +77,10 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === "/auth/session") return Response.json(SESSION);
+      if (path === "/modules") return Response.json({ modules: [] });
       if (path === "/setup/integrations") return Response.json({ tools: [CONNECTED] });
-      if (path === "/setup/integrations/meta_ads/access")
-        return Response.json(metaAdsIdentityAnswer("refused"));
+      if (path === "/setup/integrations/storefront/access")
+        return Response.json(storefrontAnswer());
       return Response.json({});
     }),
   );
@@ -111,6 +127,14 @@ async function mount(hash: string, screen: ReactNode) {
   await laidOut();
 }
 
+/** The integration page's agents grid, once it is drawn: without it a case looks at an empty page. */
+const agentsGrid = () =>
+  eventually(() => {
+    const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
+    expect(found).not.toBeNull();
+    return found!;
+  });
+
 function RoutedIntegrations() {
   const { path } = useRoute();
   return <Integrations kind={path[2]} />;
@@ -141,12 +165,8 @@ test("the integration page's detail keeps its scrollbar gutter beside Ask Crewle
   await page.viewport(1600, 1000);
   writeTab({ open: true });
   installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
-  await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
-  const detail = await eventually(() => {
-    const found = document.querySelector(".crewlet-list-detail__detail");
-    expect(found).not.toBeNull();
-    return found!;
-  });
+  await mount("#/company/integrations/storefront", <RoutedIntegrations />);
+  const detail = (await agentsGrid()).closest(".crewlet-list-detail__detail")!;
   expect(
     detail
       .closest(".crewlet-list-detail")!
@@ -170,12 +190,8 @@ function contentWidth(box: HTMLElement): number {
 // width of its own, and the grid draws narrower than its detail.
 test("the integration page's agents grid fills its detail as the page narrows and widens", async () => {
   await page.viewport(1440, 900);
-  await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
-  const grid = await eventually(() => {
-    const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
-    expect(found).not.toBeNull();
-    return found!;
-  });
+  await mount("#/company/integrations/storefront", <RoutedIntegrations />);
+  const grid = await agentsGrid();
   for (const width of [1440, 900, 1440]) {
     await page.viewport(width, 900);
     await laidOut();
@@ -224,10 +240,8 @@ test.each(
       await page.viewport(1600, height);
       writeTab({ open: true });
       const desktop = installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
-      await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
-      await eventually(() =>
-        expect(document.querySelector(".crewlet-list-detail__detail")).not.toBeNull(),
-      );
+      await mount("#/company/integrations/storefront", <RoutedIntegrations />);
+      await agentsGrid();
       desktop.emit("layout.changed", { browserOpen, dashboardWidth: 1600, browserWidth: 0 });
       for (let width = from; width <= to; width += 16) {
         await page.viewport(width, height);

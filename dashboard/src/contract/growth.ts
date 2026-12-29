@@ -1,6 +1,6 @@
 /**
- * The marketing and growth integrations (Meta Ads): the classes their tools
- * are filed in, a product's spending caps, and the card a held spend, public or
+ * What an app's agents spend, publish and administer: the classes their tools
+ * are filed in, the app's spending caps, and the card a held spend, public or
  * admin call carries for the person who answers it (`internal/growth`,
  * `internal/config`).
  *
@@ -15,7 +15,7 @@
  */
 
 /**
- * The class every growth tool is filed in (`growth.Class`): `read` and
+ * The class of what a tool does at an app (`growth.Class`): `read` and
  * `operate` run on the seat's level, `public`, `spend` and `admin` are held
  * for a person holding admin at a fresh step-up, and `never` is not offered.
  */
@@ -30,7 +30,7 @@ export type GrowthAct = "spend" | "public_post" | "account_admin";
 
 /** The vendor account a held call acts on (`growth.Account`). */
 interface GrowthAccount {
-  /** The integration's kind: `meta_ads`. */
+  /** The connection to the app. */
   product: string;
   /** The block's connection that reaches it, by its id; absent for a product with one connection. */
   connection?: string;
@@ -120,13 +120,13 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind (`meta_ads`), or the module a company installed. */
+  /** The connection to the app. */
   product: string;
-  /** What a person calls it: "Meta Ads". */
+  /** What a person calls it: "Google Play". */
   app: string;
   /** The tool the agent called. */
   tool: string;
-  /** The whole call in one line, for a module's tool; empty for a growth product, whose acts are alike. */
+  /** The whole call in one line. */
   does: string;
   account: GrowthAccount;
   /** The acts, each shown whole: one for spend and admin, one to ten for public and for a module's tool. */
@@ -143,7 +143,7 @@ export interface GrowthCard {
   moved: boolean;
   /** How many other open asks change the same thing: allowing one voids the others. */
   other_open_asks: number;
-  /** The exact requests Allow once sends, for a module's tool; empty for a growth product, whose acts say it. */
+  /** The exact requests Allow once sends. */
   sends: GrowthCardRequest[];
   /** The files those requests have in them. */
   files: GrowthCardFile[];

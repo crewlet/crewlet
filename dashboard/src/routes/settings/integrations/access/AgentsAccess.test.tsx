@@ -41,7 +41,6 @@ import {
 import {
   NEUTRAL_LANE,
   ago,
-  metaAdsIdentityAnswer,
   storefrontAnswer,
   hubAnswer,
   robotsAnswer,
@@ -66,7 +65,6 @@ import { laneWords } from "./words.ts";
 import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
 import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
-const identityFails = { on: false };
 const calls = vi.hoisted(() => ({
   plan: [] as unknown[],
   save: [] as unknown[],
@@ -74,8 +72,6 @@ const calls = vi.hoisted(() => ({
   trip: [] as unknown[],
   /** Where a trip leads. */
   leavesFrom: "",
-  identity: [] as unknown[],
-  useCompany: [] as unknown[],
   stepUp: false,
   /** A save refused as stale, once. */
   stale: false,
@@ -142,27 +138,6 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
         calls.trip.push({ kind, handle, lane, trip });
         return { url: calls.leavesFrom };
       }),
-      identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
-        calls.identity.push({ kind, handle, lane, body });
-        if (identityFails.on) throw new Error("the engine did not answer");
-        const { metaAdsIdentityAnswer } = await import("./fixtures.ts");
-        return {
-          verdict: {
-            outcome: "works",
-            summary: "crewlet-growth works at Manage campaigns and View performance.",
-            facts: [{ label: "Role", value: "Manage campaigns and View performance" }],
-          },
-          access: { ...metaAdsIdentityAnswer("ready"), revision: "rev-8" },
-        };
-      }),
-      useCompany: vi.fn(async (kind: string, handle: string, lane: string) => {
-        calls.useCompany.push({ kind, handle, lane });
-        const { metaAdsIdentityAnswer } = await import("./fixtures.ts");
-        return {
-          verdict: { outcome: "works", summary: "Calls go as the company's identity again." },
-          access: { ...metaAdsIdentityAnswer("company"), revision: "rev-8" },
-        };
-      }),
       act: vi.fn(
         async (kind: string, handle: string, lane: string, action: string, revision?: string) => {
           calls.act.push({ kind, handle, lane, action, ...(revision ? { revision } : {}) });
@@ -179,8 +154,6 @@ beforeEach(() => {
   calls.act = [];
   calls.trip = [];
   calls.leavesFrom = "http://crewlet.example.com/trips/pager/go?state=one-use";
-  calls.identity = [];
-  calls.useCompany = [];
   calls.stepUp = false;
   calls.reviews = null;
   calls.stale = false;
@@ -451,22 +424,15 @@ test("an agent is moved to the company's account in its box, and the review says
   const answer = pagerAnswer();
   answer.options = [{ ...answer.options[0]!, identity: "own" }];
   answer.seats[2]!.lanes[PAGER]!.identity = {
-    offered: true,
     choice: true,
     mode: "own",
     holds: "own",
-    status: "ready",
-    status_label: "Its own identity",
     said: "Pager sees SRE's own account.",
-    set_up: false,
-    replace: false,
-    use_company: false,
   };
   draw(answer);
   fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
   const choice = screen.getByRole("radiogroup", { name: "Whose account SRE works with" });
   expect(screen.getByText("Pager sees SRE's own account.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Set up identity|Replace identity/ })).toBeNull();
   fireEvent.click(within(choice).getByRole("radio", { name: "The company's account" }));
   expect(screen.getByText(/An account of its own is turned off and kept/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
@@ -965,9 +931,9 @@ test("a wait says the one thing to do, and links where the engine says", () => {
       sync: {
         at: new Date().toISOString(),
         outcome: "waiting",
-        steps: [{ op: "create", verb: "approve", by: "you", text: "Approve it", done: false }],
+        steps: [{ op: "create", verb: "create", by: "you", text: "Approve it", done: false }],
         error: {
-          step: "approve",
+          step: "create",
           said: "The app is waiting for an owner to approve its install.",
           remedy: "An organization owner approves it under Installed apps.",
           actor: "you",
@@ -1413,7 +1379,7 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
   expect(within(row).getAllByText("None while off")).toHaveLength(2);
   expect(within(row).queryByText("View")).toBeNull();
   expect(within(row).queryByText("Field Notes")).toBeNull();
-  // THE ROW'S DETAILS STILL OPEN (the agent's identity is there); nothing edits.
+  // THE ROW'S DETAILS STILL OPEN (whose account the agent works with is there); nothing edits.
   expect(
     within(row)
       .getAllByRole("button")
@@ -2116,183 +2082,34 @@ test("Add grant drafts one permission from the live catalogue with its projects,
   expect(hours).toBeLessThanOrEqual(24);
 });
 
-// ONE IDENTITY PATTERN FOR EVERY AGENT: the engine's identity heads the agent's
-// box with its chip, its line and its one action, and the row's status is the
-// engine's, never a second one worked out here. Mutation: drop the box, or draw
-// the company's identity In sync on a lane that offers one, and a case fails.
-test("each identity state heads the agent's box with the engine's chip, line and action", () => {
-  const states = [
-    ["company", "Company's", "Needs you", "Set up identity"],
-    ["wrong_role", "Wrong role", "Needs you", "Set up identity"],
-    ["wrong_team", "Wrong team", "Needs you", "Set up identity"],
-    ["refused", "Refused", "Refused", "Set up identity"],
-    ["replacing", "Replacing", "In sync", null],
-    ["ready", "Ready", "In sync", "Replace identity"],
-  ] as const;
-  for (const [state, chip, row, action] of states) {
-    draw(metaAdsIdentityAnswer(state));
-    expect(cellWith(row)).toBeTruthy();
-    details("Growth", "Meta Ads Manager");
-    const box = screen.getByRole("region", { name: "Identity at Meta" });
-    expect(within(box).getAllByText(chip).length).toBeGreaterThan(0);
-    // REPLACING WAITS ON THE OLD ONE'S REVOKE, which its callout asks for: no action.
-    if (action) expect(within(box).getByRole("button", { name: `${action}: Growth` })).toBeTruthy();
-    else expect(within(box).queryByRole("button", { name: /identity: Growth/ })).toBeNull();
-    // THE COMPANY'S, FOR NOW, is offered by a refused one alone.
-    expect(within(box).queryAllByRole("button", { name: /Use the company's/ })).toHaveLength(
-      state === "refused" ? 1 : 0,
-    );
-    cleanup();
-  }
-});
-
-// AN ENGINE-HELD CREDENTIAL IS NAMED FOR WHOSE IT IS: the company's where the
-// agent signs with that, the agent's own by its name once it has one.
-// Mutation: read every identity as the company's, and the second case fails.
-test("an engine-held credential is the company's or the agent's own, by its name", () => {
-  for (const [state, credential] of [
-    ["company", "The company's, held by Crewlet"],
-    ["ready", "crewlet-growth, held by Crewlet"],
-  ] as const) {
-    draw(metaAdsIdentityAnswer(state));
-    details("Growth", "Meta Ads Manager");
-    expect(screen.getByText(credential)).toBeTruthy();
-    cleanup();
-  }
-});
-
-// A VENDOR WITH NO IDENTITY PER AGENT reads the company's as finished: In sync,
-// the company's chip, and nothing to set up.
-test("a company-only lane reads In sync on the company's identity with nothing to set up", () => {
+// AN APP WHERE EVERY AGENT WORKS AS THE COMPANY reads as finished: In sync, a line
+// saying whose account the app sees, and nothing to choose. Mutation: draw the
+// choice wherever there is an identity, or drop the line, and this fails.
+test("a company-only lane reads In sync and says whose account the app sees", () => {
   draw(kioskAnswer());
   expect(cellWith("In sync")).toBeTruthy();
   details("Growth", "Kiosk");
-  expect(screen.getByText("Company's")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Set up identity/ })).toBeNull();
+  expect(screen.getByText("Kiosk sees the company's account for every agent.")).toBeTruthy();
+  expect(screen.getByText("The company's, held by Crewlet")).toBeTruthy();
+  expect(screen.queryByRole("radiogroup", { name: /Whose account/ })).toBeNull();
 });
 
-// NOTHING HERE WRITES WHILE THE TAB CANNOT: a read-only document and a running
-// sync disable the box's action as every other control is.
-test("the identity action is held on a read-only or syncing tab", () => {
-  draw(metaAdsIdentityAnswer("company"), { readOnly: OPERATOR_MANAGED });
-  details("Growth", "Meta Ads Manager");
-  const held = screen.queryByRole("button", { name: "Set up identity: Growth" });
-  expect(
-    held === null || held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
-  cleanup();
-  draw({ ...metaAdsIdentityAnswer("company"), syncing: true });
-  details("Growth", "Meta Ads Manager");
-  const syncing = screen.queryByRole("button", { name: "Set up identity: Growth" });
-  expect(
-    syncing === null ||
-      syncing.hasAttribute("disabled") ||
-      syncing.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
-});
-
-// A STATUS THIS BUNDLE DOES NOT KNOW is drawn by its own word, never a crash.
-test("an identity status this bundle does not know is drawn by its label", () => {
-  const answer = metaAdsIdentityAnswer("company");
-  const lane = answer.seats[0]!.lanes.meta_ads!;
+// AN ACCOUNT OF THE AGENT'S OWN THAT ISN'T MADE YET holds no credential, and has no
+// name to say one by. Mutation: name the credential after the account whatever it
+// holds, and this fails.
+test("an agent whose own account isn't made yet has no credential", () => {
+  const answer = kioskAnswer();
+  const lane = answer.seats[0]!.lanes.kiosk!;
   lane.identity = {
-    ...lane.identity!,
-    status: "pending_review" as never,
-    status_label: "Pending review",
+    choice: true,
+    mode: "own",
+    holds: "none",
+    said: "Growth's own account isn't ready at Kiosk, so its calls are refused until it is.",
   };
   draw(answer);
-  details("Growth", "Meta Ads Manager");
-  expect(screen.getByText(/Pending review\./)).toBeTruthy();
-});
-
-// A CHECK THAT NEVER ANSWERED says why on the tab and reads the tab again,
-// rather than passing for a verdict.
-test("a check the engine never answered reloads the tab and says why", async () => {
-  identityFails.on = true;
-  try {
-    const { reload } = draw(metaAdsIdentityAnswer("company", false));
-    details("Growth", "Meta Ads Manager");
-    fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-    fireEvent.change(within(sheet).getByLabelText(/Token/), {
-      target: { value: "fake-meta-token" },
-    });
-    fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-    await waitFor(() => expect(reload).toHaveBeenCalled());
-  } finally {
-    identityFails.on = false;
-  }
-});
-
-// A REFUSED IDENTITY OFFERS THE COMPANY'S FOR NOW where the vendor keeps one
-// (Meta's system user), which gives the agent's up.
-test("use the company's for now gives the refused identity up", async () => {
-  const { onAnswer } = draw(metaAdsIdentityAnswer("refused"));
-  details("Growth", "Meta Ads Manager");
-  fireEvent.click(screen.getByRole("button", { name: /Use the company's for now/ }));
-  await waitFor(() => expect(calls.useCompany).toHaveLength(1));
-  expect(calls.useCompany[0]).toEqual({ kind: "meta_ads", handle: "growth", lane: "meta_ads" });
-  expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
-});
-
-// META'S SYSTEM USER IS MADE WITH ONE BUTTON: the sheet leads with Make it for
-// me, which posts `made` to the identity route, and lists what making it does
-// before the check's reads. Mutation: drop the make reads, or post a token, and
-// a case fails.
-test("Meta's Make it for me posts made to the identity route and lists what it does", async () => {
-  draw(metaAdsIdentityAnswer("company"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Growth", "Meta Ads Manager");
-  const box = screen.getByRole("region", { name: "Identity at Meta" });
-  expect(within(box).getByText(/so Meta records its changes/)).toBeTruthy();
-  fireEvent.click(within(box).getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  // "Employee" is Meta's own role name, drawn as a vendor UI name inside the sentence.
-  expect(sheet.textContent).toMatch(/Crewlet makes crewlet-growth an Employee system user/);
-  expect(within(sheet).getAllByText("Employee")[0]?.closest(".crewlet-vendor-ui")).toBeTruthy();
-  fireEvent.click(within(sheet).getByRole("button", { name: /Make it for me/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toEqual({
-    kind: "meta_ads",
-    handle: "growth",
-    lane: "meta_ads",
-    body: { way: "made" },
-  });
-  expect(within(sheet).getByText("Make crewlet-growth, an Employee system user")).toBeTruthy();
-});
-
-// WITHOUT THE ADMIN SYSTEM USER TOKEN the button says why it cannot make one,
-// and the person's token from Business settings goes to the identity route.
-test("without the admin system user token Meta's sheet takes the person's token", async () => {
-  draw(metaAdsIdentityAnswer("company", false));
-  details("Growth", "Meta Ads Manager");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByText(/Paste the Admin system user's token/)).toBeTruthy();
-  const make = within(sheet).getByRole("button", { name: /Make it for me/ }) as HTMLButtonElement;
-  expect(make.disabled || make.getAttribute("aria-disabled") === "true").toBe(true);
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-  fireEvent.change(within(sheet).getByLabelText(/Token/), { target: { value: "fake-meta-token" } });
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toEqual({
-    kind: "meta_ads",
-    handle: "growth",
-    lane: "meta_ads",
-    body: { way: "handed_in", value: "fake-meta-token" },
-  });
-});
-
-// PAST META'S SYSTEM USER CAP the agent stays on the company's system user: the
-// box says why and offers nothing to set up until one is freed.
-test("past Meta's system user cap the box says the agent stays on the company's", () => {
-  draw(metaAdsIdentityAnswer("blocked"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Growth", "Meta Ads Manager");
-  const box = screen.getByRole("region", { name: "Identity at Meta" });
-  expect(within(box).getAllByText(/all 10 are used/).length).toBeGreaterThan(0);
-  expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
+  details("Growth", "Kiosk");
+  expect(screen.getByText("Not minted yet")).toBeTruthy();
+  expect(screen.queryByText(/held by Crewlet/)).toBeNull();
 });
 
 // THE LAST SETUP STEP NAMES ONLY WHAT THIS TAB DRAWS: Google Cloud's
@@ -2366,7 +2183,6 @@ test("an address naming an agent opens its row, marks it and focuses it", async 
 // action a link may carry, with the row open behind it. Mutation: open another
 // action's sheet, or skip the row, and a case fails.
 test.each([
-  ["identity", () => metaAdsIdentityAnswer("company"), "growth", "Growth", "Meta Ads Manager"],
   ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", harborAnswer, "qa", "QA", "Harbor"],
   ["scope", harborAnswer, "qa", "QA", "Harbor"],
@@ -2379,16 +2195,13 @@ test.each([
       await screen.findByRole("button", { name: `Hide ${name}'s ${product} details` }),
     ).toBeTruthy();
     const sheet = {
-      identity: () => screen.findByRole("dialog"),
       grant: () => screen.findByRole("dialog", { name: `Add a grant for ${name}` }),
       permissions: () => screen.findByRole("dialog", { name: `${name}'s ${product} permissions` }),
       scope: () => screen.findByRole("dialog", { name: `${name}'s ${product} repositories` }),
       rotate: () =>
         screen.findByRole("alertdialog", { name: `Rotate ${name}'s ${product} credential?` }),
     }[action];
-    const opened = await sheet();
-    if (action === "identity")
-      expect(within(opened).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
+    expect(await sheet()).toBeTruthy();
   },
 );
 
@@ -2402,9 +2215,9 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   offQa.seats[1]!.lanes[PAGER]!.observed.exists = true;
   for (const [answer, arrive, opened, over] of [
     [
-      metaAdsIdentityAnswer("company"),
-      agentArrivalOf("growth", "identity"),
-      "Growth's Meta Ads Manager",
+      storefrontAnswer(),
+      agentArrivalOf("growth", "scope"),
+      "Growth's Acme Storefront",
       { held: "Saving elsewhere" },
     ],
     [pagerAnswer(), agentArrivalOf("sre", "grant"), "SRE's Pager", {}],
@@ -2420,8 +2233,8 @@ test("an action the row does not offer, a removal and an unknown agent open no s
     cleanup();
   }
   expect(agentArrivalOf("qa", "remove")).toEqual({ seat: "qa", action: null });
-  expect(agentArrivalOf("SRE!", "identity")).toBeNull();
-  expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
+  expect(agentArrivalOf("SRE!", "scope")).toBeNull();
+  expect(agentArrivalOf("site_reliability", "scope")).toBeNull();
   expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
   draw(pagerAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
   await afterMicrotasks();

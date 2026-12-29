@@ -19,9 +19,6 @@ const (
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
 	AtlassianAPITokensURL = "https://id.atlassian.com/manage-profile/security/api-tokens"
-
-	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
-	MetaAppsURL        = "https://developers.facebook.com/apps"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
@@ -143,35 +140,6 @@ var vendors = sync.OnceValue(func() Set {
 					}
 				}
 				return Values{"project": each(deref, projects)}
-			},
-		},
-		{
-			Kind: "meta_ads", Hosts: []string{"adsmanager.facebook.com", "business.facebook.com",
-				"developers.facebook.com"},
-			Params: map[string]Param{"app_id": {Pattern: g.digits}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Meta Ads Manager"}, URL: "https://adsmanager.facebook.com/adsmanager/"},
-				{ID: "app", Label: []string{"Meta for Developers", "App {app_id}"}, Tail: true,
-					URL: "https://developers.facebook.com/apps/{app_id}"},
-				{ID: "business_settings", Label: []string{"Meta Business Suite", "Business settings"},
-					URL: "https://business.facebook.com/settings"},
-				{ID: "developers", Label: []string{"Meta for Developers", "My Apps"}, URL: MetaAppsURL},
-			},
-			Places: []Place{
-				{ID: "system_users", Root: "business_settings", Tail: "system-users",
-					Label: []string{"Meta Business Suite", "Business settings", "System users"}},
-				{ID: "apps", Root: "developers", Label: []string{"Meta for Developers", "My Apps"}},
-				{ID: "app_basic", Root: "app", Tail: "settings/basic",
-					Label: []string{"Meta for Developers", "App {app_id}", "App settings", "Basic"}},
-				{ID: "app_advanced", Root: "app", Tail: "settings/advanced",
-					Label: []string{"Meta for Developers", "App {app_id}", "App settings", "Advanced"}},
-			},
-			Deny: []string{"login", "dialog", "oauth", "logout"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.MetaAds == nil {
-					return Values{}
-				}
-				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
 		},
 		{

@@ -21,7 +21,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindAtlassian:   integration.IngressNone,
 		integration.KindGoogleCloud: integration.IngressNone,
 		integration.KindSSH:         integration.IngressNone,
-		integration.KindMetaAds:     integration.IngressNone,
 	}
 	for _, kind := range integration.Kinds {
 		expect, listed := want[kind]
@@ -53,8 +52,8 @@ func TestOnlyASurfaceThatSendsWorkIngests(t *testing.T) {
 
 // A ROW WITHOUT A PHASE IS NOT A REPORT.
 //
-// The setup write stamps an address on a surface no pass converges, which
-// leaves a row carrying that one fact. Read as a report it renders an empty
+// The setup write stamps an address that a person pasted before any pass ran,
+// which leaves a row carrying that one fact. Read as a report it renders an empty
 // phase as the integration's status, which is a dashboard card with no state
 // on it at all.
 func TestAnAddressOnlyRowHasNotBeenObserved(t *testing.T) {

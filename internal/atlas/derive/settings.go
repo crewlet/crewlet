@@ -154,7 +154,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindConfluence:  confluence,
 	integration.KindGoogleCloud: googleCloud,
 	integration.KindSSH:         sshHosts,
-	integration.KindMetaAds:     metaAds,
 	integration.KindAtlassian:   atlassian,
 }
 
@@ -259,20 +258,6 @@ func atlassian(b *builder, c *config.Company) {
 		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
 			atlas.CapabilityIdentity)
 	}
-}
-
-// metaAds records the connected Meta business portfolio, keyed by its ID
-// where the document names it, else by its app's ID; neither is a secret.
-func metaAds(b *builder, c *config.Company) {
-	m := c.Integrations.MetaAds
-	if m == nil {
-		return
-	}
-	where, key := "integrations.meta_ads.business_id", strings.TrimSpace(m.BusinessID)
-	if key == "" {
-		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
-	}
-	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
 }
 
 func googleCloud(b *builder, c *config.Company) {
