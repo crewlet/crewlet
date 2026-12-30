@@ -44,6 +44,9 @@ const claudeShellMost = 24 * time.Hour
 // check; the note helper holds every hook but the run's own to the eight.
 const claudeBlockCap = 1000
 
+// claudeBlockCapVar is the variable Claude Code reads that number from.
+const claudeBlockCapVar = "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"
+
 // ClaudeHoldPlugin is the plugin holding the hook that asks.
 func (p Paths) ClaudeHoldPlugin() string { return p.WorkDir() + "/claude-hold" }
 
@@ -137,12 +140,12 @@ if ! at %[2]s; then heldwhy="this box runs Claude Code $n, older than %[3]s, the
 elif [ ! -x %[4]s ]; then heldwhy='this box has no build of the program that asks'
 elif [ -s %[5]s ]; then heldwhy=$(cat %[5]s)
 else heldwhy=; set -- "$@" --plugin-dir %[6]s --include-hook-events
-  %[8]s || export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=%[7]d
+  %[8]s || export %[9]s=%[7]d
 fi
 [ -z "$heldwhy" ] || printf 'crewlet: the run does not ask what to do with work it leaves running: %%s. Its sub-agents are waited for and its shells end with it\n' "$heldwhy" >&2
 `, claudeShellMost.Milliseconds(), floorArgs(claudeHoldFloor), claudeHoldFloor, q(paths.ClaudeNoteHelper()),
 		q(paths.ClaudeHooksOffBy()), q(paths.ClaudeHoldPlugin()), claudeBlockCap,
-		sizePast("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP", claudeBlockCap-1))
+		sizePast(claudeBlockCapVar, claudeBlockCap-1), claudeBlockCapVar)
 }
 
 // claudeHoldRoute is the part of it, once the session is decided, that hands a

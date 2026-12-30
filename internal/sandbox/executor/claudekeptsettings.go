@@ -29,20 +29,18 @@ import (
 const claudeSettingsStored = claudeFolder + "/settings.json"
 
 // claudeHomeEnv are the variables no setting of a seat's decides, whatever its launch sets.
-var claudeHomeEnv = []string{
-	// Where a run finds its programs, and what the engine tells those and git.
-	"PATH", "CREWLET_*", "GIT_CONFIG*",
-	// The model that answers and its effort, which the launch names on the command line, what goes
-	// into every request, and how long the run may be.
-	"ANTHROPIC_DEFAULT_*_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_EXTRA_BODY", "CLAUDE_CODE_MAX_TURNS",
-	// What a run works by: its instructions, its hooks with the shell and the environment they run
-	// in, and the transcript its next turn goes on from.
-	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
-	"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "CLAUDE_CODE_SKIP_PROMPT_HISTORY",
+var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
+	// What the engine tells git, how much effort another launch of the seat's may ask for, and how
+	// long a run may be.
+	"GIT_CONFIG*", claudeEffortVar, "CLAUDE_CODE_MAX_TURNS",
+	// What a run works by: its instructions, and its hooks with the shell and the environment they
+	// run in.
+	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_SHELL_PREFIX",
+	"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
 	// What the run's script sets, by the release it finds.
 	"CLAUDE_CODE_TRANSCRIPT_LOCAL_GC", "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR", "CLAUDE_CODE_DEBUG_LOG_LEVEL",
-	"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP",
-}
+	claudeBlockCapVar,
+})
 
 // claudeServersWaitLeast is the shortest wait for its MCP servers, in milliseconds, that a seat's
 // setting may give a run: Claude Code's own. In a shorter one the run's own server may not be there

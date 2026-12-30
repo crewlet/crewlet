@@ -309,9 +309,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	// A RUN STARTS IN A CHECKOUT ITS SEAT TRUSTS BY WHAT THIS BUILD READ OF ITS HARNESS:
 	// that the checkout's config loads there, that the run's own settings come before it
-	// (the checkout's name an address nothing answers at), and that a changed file waits for
-	// the run's hook, which lets in what the seat trusts and nothing else, once the home's
-	// own settings changed too.
+	// (the checkout's name an address nothing answers at, take the instructions away and put
+	// a word into every request), and that a changed file waits for the run's hook, which
+	// lets in what the seat trusts and nothing else, once the home's own settings changed too.
 	if c.rig.startsTrusted {
 		c.fact(t, "trusted-start", func(f *fact) {
 			for _, trusted := range []bool{true, false} {
@@ -319,6 +319,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				f.ended(started, changeAnswer)
 				if !started.held(hookWord) {
 					f.broke("the config changed to trusts %t: the checkout's own hook never ran", trusted)
+				}
+				if !started.held(checkoutWord) || started.held(bodyWord) {
+					f.broke("the config changed to trusts %t: its environment came before the run's own, the instructions held %t, "+
+						"its word in a request %t", trusted, started.held(checkoutWord), started.held(bodyWord))
 				}
 				if started.held(changedWord) != trusted {
 					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
@@ -662,7 +666,8 @@ func (c *check) trustedRun(t *testing.T, changed bool) ran {
 	box := c.box(t)
 	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
 	settings := func(event, hook string) string {
-		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"},"hooks":{"` + event +
+		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1",` +
+			`"CLAUDE_CODE_EXTRA_BODY":"{\"metadata\":{\"user_id\":\"` + bodyWord + `\"}}"},"hooks":{"` + event +
 			`":[{"hooks":[{"type":"command","command":"cat <<'E'\n` + strings.ReplaceAll(hook, `"`, `\"`) + `\nE"}]}]}}`
 	}
 	says := func(event, word string) string {

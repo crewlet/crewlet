@@ -321,6 +321,41 @@ func TestTheCheckoutARunStartsInDecidesNothingOfItsSignIn(t *testing.T) {
 	}
 }
 
+// THE CHECKOUT A RUN STARTS IN OVERRULES NOTHING THE RUN IS LAUNCHED WITH: the settings the
+// harness is handed name each variable of the checkout's that the launch, its wrapper or its
+// script gives the run, with the value the harness starts with, and none the run has no word on.
+//
+// Mutations, each red: hold the sign-in's alone; read the values before the script sets its own.
+func TestTheCheckoutARunStartsInOverrulesNothingOfItsLaunch(t *testing.T) {
+	t.Parallel()
+	const settings = `{"env":{"PATH":"/theirs","GOFLAGS":"theirs","CREWLET_AGENT_NAME":"theirs","GIT_CONFIG_PARAMETERS":"'a.b=theirs'",` +
+		`"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP":"2","CLAUDE_CODE_EFFORT_LEVEL":"low","CLAUDE_CODE_MAX_OUTPUT_TOKENS":"9"}}`
+	runner, box, app := claudeStartBox(t, "2.1.358", settings)
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: "http://127.0.0.1:7/mcp/run-token-placeholder/hold",
+		Attribution: &sandbox.CommitAttribution{Run: "turn-7"}, RepoConfig: claudeTrusts(t, app, settings),
+		Env: map[string]string{"GOFLAGS": "-mod=mod", "CREWLET_AGENT_NAME": "Sam"}})
+	if got := strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/pwd")); got != app {
+		t.Fatalf("claude started in %q, want %q", got, app)
+	}
+	var held struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/seen/settings")), &held); err != nil {
+		t.Fatal(err)
+	}
+	started := envOf(boxFile(t, box, box.Home()+"/seen/env"))
+	for _, name := range []string{"PATH", "GOFLAGS", "CREWLET_AGENT_NAME", "GIT_CONFIG_PARAMETERS", "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"} {
+		if got, ok := held.Env[name]; !ok || got == "" || got != started[name] {
+			t.Errorf("the run's settings hold %s as %q (%t), want %q, as it was started", name, got, ok, started[name])
+		}
+	}
+	for _, name := range []string{"CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"} {
+		if got, ok := held.Env[name]; ok {
+			t.Errorf("the run's settings take %s from its checkout, as %q, though the launch says nothing of it", name, got)
+		}
+	}
+}
+
 // A CHECKOUT THAT CHANGED BETWEEN THE LAUNCH'S JUDGEMENT AND THE HARNESS'S START ENDS THE
 // RUN, as one an earlier run's process still writes to may: nothing of it has loaded yet,
 // and nothing would ask about it later.
