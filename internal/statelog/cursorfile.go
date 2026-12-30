@@ -149,6 +149,22 @@ func KeyedToIn(ctx context.Context, tx *sql.Tx, stream string) (time.Time, error
 	return store.DecodeTime(created), nil
 }
 
+// NewestIn is the newest broker instant of any record this node's rows on stream
+// consumed ([Checkpoint.NewestAt]), read inside a caller's transaction so it is
+// of the rows that transaction reads; zero for unknown.
+func NewestIn(ctx context.Context, tx *sql.Tx, stream string) (time.Time, error) {
+	var newest int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT newest_stored_at FROM statelog_cursor WHERE stream = ?`, stream).Scan(&newest)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, fmt.Errorf("statelog: read the newest instant of %s's rows: %w", stream, err)
+	}
+	return decodeInstant(newest), nil
+}
+
 // ReadEstate is the replicated estate as a caller that only reads it holds it:
 // the runtime's [store.ReplicatedReader], resolved on every call, or a copy's
 // [store.DB] a caller opened for the length of one read. A caller holding the
