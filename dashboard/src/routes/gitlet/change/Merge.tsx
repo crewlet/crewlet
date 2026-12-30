@@ -946,7 +946,7 @@ function ChecksSection({
               )}
               <button
                 type="button"
-                className="t-link code-merge-check__details"
+                className="t-link"
                 ref={(b) => {
                   if (b) details.current.set(attemptKey(r), b);
                 }}
