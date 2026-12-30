@@ -23,6 +23,7 @@ import {
   unsettledSentence,
   type ConfigRefusal,
 } from "~/protocol/configAnswer.ts";
+import type { ConfigProblem } from "~/protocol/types.ts";
 import { configGuardedReason } from "./useWriteAccess.ts";
 
 /** A refusal as a screen says it. */
@@ -32,6 +33,15 @@ export interface RefusalWords {
   readonly reload: boolean;
   /** A feature the company's plan withholds: the plan page to ask for it on. */
   readonly planPage?: string;
+}
+
+/** A problem in a person's words: the engine's own, else its line without the path. */
+export function problemWords(problem: Pick<ConfigProblem, "path" | "message" | "said">): string {
+  if (problem.said) return problem.said;
+  const prefix = `${problem.path}: `;
+  return problem.message.startsWith(prefix)
+    ? problem.message.slice(prefix.length)
+    : problem.message;
 }
 
 /**

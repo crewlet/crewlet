@@ -79,13 +79,23 @@ export function changed(over: Partial<FleetSettingsChanged> = {}): FleetSettings
   };
 }
 
+/** The secrets that the company keeps, by their names. */
+export const SECRETS = ["FILES_KEY_ID", "FILES_SECRET_KEY", "PAGER_TOKEN"];
+
 /**
  * The engine, which says what `says` gives as it is asked, and answers a change or a check of one with
- * the next of `replies`. It hands back all that it was asked.
+ * the next of `replies`. It keeps [SECRETS], and any other that it is given. It hands back all that it
+ * was asked.
  */
 export function fleetEngine(says: () => FleetSettings | Reply, ...replies: Reply[]): EngineCall[] {
   const left = [...replies];
   return stubEngine((call) => {
+    if (call.path === "/secrets") {
+      return engineAnswer({ secrets: SECRETS.map((name) => ({ name })) }, 200);
+    }
+    if (call.method === "PUT" && call.path.startsWith("/secrets/")) {
+      return engineAnswer({ name: call.path.slice("/secrets/".length) }, 200);
+    }
     if (!call.path.startsWith("/fleet/settings?") && call.path !== "/fleet/settings") {
       return engineAnswer({ error: "not_found" }, 404);
     }
