@@ -1395,7 +1395,8 @@ type endWatcher struct {
 	past   func(ctx context.Context, at statelog.Stance, last uint64)
 }
 
-// watchesEnd is domain's log for its publisher, whose answers runner is told of.
+// watchesEnd is domain's log for whatever appends to it as the log goes on (the publisher, a read index's barrier, the trim's
+// record), whose answers runner is told of. A reanchor's own record isn't watched: it is what adopts the log.
 func (s *stateLog) watchesEnd(log statelog.Appender, domain string, runner *statelog.Runner) statelog.Appender {
 	return endWatcher{Appender: log, stands: runner.Stance, past: func(ctx context.Context, at statelog.Stance, last uint64) {
 		s.observeEnd(ctx, domain, runner, at, last)
@@ -1475,7 +1476,8 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		if running.reserve != nil {
 			admission = running.reserve
 		}
-		index, err := statelog.NewReadIndex(domain, spec, appendTo, appendTo.Members, running.signer, admission, encode,
+		index, err := statelog.NewReadIndex(domain, spec, s.watchesEnd(appendTo, domain.Name(), runner), appendTo.Members,
+			running.signer, admission, encode,
 			func() uint32 { return runner.Committed().Generation }, s.metrics)
 		if err != nil {
 			return nil, fmt.Errorf("engine: build %s's read index: %w", domain.Name(), err)
@@ -1781,7 +1783,8 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 		}
 		s.observeStream(ctx, domain, runner, stance, stats)
 		// A restored log written past this node's rows has ends that say nothing.
-		established, err := runner.VerifyCheckpoint(ctx)
+		ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
+		established, err := runner.VerifyCheckpointWithin(ctx, ends)
 		if established != nil {
 			s.logDiverged(ctx, domain, established)
 		}
@@ -1789,7 +1792,7 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 			return statelog.LogEnds{}, fmt.Errorf("engine: compare the log with the record at this node's "+
 				"checkpoint: %w", err)
 		}
-		return statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil
+		return ends, nil
 	}
 }
 

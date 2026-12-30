@@ -41,8 +41,10 @@ type ZeroFence struct {
 	// number space.
 	Floor func(ctx context.Context, generation uint32) (uint64, error)
 
-	// Ends is the log's two ends, read live: the one read of the log a write
-	// at zero takes, so the end is checked here rather than by a second trip.
+	// Ends is the log's two ends, read live, so the end is checked here rather
+	// than by a second trip. Whoever wires it can judge more of the log by the
+	// same reading, and an error refuses the write: the engine compares the
+	// record at this node's checkpoint ([Runner.VerifyCheckpointWithin]).
 	Ends func(context.Context) (LogEnds, error)
 
 	// Committed is this node's applier's committed checkpoint, live

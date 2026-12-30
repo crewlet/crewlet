@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -421,17 +423,22 @@ func (unreadableAt) At(context.Context, uint64) (string, []byte, time.Time, bool
 //
 // NOT PARALLEL: it swaps the process-wide logger.
 //
-// Mutations: leave the comparison out; clear a log that couldn't be compared; don't log the finding.
+// Mutations: leave the comparison out; leave it out where the log ends exactly at the checkpoint; clear a log that couldn't be
+// compared; don't log the finding.
 func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
 	logs := captureLogs(t)
 	e, _ := aRunningNode(t)
 	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
-	at := mustEvict(t, e, "the record at the checkpoint", "op-evict-x", "node-x").Position
-	mustEvict(t, e, "one past it", "op-evict-y", "node-y")
-	_, _, stored, held, err := running.log.At(t.Context(), at.Seq)
-	if err != nil || !held {
-		t.Fatalf("read the record at %s (held %v): %v", at, held, err)
+	within := mustEvict(t, e, "the record at the checkpoint", "op-evict-x", "node-x").Position
+	last := mustEvict(t, e, "one past it", "op-evict-y", "node-y").Position
+	storedAt := func(at statelog.Position) time.Time {
+		_, _, stored, held, err := running.log.At(t.Context(), at.Seq)
+		if err != nil || !held {
+			t.Fatalf("read the record at %s (held %v): %v", at, held, err)
+		}
+		return stored
 	}
+	stored := storedAt(within)
 	entry, ok := registrationFor(worklet.Domain{}.Name())
 	if !ok {
 		t.Fatal("the register has no tracker domain")
@@ -439,20 +446,23 @@ func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
 	created := running.runner.StreamCreatedAt()
 
 	for name, c := range map[string]struct {
+		at       statelog.Position
 		consumed time.Time
 		log      statelog.CheckpointLog
 		identity error
 		unread   bool
 	}{
-		"the record these rows applied": {consumed: stored, log: running.log},
-		"another record":                {consumed: stored.Add(-time.Second), log: running.log, identity: statelog.ErrLogDiverged},
-		"a log that can't be read":      {consumed: stored, log: unreadableAt{running.log}, unread: true},
+		"the record these rows applied": {at: within, consumed: stored, log: running.log},
+		"another record":                {at: within, consumed: stored.Add(-time.Second), log: running.log, identity: statelog.ErrLogDiverged},
+		"another one, the log's last": {at: last, consumed: storedAt(last).Add(-time.Second), log: running.log,
+			identity: statelog.ErrLogDiverged},
+		"a log that can't be read": {at: within, consumed: stored, log: unreadableAt{running.log}, unread: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := seamsStateLog(t)
 			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
 			deps := seamsRunnerDeps(t, s, entry)
-			deps.Log, deps.Checkpoint, deps.CheckpointStoredAt = c.log, at, c.consumed
+			deps.Log, deps.Checkpoint, deps.CheckpointStoredAt = c.log, c.at, c.consumed
 			deps.CheckpointKeyedTo, deps.StreamCreatedAt = created, created
 			runner, err := statelog.NewRunner(deps)
 			if err != nil {
@@ -462,8 +472,8 @@ func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
 			if (err != nil) != c.unread {
 				t.Fatalf("the log's ends = %+v, %v, want an error only where the record can't be read", ends, err)
 			}
-			if err == nil && ends.Last <= at.Seq {
-				t.Fatalf("the log ends at %d, want it past the checkpoint %s", ends.Last, at)
+			if err == nil && ends.Last != last.Seq {
+				t.Fatalf("the log ends at %d, want it at %s, where the case with the log's last record has its checkpoint", ends.Last, last)
 			}
 			if got := runner.StreamIdentity(); !errors.Is(got, c.identity) {
 				t.Errorf("the publisher is told %v after it, want %v", got, c.identity)
@@ -495,29 +505,38 @@ func (a answersAt) Append(context.Context, string, string, *uint64, []byte) (uin
 //
 // NOT PARALLEL: it swaps the process-wide logger.
 //
-// Mutations: ask only for a place below the checkpoint; take a collapsed copy's place for the log's end.
+// Neither are they where it lands at or below the record of this node's own last reanchor, which its rows have still to read.
+//
+// Mutations: ask only for a place below the checkpoint; ask for the checkpoint alone; take a collapsed copy's place for the
+// log's end.
 func TestAnAppendAtOrBelowTheCheckpointStopsTheNextWrite(t *testing.T) {
 	logs := captureLogs(t)
 	entry, ok := registrationFor(worklet.Domain{}.Name())
 	if !ok {
 		t.Fatal("the register has no tracker domain")
 	}
-	const checkpoint = 7
+	const checkpoint, opener = 7, 9
 	for name, c := range map[string]struct {
 		seq       uint64
+		opens     bool
 		duplicate bool
 		refused   bool
 	}{
-		"right past it":               {seq: checkpoint + 1},
-		"exactly at it":               {seq: checkpoint, refused: true},
-		"below it":                    {seq: checkpoint - 3, refused: true},
-		"a copy of an earlier record": {seq: checkpoint - 3, duplicate: true},
+		"right past it":                {seq: checkpoint + 1},
+		"exactly at it":                {seq: checkpoint, refused: true},
+		"below it":                     {seq: checkpoint - 3, refused: true},
+		"a copy of an earlier record":  {seq: checkpoint - 3, duplicate: true},
+		"at its own reanchor's record": {seq: opener, opens: true, refused: true},
+		"right past that one":          {seq: opener + 1, opens: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := seamsStateLog(t)
 			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
 			deps := seamsRunnerDeps(t, s, entry)
 			deps.Checkpoint = statelog.Position{Stream: seamsSpec(entry).Name, Generation: 1, Seq: checkpoint}
+			if c.opens {
+				deps.CheckpointOpener = statelog.Opener{Generation: 1, Seq: opener, StoredAt: time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}
+			}
 			runner, err := statelog.NewRunner(deps)
 			if err != nil {
 				t.Fatalf("build the runner: %v", err)
@@ -679,4 +698,129 @@ func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
 		}
 	}
 	t.Errorf("a record put at 1 below rows past it was answered %+v, %v, and nothing says that the log went back", res, err)
+}
+
+// NOR DO THE TWO RECORDS THAT NO PUBLISHER WRITES GO UNWATCHED: a linearizable read's barrier and the trim's record land on a
+// log that went back as a write does, and the next write is refused by either's answer.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: hand the read index, or the trim's sweep, the log itself.
+func TestABarrierAndTheTrimsRecordAreWatchedToo(t *testing.T) {
+	logs := captureLogs(t)
+	e, back, running := trimmedTracker(t)
+	s := e.core.Load().log
+	entry, ok := registrationFor(running.domain.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	// A record that every applier takes, for the trim to append once more.
+	subject, payload, _, held, err := running.log.At(t.Context(), barrierOn(t, running))
+	if err != nil || !held {
+		t.Fatalf("read a record of the log (held %v): %v", held, err)
+	}
+	for name, appends := range map[string]func(*runningLog) error{
+		"a linearizable read's barrier": func(ahead *runningLog) error {
+			reader, err := s.readerFor(ahead.domain, ahead.spec, ahead.log, ahead.runner, running)
+			if err != nil {
+				return err
+			}
+			// Whether the read itself is answered isn't asked here.
+			_, err = reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable,
+				Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}}, func(*sql.Tx) error { return nil })
+			t.Logf("the read is answered with %v", err)
+			return nil
+		},
+		"the trim's record": func(ahead *runningLog) error {
+			deps, sweeps := sweepingRetention(e, back.Fleet).sweepDeps(ahead)
+			if !sweeps {
+				return errors.New("the trim hands the tracker's log no anchor sweep")
+			}
+			_, _, err := deps.Log.Append(t.Context(), subject, "", nil, payload)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// ROWS THAT HAD READ FURTHER than the log goes now, on the log as it is.
+			at := running.runner.Committed()
+			at.Seq += 1000
+			ahead := &runningLog{domain: running.domain, spec: running.spec, log: running.log, signer: running.signer,
+				reserve: running.reserve, evicted: running.evicted,
+				runner: runnerAt(t, s, entry, at, running.runner.StreamCreatedAt())}
+			if err := ahead.runner.StreamIdentity(); err != nil {
+				t.Fatalf("before the append the runner refuses: %v", err)
+			}
+			seen := len(logs.records(t))
+			if err := appends(ahead); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+			if err := ahead.runner.StreamIdentity(); !errors.Is(err, statelog.ErrAheadOfLog) {
+				t.Errorf("the next write is told %v, want it refused", err)
+			}
+			said := false
+			for _, line := range logs.records(t)[seen:] {
+				said = said || line["msg"] == "statelog_ahead_of_log" && line["checkpoint"] == float64(at.Seq)
+			}
+			if !said {
+				t.Error("statelog_ahead_of_log wasn't logged")
+			}
+		})
+	}
+}
+
+// EVERY LOG'S FENCE COMPARES THE RECORD AT THE CHECKPOINT, each through its own wiring, but the usage log's: there a node writes
+// only its own days, so a restored log takes nothing that it could write over. While a node is behind there, a newer record can
+// have replaced its checkpoint's, and a healthy node would be refused wherever the trim's row can't be read.
+//
+// Mutations: give one domain's fence the bare ends; compare on the usage log too.
+func TestEveryFenceButTheUsageLogsComparesTheRecordAtTheCheckpoint(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	var without []string
+	for _, entry := range register() {
+		name := entry.Domain.Name()
+		running := s.Domain(name)
+		if running == nil {
+			t.Fatalf("the node doesn't run %s's log", name)
+		}
+		var at uint64
+		if entry.Barrier != nil {
+			at = barrierOn(t, running)
+		} else {
+			// Every applier passes a record that isn't a frame, which is all that the log needs here.
+			var err error
+			if at, _, err = running.log.Append(t.Context(), running.spec.SubjectPrefix+".a.record", "", nil, []byte("no frame")); err != nil {
+				t.Fatalf("%s: append: %v", name, err)
+			}
+		}
+		_, _, stored, held, err := running.log.At(t.Context(), at)
+		if err != nil || !held {
+			t.Fatalf("%s: read the record at %d (held %v): %v", name, at, held, err)
+		}
+		created := running.runner.StreamCreatedAt()
+		deps := seamsRunnerDeps(t, s, entry)
+		deps.Log, deps.CheckpointStoredAt = running.log, stored.Add(-time.Second)
+		deps.Checkpoint = statelog.Position{Stream: running.spec.Name, Generation: running.runner.Committed().Generation, Seq: at}
+		deps.CheckpointKeyedTo, deps.StreamCreatedAt = created, created
+		runner, err := statelog.NewRunner(deps)
+		if err != nil {
+			t.Fatalf("%s: build the runner: %v", name, err)
+		}
+		seams, err := entry.NewSeams(s, running.spec, running.log, runner)
+		if err != nil {
+			t.Fatalf("%s: build its write authority: %v", name, err)
+		}
+		cleared := seams.Fence.ClearForZero(t.Context(), deps.Checkpoint)
+		switch got := runner.StreamIdentity(); {
+		case errors.Is(got, statelog.ErrLogDiverged):
+		case got == nil:
+			without = append(without, name)
+		default:
+			t.Errorf("%s: the next write is told %v (its fence: %v), want the log diverged or nothing", name, got, cleared)
+		}
+	}
+	if len(without) != 1 || without[0] != (usage.Domain{}).Name() {
+		t.Errorf("the fences of %v don't compare the record at the checkpoint, want the usage log's alone", without)
+	}
 }

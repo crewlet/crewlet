@@ -2537,7 +2537,9 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 		t.Fatalf("run: %v", err)
 	}
 	at := h.runner.Stance()
-	unloaded := statelog.StanceAt(statelog.Position{Stream: at.At.Stream, Generation: at.At.Generation})
+	unloaded := func() statelog.Stance {
+		return h.runner.StanceAt(statelog.Position{Stream: at.At.Stream, Generation: at.At.Generation})
+	}
 
 	for name, last := range map[string]uint64{
 		"a reading at the end": 3,
@@ -2576,7 +2578,7 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 			"line naming it would be written on every beat")
 	}
 
-	if established, reached := h.runner.ObserveEnd(unloaded, 2); established || reached {
+	if established, reached := h.runner.ObserveEnd(unloaded(), 2); established || reached {
 		t.Fatalf("a reading paired with an unloaded checkpoint changed the verdict "+
 			"(established %v, reached %v)", established, reached)
 	}
@@ -2597,14 +2599,14 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 	}
 
 	// THE END REACHING THE CHECKPOINT the verdict names clears it, once.
-	if _, reached := h.runner.ObserveEnd(unloaded, 3); !reached {
+	if _, reached := h.runner.ObserveEnd(unloaded(), 3); !reached {
 		t.Fatal("an end that reached the checkpoint did not clear the verdict — " +
 			"one stale member's answer would stop this node's writes for good")
 	}
 	if err := h.runner.StreamIdentity(); err != nil {
 		t.Fatalf("after the end reached the checkpoint the identity is %v", err)
 	}
-	if _, reached := h.runner.ObserveEnd(unloaded, 3); reached {
+	if _, reached := h.runner.ObserveEnd(unloaded(), 3); reached {
 		t.Fatal("the end reaching the checkpoint was reported twice")
 	}
 
