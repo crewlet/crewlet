@@ -221,8 +221,11 @@ function aboutOf(f: ReconcileFinding, seatOf: SeatOf): About {
  * vendor, a value to paste). Its agents cannot be given access through it yet.
  */
 export function connectionUnfinished(tool: Tool): boolean {
-  return tool.sections.some((s) => s.tool.configured && !s.tool.satisfied);
+  return isUnfinished(tool.sections);
 }
+
+const isUnfinished = (sections: Tool["sections"]): boolean =>
+  sections.some((s) => s.tool.configured && !s.tool.satisfied);
 
 /** An agent with a step of its own left before it can act on a tool. */
 export interface WaitingAgent {
@@ -421,8 +424,16 @@ function fixOf(
 }
 
 /**
+ * Whether a finding is one for a person to act on, and so an issue; what is not is a note.
+ *
+ * A CREDENTIAL ABOUT TO END IS ONE though it works today and its phase is `ready`: it has a
+ * date, and the engine says of the tool that it needs a person (`integration.Rollup`).
+ */
+const isIssue = (f: ReconcileFinding): boolean => !advisory(f) || f.kind === "credential_expiring";
+
+/**
  * The issues a tool raises, each with its fix: the reconcile loop's own
- * findings in the engine's own words, never an advisory, each paired with the
+ * findings in the engine's own words ([isIssue]), each paired with the
  * one control that answers it.
  *
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE FINDING: a key to
@@ -437,13 +448,14 @@ function issuesOf(
   state: EntryState,
   seatOf: SeatOf,
   asked: readonly SetupRequirement[],
+  unfinished: boolean,
   base: Issue["at"],
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
     out.push(...surfaceIssues(p));
     for (const f of p.row.reconcile?.findings ?? []) {
-      if (advisory(f)) continue;
+      if (!isIssue(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
       const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
       const answer = credentialFix(p.surface.key, f, asked);
@@ -474,14 +486,15 @@ function issuesOf(
       });
     }
   }
-  // THE ROLL-UP'S OWN REASON, where it owes something no finding states.
+  // THE ROLL-UP'S OWN REASON, where it owes something no finding states: with no way on
+  // where the setup is finished, since nothing here says what is owed.
   if (out.length === 0 && state.reason && !state.busy && state.tone === "warning") {
     out.push({
       key: `${entry.key}:rollup`,
       tone: "warning",
       problem: asSentence(state.reason),
       owner: "you",
-      fix: { label: "Finish setup", intent: "continue" },
+      fix: unfinished ? { label: "Finish setup", intent: "continue" } : undefined,
       subjects: [],
       agents: [],
       surface: entry.name,
@@ -776,6 +789,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
         state,
         what.seatOf,
         setupTools.flatMap((t) => t.requirements),
+        isUnfinished(sections),
         restsOn ? { key: restsOn, name: what.rows.get(restsOn)?.title ?? restsOn } : undefined,
       )
     : [];
@@ -797,7 +811,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     issues,
     notes: present.flatMap((p) =>
       (p.row.reconcile?.findings ?? [])
-        .filter(advisory)
+        .filter((f) => !isIssue(f))
         .map((f) => ({ ...f, ...aboutOf(f, what.seatOf) })),
     ),
     blocked: formBlocked(sections, what.guarded),
