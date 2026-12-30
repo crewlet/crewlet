@@ -739,3 +739,37 @@ func TestAStreamOfOneCopyGetsNoSet(t *testing.T) {
 		t.Errorf("there are sets of %q, want none", got)
 	}
 }
+
+// WHAT IS KEPT GOES BY THE FIGURES OF NOW, though both change while the engine runs: what the others need of the volume is asked for once a minute,
+// and a stream takes what it holds, however much or little it may hold.
+//
+// Mutation: ask what the others need once; or count the most that a stream may hold.
+func TestWhatIsKeptGoesByTheFiguresOfNow(t *testing.T) {
+	t.Parallel()
+	both := []string{"1.blk", "2.blk"}
+	for name, c := range map[string]struct {
+		needs   int64
+		ceiling int64
+		want    []string
+	}{
+		"nothing changed":                     {want: both},
+		"the others need all of it now":       {needs: 1 << 62},
+		"the stream may hold next to nothing": {ceiling: 1, want: both},
+		"the stream may hold far more":        {ceiling: 1 << 62, want: both},
+	} {
+		m, own, storeDir, _ := wholeSince(t, nil)
+		needs := int64(0)
+		m.w.LeaveFree(func() (int64, error) { return needs, nil })
+		limited := func(is *streamCopy) { is.ceiling = c.ceiling }
+		change := func(_ string, said *report) { said.copies["S"] = with(said.copies["S"], limited) }
+		looks(t, m, own, nil, noon.Add(lookEvery))
+		if set, _ := keptBlocks(t, storeDir); !slices.Equal(set, both) {
+			t.Fatalf("premise: the set has %q", set)
+		}
+		needs, own["S"] = c.needs, with(own["S"], limited)
+		looks(t, m, own, change, noon.Add(2*lookEvery))
+		if set, _ := keptBlocks(t, storeDir); !slices.Equal(set, c.want) {
+			t.Errorf("%s: the set has %q, want %q", name, set, c.want)
+		}
+	}
+}
