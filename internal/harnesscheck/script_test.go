@@ -43,6 +43,7 @@ const (
 	ownSkill     = "fieldfare-its-own-skill"
 	linkedSkill  = "redwing-a-linked-skill"
 	ownHookWord  = "brambling-from-its-own-hook"
+	ownServer    = "siskin-its-own-server"
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's

@@ -493,21 +493,22 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // [memoryFactsCommand], [readSetupFiles]). A held copy is read by the hold that has just made it:
 // [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
-	"Runner.checkoutScopes": "setupRecordRefused",
-	"Runner.priorPlaces":    "setupRecordRefused",
-	"Runner.SaveMemory":     "setupRecordRefused",
-	"Runner.takeRow":        "setupRecordRefused",
-	"codexHomeConfig":       "holdHomeShell",
-	"codexThreadsChosen":    "readCodexAnswered",
-	"codexThreadsKept":      "readCodexAnswered",
-	"judgeSetup":            "readSetupFiles",
-	"keepStated":            "setupRecordRefused",
-	"listScopes":            "memoryListCommand",
-	"qwenStatedProjects":    "setupRecordRefused",
-	"readIfAny":             "clearLaunchFiles",
-	"readMemoryFacts":       "memoryFactsCommand",
-	"readSetupFiles":        "clearLaunchFiles",
-	"setupRecord":           "setupRecordRefused",
+	"Runner.checkoutScopes":  "setupRecordRefused",
+	"Runner.priorPlaces":     "setupRecordRefused",
+	"Runner.SaveMemory":      "setupRecordRefused",
+	"Runner.takeRow":         "setupRecordRefused",
+	"codexHomeConfig":        "holdHomeShell",
+	"codexThreadsChosen":     "readCodexAnswered",
+	"codexThreadsKept":       "readCodexAnswered",
+	"judgeSetup":             "readSetupFiles",
+	"keepStated":             "setupRecordRefused",
+	"listScopes":             "memoryListCommand",
+	"memoryStore.clearParts": "setupRecordRefused",
+	"qwenStatedProjects":     "setupRecordRefused",
+	"readIfAny":              "clearLaunchFiles",
+	"readMemoryFacts":        "memoryFactsCommand",
+	"readSetupFiles":         "clearLaunchFiles",
+	"setupRecord":            "setupRecordRefused",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a

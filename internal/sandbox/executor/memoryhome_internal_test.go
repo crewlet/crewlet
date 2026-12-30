@@ -38,6 +38,8 @@ func TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn(t *testing.T) {
 		for _, s := range row.Scopes {
 			f := sandbox.HarnessMemoryFile{Path: s.stored() + "/mapped.md", Content: "read ${BOX_HOME}/notes/a.md\n"}
 			switch {
+			case s.Part != nil: // what the seat keeps of its harness's own state
+				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: laidOut(t, `{"mcpServers":{"mapped":{"command":"${BOX_HOME}/notes/a.md"}}}`)}
 			case s.File: // its harness's own state
 				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: `{"read":"${BOX_HOME}/notes/a.md"}`}
 			case s.Kind == executorkeep.FileSkill:
@@ -63,7 +65,11 @@ func TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn(t *testing.T) {
 				if !placed {
 					t.Fatalf("the launch placed %s nowhere", f.Path)
 				}
-				if got := readBoxFile(row.Root(paths), rel); got != inBox(paths, f.Content) {
+				got := readBoxFile(row.Root(paths), rel)
+				if s, _ := row.scopeOf(paths, f.Path); s.Part != nil {
+					got, _ = s.Part.Of(paths, got)
+				}
+				if got != inBox(paths, f.Content) {
 					t.Errorf("the box's %s holds\n%s\nof\n%s", rel, got, f.Content)
 				}
 				put(t, row.Root(paths), rel, strings.ReplaceAll(inBox(paths, f.Content), "a.md", "b.md"))

@@ -277,32 +277,36 @@ func FuzzASettingsFileComesBackTheSame(f *testing.F) {
 		`{"env": {"a": 1, "a": {}}, "hooks": {"": []}}`} {
 		f.Add(seed)
 	}
-	f.Fuzz(func(t *testing.T, content string) {
-		entries, err := ClaudeSettings.Split(content)
-		if err != nil {
-			return
+	f.Fuzz(func(t *testing.T, content string) { comesBackTheSame(t, ClaudeSettings, content) })
+}
+
+// comesBackTheSame holds f to that for content.
+func comesBackTheSame(t *testing.T, f Format, content string) {
+	t.Helper()
+	entries, err := f.Split(content)
+	if err != nil {
+		return
+	}
+	if _, err = split(f, &content); err != nil {
+		t.Fatalf("%q splits into keys no record carries: %v", content, err)
+	}
+	joined := f.Join(entries)
+	again, err := f.Split(joined)
+	if err != nil {
+		t.Fatalf("%q joins into %q, which does not split: %v", content, joined, err)
+	}
+	if rejoined := f.Join(again); rejoined != joined {
+		t.Errorf("%q joins into %q, and that into %q", content, joined, rejoined)
+	}
+	was, now := byKey(entries), byKey(again)
+	for key, text := range was {
+		if now[key] != text {
+			t.Errorf("%q: entry %s was %q and is %q once joined", content, key, text, now[key])
 		}
-		if _, err = split(ClaudeSettings, &content); err != nil {
-			t.Fatalf("%q splits into keys no record carries: %v", content, err)
-		}
-		joined := ClaudeSettings.Join(entries)
-		again, err := ClaudeSettings.Split(joined)
-		if err != nil {
-			t.Fatalf("%q joins into %q, which does not split: %v", content, joined, err)
-		}
-		if rejoined := ClaudeSettings.Join(again); rejoined != joined {
-			t.Errorf("%q joins into %q, and that into %q", content, joined, rejoined)
-		}
-		was, now := byKey(entries), byKey(again)
-		for key, text := range was {
-			if now[key] != text {
-				t.Errorf("%q: entry %s was %q and is %q once joined", content, key, text, now[key])
-			}
-		}
-		if len(was) != len(now) {
-			t.Errorf("%q splits into %d entries, and into %d once joined", content, len(was), len(now))
-		}
-	})
+	}
+	if len(was) != len(now) {
+		t.Errorf("%q splits into %d entries, and into %d once joined", content, len(was), len(now))
+	}
 }
 
 // WHAT CLAUDE CODE SAYS IT CAN'T READ IS THE SETTING THAT STANDS THERE, by the place it names (each as
