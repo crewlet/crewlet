@@ -1002,7 +1002,7 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 		state, err = s.status.LoadFindings(ctx, state)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "setup_roster_without_loop_findings",
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_roster_without_loop_findings",
 			"integration", kind.String(), "error", err.Error(),
 			"detail", "the roster confirms no seat the loop's findings may name until they can be read again")
 		return loopFound{unsure: unsureUnread}

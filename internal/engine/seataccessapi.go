@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -361,7 +362,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
 			session = nil
-			log.WarnContext(ctx, "seat_access_offer_unread", "kind", kind, "error", err.Error(),
+			log.Log(ctx, logging.UnreadLevel(ctx), "seat_access_offer_unread", "kind", kind, "error", err.Error(),
 				"detail", "a turn-on or a change of level asks a step-up until the vendor answers")
 		}
 		whole = session != nil
@@ -381,7 +382,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 				o, read = liveOffer(o, live), true
 			} else {
 				whole = false
-				log.WarnContext(ctx, "seat_access_offer_unread", "kind", kind,
+				log.Log(ctx, logging.UnreadLevel(ctx), "seat_access_offer_unread", "kind", kind,
 					"lane", lane, "error", err.Error())
 			}
 		}
@@ -390,7 +391,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			if o.SpendAccounts, o.SpendUnlisted, err = spender.SpendAccounts(openCtx); err != nil {
 				// NO AGENT'S ACCESS DEPENDS ON IT, and an account can be typed.
 				o.SpendUnlisted, whole = spendUnlisted(company, kind, err), false
-				log.WarnContext(ctx, "spend_accounts_unread", "kind", kind, "error", err.Error())
+				log.Log(ctx, logging.UnreadLevel(ctx), "spend_accounts_unread", "kind", kind, "error", err.Error())
 			}
 		}
 		o.Lane = lane

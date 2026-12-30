@@ -760,7 +760,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// whole three-valued shape exists to prevent, arriving
 			// at the one frame that could still undo it.
 			//nolint:contextcheck // r is the resolved request; see Resolve above
-			log.Log(r.Context(), UnreadLevel(r.Context()), "api_auth_unavailable",
+			log.Log(r.Context(), logging.UnreadLevel(r.Context()), "api_auth_unavailable",
 				"route", path, logging.Remote(ClientOf(r)))
 			if GitAccess(r) != GitNone {
 				// In git's form, and still saying when to come back:
