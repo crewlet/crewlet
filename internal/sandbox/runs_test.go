@@ -2,13 +2,11 @@ package sandbox_test
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -267,55 +265,30 @@ func TestAWaitIsAQuestionPutToNobodyRecordedOnItsJob(t *testing.T) {
 	}
 }
 
-// OTHER SEATS' RUNS ON THE WORK ARE ONE BOUNDED LISTING. A run's item, the items
-// linked to it and its conversation find other seats' unfinished runs on them,
-// never the caller's own seat's nor a run on other work, oldest first and at
-// most [sandbox.MaxRunsAround]; work naming nothing finds none.
+// A RUN IS FOUND ON THE WORK BY WHAT IT IS ON: the work's item or one linked to it, or its
+// conversation; never one on other work, nor any where the work names nothing.
 //
-// Mutation: list the caller's own seat too (no-except), or drop the bound, and
-// this goes red.
-func TestOtherSeatsRunsOnTheWorkAreOneBoundedListing(t *testing.T) {
+// Mutation: drop one of the ways, or find a run by an item or a conversation neither names,
+// and this goes red.
+func TestARunIsFoundOnTheWorkByWhatItIsOn(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
-	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
-	launch := func(turn, seat, item, conversation string, n int) {
-		t.Helper()
-		run := sandbox.PendingRun{TurnID: turn, AgentHandle: seat, Status: sandbox.StatusLaunching,
-			ConversationKey: conversation, CreatedAt: at.Add(time.Duration(n) * time.Minute)}
-		if item != "" {
-			run.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: item}
+	task := func(id string) *types.WorkItem { return &types.WorkItem{Backend: types.WorkWorklet, ID: id} }
+	on := sandbox.RunsOn{Item: task("i-1").Ref(), Linked: []string{task("i-2").Ref()}, Conversation: "chatlet:c1"}
+	for name, tc := range map[string]struct {
+		on   sandbox.RunsOn
+		run  sandbox.PendingRun
+		want bool
+	}{
+		"its item":               {on, sandbox.PendingRun{WorkItem: task("i-1")}, true},
+		"a linked item":          {on, sandbox.PendingRun{WorkItem: task("i-2"), ConversationKey: "chatlet:c2"}, true},
+		"its conversation":       {on, sandbox.PendingRun{WorkItem: task("i-9"), ConversationKey: "chatlet:c1"}, true},
+		"other work":             {on, sandbox.PendingRun{WorkItem: task("i-9"), ConversationKey: "chatlet:c9"}, false},
+		"a run on nothing":       {on, sandbox.PendingRun{}, false},
+		"neither names anything": {sandbox.RunsOn{}, sandbox.PendingRun{}, false},
+	} {
+		if got := tc.on.Finds(tc.run); got != tc.want {
+			t.Errorf("%s: found %v, want %v", name, got, tc.want)
 		}
-		if _, err := store.BeginLaunch(ctx, run, sandbox.Fence{}); err != nil {
-			t.Fatalf("BeginLaunch %s: %v", turn, err)
-		}
-	}
-	launch("own", "swe", "i-1", "chatlet:c1", 0)
-	launch("same-item", "qa", "i-1", "", 3)
-	launch("same-conversation", "pm", "", "chatlet:c1", 2)
-	launch("linked", "ops", "i-2", "", 1)
-	launch("elsewhere", "qa", "i-9", "chatlet:c9", 4)
-	item := func(id string) string { return types.WorkItem{Backend: types.WorkWorklet, ID: id}.Ref() }
-	on := sandbox.RunsOn{Item: item("i-1"), Linked: []string{item("i-2")}, Conversation: "chatlet:c1", Except: "swe"}
-	runs, err := store.ListActiveOn(ctx, on)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, run := range runs {
-		got = append(got, run.TurnID)
-	}
-	if want := []string{"linked", "same-conversation", "same-item"}; !slices.Equal(got, want) {
-		t.Errorf("the runs on the work are %v, want %v", got, want)
-	}
-	for i := range sandbox.MaxRunsAround + 2 {
-		launch(fmt.Sprintf("many-%02d", i), "qa", "i-1", "", 10+i)
-	}
-	if runs, err := store.ListActiveOn(ctx, on); err != nil || len(runs) != sandbox.MaxRunsAround {
-		t.Errorf("a crowded item listed %d runs (%v), want %d", len(runs), err, sandbox.MaxRunsAround)
-	}
-	if runs, err := store.ListActiveOn(ctx, sandbox.RunsOn{Except: "swe"}); err != nil || len(runs) != 0 {
-		t.Errorf("work naming nothing listed %d runs (%v)", len(runs), err)
 	}
 }
 
@@ -391,21 +364,23 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	runs.listings.Store(0)
 	runs.reads.Store(0)
 	for _, c := range []struct {
-		name string
-		on   sandbox.RunsOn
-		want string
+		name, turn string
+		on         sandbox.RunsOn
+		want       string
 	}{
-		{"the ticket's run", sandbox.RunsOn{Item: ticket.Ref(), Conversation: "worklet:T-1", Except: "qa"}, "thread"},
-		{"the thread's run", sandbox.RunsOn{Conversation: "chatlet:room-1:msg-0", Wrote: row.WroteKeys,
-			Except: "swe"}, "ticket"},
+		{"the ticket's run", "ticket", sandbox.RunsOn{Item: ticket.Ref(), Conversation: "worklet:T-1"}, "thread"},
+		{"the thread's run", "thread", sandbox.RunsOn{Conversation: "chatlet:room-1:msg-0", Wrote: row.WroteKeys},
+			"ticket"},
 	} {
-		found, err := store.ListActiveOn(ctx, c.on)
+		runs, err := store.ListActive(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, run := range found {
-			got = append(got, run.TurnID)
+		for _, run := range runs {
+			if run.TurnID != c.turn && c.on.Finds(run) {
+				got = append(got, run.TurnID)
+			}
 		}
 		if !slices.Equal(got, []string{c.want}) {
 			t.Errorf("%s finds %v, want %s alone", c.name, got, c.want)

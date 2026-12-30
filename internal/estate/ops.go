@@ -89,6 +89,7 @@ type TrackerReader interface {
 		loc *time.Location) (worklet.AnsweredAnswer, error)
 	TurnPlaces(ctx context.Context, runs []string,
 		fresh statelog.Freshness) (map[string]worklet.TurnPlace, error)
+	SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
 }
 
 // TrackerWriter is the tracker's write side, as ONE actor — see [Actor].

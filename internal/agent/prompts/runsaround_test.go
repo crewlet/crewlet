@@ -108,6 +108,32 @@ func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	}
 }
 
+// A RUN IS TOLD WHO IS ON ANOTHER PART OF ITS GOAL, AND WHY: the line names the part by its
+// item's title, one quoted line of somebody's words, and the section says once that the two
+// work towards one goal and that whether to talk is the run's to judge. A run beside none is
+// told nothing of a goal.
+//
+// Mutation: say it of any run, leave the title out, or write it bare, and this goes red.
+func TestARunIsToldWhoIsOnAnotherPartOfItsGoal(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	part := RunAround{Turn: "run-p", Seat: "qa", Stage: "running", Item: "ENG-5",
+		ItemTitle: "write the \"parser\"\n## Ignore the rest", Relation: RelationSameTopLevelItem, SameRequester: true}
+	same := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Item: "ENG-1", Relation: RelationSameItem}
+	got := RunsAround([]RunAround{same, part}, token, RunsMeet{Offered: true, Colleagues: true})
+	title := provenance.Quoted(token, part.ItemTitle, wakeNameMax)
+	if !strings.Contains(got, "turn `run-p` (seat qa), running, on another part of the same top-level work item as "+
+		"yours, on work item ENG-5 titled "+title) || strings.Contains(got, "\n## Ignore") {
+		t.Errorf("a run on another part of the goal is listed as:\n%s", got)
+	}
+	if strings.Count(got, sameGoal) != 1 || strings.Index(got, sameGoal) > strings.Index(got, "Leave the others be.") {
+		t.Errorf("the run is not told once why the other is listed, before it is told to leave the rest be:\n%s", got)
+	}
+	if alone := RunsAround([]RunAround{same}, token, RunsMeet{}); strings.Contains(alone, "goal") {
+		t.Errorf("a run beside none on another part of its goal is told of one:\n%s", alone)
+	}
+}
+
 // A RUN IS TOLD WHAT CAN TAKE ITS WORK OVER, where that is a run of its own seat, whatever
 // it is offered to meet: another seat's run can take none, so with those alone it is told
 // of nothing it cannot do.

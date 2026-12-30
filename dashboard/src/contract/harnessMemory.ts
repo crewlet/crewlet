@@ -1,9 +1,10 @@
 /**
  * A seat's harness memory, as `seat_harness_memory` and `seat_harness_file`
  * send it: the files each harness the seat runs keeps in its home (a memory
- * index and its notes, the skills it wrote, its instruction files), which the
- * engine carries from one launch to the next, and one file's text a part at a
- * time with the turn that wrote each part and what that turn had read.
+ * index and its notes, the skills it wrote, its instruction files and its
+ * configuration), which the engine carries from one launch to the next, and one
+ * file's text a part at a time with the turn that wrote each part and what that
+ * turn had read.
  *
  * EXACTLY WHAT `internal/api/queries` SENDS, held there by
  * `TestTheHarnessMemoryScreenReadsWhatTheAnswersSend` in both directions, the
@@ -12,9 +13,10 @@
  * as plain text, never as markup.
  */
 
-/** What a file is to its harness, in the engine's three words
- *  (`executorkeep.FileKinds`). */
-export type HarnessFileKind = "memory" | "skill" | "instructions";
+/** What a file is to its harness, in the engine's four words
+ *  (`executorkeep.FileKinds`): `config` is one its harness runs with or by, a
+ *  subagent, a command or a hook's script. */
+export type HarnessFileKind = "memory" | "skill" | "instructions" | "config";
 
 /** Who wrote what a turn read, in the engine's four words (`iam.ActorKinds`). */
 export type HarnessAuthorKind = "agent" | "human" | "operator" | "system";
@@ -93,6 +95,7 @@ export type HarnessLeftOutWhy =
   | "other_key"
   | "in_checkout"
   | "never_carried"
+  | "holds_secret"
   | "setup_unknown"
   | "unlisted"
   | "evicted"

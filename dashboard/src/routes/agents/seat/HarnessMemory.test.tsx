@@ -131,7 +131,11 @@ test("every harness lists its files by path, kind and writer, closed", () => {
         sets={[
           {
             harness: "claude-code",
-            files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
+            files: [
+              file({ path: ".claude/hooks/format.sh", kind: "config" }),
+              file(),
+              file({ path: "skills/deploy/SKILL.md", kind: "skill" }),
+            ],
             left_outs: [],
             unmerged: [],
           },
@@ -152,7 +156,8 @@ test("every harness lists its files by path, kind and writer, closed", () => {
   expect(screen.getByText("skills/deploy/SKILL.md")).toBeTruthy();
   expect(screen.getByText("Skill")).toBeTruthy();
   expect(screen.getByText("Instructions")).toBeTruthy();
-  expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(3);
+  expect(screen.getByText("Configuration")).toBeTruthy();
+  expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(4);
   expect(screen.queryByText(/the release window/)).toBeNull();
 });
 

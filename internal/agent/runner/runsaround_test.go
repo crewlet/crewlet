@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -26,7 +27,7 @@ type aroundRuns struct {
 	meanwhile func(briefed int64) (prompts.Meanwhile, error)
 }
 
-func (a aroundRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
+func (a aroundRuns) Around(context.Context, *turnctx.Turn) ([]prompts.RunAround, error) {
 	return a.around, nil
 }
 

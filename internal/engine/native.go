@@ -1619,10 +1619,20 @@ type trackerWriter interface {
 	RecordTurn(ctx context.Context, opID string, turn worklet.TurnRecord) (worklet.WriteResult, error)
 }
 
+// trackerReader is everything a seat's tools read the tracker through, and the engine's
+// own read for a run it tells of the others on its goal.
+type trackerReader interface {
+	builtin.WorkReader
+
+	// SameTree is which tasks are under the same top-level task as a run's own. See
+	// [runsDesk.treeOf].
+	SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
+}
+
 // trackerSeams are the tracker halves a seat's tools are handed: this node's
 // own reader and writer where it holds data, a data node's otherwise.
 type trackerSeams struct {
-	reader builtin.WorkReader
+	reader trackerReader
 	files  builtin.FileReader
 	as     func(builtin.Actor) trackerWriter
 	await  func(ctx context.Context, at statelog.Position) error

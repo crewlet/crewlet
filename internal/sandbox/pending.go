@@ -3390,14 +3390,6 @@ type PendingStore interface {
 	// the row follows it.
 	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
-	// ListActiveOn returns the unfinished runs of seats other than the one on
-	// excepts that are on its work: charged to an item it names, or in its
-	// conversation; on what its caller created or wrote; or that created or
-	// wrote its item or conversation ([PendingRun.WroteKeys]). Oldest first, at
-	// most [MaxRunsAround]; none for work that names nothing. One read, never
-	// one per seat nor per run.
-	ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error)
-
 	// TakeNotes records the notes a take names read, where its Read says, and answers
 	// the ones THIS CALL recorded, each with its read. Pinned ([NoteTake]): a failed
 	// pin, a note no longer waiting, an item for a job its Read does not name

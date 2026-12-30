@@ -262,14 +262,15 @@ var claudeHarnessDirs = []string{".claude", ".claude/projects", ".claude/project
 
 // claudeHarnessFiles are the paths under the box's home a Claude Code memory
 // directory may neither be nor lie in, since its clear empties it: the state
-// and credentials, the home's settings, instructions and the config the seat
-// carries apart (hooks, plugins, agents, commands, output styles and skills),
-// and the executor's own directory. Each lies in .claude or in the home
-// itself, so a directory holding one holds .claude or is the home, both
-// refused already (TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused).
+// and credentials, the home's settings and instructions, what Claude Code loads
+// from its folder by where it lies (hooks, plugins, agents, commands, output
+// styles, rules, workflows and skills), and the executor's own directory. Each
+// lies in .claude or in the home itself, so a directory holding one holds
+// .claude or is the home, both refused already
+// (TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused).
 var claudeHarnessFiles = []string{".claude.json", ".claude/.credentials.json", ".claude/settings.json",
 	".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/hooks", ".claude/plugins", ".claude/agents",
-	".claude/commands", ".claude/output-styles", ".claude/skills", workDirName}
+	".claude/commands", ".claude/output-styles", ".claude/rules", ".claude/workflows", ".claude/skills", workDirName}
 
 // claudeRefuses is why dir, under the box's home, may not hold a scope of
 // Claude Code's memory: it is or holds one of the harness's own directories,
@@ -314,7 +315,8 @@ func claudePlace(f memoryFacts, abs string) memoryPlace {
 	return at
 }
 
-// claudeMemoryScopes are Claude Code's carried scopes.
+// claudeMemoryScopes are Claude Code's carried scopes, its memories and then the folder
+// around them.
 var claudeMemoryScopes = []memoryScope{
 	{Dir: claudeAutoMemoryStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
@@ -346,6 +348,7 @@ var claudeMemoryScopes = []memoryScope{
 			}
 			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeLocalAgentMemory))
 		}},
+	claudeFolderScope,
 }
 
 // claudeInitLine is how the init event of a Claude Code run's stream begins,

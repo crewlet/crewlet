@@ -52,13 +52,17 @@ func TestARestoreHoldsAtMostItsFigure(t *testing.T) {
 
 // boxHeldHomeFiles and boxHeldFileBytes are the home the cases seal: random files,
 // which gzip leaves whole, eight parts of 8 MiB sealed, so a transfer holding
-// a part past its width holds it here. boxHeldBucketLatency is the stand-in
-// bucket's round trip: slow enough that the seal's gzip and the restore's
-// untar, under -race, outrun it and the transfer holds every part it may.
+// a part past its width holds it here. boxHeldPartsTogether, every part a seal
+// may send at once, are at the stand-in bucket before it answers any, however
+// slowly a busy machine packs them. boxHeldBucketLatency is the bucket's round
+// trip: slow enough that the restore's untar, under -race, outruns it and the
+// read holds every part it may. boxHeldPrefix is where the home is stored.
 const (
 	boxHeldHomeFiles     = 64
 	boxHeldFileBytes     = 1 << 20
+	boxHeldPartsTogether = s3obj.TransferBufferBytes / s3obj.PartBytes
 	boxHeldBucketLatency = 3 * time.Second
+	boxHeldPrefix        = "held/"
 )
 
 // The child's switches: boxHeldChild marks it, boxHeldURL and boxHeldHome are the
@@ -89,10 +93,11 @@ func holdsAtMost(t *testing.T, stage string, figure int64) {
 		return
 	}
 	t.Parallel()
-	// THE LATENCY BEFORE THE HOME IS WRITTEN: the child's requests reach the
-	// bucket from another process, and only this one's own file writes order
-	// the setting before them for the race detector.
+	// THE BUCKET SET BEFORE THE HOME IS WRITTEN: the child's requests reach it
+	// from another process, and only this one's own file writes order its
+	// settings before them for the race detector.
 	srv := s3fake.Start(t, "files")
+	srv.PartsTogether, srv.PartsTogetherOf = boxHeldPartsTogether, boxHeldPrefix
 	srv.Latency = boxHeldBucketLatency
 	home := t.TempDir()
 	buf := make([]byte, boxHeldFileBytes)
@@ -203,7 +208,7 @@ func boxHeldStage(t *testing.T, stage string) {
 	}
 	open := func() *executordomain.SessionStore {
 		backend, err := s3obj.Open(ctx, s3obj.Config{Endpoint: os.Getenv(boxHeldURL), Region: "us-east-1",
-			Bucket: "files", Prefix: "held/", PathStyle: true, AccessKeyID: "AKIAEXAMPLE",
+			Bucket: "files", Prefix: boxHeldPrefix, PathStyle: true, AccessKeyID: "AKIAEXAMPLE",
 			SecretAccessKey: "example-secret"})
 		if err != nil {
 			t.Fatal(err)

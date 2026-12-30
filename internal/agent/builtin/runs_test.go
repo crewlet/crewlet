@@ -17,10 +17,10 @@ import (
 
 // sweepRuns is the runs around the sweep's run: one of the same requester
 // whose title carries the sweep's words, one of its seat for another requester,
-// and another seat's for another requester.
+// and another seat's for another requester, on an item so titled.
 type sweepRuns struct{}
 
-func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
+func (sweepRuns) Around(context.Context, *turnctx.Turn) ([]prompts.RunAround, error) {
 	return []prompts.RunAround{
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b1", Seat: "agent-cto", OwnSeat: true, Stage: "running",
 			Item: "ENG-1", SameRequester: true, Conversation: "chatlet", Branch: "logout",
@@ -29,7 +29,8 @@ func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true, Stage: "running",
 			Item: "ENG-2", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")},
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b3", Seat: "agent-qa", Stage: "running", Item: "ENG-1",
-			Title: "qa's plan", Conversation: "chatlet", Branch: "plan", ForKind: "seat", For: "bob"},
+			ItemTitle: sweepWords, Relation: prompts.RelationSameTopLevelItem, Title: "qa's plan",
+			Conversation: "chatlet", Branch: "plan", ForKind: "seat", For: "bob"},
 	}, nil
 }
 
@@ -108,27 +109,43 @@ func TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked(t *testing.T) {
 	}
 }
 
-// untitledRun is a desk whose one run around is the seat's own, for somebody
-// else, with no title.
+// untitledRun is a desk whose one run around is the seat's own, for somebody else, with
+// no title, and whose one session of a colleague is told by its task's title alone.
 type untitledRun struct{ sweepRuns }
 
-func (untitledRun) Around(context.Context, string) ([]prompts.RunAround, error) {
+func (untitledRun) Sessions(_ context.Context, _ *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
+	return []prompts.RunAround{{Turn: "0190f3a8-0000-7000-8000-0000000000c2", Seat: seat, Item: "ENG-8",
+		ItemTitle: "The rollout plan", ForKind: "seat", For: "bob"}}, nil
+}
+
+func (untitledRun) Around(context.Context, *turnctx.Turn) ([]prompts.RunAround, error) {
 	return []prompts.RunAround{{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true,
 		Stage: "launching", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")}}, nil
 }
 
 // WHOM A RUN WORKS FOR IS ANSWERED UNDER ITS LABEL, A TITLE BESIDE IT OR NOT:
 // the name is one somebody chose, so an answer whose runs carry no title still
-// says whose words it holds.
+// says whose words it holds. So is a colleague's session told by its task alone, whose
+// title is somebody's.
 //
-// Mutation: label the answer by its titles alone, and list_runs refuses here.
+// Mutations: label the answer by its titles alone, or leave a task's title unnamed, and
+// list_runs refuses here.
 func TestListRunsLabelsWhomARunWorksForWithNoTitle(t *testing.T) {
 	t.Parallel()
-	got, err := builtin.NewRunTools(untitledRun{})[0].CallForTurn(t.Context(),
-		&turnctx.Turn{RunID: "0190f3a8-0000-7000-8000-0000000000a1", Boundary: provenance.NewBoundary()}, nil)
-	if err != nil || got.Failed || !strings.Contains(got.Output, `"works_for": "bob"`) ||
-		!strings.Contains(got.Output, `"provenance"`) {
-		t.Errorf("list_runs = %+v, %v; want the run for bob under a label", got, err)
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	for _, c := range []struct {
+		name, holds string
+		args        map[string]any
+	}{
+		{name: "whom a run works for", holds: `"works_for": "bob"`},
+		{name: "a task's title", holds: `"work_item_title": "The rollout plan"`, args: map[string]any{"handle": "agent-ceo"}},
+	} {
+		got, err := builtin.NewRunTools(untitledRun{})[0].CallForTurn(t.Context(), turn, c.args)
+		if err != nil || got.Failed || !strings.Contains(got.Output, c.holds) ||
+			!strings.Contains(got.Output, `"provenance"`) {
+			t.Errorf("%s: list_runs = %+v, %v; want %s under a label", c.name, got, err, c.holds)
+		}
 	}
 }
 
