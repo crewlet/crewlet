@@ -16,12 +16,16 @@ const (
 	LineLinks      Line = "links"
 	LineProgram    Line = "program"
 	LineAccounts   Line = "accounts"
+	LineChosen     Line = "accounts_chosen"
+	LineAsCompany  Line = "as_company"
 	LineBox        Line = "box"
 	LineGit        Line = "git"
 	LineEnds       Line = "ends"
 	LineRuns       Line = "runs"
+	LineTexts      Line = "texts"
 	LineTrips      Line = "trips"
 	LineSignIn     Line = "sign_in"
+	LineMaySignIn  Line = "sign_in_optional"
 	LineSpend      Line = "spend"
 	LineAtlas      Line = "atlas"
 	LineChat       Line = "chat"
@@ -40,12 +44,16 @@ var lines = map[Line]string{
 	LineLinks:      "Shows links to",
 	LineProgram:    "Runs a program beside Crewlet, which can't read your files or secrets",
 	LineAccounts:   "Makes an account at {app} for each agent you turn on",
+	LineChosen:     "Makes an account at {app} for each agent you give one of its own",
+	LineAsCompany:  "Has agents work at {app} with your company's account until you give them one of their own",
 	LineBox:        "Signs each agent's own commands in to {app}",
 	LineGit:        "Signs each agent's git in to",
 	LineEnds:       "Cancels an agent's {token} at {app} once you turn the agent off or paste another",
 	LineRuns:       "Writes a script for you to run at {app}, which sets it up",
+	LineTexts:      "Gives you a text to paste at {app}, which sets it up",
 	LineTrips:      "Sends you to {app} to approve each agent",
 	LineSignIn:     "Asks one person to sign in at {app} for the whole company",
+	LineMaySignIn:  "Lets one person sign in at {app} for the whole company",
 	LineSpend:      "Lets agents ask to spend money at {app}",
 	LineAtlas:      "Adds what you have at {app} to the Atlas page",
 	LineChat:       "Can be your company's chat",
