@@ -415,7 +415,13 @@ export function AppPane({
           key={`${issue.key}:${at}`}
           tool={tool}
           issue={issue}
-          {...(open ? {} : { onFix: setOpen })}
+          {...(open
+            ? {}
+            : {
+                onFix: setOpen,
+                held: (intent: Intent) =>
+                  intent === "agents" ? undefined : holds(formFor(intent)),
+              })}
         />
       ))}
     </div>

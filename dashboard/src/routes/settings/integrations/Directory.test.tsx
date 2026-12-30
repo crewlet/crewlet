@@ -57,7 +57,7 @@ const answer: IntegrationsAnswer = {
         findings: [
           {
             kind: "credential_expiring",
-            subject: "admin_token",
+            subject: "integrations.acme_ads.admin_token",
             detail: expiring,
             expires_at: "2026-10-02T00:00:00Z",
             phase: "degraded",
@@ -963,6 +963,34 @@ test.each([
   const button = within(form).getByRole("button", { name: "Sign in again" });
   expect(button.closest("details")?.open).toBe(true);
   expect(document.activeElement).toBe(button);
+});
+
+// WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own
+// button says who to ask rather than doing nothing. Mutation: hold it with the tool alone.
+test("a managed document holds an issue's way to the settings, with why", async () => {
+  const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
+  const refused = "Acme Ads does not know what the setup names.";
+  const [ads, ...rest] = answer.integrations;
+  const finding = {
+    kind: "credential_rejected",
+    subject: "integrations.acme_ads",
+    detail: refused,
+    phase: "unconfigured",
+  };
+  const integrations = {
+    ...answer,
+    integrations: [{ ...ads!, reconcile: { phase: "unconfigured", findings: [finding] } }, ...rest],
+  } as IntegrationsAnswer;
+  const held = tool("acme_ads", true);
+  const requirements = held.requirements.map((r) => ({ ...r, required: false }));
+  const body = { ...listing, tools: [{ ...held, requirements }] };
+  location.hash = "#/company/integrations/acme_ads";
+  mount(managed, ROUTED, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const issue = (await screen.findByText(refused)).closest(".int-issue") as HTMLElement;
+  const button = within(issue).getByRole("button", { name: "Open settings" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button);
+  expect(location.hash).toBe("#/company/integrations/acme_ads");
 });
 
 // THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: an agent at Acme Ads has a step left, so

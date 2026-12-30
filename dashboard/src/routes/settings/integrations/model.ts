@@ -41,7 +41,7 @@ import {
   actionFor,
   advisory,
   credentialFindings,
-  signInOf,
+  credentialFix,
   disconnectOrder,
   formBlocked,
   rosterOf,
@@ -50,6 +50,7 @@ import {
   stuckOn,
   total,
   useSetup,
+  type CredentialFix,
   type TileAction,
 } from "./catalogue.tsx";
 import {
@@ -374,16 +375,47 @@ const KIND_WORDS: Record<string, string> = {
   grant_short: "An agent has less access than it needs",
 };
 
+/** The same of what somebody signed in for. */
+const SIGN_IN_WORDS: Record<string, string> = {
+  credential_rejected: "The company's sign-in was refused",
+  credential_expiring: "The company's sign-in ends soon",
+  credential_missing: "Nobody is signed in for the company",
+  grant_short: "The company's sign-in allows too little",
+};
+
+/** The control a finding of `key` has on its own page, or undefined where none there answers it. */
+function fixOf(
+  key: string,
+  f: ReconcileFinding,
+  answer: CredentialFix | null,
+  asked: readonly SetupRequirement[],
+): Issue["fix"] {
+  if (answer?.by === "key") return { label: "Replace key", intent: "rotate" };
+  // WHAT COMES BEFORE A SIGN-IN IS SAID BESIDE ITS BUTTON, which is where this leads.
+  if (answer)
+    return {
+      label: f.kind === "credential_missing" ? "Sign in" : "Sign in again",
+      intent: "signin",
+    };
+  if (f.kind === "credential_missing" && !f.subject)
+    return { label: "Add the key", intent: "continue" };
+  // A NO TO WHAT THE FORM HOLDS where no key is what was refused, and the vendor has no page for it.
+  const about = f.subject === `integrations.${key}` && ROTATE_FINDINGS.has(f.kind);
+  return about && asked.length > 0 && !f.action_url
+    ? { label: "Open settings", intent: "settings" }
+    : undefined;
+}
+
 /**
  * The issues a tool raises, each with its fix: the reconcile loop's own
  * findings in the engine's own words, never an advisory, each paired with the
  * one control that answers it.
  *
- * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
- * replace or add, or a sign-in. A wait on a person has its control on the agent's own row
- * (the engine marks it `seat`), and one at the vendor its link; "Create app"
- * was offered for every wait at a code host, a permission to accept included, and
- * opened the settings form.
+ * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE FINDING: a key to
+ * replace or add, or a sign-in. A wait on a person has its control on the
+ * agent's own row (the engine marks it `seat`), and one at the vendor its link;
+ * "Create app" was offered for every wait at a code host, a permission to
+ * accept included, and opened the settings form.
  */
 function issuesOf(
   entry: Entry,
@@ -399,21 +431,8 @@ function issuesOf(
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
-      // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
-      const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
       const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
-      const signIn = signInOf(p.surface.key, f, asked);
-      let fix: Issue["fix"];
-      if (at) fix = undefined;
-      else if (signIn?.before) fix = { label: "Finish setup", intent: "continue" };
-      else if (signIn)
-        fix = {
-          label: f.kind === "credential_missing" ? "Sign in" : "Sign in again",
-          intent: "signin",
-        };
-      else if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
-      else if (f.kind === "credential_missing" && !f.subject)
-        fix = { label: "Add the key", intent: "continue" };
+      const answer = credentialFix(p.surface.key, f, asked);
       out.push({
         key: `${p.surface.key}:${f.kind}:${f.subject ?? ""}`,
         kind: f.kind,
@@ -421,17 +440,18 @@ function issuesOf(
         problem: asSentence(
           f.detail ||
             (f.kind === "credential_rejected" ? (p.row.reconcile?.detail ?? "") : "") ||
-            KIND_WORDS[f.kind] ||
+            (answer?.by === "signin" ? SIGN_IN_WORDS : KIND_WORDS)[f.kind] ||
             f.kind.replace(/_/g, " "),
         ),
         remedy:
           (f.remedy ? asSentence(f.remedy) : undefined) ??
-          (f.kind === "credential_rejected"
+          (f.kind === "credential_rejected" && answer?.by === "key"
             ? `Make a new key at ${entry.name}, then paste it here. Nothing else changes.`
             : undefined),
         owner,
-        fix,
-        ...(key ? { keyAt: key.config_path } : {}),
+        fix: at ? undefined : fixOf(p.surface.key, f, answer, asked),
+        // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
+        ...(answer?.by === "key" && answer.row ? { keyAt: answer.row.config_path } : {}),
         ...(at ? { at } : {}),
         external: f.action_url || undefined,
         ...aboutOf(f, seatOf),

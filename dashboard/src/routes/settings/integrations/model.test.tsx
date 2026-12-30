@@ -553,7 +553,16 @@ test("an issue a control here answers offers it, and holds it where the form can
           ],
         },
       }),
-      setup: new Map([["acme_crm", listing("acme_crm")]]),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: [
+              { kind: "secret", config_path: "integrations.acme.api_key" },
+            ] as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
     }),
   );
   const onFix = vi.fn();
@@ -563,6 +572,17 @@ test("an issue a control here answers offers it, and holds it where the form can
   cleanup();
   const held = { ...tool, blocked: "Reading the setup state needs Admin." };
   render(<IssueRow tool={held} issue={tool.issues[0]!} onFix={onFix} />);
+  fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
+  expect(onFix).toHaveBeenCalledTimes(1);
+  cleanup();
+  render(
+    <IssueRow
+      tool={tool}
+      issue={tool.issues[0]!}
+      onFix={onFix}
+      held={() => "Managed by gitops."}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
   expect(onFix).toHaveBeenCalledTimes(1);
 });
@@ -638,27 +658,24 @@ test.each([
   expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
 });
 
-// A SIGN-IN IS NO KEY: what ended, was refused or allows too little is put right with the
-// form's own button, and there is nothing to paste. A key of the same connection keeps its
-// own. Mutation: read a sign-in by its kind alone.
-test.each([
-  ["credential_missing", "token", {}, { label: "Sign in", intent: "signin" }, "manage"],
-  ["credential_rejected", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
-  ["credential_expiring", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
-  ["grant_short", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
-  [
-    "credential_missing",
-    "token",
-    { before: "Fill in Client ID and save it first" },
-    { label: "Finish setup", intent: "continue" },
-    "manage",
-  ],
-  ["credential_rejected", "settings.key", {}, { label: "Replace key", intent: "rotate" }, "rotate"],
-])("a %s about %s has the control that answers it", (kind, about, over, fix, action) => {
-  const row = { hint: [], required: true, present: true, resolved: true };
-  const signIn = { ...row, field: "token", label: "Sign in", kind: "consent", config_path: "" };
-  const key = { ...row, field: "key", label: "Key", kind: "secret" };
-  const tool = deriveTool(
+// WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED: there is nothing to paste, so what is
+// missing, ended, refused, ends soon or allows too little leads to the form's own button, and
+// the page's head offers no key. A key that was pasted keeps Replace key.
+// Mutation: choose by the finding's kind alone.
+type Row = Partial<SetupToolState["requirements"][number]>;
+const CONSENT: Row = { field: "token", label: "Sign in", kind: "consent", config_path: "" };
+const KEY: Row = {
+  field: "key",
+  label: "Key",
+  kind: "secret",
+  config_path: "integrations.acme_crm.settings.key",
+};
+const AT_FORM = { label: "Sign in", intent: "signin" };
+const AGAIN = { label: "Sign in again", intent: "signin" };
+const NEW_KEY = { label: "Replace key", intent: "rotate" };
+const SETTINGS = { label: "Open settings", intent: "settings" };
+const answers = (finding: Partial<ReconcileFinding>, rows: Row[]) =>
+  deriveTool(
     acme,
     inputs({
       rows: rowsOf({
@@ -667,9 +684,7 @@ test.each([
         reconcile: {
           phase: "unconfigured",
           actor: "operator",
-          findings: [
-            { kind, subject: `integrations.acme_crm.${about}`, detail: "x", phase: "unconfigured" },
-          ],
+          findings: [{ detail: "x", phase: "unconfigured", ...finding } as ReconcileFinding],
         },
       }),
       rollups: rolled("acme", "attention", "Action required"),
@@ -677,17 +692,61 @@ test.each([
         [
           "acme_crm",
           listing("acme_crm", {
-            requirements: [
-              { ...signIn, ...over },
-              { ...key, config_path: "integrations.acme_crm.settings.key" },
-            ] as SetupToolState["requirements"],
+            requirements: rows.map((r) => ({
+              hint: [],
+              required: true,
+              present: true,
+              resolved: true,
+              ...r,
+            })) as SetupToolState["requirements"],
           }),
         ],
       ]),
     }),
   );
+const HERE = "integrations.acme_crm";
+test.each([
+  ["nobody signed in", "credential_missing", `${HERE}.token`, AT_FORM],
+  ["it ended or was refused", "credential_rejected", `${HERE}.token`, AGAIN],
+  ["it ends soon", "credential_expiring", `${HERE}.token`, AGAIN],
+  ["it allows too little", "grant_short", `${HERE}.token`, AGAIN],
+])("where %s, the finding leads to the form's sign-in", (_state, kind, subject, fix) => {
+  const tool = answers({ kind, subject }, [CONSENT, KEY]);
+  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.action.kind).toBe("manage");
+});
+
+// WHAT COMES BEFORE IT IS SAID BESIDE THE BUTTON, so the finding has the one way there.
+test("a sign-in that waits for something leads to the form's row all the same", () => {
+  const waits: Row = { ...CONSENT, before: "Save the client ID first" };
+  const tool = answers({ kind: "credential_missing", subject: `${HERE}.token` }, [waits]);
+  expect(tool.issues[0]?.fix).toEqual(AT_FORM);
+});
+
+// ONE THAT NAMES THE CONNECTION AS A WHOLE is about what it can't do without, as the form has it.
+test.each([
+  ["a pasted key by its setting", `${HERE}.settings.key`, [CONSENT, KEY], NEW_KEY, "rotate"],
+  ["a connection with a key", HERE, [KEY], NEW_KEY, "rotate"],
+  ["one with a sign-in alone", HERE, [CONSENT], AGAIN, "manage"],
+  ["one whose key is beside the point", HERE, [{ ...KEY, required: false }], SETTINGS, "manage"],
+  ["one whose key Crewlet made", HERE, [{ ...KEY, mintable: true }], SETTINGS, "manage"],
+  ["one whose sign-in is", HERE, [{ ...CONSENT, required: false }], SETTINGS, "manage"],
+  ["an agent's own key", "sre", [KEY], undefined, "manage"],
+  ["the connection it rests on", "integrations.acme_cloud", [KEY], undefined, "manage"],
+  ["a form that was not read", HERE, [], undefined, "manage"],
+])("a refusal of %s offers what answers it", (_what, subject, rows, fix, action) => {
+  const tool = answers({ kind: "credential_rejected", subject }, rows);
   expect(tool.issues[0]?.fix).toEqual(fix);
   expect(tool.action.kind).toBe(action);
+});
+
+// AND WHERE THE ENGINE'S WORDS ARE CUT the page's own say nothing of a key either.
+test("a sign-in without the engine's words is not called a key", () => {
+  const [issue] = answers({ kind: "credential_rejected", subject: `${HERE}.token`, detail: "" }, [
+    CONSENT,
+  ]).issues;
+  expect(issue!.problem).toBe("The company's sign-in was refused.");
+  expect(issue!.remedy).toBeUndefined();
 });
 
 // AN AGENT'S OWN WAIT IS ITS ROW'S: the engine marks it `seat`, so the issue
