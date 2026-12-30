@@ -34,8 +34,10 @@
 //
 // # The write order is the whole of writing
 //
-// A submission seals the credential, then points the config at it with a
-// ${VAR}, then advances the epoch ([Write]). Pointer first leaves a route
+// A submission is checked as the document it leads to, then seals the
+// credential, then points the config at it with a ${VAR}, then advances the
+// epoch ([Writer.Write]). Unchecked, a refused save leaves its credential behind.
+// Pointer first leaves a route
 // refusing every delivery; a value alone reaches no running seat, because a
 // ${VAR} resolves from a snapshot taken at apply time. A rotation changes no
 // pointer and still ends in a reload held to the revision the submission read,

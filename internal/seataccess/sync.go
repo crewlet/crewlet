@@ -658,6 +658,9 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 		return d
 	}
 	opts := s.options[lane]
+	if opts.GrantsUnseen {
+		return d
+	}
 	kept := make([]Grant, 0, len(d.Grants))
 	for _, g := range d.Grants {
 		entry, listed := opts.Grantable(g.Permission)

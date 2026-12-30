@@ -243,24 +243,35 @@ type recorder struct {
 	failApp      error
 	active       string
 	seat         []byte
-	// writers, when set, are the only CREDENTIALS Authorize admits — a
+	// writers, when set, are the only CREDENTIALS a check admits — a
 	// managed document, the way the config surface answers one: it judges
 	// the credential a write came through, never the author's name.
 	writers []string
-	// asked is every credential Authorize was asked about, kept apart from
-	// events so the write order the other cases pin is unchanged.
-	asked []string
+	// refuses is what every check of a document answers, as one that the
+	// change leaves invalid does.
+	refuses error
+	// checked is every write that was asked about, as events has it once it is
+	// made, and kept apart from them so the order the other cases pin is unchanged.
+	checked []string
 }
 
 // errManaged is the recorder's refusal of a credential it does not admit.
 var errManaged = errors.New("the company document is managed")
 
-func (r *recorder) Authorize(by iam.Actor) error {
-	r.asked = append(r.asked, by.OperatorID)
+func (r *recorder) check(write string, by iam.Actor) error {
+	r.checked = append(r.checked, write)
 	if len(r.writers) > 0 && !slices.Contains(r.writers, by.OperatorID) {
 		return errManaged
 	}
-	return nil
+	return r.refuses
+}
+
+func (r *recorder) Check(_ context.Context, patch []byte, by iam.Actor, expect string) error {
+	return r.check(string(patch)+" expect="+expect, by)
+}
+
+func (r *recorder) CheckSeat(_ context.Context, handle string, body []byte, by iam.Actor, expect string) error {
+	return r.check(handle+" body="+string(body)+" expect="+expect, by)
 }
 
 func (r *recorder) Set(_ context.Context, name, value string, by secrets.Author,
@@ -1168,8 +1179,68 @@ func TestARotationOfAManagedDocumentIsNotAsked(t *testing.T) {
 	if err != nil || !result.Reloaded {
 		t.Fatalf("a rotation by a non-writer = %+v, %v; want sealed and reloaded", result, err)
 	}
-	if len(rec.asked) != 0 {
-		t.Errorf("a rotation asked Authorize about %v; it changes nothing in the document", rec.asked)
+	if len(rec.checked) != 0 {
+		t.Errorf("a rotation asked about %v; it changes nothing in the document", rec.checked)
+	}
+}
+
+// NOTHING IS SEALED, OR SET ASIDE, FOR A DOCUMENT THAT IS REFUSED. What is asked about is what
+// is written then, on the revision that the submission read, and what has to be kept is kept
+// after it and before the first value is sealed.
+//
+// Mutations: check after the seals; run Before ahead of the check, or after the seals; check
+// another document, or on no revision.
+func TestARefusedDocumentLeavesTheStoreAsItWas(t *testing.T) {
+	t.Parallel()
+	refusal, unkept := errors.New("the document is invalid"), errors.New("it could not be kept")
+	for name, tc := range map[string]struct {
+		reqs    []setup.Requirement
+		in      setup.Submission
+		written string
+	}{
+		"company-wide": {deskReqs, setup.Submission{Kind: desk,
+			Values: map[string]string{"webhook_token": "tok", "route_to": "sre-lead"}}, "patch:"},
+		"per seat": {seatReqs[:1], setup.Submission{Kind: desk, Seat: "sre-lead",
+			Values: map[string]string{"bot_token": "xoxb"}}, "seat:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			save := func(rec *recorder, kept error) (setup.Result, error) {
+				in := tc.in
+				in.By, in.Expect = founder, "rev-0"
+				in.Before = func(context.Context) error {
+					rec.events = append(rec.events, "kept")
+					return kept
+				}
+				return writer(rec).Write(t.Context(), tc.reqs, in)
+			}
+
+			rec := &recorder{refuses: refusal}
+			result, err := save(rec, nil)
+			if !errors.Is(err, refusal) || len(rec.checked) != 1 {
+				t.Fatalf("the save answered %v, having asked about %v", err, rec.checked)
+			}
+			if len(rec.events) != 0 || len(result.Secrets) != 0 {
+				t.Errorf("a refused save wrote %v, and names %v", rec.events, result.Secrets)
+			}
+
+			rec = &recorder{}
+			if _, err := save(rec, unkept); !errors.Is(err, unkept) || !slices.Equal(rec.events, []string{"kept"}) {
+				t.Errorf("a save that could not keep what it replaces answered %v, and wrote %v", err, rec.events)
+			}
+
+			rec = &recorder{}
+			if _, err := save(rec, nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.events) != 3 || rec.events[0] != "kept" || !strings.HasPrefix(rec.events[1], "secret:") {
+				t.Fatalf("a save wrote %v, want what it keeps, the secret and the document", rec.events)
+			}
+			body, expect, _ := strings.Cut(rec.checked[0], " expect=")
+			if wrote := rec.events[2]; expect != "rev-0" || !strings.HasPrefix(wrote, tc.written+body+" ") {
+				t.Errorf("it asked about %s, and wrote %s", rec.checked[0], wrote)
+			}
+		})
 	}
 }
 

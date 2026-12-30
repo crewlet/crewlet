@@ -248,10 +248,15 @@ interface SetupSeatModule {
 
 /** What an agent that is off is turned on with by a save of its own form. */
 interface SetupTurnsOn {
-  /** One sentence: "Saving turns Ada on at Read." */
+  /** One sentence: "Saving turns Ada on at Read.", or why it can't where `held`. */
   says: string;
-  /** What of it the Agents tab has to choose, after "To choose": "another level". */
+  /**
+   * What of it the Agents tab has to choose, after "To choose": "another level". Where
+   * `held`, what it has to choose first, after "Choose": "Ada's projects".
+   */
   choose: string;
+  /** The agent can't be on without what nobody has chosen yet, so nothing is saved until then. */
+  held?: boolean;
 }
 
 export interface SetupToolState {
