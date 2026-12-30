@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -296,7 +297,7 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
 		Runner: runner, Sender: sender, Stored: stored, Addresses: w.addresses,
-		Agents: func() ([]string, bool, error) { return nil, true, nil }})
+		Agents: func() ([]string, bool, error) { return of.Able(w.known(c), w.sealed.Held) }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -304,6 +305,19 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 		Vendor: vendor, Ledger: w.ledger, Sink: w.sealed, Pass: "test", By: "test", Fleet: fleettime.New(nil, nil),
 		Open: seataccess.OpenInput{Config: c, Sink: w.sealed,
 			Reads: connection.Reads{Connection: of.Name, Sender: sender, Asker: asker, Read: w.sealed.Held}},
+	}
+}
+
+// known is who each agent of the company is there, by the ledger, as the engine has it.
+func (w *works) known(c *config.Company) func() ([]deliver.Agent, bool) {
+	return func() ([]deliver.Agent, bool) {
+		var out []deliver.Agent
+		for _, r := range c.Roles {
+			rec, _ := w.ledger.Record("desk", r.Handle)
+			ids, name, _ := connection.Account(rec)
+			out = append(out, deliver.Agent{Handle: r.Handle, IDs: ids, Name: name})
+		}
+		return out, true
 	}
 }
 
@@ -1196,6 +1210,37 @@ func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
 	const none = "Once an agent is on here, this lists what Acme Robots shows it. Name the first project yourself."
 	if !got.ScopeOpen || len(got.Scope) != 0 || got.ScopeUnlisted != none || len(got.Levels) != 3 {
 		t.Errorf("it offers %+v", got)
+	}
+}
+
+// THE FIRST AGENT DOESN'T WAIT FOR ITSELF at such a vendor: the sync that finds out who it is
+// asks first what it can be given. From then on the program looks as that agent.
+func TestTheFirstAgentIsTurnedOnBeforeAnybodyCanLook(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	var as []string
+	w.program["options"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ask.OptionsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		for _, a := range asked.Agents {
+			as = append(as, a.Handle)
+		}
+		return w.options, nil
+	}
+	if found := w.sync(robotAda); len(found) != 0 || len(as) != 0 {
+		t.Errorf("the first agent's sync tells %+v, and the program looked as %q", found, as)
+	}
+	w.did("ada", "ok", "ada create 1/2", "ada create 2/2")
+	if got := w.robots[0].Grants; len(got) != 1 || got[0].Permission != "dns.write" {
+		t.Errorf("the first agent was given %+v, where nobody can say yet what there is to give", got)
+	}
+
+	w.sync(robotAda, robotBob)
+	if w.did("bob", "ok", "bob create 1/2", "bob create 2/2"); !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("with one agent known the program looks as %q", as)
 	}
 }
 

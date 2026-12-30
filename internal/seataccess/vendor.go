@@ -796,6 +796,10 @@ type Options struct {
 	Grants     []GrantEntry `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
 
+	// GrantsUnseen is that nobody could look which permissions there are, so an empty Grants
+	// takes none away: a sync gives what the document says, and the vendor judges it.
+	GrantsUnseen bool `json:"-"`
+
 	// GrantWhole is where a scoped grant naming no entry applies, and
 	// GrantAccount where one on the whole connection does, in the lane's own
 	// words ([GrantTerms]), for a picker's labels; empty with no grants.
