@@ -20,6 +20,7 @@ import (
 // the sweep's sample argument, so an entry whose method is gone does not compile.
 var unexportedPaths = map[string]func(Paths) string{
 	"boxTag":                 Paths.boxTag,
+	"claudeFaultsHome":       Paths.claudeFaultsHome,
 	"claudeMemorySeen":       Paths.claudeMemorySeen,
 	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
 	"codexRememberedControl": Paths.codexRememberedControl,

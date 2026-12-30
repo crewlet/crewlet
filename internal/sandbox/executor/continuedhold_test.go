@@ -73,13 +73,13 @@ func routedUnderEitherToken(t *testing.T, runner *executor.Runner, route string,
 	t.Helper()
 	at := func(host, token string) string { return "http://" + host + ":8000/mcp/" + token + "/" + route }
 	fake := sandbox.NewFakeSandbox("box-1").CapReads(boxReadCap)
-	fake.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	fake.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		switch {
 		case strings.Contains(cmd, "uname -sm"): // which picks the box's note helper
 			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 		case strings.Contains(cmd, "mr=$(pwd -P)"): // where the harness starts, by which its notes' place goes
 			// Its settings files are staged beside that: there are none.
-			err := fake.WriteFile(t.Context(), executor.PathsFor(fake).WorkDir()+"/harness-memory-settings", []byte("."))
+			err := fake.WriteFile(ctx, executor.PathsFor(fake).WorkDir()+"/harness-memory-settings", []byte("."))
 			return sandbox.ExecResult{Stdout: shellword.LoginAnswer("R" + sandbox.DefaultHome + "/work\x00")}, err
 		}
 		return sandbox.ExecResult{}, nil

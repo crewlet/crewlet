@@ -42,6 +42,7 @@ const (
 	ownAgent     = "wheatear-its-own-agent" // its name
 	ownSkill     = "fieldfare-its-own-skill"
 	linkedSkill  = "redwing-a-linked-skill"
+	ownHookWord  = "brambling-from-its-own-hook"
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's
