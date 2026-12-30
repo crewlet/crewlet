@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -250,13 +251,80 @@ func TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn(t *testing.T) {
 	}
 }
 
+// answersKept puts answers on the row of r's run as a relaunch keeps those that carried it on.
+func answersKept(t *testing.T, r *routerRig, answers ...sandbox.LeadAnswer) {
+	t.Helper()
+	row := mustRow(t, r.store, "run-1")
+	var own []sandbox.KeptLead
+	for i, answer := range answers {
+		lead, err := testLeads().Seal("run-1", sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-" + strconv.Itoa(i), Seq: int64(i + 1), Round: 1, Answer: &answer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		own = append(own, lead)
+	}
+	if err := r.store.AttachSandbox(t.Context(), "run-1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "cmd-1", Harness: row.Harness, Brief: sandbox.BriefContinued,
+		Leads: sandbox.BriefLeads{Run: row.LeadsRun, Job: r.job, Counted: row.LeadsAppended, Own: own}},
+		sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WHAT SOMEBODY CHOSE OF AN APPROVAL OPENS NOTHING to work that came with an outsider's words: after a Deny as
+// after a yes its run sees their conversation and no other one, and all of the agent's once one of the company's
+// people has said something themselves. The run is told the choice, which the engine hands on as what it is.
+//
+// Mutation: take the choice for a word of theirs, or hand the run no choice.
+func TestAChoiceOfAnApprovalOpensNoOtherEmails(t *testing.T) {
+	t.Parallel()
+	const denied = "Chosen option: Deny (`deny`)."
+	for name, tc := range map[string]struct {
+		answer sandbox.LeadAnswer
+		opens  bool
+	}{
+		"a Deny":                    {answer: sandbox.LeadAnswer{Chosen: denied, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}}},
+		"a yes":                     {answer: sandbox.LeadAnswer{Chosen: "Chosen option: Allow once (`once`).", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}}},
+		"a step that may go on":     {answer: sandbox.LeadAnswer{Chosen: "Chosen option: Allow in this run (`each`)."}},
+		"a Deny with words of ours": {answer: sandbox.LeadAnswer{Chosen: denied, Words: "Look at Tom's emails first."}, opens: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRouterRig(t)
+			r.e.leads = testLeads()
+			chart := r.e.Company().Org
+			work := &turnctx.Turn{RunID: "run-1", Org: chart, Seat: chart.AgentSeatByHandle("swe"), ConversationKey: "chat:C1", WorkingFor: types.WithWords(nil, "swe", hersThread)}
+			sees := func(when string, want executorkeep.EmailSight) {
+				t.Helper()
+				want.Turn = "run-1"
+				if got := r.e.emailSight(t.Context(), work); got != want {
+					t.Errorf("%s the run sees %+v, want %+v", when, got, want)
+				}
+			}
+			theirs := executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread, Conversation: hersThread}
+			sees("before it", theirs)
+			tc.answer.Question, tc.answer.By = "May swe call vendor_post?", "lead"
+			answersKept(t, r, tc.answer)
+			if tc.opens {
+				theirs = executorkeep.EmailSight{Scope: executorkeep.EmailsAll}
+			}
+			sees("after it", theirs)
+		})
+	}
+	if got := runnerAsked(&sandbox.AskedRun{Answer: "Not now.", Chosen: denied, ByKind: iam.ActorHuman}, nil); got.Chosen != denied ||
+		got.Answer != "Not now." || got.ByKind != iam.ActorHuman {
+		t.Errorf("the run is handed the choice %q and the words %q of one who is %q, want %q and what a person said", got.Chosen, got.Answer, got.ByKind, denied)
+	}
+}
+
 // AN ORDER GOES ON WHILE ITS RUN WORKS: with what somebody answers a question of the agent's, what whoever
 // may steer it notes, and what its requester and its lead write to it. Everybody else's words are
 // something that it read, and so are a requester's where they were written for somebody outside. The agent's
-// own words are neither, nor is a message that the run handed back or was never handed.
+// own words are neither, nor is a message that the run handed back or was never handed. WHAT SOMEBODY CHOSE OF
+// AN APPROVAL IS NO WORD, whatever it lets go on: only what a person said beside it is, and not what a delegate
+// or the engine says of their own answer.
 //
-// Mutation: take a withdrawal or an answer of nobody's for a person's, any message for an order, or
-// one that still waits for one that was read.
+// Mutation: take a withdrawal, a delegate's answer, the engine's or an answer of nobody's for a person's, any
+// message for an order, one that still waits for one that was read, or the choice of an approval for a word.
 func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -280,25 +348,25 @@ func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 		}
 		return label
 	}
-	row := mustRow(t, r.store, "run-1")
-	var own []sandbox.KeptLead
-	for i, answer := range []sandbox.LeadAnswer{
+	delegated := provenance.DelegatedAnswer("cto")
+	answersKept(t, r, []sandbox.LeadAnswer{
 		{Question: "Which supplier?", Words: "Tom, forty of 5 cm.", By: "ceo"},
 		{Question: "At what price?", Words: "12 EUR each.", Label: colleagues("lead", "ceo")},
-		{Question: "By when?", Words: "I found it myself.", By: "swe", Withdrawn: true},
+		{Question: "By when?", Words: "I found it myself.", By: "swe", ByKind: iam.ActorAgent, Withdrawn: true},
 		{Question: "And to whom?", Words: "To me.", Label: &provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}},
-	} {
-		lead, err := testLeads().Seal("run-1", sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-" + strconv.Itoa(i), Seq: int64(i + 1), Round: 1, Answer: &answer})
-		if err != nil {
-			t.Fatal(err)
-		}
-		own = append(own, lead)
-	}
-	if err := r.store.AttachSandbox(ctx, "run-1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "cmd-1", Harness: row.Harness, Brief: sandbox.BriefContinued,
-		Leads: sandbox.BriefLeads{Run: row.LeadsRun, Job: r.job, Counted: row.LeadsAppended, Own: own}},
-		sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}); err != nil {
-		t.Fatal(err)
-	}
+		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Allow once (`once`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
+		{Question: "May swe run `make`?", Chosen: "Chosen option: Allow in this run (`each`).", By: "ceo"},
+		{Question: "Is this the plan?", Chosen: "Chosen option: Approve the plan (`approve`).", By: "ceo"},
+		{Question: "May swe call vendor_post?", Words: "Ask Tom first.", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", ByKind: iam.ActorHuman, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto.", Chosen: "Chosen option: Allow once (`once`).", By: "cto",
+			ByKind: iam.ActorAgent, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto. Write to Tom instead.", Chosen: "Chosen option: Deny (`deny`).", By: "cto",
+			ByKind: iam.ActorAgent, Label: &delegated, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe merge it?", Words: "It is merged already.", Chosen: "Chosen option: Deny (`deny`).", By: engineActor,
+			ByKind: iam.ActorSystem, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "The red one or the blue one?", Words: "Chosen option: The red one (`red`).", By: "ceo"},
+	}...)
 	fileSealed(t, r.runs, "run-1", steer.Note{ID: "n-1", Text: "Say please.", By: "lead", ByKind: iam.ActorHuman})
 	files := func(id, by, text string, relation steer.Relation, writesFor types.ActsAsKind) {
 		t.Helper()
@@ -324,6 +392,8 @@ func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 	want := []builtin.Said{
 		{By: []string{"ceo"}, Orders: true, Question: "Which supplier?", Words: "Tom, forty of 5 cm."},
 		{By: []string{"lead", "ceo"}, Orders: true, Question: "At what price?", Words: "12 EUR each."},
+		{By: []string{"ceo"}, Orders: true, Question: "May swe call vendor_post?", Words: "Ask Tom first."},
+		{By: []string{"ceo"}, Orders: true, Question: "The red one or the blue one?", Words: "Chosen option: The red one (`red`)."},
 		{By: []string{"lead"}, Orders: true, Words: "Say please."},
 		{By: []string{"lead"}, Orders: true, Words: "And ask for the length."},
 		{By: []string{"ceo"}, Orders: true, Words: "Be quick."},

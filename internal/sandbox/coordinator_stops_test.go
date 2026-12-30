@@ -1761,6 +1761,13 @@ func (s *refusingStore) HoldEmails(ctx context.Context, turnID string,
 	return s.inner.HoldEmails(ctx, turnID, held)
 }
 
+func (s *refusingStore) HoldWords(ctx context.Context, turnID, of string) error {
+	if s.called("HoldWords") {
+		return errRefusedCall
+	}
+	return s.inner.HoldWords(ctx, turnID, of)
+}
+
 func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
 	came MemoryOutcome) (string, bool, error) {
 	if s.called("RecordMemoryTake") {

@@ -158,7 +158,8 @@ func TestWhoseWordsWorkCameWithHasOneAnswer(t *testing.T) {
 // leaves a stranger has the words still. Taken off again, whom the work is for is what it was.
 //
 // Mutation: make the whole work the outsider's, and the colleague can't be asked in it any more; drop
-// the words with a faulty pin, and a node that writes one rids a carrier of them.
+// the words with a faulty pin, and a node that writes one rids a carrier of them; have a second outsider's
+// words take the first one's place.
 func TestWordsStandBesideWhomTheWorkIsFor(t *testing.T) {
 	t.Parallel()
 	thread := uuid.New()
@@ -181,6 +182,13 @@ func TestWordsStandBesideWhomTheWorkIsFor(t *testing.T) {
 	}
 	if got := types.WithWords(nil, "maya", ""); got != nil {
 		t.Errorf("maya's own work with nobody's words is carried as %+v", got)
+	}
+	// A SECOND OUTSIDER'S NEVER TAKE THE PLACE OF THE FIRST ONE'S.
+	for add, want := range map[string]string{words: words, types.EmailConversation(uuid.New()): types.WordsUntold,
+		types.WordsUntold: types.WordsUntold, "": words} {
+		if got := types.WithWords(with, "maya", add); got.WordsOf != want || got.Seat != "ada" || with.WordsOf != words {
+			t.Errorf("work with the words of %s and of %q too has those of %q, want %q", words, add, got.WordsOf, want)
+		}
 	}
 	theirs := types.OutsiderOf(thread)
 	if got := types.WithWords(theirs, "maya", types.WordsUntold); !reflect.DeepEqual(got, types.OutsiderOf(thread)) {

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -457,4 +458,33 @@ func CarrierOf(run PendingRun) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: run.AgentHandle}
 	}
 	return nil
+}
+
+// AddWords puts the words of the outsider that of names with r's work ([types.WithWords]), for a turn that
+// came to have them after it began. They stand on r's own carrier, so whatever goes by whom r works for
+// ([CarrierOf]) has them by itself, and on the one that its box pushes for. Whom the work is for stays, and
+// is named now where only r's requester or its seat said it. False where the words are there already, or the
+// work is the outsider's own.
+func (r *PendingRun) AddWords(of string) bool {
+	works := CarrierOf(*r)
+	if r.WorkingFor == nil && r.CeilingKind == authz.CeilingStranger {
+		works = &types.WorkingFor{Kind: types.WorkingForStranger} // whom until now its ceiling alone told
+	}
+	with := types.WithWords(works, r.AgentHandle, of)
+	had, _ := works.OutsidersWords()
+	if has, _ := with.OutsidersWords(); has == had {
+		return false
+	}
+	r.WorkingFor = with
+	if len(r.Repos) > 0 {
+		r.CodeWorkingFor = r.withItsWords(r.CodeWorkingFor)
+	}
+	return true
+}
+
+// withItsWords is w, whom r's box is to push for, with whose words r's work came. A checkout, and a launch that
+// carries one on, can have read that before the words came.
+func (r *PendingRun) withItsWords(w *types.WorkingFor) *types.WorkingFor {
+	of, _ := CarrierOf(*r).OutsidersWords()
+	return types.WithWords(w, r.AgentHandle, of)
 }

@@ -153,7 +153,7 @@
 // never poison. [nodesFailure] is ONE answer for the mailbox, [controlOutcome]
 // and the give-up: [queue.NodeFault], an infrastructure condition
 // ([builtin.InfrastructureKind]), [sandbox.ErrStoreSilent],
-// [sandbox.ErrUnannounced].
+// [sandbox.ErrUnannounced], [errWordsUnread].
 //
 // # A refused completion is handed back by the condition it names
 //

@@ -47,7 +47,7 @@ func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.Fo
 		return types.TurnAsked{}
 	}
 	// AN AGENT'S EARLIER MESSAGES ARE NO ORDER EITHER where an outsider's words came with its work.
-	if w := turn.WorkingFor; w != nil && w.WordsOf != "" && !byPeople(turn, []string{turn.Requester}) {
+	if turn.WordsOf() != "" && !byPeople(turn, []string{turn.Requester}) {
 		heard.Asker, heard.Others = "", heard.Asker+"\n\n"+heard.Others
 	}
 	apart := ""
@@ -64,8 +64,8 @@ type Said struct {
 	// it was somebody outside.
 	By []string
 	// Orders is whether the order goes on with it: an answer to a question of the agent's, or a word
-	// of whoever the work is for or who leads the agent. Everything else is something that it read, and
-	// so is all that an agent wrote where an outsider's words came with the work ([SaidSince.to]).
+	// of whoever the work is for or who leads the agent. Everything else is something that it read.
+	// Where an outsider's words came with the work it goes by who wrote it alone ([SaidSince.to]).
 	Orders bool
 	// Question is the agent's own that it answers, "" for none.
 	Question string
@@ -78,8 +78,9 @@ type SaidSince func(ctx context.Context, turn string) ([]Said, error)
 
 // to is what was written to turn's run since. A node that keeps no runs has nothing.
 //
-// WHERE AN OUTSIDER'S WORDS CAME WITH SOMEBODY ELSE'S WORK ONLY ONE OF THE COMPANY'S PEOPLE ORDERS (ADR-0109):
-// an agent that answers there, or writes for whom the work is for, may do it on their words.
+// WHERE AN OUTSIDER'S WORDS CAME WITH SOMEBODY ELSE'S WORK, WHO WROTE IS ALL THAT COUNTS (ADR-0109): each of
+// the company's people orders there, however they stand to the run, and nobody else does. An agent that answers,
+// or writes for whom the work is for, may do it on the outsider's words.
 func (s SaidSince) to(ctx context.Context, turn *turnctx.Turn) ([]Said, error) {
 	if s == nil {
 		return nil, nil
@@ -88,9 +89,9 @@ func (s SaidSince) to(ctx context.Context, turn *turnctx.Turn) ([]Said, error) {
 	if err != nil {
 		return nil, err
 	}
-	if w := turn.WorkingFor; w != nil && w.WordsOf != "" {
+	if turn.WordsOf() != "" {
 		for i := range said {
-			said[i].Orders = said[i].Orders && byPeople(turn, said[i].By)
+			said[i].Orders = byPeople(turn, said[i].By)
 		}
 	}
 	return said, nil

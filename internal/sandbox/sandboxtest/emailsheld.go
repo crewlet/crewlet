@@ -3,12 +3,16 @@ package sandboxtest
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -73,5 +77,96 @@ func testWhatARunHoldsOfEmailsOnlyGrows(t *testing.T, s sandbox.PendingStore) {
 	decide(t, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active))
 	if got, err := s.HoldEmails(ctx, "t1", one); !errors.Is(err, sandbox.ErrRunEnding) {
 		t.Fatalf("a run whose ending is decided holds %q, %v, want ErrRunEnding", got, err)
+	}
+}
+
+// WHOSE WORDS CAME WITH A RUN'S WORK STAYS ON IT, whoever it works for: they are what every hand-on of it goes
+// by, and what its box pushes. Whom it works for stays too, and is named now where nothing but its requester, its
+// ceiling or its own seat said so. A SECOND OUTSIDER'S MAKE IT NOBODY'S IN PARTICULAR, never the second one's
+// alone, and an outsider's own run has theirs anyway. A CHECKOUT THAT DIDN'T KNOW YET, or a round carried on with
+// one, takes them off no box. A run that can't say so answers an error: one with no row, and one that is ending.
+//
+// Mutations, each red: mark the run alone and not its box; have a relaunch or a checkout take whom the box pushes
+// for as it was asked; make a stranger's run the seat's own; name the seat where a colleague asked.
+func testWhoseWordsCameWithARunStaysOnIt(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	hers, his := types.EmailConversation(uuid.New()), types.EmailConversation(uuid.New())
+	if err := s.HoldWords(ctx, "nobody", hers); !errors.Is(err, sandbox.ErrRunGone) {
+		t.Fatalf("words come to a run with no row: %v, want ErrRunGone", err)
+	}
+	apps := []iam.Grant{iam.GrantWorklet, iam.GrantGitlet}
+	outsider := types.OutsiderOf(uuid.New())
+	for name, tc := range map[string]struct {
+		of    func(*sandbox.PendingRun)
+		words []string
+		want  *types.WorkingFor
+	}{
+		"asked by a colleague": {words: []string{hers, "", hers},
+			want: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: requester, WordsOf: hers}},
+		"its own": {of: func(r *sandbox.PendingRun) { r.Requester = "" }, words: []string{hers},
+			want: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe", WordsOf: hers}},
+		"a credential's": {of: func(r *sandbox.PendingRun) { r.Requester, r.RequesterLogin, r.RequesterApps = "", "token:ci", apps },
+			words: []string{hers}, want: &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: apps, WordsOf: hers}},
+		"a stranger's": {of: func(r *sandbox.PendingRun) { r.Requester, r.CeilingKind = "", authz.CeilingStranger },
+			words: []string{hers}, want: &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: hers}},
+		"handed on, with another one's words": {of: func(r *sandbox.PendingRun) {
+			r.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &apps, WordsOf: his}
+		}, words: []string{hers}, want: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &apps, WordsOf: types.WordsUntold}},
+		"another outsider's own": {of: func(r *sandbox.PendingRun) { r.WorkingFor = outsider }, words: []string{hers}, want: outsider},
+		"with none to add":       {of: func(r *sandbox.PendingRun) { r.Requester = "" }, words: []string{""}},
+	} {
+		r := run(name)
+		if tc.of != nil {
+			tc.of(&r)
+		}
+		mustLaunched(t, s, r)
+		for _, of := range tc.words {
+			if err := s.HoldWords(ctx, name, of); err != nil {
+				t.Fatalf("%s: the words of %q: %v", name, of, err)
+			}
+		}
+		if got := mustGet(t, s, name); !reflect.DeepEqual(got.WorkingFor, tc.want) || got.CodeWorkingFor != nil {
+			t.Errorf("a run %s works for %+v by then, want %+v, and its box, which has no code, for %+v", name, got.WorkingFor,
+				tc.want, got.CodeWorkingFor)
+		}
+	}
+
+	web, api := runRepo("web", webID), runRepo("api", apiID)
+	checkout := func(launch string, repo sandbox.RunRepo, w *types.WorkingFor) {
+		t.Helper()
+		g := grantOf(repo, "code@1:10", "")
+		g.WorkingFor = w
+		if _, outcome, err := s.GrantRepo(ctx, "coding", launch, g); err != nil || outcome != sandbox.GrantAdded {
+			t.Fatalf("a checkout of %s = %q, %v, want added", repo.Repo, outcome, err)
+		}
+	}
+	coding := run("coding")
+	coding.Requester = ""
+	launch := mustLaunched(t, s, coding)
+	checkout(launch, web, nil)
+	if err := s.HoldWords(ctx, "coding", hers); err != nil {
+		t.Fatal(err)
+	}
+	own := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe", WordsOf: hers}
+	pushes := func(when string) {
+		t.Helper()
+		if got := mustGet(t, s, "coding").CodeWorkingFor; !reflect.DeepEqual(got, own) {
+			t.Errorf("%s the box pushes for %+v, want %+v", when, got, own)
+		}
+	}
+	pushes("once the words came")
+	checkout(launch, api, nil)
+	pushes("after a checkout that was asked for before")
+	carried := coding
+	carried.Repos, carried.CodeFloor = []sandbox.RunRepo{web}, "code@1:10"
+	mustBeginLaunch(t, s, carried)
+	pushes("in a round carried on with whom it was before")
+	launch = mustLaunched(t, s, coding)
+	checkout(launch, web, nil)
+	pushes("after the first checkout of a new job")
+
+	decide(t, s, "coding", everyJob(sandbox.Fence{}, sandbox.Active))
+	if err := s.HoldWords(ctx, "coding", his); !errors.Is(err, sandbox.ErrRunEnding) {
+		t.Fatalf("words come to a run whose ending is decided: %v, want ErrRunEnding", err)
 	}
 }
