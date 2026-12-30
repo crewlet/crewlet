@@ -59,6 +59,10 @@ type State struct {
 	// being read and not in hand yet, which is no failure of the read.
 	FindingsReading bool `json:"-"`
 
+	// Version is what this state was read as, a surface nothing is recorded
+	// of included, and what a write of it replaces ([ErrMoved]).
+	Version uint64 `json:"-"`
+
 	// Outcome is how the loop read Report. Stored rather than recomputed so
 	// a reader sees the value the schedule was actually derived from, even
 	// when a later build would classify the same report differently.
@@ -77,6 +81,10 @@ type State struct {
 	// LastProblem is what LastError comes to in a person's words, empty
 	// where nothing here knows ([Plain]). Its text is the engine's own.
 	LastProblem string `json:"last_problem,omitempty"`
+
+	// Unreached says that LastError is the third-party app giving no answer
+	// ([Plain.Unreached]): nothing was refused, and nobody has anything to do.
+	Unreached bool `json:"unreached,omitempty"`
 
 	// TeardownHeldBy is what the last failed teardown pass was held by,
 	// empty where none failed: the third-party app's half, or the company's
@@ -179,6 +187,18 @@ func (s State) Reported() Report {
 		}
 	}
 	return s.Report
+}
+
+// Label is where the surface stands in the words a person reads: its reported
+// phase's own ([Phase.Label]), but for one whose last pass got no answer from the
+// third-party app. Its phase is a wait like any other, and "Trying again" doesn't
+// say what for.
+func (s State) Label() string {
+	phase := s.Reported().Phase
+	if s.Unreached && phase == PhaseActivating {
+		return labelUnreached
+	}
+	return phase.Label()
 }
 
 // Observed reports whether a pass has ever said anything about this surface.
@@ -341,15 +361,16 @@ type Store interface {
 	// [Worker.Tick] reads every row once to decide what is DUE, which
 	// tolerates being seconds old. Folding a pass's outcome into a row read
 	// before the pass began does not: an operator's disconnect landing in
-	// that window is silently overwritten. So the fold's row is re-read
-	// here, under the surface's own guard, with every other writer excluded.
+	// that window would be lost. So the fold's row is re-read here, under the
+	// surface's own guard.
 	//
-	// found is false for a surface nobody has recorded anything about (every
-	// surface before its first pass): an ordinary answer, not an error.
+	// found is false for a surface nobody has recorded anything about, an
+	// ordinary answer. The state is of kind and carries its version either way.
 	LoadIntegration(ctx context.Context, kind Kind) (state State, found bool, err error)
 
 	// RecordPass records what a fold concluded, its findings and then the
-	// status naming them ([CoordStore.RecordPass]).
+	// status naming them ([CoordStore.RecordPass]), over the status the state
+	// was loaded as; [ErrMoved] where that one is no longer there.
 	RecordPass(ctx context.Context, state State) error
 
 	// ForgetIntegration drops an integration's state once its block has
@@ -431,6 +452,11 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 	return state, false
 }
 
+// ErrMoved is a status that is no longer the one a state was read as: another
+// writer's, or taken away with the connection it was about. Nothing was
+// written, and what the state holds is about nothing that still stands.
+var ErrMoved = errors.New("integration: the recorded status is no longer the one that was read")
+
 // AskTeardown records that an operator asked for this surface to be taken
 // away, before any pass has run.
 //
@@ -440,7 +466,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
 // apart (a stale "turn it on again at the app" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
-// nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
+// Disconnecting ends only with the whole status, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is
 // replaced by a later ask: the last to press Disconnect is who it is for.
 func AskTeardown(state State, kind Kind, removeSeats bool, by iam.Actor) State {
@@ -508,7 +534,10 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 // failed keeps the fault a pass ended on, with what it comes to where somebody
 // said that, or takes the last one away.
 func (s *State) failed(err error) {
-	s.LastError, s.LastProblem = "", Problem(err)
+	s.LastError, s.LastProblem, s.Unreached = "", Problem(err), false
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		s.Unreached = plain.Unreached
+	}
 	if err != nil {
 		s.LastError = truncateError(err.Error())
 	}
@@ -524,7 +553,14 @@ type Plain struct {
 
 	// Unreached says that the third-party app gave no answer, so it refused nothing.
 	Unreached bool
+
+	// Failing says that it answered with an error of its own, so it refused nothing either.
+	Failing bool
 }
+
+// Away reports that nobody has anything to do about the fault: the third-party app gave no
+// answer, or an error of its own.
+func (p *Plain) Away() bool { return p.Unreached || p.Failing }
 
 func (p *Plain) Error() string { return p.Err.Error() }
 
@@ -546,7 +582,7 @@ func Problem(err error) string {
 func Because(what string, err error) error {
 	chain := fmt.Errorf("%s: %w", what, err)
 	if plain, ok := errors.AsType[*Plain](err); ok {
-		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached}
+		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached, Failing: plain.Failing}
 	}
 	return chain
 }

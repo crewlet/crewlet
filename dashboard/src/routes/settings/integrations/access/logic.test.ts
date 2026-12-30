@@ -29,7 +29,9 @@ import {
   changeSummary,
   clockValue,
   credentialNote,
+  goneWords,
   onlyScope,
+  openChoice,
   refusedLevel,
   refusedScope,
   reviewWords,
@@ -70,6 +72,7 @@ describe("a row's status", () => {
     const cases: [AccessLaneStatus, string, string][] = [
       ["syncing", "Syncing", "info"],
       ["refused", "Refused", "danger"],
+      ["trying_again", "Trying again", "info"],
       ["changed_at_vendor", "Changed at Pager", "warning"],
       ["needs_you", "Needs you", "warning"],
       ["next_sync", "Next sync", "info"],
@@ -120,6 +123,9 @@ describe("a row's clocks", () => {
     expect(clockValue(lane, now)).toBe("Checked 1 minute ago, last applied 10 minutes ago");
     const refused = { ...lane, sync: { ...lane.sync, outcome: "failed" as const } };
     expect(clockValue(refused, now)).toBe("Checked 1 minute ago, refused 10 minutes ago");
+    const error = { said: "", remedy: "", actor: "crewlet" as const, step: "observe" as const };
+    const ours = { ...refused, sync: { ...refused.sync, error } };
+    expect(clockValue(ours, now)).toBe("Checked 1 minute ago, not finished 10 minutes ago");
     const waiting = { ...lane, sync: { ...lane.sync, outcome: "waiting" as const } };
     expect(clockValue(waiting, now)).toBe(
       "Checked 1 minute ago, waiting on a person since 10 minutes ago",
@@ -271,7 +277,7 @@ test("an operator-written document holds only a reader who is not an admin; any 
 
 test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: true })).toBe(
-    "Choose a role at Pager for every agent that is on.",
+    "Choose the access at Pager for every agent that is on.",
   );
   expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
@@ -326,7 +332,36 @@ describe("a scope entry's name", () => {
   });
 
   test("keeps an entry the connection no longer reaches, by its identifier", () => {
-    expect(scopeChoices(named, ["ENG", "GONE"]).at(-1)).toEqual({ value: "GONE", label: "GONE" });
+    expect(scopeChoices({ ...named, scope_live: false }, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+    });
+  });
+
+  // SAID ONLY WHERE THE LIST WAS READ, and held against an agent only while it is on.
+  // Mutation: judge a list nobody read, or one that is off.
+  test("says that an entry is gone, and holds an agent that is on to it", () => {
+    const read: Lane = { ...named, scope_live: true, scope_open: false };
+    expect(scopeChoices(read, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+      description: "No longer there",
+    });
+    expect(goneWords(read, ["ENG", "GONE", "LOST"])).toBe("GONE and LOST are no longer there");
+    const want = { level: read.levels[0]?.id, scope: ["ENG", "GONE"] };
+    expect(openChoice(read, { ...want, enabled: true }, "SRE")).toEqual({
+      field: "scope",
+      words: "GONE is no longer there. Edit SRE's projects to go on.",
+    });
+    expect(openChoice(read, { ...want, enabled: false }, "SRE")).toBeNull();
+    expect(openChoice(read, { ...want, enabled: true, scope: ["ENG"] }, "SRE")).toBeNull();
+    for (const unread of [
+      { ...read, scope_live: false },
+      { ...read, scope_open: true },
+    ]) {
+      expect(goneWords(unread, ["GONE"])).toBeNull();
+      expect(openChoice(unread, { ...want, enabled: true }, "SRE")).toBeNull();
+    }
   });
 
   test("names the entries in every sentence", () => {
@@ -463,8 +498,9 @@ test("an empty server list links to adding one, only once the list was read", ()
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader
 // scanning several agents looks for first. One part that moved is named by
-// the lane's own noun; two at once are "Access changed", and the card's rows
-// say which. Mutation: name the level for every edit and the projects and
+// the lane's own noun, a level by its column's, Access; two at once are "Access
+// changed" too, and the card's rows say which. Mutation: name the level for every
+// edit and the projects and
 // Harbor's permissions are miscalled.
 describe("a review card's change in a word", () => {
   const [prod, staging] = CLOUD_LANE.scope!;
@@ -483,7 +519,7 @@ describe("a review card's change in a word", () => {
 
   test("one part that moved is named in the lane's words", () => {
     expect(changeSummary(CLOUD_LANE, on, { ...on, level: "administer" }).label).toBe(
-      "Level changed",
+      "Access changed",
     );
     expect(changeSummary(CLOUD_LANE, on, { ...on, scope: [prod!, staging!] }).label).toBe(
       "Projects changed",
@@ -498,7 +534,10 @@ describe("a review card's change in a word", () => {
   });
 
   test("two parts at once are a change of access", () => {
-    expect(changeSummary(CLOUD_LANE, on, { ...on, level: "operate", scope: [staging!] })).toEqual({
+    // Neither of them its level, which alone is said the same way.
+    const grants = robotsGrantsAnswer().seats.find((s) => s.handle === "sre")!.lanes.robots!.desired
+      .grants;
+    expect(changeSummary(CLOUD_LANE, on, { ...on, grants, scope: [staging!] })).toEqual({
       label: "Access changed",
       tone: "info",
     });

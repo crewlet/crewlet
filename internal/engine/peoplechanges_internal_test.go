@@ -356,7 +356,8 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 			return w.Revoke(ctx, callerPerson, "op-1", "a case")
 		}},
 		"everybody": {want: seen{binding: true}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
-			return w.InvalidateAll(ctx, "op-1", "a case")
+			ended, err := w.InvalidateAll(ctx, "op-1", "a case")
+			return ended.Result, err
 		}},
 		"one token": {want: seen{session: true, named: true, binding: true},
 			change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
@@ -681,7 +682,8 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 			return w.Revoke(t.Context(), d.colleague, op, "a case")
 		}},
 		"everybody's": {d.changes().EndEveryone, func(w PeopleWriter, op string) (statelog.Result, error) {
-			return w.InvalidateAll(t.Context(), op, "a case")
+			ended, err := w.InvalidateAll(t.Context(), op, "a case")
+			return ended.Result, err
 		}},
 	} {
 		in := about(d.colleague, "")
@@ -700,6 +702,28 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 			t.Errorf("%s: the token is served on this node's own rows, at epoch %d and generation %d", name,
 				row.Owner.Epoch, row.FleetGeneration)
 		}
+	}
+}
+
+// AN END MADE BY ANOTHER NODE SAYS WHETHER THAT ONE HAD MEASURED ITS CLOCK, which its
+// number came from: this node's own says nothing of it. Mutation: drop it from either
+// node's answer.
+func TestAnEndMadeElsewhereSaysWhetherItsClockWasMeasured(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	for _, measured := range []bool{false, true} {
+		makes, writer := d.changes(), *d.node.IAMWriter()
+		writer.Fleet = fleettime.New(time.Now, func() (time.Duration, time.Duration, bool) { return 0, 0, measured })
+		makes.writer = &writer
+		ended, err := d.pagesOver(makes, func(q estate.Asker) estate.Asker { return q }, nil).
+			InvalidateAll(t.Context(), caseOp(), "a case")
+		if err != nil || !durable(ended.Result) {
+			t.Fatalf("the end = %+v, %v, want it to land", ended, err)
+		}
+		if ended.Unmeasured == measured {
+			t.Errorf("made on a clock measured %v, it answers unmeasured %v", measured, ended.Unmeasured)
+		}
+		d.signIn() // Everybody's end ended the session it was asked under.
 	}
 }
 

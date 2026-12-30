@@ -156,6 +156,32 @@ func (c *Company) Connections() []string {
 	return slices.Sorted(maps.Keys(c.Integrations.Connections))
 }
 
+// Continues reports whether the integration of that name is the one prior had.
+// WHAT MAKES IT THE SAME ONE IS WHAT IT IS TO: the installed module, its
+// product and the connection it rests on. Other answers (a new key, another
+// account) are a change of that connection; another app under its name is one
+// that ended and one that was made.
+func (c *Company) Continues(prior *Company, name string) bool {
+	if !slices.Contains(c.ConnectionNames(), name) || !slices.Contains(prior.ConnectionNames(), name) {
+		return false
+	}
+	return c.ConnectionOf(name) == prior.ConnectionOf(name) &&
+		c.Integrations.Connections[name].Base == prior.Integrations.Connections[name].Base
+}
+
+// ConnectionNames is every integration the company has under its name: its
+// connections, and the engine's own SSH. None of a company that isn't there.
+func (c *Company) ConnectionNames() []string {
+	if c == nil {
+		return nil
+	}
+	names := c.Connections()
+	if c.Integrations.SSH != nil {
+		names = append(names, "ssh")
+	}
+	return names
+}
+
 // form is one half of a module's form as somebody filled it in: the company's,
 // or one agent's.
 type form struct {

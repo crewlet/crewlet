@@ -90,6 +90,10 @@ func (noRows) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]obj
 	return nil, false, nil
 }
 
+func (noRows) Lacking(context.Context, objstore.Backend, func(objstore.Reference, bool) error) (unread string, err error) {
+	return "this node holds none of the company's records", nil
+}
+
 // filesNamed is what names the company's files, as this node holds it.
 func (e *Engine) filesNamed() move.Rows {
 	if e.objects == nil {

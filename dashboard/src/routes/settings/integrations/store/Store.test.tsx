@@ -5,6 +5,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type {
   ModuleAsks,
@@ -24,6 +25,7 @@ import {
 } from "~/test/settingsScreen.tsx";
 import { eventually } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
+import { IntegrationPeek } from "../catalogue.tsx";
 import { Integrations } from "../Directory.tsx";
 import { Asks } from "./Asks.tsx";
 import { newer } from "./modules.ts";
@@ -201,11 +203,17 @@ interface Engine {
   save?: Response;
   fleet?: unknown;
   viewer?: Record<string, unknown>;
+  /** The connections the company has, as the integrations answer rows them. */
+  connected?: { key: string; module: string; title: string }[];
   /** The company's settings as they are read before a change. */
   document?: Record<string, unknown>;
 }
 
-async function open(hash: string, engine: Engine = {}): Promise<EngineCall[]> {
+async function open(
+  hash: string,
+  engine: Engine = {},
+  page: ReactElement = <Routed />,
+): Promise<EngineCall[]> {
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
     const say = (v: unknown) => (v instanceof Response ? v.clone() : engineAnswer(v, 200));
@@ -226,9 +234,14 @@ async function open(hash: string, engine: Engine = {}): Promise<EngineCall[]> {
     return engineAnswer({}, 200);
   });
   mountSettings(
-    <Routed />,
+    page,
     {
-      integrations: { integrations: [], tools: [], traffic_known: true, traffic_since: null },
+      integrations: {
+        integrations: (engine.connected ?? []).map((c) => ({ ...c, configured: true })),
+        tools: [],
+        traffic_known: true,
+        traffic_since: null,
+      },
       fleet: engine.fleet ?? fleet({ "node-1": "ok", "node-2": "" }),
     },
     { hash, ...(engine.viewer ? { viewer: engine.viewer } : {}) },
@@ -307,6 +320,85 @@ test("a search finds the start of a word, names first, and says which product it
   expect(said("monitoring")).toEqual([]);
 });
 
+// THE BEST FIT, NOT THE FIRST: a whole word before the beginning of one, and what is
+// called exactly that before what only has it in its name. Mutation: name the first product
+// that fits, or keep the page's order among the names that do.
+test("a search names the product that fits best, and puts the best fit first", () => {
+  const product = (title: string) => ({ title, summary: "Its own", category: "advertising" });
+  const offers = [
+    {
+      key: "acme",
+      category: "cloud",
+      title: "Acme Cloud",
+      summary: "Projects",
+      products: ["Acme AdSpace", "Acme Ads Reports", "Acme Ads"].map(product),
+    },
+    { key: "adsorb", category: "chat", title: "Adsorb", summary: "Rooms" },
+    { key: "orchard", category: "advertising", title: "Orchard Ads", summary: "Campaigns" },
+  ].map((o) => ({ ...o, href: "", mark: null }));
+  const said = (words: string) =>
+    found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
+  expect(said("ads")).toEqual(["acme: Acme Ads Reports", "orchard", "adsorb"]);
+  expect(said("Acme Ads")).toEqual(["acme: Acme Ads"]);
+  expect(said("acme ad")).toEqual(["acme: Acme AdSpace"]);
+  expect(said("acme cloud")).toEqual(["acme"]);
+});
+
+// LOOKED FOR BY WHAT ONE WANTS TO DO WITH IT, which no app has to write into its own two
+// lines: a category's own words find what is in it, after everything that says it itself.
+// Mutation: leave a category's words out, or rank them with what an app says.
+test("a search finds an app by what its category is looked for by", () => {
+  const offers = [
+    { key: "desk", category: "work", title: "Desk", summary: "Boards for a team" },
+    {
+      key: "suite",
+      category: "work",
+      title: "Suite",
+      summary: "Work, together",
+      products: [{ title: "Suite Papers", summary: "Written together", category: "docs" }],
+    },
+    { key: "forge", category: "code", title: "Forge", summary: "Closes tickets as it merges" },
+    { key: "rack", category: "cloud", title: "Rack", summary: "Machines by the hour" },
+  ].map((o) => ({ ...o, href: "", mark: null }));
+  const said = (words: string) =>
+    found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
+  expect(said("tickets")).toEqual(["forge", "desk", "suite"]);
+  for (const words of ["wiki", "documents"]) expect(said(words)).toEqual(["suite: Suite Papers"]);
+  for (const words of ["repository", "repositories", "repo", "pull request", "ci", "pipeline"]) {
+    expect(said(words)).toEqual(["forge"]);
+  }
+  // ISSUES ARE WORKED ON WHERE THE CODE IS, as they are in a tracker.
+  expect(said("issues")).toEqual(["desk", "suite", "forge"]);
+  for (const words of [
+    "kubernetes",
+    "dns",
+    "domain",
+    "database",
+    "website",
+    "hosting",
+    "cdn",
+    "firewall",
+  ]) {
+    expect(said(words)).toEqual(["rack"]);
+  }
+  expect(said("suite wiki")).toEqual(["suite: Suite Papers"]);
+});
+
+// A SERVER REACHED OVER SSH is among the clouds and sells none of what they do.
+// Mutation: let the category's words find it.
+test("SSH is found by its own words and not by what a cloud is looked for by", async () => {
+  await open(STORE);
+  await screen.findByRole("link", { name: "SSH" });
+  const looked = (value: string) => {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the store" }), {
+      target: { value },
+    });
+    return screen.queryByText(/^Nothing matches/) === null;
+  };
+  expect(looked("servers")).toBe(true);
+  expect(looked("kubernetes")).toBe(false);
+});
+
 // NOTHING FOUND IS NO EMPTY PAGE: what there is stands under a line that says so.
 test("a search that finds nothing shows everything there is", async () => {
   await open(STORE);
@@ -318,6 +410,17 @@ test("a search that finds nothing shows everything there is", async () => {
   expect(said.getAttribute("role")).toBe("status");
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
+});
+
+// AN APP'S NAME STANDS ONCE ON ITS PAGE: a README opens on it, and so does the page. A first
+// heading that says something else is the README's own. Mutation: draw the README as it came.
+test("an app's page leaves out the README's own title", async () => {
+  await open(PAGE, {
+    shelf: { ...SHELF, modules: [{ ...LISTED, readme: "# Stripe\n\nIt charges.\n\n## Set up" }] },
+  });
+  expect(await screen.findByText("It charges.")).toBeTruthy();
+  expect(screen.getAllByRole("heading", { name: "Stripe" })).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Set up" }).tagName).toBe("H3");
 });
 
 // WHAT IT IS FOR is said before what it may do. Mutation: leave the summary out.
@@ -514,6 +617,35 @@ test("each node says for itself whether it has the module, and why not", async (
 });
 
 // AN UPDATE ASKS FOR WHAT IS NEW and shows other words folded, before and after.
+// THE STORE'S VERSION IS AN UPDATE OF ITS OWN PACKAGE ALONE: one of the name from another
+// address or a file is somebody else's, and so is not said to be the store's maker's either.
+test("a tile and a module's page say Update where the store has a newer version of that package", async () => {
+  const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
+  const others = [
+    { ...OLD, source: "ghcr.io/example/crewlet-stripe" },
+    { ...OLD, source: "" },
+  ];
+  for (const [installed, says, viewer] of [
+    [OLD, "Update", undefined],
+    [OLD, "Installed", managed],
+    [STRIPE, "Installed", undefined],
+    ...others.map((m) => [m, "Installed", undefined] as const),
+  ] as const) {
+    await open(STORE, { installed: [installed], ...(viewer ? { viewer } : {}) });
+    const link = await screen.findByRole("link", { name: "Stripe" });
+    const tile = link.closest("li")!.textContent;
+    expect(["Update", "Installed"].filter((word) => tile.includes(word))).toEqual([says]);
+    cleanup();
+  }
+  for (const [installed, offers] of [[OLD, 1], ...others.map((m) => [m, 0] as const)] as const) {
+    await open(PAGE, { installed: [installed] });
+    await screen.findByText("2.0.0");
+    expect(screen.queryAllByRole("button", { name: "Update to 2.1.0" })).toHaveLength(offers);
+    expect(screen.queryAllByText("Made by")).toHaveLength(offers);
+    cleanup();
+  }
+});
+
 test("an update asks only for what the installed version didn't", async () => {
   const calls = await open(PAGE, {
     installed: [OLD],
@@ -641,18 +773,62 @@ test("a module is removed by taking its entry out", async () => {
   expect(saves(calls)[0]!.body).toMatchObject({ modules: { stripe: null } });
 });
 
+// EACH BY ITS TITLE, a second account with its own name beside it, as the list has them.
 test("a connected module names what to disconnect before it can be removed", async () => {
   const calls = await open(PAGE, {
     installed: [{ ...STRIPE, connections: ["stripe", "stripe_eu"] }],
+    connected: ["stripe", "stripe_eu"].map((key) => ({ key, module: "stripe", title: "Stripe" })),
   });
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   const asked = await dialog();
-  expect(asked.textContent).toContain("To remove it, disconnect stripe and stripe_eu first.");
-  expect(within(asked).getByRole("link", { name: "stripe_eu" }).getAttribute("href")).toBe(
+  expect(asked.textContent).toContain(
+    "To remove it, disconnect Stripe and Stripe (stripe_eu) first.",
+  );
+  expect(within(asked).getByRole("link", { name: "Stripe (stripe_eu)" }).getAttribute("href")).toBe(
     "#/company/integrations/stripe_eu",
   );
   expect(within(asked).queryByRole("button", { name: "Remove" })).toBeNull();
   expect(saves(calls)).toHaveLength(0);
+});
+
+// AN ADDRESS THE COMPANY HAS NO INTEGRATION AT says what is so and leads on. Mutation:
+// look the name up among the modules alone, or say there is none while the list is unread.
+test("an integration that isn't installed leads to its page in the store", async () => {
+  const at = (kind: string) => `#/company/integrations/${kind}`;
+  await open(at("stripe"));
+  expect(await screen.findByText("Stripe isn't installed")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "See Stripe in the store" }).getAttribute("href")).toBe(
+    PAGE,
+  );
+  cleanup();
+  await open(at("stripe_tax"));
+  expect(await screen.findByText("Stripe Tax isn't installed")).toBeTruthy();
+  expect(screen.getByText(/It comes with Stripe\./)).toBeTruthy();
+  cleanup();
+  await open(at("stripe"), { installed: [STRIPE] });
+  expect(await screen.findByText("Stripe is getting ready")).toBeTruthy();
+  cleanup();
+  await open(at("acme"));
+  expect(await screen.findByText("There is no integration called “acme”")).toBeTruthy();
+  expect(screen.getByText("Neither the company nor the store has one.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "See all integrations" }).getAttribute("href")).toBe(
+    "#/company/integrations",
+  );
+  cleanup();
+  await open(at("acme"), { shelf: engineAnswer({ error: "unavailable" }, 503) });
+  expect(await screen.findByText(/the store's list can't be read right now/)).toBeTruthy();
+});
+
+// THE PEEK KNOWS A MODULE'S CONNECTION, as the page does. Mutation: look among the
+// engine's own integrations alone.
+test("a peek at an integration shows a module's connection, or where to get one", async () => {
+  const connected = [{ key: "stripe", module: "stripe", title: "Stripe" }];
+  await open("#/atlas", { connected }, <IntegrationPeek kind="stripe" />);
+  expect(await screen.findAllByText("Stripe")).not.toHaveLength(0);
+  expect(screen.queryByText(/isn't installed/)).toBeNull();
+  cleanup();
+  await open("#/atlas", {}, <IntegrationPeek kind="stripe" />);
+  expect(await screen.findByText("Stripe isn't installed")).toBeTruthy();
 });
 
 // ANOTHER ADDRESS IS ANOTHER PACKAGE: what was found goes with the address it

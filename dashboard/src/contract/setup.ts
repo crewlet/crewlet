@@ -77,6 +77,8 @@ export interface SetupRequirement {
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
   resolved_value?: string;
+  /** What a person does before they can sign in at a `consent`, absent once they can. */
+  before?: string;
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
   /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
@@ -166,7 +168,7 @@ export interface SetupSSHServer {
   read_allowlist?: string[];
   /** Whether the engine itself reads the server for the atlas. Off when absent. */
   inventory?: boolean;
-  /** Every agent naming it, on or off: it is not removed while one does. */
+  /** Every agent that is on and names it: it is not removed while one does. */
   granted_to: string[];
   last_test?: SetupSSHTest;
 }
@@ -238,6 +240,16 @@ interface SetupSeatModule {
   /** What to do there once the agent is on, the address its own events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What saving the form turns the agent on with, of one that is off. */
+  turns_on?: SetupTurnsOn;
+}
+
+/** What an agent that is off is turned on with by a save of its own form. */
+interface SetupTurnsOn {
+  /** One sentence: "Saving turns Ada on at Read." */
+  says: string;
+  /** What of it the Agents tab has to choose, after "To choose": "another level". */
+  choose: string;
 }
 
 export interface SetupToolState {

@@ -33,6 +33,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   HELD,
   SetupForm,
+  answerIn,
   exampleIn,
   fieldsFor,
   gateOpen,
@@ -243,6 +244,148 @@ test("a value in the wrong form is marked once its field is left, and can still 
   expect(screen.getByText(wrong)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
   await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
+});
+
+// WORDS THAT QUOTE A VALUE QUOTE NONE THAT CAN'T BE ONE: until what is typed is right they
+// say what they said before, and a link waits as it does for an empty box. Mutation: fill
+// them with whatever is typed.
+test("a hint keeps its example, and a link waits, until what is typed is right", () => {
+  const prefix = req({
+    field: "prefix",
+    label: "Start of the usernames",
+    config_path: "modules.cloud.settings.prefix",
+    default: "crewlet",
+    format: "small letters",
+    pattern: "(?:[a-z])+",
+    hint: [
+      { text: "Ada is {prefix}-ada, on " },
+      { text: "their page", url: "https://code.example.com/{prefix}" },
+      { text: "." },
+    ],
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [prefix] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Start of the usernames/);
+  fireEvent.change(box, { target: { value: "Our Bots!" } });
+  expect(document.body.textContent).toContain("Ada is crewlet-ada, on their page.");
+  expect(screen.queryByRole("link", { name: /their page/ })).toBeNull();
+  fireEvent.change(box, { target: { value: "ourbots" } });
+  expect(document.body.textContent).toContain("Ada is ourbots-ada, on ");
+  expect(screen.getByRole("link", { name: /their page/ }).getAttribute("href")).toBe(
+    "https://code.example.com/ourbots",
+  );
+});
+
+// WHAT A PERSON RUNS OR PASTES IS CALLED WHAT ITS ROW IS CALLED, and only a script has a
+// last line to paste. Mutation: say "block", or ask for the last line of a policy.
+test.each([
+  [
+    "sh",
+    "Setup script",
+    "The setup script changed",
+    "You changed Short name. Run the new setup script, then paste its new last line into Trust anchor.",
+  ],
+  [
+    "json",
+    "Trust policy",
+    "The trust policy changed",
+    "You changed Short name. Paste the new trust policy at Acme Cloud, then check Trust anchor.",
+  ],
+])("a change to what a %s text is written from says what to do", (language, label, title, said) => {
+  stubFetch(() => engineJson({ public: { text: "trust", language, live: true } }, 200));
+  const slug = req({ field: "slug", label: "Short name", config_path: "a.slug", connect: true });
+  const key = req({
+    field: "authority",
+    label,
+    kind: "secret",
+    config_path: "a.authority",
+    connect: true,
+    mintable: true,
+    present: true,
+    public: { text: "trust", language, drawn_from: ["slug"], live: true },
+  });
+  const anchor = req({
+    field: "anchor",
+    label: "Trust anchor",
+    config_path: "a.anchor",
+    connect: true,
+    present: true,
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Short name/), { target: { value: "acme" } });
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText(said)).toBeTruthy();
+});
+
+// NOBODY IS SENT TO RUN WHAT ISN'T THERE: with the answer emptied there is no script, and
+// only what it waits for is said. Mutation: say that it changed whether or not there is one.
+test("a script that waits for an answer is not said to have changed", async () => {
+  const script = { text: "trust", language: "sh", drawn_from: ["slug"], live: true };
+  stubFetch((_, init) =>
+    engineJson(
+      String(init?.body).includes('"acme"')
+        ? { public: script }
+        : { needs: "Type the Short name first." },
+      200,
+    ),
+  );
+  const asked = { config_path: "a.slug", connect: true, present: true };
+  const slug = req({ ...asked, field: "slug", label: "Short name", value: "acm" });
+  const key = req({
+    ...asked,
+    field: "authority",
+    label: "Setup script",
+    kind: "secret",
+    mintable: true,
+    public: script,
+  });
+  const anchor = req({
+    ...asked,
+    field: "anchor",
+    label: "Trust anchor",
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Short name/);
+  fireEvent.change(box, { target: { value: "" } });
+  await eventually(() => expect(screen.getByText("Type the Short name first.")).toBeTruthy());
+  expect(screen.queryByText("The setup script changed")).toBeNull();
+  fireEvent.change(box, { target: { value: "acme" } });
+  await eventually(() => expect(screen.getByText("The setup script changed")).toBeTruthy());
+  expect(screen.queryByText("Type the Short name first.")).toBeNull();
 });
 
 // A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
@@ -461,6 +604,56 @@ test("untouched dots are not submitted", async () => {
   };
   expect(body.values.url).toBe("https://forge.example.org");
   expect("admin_token" in body.values).toBe(false);
+});
+
+// AN ADDRESS SOMEBODY EMPTIED IS NO ADDRESS. The kit's box draws the scheme in front of
+// what is typed, and reports `https://` for a box with nothing in it. Mutation: take what
+// the box reports as it comes.
+test.each([
+  ["the company's own", { present: true, value: "https://forge.example.com" }, [""]],
+  ["the one offered", { default: "https://forge.example.com" }, []],
+])("an optional address emptied of %s is sent empty", async (_, holds, tested) => {
+  const bodies: { values?: Record<string, string> }[] = [];
+  stubFetch((path, init) => {
+    if (String(init?.method ?? "GET").toUpperCase() === "GET") return engineJson({}, 200);
+    bodies.push(JSON.parse(String(init?.body)));
+    return path.endsWith("/verify")
+      ? engineJson({ outcome: "works", summary: "Forge has it." }, 200)
+      : engineJson({ revision_id: "r", wrote_secrets: [] }, 201);
+  });
+  const url = req({
+    field: "url",
+    label: "Forge address",
+    kind: "url",
+    connect: true,
+    required: false,
+    ...holds,
+  });
+  const group = req({ field: "group", label: "Group", connect: true, checkable: true });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Forge",
+          tool: { ...tool, requirements: [url, { ...group, check_with: ["url"] }] },
+        },
+      ]}
+      title="Forge"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Forge address/) as HTMLInputElement;
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box.value).toBe("");
+  fireEvent.change(screen.getByLabelText("Group"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Test/ }));
+  await screen.findByText("Forge has it.");
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await eventually(() => expect(bodies).toHaveLength(2));
+  // A test is told of an emptied box only where the company holds something for it.
+  expect(bodies[0]!.values?.url).toBe(tested[0]);
+  expect(bodies[1]!.values?.url).toBe("");
 });
 
 // TWO SURFACES, ONE FIELD NAME, TWO DIFFERENT VALUES.
@@ -1469,6 +1662,17 @@ test("an address's example is shown without the scheme its box draws", () => {
   expect(exampleIn({ ...url, kind: "text" })).toBe("https://acme.example.com");
 });
 
+// ONLY THE SCHEME THE BOX DRAWS ITSELF is nobody's answer: one somebody types goes on
+// under their hands, and other fields hold what they hold.
+test("a box that holds only its own scheme holds nothing", () => {
+  const url = req({ field: "url", kind: "url" });
+  expect(answerIn(url, "https://")).toBe("");
+  for (const held of ["http://", "https://a", "${SITE}", ""]) {
+    expect(answerIn(url, held)).toBe(held);
+  }
+  expect(answerIn({ ...url, kind: "text" }, "https://")).toBe("https://");
+});
+
 test("fillTemplate passes text with no placeholder through unchanged", () => {
   expect(
     fillTemplate(
@@ -1663,6 +1867,54 @@ test("typing after the dots submits only what was typed", async () => {
 
   const values = sent.values as Record<string, string>;
   expect(values.webhook_token).toBe("brand-new-token");
+});
+
+// THE TIP STANDS BY THE CREDENTIAL IT IS ABOUT: in the fold where the form's only one
+// is, and nowhere where nobody types one to keep there. Mutation: ask what the app has
+// rather than what is drawn.
+test("the secrets recommendation is where the credential is", () => {
+  const more = { field: "atlas_token", label: "Token for the map", kind: "secret" as const };
+  const form = (token: Partial<SetupRequirement>, ...others: SetupRequirement[]) => (
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [
+              req({ field: "team", label: "Team", connect: true }),
+              req({ ...more, required: false, ...token }),
+              ...others,
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const tip = () => screen.queryByText(/keep credentials in/);
+  const { unmount } = render(form({}));
+  expect(tip()?.closest("details")?.textContent).toContain("Token for the map");
+  unmount();
+
+  // Once, over the button, where there is one up front and one in the fold.
+  const second = req({ field: "key", label: "Second key", kind: "secret", required: false });
+  const upFront = render(form({ connect: true }, second));
+  expect(tip()).toBeTruthy();
+  expect(tip()?.closest("details")).toBeNull();
+  upFront.unmount();
+
+  for (const unseen of [
+    { asked_when: { field: "team", in: ["core"] } },
+    { connect: true, sealed_only: true },
+    { connect: true, mintable: true, public: { text: "ssh-ed25519 AAAA", language: "text" } },
+  ]) {
+    const { unmount: off } = render(form(unseen));
+    expect(tip()).toBeNull();
+    off();
+  }
 });
 
 // The recommendation is an alternative to what the form asked for, so it is

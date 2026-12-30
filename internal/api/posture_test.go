@@ -290,6 +290,11 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 		{"having a removed node back", "POST", "/fleet/readmit/n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		// ADMITTED AS A 400: no store is named.
+		{"giving up an object store", "POST", "/objects/give-up", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"what giving one up comes to", "POST", "/objects/give-up?dry_run=true&store=nats", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 		{"the value a reanchor must echo", "GET",
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},

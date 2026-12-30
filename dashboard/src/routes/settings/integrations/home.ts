@@ -57,9 +57,13 @@ const onAt = (tool: Tool) => tool.seats.filter((s) => s.seat?.enrolled);
 /** Whether the app gives each agent an account and none has one: connected, and used by nobody. */
 const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
 
-/** An app's agents in a card's words, or nothing for an app that gives them no account. */
+/**
+ * An app's agents in a card's words, or nothing for an app that gives them no account.
+ * NOR FOR ONE OUT OF REACH, TRIED AGAIN OR LEAVING: what each agent has there was read before, and
+ * none of them is ready to work there now.
+ */
 export function agentsFigure(tool: Tool): string {
-  if (tool.seats.length === 0) return "";
+  if (tool.seats.length === 0 || ["away", "retrying", "leaving"].includes(tool.bucket)) return "";
   if (unused(tool)) return "No agent on it yet";
   const on = onAt(tool);
   const ready = on.filter((s) => s.status === "ready").length;
@@ -74,8 +78,8 @@ export interface Standing {
 
 /**
  * How the connected apps stand once nothing is left for a person to fix. THAT ALL
- * OF THEM WORK IS SAID OF ALL OF THEM: not over one being set up or taken away, nor over
- * one that no agent is on, which is connected and does nothing yet.
+ * OF THEM WORK IS SAID OF ALL OF THEM: not over one being set up, taken away or out of
+ * reach, nor over one that no agent is on, which is connected and does nothing yet.
  */
 export function standing(tools: readonly Tool[]): Standing[] {
   const connected = tools.filter((t) => t.configured);
@@ -84,6 +88,8 @@ export function standing(tools: readonly Tool[]): Standing[] {
   const attention = connected.filter((t) => t.bucket === "attention");
   const working = connected.filter((t) => t.bucket === "working");
   const leaving = connected.filter((t) => t.bucket === "leaving");
+  const away = connected.filter((t) => t.bucket === "away");
+  const retrying = connected.filter((t) => t.bucket === "retrying");
   const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
   const lines: Standing[] = [];
   if (attention.length > 0)
@@ -91,10 +97,20 @@ export function standing(tools: readonly Tool[]): Standing[] {
       tone: "warning",
       words: `${names(attention)} ${attention.length === 1 ? "needs" : "need"} attention.`,
     });
-  if (working.length > 0)
-    lines.push({ tone: "info", words: `Crewlet is still setting up ${names(working)}.` });
   if (leaving.length > 0)
     lines.push({ tone: "info", words: `Crewlet is disconnecting ${names(leaving)}.` });
+  if (away.length > 0)
+    lines.push({
+      tone: "info",
+      words: `Crewlet can't reach ${names(away)} right now and tries again by itself.`,
+    });
+  if (retrying.length > 0)
+    lines.push({
+      tone: "info",
+      words: `Something went wrong with ${names(retrying)}, and Crewlet tries again by itself.`,
+    });
+  if (working.length > 0)
+    lines.push({ tone: "info", words: `Crewlet is still setting up ${names(working)}.` });
   if (idle.length > 0)
     lines.push({
       tone: "neutral",

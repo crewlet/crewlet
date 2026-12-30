@@ -415,7 +415,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(word(qa)).toBe("Turned on");
   expect(qa.className).not.toContain("crewlet-card--rail-danger");
   expect(states(qa)).toEqual(["default", "default"]);
-  expect(word(sre)).toBe("Level changed");
+  expect(word(sre)).toBe("Access changed");
   expect(sre.className).not.toContain("crewlet-card--rail-danger");
   expect(states(sre)).toEqual(["default", "default"]);
 });
@@ -621,6 +621,30 @@ test("a vendor's refusal is said under the row with a retry", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "retry" }]);
+});
+
+// A FAULT ON THE WAY IS NO REFUSAL: nobody at the app said no, and nobody is asked for
+// anything. Mutation: title it as every failed sync.
+test("a sync that Crewlet makes again is not called refused", () => {
+  draw(
+    pagerAnswer({
+      sync: {
+        at: new Date().toISOString(),
+        outcome: "failed",
+        steps: [],
+        error: {
+          said: "Pager could not be reached.",
+          remedy: "Crewlet tries again by itself",
+          actor: "crewlet",
+          step: "observe",
+        },
+      },
+      status: "trying_again",
+    }),
+  );
+  expect(screen.getByText("Trying again")).toBeTruthy();
+  expect(screen.getByText("The last sync did not finish")).toBeTruthy();
+  expect(screen.queryByText(/refused/i)).toBeNull();
 });
 
 test("a role changed by hand offers restore or keep", () => {
@@ -1691,6 +1715,47 @@ test("an SSH seat's server reads by its name, and none added links to adding one
       "https://docs.crewlet.com/engine/latest/integrations/ssh/#add-a-server",
     );
   }
+});
+
+// AN AGENT THAT IS OFF KEEPS A SERVER THAT IS GONE, which holds it off: its row says so and
+// lets a person take it off, and turning it on is held at the review until they do.
+// Mutation: draw a scope only for an agent that is on, and there is no way out on the page.
+test("a server that is gone is said on an agent that is off, and can be taken off it", async () => {
+  const data = sshAnswer();
+  data.seats[0]!.lanes.ssh!.desired.scope = ["web-1", "old-1"];
+  draw(data);
+  details("PM", "SSH");
+  const choices = within(
+    document.querySelector<HTMLElement>('dl[aria-label="What PM may do on SSH"]')!,
+  );
+  expect(choices.getByText("old-1 is no longer there")).toBeTruthy();
+  expect(choices.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("switch", { name: "PM on SSH" }));
+  const held = () =>
+    screen
+      .getByRole("button", { name: "Review changes", hidden: true })
+      .getAttribute("aria-disabled");
+  expect(held()).toBe("true");
+  expect(
+    screen.getByRole("button", { name: /^old-1 is no longer there\. Edit PM's servers/ }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "PM on SSH" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit PM's SSH servers" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("No longer there")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /old-1/ }));
+  expect(screen.queryByText("old-1 is no longer there")).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit PM's SSH servers", hidden: true })).toBeTruthy();
+  expect(held()).not.toBe("true");
+});
+
+// ONE THAT IS OFF WITH ALL OF ITS SERVERS THERE shows none of them.
+test("an agent that is off shows no servers while each is there", () => {
+  const data = sshAnswer();
+  data.seats[0]!.lanes.ssh!.desired.scope = ["web-1"];
+  draw(data);
+  details("PM", "SSH");
+  expect(document.querySelector('dl[aria-label="What PM may do on SSH"]')).toBeNull();
 });
 
 // WHAT TURNING A SEAT OFF DOES IS SAID IN THE REVIEW, in its integration's own

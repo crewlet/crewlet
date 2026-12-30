@@ -78,8 +78,8 @@ const renewedEvery = time.Minute
 // ErrLeft is an object that went into a store that the company's files have been moved out of since.
 var ErrLeft = errors.New("the company's files were moved to another object store meanwhile: put it again")
 
-// errNotYet is why the node doesn't reach a store that it hasn't tried to open as the record says by now.
-var errNotYet = errors.New("it is being opened")
+// ErrNotYet is why the node doesn't reach a store that it hasn't tried to open as the record says by now.
+var ErrNotYet = errors.New("it is being opened")
 
 // errRenewed is why the node doesn't reach a store as it is to be reached by now, once that is found out.
 var errRenewed = errors.New("its credentials were changed, and it is being opened with them")
@@ -434,17 +434,17 @@ func (w *Whereabouts) carried(had []store, entry coord.ObjectBackend) store {
 	name, _ := w.name(entry)
 	i := slices.IndexFunc(had, func(s store) bool { return s.Name == name })
 	if i < 0 {
-		return beyond(name, entry, errNotYet)
+		return beyond(name, entry, ErrNotYet)
 	}
 	is := had[i]
 	switch {
 	case is.said.Same(entry):
 	case is.shut():
-		return beyond(name, entry, errNotYet)
+		return beyond(name, entry, ErrNotYet)
 	case is.as.Same(entry):
 		is.said, is.why = entry, nil
 	default:
-		is.said, is.why = entry, errNotYet
+		is.said, is.why = entry, ErrNotYet
 	}
 	return is
 }

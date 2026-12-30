@@ -19,6 +19,7 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 | `ingress_blocked` | Deliveries cannot reach this engine, and it will not fix itself. A `project` of a unit or an agent that the company's tracker does not show is one, on [a tracker from a module](../getting-started/configuration.md#tracker) whose program says which projects there are: work there reaches nobody. So is a page space that the settings name and [a module's wiki](../getting-started/configuration.md#knowledge) lacks. |
 | `ingress_pending` | The delivery path is not established yet; the next pass tries again. |
 | `identity_failed` | A seat's account could not be created or its credential was refused, or a lane's access names more scope entries and grants than its record in the fleet's ledger holds (256 KiB: some 700 entries of 60 bytes on a lane whose vendor names them apart from their ids, 1,400 where it does not): that lane takes no step until its scope or grants are narrowed, while the seat's other lanes, and a lane being turned off, are synced. The record keeps each sentence and name a vendor or a step writes cut to a kilobyte. |
+| `identity_pending` | A pass could not look at a seat's account or bring it in line, for a fault that nobody was asked to put right; the next pass tries again. |
 | `unknown_tier` | The company document names something the app does not have. |
 | `grant_short` | A seat holds less access than its role asks for. |
 | `deliveries_missed` | Events the app may not have sent this engine: it stopped calling the webhook, or switched the app's events off, while the engine could not take them. What an installed module's program or its file says of the app are the cases ([webhook catch-up](webhook-catch-up.md)). Actor: the **admin**, at the app. |
@@ -171,6 +172,8 @@ Only a seat's **own** credentials are deleted. A company-level one (an admin tok
 
 **The guard is held across the write that records the pass, not only the pass.** Otherwise a writer would fold its outcome into a status row read *before* the pass, silently overwriting a disconnect pressed meanwhile (the card going from *Disconnecting* back to *Connected*). The guard spans the row re-read, the pass and the write, and *what to do* (converge or tear down) is decided from the re-read row, so a disconnect that arrived earlier gets a teardown, not a converge pass that reports healthy.
 
+**A status goes with its connection, and waits for no guard.** The change that ends a connection takes its status away, and so does the one that makes a connection, before any node runs it: another app under the same name, or the same one connected again, is a new connection. A pass or a teardown writes only over the status it began from, and a teardown asks for it again before it deletes a sealed credential or removes the block, so one that was still running for the old connection leaves the new one's settings and status alone.
+
 **The pass is bounded inside its own lease.** The lease is taken once and never renewed, so work outliving it would create accounts with nothing excluding a peer. `internal/setup` holds the two values together: a pass is cut off strictly before the lease expires, and the margin is what the status write runs in. Nothing in the dashboard calls it any more; it is for an operator who wants a pass now rather than at the next tick. See [Setting an integration up](../reference/api-endpoints.md#running-the-provisioning-pass).
 
 ---
@@ -199,6 +202,7 @@ GET /query/integrations
     "attempts": 3,
     "last_error": "",
     "last_problem": "",
+    "unreached": false,
     "teardown_held_by": "",
     "last_attempt_at": "2026-03-01T12:00:00Z",
     "settled_at": "2026-03-01T09:14:00Z",
@@ -239,7 +243,7 @@ The **findings list travels with the report**: the report says what to do next, 
 | `ready` | Connected |
 | `degraded` | Action required |
 | `awaiting_admin` | Action needed |
-| `activating` | Trying again |
+| `activating` | Trying again, or Can't be reached |
 | `unconfigured` | Failed |
 | `disconnecting` | Disconnecting |
 
@@ -248,6 +252,10 @@ The **findings list travels with the report**: the report says what to do next, 
 There is no `disconnected` phase:
 
 - An integration nobody has connected is a company document with no block, so there is no row and no phase. The screen shows **no status badge**, only a Connect button.
+
+`unreached` is true where the last pass failed because the app gave no answer: an address that doesn't resolve, a refused connection, or a timeout. The app refused nothing and nobody has anything to do, so the label is **Can't be reached** until a pass gets an answer. The fact is the engine's own, never read out of `last_error`. An answer that says no, a `5xx` included, is not silence.
+
+**An app that is away for an agent's account is away for the integration.** A pass that gets no answer, or a `5xx`, as it looks at an agent's account or changes it ends on that fault, said once in `last_problem` ("Acme Desk answered with an error of its own (503).") however many agents there are. An agent it could not look at keeps what was last known of it. Where another finding waits on a person, that stays what the integration reports, and the app's trouble stands beside it as an `identity_pending` of the engine's.
 
 `disconnecting` sorts **first**, so it wins a tool row's tag over every other surface: disconnect asks the app to remove what the engine registered before the block leaves the document, so a surface sits in it as long as that takes and reports a failure.
 
