@@ -2,6 +2,7 @@ package prefetch_test
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -337,6 +338,16 @@ func TestWhatAThreadSaidBeforeIsToldApart(t *testing.T) {
 	} {
 		if got := fetch(t, prefetch.Sources{Threads: src}, r).Heard; got != (prefetch.Heard{}) {
 			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// NOR IS ONE MESSAGE that nobody can say it of the asker's, whom the turn works for or that this can't be told
+	// either: the agent whose it is may have written each for somebody else.
+	for _, whom := range []*types.WorkingFor{nil, types.WithWords(nil, "swe", types.WordsUntold)} {
+		untold, asked := slices.Clone(msgs[2:7]), r
+		untold[0].WorkingForUntold, untold[0].WorkingFor, asked.WorkingFor = true, whom, whom
+		if got := fetch(t, prefetch.Sources{Threads: &threads{messages: untold}, Parties: names}, asked).Heard; got.Asker != "" ||
+			!strings.Contains(got.Others, "Jane (jane): Order forty rungs.") {
+			t.Errorf("where nobody can tell whom it was written for: %+v", got)
 		}
 	}
 	// A read that can't say for whom a message was written can't say that it is the asker's either, and

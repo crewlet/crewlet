@@ -121,20 +121,21 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 }
 
 // earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
-// ASKED: it would find the second half of an order harmless.
+// ASKED: it would find the second half of an order harmless. One that is lost holds that up for an hour and no
+// longer ([Engine.theirWords]).
 func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
 	if len(those) == 0 {
 		return "", nil
 	}
-	var words strings.Builder
+	var words earlierWords
 	emails, err := c.e.allEmails()
 	if err == nil {
-		err = theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+		err = c.e.theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
 	}
-	return words.String(), nil
+	return words.all(ctx), nil
 }
 
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company
@@ -220,8 +221,11 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
-		if no.Why == noWordLate || no.Why == noWordFailed {
+		broke := no.Why == noWordLate || no.Why == noWordFailed
+		if broke {
 			got.Look.Entry, got.Look.Broke = no.Of, true
+		}
+		if broke || no.Why == noWordSilent {
 			a.hears(q.Second, emailHeard{of, false})
 		}
 		if a.trial {

@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -173,7 +174,8 @@ func (e *Engine) dropBlock(
 	// THE SETTINGS WILL REFUSE IT, and a teardown would have taken away what the
 	// products that rest on this connection sign in with.
 	if resting := e.Company().Config.RestOn(string(kind)); len(resting) > 0 {
-		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved, words.And(resting))
+		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved,
+			words.And(seataccess.KindNamesIn(e.Company().Config, resting)))
 	}
 	if uses := e.Company().Config.UsesOf(string(kind)); len(uses) > 0 {
 		return fmt.Errorf("%w: it is the company's %s: change %s first", integration.ErrBlockNotRemoved, uses[0].As, uses[0].Setting)

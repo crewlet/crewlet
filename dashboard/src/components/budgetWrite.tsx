@@ -188,6 +188,16 @@ export function RaiseBudgetDialog({
           </Button>
         </>
       }
+      outcome={
+        <CeilingWriteStatus
+          write={write}
+          onReload={() => {
+            budgets.refetch();
+            setTyped(null);
+            write.reset();
+          }}
+        />
+      }
     >
       <div className="col gap-3">
         <p className="t-caption">Leave a field empty for no limit.</p>
@@ -232,14 +242,6 @@ export function RaiseBudgetDialog({
             </FormField>
           );
         })}
-        <CeilingWriteStatus
-          write={write}
-          onReload={() => {
-            budgets.refetch();
-            setTyped(null);
-            write.reset();
-          }}
-        />
       </div>
     </Modal>
   );

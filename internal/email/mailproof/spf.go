@@ -5,6 +5,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"sync"
 
 	"blitiri.com.ar/go/spf"
 
@@ -55,12 +56,14 @@ func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 }
 
 // turning is a term that makes something else than a pass of the client's own name.
-var turning = regexp.MustCompile(`(?i) [-~?](ptr|include:)`)
+var turning = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i) [-~?](ptr|include:)`)
+})
 
 // turned is whether there is such a term in what was read.
 func (q *questions) turned() bool {
 	for _, r := range q.txt {
-		if slices.ContainsFunc(r.records, turning.MatchString) {
+		if slices.ContainsFunc(r.records, turning().MatchString) {
 			return true
 		}
 	}

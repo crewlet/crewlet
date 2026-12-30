@@ -40,7 +40,7 @@ import {
   CompassGlyph,
   TrashGlyph,
 } from "@crewlethq/icons/glyphs";
-import { RefusalNote, WriteButton, pressable } from "./WriteButton.tsx";
+import { WriteButton, pressable } from "./WriteButton.tsx";
 import { QueryState } from "./common.tsx";
 import { useAct } from "~/lib/useAct.ts";
 import { projectEditHold } from "~/lib/useWriteAccess.ts";
@@ -436,7 +436,6 @@ function EditProjectDialog({
           <WriteButton
             write={write}
             variant={archiving ? "danger" : "primary"}
-            showRefusal={false}
             onPress={() => void submit()}
             blocked={blocked}
           >
@@ -519,7 +518,6 @@ function EditProjectDialog({
             projects list. Unarchive it here to take work again.
           </Callout>
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -742,12 +740,7 @@ function DeleteViewDialog({
           <Button variant="secondary" onClick={onClose} disabled={write.busy}>
             Cancel
           </Button>
-          <WriteButton
-            write={write}
-            variant="danger"
-            showRefusal={false}
-            onPress={() => void submit()}
-          >
+          <WriteButton write={write} variant="danger" onPress={() => void submit()}>
             Delete view
           </WriteButton>
         </>
@@ -760,7 +753,6 @@ function DeleteViewDialog({
             : "It leaves the strip, the pins and the Saved views list of everyone who sees it."}{" "}
           The work it shows is not touched. Nothing brings the view back.
         </p>
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -827,7 +819,6 @@ function SaveViewDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             onPress={() => void submit()}
             blocked={blocked}
           >
@@ -861,7 +852,6 @@ function SaveViewDialog({
           label="Only for me"
           description="Otherwise everyone sees it."
         />
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -1126,7 +1116,6 @@ function AssignToSeatDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             onPress={() => void submit()}
             blocked={blocked}
           >
@@ -1221,7 +1210,6 @@ function AssignToSeatDialog({
             </FormField>
           </>
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -1340,7 +1328,6 @@ export function SteerTurnDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             onPress={() => void submit()}
             blocked={blocked}
           >
@@ -1367,7 +1354,6 @@ export function SteerTurnDialog({
             />
           )}
         </FormField>
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );

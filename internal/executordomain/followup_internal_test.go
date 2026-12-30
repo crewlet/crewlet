@@ -45,8 +45,8 @@ func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 	}
 }
 
-// A FOLLOW-UP NAMING ITS WORK ITEM, ITS ORDER OR WHOSE WORDS IT CAME WITH IS RETAINED BY A BUILD
-// THAT WOULD APPLY IT WITHOUT, and one naming none is read by the first build that reads
+// A FOLLOW-UP NAMING ITS WORK ITEM, ITS ORDER, WHOSE WORDS IT CAME WITH OR A PERSON'S WORD IS RETAINED BY A
+// BUILD THAT WOULD APPLY IT WITHOUT, and one naming none is read by the first build that reads
 // a follow-up at all, which is what an engine sets beside an older node.
 //
 // Mutation: drop either's row from versionedFields, and its case goes red.
@@ -65,6 +65,8 @@ func TestAFollowUpNamingItsItemIsRetainedByAnOlderReader(t *testing.T) {
 			needs: []string{opFollowUpSetField, fieldFollowUpAsked}},
 		"with an outsider's words": {words: types.WordsUntold,
 			needs: []string{opFollowUpSetField, fieldFollowUpWords}},
+		"with them and a person's word": {words: types.WordsUntold, asked: types.Asked{Order: "jane, in chat: Yes, on Monday.", Freed: true},
+			needs: []string{opFollowUpSetField, fieldFollowUpWords, fieldFollowUpAsked, fieldFollowUpFreed}},
 		"with none of them": {needs: []string{opFollowUpSetField}},
 	} {
 		t.Run(name, func(t *testing.T) {

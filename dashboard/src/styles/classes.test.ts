@@ -544,11 +544,6 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
-    name: "crewlet-modal__body--fill",
-    why: "uilet's Modal writes it on a body one child fills, and stretches every child of that body. The dashboard's Modal keeps a place for a refused control's refusal inside the body, and styles/screens.css holds that place to its own height there, so a filled body never gives the refusal a share of its height. Another rule about OUR composition of the package's component.",
-    pkg: "@crewlethq/ui/styles.css",
-  },
-  {
     name: "crewlet-modal__body--sheet",
     why: "uilet's Modal writes it on the body of a dialog that is a sheet, whose inset is wider. The dashboard's Modal keeps what its press came to on the foot, over the body's inset, and styles/screens.css says there which inset that is (`.modal-outcome`), since the kit has no variable for it. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
@@ -561,6 +556,16 @@ const ALLOWED: Allowed[] = [
   {
     name: "crewlet-modal--prompt",
     why: "uilet's Modal writes it on a dialog that asks one thing, whose inset is a sheet's. Paired with the sheet's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__footer",
+    why: "uilet's Modal writes it on a dialog's foot, which a prompt draws without a band. The place for what its press came to ends where the buttons begin, and styles/screens.css puts the foot over it there, or the place cuts the ring of the focused button.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__lead",
+    why: "uilet's Modal writes it on a sheet's subtitle, which it draws as the first line of the body at the body's own inset. A flush body has none, so styles/screens.css gives the line one there.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {

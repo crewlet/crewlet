@@ -105,8 +105,8 @@ type NotificationWriter struct {
 // When several same-conversation notifications are merged into one trigger, the
 // merged ExternalNotification keeps each original here in chronological order —
 // full fidelity for the turn's interactions (each sender in the order they
-// spoke, each salient body), while the rendering decisions (supersede rules, digest layout) live
-// in the merged Body.
+// spoke, each salient body), while the rendering decisions (which text a later
+// one replaces, digest layout) live in the merged Body.
 type CoalescedMessage struct {
 	Sender string `json:"sender"`
 	// Body is this constituent's SALIENT body: the raw inbound message, with no
@@ -238,8 +238,10 @@ type ExternalNotification struct {
 	// SentFor is, on a VENDOR's notification that an agent of the company caused at work
 	// that came with an outsider's words, that agent's work with them ([WithWords]): the
 	// vendor says nothing of it, so the delivery asked which runs the agent had
-	// (internal/notify's Options.WordsBetween). Nil for an agent's work without such words,
-	// and for whatever anybody else caused.
+	// (internal/notify's Options.WordsBetween). On one that NAMES NOBODY who caused it, it is
+	// the work of the agent that is woken, with words that can't be told, in a company with
+	// email. Nil for an agent's work without such words, and for whatever a person or an
+	// account the company doesn't know caused.
 	SentFor *WorkingFor `json:"sent_for,omitempty"`
 	// Origin is what this notification is about and why it reached its
 	// seat ([TriggerOrigin]): a first-party source states it (a chat

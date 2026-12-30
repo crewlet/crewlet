@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -272,6 +273,13 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	if _, err := e.runTurn(llm.WithSeat(ctx, handle), req); err != nil {
 		log.WarnContext(ctx, "meet_turn_failed", "seat", handle, "meet", m.ID.String(), "run_id", runID,
 			"error", err.Error())
+		// ITS START IS SPENT, and a turn that had no run yet has no ending that has the seat leave
+		// ([Engine.leaveRunMeets]): the others would wait for it until the idle close.
+		why := meet.ReasonUnavailable
+		if turn.Stopped(err) { // by a pause, which takes the seat out of its meets too ([Engine.leaveHeldMeets])
+			why = meet.ReasonPaused
+		}
+		e.leaveMeetOf(context.WithoutCancel(ctx), m.ID, handle, runID, why)
 	}
 }
 

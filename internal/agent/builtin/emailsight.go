@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -99,6 +101,9 @@ type EmailPast struct {
 	// ([executorkeep.EmailHeld]). BEFORE A TOOL HANDS ANY OUT: the kept session of a run that has them
 	// and doesn't say so would show them to everybody ([sandbox.PendingStore.HoldEmails]).
 	Holds func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+	// Words says on run's row that the words of the outsider that of names came with its work, just as
+	// early: whatever the run hands on goes by that row ([sandbox.PendingStore.HoldWords]).
+	Words func(ctx context.Context, run, of string) error
 }
 
 // sees is which of its agent's emails the turn sees in what tool shows of its past, or why tool shows nothing.
@@ -117,6 +122,34 @@ func undecided(tool, what string, err error) *tools.Result {
 	return &r
 }
 
+// OutsiderWrote reports whether somebody outside the company has written one of emails that its agent was
+// given, by which their words stand in that conversation. THE ONE ANSWER to that, as a turn there begins, as it
+// is shown an email, and as it wants to write one to somebody else.
+func OutsiderWrote(emails []email.Message) bool {
+	return slices.ContainsFunc(emails, func(m email.Message) bool {
+		return !m.Out && shownToAgent(m) && m.Party.Who == email.WhoOutsider
+	})
+}
+
+// comes has the words of the outsider that of names come with the turn's work, whose email tool is to hand out,
+// or says why tool can't go on. A TURN THAT IS ABOUT THEIR EMAIL AND WORKS FOR SOMEBODY ELSE hands them on from
+// then with all that it writes (ADR-0109): its row says so, and each call that it makes ([turnctx.OutsideWords]).
+// The outsider's own turn has them anyway, and one that they came with already said it.
+func (p EmailPast) comes(ctx context.Context, turn *turnctx.Turn, of, tool string) *tools.Result {
+	if have := turn.WordsOf(); turn.WorkingFor.IsOutsiders() || have == of || have == types.WordsUntold {
+		return nil
+	}
+	err := errNoEmailRow
+	if p.Words != nil && turn.OutsideWords != nil {
+		err = p.Words(ctx, turn.RunID, of)
+	}
+	if err != nil {
+		return unnoted(tool, err)
+	}
+	turn.OutsideWords.Came(of)
+	return nil
+}
+
 // hold says on the turn's row that it holds held too, or why tool can't go on. The conversation that an
 // email started says so by its own key.
 func (p EmailPast) hold(ctx context.Context, turn *turnctx.Turn, held executorkeep.EmailHeld, tool string) *tools.Result {
@@ -127,9 +160,14 @@ func (p EmailPast) hold(ctx context.Context, turn *turnctx.Turn, held executorke
 	if p.Holds != nil {
 		_, err = p.Holds(ctx, turn.RunID, held)
 	}
-	if err == nil {
-		return nil
+	if err != nil {
+		return unnoted(tool, err)
 	}
+	return nil
+}
+
+// unnoted is why tool does nothing now: the turn's row can't say what the turn would have of its agent's emails.
+func unnoted(tool string, err error) *tools.Result {
 	r := refusedBy(tools.RefusalUnavailable, err, tool+" did nothing: that this run holds emails could not be noted just now, "+
 		"and without that it gets none and sends none. Try again shortly.")
 	return &r

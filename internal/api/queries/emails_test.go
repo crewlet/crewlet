@@ -429,6 +429,13 @@ func TestEveryReasonIsSaidInASentence(t *testing.T) {
 			t.Errorf("an email of ours with the reason %q is told as %q", reason, s)
 		}
 	}
+	// NOBODY READS THAT AN EMAIL CAME BACK BESIDE THAT IT MAY HAVE ARRIVED: that was one copy of it.
+	for _, reason := range []string{book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid} {
+		back, one := said(email.Message{Out: true, State: email.StateUndelivered, Reason: reason}), said(email.Message{Out: true, State: email.StateUnsure, Reason: reason})
+		if rest, is := strings.CutPrefix(back, "It came back: "); !is || one != "One copy of it came back: "+rest {
+			t.Errorf("%s: of one that came back it says %q, and where another copy may have arrived %q", reason, back, one)
+		}
+	}
 	for _, line := range []string{"550 no such user", "451 4.7.1 come again later", "421", "550-no such user"} {
 		if s := said(email.Message{Out: true, State: email.StateWaiting, Reason: line}); s != "The other mail server said: "+line {
 			t.Errorf("their line %q is told as %q", line, s)

@@ -105,9 +105,13 @@
 //
 // A mail server that took an email can send it back later, with a notice that says why in a
 // code. The email is undelivered then and its agent is told, as if the server had said no at
-// once. NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
-// comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
-// given up but the one that the notice names.
+// once. The same where nobody had answered that copy: no second one goes then. BUT A NOTICE TAKES
+// BACK ONE COPY. Where another one may have arrived nobody can tell, so the email is unsure, and
+// its agent hears that once.
+//
+// NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
+// comes ([Returned]), only where a copy of that one may have arrived, and each notice once. No
+// address is given up but the one that the notice names.
 //
 // WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL. So no notice ends that one any
 // more, nor does their server's no to a second copy. Its news is for whoever asked for the email, and
@@ -136,6 +140,11 @@
 // whoever wrote them: that says nothing of who brought them, and there are as many copies as there are
 // domains that sign. One counts against nothing that its writer sent here himself, so three that are
 // stopped shut out more strays in the same name, and nothing else.
+//
+// WHOM THREE STOPPED EMAILS SHUT OUT IS COUNTED ANEW FOR EACH ONE THAT COMES, out of those that speak against
+// its writer as he stands by now. The last of the three only has a note that it is time to count. If the note
+// were the answer, the order of the three would decide whom they are held against, and for a week nobody could
+// take it back: not an agent that answers him at postmaster, not a colleague who writes from his domain.
 //
 // # Threads
 //

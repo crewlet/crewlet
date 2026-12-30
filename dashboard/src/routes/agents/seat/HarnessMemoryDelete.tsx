@@ -18,7 +18,7 @@ import { useState } from "react";
 import { Button } from "@crewlethq/ui";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { Modal } from "~/components/Modal.tsx";
-import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
+import { WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { useAct } from "~/lib/useAct.ts";
 
 /** What one delete names: a file, one entry of it where `entry` is set, or a
@@ -170,21 +170,13 @@ function DeleteMemoryDialog({
           <Button variant="secondary" onClick={onClose} disabled={write.busy}>
             Cancel
           </Button>
-          <WriteButton
-            write={write}
-            variant="danger"
-            showRefusal={false}
-            onPress={() => void submit()}
-          >
+          <WriteButton write={write} variant="danger" onPress={() => void submit()}>
             Delete
           </WriteButton>
         </>
       }
     >
-      <div className="col gap-3">
-        <p>{deleteMemoryWords(target)}</p>
-        <RefusalNote write={write} />
-      </div>
+      <p>{deleteMemoryWords(target)}</p>
     </Modal>
   );
 }

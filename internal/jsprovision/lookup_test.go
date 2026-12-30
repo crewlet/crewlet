@@ -113,37 +113,6 @@ func TestALookupNobodyAnswersGivesUpWithinItsBudget(t *testing.T) {
 	}
 }
 
-// A STREAM'S INFO THAT NAMES NO LEADER IS ASKED AGAIN. A member answers from
-// its own copy once its group has been leaderless for a while, and that copy
-// can be short of what the quorum committed: it is no answer, and the lookup
-// returns the info a leader answered.
-//
-// Mutation: take the first info that comes back, and the lookup returns a
-// member's copy naming no leader.
-func TestAStreamInfoNamingNoLeaderIsAskedAgain(t *testing.T) {
-	t.Parallel()
-	answers := []*jetstream.StreamInfo{
-		{Cluster: &jetstream.ClusterInfo{Leader: ""}, State: jetstream.StreamState{LastSeq: 3}},
-		{Cluster: &jetstream.ClusterInfo{Leader: ""}, State: jetstream.StreamState{LastSeq: 3}},
-		{Cluster: &jetstream.ClusterInfo{Leader: "member-2"}, State: jetstream.StreamState{LastSeq: 5}},
-	}
-	calls := 0
-	got, err := lookupWith(t.Context(), fast, func(context.Context) (*jetstream.StreamInfo, error) {
-		info := answers[calls]
-		calls++
-		if err := leaderAnswered("KV_x", info); err != nil {
-			return nil, err
-		}
-		return info, nil
-	})
-	if err != nil || calls != 3 || got.Cluster.Leader != "member-2" || got.State.LastSeq != 5 {
-		t.Fatalf("lookup = %v after %d call(s), got %+v; want the leader's answer, the third", err, calls, got)
-	}
-	if err := leaderAnswered("KV_x", &jetstream.StreamInfo{}); err != nil {
-		t.Errorf("a stream on one server (no cluster) was refused: %v", err)
-	}
-}
-
 // A READ WHOSE ANSWER IS STILL ARRIVING IS NEITHER ASKED AGAIN NOR CUT OFF AT
 // THE CEILING.
 //

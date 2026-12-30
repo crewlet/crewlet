@@ -112,7 +112,8 @@ func nobodyThere(kind email.Kind) string {
 		"none, tell whoever asked for it."
 }
 
-// taken is why an email may have arrived and no other copy of it goes. That none does is said beside it.
+// taken is why an email may have arrived and no other copy of it goes, or one that went came back. That none
+// goes is said beside it.
 func taken(why Why) string {
 	const once = "a mail server took all of it once, and gave no answer. "
 	switch why {
@@ -121,7 +122,13 @@ func taken(why Why) string {
 	case WhyTried:
 		return once + "It was tried for days beside that, and no mail server took it."
 	case WhyAddress:
-		return once + "At the next try the answer was that the address does not exist."
+		return once + "Another copy was refused or came back, since the address does not exist."
+	case WhyFull:
+		return once + "Another copy came back, since their inbox is full."
+	case WhySpam:
+		return once + "Another copy came back: a mail server on its way to them took it for spam, or has another rule against it."
+	case WhyUnsaid:
+		return once + "Another copy came back, and no reason was given that Crewlet can read."
 	case WhyUnfit:
 		return once + "Crewlet could not send it once more as it was written."
 	case WhyLeft:

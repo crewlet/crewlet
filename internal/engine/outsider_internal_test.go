@@ -113,12 +113,17 @@ func TestASystemsEmailIsItsAgentsOwnWork(t *testing.T) {
 }
 
 // turnOn is handle's turn on ev as its inbox holds it, described as the dispatch describes
-// one.
+// one, in a company whose book of emails is empty.
 func turnOn(t *testing.T, o *org.Organization, reg *notify.Registry, handle string, ev *events.Event) *turnctx.Turn {
 	t.Helper()
 	e := &Engine{}
-	e.notify.registry = reg
-	company := &Company{Org: o}
+	e.notify.registry, e.email.book = reg, newSharedBook()
+	return turnOf(t, e, &Company{Org: o}, handle, ev)
+}
+
+// turnOf is [turnOn] of company as e's dispatch describes one.
+func turnOf(t *testing.T, e *Engine, company *Company, handle string, ev *events.Event) *turnctx.Turn {
+	t.Helper()
 	evs := []*events.Event{ev}
 	req := Request{Handle: handle, Events: evs, RunID: statelog.NewOpID(time.Now(), ""),
 		ConversationKey: conversationIdentityOf(evs)}

@@ -96,8 +96,11 @@ var arrows = []Arrow{
 	{email.StateWaiting, email.StateUndelivered, VerbClaim, "it was tried too often"},
 	{email.StateWaiting, email.StateUnsure, VerbEnd, "a copy may have arrived, and the next one was refused, or nobody sends another"},
 	{email.StateWaiting, email.StateUnsure, VerbClaim, "a copy may have arrived, and nobody sends another"},
+	{email.StateWaiting, email.StateUndelivered, VerbTake, "nobody had answered the only copy that left, and it was sent back"},
 	{email.StateDelivered, email.StateUndelivered, VerbTake, "a mail server took it, could not deliver it and sent it back"},
-	{email.StateUnsure, email.StateUndelivered, VerbTake, "a copy of it had arrived, and was sent back"},
+	{email.StateDelivered, email.StateUnsure, VerbTake, "the copy that a mail server took was sent back, and an earlier one may have arrived"},
+	{email.StateUnsure, email.StateUndelivered, VerbTake, "the only copy that may have arrived was sent back"},
+	{email.StateUnsure, email.StateUnsure, VerbTake, "a copy of it was sent back, and another one may have arrived"},
 	{email.StateWaiting, email.StateDropped, VerbClaim, "the company's mail domain is another one by now"},
 	{email.StateStopped, email.StateStopped, VerbEnd, "its agent was told, or that wake was let go"},
 	{email.StateUndelivered, email.StateUndelivered, VerbEnd, "its agent was told, or that wake was let go"},
@@ -116,6 +119,7 @@ var arrows = []Arrow{
 	{email.StateChecking, "", VerbClaim, "it came to rest, and its agent has gone"},
 	{email.StateWaiting, "", VerbEnd, "it came to rest, and its agent has gone"},
 	{email.StateWaiting, "", VerbClaim, "it came to rest, and its agent has gone"},
+	{email.StateWaiting, "", VerbTake, "the only copy that left was sent back, and its agent has gone"},
 
 	// Whatever is deleted.
 	{email.StateRefused, "", VerbDelete, deleted},

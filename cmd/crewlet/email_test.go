@@ -144,11 +144,13 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 
 // THE STATUS SAYS WHETHER THERE IS EMAIL, EVERY REASON WHY NOT, WHO STOPPED IT, AND WHAT EACH
 // SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. Where most
-// tests wait for `address` it says so. What somebody wrote as the reason moves no terminal's cursor.
+// tests wait for `address` it says so, and of a server that the name has left that it needs no mending.
+// What somebody wrote as the reason moves no terminal's cursor.
 //
 // Mutation: print the first reason only, or the reason as it came, or count every open door; say of
-// a node that is no mail server, or of one that is asked everything, that more tests follow; leave out
-// that agents still get what was taken, or say what they write leaves where it waits.
+// a node that is no mail server, of one that is asked everything, or of one that the name leads past, that more
+// tests follow; leave out that agents still get what was taken, or say what they write leaves where it waits; leave
+// the reader to mend what the server lacks that the name leads past, or say that of the one it leads to.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -214,6 +216,23 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	n.status.Nodes[0].Server = false
 	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no server that runs now has the role `mail`. Start one") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
+	}
+	n.status.Nodes = []queries.EmailNode{
+		{Node: "node-a", Server: true, Said: true, State: coord.MailOpen, Tests: []coord.MailTest{
+			{Name: "address", Answer: coord.MailNo, Said: "Change the A entry."}, {Name: "lock", Answer: coord.MailYes}}},
+		{Node: "node-b", Server: true, Said: true, State: coord.MailOpen, Takes: true, Tests: []coord.MailTest{{Name: "address", Answer: coord.MailYes}}},
+		{Node: "node-c", Server: true, Said: true, State: coord.MailShut, Tests: []coord.MailTest{
+			{Name: "address", Answer: coord.MailNo, Said: "Change it so."}, {Name: "boxes_25", Answer: coord.MailYes}}}}
+	// Of one that nobody chose no other test follows either: they do where the name leads to none.
+	const leads = "  The mail server's name leads to \"node-b\", so nothing has to be mended here but a no of `boxes_25` or `lock`.\n"
+	out, err = n.run(t, "", "status")
+	for _, want := range []string{"Change the A entry.\n  yes         lock\n" + leads + "\nnode-b\n", "Change it so.\n  yes         boxes_25\n" + leads} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("of the servers that the name leads past the status doesn't say %q (%v):\n%s", want, err, out)
+		}
+	}
+	if strings.Count(out, "leads to") != 2 || strings.Contains(out, "The other tests follow") {
+		t.Errorf("beside a server that the name leads to the status says\n%s", out)
 	}
 }
 

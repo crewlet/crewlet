@@ -1031,7 +1031,7 @@ func TestAFleetWhoseStreamsNobodyListsIsSaid(t *testing.T) {
 		t.Errorf("an hour later the record is %+v, want it to stay %+v", again, since)
 	}
 	var raised statelog.Reading
-	f.raises.read(&config.Bootstrap{}, w.now, &raised)
+	f.raises.read(&config.Bootstrap{}, nil, w.now, &raised)
 	if len(raised.FleetSettingsWaiting) != 1 || raised.FleetSettingsWaiting[0].For != time.Hour {
 		t.Errorf("the holder raises %+v, want what waited for an hour", raised.FleetSettingsWaiting)
 	}
@@ -1330,7 +1330,7 @@ func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 			var r fleetSettingsRaises
 			r.saw(fleetWanted{over: tc.want}, tc.is, tc.held)
 			var out statelog.Reading
-			r.read(tc.own, now, &out)
+			r.read(tc.own, nil, now, &out)
 			if !slices.Equal(out.FleetSettingsWaiting, tc.waits) || !slices.Equal(out.FleetSettingsNotSet, tc.notSet) {
 				t.Errorf("it raises %+v and %+v, want %+v and %+v", out.FleetSettingsWaiting, out.FleetSettingsNotSet, tc.waits, tc.notSet)
 			}
@@ -1346,14 +1346,15 @@ func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 }
 
 // EVERY SETTING THAT THE WHOLE FLEET HAS ONE VALUE OF IS BROUGHT ABOUT, and nothing else is: one that a person could set and no
-// node carried out would be a promise.
+// node carried out would be a promise. Those that say where the files are another duty goes by
+// ([TestEverySettingOfWhereTheFilesAreIsGoneBy]).
 //
 // Mutations: take a row out of the table, or a setting out of config's list; leave a change of one unjudged.
 func TestEverySettingOfTheFleetIsBroughtAbout(t *testing.T) {
 	t.Parallel()
 	var want, got []string
 	for _, s := range config.Settings() {
-		if config.RuleOf(s.Path).Class == config.SettingFleet {
+		if config.RuleOf(s.Path).Class == config.SettingFleet && !config.OfFiles(s.Path) {
 			want = append(want, s.Path)
 		}
 	}

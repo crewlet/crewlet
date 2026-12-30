@@ -39,6 +39,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
@@ -528,84 +529,82 @@ export function DisconnectDialog({
       consequencesHeading="When you disconnect"
       consequences={module ? moduleConsequences : consequences}
       confirmLabel="Disconnect"
+      // ONE OF THESE AT A TIME: a press clears what the last one came to.
+      outcome={
+        <>
+          {/* NOT AN ERROR, so not the error banner. Something else is writing
+              at this surface — a reconcile tick, or an operator's own pass — or
+              the node met a condition a wait clears, and the disconnect has not
+              failed, it has not started yet. This dialog used to stop dead at
+              that refusal, which on a card covering three surfaces left the
+              tool half disconnected. */}
+          {waitingOn && !error && (
+            // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
+            // rather than either feedback mark: nothing has failed, and the next
+            // attempt is already scheduled.
+            <Callout variant="neutral">
+              <span>{waitWords(name, waitingOn)}</span>
+            </Callout>
+          )}
+
+          {error && bySettings && (
+            <Refused
+              variant="warning"
+              title="The company’s settings refused it"
+              action={
+                <a className="t-link" href={href(["settings", "config"])}>
+                  Open Configuration
+                </a>
+              }
+            >
+              {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
+              {marked(error)} Change the rule, then disconnect again.
+            </Refused>
+          )}
+
+          {error && !bySettings && (
+            <Refused
+              title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}
+              action={
+                // The way out of a teardown that can never succeed, offered only after one failed.
+                first ? undefined : (
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    onClick={() => void submit(true)}
+                    disabled={busy || reading}
+                  >
+                    Disconnect anyway
+                  </Button>
+                )
+              }
+            >
+              {asSentence(error)}
+              {!first && " Disconnecting anyway leaves anything still there for you to remove."}
+            </Refused>
+          )}
+
+          {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
+              Disconnect stays, since it stores none (every step is idempotent). */}
+          <Refused
+            variant="warning"
+            title="Couldn’t confirm the disconnect"
+            action={
+              <a className="t-link" href={href(["settings", "config"])}>
+                Open Configuration
+              </a>
+            }
+          >
+            {unconfirmed}
+          </Refused>
+        </>
+      }
     >
       {reading && (
         <Callout variant="neutral" role="status">
           {accountsRead === "reading"
             ? `Looking at what your agents have at ${name}…`
             : `Looking at what your company uses ${name} for…`}
-        </Callout>
-      )}
-
-      {/* NOT AN ERROR, so not the error banner. Something else is writing
-          at this surface — a reconcile tick, or an operator's own pass — or
-          the node met a condition a wait clears, and the disconnect has not
-          failed, it has not started yet. This dialog used to stop dead at
-          that refusal, which on a card covering three surfaces left the
-          tool half disconnected. */}
-      {waitingOn && !error && (
-        // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
-        // rather than either feedback mark: nothing has failed, and the next
-        // attempt is already scheduled.
-        <Callout variant="neutral">
-          <span>{waitWords(name, waitingOn)}</span>
-        </Callout>
-      )}
-
-      {error && bySettings && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="The company’s settings refused it"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
-          {marked(error)} Change the rule, then disconnect again.
-        </Callout>
-      )}
-
-      {error && !bySettings && (
-        <Callout
-          variant="danger"
-          role="alert"
-          title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}
-          action={
-            // The way out of a teardown that can never succeed, offered only after one failed.
-            first ? undefined : (
-              <Button
-                size="small"
-                variant="secondary"
-                onClick={() => void submit(true)}
-                disabled={busy || reading}
-              >
-                Disconnect anyway
-              </Button>
-            )
-          }
-        >
-          {asSentence(error)}
-          {!first && " Disconnecting anyway leaves anything still there for you to remove."}
-        </Callout>
-      )}
-
-      {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
-          Disconnect stays, since it stores none (every step is idempotent). */}
-      {unconfirmed && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="Couldn’t confirm the disconnect"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {unconfirmed}
         </Callout>
       )}
     </ConfirmModal>

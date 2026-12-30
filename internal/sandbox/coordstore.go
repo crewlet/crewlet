@@ -455,6 +455,9 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	existing.Repos = run.Repos
 	existing.CodeFloor, existing.CodeLaunch = run.CodeFloor, run.CodeLaunch
 	existing.CodeCeiling, existing.CodeWorkingFor = run.CodeCeiling, run.CodeWorkingFor
+	if len(existing.Repos) > 0 {
+		existing.CodeWorkingFor = existing.withItsWords(existing.CodeWorkingFor)
+	}
 	// THE BOX'S HOST STAYS WITH THE BOX: the row still names the previous
 	// job's box, on the node that launched it; the attach naming this job's
 	// box names this node. A row with no box names this job's node.
@@ -824,6 +827,19 @@ func (s *CoordStore) HoldEmails(ctx context.Context, turnID string, held executo
 		return "", fmt.Errorf("sandbox: record what run %s holds of emails: %w", turnID, err)
 	}
 	return all, nil
+}
+
+// HoldWords says whose words came with the turn's work. See the contract on
+// [PendingStore].
+func (s *CoordStore) HoldWords(ctx context.Context, turnID, of string) error {
+	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool { return run.AddWords(of) })
+	if err == nil && !found {
+		err = ErrRunGone
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: record whose words came with the work of run %s: %w", turnID, err)
+	}
+	return nil
 }
 
 // RecordMemoryTake puts what came of a take of launch's harness memory on the

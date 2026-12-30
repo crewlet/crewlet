@@ -313,16 +313,16 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // reanchor: it voids the generations strictly between from and cp's own, and a restored
 // one the lower-generation records after staleAfter (zero for no such rule). cp's [Opener]
 // is the generation record it appended, zero on a log that keeps none. keeps is
-// [ReanchorPlan.keeps].
+// [ReanchorPlan.keeps], and past is [tables.placeCursor]'s.
 //
 // NOT A FLAG ON setCursor: the applier's checkpoint leaves those rows alone, since a node
 // part-way through an abandoned generation keeps voiding it after a restart. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
 func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, row reanchorRow, keeps uint32,
-	now time.Time) error {
+	past uint64, now time.Time) error {
 
-	if err := t.placeCursor(ctx, tx, cp, now); err != nil {
+	if err := t.placeCursor(ctx, tx, cp, past, now); err != nil {
 		return err
 	}
 	row.opened, row.openerSeq, row.openerAt = cp.At.Generation, cp.Opener.Seq, cp.Opener.StoredAt
@@ -348,9 +348,11 @@ func (t tables) endReanchors(ctx context.Context, tx *sql.Tx, rows reanchorRows)
 }
 
 // followCursor writes the checkpoint cp of rows that go on into a generation already open, and
-// rows as every reanchor they stand after from here on ([Followed]).
-func (t tables) followCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, rows []reanchorRow, now time.Time) error {
-	if err := t.placeCursor(ctx, tx, cp, now); err != nil {
+// rows as every reanchor they stand after from here on ([Followed]). past is [tables.placeCursor]'s.
+func (t tables) followCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, rows []reanchorRow, past uint64,
+	now time.Time) error {
+
+	if err := t.placeCursor(ctx, tx, cp, past, now); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM statelog_reanchored WHERE stream = ?`, t.stream); err != nil {
@@ -364,9 +366,12 @@ func (t tables) followCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, row
 	return nil
 }
 
-// placeCursor writes the checkpoint cp over whatever stands there.
-func (t tables) placeCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, now time.Time) error {
-
+// placeCursor writes the checkpoint cp over whatever stands there, and removes what these rows left out from
+// sequence past on ([ReanchorDeps.leftOutPast]).
+func (t tables) placeCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, past uint64, now time.Time) error {
+	if err := t.dropLeftOut(ctx, tx, past); err != nil {
+		return err
+	}
 	p := cp.At
 	// A CREATED ROW STARTS WITH NO APPLIED FIELD (no row means nothing
 	// was ever applied on the stream); a replaced row keeps its own, since

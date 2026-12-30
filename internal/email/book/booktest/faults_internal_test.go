@@ -2,6 +2,7 @@ package booktest
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -15,14 +16,15 @@ import (
 
 var errDown = errors.New("the book can't be read")
 
-// failing is a view whose answers end after some.
+// failing is a view that gives some answers and no more, or fails once and goes on.
 type failing struct {
 	book.View
 	left int // how many answers it still gives
+	once bool
 }
 
 func (v *failing) fails() error {
-	if v.left--; v.left < 0 {
+	if v.left--; v.left == -1 || v.left < 0 && !v.once {
 		return errDown
 	}
 	return nil
@@ -66,7 +68,9 @@ func (v *failing) Blocked(address string) (string, error) {
 // WHAT CAN'T BE READ IS NEVER A YES, AND CHANGES NOTHING. Each verb is asked again and
 // again, and each time one more of its questions to the book is answered before the rest
 // fails. Until all of them are, there is an error, and neither a change nor a word about
-// the email with it.
+// the email with it. The same holds where one question alone fails: no later one hides it.
+//
+// Mutation: go on after an error in any of them.
 func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, func(_ *testing.T, l func() book.Limits) Book { return New(l) })
@@ -89,6 +93,11 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	left := fine(judged)
 	left.Gone = true
 	w.take(left)
+	w.stoppedAt("spam.example", "n1", "n2", "n3")
+	for i := range 2 {
+		w.take(says(w.mail(outsider(fmt.Sprintf("n%d@almost.example", i)), "ben"), email.WordSpam))
+	}
+	refused, third := w.mail(outsider("n4@spam.example"), "ben"), says(w.mail(outsider("n3@almost.example"), "ben"), email.WordSpam)
 
 	var change book.Change
 	var stands email.Standing
@@ -96,6 +105,14 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 		"look": func(v book.View, l book.Limits) (err error) { stands, err = book.Look(v, l, coming); return err },
 		"look at what has its word": func(v book.View, l book.Limits) (err error) {
 			stands, err = book.Look(v, l, again(judged))
+			return err
+		},
+		"look at one that is shut out": func(v book.View, l book.Limits) (err error) {
+			stands, err = book.Look(v, l, refused)
+			return err
+		},
+		"take the last of three": func(v book.View, l book.Limits) (err error) {
+			change, stands, err = book.Take(v, l, third)
 			return err
 		},
 		"take": func(v book.View, l book.Limits) (err error) {
@@ -191,23 +208,27 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 			return err
 		},
 	} {
-		for given := 0; ; given++ {
-			if change, stands = (book.Change{}), (email.Standing{}); given > 200 {
-				t.Fatalf("%s: it asks for ever", name)
-			}
-			err := verb(&failing{View: view{w.book.(*twin)}, left: given}, w.current())
-			if err == nil {
-				if given == 0 {
-					t.Errorf("%s: it never asked the book", name)
+		asks := 0
+		for _, once := range []bool{false, true} {
+			for given := 0; !once || given < asks; given++ {
+				if change, stands = (book.Change{}), (email.Standing{}); given > 200 {
+					t.Fatalf("%s: it asks for ever", name)
 				}
-				break
+				err := verb(&failing{View: view{w.book.(*twin)}, left: given, once: once}, w.current())
+				if err == nil && !once {
+					asks = given
+					break
+				}
+				if !errors.Is(err, errDown) {
+					t.Errorf("%s: after %d answers, once %v, the error is %v", name, given, once, err)
+				}
+				if !change.Empty() || !reflect.DeepEqual(stands, email.Standing{}) {
+					t.Errorf("%s: after %d answers, once %v, something is decided: %s, %d rows", name, given, once, words(stands), len(change.Rows))
+				}
 			}
-			if !errors.Is(err, errDown) {
-				t.Errorf("%s: with %d answers the error is %v", name, given, err)
-			}
-			if !change.Empty() || !reflect.DeepEqual(stands, email.Standing{}) {
-				t.Errorf("%s: with %d answers something is decided: %s, %d rows", name, given, words(stands), len(change.Rows))
-			}
+		}
+		if asks == 0 {
+			t.Errorf("%s: it never asked the book", name)
 		}
 	}
 }

@@ -33,7 +33,7 @@ test("a problems refusal whose answer carries a hint naming a route draws no rou
       "move each person to another human seat (PATCH /iam/people/{person} with seat) or " +
       "remove them, cancel an open invitation (DELETE /iam/invitations/{id}), then send the write again",
   };
-  const words = configRefusalWords(refusal, REREAD);
+  const words = configRefusalWords(refusal, REREAD, "write");
   expect(words).toEqual({
     message: "The seat @new-hire is held by an open invitation.",
     reload: false,
@@ -58,7 +58,7 @@ test("a problem's own words for a person are said in place of its line for an op
     code: "validation_error",
     hint: "The whole company is checked on every change.",
   };
-  expect(configRefusalWords(refusal, REREAD).message).toBe(refusal.problems[0]!.said);
+  expect(configRefusalWords(refusal, REREAD, "write").message).toBe(refusal.problems[0]!.said);
 });
 
 // A FEATURE THE COMPANY'S PLAN WITHHOLDS (ADR-0209) is said in the engine's
@@ -77,9 +77,43 @@ test("a withheld feature is said in the engine's words with its plan page, and n
     },
     fromEngine: true,
   });
-  expect(configRefusalWords(refusal, REREAD)).toEqual({
+  expect(configRefusalWords(refusal, REREAD, "write")).toEqual({
     message: "This feature is not part of this company's plan, so nothing was done.",
     reload: false,
     planPage: "https://console.example.com/plan?want=team_budgets",
   });
+});
+
+// ONLY A WRITE MAY HAVE LANDED. Reading the form's document and checking the change store nothing,
+// so a lost answer to either is certain news, and telling a reader to look first whether it landed
+// sends them to look for a change nobody sent. Mutation: word them alike, and two of these go red.
+test.each([
+  ["read", { message: "The engine did not answer. Reload to try again.", reload: true }],
+  ["check", { message: "The engine did not answer. Nothing was saved. Try again.", reload: false }],
+  [
+    "write",
+    {
+      message:
+        "The engine did not answer. The change may or may not have landed. Reload before trying again.",
+      reload: true,
+      unconfirmed: true,
+    },
+  ],
+] as const)("a %s nobody answered says what that leaves open", (asked, words) => {
+  const lost: ConfigRefusal = { kind: "unsettled", answered: false, detail: "", status: 0 };
+  expect(configRefusalWords(lost, REREAD, asked)).toEqual(words);
+});
+
+test("a write stored under a revision nobody confirmed is as open as one nobody answered", () => {
+  const stored: ConfigRefusal = {
+    kind: "unsettled",
+    answered: true,
+    detail: "",
+    status: 503,
+    storedRevisionId: "0198c2d0-7a11-7c3e-9f00-000000000001",
+    node: "node-1",
+  };
+  const words = configRefusalWords(stored, REREAD, "write");
+  expect(words.message).toMatch(/^The change was stored as revision 0198c2d0-7 on node node-1,/);
+  expect(words.unconfirmed).toBe(true);
 });

@@ -13,7 +13,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // THE FAILURE MARKS: which of a subscription's messages failed AS THEMSELVES,
@@ -47,12 +46,11 @@ func failureSubject(key attachKey, md *jetstream.MsgMetadata) string {
 	return failurePrefix + hex.EncodeToString(sum[:16])
 }
 
-// failureMarks is this client's handles on the marks stream, each opened
-// once: its leader's reads, and the stream to delete a mark through.
+// failureMarks is what this client asks the marks stream's leader through,
+// made once.
 type failureMarks struct {
 	mu     sync.Mutex
 	leader *jsapi.Leader
-	stream jetstream.Stream
 }
 
 // markFailure writes a mark on subject ([failureSubject]), acknowledged as
@@ -90,17 +88,17 @@ func (q *Queue) failureMarked(ctx context.Context, subject string) (uint64, bool
 // sequence, never by subject: this package removes a message no other way
 // (TestNothingPurgesPerSubject).
 func (q *Queue) clearFailure(ctx context.Context, seq uint64) error {
-	st, err := q.failureStream(ctx)
+	leader, err := q.failureLeader(ctx, failurePrefix+"stream")
 	if err != nil {
 		return err
 	}
-	if err := st.DeleteMsg(ctx, seq); err != nil {
+	if err := leader.Delete(ctx, seq); err != nil {
 		return fmt.Errorf("delete failure mark %d: %w", seq, q.brokerFailed(ctx, err))
 	}
 	return nil
 }
 
-// failureLeader is the marks stream's leader reads, opened once.
+// failureLeader asks the leader of the marks stream, which holds subject.
 func (q *Queue) failureLeader(ctx context.Context, subject string) (*jsapi.Leader, error) {
 	stream, err := q.streamFor(ctx, subject)
 	if err != nil {
@@ -116,34 +114,4 @@ func (q *Queue) failureLeader(ctx context.Context, subject string) (*jsapi.Leade
 		q.marks.leader = leader
 	}
 	return q.marks.leader, nil
-}
-
-// failureStream is a handle to the marks stream, opened once.
-func (q *Queue) failureStream(ctx context.Context) (jetstream.Stream, error) {
-	stream, err := q.streamFor(ctx, failurePrefix+"stream")
-	if err != nil {
-		return nil, err
-	}
-	q.marks.mu.Lock()
-	st := q.marks.stream
-	q.marks.mu.Unlock()
-	if st != nil {
-		return st, nil
-	}
-	// READ OUTSIDE THE LOCK, which [Queue.failureLeader] takes too: the read
-	// waits out an election up to its deadline, and a caller holding the lock
-	// meanwhile would hold every other to its own. Two first reads both
-	// answer the one stream, and the first stored is kept.
-	st, err = jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
-		return q.js.Stream(ctx, stream)
-	}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", stream, q.brokerFailed(ctx, err))
-	}
-	q.marks.mu.Lock()
-	defer q.marks.mu.Unlock()
-	if q.marks.stream == nil {
-		q.marks.stream = st
-	}
-	return q.marks.stream, nil
 }

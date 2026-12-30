@@ -52,8 +52,8 @@ func TestAJudgedWriteIsAskedAgainOnEveryFreshSnapshot(t *testing.T) {
 		"left the company"); !errors.Is(err, errMayNot) {
 		t.Fatalf("the write = %v, want its judge's refusal", err)
 	}
-	if len(asked) != 2 || asked[0] != 0 || asked[1] != 1 || reached[0] >= reached[1] {
-		t.Errorf("the judge read epochs %v on rows through %v, want 0 and then 1 on later rows", asked, reached)
+	if len(asked) != 2 || asked[0] != 0 || asked[1] == 0 || reached[0] >= reached[1] {
+		t.Errorf("the judge read epochs %v on rows through %v, want 0 and then the moved one on later rows", asked, reached)
 	}
 	rig.drain()
 	if row := rig.heldBy(person); row.Stage != iam.StageActive {
@@ -63,21 +63,33 @@ func TestAJudgedWriteIsAskedAgainOnEveryFreshSnapshot(t *testing.T) {
 
 // WHAT A SUSPENSION AND AN END OF EVERYBODY MOVED TO comes back with each, which a
 // node whose rows won't take the record holds sessions to. Mutation: answer the
-// value the decision read, and each is one short.
+// value the decision read, and each is the one before.
 func TestTakingAccessAwaySaysWhatItMovedTo(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
 	person := enrolForSessions(t, rig)
-	for want := uint64(1); want <= 2; want++ {
+	var epoch, generation uint64
+	for round := range 2 {
 		var suspended, everyone iamdomain.Ended
 		if err := rig.during(func() (err error) {
 			if suspended, err = rig.writer.Suspend(t.Context(), person, operationKey(), "a case"); err != nil {
 				return err
 			}
-			everyone, err = rig.writer.EndEveryone(t.Context(), operationKey(), "a case")
+			everyone, err = rig.writer.InvalidateAll(t.Context(), operationKey(), "a case")
 			return err
-		}); err != nil || suspended.Epoch != want || everyone.Generation != want {
-			t.Fatalf("round %d = %+v and %+v, %v", want, suspended, everyone, err)
+		}); err != nil {
+			t.Fatalf("round %d: %v", round, err)
 		}
+		rig.drain()
+		seen, err := rig.reader(t).Resolve(t.Context(), "", person)
+		if err != nil {
+			t.Fatalf("read the person after round %d: %v", round, err)
+		}
+		if suspended.Epoch <= epoch || suspended.Epoch != seen.Person.Epoch ||
+			everyone.Generation <= generation || everyone.Generation != seen.Generation {
+			t.Errorf("round %d says %d and %d after %d and %d, want the later ones these rows hold, %d and %d",
+				round, suspended.Epoch, everyone.Generation, epoch, generation, seen.Person.Epoch, seen.Generation)
+		}
+		epoch, generation = suspended.Epoch, everyone.Generation
 	}
 }

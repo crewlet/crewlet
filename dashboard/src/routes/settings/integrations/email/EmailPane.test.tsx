@@ -276,8 +276,23 @@ describe("while it waits, the top says whether email is taken and whether it lea
       [...ALL_THE_SAME, HELD],
     ],
     [
+      "no DNS server answers, without which nothing goes either way",
+      {
+        leaves: false,
+        nodes: [
+          server("node-a", {
+            takes: false,
+            sends: false,
+            tests: tests({ dns_answers: { answer: "cant_tell" } }),
+          }),
+        ],
+      },
+      ONE,
+      [NONE_TAKEN, HELD],
+    ],
+    [
       "nobody can say yet whether the way out is open",
-      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
+      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 6) })] },
       "Email is on, and nothing leaves yet",
       [...ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
     ],
@@ -441,7 +456,7 @@ describe("the form that sets email up", () => {
     expect(contact.getAttribute("aria-describedby")!.split(" ")).toContain(
       said.closest("[id]")!.id,
     );
-    expect(screen.getByText("Fix the fields marked above.")).toBeTruthy();
+    expect(screen.getByText("Fix what is marked above.")).toBeTruthy();
     expect(saves(calls)).toEqual([]);
   });
 
@@ -615,10 +630,17 @@ describe("the stop", () => {
     fireEvent.click(act);
     const dialog = await screen.findByRole("alertdialog", { name: "Stop email on every server?" });
     expect(dialog.textContent).toContain(KEEPS);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    const stop = within(dialog).getByRole("button", { name: "Stop email" });
+    stop.focus();
+    fireEvent.click(stop);
     expect(await screen.findByText("Write why, for whoever finds email stopped.")).toBeTruthy();
-    type(within(dialog).getByRole("textbox", { name: "Why" }), " a trial ");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    const foot = dialog.querySelector(".modal-outcome")!;
+    expect(foot.textContent).toBe("Email wasn’t stoppedFix what is marked above.");
+    const why = within(dialog).getByRole("textbox", { name: "Why" });
+    await waitFor(() => expect(document.activeElement).toBe(why));
+    type(why, " a trial ");
+    expect(foot.textContent).toBe("");
+    fireEvent.click(stop);
     // THE ENGINE STILL ANSWERS THAT EMAIL IS ON, for some seconds: the page doesn't.
     expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
     expect(calls.filter((c) => c.path === "/email/stop").map((c) => c.body)).toEqual([
@@ -1058,9 +1080,9 @@ test("what the engine raises of email stands on its page, by the server it is ab
               {
                 kind: "email_not_taken",
                 since: STOP.at,
-                title: "Emails to your agents are turned away",
+                title: "Emails to your agents don't arrive",
                 person:
-                  "People who write to your agents get no answer for now, because their emails are turned away.",
+                  "People who write to your agents get no answer for now, because their emails don't arrive.",
               },
               { kind: "wal_large", since: STOP.at, title: "Another matter", person: "Not here." },
             ],
@@ -1070,7 +1092,7 @@ test("what the engine raises of email stands on its page, by the server it is ab
     },
     { hash: "#/company/integrations/email", org: ORG },
   );
-  expect(await screen.findByText(/^Emails to your agents are turned away/)).toBeTruthy();
+  expect(await screen.findByText(/^Emails to your agents don't arrive/)).toBeTruthy();
   expect(screen.queryByText("Another matter")).toBeNull();
 });
 

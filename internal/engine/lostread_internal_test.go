@@ -140,7 +140,7 @@ func writesIdentity(t *testing.T, e *Engine, op string) {
 	t.Helper()
 	w, err := e.IAMWriter().InvalidateAll(t.Context(), statelog.NewOpID(time.Now(), op), op)
 	if err == nil {
-		err = e.WaitReached(t.Context(), w.Position)
+		err = e.WaitReached(t.Context(), w.Result.Position)
 	}
 	if err != nil {
 		t.Fatalf("a write to the identity log: %v", err)

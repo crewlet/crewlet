@@ -81,6 +81,14 @@ func consumerManager(on string) []string {
 	return ms
 }
 
+// firstAnswer is the client's requests for what a stream is and holds, which each
+// take the first member's answer: that of one whose copy stopped while it led,
+// which names no leader, before the leader's (internal/jsapi's LookupStreamWith).
+var firstAnswer = map[string]bool{
+	"jetstream.StreamManager.Stream": true, "jetstream.Stream.Info": true,
+	"jetstream.KeyValue.Status": true, "jetstream.ObjectStore.Status": true,
+}
+
 // Marker is the comment that names a request's bound where the gate cannot
 // see one ([Scan]).
 const Marker = "//metaterm:bound"
@@ -99,6 +107,9 @@ func (s Site) String() string { return fmt.Sprintf("%s:%d: %s", s.File, s.Line, 
 type Report struct {
 	Sites   []Site
 	Refused []string
+	// FirstAnswers is every request that takes the first member's answer for
+	// its stream's ([firstAnswer]), under a term or not.
+	FirstAnswers []Site
 	// Packages is how many packages were judged, so a walk that judged none
 	// cannot pass.
 	Packages int
@@ -199,7 +210,7 @@ func (s *scanner) file(info *types.Info, f *ast.File, rel string, src []byte) {
 		}
 		stack, covered = append(stack, n), append(covered, inside)
 		sel, ok := n.(*ast.SelectorExpr)
-		if !ok || inside {
+		if !ok {
 			return true
 		}
 		method, ok := s.counted(info, sel)
@@ -207,6 +218,12 @@ func (s *scanner) file(info *types.Info, f *ast.File, rel string, src []byte) {
 			return true
 		}
 		line := s.fset.Position(sel.Sel.Pos()).Line
+		if firstAnswer[method] {
+			s.report.FirstAnswers = append(s.report.FirstAnswers, Site{File: rel, Line: line, Method: method})
+		}
+		if inside {
+			return true
+		}
 		if m := markers[line]; m != nil {
 			m.covered = true
 			return true

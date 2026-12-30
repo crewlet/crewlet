@@ -775,7 +775,7 @@ func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, er
 		}
 		err = end(&r, by, o)
 	case email.StateRewrite, email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped:
-		err = d.endTold(&r, o)
+		err = d.endTold(&r, by, o)
 	default:
 		err = email.ErrLost
 	}
@@ -930,21 +930,20 @@ func (l Limits) forward(due, sooner time.Time) time.Time {
 
 func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 	arrived := o.State == email.StateDelivered && r.Tries > 0
-	switch {
-	case arrived:
-	case by == "" || r.By != by:
-		return email.ErrLost
-	default: // one that nobody said had arrived, and an earlier copy did
-		if arrived, err = d.theyHave(*r); err != nil {
+	if !arrived {
+		if by == "" || r.By != by {
+			return email.ErrLost
+		}
+		if r.Leaving && !o.Unsure {
+			r.Copies-- // they answered, so this one did not arrive
+		}
+		if arrived, err = d.theyHave(*r); err != nil { // but an earlier copy may have
 			return err
 		}
 	}
 	if arrived {
 		r.Reason, r.By, r.Leaving, r.Due = "", "", false, time.Time{}
 		return d.step(r, email.StateDelivered)
-	}
-	if r.Leaving && !o.Unsure {
-		r.Copies-- // they answered, so this one did not arrive
 	}
 	r.By, r.Leaving, r.Reason = "", false, textcut.Within(o.Reason, maxReason)
 	switch {
@@ -963,8 +962,10 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 	return d.step(r, email.StateWaiting)
 }
 
-func (d *decision) endTold(r *Row, o email.Outcome) error {
+func (d *decision) endTold(r *Row, by string, o email.Outcome) error {
 	switch {
+	case by != "": // whose try or check was over before he said so, and who told its agent nothing
+		return email.ErrLost
 	case o.State == r.State && o.Again:
 		r.Told, r.Due = false, d.l.Now.Add(SentAgainAfter)
 		return d.step(r, r.State)

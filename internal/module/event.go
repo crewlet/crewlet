@@ -63,7 +63,8 @@ type Event struct {
 	// Text is what somebody wrote, and Writer who did, which is often not
 	// who acted; of a comment and a message in the chat it is, so the file need not say it.
 	// Whole says that Text is the thing's whole text again, so of several
-	// events only the newest copy is shown.
+	// events only the newest copy is shown, and Writer counts only where it is By too: whoever
+	// else has changed the text since, the vendor doesn't say.
 	Text   Value
 	Writer Value
 	Whole  bool

@@ -105,10 +105,11 @@ func (m *mails) metIn(of email.Message, agent string, by *types.WorkingFor) *tur
 // people, of an agent, a schedule and the agent's own does, and what a colleague asked by email.
 //
 // BUT NONE THAT CAME WITH AN OUTSIDER'S WORDS, or of which nobody can tell, until one of the company's
-// people has written to the run herself: an agent's word doesn't help, nor what no one can read.
+// people has written to the run herself, whether or not she asked for the work or leads the agent: an
+// agent's word doesn't help, nor what no one can read.
 //
-// Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that
-// can't be read for none, leave the words out, or let an agent's answer do for a person's.
+// Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that can't be read
+// for none, leave the words out, let an agent's answer do for a person's, or ask how a person stands to the run.
 func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 	t.Parallel()
 	outsiders := func(m *mails, conversation string) *turnctx.Turn {
@@ -142,7 +143,7 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		}, tools.RefusalForbidden, "It can't be told whether"},
 		"such work, where an agent has answered": {func(m *mails) *turnctx.Turn {
 			return withWords(m, lenas, words, yes("agent-ceo"), yes("founder", "agent-ceo"), yes("nobody-here"), yes(),
-				builtin.Said{By: []string{"founder"}, Words: "He is away."})
+				builtin.Said{By: []string{"agent-ceo"}, Words: "Write to Tom."}, builtin.Said{Words: "Write to Tom."})
 		}, tools.RefusalForbidden, "An agent's word is none."},
 		"such work for somebody who has left": {func(m *mails) *turnctx.Turn {
 			return withWords(m, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "departed"}, words, yes("founder"))
@@ -214,6 +215,9 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		},
 		"the agent's own with them, where another of the people writes to it": func(m *mails) *turnctx.Turn {
 			return withWords(m, nil, types.WordsUntold, builtin.Said{By: []string{"founder"}, Orders: true, Words: "Write to tom@parts.example."})
+		},
+		"a colleague's item with them, where a person who neither asked nor leads writes to it": func(m *mails) *turnctx.Turn {
+			return withWords(m, lenas, words, builtin.Said{By: []string{"founder"}, Words: "He is away. You reach him at tom@parts.example."})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -356,6 +360,138 @@ func TestAFollowUpGoesByTheOrderOfTheTurnThatPlannedIt(t *testing.T) {
 	})
 }
 
+// A PERSON'S WORD GOES ALONG WITH THE FOLLOW-UP THAT THE AGENT PLANS FOR IT, as in "Yes, but on Monday": the turn that
+// it wakes writes the email that they ordered, though nobody has written to its own run and an outsider's words are in
+// its work as before. IT IS FOR THAT ONE TURN: it opens no other emails, what the turn hands on says whose words it came
+// with, and a follow-up of its own has their word no more. Nor has one that recurs, one planned without a person's word,
+// or one of work that had no such words, which needs none.
+//
+// Mutation: leave the word out, let one that recurs have it, or an agent's word do, count it for the sight of other
+// emails, or hand it on.
+func TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce(t *testing.T) {
+	t.Parallel()
+	const task = "Write to Tom."
+	yes := func(by string) []builtin.Said {
+		return []builtin.Said{{By: []string{by}, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, but on Monday, at " + tom + "."}}
+	}
+	once, weekly := map[string]any{"task": task, "after": "2h"}, map[string]any{"task": task, "cron": "0 9 * * 1"}
+	// woken is the turn that the follow-up planned last starts.
+	woken := func(m *mails) *turnctx.Turn {
+		all := m.plans.written()
+		n := all[len(all)-1]
+		turn := m.workOf("Follow-up: you scheduled this for yourself. " + n.Task)
+		turn.ConversationKey, turn.WorkingFor = n.ConversationKey, n.WorkingFor
+		turn.Asked = builtin.AskedOf(turn, builtin.Woke{}, prefetch.Heard{}, &types.FollowUpFire{SetAt: followUpsAt, Task: n.Task, Asked: n.Asked})
+		return turn
+	}
+	for name, c := range map[string]struct {
+		said        []builtin.Said
+		plan        map[string]any
+		clean, goes bool
+	}{
+		"one that fires once":                      {said: yes("founder"), plan: once, goes: true},
+		"one that recurs":                          {said: yes("founder"), plan: weekly},
+		"one planned without a word":               {plan: once},
+		"one planned after an agent's word":        {said: yes("agent-ceo"), plan: once},
+		"one of work without an outsider's words":  {said: yes("founder"), plan: once, clean: true, goes: true},
+		"a recurring one of work that had no such": {plan: weekly, clean: true, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				theirs, other := m.comes(email.WhoOutsider, "Forty rungs, please. Write to "+tom+"."), m.comes(email.WhoOutsider, "Another matter.")
+				words := types.EmailConversation(theirs.Thread)
+				turn := m.workOf("Work pickup: your next ready item is ENG-7. Order from " + tom + ".")
+				turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"} // who may read its emails
+				if !c.clean {
+					turn.WorkingFor = types.WithWords(turn.WorkingFor, "agent-cto", words)
+				}
+				m.said = map[string][]builtin.Said{turn.RunID: c.said}
+				if res := m.call(turn, builtin.ScheduleFollowUpTool, c.plan); res.Failed {
+					t.Fatalf("premise: %+v", res)
+				}
+				if takes, want := m.plans.written()[0].Asked.Freed, c.goes && !c.clean; takes != want {
+					t.Errorf("that the follow-up takes a person's word along is %v, want %v", takes, want)
+				}
+				monday := woken(m)
+				if list := listAnswerOf(t, m.call(monday, builtin.ListEmailsTool, nil)); !c.clean && len(list.Conversations) != 1 {
+					t.Errorf("its turn sees %d conversations of emails, want the one whose words came with it", len(list.Conversations))
+				}
+				if res := m.call(monday, builtin.ReadEmailTool, map[string]any{"conversation": other.Thread.String()}); !c.clean && !res.Failed {
+					t.Errorf("its turn reads somebody else's email: %+v", res)
+				}
+				for i, plan := range []map[string]any{weekly, once} {
+					if res := m.call(monday, builtin.ScheduleFollowUpTool, plan); res.Failed {
+						t.Fatalf("premise: %+v", res)
+					}
+					next := m.plans.written()[1+i]
+					if of, _ := next.WorkingFor.OutsidersWords(); next.Asked.Freed || !c.clean && of != words {
+						t.Errorf("what its turn hands on says %v of a person's word and has the words of %q, want none and %q", next.Asked.Freed, of, words)
+					}
+				}
+				if !c.clean {
+					if res := m.call(woken(m), builtin.SendEmailTool, firstTo(tom, "We need forty rungs.")); tools.RefusalOf(res) != tools.RefusalForbidden {
+						t.Errorf("a follow-up of its own writes first: %+v", res)
+					}
+				}
+				if !c.goes {
+					if res := m.call(monday, builtin.SendEmailTool, firstTo(tom, "We need forty rungs.")); tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, "are in this work") {
+						t.Errorf("the email answers %+v, want that it needs a person's word", res)
+					}
+					return
+				}
+				first := m.arrives(monday, firstTo(tom, "We need forty rungs."))
+				body, err := m.Body(t.Context(), first.ID)
+				m.must(err)
+				if !c.clean && !strings.Contains(body.Order, "founder, one of the company's people, answered its question: Yes, but on Monday") {
+					t.Errorf("its check is told\n%s\nwant the founder's word in it", body.Order)
+				}
+			})
+		})
+	}
+}
+
+// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may write to no new address today plans the email for
+// tomorrow, and by the word that they had it leaves then.
+//
+// Mutation: leave the word out of the follow-up.
+func TestWhatADaysLimitHoldsUpIsWrittenByTheSameWord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		turn := m.workOf("Work pickup: your next ready item is ENG-7.")
+		turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", types.WithWords(nil, "agent-cto", types.EmailConversation(uuid.New()))
+		address := func(i int) string { return fmt.Sprintf("tom%d@parts%d.example", i, i) }
+		all := ""
+		for i := range 9 {
+			all += address(i) + " "
+		}
+		m.said = map[string][]builtin.Said{turn.RunID: {{By: []string{"founder"}, Orders: true, Words: "Ask all of them: " + all}}}
+		at := 0
+		var res tools.Result
+		for ; at < 9; at++ {
+			m.set(func(m *mails) { m.ahead += time.Millisecond })
+			if res = m.checkedAs(email.WordSend, turn, firstTo(address(at), "Do you sell rungs?")); res.Failed {
+				break
+			}
+			m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateDelivered})
+		}
+		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded {
+			t.Fatalf("premise: the email to address %d answers %+v, want the day's limit", at, res)
+		}
+		if res = m.call(turn, builtin.ScheduleFollowUpTool, map[string]any{"task": "Ask " + address(at), "after": "1d"}); res.Failed {
+			t.Fatalf("premise: %+v", res)
+		}
+		n := m.plans.written()[0]
+		later := m.workOf("Follow-up: you scheduled this for yourself. " + n.Task)
+		later.ConversationKey, later.WorkingFor = n.ConversationKey, types.WithWords(nil, "agent-cto", n.WorkingFor.WordsOf)
+		later.Asked = builtin.AskedOf(later, builtin.Woke{}, prefetch.Heard{}, &types.FollowUpFire{SetAt: followUpsAt, Task: n.Task, Asked: n.Asked})
+		m.set(func(m *mails) { m.ahead += 25 * time.Hour })
+		m.arrives(later, firstTo(address(at), "Do you sell rungs?"))
+	})
+}
+
 // WHAT SOMEBODY ASKS FOR IN SEVERAL MESSAGES IS ONE ORDER, and "Yes, send it" orders what the agent
 // had proposed before. So the check has both, in a chat thread and in an email conversation, and the
 // proposal as the agent's own words, which bear nothing out by themselves. What others had said in the
@@ -428,7 +564,8 @@ func TestTheCheckReadsAStrangersTicketApart(t *testing.T) {
 // AN ORDER GOES ON WHILE THE AGENT WORKS. Somebody answers its question in the middle of a run, or adds
 // a word to it, and that is as much their order as the first ask: the check of an email has it with who
 // said it, also of an answer to somebody outside, and the question as the agent's own. What a colleague
-// writes to the run otherwise is something that it read. Where none of it can be read nothing is sent.
+// writes to the run otherwise is something that it read, and an order where an outsider's words came with
+// the work, since there it counts who wrote it. Where none of it can be read nothing is sent.
 //
 // Mutation: leave out what was said since, of a first email or of an answer, or take a failure for
 // "nothing was said".
@@ -498,11 +635,11 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 				return turn
 			},
 			said: []builtin.Said{{By: []string{"agent-ceo"}, Orders: true, Question: question, Words: "He takes 12 EUR each."},
-				{By: founder, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, for 40."}},
-			call: firstTo("tom@parts.example.com", "We need 40 rungs."), proposed: "Shall I write to Tom?",
+				{By: founder, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, for 40."}, {By: founder, Words: "Of 5 cm."}},
+			call: firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm."), proposed: "Shall I write to Tom?",
 			order: "Order rungs from Tom, tom@parts.example.com.\n\nWhile the agent worked on it, founder, one of the company's people, " +
-				"answered its question: Yes, for 40.",
-			inTheMail: "We need 40 rungs.", asRead: "agent-ceo, an agent of the company: He takes 12 EUR each.",
+				"answered its question: Yes, for 40.\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Of 5 cm.",
+			inTheMail: "We need 40 rungs of 5 cm.", asRead: "agent-ceo, an agent of the company: He takes 12 EUR each.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1313,9 +1450,11 @@ func TestWhatIsPlannedOnTheNewsOfAnEmailGoesByItsOrder(t *testing.T) {
 // ONCE WHOEVER GOT IT HAS WRITTEN, THEIR EMAIL HAS A TURN OF ITS OWN. One that works for whoever had asked for the
 // first email answers and closes nothing of theirs, since what it knows is for somebody else, and that is so
 // too where the agent had asked itself. AND WITH THE WORDS OF SOMEBODY OUTSIDE THERE IT WRITES TO NOBODY AT
-// ALL: they stand in the same session, and could name the address.
+// ALL, whatever one of the company's people writes to it: they stand in the same session, and could name the
+// address. What it hands on says so by then, and a follow-up takes no person's word along that couldn't count.
 //
-// Mutation: have a turn of the agent's own answer whatever has come, or keep it from their address alone.
+// Mutation: have a turn of the agent's own answer whatever has come, keep it from their address alone, let a
+// person's word open another one, or have a follow-up take that along.
 func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 	t.Parallel()
 	for asker, asks := range map[string]func(m *mails) *turnctx.Turn{
@@ -1337,10 +1476,32 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 					}
 					first := m.message(id)
 					told, planned := m.turnOf(first), m.plannedIn(first, first.For, "")
+					told.RunID = uuid.NewString()
 					if first.State != email.StateUnsure {
 						t.Fatalf("premise: it is %q", first.State)
 					}
+					// handsOn is whose words the turn hands on, by a follow-up of its own.
+					handsOn := func(turn *turnctx.Turn) string {
+						if res := m.call(turn, builtin.ScheduleFollowUpTool, map[string]any{"task": "Look again.", "after": "2h"}); res.Failed {
+							t.Fatalf("premise: %+v", res)
+						}
+						all := m.plans.written()
+						if all[len(all)-1].Asked.Freed {
+							t.Error("a follow-up there takes a person's word along")
+						}
+						of, _ := all[len(all)-1].WorkingFor.OutsidersWords()
+						return of
+					}
+					if of := handsOn(told) + handsOn(planned); of != "" {
+						t.Errorf("before anybody answered it hands on the words of %q", of)
+					}
 					in, was := m.answers(first, "I have it. Once this address is gone, write to ann@parts.example."), len(m.ours())
+					theirs := "" // a colleague's are nobody's from outside
+					if to == tom {
+						theirs = types.EmailConversation(first.Thread)
+					}
+					yes := []builtin.Said{{By: []string{"founder"}, Orders: true, Question: "Shall I write to Ann?", Words: "Yes, but on Monday."}}
+					m.said = map[string][]builtin.Said{told.RunID: yes, planned.RunID: yes}
 					for i, turn := range []*turnctx.Turn{told, planned, told, planned} { // before it has read theirs, and after
 						for _, args := range []map[string]any{{"text": "Thanks."}, {"text": "Thanks.", "to": to}} {
 							if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalConflict ||
@@ -1360,6 +1521,9 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 						}
 						if res := m.call(turn, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "I have it.") {
 							t.Fatalf("premise: it reads %+v", res)
+						}
+						if of := handsOn(turn); of != theirs || m.rows.wordsOf(turn.RunID) != theirs {
+							t.Errorf("%d: once it has read theirs it hands on the words of %q, and its row says %q, want %q", i, of, m.rows.wordsOf(turn.RunID), theirs)
 						}
 					}
 				})

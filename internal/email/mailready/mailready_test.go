@@ -756,9 +756,11 @@ func TestTheEntriesMeanTheServersThatWereChosen(t *testing.T) {
 // lead to hears where email goes instead, which is no fault: another one may be the mail server.
 // Where its own address isn't known, nor what the world is told, nobody can tell. Whoever has a load
 // balancer hears that the entry may stand, which leads there: the one that is asked for would lead the
-// company's email past it.
+// company's email past it. Whatever the answer is it has where the name points to, and says where nobody
+// answered: what was heard before may still be so.
 //
-// Mutation: ask for the key, take an address that isn't known for another one, or leave the load balancer out.
+// Mutation: ask for the key, take an address that isn't known for another one, leave the load balancer out, or
+// say of any "can't tell" that nobody answered.
 func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 	t.Parallel()
 	const no, cantTell, yes = coord.MailNo, coord.MailCantTell, coord.MailYes
@@ -788,6 +790,13 @@ func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 			if !strings.Contains(got.Said, words) {
 				t.Errorf("%s: it doesn't say %q: %s", name, words, got.Said)
 			}
+		}
+		var points []string
+		for _, a := range got.At {
+			points = append(points, a.String())
+		}
+		if !slices.Equal(points, c.dns.has["A "+theMX]) || got.Unheard != (c.dns.silent != nil) {
+			t.Errorf("%s: it points to %q, and nobody answered: %t", name, points, got.Unheard)
 		}
 	}
 }

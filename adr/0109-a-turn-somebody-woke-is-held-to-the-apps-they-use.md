@@ -166,6 +166,16 @@
   - `internal/emailwake.TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt`
   - `internal/engine.TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt`
   - `internal/engine.TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt`
+  - `internal/engine.TestATurnCarriesTheWordsThatStandInItsConversation`
+  - `internal/engine.TestATurnWhoseWordsNobodyCanTellDoesNotBegin`
+  - `internal/engine.TestAnAnswerThatCameWhileARunWasOutStandsInWhatFollows`
+  - `internal/agent/builtin.TestAnAnswerComesWithTheWorkThatIsShownIt`
+  - `internal/engine.TestAMeetHearsNoWordsThatCameToARunSinceItJoined`
+  - `internal/engine.TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded`
+  - `internal/engine.TestAChoiceOfAnApprovalOpensNoOtherEmails`
+  - `internal/agent/builtin.TestAnOutsidersWorkWritesFirstToNobodyOutside`
+  - `internal/agent/builtin.TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce`
+  - `internal/engine.TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -749,8 +759,32 @@ whether an outsider's words are in a piece of work, for the outsider's own and f
 
 It rides wherever the carrier does. An agent's own work with such words, which carried nobody, carries
 that agent's seat. Such work joins no run without them, and is no order there, as an outsider's isn't.
-In a run that has them only the company's people order: what one of them writes to it lets it write
-first, and what an agent writes there is something it read.
+In a run that has them only the company's people order, whichever of them it is: what one writes to it
+lets it write first, and what an agent writes there is something it read. In the outsider's own
+conversation it writes to nobody else, whatever anybody writes to it. What somebody chooses of an
+approval is no word (`sandbox.LeadAnswer.Chosen`): it lets one call, step or plan go on, or stops it. Nor
+is what a delegate or the engine says with their choice.
+
+**In an email's conversation the book of emails says it.** A turn there that works for a colleague, or
+for the agent itself, goes on with what stands in it. So its own carrier takes the words of the outsider
+on the other side once the book holds an email of theirs (`builtin.OutsiderWrote`): as the turn begins,
+as it goes on after a wait, and for an answer that comes while it works before a tool shows it
+(`sandbox.PendingStore.HoldWords`). All that it hands on follows from that one carrier, and a meet that
+its run joined without them hears it no more (`builtin.MeetRefusedApart`). Before anybody has answered
+there are no such words, or the news of a wrong address could not be acted on.
+
+Where the book can't be read, a turn that doesn't have them yet doesn't begin, since each of its hand-ons
+would have to be refused. That is the node's failure whatever its cause: what woke the turn comes again as
+often as after any other one, and is then kept for a replay. A seat that a meet started leaves the meet.
+
+Another agent works in that conversation where a meet brought it in. No tool shows it the emails, so it has
+the words that it was handed and no others: those that its wake's carrier says, and those that its own runs
+had that are over (`sandbox.PendingStore.RunsOver`), since it may go on with the session of one.
+
+**A person's word goes along with a follow-up that fires once** (`types.Asked.Freed`), since nobody can
+write to its turn before that runs. It counts for that turn alone, for the emails that it begins and not
+for what it may see. By one that recurs a single word would hold for weeks, and from the outsider's own
+conversation none goes along, since there it frees nobody.
 
 **One of the company's people ends it, and nobody else.** Words are on an item from whatever an agent
 wrote on it with them, but a mark, such as its status or the day it is due, until a person writes on
@@ -765,13 +799,24 @@ in the notice of every later change, whoever makes that one. A notice says it of
 the colleague wrote or did is still their order.
 
 **In an app of somebody else's the engine looks it up.** A notice from there names the agent that
-wrote and no work. As it is delivered, the engine asks which runs that agent had that may have written
-it, begun by then and not stopped before, and the turn takes the words of any of them
-(`notify.Options.WordsBetween`): which of several runs wrote, no app says. Who wrote is the one account
-that the notice names, never the name beside it, which anybody gives themselves there
-(`notify.CausedBy`). Where it cannot be told, because no run of then is known, the read failed or two
-runs had two outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody
-first.
+wrote and no work. As it is delivered, the engine asks which runs that agent had when it may have been
+written, begun by then and not stopped before, and the turn takes the words of any of them
+(`notify.Options.WordsBetween`): which of several runs wrote, no app says. A comment or a message was
+written shortly before the instant that the app gives. Any other event may have come after it, since an
+app can date one by a change before it, as it does a ticket that is moved, so that one is asked about
+from there to its arrival. Where the app gives no instant, it is any time in the days in which it may
+still deliver (`notify.Sequenced.Written`). Who wrote is the one account that the notice names, never the
+name beside it, which anybody gives themselves there (`notify.CausedBy`). Where it cannot be told, because
+the notice names nobody, no run of then is known, the read failed or two runs had two outsiders' words,
+the turn starts and says so (`types.WordsUntold`), and writes to nobody first.
+
+**What that says holds for what the one who acted wrote, and for nothing else there.** A ticket's text
+may have been changed by anybody since it was opened, so a module's file names no writer for it in a later
+notice ([`whole`](../docs/reference/module-format.md#events)), and one that it names all the same counts
+only where they are who acted. Only what whoever acted wrote is an order (`notify.SalientMessage.ByActor`).
+Of an agent that is a comment or a message alone (`notify.SalientMessage.Said`): what is asked is which work
+it had as it acted, and its ticket may be older. What another of the company's agents said earlier in a chat
+there is no order either, since the app doesn't say whom it wrote for (`notify.Message.WorkingForUntold`).
 
 **A run with such words is still known once it is over**, since a notice may come after the run's record
 is gone. Its ending keeps, before that, whose words they were and between when the run may have written
@@ -783,12 +828,13 @@ An agent's own act there whose outcome comes later, such as a failed check of wh
 say when it was made. It takes the words of a run whose record is still there, however long ago that
 began or stopped, and of none that is over: each one of that week would answer for it.
 
-**What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, and the
-outcome of its act in an app of somebody else's once the run that acted is over. That is something it
-read, and the check of what leaves is told so.
+**What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, an older
+email that it looks up, and the outcome of its act in an app of somebody else's once the run that acted
+is over. That is something it read, and the check of what leaves is told so.
 
 **During a roll** an older node keeps back a record that carries the field, and hands its wake on, as
-with every field it does not read. What it writes itself says nothing of the words.
+with every field it does not read. What it writes itself says nothing of the words. A person's word is
+left off a follow-up while a node doesn't read it, and its turn then asks once more.
 
 **Making the whole pickup the outsider's was refused**: their colleague could be asked nothing in work
 that is theirs, and their apps would bound it no more.

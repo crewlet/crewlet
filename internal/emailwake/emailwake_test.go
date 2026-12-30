@@ -643,8 +643,8 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 		email.StateStopped: {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread, "450 later"},
 		email.StateUndelivered: {book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid, book.ReasonTries, book.ReasonUnfit,
 			"450 later"},
-		email.StateUnsure: {book.ReasonTwice, book.ReasonTries, book.ReasonGone, book.ReasonUnfit, book.ReasonLeft, book.ReasonUnread,
-			book.ReasonDomain, "450 later"},
+		email.StateUnsure: {book.ReasonTwice, book.ReasonTries, book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid,
+			book.ReasonUnfit, book.ReasonLeft, book.ReasonUnread, book.ReasonDomain, "450 later"},
 		email.StateDropped: {book.ReasonDomain},
 	}
 	next := map[string]string{book.ReasonStopped: "do not write the same again", book.ReasonGone: "nobody writes to this address again."}

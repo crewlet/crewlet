@@ -6,7 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -44,6 +46,44 @@ func TestAnAppsInstantIsHeldToItsReceipt(t *testing.T) {
 				t.Errorf("Received(%v) of %v = %v, want %v", tc.receipt, tc.at, got, tc.want)
 			}
 		})
+	}
+}
+
+// WHAT SOMEBODY HAS JUST SAID WAS WRITTEN IN THE TWO MINUTES UP TO THE APP'S INSTANT, however long ago that is, and not
+// after it arrived. ANY OTHER EVENT MAY HAVE COME AFTER THAT INSTANT, since an app may date it by a change before it: from
+// two minutes before up to its arrival. AN ARRIVAL IS NO INSTANT: where the app gives none it is any time from as far back
+// as the app may deliver late. No further than the week that the runs of then are kept, which no app may be late for.
+//
+// Mutations, each red: end another event at its instant, or a comment at its arrival; hold the instant to the app's
+// window, or don't hold it to the arrival; take the two minutes before an arrival; or ask further back than what is kept.
+func TestWhatAnAppTellsOfMayHaveBeenWrittenBefore(t *testing.T) {
+	t.Parallel()
+	receipt := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	const late, within, kept = 76 * time.Hour, 2 * time.Minute, 7 * 24 * time.Hour
+	for name, tc := range map[string]struct {
+		at, from, to time.Time
+		late         time.Duration
+		done         bool
+	}{
+		"a comment":                                {at: receipt.Add(-time.Hour), done: true, late: late, from: receipt.Add(-time.Hour - within), to: receipt.Add(-time.Hour)},
+		"one from before the window":               {at: receipt.Add(-2 * late), done: true, late: late, from: receipt.Add(-2*late - within), to: receipt.Add(-2 * late)},
+		"one ahead of its arrival":                 {at: receipt.Add(time.Minute), done: true, late: late, from: receipt.Add(-within), to: receipt},
+		"another event":                            {at: receipt.Add(-time.Hour), late: late, from: receipt.Add(-time.Hour - within), to: receipt},
+		"another, from before the window":          {at: receipt.Add(-2 * late), late: late, from: receipt.Add(-2*late - within), to: receipt},
+		"another, of a thing changed a month ago":  {at: receipt.Add(-30 * 24 * time.Hour), late: late, from: receipt.Add(-kept), to: receipt},
+		"another, ahead of its arrival":            {at: receipt.Add(time.Minute), late: late, from: receipt.Add(-within), to: receipt},
+		"no instant":                               {late: late, from: receipt.Add(-late - within), to: receipt},
+		"a comment with no instant":                {done: true, late: late, from: receipt.Add(-late - within), to: receipt},
+		"no instant, of an app late by a week":     {late: kept, from: receipt.Add(-kept), to: receipt},
+		"no instant, of an app that is never late": {from: receipt.Add(-within), to: receipt},
+	} {
+		if from, to := (notify.Sequenced{At: tc.at, Late: tc.late}).Written(receipt, tc.done); !from.Equal(tc.from) || !to.Equal(tc.to) {
+			t.Errorf("%s: it may have been written from %v to %v, want %v to %v", name, from, to, tc.from, tc.to)
+		}
+	}
+	if coord.LedgerRetention != kept || module.MaxHorizon > kept {
+		t.Errorf("the runs with an outsider's words are kept for %v and an app may be late by %v, want the week that this goes by",
+			coord.LedgerRetention, module.MaxHorizon)
 	}
 }
 

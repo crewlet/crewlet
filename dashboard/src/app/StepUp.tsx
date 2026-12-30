@@ -39,8 +39,9 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Callout, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
+import { Button, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { ShieldUserGlyph } from "@crewlethq/icons/glyphs";
 import { refusalText } from "~/lib/refusal.ts";
 import { openedByIssuer } from "~/lib/session.ts";
@@ -278,21 +279,11 @@ function IssuerFields({ c }: { c: Ceremony }) {
           />
         )}
       </FormField>
-      <CeremonyRefusal c={c} />
     </>
   );
 }
 
-function CeremonyRefusal({ c }: { c: Ceremony }) {
-  if (!c.refusal) return null;
-  return (
-    <Callout variant="danger" role="alert">
-      {c.refusal}
-    </Callout>
-  );
-}
-
-/** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
+/** The ceremony's fields: the account, the password, and the code where one is held. */
 function CeremonyFields({ c }: { c: Ceremony }) {
   if (c.issuer !== null) return <IssuerFields c={c} />;
   return (
@@ -340,7 +331,6 @@ function CeremonyFields({ c }: { c: Ceremony }) {
           )}
         </FormField>
       )}
-      <CeremonyRefusal c={c} />
     </>
   );
 }
@@ -374,6 +364,7 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       stackBody
       onSubmit={() => void c.confirm()}
       footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
+      outcome={<Refused>{c.refusal}</Refused>}
     >
       <CeremonyFields c={c} />
     </Modal>

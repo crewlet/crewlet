@@ -64,6 +64,12 @@ and for 1h 5m after it clears. The generated part of [Every alarm](#every-alarm)
 lists the alarms that halt work, those whose words say it all, and those that
 explain errors.
 
+An alarm about a data log's size, its reads or its cleanup stands as it was while
+the log's stream can't be read, as when it has no leader: a log that nobody
+answers for is no emptier. So do `apply_lag` and `code_checks_backlog` while the log
+they are read from can't be. That this node no longer gets anything from the log is
+`log_stopped`.
+
 ## Every alarm
 
 An alarm that fires on a healthy node is a defect in this table, not a

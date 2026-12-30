@@ -260,10 +260,9 @@ type Dispatcher struct {
 	// Prompts resolves the third-party app registry a coalesced partition is merged
 	// with — see [Dispatcher.promptRegistry].
 	//
-	// nil is an empty registry, which merges with the generic fallback's
-	// pass-through supersede rule. That is the honest answer for a node with
-	// no integrations, and it is what keeps a bare &Dispatcher{} in a test
-	// coalescing rather than degrading.
+	// nil is an empty registry, which merges with the generic fallback. That is
+	// the honest answer for a node with no integrations, and it is what keeps a
+	// bare &Dispatcher{} in a test coalescing rather than degrading.
 	Prompts func() notify.Prompts
 
 	// Parties resolves who the company's parties are, which a reply offered
@@ -1709,13 +1708,14 @@ func nakFailure(ctx context.Context, err error) queue.Result {
 // toward its give-up by ([sandbox.CoordinatorOptions.NodesFailure]). The
 // node's: its drain ([node.ErrDraining]), what the queue tells as the node's
 // ([queue.NodeFault]), a condition of the infrastructure by the one
-// classification ([builtin.InfrastructureKind]), and the sandbox coordinator's
-// marks ([storeUnheard]); never [sandbox.ErrResumeElsewhere], which the give-up
+// classification ([builtin.InfrastructureKind]), the sandbox coordinator's
+// marks ([storeUnheard]), and that nobody can tell now whose words the work has
+// ([errWordsUnread]); never [sandbox.ErrResumeElsewhere], which the give-up
 // counts once no node can make it. The package doc's "A failure of this node's
 // is never the mail's own" says why.
 func nodesFailure(ctx context.Context, err error) bool {
 	return errors.Is(err, node.ErrDraining) || storeUnheard(err) || queue.NodeFault(ctx, err) ||
-		infrastructureFailure(err)
+		infrastructureFailure(err) || errors.Is(err, errWordsUnread)
 }
 
 // storeUnheard reports whether err carries one of the sandbox coordinator's

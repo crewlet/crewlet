@@ -308,11 +308,12 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 // AN EMAIL IS READ WITH WHAT ITS WRITER WROTE BEFORE in the conversation, the newest first and each below the
 // name that they gave, by both models: all that was let in, so not what was refused. Where one of them can't
 // be read or is gone there is no word and no model is asked, since the email could be the second half of what
-// stood there. Of long ones no more is read than the check shows, or the time of a check would go by with their
-// files.
+// stood there. ONE THAT IS LOST FOR GOOD KEEPS NOBODY WAITING FOR LONGER THAN AN HOUR: then both are asked, and
+// shown that it stood there. Of long ones no more is read than the check shows, or the time of a check would go
+// by with their files.
 //
-// Mutation: ask without them or without a name, pass over what can't be read or is gone, name no reason of its
-// own for that, also where whoever asked has gone, or read them all.
+// Mutation: ask without them or without a name, pass over what can't be read or is gone, at once or without a
+// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all.
 func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -348,8 +349,9 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		}
 	}
 	var goes context.CancelFunc // whoever asked last
-	// asks has an email checked, and is what both models were shown of what came before it.
-	asks := func(a email.Arrival) (before string, asked int, err error) {
+	// asks has a server that has just started check an email, and once more each so long after the first time. It
+	// is what both models were shown of what came before it.
+	asks := func(a email.Arrival, again ...time.Duration) (before string, asked int, err error) {
 		t.Helper()
 		ctx, leave := context.WithCancel(t.Context())
 		defer leave()
@@ -358,6 +360,10 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
 		r.e.email.book = b
 		_, _, err = r.In(ctx, a.Case)
+		for _, after := range again {
+			r.e.clock = fixedClock(budgetNow.Add(after))
+			_, _, err = r.In(ctx, a.Case)
+		}
 		for i, seen := range slices.Concat(big.Seen(), other.Seen()) {
 			fences := provenance.Passages(seen.Messages[1].Content, provenance.SourceEmail)
 			shown := ""
@@ -408,6 +414,16 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		if asked != 0 || !errors.Is(err, c.err) {
 			t.Errorf("with %s %d models are asked: %v", what, asked, err)
 		}
+	}
+	b.reads = func(text string) (string, error) {
+		if text == "Step one is this." {
+			return "", emaildomain.ErrUnreadable
+		}
+		return text, nil
+	}
+	want := "⟦name⟧ Dana, email 2\nStep two is that.\n\n" + mailcheck.Lost("Dana, email 0")
+	if before, asked, err := asks(last, time.Hour); strings.TrimSpace(before) != strings.TrimSpace(want) || asked != 2 || err != nil {
+		t.Errorf("an hour after one of them was lost the last email is read behind %q by %d models: %v", before, asked, err)
 	}
 
 	reads := 0
@@ -1225,52 +1241,107 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	}
 }
 
-// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that broke off at one is asked itself at the next test,
-// so an operator hears within minutes that nobody checks what comes, and that model then waits for its
-// hour like any that gave no answer, however many emails it fails meanwhile. One that has answered an email
-// since needs no question, and an email that nobody could ask it about shows nothing. What an email shows of
-// one of the two says nothing of the other.
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that broke off at one, or gave none of the words, is asked
+// itself at the next test, so an operator hears within minutes that nobody checks what comes, and that model
+// then waits for its hour like any that gave no answer, however many emails it fails meanwhile. One that has
+// answered an email since needs no question, and an email that nobody could ask it about shows nothing. What
+// an email shows of one of the two says nothing of the other.
 //
-// Mutation: keep the yes over a failure, ask at every test after one or after every email that fails, wait
-// for the hour or ask though an email was answered, count a model at its limit as one that broke off, or
-// tell it of the other model.
+// Mutation: keep the yes over a failure or over an answer without a word, ask at every test after one or
+// after every email that fails, wait for the hour or ask though an email was answered, count a model at its
+// limit as one that broke off, or tell it of the other model.
 func TestAnEmailShowsWhetherAModelAnswers(t *testing.T) {
 	t.Parallel()
-	for _, second := range []bool{false, true} {
-		t.Run(fmt.Sprintf("second %t", second), func(t *testing.T) {
-			t.Parallel()
-			broken, limit := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}, &llm.Error{Kind: llm.KindRateLimit, Err: errUnsaid}
-			model := plays(submits("fine"), fails(limit), fails(broken), fails(broken), fails(broken), submits("fine"))
-			models := map[string]llm.Provider{"big": model, "other": plays()}
-			if second { // The first has to object before anybody asks the second.
-				models = map[string]llm.Provider{"big": plays(slices.Repeat([]llmtest.Run{submits("attack")}, 4)...), "other": model}
-			}
-			r := newCheckRig(t, emailDoc, models)
-			tested := func(when string, answer coord.MailAnswer, asked int) {
-				t.Helper()
-				if got := r.e.testCheckModel(t.Context(), second); got.Answer != answer || len(model.Seen()) != asked {
-					t.Errorf("%s the test says %+v and the model was asked %d times, want %s and %d", when, got, len(model.Seen()), answer, asked)
+	broken, limit := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}, &llm.Error{Kind: llm.KindRateLimit, Err: errUnsaid}
+	for how, failed := range map[string]llmtest.Run{"breaks off": fails(broken), "gives none of the words": submits("harmless", "ok")} {
+		for _, second := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, second %t", how, second), func(t *testing.T) {
+				t.Parallel()
+				model := plays(submits("fine"), fails(limit), failed, failed, failed, submits("fine"))
+				models := map[string]llm.Provider{"big": model, "other": plays()}
+				if second { // The first has to object before anybody asks the second.
+					models = map[string]llm.Provider{"big": plays(slices.Repeat([]llmtest.Run{submits("attack")}, 4)...), "other": model}
 				}
-			}
-			comes := func(fails bool) {
-				t.Helper()
-				if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); (err != nil) != fails {
-					t.Fatalf("premise: the check of an email ends with %v", err)
+				r := newCheckRig(t, emailDoc, models)
+				tested := func(when string, answer coord.MailAnswer, asked int) {
+					t.Helper()
+					if got := r.e.testCheckModel(t.Context(), second); got.Answer != answer || len(model.Seen()) != asked {
+						t.Errorf("%s the test says %+v and the model was asked %d times, want %s and %d", when, got, len(model.Seen()), answer, asked)
+					}
 				}
-			}
-			tested("after a start", coord.MailYes, 1)
-			comes(true)
-			tested("after an email that met its limit", coord.MailYes, 2)
-			comes(true)
-			tested("after an email that it failed", coord.MailNo, 4)
-			tested("a minute later", coord.MailNo, 4)
-			comes(true)
-			tested("after a second one", coord.MailNo, 5)
-			comes(false)
-			tested("after an email that it answered", coord.MailYes, 6)
-			tested("a minute after that", coord.MailYes, 6)
-		})
+				comes := func(fails bool) {
+					t.Helper()
+					if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); (err != nil) != fails {
+						t.Fatalf("premise: the check of an email ends with %v", err)
+					}
+				}
+				tested("after a start", coord.MailYes, 1)
+				comes(true)
+				tested("after an email that met its limit", coord.MailYes, 2)
+				comes(true)
+				tested("after an email that it failed", coord.MailNo, 4)
+				tested("a minute later", coord.MailNo, 4)
+				comes(true)
+				tested("after a second one", coord.MailNo, 5)
+				comes(false)
+				tested("after an email that it answered", coord.MailYes, 6)
+				tested("a minute after that", coord.MailYes, 6)
+			})
+		}
 	}
+}
+
+// A MODEL WHOSE SLOTS ARE ALL TAKEN HAS SHOWN NOTHING, however long an email waited for one: nobody asked it.
+// So its yes stays, and its test asks it nothing. It is so where one member is at its limit and the next one
+// has no slot, and where none has.
+//
+// Mutations, each red: tell the test of such an email too, at either place.
+func TestACrowdedModelKeepsItsYes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		big := keepsWaiting()
+		r := newCheckRig(t, oneSlotEach, map[string]llm.Provider{"big": big, "b": keepsWaiting(), "other": plays()})
+		tested := func(when string) {
+			t.Helper()
+			var got coord.MailTest
+			var ends sync.WaitGroup
+			ends.Go(func() { got = r.e.testCheckModel(t.Context(), false) })
+			if asked := big.had(); when == "" {
+				big.goesOn(nil)
+			} else if asked != "test one" {
+				t.Errorf("%s the model was asked for %q, want no trial more", when, asked)
+			}
+			ends.Wait()
+			if got.Answer != coord.MailYes {
+				t.Errorf("%s the test says %+v", when, got)
+			}
+		}
+		tested("")
+		for _, taken := range [][]string{{"b"}, {"big", "b"}} {
+			var beside []*checkPlace
+			for _, entry := range taken {
+				place, err := r.e.email.checks.line.enter(t.Context(), checkFirst, []checkSlots{{entry, 1}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				beside = append(beside, place)
+			}
+			var ends sync.WaitGroup
+			var unread error
+			m := letter(email.WhoPerson, false)
+			m.Copy += "\nfrom:one"
+			ends.Go(func() { _, _, unread = r.In(t.Context(), m) })
+			if len(taken) == 1 { // The email goes on to this other member, and waits there.
+				big.goesOn(&llm.Error{Kind: llm.KindRateLimit, Err: errUnsaid})
+			}
+			ends.Wait()
+			noWord(t, "an email that no slot came free for", unread, noWordCrowded)
+			for _, place := range beside {
+				place.leave()
+			}
+			tested(fmt.Sprintf("after an email that no slot of %q came free for", taken))
+		}
+	})
 }
 
 // AN ANSWER IS THAT OF THE MODEL WHICH GAVE IT. Where the settings name another one while the one before

@@ -52,6 +52,7 @@ export function AnswerChoices<T extends ActionTool>({
   onChoose,
   onSomethingElse,
   beside,
+  showRefusal = true,
 }: {
   /** The write a choice is sent through. */
   write: Act<T>;
@@ -68,6 +69,8 @@ export function AnswerChoices<T extends ActionTool>({
   onSomethingElse: () => void;
   /** Another answer beside "Something else", where the write offers one ("Not yet"). */
   beside?: ReactNode;
+  /** Off where the caller draws the write's refusal itself, as a dialog does on its foot. */
+  showRefusal?: boolean;
 }) {
   return (
     <Stack gap={2}>
@@ -95,7 +98,7 @@ export function AnswerChoices<T extends ActionTool>({
         </WriteButton>
         {beside}
       </Inline>
-      <RefusalNote write={write} />
+      {showRefusal && <RefusalNote write={write} />}
     </Stack>
   );
 }

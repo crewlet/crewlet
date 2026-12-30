@@ -241,26 +241,31 @@ var alarmMeaning = map[Kind]string{
 		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
 		"that holds the object collector's duty, while the settings list a system or a site.",
 	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
-		" none of its servers could take or check one, or had room for a stranger's, or this mail server has " +
+		" none of its servers could take or check one, or had room for a stranger's, or the mail server's name " +
+		"has led to none of them, or this mail server has " +
 		"turned others away because it can't tell who they are, as behind a load balancer that hides who comes. " +
 		"The detail says which tests say no, which networks have the room, or what hides who comes. " +
-		"Raised by the mail servers that are meant to take email, " +
-		"by every one where none is, and by every data node where no live node has the role `mail`. A " +
-		"server whose lock is open raises `email_lock_open` instead.",
+		"Raised by the mail servers that the name leads to, whatever another one's door does, " +
+		"by every one where it leads to none, and by every data node where no live node has the role `mail`. While " +
+		"the servers hear different things of where it leads, as DNS servers say it for a while after a change, " +
+		"each of them raises it after " + spoken(EmailMovingAlarm) + ". A server whose lock is open raises " +
+		"`email_lock_open` instead.",
 	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
 		"tried before it was given one: it could read a file, start a program or reach the network. " +
 		"The detail says which, the Linux it runs on, and in a cluster whose node that is. The server " +
 		"takes no email while it stands. " +
 		"Raised by the mail server that it is about.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
-		"test of its address, its DNS entries or its way out says no, or an email has waited " +
+		"test of its DNS servers, its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take, or could if its tests let it: " +
 		"to be handed to its agent, to be checked, or to be sent. " +
 		"One whose step failed here waits until it goes well. " +
 		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
 		"behind another email to the same domain or for a receiver whose mail server is slow does " +
 		"not count, and neither does the time in which email was off. Raised by the mail server " +
-		"that it is about, and where none works on emails by each that is meant to.",
+		"that it is about, and where none works on emails by each that is meant to. A server for which " +
+		"no DNS server says that the mail server's name leads to it says what its tests lack only while " +
+		"that leads to no other one that runs, and no server has taken email for " + spoken(EmailNotTakenAlarm) + ".",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
@@ -327,10 +332,12 @@ var alarmMeaning = map[Kind]string{
 	KindFleetSettingWaits: "Some streams don't come to have what a setting of the whole fleet asks for, and no more " +
 		"of them have for " + spoken(FleetSettingAlarmAfter) + ". The node that brings those settings about raises it. " +
 		"It names the setting, how many of the streams have it, and what the next one waits for, and clears as soon " +
-		"as another stream has it.",
+		"as another stream has it. For where the company's files are to be, it is raised once no more of them have come " +
+		"there for as long.",
 	KindFleetSettingNotSet: "This node's settings file asks for something that the whole fleet has one value of, " +
 		"nobody has set it for the fleet, and the streams have another: fewer copies than `stream.replicas` gives, or " +
-		"another age than `stream.event_retention_hours`. It names the command that sets it, and clears once it is " +
+		"another age than `stream.event_retention_hours`. So does a file whose `store.objects` names another store than " +
+		"the one the company's files are in. It names the command that sets it, and clears once it is " +
 		"set for the fleet, whatever to, or the node starts with a file that no longer asks for it.",
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
@@ -346,12 +353,12 @@ var alarmMeaning = map[Kind]string{
 		"its operator's, and raise nothing.",
 	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
 		"file it could not write or make, the broker refuses every later write to that stream until it " +
-		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
+		"starts again. What is written already can still be read. The alarm names the stream, says whether other " +
 		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
 		"a broker that switched all its streams off. Meanwhile the node gives up the reading it leads on " +
 		"such a stream to a member that still writes it. Where the list of streams is what stopped, its " +
 		"streams go on, but until its restart every node is refused much of what it asks the broker, such as " +
-		"reading one message or making a stream. It clears after the restart. While the broker can't " +
+		"making a stream or a consumer. It clears after the restart. While the broker can't " +
 		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +

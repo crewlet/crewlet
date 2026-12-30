@@ -33,8 +33,14 @@ type Row struct {
 	New bool
 	// Own is one that the writer himself was seen to send here then ([email.Arrival.Own]).
 	Own bool
-	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
-	// the check stopped.
+	// Once is what an email that came in counts as, once a day: a hash as those of Keys, of the email,
+	// of what is asked about it alone and of the ids that it names, as they are looked up. IT IS KNOWN FROM
+	// THE EMAIL ITSELF, whatever was let in before it was asked about, or a burst of them would use up their
+	// writer's day. Where the same was asked before on that day it is what that one counts as. Nothing is
+	// found by it.
+	Once string
+	// Shuts is whom this email may shut out for [ShutOutFor], as the last of too many that the
+	// check stopped. It is the sign to count those again for whoever writes next.
 	Shuts Shut
 	// Handed is when its agent first had an email that came in, and Told whether the agent of
 	// one that is to have other words was told so.
@@ -48,8 +54,8 @@ type Row struct {
 	// row nobody ended.
 	By     string
 	Claims int
-	// Copies is how many copies may have arrived without anybody saying so. Leaving is
-	// whether the claim that runs has let one of them go.
+	// Copies is how many copies may have arrived, the one that a mail server said it took among
+	// them, less those that came back. Leaving is whether the claim that runs has let one go.
 	Copies  int
 	Leaving bool
 }
@@ -156,10 +162,10 @@ func idKey(id uuid.UUID) string {
 	return id.String()
 }
 
-// Shut is what a stopped email shut out.
+// Shut is whom a stopped email may shut out.
 type Shut string
 
-// What one can shut out.
+// Whom one can shut out.
 const (
 	ShutsNobody Shut = ""
 	// ShutsWriter is its writer, whom a plus tag does not make another.

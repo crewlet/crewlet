@@ -137,6 +137,11 @@ type Asked struct {
 	// Proposed is what the seat itself had said to them before, such as the
 	// email that a "Yes, send it" is about.
 	Proposed string `json:"proposed,omitempty" untrusted:"fence"`
+	// Freed is whether one of the company's people had written to the run that
+	// planned a follow-up themselves, where an outsider's words came with its work
+	// ([WorkingFor.WordsOf]). THEIR WORD GOES ALONG WITH ONE THAT FIRES ONCE: its turn
+	// may begin the email that they ordered, and hands the word on to nothing.
+	Freed bool `json:"freed,omitempty"`
 }
 
 // TurnAsked is what a turn was asked as that turn has it: Asked, which a follow-up

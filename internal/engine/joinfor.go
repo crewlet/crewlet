@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -67,6 +68,16 @@ func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
 func vendors(ev *events.Event) bool {
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	return ok && n != nil && n.Writer == nil
+}
+
+// namesNobody reports whether ev is a vendor's notice that names nobody who caused it ([notify.CausedBy]). A failed
+// check by nobody is one, and still belongs to the run that made the commit.
+func namesNobody(ev *events.Event) bool {
+	if !vendors(ev) {
+		return false
+	}
+	n, _ := events.DataAs[*types.ExternalNotification](ev)
+	return notify.CausedBy(n.Sender, n.Metadata) == ""
 }
 
 // mayJoin reports whether every one of evs, mail of handle's seat, may join run ([joins]).

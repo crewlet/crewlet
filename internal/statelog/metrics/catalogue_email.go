@@ -9,11 +9,12 @@ func emailInstruments() []Instrument {
 				"tests keeps it shut. There is none where the company has no email, or this node is no " +
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
 				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
-				"email: while a checking model can't be asked, or there is no room for an email, an open " +
-				"door tells everybody to come again. Strangers it tells so too while others have all the " +
-				"connections, or all the places at the check, that strangers may have. The alarm " +
-				"`email_not_taken` counts all of it, and `crewlet email status` says which test it is and " +
-				"what to do.",
+				"email: while a checking model can't be asked, no DNS server answers it, or there is no room " +
+				"for an email, an open door tells everybody to come again, and once the mail server's name " +
+				"leads to another address nobody comes to it. Strangers it tells so too while " +
+				"others have all the connections, or all the places at the check, that strangers may have. " +
+				"The alarm `email_not_taken` counts all of it, and `crewlet email status` says which test it " +
+				"is and what to do.",
 		},
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
@@ -106,8 +107,9 @@ func emailInstruments() []Instrument {
 				"a minute, 1000 at most. What waits for a paused agent, for a later try, behind another " +
 				"email to the same domain or for a receiver whose mail server is slow is none of them. " +
 				"Where no mail server's tests let it work on emails, each that is meant to says what would " +
-				"be due to it. All mail servers count the same emails: read the largest number, and " +
-				"never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
+				"be due to it. Where the mail server's name leads to one that works on emails, one that it " +
+				"has left counts no `deliveries`. All mail servers count the same emails: read the largest " +
+				"number, and never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
 				"where one has waited for 30 minutes.",
 		},
 		{

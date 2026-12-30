@@ -115,6 +115,10 @@ type Answer struct {
 	// ([Unconnected]): an agent that is on waits for it.
 	Unconnected bool `json:"unconnected"`
 
+	// Disconnecting is an integration that is being taken away ([Disconnecting]): no
+	// agent's access there can be changed.
+	Disconnecting bool `json:"disconnecting"`
+
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
 	StartedAt time.Time `json:"started_at,omitzero"`

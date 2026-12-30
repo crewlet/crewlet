@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"net/netip"
@@ -12,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailready"
@@ -19,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/testbinary"
 	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
@@ -45,6 +49,14 @@ const (
 	// emailNameTime is the time for one question to the DNS, in which two servers can be asked
 	// one after the other, as in internal/email/mailready.
 	emailNameTime = 5 * time.Second
+
+	// emailNamesTest is the test whether a DNS server answers this machine at all.
+	emailNamesTest = "dns_answers"
+
+	// emailSilentCounts is for how long none has to answer until that test says no, which an operator hears of
+	// at once: the time after which it is an alarm that nobody can reach the agents, since nobody can while no
+	// DNS server answers. One that starts anew is back sooner, and what came or waited by then goes on by itself.
+	emailSilentCounts = statelog.EmailNotTakenAlarm
 )
 
 // emailWorld is what a mail server and its tests meet outside this process.
@@ -325,6 +337,77 @@ func emailAnswer(answers []coord.MailTest, name string) coord.MailTest {
 	return coord.MailTest{Name: name, Answer: coord.MailCantTell}
 }
 
+// testEmailNames is the test `dns_answers`: whether a DNS server of this machine can find a name, asked as the door
+// and a delivery ask it ([mailserver.Names]). ANY ANSWER IS ONE, also that there is no such name.
+//
+// A NEW NAME EACH TIME, below the domain of one of the witnesses. A DNS server goes on saying what it has in its
+// cache, or is itself in charge of, while the line behind it is down and it finds nobody else, and the company's own
+// domain is the first of these. Below the other's as well, since the DNS servers of one can be out of reach alone, or
+// be taken for dead for a while after an outage.
+func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
+	names, asked := e.emailOutside().names, time.Time{}
+	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
+		asked = time.Now()
+		asking, done := context.WithTimeout(ctx, emailNameTime)
+		defer done()
+		// What it begins with tells whoever reads a DNS server's log which test asks.
+		_, err := names.LookupMX(asking, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
+		none, is := errors.AsType[*net.DNSError](err)
+		return err == nil || is && none.IsNotFound
+	})
+	if !answered && ctx.Err() != nil { // Nobody waited for them to answer.
+		return *emailUnanswered(emailNamesTest)
+	}
+	since := e.email.server.heard(asked, answered)
+	if since.IsZero() {
+		return coord.MailTest{Answer: coord.MailYes, Said: "This machine's DNS servers answer."}
+	}
+	leaves := ", and nothing that your agents write leaves"
+	if e.emailSettings().Relay.On() {
+		leaves = ""
+	}
+	said := "No DNS server has answered this server since " + since.UTC().Format("15:04 on 2 January") + " UTC: each is silent, refuses " +
+		"or fails. Without one it can't tell whom an email is from, so it takes none for now" + leaves + ". See whether those in " +
+		"/etc/resolv.conf, or in /run/systemd/resolve/resolv.conf where that names systemd-resolved alone, answer this machine at " +
+		"port 53 when it asks for a new name, such as try-1.gmail.com. That there is none is an answer. Other programs here may ask " +
+		"elsewhere, or for names that a DNS server has in its cache."
+	// LESS HALF A MINUTE, since it is asked once a minute but never exactly.
+	if asked.Sub(since) < emailSilentCounts-emailEvery/2 {
+		return coord.MailTest{Answer: coord.MailCantTell, Said: said}
+	}
+	return coord.MailTest{Answer: coord.MailNo, Said: said}
+}
+
+// heard notes whether a DNS server answered what was asked at asked, and is since when none has, zero while one
+// does. SEVERAL ASK AT ONCE, and a question that nobody answers ends long after one that somebody does: a silence
+// from before the last answer is over.
+func (s *emailServer) heard(asked time.Time, answered bool) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case answered:
+		s.answered, s.silent = time.Now(), time.Time{}
+	case s.silent.IsZero() && !asked.Before(s.answered):
+		s.silent = asked
+	}
+	return s.silent
+}
+
+// emailNamesAsked asks that test once more, right before an email is claimed that is to leave straight for its
+// receiver, and keeps what it says now. A SILENCE BEGINS BETWEEN TWO TIMES THAT IT IS ASKED, and each try in it
+// would use up one of the few that an email has. Its error is that there was no time for an answer.
+func (e *Engine) emailNamesAsked(ctx context.Context) error {
+	if e.emailSettings().Relay.On() {
+		return nil
+	}
+	got := e.testEmailNames(ctx)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("there was no time to ask whether a DNS server answers: %w", err)
+	}
+	e.foundEmailTest(ctx, emailNamesTest, got)
+	return nil
+}
+
 // testEmailAddress is the test `address`: whether `email.server_name` points to this server.
 //
 // A SERVER THAT DOESN'T KNOW ITS OWN ADDRESS asks for it, by the hello to other mail servers that
@@ -336,7 +419,39 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 		e.greetWitnesses(ctx, c)
 		own = e.emailAddresses()
 	}
-	return mailready.Here(ctx, emailHere(c, own), e.emailOutside().names)
+	return e.email.server.leads(c.Config.Email.ServerName, mailready.Here(ctx, emailHere(c, own), e.emailOutside().names))
+}
+
+// emailLed is where the mail server's name leads, as a DNS server answered this node last, and which name that is.
+type emailLed struct {
+	mailready.Led
+	name config.DomainName
+}
+
+// leads keeps what was heard now of where name leads, and is what the test `address` says then. WHERE NO DNS SERVER
+// ANSWERED A NO STANDS until one says otherwise. It is asked every minute, and a question that gets lost must not have
+// a server that the name has left send agents' emails again, count as one that takes email, or be asked what only the
+// mail server is. After a yes nobody can tell, which ends nothing.
+func (s *emailServer) leads(name config.DomainName, now mailready.Led) coord.MailTest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !now.Unheard:
+		s.led = emailLed{now, name}
+	case s.led.name == name && s.led.Answer == coord.MailNo:
+		return s.led.MailTest
+	}
+	return now.MailTest
+}
+
+// ledTo is where name leads as a DNS server answered this node last, nothing where none has yet.
+func (s *emailServer) ledTo(name config.DomainName) []netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.led.name != name {
+		return nil
+	}
+	return s.led.At
 }
 
 // emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.
