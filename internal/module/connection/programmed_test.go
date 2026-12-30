@@ -1235,7 +1235,8 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7 | Expires: " + day + " | ! It expires soon. Create its replacement before " + day + "."},
 		"one that nobody was asked about": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: chosen}, apart: true,
 			want: "unchecked: Nothing to test yet. Crewlet asks Acme Robots once this agent works there. | Signs in as: rob-7"},
-		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
+		"none": {seen: &ask.Seen{},
+			want: "refused: Acme Robots did not accept this token. | ! Make a new one at Acme Robots and paste it here."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
 		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's.", URL: "https://robots.example.com/keys"}},
 			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's. <https://robots.example.com/keys>"},
@@ -1294,21 +1295,76 @@ func robotsAsk(
 }
 
 // robotsForm is what the Test of Ada's form at the robots' says, where a person makes the robot
-// with typed in it.
-func robotsForm(t *testing.T, typed map[string]string, by connection.Means) setup.Verdict {
+// and the form asks for settings, with typed in it.
+func robotsForm(t *testing.T, settings, field string, typed map[string]string, by connection.Means) setup.Verdict {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), setup.VerifyBudget)
 	defer cancel()
-	of := connected(t, moduletest.Pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
+	const token = "  settings:\n    token: {kind: secret, label: Token}\n"
+	const signed = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+	file := moduletest.Pasted()
+	if !strings.Contains(file, token) || !strings.Contains(file, signed) {
+		t.Fatalf("the robots' form is another one now:\n%s", file)
+	}
+	file = strings.Replace(file, token, settings, 1)
+	switch {
+	case !strings.Contains(settings, "    token: "):
+		file = strings.Replace(file, signed, "", 1)
+	case strings.Contains(settings, "    id: "):
+		file = strings.Replace(file, signed, strings.Replace(signed, "headers: {", "headers: {X-Id: \"{agent.id}\", ", 1), 1)
+	}
+	of := connected(t, file, "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
 		"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build}}}]\n")
 	verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, by)(ctx, setup.Check{
-		Field: "token", Value: func(field string) string { return typed[field] }})
+		Field: field, Value: func(field string) string { return typed[field] }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	secrets := slices.Collect(maps.Values(typed))
 	setuptest.Said(t, "the test", verdict, secrets...)
 	return verdict
+}
+
+// TestAKeyThatIsNotTakenIsSaidOfTheKey holds that a form whose vendor knows nobody by what was
+// just pasted names that by the form's own label, and where another is made as the form's steps
+// have it. Where nothing was pasted the form says that nobody is there, which is true then.
+// Mutation: say of every form that there is no account.
+func TestAKeyThatIsNotTakenIsSaidOfTheKey(t *testing.T) {
+	t.Parallel()
+	const keys, nobody = "https://robots.example.com/keys", "refused: Acme Robots has no account for this. | ! Check each answer against Acme Robots."
+	const token = "  settings:\n    token: {kind: secret, label: API token}\n"
+	const refused = "refused: Acme Robots did not accept this API token. | ! Make a new one at Acme Robots and paste it here."
+	pasted := map[string]string{"token": "typed-token"}
+	for name, c := range map[string]struct {
+		settings, field string
+		typed           map[string]string
+		want            string
+	}{
+		"it has no page":       {token, "token", pasted, refused},
+		"its steps link none":  {"  steps: [Add a robot.]\n" + token, "token", pasted, refused},
+		"its steps link one":   {"  steps: [\"Open [the keys](" + keys + ").\", \"Copy it.\"]\n" + token, "token", pasted, refused + " <" + keys + ">"},
+		"they link that twice": {"  steps: [\"Open [the keys](" + keys + ").\", \"Back [there](" + keys + "), copy it.\"]\n" + token, "token", pasted, refused + " <" + keys + ">"},
+		"they link two":        {"  steps: [\"Sign in [there](https://robots.example.com/in).\", \"Open [the keys](" + keys + ").\"]\n" + token, "token", pasted, refused},
+		"one is each agent's":  {"  steps: [\"Open [its keys](" + keys + "/{agent.handle}).\"]\n" + token, "token", pasted, refused + " <" + keys + "/ada>"},
+		"one takes an answer":  {"  steps: [\"Open [its keys](" + keys + "/{agent.number}).\"]\n" + token + "    number: {kind: text, label: Number}\n", "token", map[string]string{"token": "typed-token", "number": "7"}, refused},
+		"two that sign together": {"  settings:\n    id: {kind: secret, label: Access key}\n    token: {kind: secret, label: Robot's secret}\n", "token",
+			map[string]string{"token": "typed-token", "id": "typed-id"},
+			"refused: Acme Robots did not accept this access key and this robot's secret. | ! Make new ones at Acme Robots and paste them here."},
+		"one that was left out": {"  settings:\n    number: {kind: text, label: Number}\n    token: {kind: secret, label: Token, optional: true}\n", "number",
+			map[string]string{"number": "7"}, nobody},
+		"a form without one": {"  settings:\n    number: {kind: text, label: Number}\n", "number", map[string]string{"number": "7"}, nobody},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asks := robotsAsk(httpxtest.InProcess(t, answers(http.StatusUnauthorized, `{}`)), func(ctx context.Context, q asktest.Question) (any, error) {
+				_, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "company")
+				return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": {}}}, err
+			})
+			if got := shown(robotsForm(t, c.settings, c.field, c.typed, connection.Means{Asker: asks})); got != c.want {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+		})
+	}
 }
 
 // TestAnAgentsTestSaysThatTheVendorIsOutOfReach holds an agent's form to the sentence of the
@@ -1335,7 +1391,7 @@ func TestAnAgentsTestSaysThatTheVendorIsOutOfReach(t *testing.T) {
 		"it says nothing of her":      {says: func(error) *ask.Seen { return nil }, want: away + "the integration's program said nothing about its account"},
 		"it finds nobody":             {says: nobody, want: away + raw},
 		"it finds nobody after an answer": {answers: 1, says: nobody,
-			want: "refused: Acme Robots has no account for this."},
+			want: "refused: Acme Robots did not accept this token. | ! Make a new one at Acme Robots and paste it here."},
 		"it breaks off later":               {answers: 1, says: repeats, want: away + "reading the robot: " + raw},
 		"it fails for something else later": {answers: 1, says: failed, want: module + own},
 		"it hangs":                          {hangs: true, says: failed, want: slow + own},
@@ -1380,7 +1436,7 @@ func TestAnAgentsTestSaysThatTheVendorIsOutOfReach(t *testing.T) {
 					}
 					return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": c.says(err)}}, nil
 				})
-				got := shown(robotsForm(t,
+				got := shown(robotsForm(t, "  settings:\n    token: {kind: secret, label: Token}\n", "token",
 					map[string]string{"token": "typed-token"}, connection.Means{Asker: asks}))
 				if got != c.want {
 					t.Errorf("it says\n %s\nwant\n %s", got, c.want)

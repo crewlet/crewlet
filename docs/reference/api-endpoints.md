@@ -2974,7 +2974,7 @@ Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape eve
 |---|---|
 | `summary` | The answer in one sentence: that it works, or what failed |
 | `facts` | What the check read, each a `label` and a `value`: who the credential is, what it reaches, when it expires, what the vendor said. Absent where none |
-| `warnings` | What to act on, each a `title` (the risk), an `action` (what to do) and, where the module's program names a page for it, an `action_url`: an `https://` address, as on a finding. A failed check may omit `title` when `summary` already says what is wrong; `action` is always there. Absent where none |
+| `warnings` | What to act on, each a `title` (the risk), an `action` (what to do) and, where the module's program or its file names a page for it, an `action_url`: an `https://` address, as on a finding. A failed check may omit `title` when `summary` already says what is wrong; `action` is always there. Absent where none |
 | `said` | What the vendor, or the module's program, said word for word, for whoever looks for the cause: a request's whole line, a failed connection. The dashboard folds it under **Details**. Absent where `summary` says it all |
 
 | `outcome` | Meaning |
