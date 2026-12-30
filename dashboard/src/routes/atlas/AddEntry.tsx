@@ -14,7 +14,7 @@ import { Button, FormField, Input, Select, type SelectOption } from "@crewlethq/
 import { Modal } from "~/components/Modal.tsx";
 import { PlusGlyph } from "@crewlethq/icons/glyphs";
 import { usePeekControls } from "~/app/frame/peekAddress.ts";
-import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
+import { WriteButton, pressable } from "~/components/WriteButton.tsx";
 import type { AtlasKind, AtlasVendor } from "~/contract/atlas.ts";
 import type { ActionTool } from "~/protocol/act.ts";
 import type { Act } from "~/lib/useAct.ts";
@@ -61,9 +61,9 @@ const EMPTY: AddDraft = {
 };
 
 /**
- * A dialog that makes one write: its fields, the engine's refusal under them,
- * and Cancel beside the press. It closes once the write is applied or sent,
- * and stays open on a refusal so the field it names can be changed.
+ * A dialog that makes one write: its fields, and Cancel beside the press. It
+ * closes once the write is applied or sent, and stays open on a refusal so the
+ * field it names can be changed.
  */
 export function WriteDialog<T extends ActionTool>({
   title,
@@ -122,7 +122,6 @@ export function WriteDialog<T extends ActionTool>({
           <WriteButton
             write={write}
             variant={danger ? "danger" : "primary"}
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -133,7 +132,6 @@ export function WriteDialog<T extends ActionTool>({
     >
       {children}
       {!write.access.can && <p className="muted">{write.access.reason}</p>}
-      <RefusalNote write={write} />
     </Modal>
   );
 }

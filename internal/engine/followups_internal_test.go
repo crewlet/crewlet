@@ -98,7 +98,8 @@ func beforeReaders(t *testing.T, rows ...fieldReader) *Engine {
 // one of them (executordomain.FollowUpAskedNeeds, executordomain.FollowUpItemNeeds)
 // it is set without that one, so a rolling upgrade never costs a seat its
 // follow-up; only a node that reads no follow-up holds it back. AN OUTSIDER'S WORDS
-// ARE NEVER LEFT OUT: such a one waits for a node that lacks their field alone.
+// ARE NEVER LEFT OUT: such a one waits for a node that lacks their field alone. A
+// person's word that goes along with them is left out as the order is.
 //
 // Mutation: gate either on what a follow-up without it needs, refuse the follow-up
 // where one must wait, or leave one out for a fleet that reads it; or set one that
@@ -106,7 +107,7 @@ func beforeReaders(t *testing.T, rows ...fieldReader) *Engine {
 func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 	t.Parallel()
 	asked, item, read := executordomain.FollowUpAskedNeeds(), executordomain.FollowUpItemNeeds(), executordomain.FollowUpNeeds()
-	words := executordomain.FollowUpWordsNeeds()
+	words, freed := executordomain.FollowUpWordsNeeds(), executordomain.FollowUpFreedNeeds()
 	lacking := func(all, reads []string) []string {
 		return readsWithout(slices.DeleteFunc(slices.Clone(all), func(f string) bool { return slices.Contains(reads, f) })...)
 	}
@@ -114,6 +115,7 @@ func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 		// other is what data-b reads beside a data-a of this build.
 		other          []string
 		wordsOf        string
+		freed, free    bool // a person's word goes along, and is set
 		named, ordered bool
 		why            string
 	}{
@@ -128,13 +130,19 @@ func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 		"with an outsider's words, a node that lacks them alone": {other: lacking(words, asked), wordsOf: "email:7d9f3b52-1111-4222-8333-444455556666",
 			named: true, ordered: true, why: "node data-b does not read"},
 		"a node that lacks whose words alone": {other: lacking(words, asked), named: true, ordered: true},
+		"with a person's word, every node reads it": {other: freed, wordsOf: "email:7d9f3b52-1111-4222-8333-444455556666",
+			freed: true, free: true, named: true, ordered: true},
+		"with a person's word, a node that lacks it alone": {other: lacking(freed, words), wordsOf: "email:7d9f3b52-1111-4222-8333-444455556666",
+			freed: true, named: true, ordered: true},
+		"with a person's word, a node that lacks whose words too": {other: lacking(freed, asked), wordsOf: "email:7d9f3b52-1111-4222-8333-444455556666",
+			freed: true, named: true, ordered: true, why: "node data-b does not read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := beforeReaders(t, mediaRow("data-a", readsAll()), mediaRow("data-b", tc.other))
 			task := workletTask
 			n, why := e.followUpAsRead(t.Context(), executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe",
-				Turn: uuid.NewString(), Task: "x", WorkItem: &task, Asked: types.Asked{Order: "ada: Look at it."},
+				Turn: uuid.NewString(), Task: "x", WorkItem: &task, Asked: types.Asked{Order: "ada: Look at it.", Freed: tc.freed},
 				WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", WordsOf: tc.wordsOf}})
 			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
 				t.Errorf("the follow-up waits for %q, want %q", why, tc.why)
@@ -142,8 +150,8 @@ func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 			if named := n.WorkItem != nil; named != tc.named || named && *n.WorkItem != workletTask {
 				t.Errorf("the follow-up is set on %+v, want its item named: %v", n.WorkItem, tc.named)
 			}
-			if ordered := n.Asked.Order != ""; ordered != tc.ordered {
-				t.Errorf("the follow-up is set for %+v, want its order named: %v", n.Asked, tc.ordered)
+			if ordered := n.Asked.Order != ""; ordered != tc.ordered || n.Asked.Freed != tc.free {
+				t.Errorf("the follow-up is set for %+v, want its order named: %v, and a person's word: %v", n.Asked, tc.ordered, tc.free)
 			}
 		})
 	}

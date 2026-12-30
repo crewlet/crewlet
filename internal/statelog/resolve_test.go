@@ -226,6 +226,9 @@ var reasonDecisions = map[statelog.Reason]reasonDecision{
 	// A gate every writer's record meets alike: the object's marker, which
 	// refuses every write of the object for what it names.
 	statelog.ReasonDeleted: {gate: true, write: true},
+	// What the record built on was given up, whoever wrote it. No write of this
+	// generation is dropped for it: its writer has the rows that are left.
+	statelog.ReasonRowLost: {gate: true},
 	// Not a gate's at all: refusals made before or instead of an append,
 	// about this node, the log or the operation.
 	statelog.ReasonEvictionUnknown: {},
@@ -757,6 +760,53 @@ func TestAWriteAReanchorVoidedIsRefusedUnderItsRule(t *testing.T) {
 				[]voidedQuestion{tc.asked}) {
 				t.Errorf("the rules were asked about %+v, want the record's own "+
 					"stamp and position %+v", asked, tc.asked)
+			}
+		})
+	}
+}
+
+// A WRITE WHOSE RECORD WAS LEFT OUT FOR WHAT IT BUILDS ON IS REFUSED UNDER THAT REASON: no gate says so and the
+// ledger has no row of it, which reads as a ledger that lost one. Where no ledger can say, nobody knows.
+//
+// Mutations: ask only the gates; refuse without a ledger; refuse what was written after the loss, or what the ledger
+// holds; blame the copy's writer.
+func TestAWriteLeftOutForWhatItBuildsOnIsRefusedForThat(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		domain  statelog.Domain
+		opened  uint32 // the loss's generation, over records of generation 1
+		copied  bool   // another node's copy holds the operation
+		applied bool
+		want    statelog.Outcome // "" is refused
+	}{
+		"its own":                    {domain: probeDomain{}, opened: 2},
+		"another node's copy of it":  {domain: probeDomain{}, opened: 2, copied: true},
+		"no ledger can say":          {domain: ledgerless{}, opened: 2, want: statelog.OutcomeUnknown},
+		"the ledger holds it":        {domain: probeDomain{}, opened: 2, applied: true, want: statelog.OutcomeApplied},
+		"no ledger, and no loss":     {domain: ledgerless{}, want: statelog.OutcomeApplied},
+		"written in that generation": {domain: ledgerless{}, opened: 1, want: statelog.OutcomeApplied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessFor(t, tc.domain)
+			h.applier.mu.Lock()
+			h.applier.lossOpened, h.applier.auto = tc.opened, tc.applied
+			h.applier.mu.Unlock()
+			if tc.copied {
+				peerCopyIn(t, h, "node-b", "op-lost", 1)
+			} else if !tc.applied {
+				h.applier.advance(statelog.Position{Stream: probeStream, Generation: 1, Seq: 1_000})
+			}
+			res, err := h.write(probeSubject("a"), "op-lost", "mine")
+			if tc.want != "" {
+				if err != nil || res.Outcome != tc.want {
+					t.Fatalf("the write is %+v (%v), want %q", res, err, tc.want)
+				}
+				return
+			}
+			var refusal *statelog.Unavailable
+			if !errors.As(err, &refusal) || refusal.Reason != statelog.ReasonRowLost || !refusal.Landed() || refusal.CopyWriter != "" {
+				t.Fatalf("the write is %+v (%v), want a refusal %q of a record that landed", res, err, statelog.ReasonRowLost)
 			}
 		})
 	}

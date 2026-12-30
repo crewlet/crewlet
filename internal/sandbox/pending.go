@@ -1662,7 +1662,9 @@ type PendingRun struct {
 
 	// WorkingFor is who the turn works for when a meet's call, or a
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
-	// ([types.WorkingFor]); its resumed turn works for them too.
+	// ([types.WorkingFor]); its resumed turn works for them too. Named for any
+	// turn whose work came with an outsider's words, at its launch or since
+	// ([PendingRun.AddWords]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 
 	// TraceID and SpanID are the trace the run started under, so the follow-up
@@ -3071,6 +3073,12 @@ type PendingStore interface {
 	// ([ErrRunEnding]) answers too: what a run got and nobody noted, its kept session shows to
 	// everybody. Unfenced, as a code hold: a fact whoever holds the seat.
 	HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+
+	// HoldWords says on a live run's row that the words of the outsider that of names came with its
+	// work ([PendingRun.AddWords]). WHOEVER ASKS SHOWS THE TURN NONE OF THEM ON AN ERROR, the same two as
+	// of HoldEmails: all that the run hands on reads the row, and would go as if they were not in it.
+	// Unfenced, for the same reason.
+	HoldWords(ctx context.Context, turnID, of string) error
 
 	// RecordMemoryTake puts what came of a take of launch's harness memory on
 	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what

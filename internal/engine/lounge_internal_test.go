@@ -105,8 +105,9 @@ func loungeEvent(delivery map[string]any) *events.Event {
 }
 
 // loungeChat is the chat as a turn of swe's meets it: it shows there that swe works, by
-// requests that client takes, and reads there what p hands over.
-func loungeChat(t *testing.T, client *http.Client, p asktest.Program) *connection.Chat {
+// requests that client takes, and reads there what p hands over. emails says that the
+// company has email, and beside swe the agents named are on it.
+func loungeChat(t *testing.T, client *http.Client, p asktest.Program, emails bool, beside ...string) *connection.Chat {
 	t.Helper()
 	c := loungeConnection()
 	stored := func(_ context.Context, agent, place string) (any, bool, error) {
@@ -121,10 +122,12 @@ func loungeChat(t *testing.T, client *http.Client, p asktest.Program) *connectio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker,
-		Agents: func() ([]deliver.Agent, bool) {
-			return []deliver.Agent{{Handle: "swe", IDs: []string{"u-swe"}}}, true
-		}})
+	var agents []deliver.Agent
+	for _, handle := range append([]string{"swe"}, beside...) {
+		agents = append(agents, deliver.Agent{Handle: handle, IDs: []string{"u-" + handle}})
+	}
+	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Email: emails,
+		Agents: func() ([]deliver.Agent, bool) { return agents, true }})
 }
 
 // saidInThread is a program that hands over messages as what was said in every thread.

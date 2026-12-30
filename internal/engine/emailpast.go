@@ -25,7 +25,7 @@ func (e *Engine) emailRights() builtin.EmailRights {
 
 // emailPast is what the tools ask about their agent's past.
 func (e *Engine) emailPast() builtin.EmailPast {
-	return builtin.EmailPast{EmailRights: e.emailRights(), Holds: e.holdEmails}
+	return builtin.EmailPast{EmailRights: e.emailRights(), Holds: e.holdEmails, Words: e.holdWords}
 }
 
 // emailSight is which of its agent's emails turn sees, for what the engine tells a turn of its agent's
@@ -58,9 +58,7 @@ func (e *Engine) emailSightOfRun(ctx context.Context, run sandbox.PendingRun) ex
 // goesOnWith is which turns of its conversation turn goes on with, and is told of.
 func (e *Engine) goesOnWith(ctx context.Context, turn *turnctx.Turn) executordomain.HeadSight {
 	out := executordomain.HeadSight{Emails: e.emailSight(ctx, turn)}
-	_, worked := sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: turn.Handle(), Requester: turn.Requester,
-		RequesterLogin: turn.RequesterLogin, RequesterApps: turn.RequesterApps, WorkingFor: turn.WorkingFor,
-		CeilingKind: builtin.TurnCeilingKind(turn, turn.Handle())})
+	_, worked := sandbox.WorkedOn(asRun(turn, turn.Handle()))
 	if worked != nil && worked.Name != "" {
 		out.WorksFor = *worked
 	}
@@ -74,6 +72,16 @@ func (e *Engine) holdEmails(ctx context.Context, run string, held executorkeep.E
 		return executorkeep.EmailNone, errNoRunRows
 	}
 	return rt.pending.HoldEmails(ctx, run, held)
+}
+
+// holdWords says on run's row that the words of the outsider that of names came with its work
+// ([builtin.EmailPast.Words]).
+func (e *Engine) holdWords(ctx context.Context, run, of string) error {
+	rt := e.sandbox.Load()
+	if rt == nil || rt.pending == nil {
+		return errNoRunRows
+	}
+	return rt.pending.HoldWords(ctx, run, of)
 }
 
 // toolEvents is the queue as a turn's tools publish their own events on it.
@@ -95,7 +103,7 @@ func (t toolEvents) EmailsHeld(ctx context.Context, turn *turnctx.Turn) executor
 }
 
 // errNoRunRows is a node that keeps no runs, and so has none to say anything of.
-var errNoRunRows = errors.New("engine: this node keeps no record of runs, so none can say that it holds emails")
+var errNoRunRows = errors.New("engine: this node keeps no record of runs, so none can say what it has of emails")
 
 // emailsWoken is what a turn that evs start holds of its agent's emails before it has read any: those of its
 // conversation, and what evs bring. For a record of the turn that is written where nobody has its run's row.

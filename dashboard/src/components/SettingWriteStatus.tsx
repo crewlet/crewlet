@@ -1,14 +1,16 @@
 /**
- * What a change to a setting came to, under the field that made it: checking,
- * what the change would introduce, why it was refused, and a save this node
- * refused, each with the one control that answers it (`lib/useSettingWrite.ts`).
- * A save itself is confirmed by its toast (`lib/savedToast.ts`), not here.
+ * What a change to a setting came to, under the field that made it or, in a
+ * dialog, over its foot (`Modal`'s `outcome`): checking, what the change would
+ * introduce, why it was refused, and a save this node refused, each with the
+ * one control that answers it (`lib/useSettingWrite.ts`). A save itself is
+ * confirmed by its toast (`lib/savedToast.ts`), not here.
  *
  * A LIVE REGION, because each of these arrives after the press with nothing
  * else on screen moving: a reader who pressed Save and heard nothing would
  * press it again.
  */
 
+import type { ReactNode } from "react";
 import { Button, Callout } from "@crewlethq/ui";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
@@ -31,8 +33,8 @@ export function SettingWriteStatus({
    * control that has no Save button of its own to say it on (a switch).
    */
   answersWarning?: boolean;
-  /** A refusal in the form's own words, where it placed the engine's problems under its fields. */
-  refused?: string | undefined;
+  /** A refusal as the form says it, where it placed the engine's problems under its fields. */
+  refused?: ReactNode;
 }) {
   const { state } = write;
   return (
@@ -65,8 +67,8 @@ export function SettingWriteStatus({
       )}
       {state.kind === "refused" && (
         <Callout
-          variant="danger"
-          title="Nothing was saved"
+          variant={state.unconfirmed ? "warning" : "danger"}
+          title={state.unconfirmed ? "Couldn’t confirm the save" : "Nothing was saved"}
           action={
             state.planPage ? (
               <PlanLink planPage={state.planPage} />

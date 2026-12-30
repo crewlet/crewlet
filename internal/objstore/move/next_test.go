@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/move"
 	"github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
@@ -69,12 +70,15 @@ func lacks(n int, file string, why error) move.Objects {
 
 // WHAT COMES NEXT FOLLOWS FROM WHERE THE FILES ARE, WHERE THEY ARE TO BE AND WHAT THE NODES SAY: a store is opened everywhere before new
 // files go into it, one that is left is closed once nobody puts into it, and is dropped once a pass that began after that brought everything.
-// Whoever changes their mind on the way finds the files going where they say from wherever they are.
+// Whoever changes their mind on the way finds the files going where they say from wherever they are. What they wait for is said, and whether that
+// goes by by itself.
 //
 // Mutations: each of the cases says which.
 func TestWhatComesNextOfAMove(t *testing.T) {
 	t.Parallel()
-	done := func(version uint64) *move.Passed { return &move.Passed{Version: version, Ended: noon} }
+	done := func(version uint64) *move.Passed {
+		return &move.Passed{Version: version, Report: move.Report{Proven: true}, Ended: noon}
+	}
 	failed := func(r move.Report, err error, ago time.Duration) *move.Passed {
 		return &move.Passed{Version: 7, Report: r, Err: err, Ended: noon.Add(-ago)}
 	}
@@ -83,35 +87,41 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		b        *whereabouts.State // what the second of two nodes says, that it goes by the record where a case says nothing
 		silent   bool               // it says nothing
 		without  []string
+		hinders  string
 		passed   *move.Passed
 		writes   string
 		pass     bool
 		waits    string
+		goesBy   bool
 	}{
 		// To another store.
-		"they are there":                 {is: "a", wish: "a"},
-		"they are to go elsewhere":       {is: "a", wish: "b", writes: "a > b"},
-		"every node has it open":         {is: "a > b", wish: "b", writes: "b, a"},
-		"one can't open it":              {is: "a > b", wish: "b", b: hears(cant("b")), waits: `"node-b" can't use b: access denied`},
-		"one can't open another":         {is: "a > b", wish: "b", b: hears(cant("a")), writes: "b, a"},
-		"one goes by an earlier record":  {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether "node-b" can use b isn't known yet`},
-		"one says nothing":               {is: "a > b", wish: "b", silent: true, waits: `whether "node-b" can use b isn't known yet`},
-		"they stay after all":            {is: "a > b", wish: "a", b: hears(cant("b")), writes: "a"},
-		"they go to a third after all":   {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
-		"they are there but for a node":  {is: "a", wish: "a", b: hears(cant("a")), waits: `"node-b" can't use a: access denied`},
-		"they are there but for hearing": {is: "a", wish: "a", silent: true, waits: `whether "node-b" can use a isn't known yet`},
+		"they are there":                {is: "a", wish: "a"},
+		"they are to go elsewhere":      {is: "a", wish: "b", writes: "a > b"},
+		"every node has it open":        {is: "a > b", wish: "b", writes: "b, a"},
+		"one can't open it":             {is: "a > b", wish: "b", b: hears(cant("b")), waits: `node-b can't use b: access denied`},
+		"one can't open another":        {is: "a > b", wish: "b", b: hears(cant("a")), writes: "b, a"},
+		"one goes by an earlier record": {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether node-b can use b isn't known yet`},
+		"one says nothing":              {is: "a > b", wish: "b", silent: true, waits: `whether node-b can use b isn't known yet`},
+		"they stay after all":           {is: "a > b", wish: "a", b: hears(cant("b")), writes: "a"},
+		"they go to a third after all":  {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
+		"they are there but for a node": {is: "a", wish: "a", b: hears(cant("a")), waits: `node-b can't use a: access denied`},
+		"there, and one just started":   {is: "a", wish: "a", silent: true},
+		"there, and one hasn't heard":   {is: "a", wish: "a", b: hears(at(6)), waits: `whether node-b can use a isn't known yet`},
+		"it has no room for them":       {is: "a > b", wish: "b", hinders: "b has no room", waits: "b has no room"},
+		"nor can one open it":           {is: "a > b", wish: "b", hinders: "b has no room", b: hears(cant("b")), waits: `node-b can't use b: access denied`},
+		"no room, and they go nowhere":  {is: "a", wish: "a", hinders: "b has no room"},
 
 		// Out of the one that they were in.
 		"nobody puts where they were":    {is: "b, a", wish: "b", writes: "b, a (closed)"},
-		"one may still put there":        {is: "b, a", wish: "b", silent: true, pass: true, waits: `whether "node-b" still puts files where they were isn't known yet`},
-		"one still puts there":           {is: "b, a", wish: "b", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were"},
-		"a browser may":                  {is: "b, a", wish: "b", b: hears(signed(time.Second)), pass: true, waits: "a browser may still upload a file where they were, for an hour at most"},
+		"one may still put there":        {is: "b, a", wish: "b", silent: true, pass: true, waits: `whether node-b still puts files where they were isn't known yet`},
+		"one still puts there":           {is: "b, a", wish: "b", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were", goesBy: true},
+		"a browser may":                  {is: "b, a", wish: "b", b: hears(signed(time.Second)), pass: true, waits: "a browser may still upload a file where they were, for an hour at most", goesBy: true},
 		"a browser no longer may":        {is: "b, a", wish: "b", b: hears(signed(0)), writes: "b, a (closed)"},
 		"one can't open where they were": {is: "b, a", wish: "b", b: hears(cant("a")), writes: "b, a (closed)"},
-		"a pass went ahead":              {is: "b, a", wish: "b", b: hears(puts(2)), passed: done(7), waits: "2 uploads are still going where the files were"},
+		"a pass went ahead":              {is: "b, a", wish: "b", b: hears(puts(2)), passed: done(7), waits: "2 uploads are still going where the files were", goesBy: true},
 		"a pass that failed did": {is: "b, a", wish: "b", b: hears(puts(2)), passed: failed(move.Report{}, errDenied, time.Hour),
-			waits: "2 uploads are still going where the files were"},
-		"a pass of an earlier record did": {is: "b, a", wish: "b", b: hears(puts(2)), passed: done(6), pass: true, waits: "2 uploads are still going where the files were"},
+			waits: "2 uploads are still going where the files were", goesBy: true},
+		"a pass of an earlier record did": {is: "b, a", wish: "b", b: hears(puts(2)), passed: done(6), pass: true, waits: "2 uploads are still going where the files were", goesBy: true},
 
 		// For the last time.
 		"closed":                         {is: "b, a (closed)", wish: "b", pass: true},
@@ -129,6 +139,12 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 			waits: `no object store gives "handbook/plan.pdf" and 1 more file back whole: restore from a backup or upload again what the company needs, and delete the rest`},
 		"files that weren't copied": {is: "b, a (closed)", wish: "b", passed: failed(move.Report{Failed: lacks(3, "", errDenied)}, nil, 0),
 			waits: `"files/x" and 2 more files couldn't be copied: access denied`},
+		"files that no store has": {is: "b, a (closed)", wish: "b", passed: failed(move.Report{Proven: true, Lost: lacks(2, "handbook/plan.pdf",
+			objstore.ErrNotFound)}, nil, 0), writes: "b"},
+		"rows that can't be read": {is: "b, a (closed)", wish: "b", passed: failed(move.Report{Unread: "node-c runs a log of a newer build"}, nil, 0),
+			waits: "whether every file is there can't be told: node-c runs a log of a newer build"},
+		"and are asked for again": {is: "b, a (closed)", wish: "b", passed: failed(move.Report{Unread: "node-c runs a log of a newer build"}, nil,
+			move.Again), pass: true, waits: "whether every file is there can't be told: node-c runs a log of a newer build"},
 
 		// Without a store that somebody gave up.
 		"given up before a pass":     {is: "b, a (closed)", wish: "b", without: []string{"a"}, pass: true},
@@ -145,11 +161,13 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"on, and not to a third":         {is: "b, a > c (closed)", wish: "b", passed: done(7), writes: "b, a (closed)"},
 		"to a third":                     {is: "b, a (closed)", wish: "c", passed: done(7), writes: "b, a > c (closed)"},
 		"to a third that is open":        {is: "b, a > c (closed)", wish: "c", writes: "c, b, a"},
-		"to a third that isn't yet":      {is: "b, a > c", wish: "c", b: hears(cant("c")), writes: "b, a > c (closed)", waits: `"node-b" can't use c: access denied`},
-		"to a third that never is":       {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: done(7), writes: "b > c", waits: `"node-b" can't use c: access denied`},
-		"to a fourth":                    {is: "c, b, a", wish: "d", writes: "c, b, a (closed)", waits: "the files are in as many object stores as they may be, and all go into c first"},
-		"to a fourth, where one puts":    {is: "c, b, a", wish: "d", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were"},
-		"to a fourth, once there's room": {is: "c, b, a (closed)", wish: "d", passed: done(7), writes: "c", waits: "the files are in as many object stores as they may be, and all go into c first"},
+		"to a third that isn't yet":      {is: "b, a > c", wish: "c", b: hears(cant("c")), writes: "b, a > c (closed)", waits: `node-b can't use c: access denied`},
+		"to a third that one can't open": {is: "b, a > c", wish: "c", b: hears(cant("c"), puts(1)), pass: true, waits: `node-b can't use c: access denied`},
+		"to a third without the room":    {is: "b, a > c (closed)", wish: "c", hinders: "c has no room", pass: true, waits: "c has no room"},
+		"to a third that never is":       {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: done(7), writes: "b > c", waits: `node-b can't use c: access denied`},
+		"to a fourth":                    {is: "c, b, a", wish: "d", writes: "c, b, a (closed)", waits: "the files are in as many object stores as they may be, and all go into c first", goesBy: true},
+		"to a fourth, where one puts":    {is: "c, b, a", wish: "d", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were", goesBy: true},
+		"to a fourth, once there's room": {is: "c, b, a (closed)", wish: "d", passed: done(7), writes: "c", waits: "the files are in as many object stores as they may be, and all go into c first", goesBy: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +176,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 				b = hears()
 			}
 			record := recordOf(tc.is)
-			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Without: tc.without, Name: nameOf, Passed: tc.passed, Now: noon,
+			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Without: tc.without, Hinders: tc.hinders, Name: nameOf, Passed: tc.passed, Now: noon,
 				Nodes: []move.Node{{Name: "node-a", Says: hears()}, {Name: "node-b", Says: b}}})
 			if err != nil {
 				t.Fatal(err)
@@ -170,8 +188,9 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 					t.Errorf("it is written over version %d, want the one it was read at", step.Write.Version)
 				}
 			}
-			if writes != tc.writes || step.Pass != tc.pass || step.Waits != tc.waits {
-				t.Errorf("what comes next is to write %q, a pass %v, and %q\nwant %q, %v and %q", writes, step.Pass, step.Waits, tc.writes, tc.pass, tc.waits)
+			if writes != tc.writes || step.Pass != tc.pass || step.Waits != tc.waits || step.GoesBy != tc.goesBy {
+				t.Errorf("what comes next is to write %q, a pass %v, and %q, which goes by: %v\nwant %q, %v and %q, %v",
+					writes, step.Pass, step.Waits, step.GoesBy, tc.writes, tc.pass, tc.waits, tc.goesBy)
 			}
 			if !reflect.DeepEqual(record, recordOf(tc.is)) {
 				t.Errorf("the look's own record says %q afterwards", saidOf(record))

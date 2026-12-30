@@ -121,6 +121,8 @@ export interface AccessDraftView {
   name: string;
   /** A sync is running, and every control waits on it. */
   syncing: boolean;
+  /** It is being disconnected, and no control works until it is connected again. */
+  disconnecting: boolean;
   lanes: readonly Lane[];
   /** The agents the tab draws, in its order: every agent, or the one an agent's own page draws. */
   seats: readonly AccessSeat[];
@@ -501,9 +503,11 @@ export function accessDraftPart(
     value: draft,
     write,
     blocked: () =>
-      view.syncing
-        ? `A sync with ${view.name} is running. Access can be changed here once it ends.`
-        : null,
+      view.disconnecting
+        ? `Crewlet is disconnecting ${view.name}. Access can be changed here once it is connected again.`
+        : view.syncing
+          ? `A sync with ${view.name} is running. Access can be changed here once it ends.`
+          : null,
   };
 }
 

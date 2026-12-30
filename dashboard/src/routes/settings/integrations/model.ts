@@ -103,13 +103,14 @@ export const STORIES: Record<string, ToolStory> = {
 };
 
 /** Where a tool stands, in the few words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "leaving" | "ready";
+export type Bucket = "available" | "attention" | "working" | "leaving" | "away" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
   leaving: { label: "Disconnecting", tone: "info" },
+  away: { label: "Can't be reached", tone: "info" },
   ready: { label: "Connected", tone: "success" },
 };
 
@@ -166,7 +167,7 @@ export interface Issue extends About {
   /** What the app or its module said, word for word, where `problem` says it in a person's. */
   said?: string;
   /** Where it is fixed at the vendor, when nothing here can. */
-  external?: { label: string; href: string };
+  external?: string;
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -418,9 +419,7 @@ function issuesOf(
         owner,
         fix,
         ...(key ? { keyAt: key.config_path } : {}),
-        // THE BUTTON SAYS THE FIX: the address is where the person the
-        // finding names goes to make it, so it is the fix, at the vendor.
-        external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
+        external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),
@@ -531,6 +530,10 @@ function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucke
   );
   if (leaving) return "leaving";
   if (issues.some((i) => i.owner === "you")) return "attention";
+  // NOTHING IS BEING SET UP while the app gives no answer: Crewlet asks again.
+  if (present.some(({ row }) => row.reconcile?.unreached)) return "away";
+  // WITH NO ISSUE this is the engine saying that a person has to act and not for what: it
+  // still asks for one, and the sidebar counts it.
   if (state.busy || state.tone === "warning")
     return issues.length > 0 || state.busy ? "working" : "attention";
   return "ready";

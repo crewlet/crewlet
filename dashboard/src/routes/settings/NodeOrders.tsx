@@ -29,6 +29,7 @@ import {
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { href } from "~/app/router.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NODE_MODES, NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
 import { ago } from "~/lib/ago.ts";
 import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
@@ -133,12 +134,12 @@ export function refusedBy(err: unknown, lost = MAYBE_TAKEN): Refused {
 /** Why an order wasn't taken, and what to do about it. */
 export function OrderRefusal({ refused }: { refused: Refused }) {
   return (
-    <Callout variant={refused.forceable || refused.unless ? "warning" : "danger"} role="alert">
+    <Refused variant={refused.forceable || refused.unless ? "warning" : "danger"}>
       <span className="col" style={{ gap: 6 }}>
         <Problems detail={refused.words} />
         {refused.hint && <span className="t-caption">{refused.hint}</span>}
       </span>
-    </Callout>
+    </Refused>
   );
 }
 
@@ -459,9 +460,8 @@ export function NodeOrderDialog({
       busyReason="Waiting for the node to answer."
       onConfirm={give}
       onClose={onClose}
-    >
-      {refused && <OrderRefusal refused={refused} />}
-    </ConfirmModal>
+      outcome={refused && <OrderRefusal refused={refused} />}
+    />
   );
 }
 

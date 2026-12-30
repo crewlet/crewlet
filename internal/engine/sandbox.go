@@ -1494,7 +1494,11 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	if err != nil {
 		return err
 	}
-	in.Run = claimed
+	// AND WHOSE WORDS STAND IN ITS CONVERSATION BY NOW, where that is an
+	// email's (emailwords.go). A RETRY too.
+	if in.Run, err = e.wordsSince(ctx, claimed); err != nil {
+		return err
+	}
 	// THE TURN'S NOTES ARE ON ITS RUN'S RECORD, which this segment claimed:
 	// taken there, pinned to the claim — the job it collects, the resumed
 	// status and the lease the claim stamped — and carried from there, every
@@ -2106,8 +2110,8 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		return nil
 	}
 	out := &runner.Asked{
-		Question: asked.Question, Answer: asked.Answer, By: asked.By,
-		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
+		Question: asked.Question, Answer: asked.Answer, Chosen: asked.Chosen, By: asked.By,
+		ByKind: asked.ByKind, Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
 		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt,
 	}

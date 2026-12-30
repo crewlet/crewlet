@@ -589,7 +589,8 @@ func worstLeads(t *testing.T, held HeldCall) []KeptLead {
 	turn := strings.Repeat("a", 64)
 	answer, err := seal.Seal(turn, Lead{Kind: LeadKindAnswer, Job: uuid.NewString(), Seq: math.MaxInt64,
 		Round: math.MaxInt, Answer: &LeadAnswer{Question: markup(decision.MaxQuestion),
-			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, By: markup(iam.MaxLogin),
+			Words: markup(MaxLeadWordsBytes), Cut: math.MaxInt, Chosen: markup(2 * decision.MaxOptionLabel), By: markup(iam.MaxLogin),
+			ByKind: iam.ActorKind(markup(32)),
 			Label: &provenance.Label{Source: provenance.Source(markup(32)), Trust: provenance.Trust(markup(32)),
 				Authors: []provenance.Author{{Kind: iam.ActorKind(markup(32)), Seat: markup(iam.MaxLogin)}}},
 			Withdrawn: true, Refused: &LeadRefused{Messages: math.MaxInt, Bytes: math.MaxInt, MaxBytes: math.MaxInt},

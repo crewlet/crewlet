@@ -14,20 +14,20 @@ import (
 // there, and those that had such words and are over. kept is false where none of then is known, since nothing is
 // kept of a run without such words once its record goes.
 //
-// THE ONE THAT WROTE IS NOT TOLD FROM THE OTHERS THE AGENT HAD THEN, so any with such words says them: an
-// agent that serves an outsider and a colleague at once is taken at its word for neither. Where two have
-// different outsiders', where none of then is known and where the runs can't be read, it can't be told
-// ([types.WordsUntold]), but in a company without email, which nobody outside writes to.
-//
-// FROM NO INSTANT, ONLY A RECORD THAT IS THERE SAYS ANYTHING: what an agent did at any time until now would be
-// answered for by every run it ever had that is over.
+// THE ONE THAT WROTE IS NOT TOLD FROM THE OTHERS THE AGENT HAD THEN, so any with such words says them: an agent that
+// serves an outsider and a colleague at once is taken at its word for neither. It can't be told ([types.WordsUntold]),
+// but in a company without email, which nobody outside writes to: where two have different outsiders', where none of
+// then is known or the runs can't be read, OF NOBODY, which is the handle "", and of a time from before those that
+// are over are kept ([coord.LedgerRetention]). FROM NO INSTANT ONLY A RECORD THAT IS THERE SAYS ANYTHING: for what
+// an agent did at any time until now, every run it ever had that is over would answer.
 func (e *Engine) wordsBetween(ctx context.Context, handle string, from, to time.Time) (of string, kept bool) {
 	untold := ""
 	if c := e.Company(); c != nil && c.Config != nil && c.Config.EmailOn() {
 		untold = types.WordsUntold
 	}
 	rt := e.sandbox.Load()
-	if rt == nil || rt.pending == nil {
+	if handle == "" || rt == nil || rt.pending == nil ||
+		!from.IsZero() && to.Before(e.now().Add(-coord.LedgerRetention)) {
 		return untold, true
 	}
 	runs, err := rt.pending.ListActiveForSeat(ctx, handle)

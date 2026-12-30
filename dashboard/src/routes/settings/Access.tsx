@@ -157,7 +157,6 @@ import {
   holderName,
   credentialTimeColumns,
   AccessTags,
-  IamOutcome,
   listsNoCompany,
   MintTokenDialog,
   ShownOnce,
@@ -2565,7 +2564,6 @@ function ResetLink({
         <ShownOnce label="Reset link" value={url}>
           Copy it now. You won’t see it again. Works until {fmtDate(expires)}.
         </ShownOnce>
-        <IamOutcome answer={write.answer} />
       </Modal>
     );
   }

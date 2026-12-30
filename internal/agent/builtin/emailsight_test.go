@@ -17,10 +17,12 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// heldRows is what each run says on its row that it holds of emails.
+// heldRows is what each run says on its row that it holds of emails, and whose words from outside the company
+// came with its work.
 type heldRows struct {
-	mu   sync.Mutex
-	runs map[string]executorkeep.EmailHeld
+	mu    sync.Mutex
+	runs  map[string]executorkeep.EmailHeld
+	words map[string]string
 }
 
 func (h *heldRows) holds(_ context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
@@ -39,10 +41,26 @@ func (h *heldRows) of(run string) executorkeep.EmailHeld {
 	return h.runs[run]
 }
 
+func (h *heldRows) came(_ context.Context, run, of string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.words == nil {
+		h.words = map[string]string{}
+	}
+	h.words[run] = of
+	return nil
+}
+
+func (h *heldRows) wordsOf(run string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.words[run]
+}
+
 // emailPastOver is what the tools ask about an agent's past in a company whose founder leads agent-cto
 // and agent-ceo, where rows has what each run holds.
 func emailPastOver(rows *heldRows) builtin.EmailPast {
-	return builtin.EmailPast{Holds: rows.holds, EmailRights: builtin.EmailRights{Clock: fleettime.New(nil, nil),
+	return builtin.EmailPast{Holds: rows.holds, Words: rows.came, EmailRights: builtin.EmailRights{Clock: fleettime.New(nil, nil),
 		Chart: artifactChart{leads: map[string][]string{"founder": {"agent-cto", "agent-ceo"}}}}}
 }
 

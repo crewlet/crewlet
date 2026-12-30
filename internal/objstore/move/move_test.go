@@ -34,6 +34,7 @@ type store struct {
 	onStat  func(name string, i objstore.Info) (objstore.Info, error)
 	reorder func([]objstore.Info)
 	undated map[string]bool
+	hidden  map[string]bool // what no listing says anything of
 }
 
 func newStore() *store { return &store{Backend: memobj.New()} }
@@ -98,10 +99,10 @@ func (s *store) ListRange(ctx context.Context, after, through string, visit func
 	return nil
 }
 
-// hiding leaves out what the store has no date for, which [store.dated] then says.
+// hiding leaves out what is hidden, and what the store has no date for, which [store.dated] then says.
 func (s *store) hiding(visit func(objstore.Info) error) func(objstore.Info) error {
 	return func(i objstore.Info) error {
-		if s.undated[i.Name] {
+		if s.undated[i.Name] || s.hidden[i.Name] {
 			return nil
 		}
 		s.mu.Lock()
@@ -136,7 +137,12 @@ type rows struct {
 	named  map[objstore.Key]objstore.Reference
 	unseen map[objstore.Key]bool // by a read that needn't be current
 	broken bool                  // whether some row can't be read
+	unread string                // what else can't be that may name one
+	others []objstore.Key        // what something else names
+	spared []objstore.Key        // what a reader goes on without
+	unsaid error                 // why that can't be said
 	fails  error
+	asked  int // how often what a store lacks was
 }
 
 func (r *rows) Named(_ context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error) {
@@ -152,11 +158,47 @@ func (r *rows) Named(_ context.Context, among []objstore.Key, current bool) (map
 	return named, !r.broken, r.fails
 }
 
+func (r *rows) Expendable(_ context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error) {
+	named := map[objstore.Key]struct{}{}
+	for _, k := range r.spared {
+		if slices.Contains(among, k) {
+			named[k] = struct{}{}
+		}
+	}
+	return named, r.unsaid
+}
+
+// Lacking asks in for each by its name, as the rows were when it was asked.
+func (r *rows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (string, error) {
+	r.asked++
+	named := maps.Clone(r.named)
+	for _, k := range slices.SortedFunc(maps.Keys(named), objstore.Key.Compare) {
+		row := named[k]
+		if i, err := in.Stat(ctx, k.Name()); err == nil && fits(i, row.Object.Size, row.Object.Hash) {
+			continue
+		}
+		if err := found(row); err != nil {
+			return "", err
+		}
+	}
+	for _, k := range r.others {
+		if _, err := in.Stat(ctx, k.Name()); err == nil {
+			continue
+		}
+		if err := found(objstore.Reference{Object: objstore.Object{Key: k}}); err != nil {
+			return "", err
+		}
+	}
+	return r.unread, r.fails
+}
+
 // company is a store that its files are in, one that they go to, and its rows.
 type company struct {
 	t      *testing.T
 	at, to *store
 	rows   *rows
+	proves bool // whether a pass asks the rows
+	spares bool // whether the store that they go to is spared what a reader goes on without
 	next   int
 }
 
@@ -206,7 +248,7 @@ func (c *company) pass(n int, more ...objstore.Backend) (Report, error) {
 
 func (c *company) over(ctx context.Context, n int, to objstore.Backend, from ...objstore.Backend) (Report, error) {
 	c.t.Helper()
-	p, err := newPass(Options{From: from, To: to, Rows: c.rows})
+	p, err := newPass(Options{From: from, To: to, Rows: c.rows, Proves: c.proves, Spares: c.spares})
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -316,6 +358,38 @@ func TestAPassCopiesWhateverIsListed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A STORE CAN BE SPARED WHAT A READER GOES ON WITHOUT, which stays where it is then, and holds nothing up. Anything else comes along, what no row
+// names too, and so does all of it where the store has a place for it. Rows that can't be read end the pass, before it has copied any of that.
+//
+// Mutations: copy it into each store; leave it in each; leave what no row names too; count nothing; go on where the rows can't be read.
+func TestAStoreIsSparedWhatAReaderGoesOnWithout(t *testing.T) {
+	t.Parallel()
+	for _, spares := range []bool{false, true} {
+		c := newCompany(t)
+		file, box, stray := c.file("ENG/a", "a file"), c.stray("a sealed box"), c.stray("an upload that nothing names yet")
+		key, err := objstore.KeyOfName(box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.rows.spared, c.spares, c.proves = []objstore.Key{key}, spares, true
+		r := c.done(2)
+		want, left := map[string]string{file: "a file", box: "a sealed box", stray: "an upload that nothing names yet"}, 0
+		if spares {
+			delete(want, box)
+			left = 1
+		}
+		if got := contents(t, c.to); !maps.Equal(got, want) || r.Left != left || r.Copied.Objects != len(want) || !r.Proven {
+			t.Errorf("spared it (%t) the store has %v, and the pass says %+v", spares, got, r)
+		}
+	}
+	c := newCompany(t)
+	c.file("ENG/a", "a file")
+	c.spares, c.rows.unsaid = true, errors.New("the log is closed")
+	if r, err := c.pass(2); !errors.Is(err, c.rows.unsaid) || r.Copied.Objects != 0 {
+		t.Errorf("with rows that can't be read the pass says %+v, %v", r, err)
 	}
 }
 
@@ -472,24 +546,40 @@ func TestWhatNoStoreGivesBackWhole(t *testing.T) {
 	}
 }
 
-// WHAT IS DAMAGED IS JUDGED AS THE PASS GOES, never kept until its end: a store may have lost the bytes of all it lists.
+// WHAT IS DAMAGED IS JUDGED AS THE PASS GOES, never kept until its end: a store may have lost the bytes of all it lists, or all that the rows
+// name.
+//
+// Mutations: judge at the end alone, or only what a listing named.
 func TestWhatIsDamagedIsJudgedOnTheWay(t *testing.T) {
 	t.Parallel()
-	c := newCompany(t)
-	for range 4 * objstore.WalkPage {
-		c.at.Corrupt(c.stray("a stray"), []byte("not that"))
-	}
-	p, err := newPass(Options{From: []objstore.Backend{c.at}, To: c.to, Rows: c.rows})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.window = objstore.WalkPage
-	most := 0
-	p.seen = func(Report) { most = max(most, len(p.damaged)) }
-	// Two questions' worth, the last of them still short of one, and what the copiers have in hand meanwhile.
-	const atMost = 2*objstore.WalkPage + Copies
-	if r, err := p.run(t.Context()); err != nil || r.Left != 4*objstore.WalkPage || most > atMost {
-		t.Errorf("the pass left %d, %v, and kept %d at once; want %d, and at most %d", r.Left, err, most, 4*objstore.WalkPage, atMost)
+	const files = 4 * objstore.WalkPage
+	for name, tc := range map[string]struct {
+		damage     func(c *company)
+		left, lost int
+	}{
+		"what a store lists": {left: files, damage: func(c *company) { c.at.Corrupt(c.stray("a stray"), []byte("not that")) }},
+		"what the rows name": {lost: files, damage: func(c *company) { c.row(c.key(), "team/plan.md", "the plan") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCompany(t)
+			for range files {
+				tc.damage(c)
+			}
+			p, err := newPass(Options{From: []objstore.Backend{c.at}, To: c.to, Rows: c.rows, Proves: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.window = objstore.WalkPage
+			most := 0
+			p.seen = func(Report) { most = max(most, len(p.damaged)) }
+			// One question's worth, and what the other copiers had in hand as it was full.
+			const atMost = objstore.WalkPage + Copies
+			if r, err := p.run(t.Context()); err != nil || r.Left != tc.left || r.Lost.Count != tc.lost || most > atMost {
+				t.Errorf("the pass left %d and lost %d, %v, and kept %d at once; want %d and %d, and at most %d",
+					r.Left, r.Lost.Count, err, most, tc.left, tc.lost, atMost)
+			}
+		})
 	}
 }
 
@@ -734,6 +824,191 @@ func TestRowsThatCantBeReadEndThePass(t *testing.T) {
 	c.rows.fails = errors.New("the database is closed")
 	if r, err := c.pass(10); !errors.Is(err, c.rows.fails) || r.Copied.Objects != 0 {
 		t.Errorf("the pass = %+v, %v; want the rows' failure", r, err)
+	}
+}
+
+// WHAT A LISTING LEAVES OUT IS COPIED BY ITS NAME, where a row names it, by the pass that is told to ask for that. One that goes ahead of it
+// asks no rows.
+//
+// Mutations: ask nothing; ask in each pass; ask before the rest is copied, or count again what it copied.
+func TestWhatAListingLeavesOutIsCopiedByItsName(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	listed, hidden := c.file("team/plan.md", "the plan"), c.file("team/other.md", "in no listing")
+	c.at.hidden = map[string]bool{hidden: true}
+	if r := c.done(10); r.Copied.Objects != 1 || r.Proven || c.rows.asked != 0 {
+		t.Errorf("one that goes ahead = %+v, and the rows were asked %d times what the store lacks", r, c.rows.asked)
+	}
+	c.proves = true
+	stray := c.stray("a stray")
+	if r := c.done(10); r.Held.Objects != 1 || r.Copied.Objects != 2 || !r.Proven || r.Unread != "" || r.Lost.Count != 0 || c.rows.asked != 1 {
+		t.Errorf("one that asks = %+v, and the rows were asked %d times; want both of them copied", r, c.rows.asked)
+	}
+	want := map[string]string{listed: "the plan", hidden: "in no listing", stray: "a stray"}
+	if got := contents(t, c.to); !maps.Equal(got, want) {
+		t.Errorf("the store they go to holds %q, want %q", got, want)
+	}
+}
+
+// WHAT SOMETHING ELSE THAN A ROW NAMES IS COPIED TOO, as its store says that it is, and what no store has of that holds nothing up: the company
+// is owed a file by its row.
+//
+// Mutations: leave it out; hold it to a hash that nobody said; wait for what no store has, or call it lost.
+func TestWhatIsNamedByNoRowIsCopiedByItsName(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	waits, gone := c.key(), c.key()
+	c.hold(c.at, waits.Name(), "a memory that waits")
+	c.at.hidden = map[string]bool{waits.Name(): true}
+	c.rows.others = []objstore.Key{waits, gone}
+	if r := c.done(10); r.Copied.Objects != 1 || !r.Proven || r.Left != 1 || r.Lost.Count != 0 {
+		t.Errorf("the pass = %+v, want the one copied and nothing lost", r)
+	}
+	if got, want := contents(t, c.to), map[string]string{waits.Name(): "a memory that waits"}; !maps.Equal(got, want) {
+		t.Errorf("the store they go to holds %q, want %q", got, want)
+	}
+}
+
+// WHAT A ROW NAMES AND NO STORE GIVES BACK IS SAID FOR WHAT IT IS. A store that has it damaged, or doesn't answer, may still be what it comes
+// back from, so that holds the move up. What none of them has was lost before, and there is nothing to wait for. And of a file that was deleted
+// meanwhile there is nothing to say.
+//
+// Mutations: wait for what no store has; count it as deleted; say of a deleted one that it was lost.
+func TestWhatARowNamesAndNoStoreGivesBack(t *testing.T) {
+	t.Parallel()
+	away := errors.New("the store is away")
+	for name, tc := range map[string]struct {
+		arrange                     func(c *company, name string)
+		damaged, lost, failed, left int
+		why                         error
+	}{
+		"it is damaged": {arrange: func(c *company, name string) { c.at.Corrupt(name, []byte("not that")) }, damaged: 1, why: objstore.ErrCorrupt},
+		"the store doesn't answer": {arrange: func(c *company, _ string) { c.at.onGet = func(string) error { return away } },
+			failed: 1, why: away},
+		"no store has it": {arrange: func(c *company, name string) { _ = c.at.Delete(c.t.Context(), name) }, lost: 1, why: objstore.ErrNotFound},
+		"it is deleted meanwhile": {arrange: func(c *company, _ string) {
+			c.at.onGet = func(name string) error {
+				clear(c.rows.named)
+				return c.at.Delete(context.Background(), name)
+			}
+		}, left: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCompany(t)
+			c.proves = true
+			hidden := c.file("team/plan.md", "the plan")
+			c.at.hidden = map[string]bool{hidden: true}
+			tc.arrange(c, hidden)
+			r, err := c.pass(10)
+			if err != nil || r.Damaged.Count != tc.damaged || r.Lost.Count != tc.lost || r.Failed.Count != tc.failed || r.Left != tc.left ||
+				r.Gone != 0 || !r.Proven || r.Done() != (tc.damaged+tc.failed == 0) {
+				t.Fatalf("the pass = %+v, %v; want %d damaged, %d lost, %d failed and %d left", r, err, tc.damaged, tc.lost, tc.failed, tc.left)
+			}
+			for _, o := range slices.Concat(r.Damaged.First, r.Lost.First, r.Failed.First) {
+				if o.Name != hidden || o.NamedBy != "team/plan.md" || !errors.Is(o.Why, tc.why) {
+					t.Errorf("it says %+v, want %v of the plan", o, tc.why)
+				}
+			}
+		})
+	}
+}
+
+// A FILE IS LOST ONLY WHERE THE STORE THAT THEY GO TO SAYS THAT IT HASN'T GOT IT: no other ever had one that was put there since they go there,
+// and of many questions a store may leave one without an answer. Nor is one copied again that it has. Where it never answers for it, the next
+// pass tries once more.
+//
+// Mutations: take its silence for "not there"; ask the others first; go by whatever it holds under the name.
+func TestWhatAStoreDidntAnswerForIsntLost(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		arrange              func(c *company, k objstore.Key)
+		silences             int // how many questions in a row the store leaves without an answer
+		held, copied, failed int
+	}{
+		"a file, once":              {silences: 1, arrange: func(c *company, k objstore.Key) { c.row(k, "team/new.md", "a new file") }},
+		"what a record names, once": {silences: 1, arrange: func(c *company, k objstore.Key) { c.rows.others = []objstore.Key{k} }},
+		"a file that another store has too, once": {silences: 1, held: 1, arrange: func(c *company, k objstore.Key) {
+			c.row(k, "team/new.md", "a new file")
+			c.hold(c.at, k.Name(), "a new file")
+		}},
+		"a file, for good": {silences: 100, failed: 1, arrange: func(c *company, k objstore.Key) { c.row(k, "team/new.md", "a new file") }},
+		"a file that it has the bytes of another for": {copied: 1, arrange: func(c *company, k objstore.Key) {
+			c.row(k, "team/new.md", "the plan")
+			c.hold(c.at, k.Name(), "the plan")
+			c.at.hidden = map[string]bool{k.Name(): true}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCompany(t)
+			c.proves = true
+			k, asked := c.key(), 0
+			c.hold(c.to, k.Name(), "a new file")
+			tc.arrange(c, k)
+			c.to.onStat = func(_ string, i objstore.Info) (objstore.Info, error) {
+				if asked++; asked <= tc.silences {
+					return objstore.Info{}, silent
+				}
+				return i, nil
+			}
+			r, err := c.pass(10)
+			if err != nil || r.Lost.Count != 0 || r.Damaged.Count != 0 || r.Left != 0 || r.Held.Objects != tc.held || r.Copied.Objects != tc.copied ||
+				r.Failed.Count != tc.failed || !r.Proven {
+				t.Fatalf("the pass = %+v, %v; want %d there, %d copied and %d to be tried again", r, err, tc.held, tc.copied, tc.failed)
+			}
+			for _, o := range r.Failed.First {
+				if o.Name != k.Name() || o.NamedBy != "team/new.md" || !errors.Is(o.Why, silent) {
+					t.Errorf("it says %+v", o)
+				}
+			}
+		})
+	}
+}
+
+// THE ROWS ARE ASKED ONCE NOTHING ELSE IS LEFT TO COPY: what a store didn't give back before would be found again, and counted twice.
+func TestTheRowsAreAskedLast(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	c.at.Corrupt(c.file("team/plan.md", "the plan"), []byte("not that"))
+	if r, err := c.pass(10); err != nil || r.Damaged.Count != 1 || r.Proven || c.rows.asked != 0 {
+		t.Errorf("with a damaged file the pass = %+v, %v, and the rows were asked %d times", r, err, c.rows.asked)
+	}
+}
+
+// A PASS PROVES NOTHING BY ROWS THAT IT CAN'T READ, and says which those are, or why it couldn't ask.
+//
+// Mutations: say that it did; leave out what can't be read; go on without them.
+func TestAPassProvesNothingByRowsItCantRead(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.file("team/plan.md", "the plan")
+	c.done(10)
+	c.proves, c.rows.unread = true, "a newer build's rows"
+	if r := c.done(10); r.Proven || r.Unread != c.rows.unread {
+		t.Errorf("the pass = %+v, want it to say what it can't read", r)
+	}
+	c.rows.fails = errors.New("the database is closed")
+	if r, err := c.pass(10); !errors.Is(err, c.rows.fails) || r.Proven {
+		t.Errorf("the pass = %+v, %v; want the rows' failure", r, err)
+	}
+}
+
+// WHAT ENDS A PASS ENDS ITS QUESTIONS TOO, and is what it answers.
+func TestAPassThatEndsAsksNoFurther(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	c.at.hidden = map[string]bool{}
+	for i := range 3 * failedInARow {
+		c.at.hidden[c.file("", fmt.Sprint(i))] = true
+	}
+	c.to.onPut = func(context.Context, string) error { return objstore.ErrFull }
+	if r, err := c.pass(10); !errors.Is(err, objstore.ErrFull) || r.Proven || r.Failed.Count > Copies {
+		t.Errorf("into a full store the pass = %+v, %v", r, err)
 	}
 }
 

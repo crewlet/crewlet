@@ -159,9 +159,9 @@ export function WriteButton<T extends ActionTool>({
   const reason = access.can ? blocked : access.reason;
   const place = useContext(RefusalPlace);
   const refusal = showRefusal ? <RefusalNote write={write} /> : null;
-  // A REFUSAL DRAWN AWAY FROM ITS CONTROL IS BROUGHT INTO VIEW: the place
-  // above a dialog's foot ends a body that may be scrolled away from it, and
-  // a press that seems to do nothing is a press made again.
+  // A REFUSAL DRAWN AWAY FROM ITS CONTROL IS BROUGHT INTO VIEW: a page's place
+  // for them may be scrolled away while its bar stays, and a press that seems
+  // to do nothing is a press made again. A dialog's is in view already.
   const shown = showRefusal && place ? write.refusal : null;
   useEffect(() => {
     if (shown && place) place.scrollIntoView?.({ block: "nearest" });

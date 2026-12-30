@@ -278,6 +278,28 @@ test("Cancel with a draft asks to discard it, and Discard moves it to the trash 
   expect(location.hash).toBe("#/artifacts");
 });
 
+// THE QUESTION STAYS, SO IT SAYS WHY. Mutation: say it in a toast alone and the question
+// stands as if nothing had been pressed.
+test("a draft that isn't discarded says why in the question, which stays", async () => {
+  mount("#/artifacts/new/html?panel=closed");
+  await saveDraft();
+  vi.mocked(keyedWrite).mockResolvedValue({
+    kind: "refused",
+    text: "Only its owner may trash it.",
+    stale: false,
+    error: new RestError(403, {}),
+  });
+  fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]!);
+  const ask = screen.getByRole("alertdialog", { name: "Discard this draft?" });
+  await act(async () => {
+    fireEvent.click(within(ask).getByRole("button", { name: "Discard draft" }));
+  });
+  expect(within(ask).getByRole("alert").textContent).toBe(
+    "The draft was not discardedOnly its owner may trash it.",
+  );
+  expect(location.hash).toContain("#/artifacts/new/html");
+});
+
 test("Keep draft leaves it where it is and goes, writing nothing", async () => {
   mount("#/artifacts/new/html?panel=closed");
   await saveDraft();
