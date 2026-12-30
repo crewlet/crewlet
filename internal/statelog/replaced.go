@@ -1027,8 +1027,9 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 // putBack comes first wherever a node whose database was replaced is asked for a flag. BY A BACKUP TOO: rows
 // that stood in the generation the log goes on in read on in it, with nothing to answer.
 //
-// IT LOSES NOTHING ONLY WHERE THESE ROWS HOLD NOTHING THAT THE LOG LOST ([ReanchorInputs.OwnTail]): the replaced one can be the one
-// without it, as where this node had taken another's snapshot, and an older copy of its database came after that.
+// IT LOSES NOTHING ONLY WHERE THESE ROWS HOLD NOTHING THAT THE LOG DOESN'T: they have no tail of their own ([ReanchorInputs.OwnTail])
+// and are of this very log. The replaced one can be the one without it, as where this node had taken another's snapshot, and an older
+// copy of its database came after that. NOBODY ELSE SAYS IT, or one of the answers promises what isn't so.
 func (in ReanchorInputs) putBack() string {
 	return "If you still have the replaced database, " + in.back("that one") + ". If you don't have it, do the same with this node's " +
 		"newest backup, which can hold more than the rows it has now"
@@ -1037,11 +1038,19 @@ func (in ReanchorInputs) putBack() string {
 // back is the step of [ReanchorInputs.putBack] for the database that which names. THE PRESENT ONE IS KEPT where only it may hold
 // something, and put back in turn: the node then asks what it asks now.
 func (in ReanchorInputs) back(which string) string {
-	if in.OwnTail == nil {
-		return "stop this node, put " + which + " back and start it again, which loses nothing"
+	switch {
+	case in.OwnTail != nil:
+		return keptAside(which, in.OwnTail.String()+", which the log lost and the moved one holds")
+	case !in.KeyedTo.IsZero() && IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) != StreamSame: // nothing they applied is on it
+		return keptAside(which, "records that only the moved one holds")
 	}
-	return fmt.Sprintf("stop this node, "+MoveAside+", put %s back and start it again. KEEP WHAT YOU MOVED: the one put back may lack %s, "+
-		"which the log lost and the moved one holds. If it does, put the moved one back the same way", which, in.OwnTail)
+	return "stop this node, put " + which + " back and start it again, which loses nothing"
+}
+
+// keptAside is the step where the present database may be the only one that holds lacks.
+func keptAside(which, lacks string) string {
+	return "stop this node, " + MoveAside + ", put " + which + " back and start it again. KEEP WHAT YOU MOVED: the one put back may lack " +
+		lacks + ". If it does, put the moved one back the same way"
 }
 
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless

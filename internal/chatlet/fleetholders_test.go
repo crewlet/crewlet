@@ -1849,13 +1849,22 @@ func (n *fleetNode) putsBack(tail string, rooms ...int) {
 
 // NO NUMBER SHOWS THAT THE REPLACED DATABASE HOLDS WHAT THESE ROWS DO. b alone read rooms 9 and 10, which a restore took, then took a's
 // rows without them, and its older database is back since. The register has b further along: in the same generation, where a wrote
-// others in their place, or in the next one, where a is evicted since and no answer is about a's snapshot.
+// others in their place, or in the next one, where a is evicted since and no answer is about a's snapshot. Or the log was deleted and
+// built again after that: no number says then what b's rows alone hold of the one before.
 //
-// Mutations: say that the replaced database loses nothing where it had read further; name nothing that it may lack.
+// Mutations: say that the replaced database loses nothing where it had read further, or beside rows of a deleted log; name nothing
+// that it may lack.
 func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 	t.Parallel()
 	const tail = "2 records up to record 5 of generation 0"
-	for name, evicted := range map[string]bool{"in the same generation": false, "in the next one, and the other is evicted": true} {
+	for name, tc := range map[string]struct {
+		evicted, rebuilt bool
+		lacks            string
+	}{
+		"in the same generation":                    {lacks: tail},
+		"in the next one, and the other is evicted": {evicted: true, lacks: tail},
+		"in the next one, on a log built again":     {evicted: true, rebuilt: true, lacks: "records that only the moved one holds"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
@@ -1873,7 +1882,15 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 			a.build()
 			a.sync()
 			w.onlyRuns("a")
-			if evicted {
+			switch {
+			case tc.rebuilt:
+				a.opensRoom(31)
+				a.sync()
+				w.deleted()
+				a.sync()
+				w.onlyRuns("a")
+				a.goesOn(false)
+			case tc.evicted:
 				a.lostTo(31)
 			}
 			for room := 32; room <= 35; room++ {
@@ -1885,7 +1902,7 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 			b.adoptsFrom("a")
 			b.sync()
 			w.onlyRuns("a", "b")
-			if evicted {
+			if tc.evicted {
 				w.onlyRuns("b")
 				b.takes("a", false)
 				b.opensRoom(42)
@@ -1893,10 +1910,10 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 			}
 			b.replaced(older)
 			said := b.asksUnflagged()
-			if b.says(said, "KEEP WHAT YOU MOVED: the one put back may lack "+tail); strings.Contains(said, "loses nothing") {
+			if b.says(said, "KEEP WHAT YOU MOVED: the one put back may lack "+tc.lacks); strings.Contains(said, "loses nothing") {
 				w.fails("b, whose rows alone hold room-9 and room-10, is told that another database loses nothing: %s", said)
 			}
-			b.putsBack(tail, 9, 10)
+			b.putsBack(tc.lacks, 9, 10)
 		})
 	}
 }
@@ -1960,7 +1977,8 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 			w.trimmedTo(4)
 			b.replaced(nil)
 			said := b.asksUnflagged()
-			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database, put back, keeps it")
+			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database, put back, keeps it",
+				"stop this node, put that one back and start it again, which loses nothing") // b's database is empty
 			if strings.Contains(said, "once it has read on") {
 				w.fails("b is sent to wait for a, which never reads on: %s", said)
 			}

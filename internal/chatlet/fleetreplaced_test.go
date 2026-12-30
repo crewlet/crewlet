@@ -471,7 +471,8 @@ func TestAReplacedNodeGoesPastThePeerThatReadmittedIt(t *testing.T) {
 // Mutations: go by what this node wrote there alone; leave its replaced database out where only the readmission shows it.
 func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	t.Parallel()
-	const readmitted = "Nothing shows whether its database was replaced too. If it was, stop this node, put the replaced one back"
+	const readmitted = "Nothing shows whether its database was replaced too. If it was, stop this node, " + statelog.MoveAside +
+		", put the replaced one back" // which may lack what these rows hold of the deleted log
 	for name, tc := range map[string]struct {
 		quiet string // since when its heartbeats stay away
 		says  []string
