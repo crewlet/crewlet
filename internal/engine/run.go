@@ -1984,6 +1984,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 
+	if backends.measured != nil {
+		backends.measured.Store(fleetTime)
+	}
 	e := &Engine{
 		fleetTime: fleetTime,
 		mint:      mint,

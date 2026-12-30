@@ -181,6 +181,8 @@ function mount(
     settings?: unknown;
     /** What a press of Check now is answered with; `{}` otherwise. */
     check?: () => Response;
+    /** What `/setup/integrations/ssh` answers, which holds the servers. */
+    ssh?: unknown;
   } = {},
 ): Mounted {
   const fetched: string[] = [];
@@ -192,6 +194,7 @@ function mount(
       fetched.push(method === "GET" ? path : `${method} ${path}`);
       if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
       if (path === "/modules") return engineJson({ modules: [] }, 200);
+      if (path === "/setup/integrations/ssh" && extra.ssh) return engineJson(extra.ssh, 200);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -591,6 +594,19 @@ test("saving the last answer of an unfinished connection lands on Agents", async
   await waitFor(() => expect(location.hash).toBe("#/company/integrations/ssh"));
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
   expect(screen.queryByRole("form", { name: "SSH settings" })).toBeNull();
+});
+
+// THE QUESTION COUNTS THE SERVERS IT TAKES, read as it opens. Mutation: pass no
+// number to the dialog.
+test("disconnecting SSH says how many servers go", async () => {
+  location.hash = "#/company/integrations/ssh";
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    ssh: { key: "ssh", ssh: { hosts: [{ id: "web-1" }, { id: "db-1" }] } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(
+    await screen.findByText("The list of 2 servers and what each allows is removed."),
+  ).toBeTruthy();
 });
 
 // AN UNFINISHED CONNECTION LEADS WITH ITS SETUP: the bare address opens the

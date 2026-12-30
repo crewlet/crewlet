@@ -180,11 +180,11 @@ func TestRowsRightBelowTheTrimAreHeldToTheRecordItRemoved(t *testing.T) {
 			if asked != c.asked {
 				t.Errorf("what the trim removed was read %d times, want %d", asked, c.asked)
 			}
-			copied, err := statelog.CopyDiverged(t.Context(), c.log, statelog.DomainPosition{Stream: "S", Seq: 9,
+			copied, err := statelog.StandingOfCopy(t.Context(), c.log, statelog.DomainPosition{Stream: "S", Seq: 9,
 				StreamCreatedAt: base, CheckpointStoredAt: at(8), NewestStoredAt: at(28)},
 				statelog.LogEnds{First: c.log.first, Last: 14}, removed)
-			if copied != c.another || !errors.Is(err, wants) {
-				t.Errorf("a copy of these rows is another history's: %v (%v), want %v (%v)", copied, err, c.another, wants)
+			if (copied == statelog.CopyDiverged) != c.another || !errors.Is(err, wants) || err == nil && !copied.Valid() {
+				t.Errorf("a copy of these rows stands %q (%v), want another history's: %v (%v)", copied, err, c.another, wants)
 			}
 		})
 	}

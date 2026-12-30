@@ -20,6 +20,20 @@ type side struct {
 
 	// unordered is whether it was found to keep no order, so that it isn't asked for a range again.
 	unordered bool
+
+	// givenUp is whether it is one of [Options.GivenUp]. Of such a one leftOpen is how many questions in a row it has left open,
+	// and silent why it isn't asked any more, nil while it is ([pass.ask]), which [pass.mu] guards.
+	givenUp  bool
+	leftOpen int
+	silent   error
+}
+
+func newSide(b objstore.Backend) (*side, error) {
+	store, err := objstore.NewStore(b)
+	if err != nil {
+		return nil, err
+	}
+	return &side{Backend: b, store: store}, nil
 }
 
 // list hands visit each object that the store holds after after and at or before through. It may end once visit answers

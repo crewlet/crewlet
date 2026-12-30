@@ -423,6 +423,10 @@ type NodeReport struct {
 	// since the two block the trim for very different times.
 	At time.Time `json:"at,omitzero"`
 
+	// RowUnreadable is that its row can't be read, damaged or a newer build's: the trim waits for it wherever it
+	// is counted, and nothing here says where it stands.
+	RowUnreadable bool `json:"row_unreadable,omitempty"` //wiregate:absent-is-false a row that reads, or none
+
 	// Domains is what it has done, per domain. A domain absent from the
 	// map is one this node has not reported on.
 	Domains map[string]NodeDomainReport `json:"domains,omitempty"`
@@ -752,6 +756,9 @@ type ReportInputs struct {
 	Register         []coord.NodePositions
 	RegisterReadable bool
 
+	// Unread is each node whose row can't be read: it counts on every log that hasn't let go of it.
+	Unread []string
+
 	// Live is every live data node, which the node block marks live and
 	// every log's counted set counts ([CountedSet]), and Away what each node
 	// that takes no work says of itself, by its id. PresenceReadable is
@@ -956,7 +963,7 @@ func (in ReportInputs) remedy(t Term) string {
 			"running, or a crashed one is still heartbeating. It clears itself " +
 			"when the holder finishes or goes stale."
 	case TermBackupFloor:
-		said := "No complete backup inside `backup_max_age`. Run `crewlet backup`, then " +
+		said := "No complete backup inside `backup_max_age` that this log goes on from. Run `crewlet backup`, then " +
 			"find why the data nodes' own schedule took none (`backup_schedule_skipped` " +
 			"or `backup_schedule_failed` in their logs, unless `backup.enabled` is " +
 			"false); or set `backup_floor: operator` and run `crewlet retention ack`."
@@ -1022,6 +1029,9 @@ func (in ReportInputs) nodes() []NodeReport {
 				named = append(named, NodePosition{NodeID: row.NodeID, At: row.At})
 			}
 		}
+		for _, id := range in.Unread {
+			named = append(named, NodePosition{NodeID: id, Unread: true})
+		}
 		set := CountedSet(d.Clock, named, in.Live, d.Tombstones)
 		if d.CarriesNone {
 			set = CountedLess(named, in.Live, gone)
@@ -1042,7 +1052,7 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	named := map[string]bool{}
 	ids := make([]string, 0, len(reported)+len(live)+len(counted)+len(tombs))
-	for _, group := range []iter.Seq[string]{maps.Keys(reported), maps.Keys(live),
+	for _, group := range []iter.Seq[string]{maps.Keys(reported), slices.Values(in.Unread), maps.Keys(live),
 		maps.Keys(counted), maps.Keys(tombs)} {
 		for id := range group {
 			if !named[id] {
@@ -1069,7 +1079,8 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
-		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id]}
+		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id],
+			RowUnreadable: slices.Contains(in.Unread, id)}
 		if away, is := in.Away[id]; is {
 			row.Away = awayReport(away)
 		}

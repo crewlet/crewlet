@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -495,6 +496,56 @@ func TestAWriteBetweenTheBootReadAndPublishIsNotOverwritten(t *testing.T) {
 		if !strings.Contains(logged.String(), "boot_publish_raced") {
 			t.Errorf("%s: the lost race was not said: %s", tc.name, logged.String())
 		}
+	}
+}
+
+// keptPackages has every package a revision names.
+type keptPackages struct{ configapi.Modules }
+
+func (keptPackages) Keep(context.Context, map[string]config.Module) error { return nil }
+
+// A CONNECTION REPLACED WITH EVERY NODE STOPPED starts with no status either: a disconnect that was
+// pending of the one before it would take the new one away. One the change leaves alone keeps its
+// own, the disconnect asked of it included.
+//
+// Mutation: activate without asking which connections the revision makes, and the desk's stays.
+func TestAConnectionReplacedOfflineStartsWithNoStatus(t *testing.T) {
+	t.Parallel()
+	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	connected := func(to string) *config.Company {
+		t.Helper()
+		// AS THE STORE HOLDS IT: this process has no module's package to judge it by.
+		company, err := config.ParseCompanyDocument([]byte(companyYAML + "\nmodules:\n  desk: {version: 2.1.0, digest: \"" + digest + "\"}\n  wiki: {version: 2.1.0, digest: \"" +
+			digest[:7] + strings.Repeat("b", 64) + "\"}\nintegrations:\n  helpdesk: {module: " + to + "}\n  pages: {module: wiki}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return company
+	}
+	db, fleet, ctx := seedStore(t), coordmemory.NewFleet(), t.Context()
+	plane := bootPlane{Plane: fleet, modules: keptPackages{}, statuses: fleet, cipher: fixtureCipher}
+	if err := bootSeed(t, db, plane, seedOf(connected("desk")), fixtureCipher); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for _, kind := range []string{"helpdesk", "pages"} {
+		_, version, err := fleet.IntegrationStatus(ctx, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wrote, err := fleet.PutIntegrationStatus(ctx, kind, []byte(`{"disconnecting":true}`), version); err != nil || !wrote {
+			t.Fatalf("%t, %v", wrote, err)
+		}
+	}
+	cs := &configStore{configs: db.Configs(), cipher: fixtureCipher, boot: &config.Bootstrap{}}
+	if err := importConfig(ctx, cs, "company.yaml", connected("wiki"), "another app", io.Discard); err != nil {
+		t.Fatalf("offline import: %v", err)
+	}
+	if err := bootOnly(t, db, plane, quiet()); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+	left, err := fleet.IntegrationStatuses(ctx)
+	if err != nil || len(left) != 1 || left["pages"] == nil {
+		t.Errorf("the statuses left are %q (%v), want that of the pages alone", left, err)
 	}
 }
 

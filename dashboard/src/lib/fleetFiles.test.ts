@@ -26,6 +26,7 @@ const files = (over: Partial<FilesSaid> = {}): FilesSaid => ({
   in: "nats",
   also: [],
   next: "",
+  given_up: [],
   count: { files: 3_400, bytes: 12, at: "2026-12-24T12:00:00Z" },
   met: true,
   since: null,
@@ -42,7 +43,7 @@ const moving = (over: Partial<FilesSaid> = {}) =>
 // as that.
 // Mutations: name the store that they are to go to for the one that they are in; leave out what they
 // wait for, or what was lost; count a damaged one as not looked at; say that more were looked at than
-// there are; take what is over by itself for a trouble.
+// there are; take what is over by itself for a trouble; say nothing of one that somebody gave up.
 test.each<[string, FilesSaid | null, string, string, boolean]>([
   ["not read", null, "Not known yet", "", false],
   ["nowhere yet", files({ in: "", met: false }), "Not known yet", "", false],
@@ -82,6 +83,13 @@ test.each<[string, FilesSaid | null, string, string, boolean]>([
     moving({ pass: walk(3_400, 7), waits: "an upload is still going", goes_by: true }),
     INTO,
     "the older files are copied there, and about 3,407 of 3,407 files looked at: an upload is still going",
+    false,
+  ],
+  [
+    "going on without a store that is gone",
+    moving({ given_up: ["nats"], pass: walk(1_000, 133) }),
+    INTO,
+    "the older files are copied there but for what the fleet’s own store doesn’t give back, and about 1,133 of 3,400 files looked at",
     false,
   ],
   [

@@ -23,7 +23,7 @@ const MaxRetiredAuthorities = 4
 const trustNote = "Servers trust this line. Its private key never leaves the engine."
 
 // Requirements says what this company still needs for SSH: the certificate
-// authority, which Save mints. Hosts are not requirements; they have routes of
+// authority, which the first connect mints. Hosts are not requirements; they have routes of
 // their own. A nil block answers every field absent, so the form still renders.
 func Requirements(in *config.SSH, resolve func(string) (string, bool)) []setup.Requirement {
 	var prov config.SSHProvisioning
@@ -43,7 +43,7 @@ func Requirements(in *config.SSH, resolve func(string) (string, bool)) []setup.R
 			// engine makes the authority, seals its key, and nobody
 			// downloads a credential at all.
 			Mintable: true, Shape: setup.ShapeSSHCertificateAuthority,
-			Hint: vendortext.Plain("Crewlet makes it when you connect."),
+			Hint: vendortext.Plain("Crewlet makes it when you first connect."),
 			More: vendortext.Plain("Crewlet seals it as " + CertificateAuthoritySecret + ". " + trustNote + " Each server's " +
 				"setup adds the line, and each agent's certificate lasts minutes."),
 			CheckNote: "Each server proves it with Test connection.",
@@ -87,7 +87,7 @@ func Guide() setup.Guide {
 			{
 				ID: "press-connect",
 				Text: vendortext.Of(vendortext.W("Press "), vendortext.UI("Connect"),
-					vendortext.W(" to create Crewlet's certificate authority.")),
+					vendortext.W(" to create Crewlet's certificate authority, or to keep the one it has.")),
 				Yields: "certificate_authority",
 			},
 			{ID: "add-each-server-compare-its", Text: vendortext.Plain("Add each server, compare its host key with the server's console, and run its setup as root.")},

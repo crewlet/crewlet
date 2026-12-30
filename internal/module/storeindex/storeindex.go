@@ -1,5 +1,6 @@
 // Package storeindex reads the list of modules a company can browse: one
-// signed file in a container registry, read when somebody opens the page.
+// signed file in a container registry, read when somebody opens a page that
+// shows some of it.
 //
 // # It lists, and installs nothing
 //

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/auxspend"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
@@ -227,5 +229,47 @@ func TestEveryEventInstantANodeMakesComesFromItsMint(t *testing.T) {
 			t.Errorf("%s was stamped %v, want the mint's, a century behind the wall clock (before %d)",
 				name, at, minted)
 		}
+	}
+}
+
+// A LEASE'S NUMBER IS THE FLEET'S TIME as this node's heartbeat measured it, on a clock that is off too: in the store,
+// and for the leases a single node keeps in its process. The fleet is a century ahead here, which tells its instant from
+// this node's and from the broker's.
+//
+// Mutation: leave the leases' clock unmeasured, in New or in one of the two.
+func TestALeasesNumberIsTheFleetsTimeOnceItIsMeasured(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []config.CoordinationType{config.CoordinationLocal, config.CoordinationEmbeddedKV} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+			b.Coordination.Type = kind
+			e, err := New(t.Context(), Options{Bootstrap: &b})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			t.Cleanup(func() { e.Stop(context.Background()) })
+			yearOf := func(owner string) int {
+				t.Helper()
+				lease, refused, err := e.backends.Coord.TryAcquire(t.Context(), coord.WorkerResource("counted"),
+					coord.AcquireOptions{Owner: owner, TTL: time.Minute})
+				if err != nil || lease == nil {
+					t.Fatalf("TryAcquire = %v, %q, %v", lease, refused, err)
+				}
+				if ok, err := e.backends.Coord.Release(t.Context(), coord.WorkerResource("counted"), owner, lease.Epoch); err != nil || !ok {
+					t.Fatalf("Release = %v, %v", ok, err)
+				}
+				return time.UnixMilli(lease.Epoch).UTC().Year()
+			}
+			if year := yearOf("one"); year >= 2100 || year < 2026 {
+				t.Errorf("before anything was measured the number is of %d, want the broker's own year", year)
+			}
+			e.fleetTime.reading.Store(&clockReading{fleet: &fleetMeasure{offset: -100 * 365 * 24 * time.Hour, within: time.Second}})
+			if year := yearOf("two"); year < 2100 {
+				t.Errorf("once the fleet's time was measured the number is of %d, want the fleet's century", year)
+			}
+		})
 	}
 }

@@ -110,8 +110,8 @@ func NodeGates(c Candidate) error {
 
 // laterGate certifies that a domain reads its own gate off the log with a key that a later
 // build put beside its own, as an older build reads one that says where the node stood
-// ([statelog.PeerStands]). Refused there, a rolling upgrade would stop every older node at the
-// first eviction a newer one makes.
+// ([statelog.PeerStands]), and with one in that place itself, whose others it still goes by. Refused there, a rolling
+// upgrade would stop every older node at the first eviction a newer one makes.
 func laterGate(d statelog.Domain, label string, payload []byte) error {
 	probe, probes := d.(statelog.EvictionProbe)
 	if !probes {
@@ -137,11 +137,18 @@ func laterGate(d statelog.Domain, label string, payload []byte) error {
 		return fmt.Errorf("%s reads %s as %+v (%w) once it holds a key a later build added, want %+v", d.Name(),
 			label, got, err, want)
 	}
+	if got.Stands == nil || got.Stands.Generation != grownStands.Generation || got.Stands.Seq != grownStands.Seq {
+		return fmt.Errorf("%s reads where %s has its node as %+v once that place holds a key a later build added, want "+
+			"generation %d at %d", d.Name(), label, got.Stands, grownStands.Generation, grownStands.Seq)
+	}
 	return nil
 }
 
+// grownStands is the place that [growGates] writes into a gate, beside a key that nobody declares.
+var grownStands = statelog.PeerStands{Generation: 4, Seq: 9}
+
 // growGates adds a key nobody declares to every object of value that says when a node was
-// evicted, or by whom, reporting whether there was one.
+// evicted, or by whom, and to the place it names there, reporting whether there was one.
 func growGates(value any) bool {
 	grew := false
 	switch v := value.(type) {
@@ -152,6 +159,8 @@ func growGates(value any) bool {
 		_, at := v["evicted_at"]
 		if _, by := v["by"]; at || by {
 			v["a_later_build"], grew = map[string]any{"says": 1}, true
+			v["stands"] = map[string]any{"generation": grownStands.Generation, "seq": grownStands.Seq,
+				"a_later_build": map[string]any{"says": 1}}
 		}
 	case []any:
 		for _, inner := range v {

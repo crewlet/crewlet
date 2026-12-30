@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,9 +260,10 @@ func (p evictedProbe) Evictions(context.Context, store.ReplicatedReader) ([]stat
 }
 
 // A ROW THAT GOES BAD TAKES NOTHING BACK THAT IT SHOWED: the eviction it spoke against lets nobody past its node, by whichever
-// record or rows that eviction is known, until the row reads again. Another eviction does.
+// record or rows that eviction is known, until the row reads again and a beat took it back. Another eviction does. Who asks beside the
+// beat takes nothing back: its answer may rest on a row from before the one that showed it.
 //
-// Mutations: remember nothing; keep it once the row says otherwise; know the eviction by its sequence; compare the instants to the
+// Mutations: remember nothing; take it back with every answer; know the eviction by its sequence; compare the instants to the
 // microsecond; hold it against every eviction.
 func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testing.T) {
 	t.Parallel()
@@ -287,6 +289,7 @@ func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testi
 		then *reanchorLog         // the log once it can't be read
 		by   statelog.Domain      // and whose rows
 		read int                  // how much of that log they read
+		beat bool                 // a beat took it back by that row
 		gone bool
 	}{
 		"it went on":                             {row: wentOn, then: log(nil, names(&stood)), by: listingProbe{}},
@@ -296,8 +299,10 @@ func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testi
 		"it did, and is evicted again":           {row: wentOn, then: log(nil, names(&stood), names(nil)), by: listingProbe{}, gone: true},
 		"readmitted and evicted again since": {row: wentOn, then: log(nil, names(&stood), readmitsNode("node-a", "node-b"), names(nil)),
 			by: listingProbe{}, gone: true},
-		"it is as the eviction names it":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}, gone: true},
-		"it is so again, past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}, gone: true},
+		"it is as the eviction names it":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}, beat: true, gone: true},
+		"it is so again, past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}, beat: true, gone: true},
+		"somebody asked by an older row":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}},
+		"by an older one past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -315,6 +320,9 @@ func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testi
 			asked("beside a row that shows it went on", listingProbe{}, log(nil, names(was)), 0, false)
 			row = tc.row
 			asked("as the row last read", listingProbe{}, log(nil, names(was)), 0, tc.row == *was)
+			if tc.beat {
+				register.Against.Forget(listingProbe{}.Stream().Name, "node-b")
+			}
 			row, rowErr = statelog.PeerStands{}, unread
 			asked("once the row can't be read", tc.by, tc.then, tc.read, tc.gone)
 		})
@@ -533,5 +541,38 @@ func TestAGateOnALogBuiltAgainCountsWhereItsWriterStood(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A BUILD WITHOUT [statelog.PeerStands.SaidAt] READS THE PLACE BESIDE IT AS IT ALWAYS DID, as a rolling upgrade has both on one log. Each
+// domain's own reader is held to that with any key it doesn't know (statelogtest).
+//
+// Mutation: say the last word's place under other keys than a row's that read.
+func TestAPlaceSaidLastIsReadByABuildThatDoesntKnowTheMark(t *testing.T) {
+	t.Parallel()
+	at := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 9, StoredAt: reanchorCreated.Add(time.Second),
+		OpenerSeq: 7, OpenerStoredAt: reanchorCreated.Add(time.Minute), SaidAt: reanchorCreated.Add(time.Hour)}
+	wire, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wire), `"said_at"`) {
+		t.Fatalf("the place is written as %s, without its mark", wire)
+	}
+	var older struct {
+		StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
+		Generation      uint32    `json:"generation,omitempty"`
+		Seq             uint64    `json:"seq,omitempty"`
+		StoredAt        time.Time `json:"stored_at,omitzero"`
+		OpenerSeq       uint64    `json:"opener_seq,omitempty"`
+		OpenerStoredAt  time.Time `json:"opener_stored_at,omitzero"`
+	}
+	if err := json.Unmarshal(wire, &older); err != nil {
+		t.Fatalf("a build without the mark refuses the place: %v", err)
+	}
+	read := statelog.PeerStands{StreamCreatedAt: older.StreamCreatedAt, Generation: older.Generation, Seq: older.Seq,
+		StoredAt: older.StoredAt, OpenerSeq: older.OpenerSeq, OpenerStoredAt: older.OpenerStoredAt}
+	if !read.Same(at) {
+		t.Errorf("a build without the mark reads %+v, want the place %+v", read, at)
 	}
 }

@@ -61,6 +61,15 @@ test("a node with no published position renders a marked absence, never a zero",
   expect(screen.queryByText("0")).toBeNull();
 });
 
+// A ROW THAT CAN'T BE READ IS NOT ONE NEVER WRITTEN: waiting ends the second and never the first.
+test("a node whose row can't be read says so, not that it has published nothing", () => {
+  render(<NodePositions node={node({ row_unreadable: true })} />);
+  expect(
+    screen.getByText("This node’s row can’t be read, so where it stands is unknown"),
+  ).toBeTruthy();
+  expect(screen.queryByText("This node has published no position for any domain")).toBeNull();
+});
+
 // APPLIED_THROUGH BESIDE SEQ. A node applying nothing while its position
 // advances looks identical to a caught-up one from either number alone, so a
 // deferral rendered as lag is the state nobody diagnoses.
