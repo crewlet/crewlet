@@ -258,8 +258,8 @@
 //
 // They stay until every copy has been whole for three days ([keepFor]), and on a node alone
 // until a person removes them ([OldBlocks]). NOBODY COMPARES THE COPY WITH THEM, since one
-// that expires or drops acknowledged messages always holds less than its old blocks: the days
-// are for a person to see what no copy holds. They don't go back into
+// that expires or drops acknowledged messages always holds less: the days are for a person to
+// see what no copy holds. They don't go back into
 // the group, since they lack what the copy was refilled for. Measured: a member started
 // with them and its raft log dropped what the leader lacked in two runs of three. In the
 // third, and in all five without that log, it took the lead by its count, and a block
