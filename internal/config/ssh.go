@@ -244,12 +244,19 @@ func (s *SSH) HostIDs() []string {
 	return out
 }
 
-// SSHHostGrantees is the handle of every agent seat whose SSH block names host,
-// on or off, sorted: a host is not removed or renamed while one does.
+// needs reports whether the agent is on and names host, which the company then has to
+// list. ONE THAT IS OFF KEEPS ITS HOSTS AND REACHES NONE ([Company.SSHReachOf]): held to
+// the list, it kept SSH from being disconnected, which takes the whole list away.
+func (r *RoleSSH) needs(host string) bool {
+	return r != nil && SeatAccessOn(r.Enabled) && slices.Contains(r.Hosts, host)
+}
+
+// SSHHostGrantees is the handle of every agent seat that is on and names host,
+// sorted: a host is not removed or renamed while one does ([RoleSSH.needs]).
 func (c *Company) SSHHostGrantees(host string) []string {
 	var out []string
 	for role := range c.EachRole() {
-		if b := role.Integrations.SSH; b != nil && slices.Contains(b.Hosts, host) {
+		if role.Integrations.SSH.needs(host) {
 			out = append(out, role.IdentityKey())
 		}
 	}
@@ -611,7 +618,7 @@ func (c *Company) checkSSH(p *problems, path Path, b *RoleSSH) {
 	for i, host := range b.Hosts {
 		here := idx(at(path, "hosts"), i)
 		switch _, ok := c.Integrations.SSH.Host(host); {
-		case !ok:
+		case !ok && b.needs(host):
 			// A REMOVED OR RENAMED HOST reads as the agents still naming it,
 			// in the words the host route answers a removal with.
 			p.add(here, ErrUnknownValue, "host %q is not in integrations.ssh.hosts and is granted to %s; "+

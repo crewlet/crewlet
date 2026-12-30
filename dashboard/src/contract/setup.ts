@@ -166,7 +166,7 @@ export interface SetupSSHServer {
   read_allowlist?: string[];
   /** Whether the engine itself reads the server for the atlas. Off when absent. */
   inventory?: boolean;
-  /** Every agent naming it, on or off: it is not removed while one does. */
+  /** Every agent that is on and names it: it is not removed while one does. */
   granted_to: string[];
   last_test?: SetupSSHTest;
 }
