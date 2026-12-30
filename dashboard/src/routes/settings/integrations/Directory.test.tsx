@@ -181,6 +181,8 @@ function mount(
     settings?: unknown;
     /** What a press of Check now is answered with; `{}` otherwise. */
     check?: () => Response;
+    /** What `/setup/integrations/ssh` answers, which holds the servers. */
+    ssh?: unknown;
   } = {},
 ): Mounted {
   const fetched: string[] = [];
@@ -192,6 +194,7 @@ function mount(
       fetched.push(method === "GET" ? path : `${method} ${path}`);
       if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
       if (path === "/modules") return engineJson({ modules: [] }, 200);
+      if (path === "/setup/integrations/ssh" && extra.ssh) return engineJson(extra.ssh, 200);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -201,6 +204,7 @@ function mount(
               kind: access[1],
               revision: "rev-1",
               unconnected: false,
+              disconnecting: false,
               syncing: false,
               options: [],
               seats: [],
@@ -592,6 +596,19 @@ test("saving the last answer of an unfinished connection lands on Agents", async
   expect(screen.queryByRole("form", { name: "SSH settings" })).toBeNull();
 });
 
+// THE QUESTION COUNTS THE SERVERS IT TAKES, read as it opens. Mutation: pass no
+// number to the dialog.
+test("disconnecting SSH says how many servers go", async () => {
+  location.hash = "#/company/integrations/ssh";
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    ssh: { key: "ssh", ssh: { hosts: [{ id: "web-1" }, { id: "db-1" }] } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(
+    await screen.findByText("The list of 2 servers and what each allows is removed."),
+  ).toBeTruthy();
+});
+
 // AN UNFINISHED CONNECTION LEADS WITH ITS SETUP: the bare address opens the
 // form (written into the address), and its Agents tab says what is next
 // rather than offering agents it cannot give access to yet.
@@ -772,6 +789,29 @@ test("disconnecting the app the company keeps its tasks in says to choose anothe
     await screen.findByText(/Acme Ads is your company’s work tracker, so it can’t be disconnected/),
   ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Choose another" })).toBeTruthy();
+});
+
+// AN APP THAT IS LEAVING offers no second disconnect, until the first is held. Mutation:
+// draw the button from the connection alone.
+test("an app being disconnected offers no Disconnect until something holds it", async () => {
+  const seen = structuredClone(answer);
+  seen.integrations[0]!.reconcile = { phase: "disconnecting", disconnecting: true };
+  const at = () => mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { integrations: seen });
+  at();
+  // In the list and on the page.
+  expect(await screen.findAllByText("Disconnecting")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "" })).toBeNull();
+  cleanup();
+  seen.integrations[0]!.reconcile = {
+    phase: "disconnecting",
+    disconnecting: true,
+    last_error: "dial tcp: connection refused",
+    teardown_held_by: "vendor",
+  };
+  at();
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect anyway" }));
+  expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
 });
 
 // A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
@@ -1105,6 +1145,14 @@ test("a reader without Admin is told on an app's page who manages it, and offere
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
+// WHAT IS CONNECTED IS AN ADMIN'S TO KNOW, so nobody else is told that an app isn't there.
+// Mutation: say there is no such integration.
+test("a reader without Admin is told of no app whether it is connected", async () => {
+  mount(MEMBER, "acme_ads");
+  expect(await screen.findByText("Admins connect and manage apps")).toBeTruthy();
+  expect(screen.queryByText(/no integration called|isn't installed/)).toBeNull();
 });
 
 // THE DOOR FOR A READER WHO IS NOBODY, and none for a signed-in reader, whom

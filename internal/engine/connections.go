@@ -340,19 +340,12 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 		return provision.Removed{}, err
 	}
 	names := c.Sealed("")
-	held, err := seal.store.List(ctx)
-	if err != nil {
+	if err = seal.ForgetWhile(ctx, in.Still, func(name string) bool {
+		return slices.Contains(names, name) || module.AgentSecret(p.name, name)
+	}); err != nil {
 		return provision.Removed{}, err
 	}
-	for _, secret := range held {
-		if module.AgentSecret(p.name, secret.Name) {
-			names = append(names, secret.Name)
-		}
-	}
-	if err = seal.Forget(ctx, names...); err != nil {
-		return provision.Removed{}, err
-	}
-	if err = p.engine.dropRenewed(ctx, p.name); err != nil {
+	if err = p.engine.dropRenewed(ctx, p.name, in.Still); err != nil {
 		return provision.Removed{}, err
 	}
 	// LAST, once nothing is sealed for them: an agent's record is all that says

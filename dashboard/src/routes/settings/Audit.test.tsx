@@ -870,6 +870,36 @@ test("a change of the whole fleet's settings is a row about every node", async (
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 
+// A STORE THAT SOMEBODY GAVE UP IS A ROW ABOUT THE COMPANY'S FILES, and leads to where they are among
+// the fleet's settings.
+//
+// Mutation: leave the type out of what is read, or lead to the settings without theirs.
+test("a store that was given up is a row about the company's files", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-store",
+          type: "object_store_given_up",
+          actor: "ada",
+          failed: false,
+          summary: "ada gave up the object store nats",
+          tags: { node: "node-a" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Gave up the object store nats.")).toBeTruthy());
+  const row = screen.getByText("object store").closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByRole("link", { name: "The company’s files" }).getAttribute("href")).toBe(
+    "#/settings/nodes?view=settings&at=store.objects.backend",
+  );
+  expect(within(row).getByText("Nodes")).toBeTruthy();
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the

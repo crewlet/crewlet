@@ -773,11 +773,11 @@ func TestADataNodeSaysWhereTheIdentityLogEnds(t *testing.T) {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
 	b := e.estateBackend(e.core.Load(), e.native.Load())
-	lost := written.Position
+	lost := written.Result.Position
 	lost.Seq += 1 << 20
 	end, beyond, err := b.Beyond(t.Context(), lost, time.Now())
-	if err != nil || !beyond || end.Seq <= written.Position.Seq {
-		t.Fatalf("a position past the end = %s, %v, %v, want the end, after %s", end, beyond, err, written.Position)
+	if err != nil || !beyond || end.Seq <= written.Result.Position.Seq {
+		t.Fatalf("a position past the end = %s, %v, %v, want the end, after %s", end, beyond, err, written.Result.Position)
 	}
 	if err := b.Reached(t.Context(), end); err != nil {
 		t.Fatalf("reach the log's end: %v", err)
@@ -785,7 +785,7 @@ func TestADataNodeSaysWhereTheIdentityLogEnds(t *testing.T) {
 	if at := b.Identity.Through().At; at.Packed() < end.Packed() {
 		t.Errorf("the identity rows are at %s once the end at %s is reached", at, end)
 	}
-	if _, beyond, err := b.Beyond(t.Context(), written.Position, time.Now()); err != nil || beyond {
+	if _, beyond, err := b.Beyond(t.Context(), written.Result.Position, time.Now()); err != nil || beyond {
 		t.Errorf("a position the log holds = %v, %v, want it not past the end", beyond, err)
 	}
 	if _, _, err := b.Beyond(t.Context(), statelog.Position{Stream: "CREWLET_NO_LOG", Seq: 1}, time.Now()); err == nil {

@@ -25,6 +25,7 @@ subcommand below is served by it.
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
+| `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
@@ -85,7 +86,7 @@ subcommand below is served by it.
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
 | `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
 | `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
-| `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
+| `crewlet module add <name\|address[:version][@digest]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
@@ -770,14 +771,14 @@ The company's [people, credentials and sessions](../concepts/identity-and-access
 | `grant ID` | Change permissions: `-grants`, the whole set: `admin` (which stores every app beside it), `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`, or `none` |
 | `suspend ID` / `activate ID` | Stop somebody acting, or let them again. The row stays; a suspension also ends every session, token and password reset link they hold, which activating does not bring back |
 | `remove ID` | Tombstone them (freeing their seat) and erase every sealed value of theirs (name, address, password, second factor) from every data node's rows, the invitation and trail rows that outlive them included. The identity log keeps the records that wrote those values, sealed under the keyring, until the retention trim passes them, and a backup keeps what it held until deleted; their login is not sealed and outlives removal in the clear. See [Removing somebody erases what is theirs from every data node's rows](../concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows) |
-| `revoke ID` | End every session, token and password reset link they hold, by raising their sign-out count |
+| `revoke ID` | End every session, token and password reset link they hold |
 | `sessions ID` | Their sessions, newest first, ended ones included, each with why and when it ended (a password change, a reset link, signing out everywhere, a suspension; a later gesture never rewrites it), or, for one ended with every session in the company, that |
 | `credentials` | List someone's credentials. `-person` names them; without it, yourself |
 | `token` | Mint a machine token for exactly one owner. **`-login L` mints your own**: a person's token is theirs alone, so the command signs in as `L` for the one request (password read from the terminal without echo or the first line piped in, then a second-factor code if the account holds one, asked or piped the same way; each piped line refused past 4 KiB without its line ending, the most a sign-in carries, so a pipe at the wrong file is refused, not read whole), mints from that session, and signs out, reading no `CREWLET_API_TOKEN`. **`-person ID` mints a service account's**, takes `admin`, and is refused for a person's id, whoever asks. The value is printed **once**, with where the mint stands (`applied` or `pending`, with its op id, as every write; a `pending` token works on every node that has applied its record, and one that has not answers it `503` rather than refusing it); the estate holds a hash. It acts as that owner with `-grants` (default: everything the owner holds that the minting session may confer, `admin` included, except on a node whose `api.auth.admin` is `refuse`, where it gets the owner's apps) cut to what they still hold on every request, for `-days` (90, at most 365). A token may carry `admin`; the authority table's presence rows and the identity domain's refusal of an administrative record written through a token keep it off gestures needing a person present. See [Machine tokens](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts) |
 | `revoke-credential ID` | Withdraw one credential, naming its owner with `-person`. With a machine token, machine tokens only |
 | `reset-mfa ID` | Clear the second factor **and** end every session (clearing alone leaves sessions opened with it live), and with them every token and reset link they hold; issue any link they need after this |
 | `reset-password ID\|LOGIN` | Issue a **one-time password reset link**, printed **once** with where the issue stands (`applied` or `pending`, with its op id), as `<api.external_url>/dashboard#/reset/<id>.<secret>`, good for a day; send it yourself. The person is named by id or login, resolved to the one row holding it exactly. Spending it sets a new password, ends every session and token they held, and signs nobody in: they sign in afterwards, where a second factor they hold still applies. Issuing another revokes the one before (a created person's first password link included, so this is also how somebody whose first link lapsed gets a new one; their screen then says it sets their first password); `suspend`, `revoke`, `reset-mfa` and `invalidate-all` each end it, so issue it after any of those it is needed beside. Refused: a machine, somebody suspended or retired, somebody holding a permission you do not (you are shown the link, so the rule is an invitation's). Takes no `-op-id`: a retry could not hand back a secret its first attempt never showed, so an unknown issue is issued again. A person changes their **own** password signed in, through `POST /auth/password`, which needs a person present (no token this command reads is one), so no command exists for it. See [A forgotten password is a one-time link from an administrator](../concepts/identity-and-access.md#a-forgotten-password-is-a-one-time-link-from-an-administrator) |
-| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. The restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
+| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. Waits up to 30 seconds for a node that hasn't measured its clock yet, and says so if it has to be run once more after a restore, or if a repeat under `-op-id` can't tell. The restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
 | `check` | Find problems with the company's access: no administrator, people with no way in, dangling bindings (a seat the running company no longer holds as a human seat), an administrator this node clamps because it refuses admin. A binding a node running no company yet cannot judge is counted and said first rather than reported either way. See [below](#crewlet-iam-check) |
 | `audit` | Show the identity audit trail. `-person`, `-event`, `-since POSITION`, `-at TIME`, `-before POSITION` (the next page, as the listing's last line spells it), `-limit`. The actor column names the credential beside them where recorded: `ana.admin (through pat:…)` for something their machine token did |
 
@@ -986,6 +987,7 @@ Prints what the company installed. Takes `config.read`.
 crewlet module add stripe [-name NAME] [-yes]
 crewlet module add ghcr.io/acme/crewlet-stripe
 crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
+crewlet module add ghcr.io/acme/crewlet-stripe@sha256:9f2c…
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
@@ -994,6 +996,7 @@ One word names a module of the [store](../getting-started/configuration.md#modul
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
 - `-yes` skips the question. Without it, a command nobody answers changes nothing.
+- An address may end with a digest: the package's own, as `crewlet module push` prints it, or its image's, as a registry's page writes it. The digest decides, whatever version stands before it.
 - A file is handed to the node, which has the company keep it, so it needs no registry.
 
 ### `crewlet module remove`
@@ -1605,6 +1608,7 @@ be stated; `crewlet retention status` names those nodes.
 
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
+crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
 crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
@@ -1632,6 +1636,14 @@ coordination store did not answer, it runs no object store, or it answered a
 state this build does not know) and zero otherwise, unreadable files included: a
 store that lost bytes is an answer, and the [`objects_missing`](alarms.md) alarm
 is what pages for it.
+
+### `crewlet objects give-up`
+
+Has the company's files go on without an object store that is gone for good, one that they are [being moved out of](../concepts/object-store.md#moving-the-files-to-a-bucket). Without `-confirm` it says what that comes to, with how many files are nowhere else yet and the first of them, does nothing and exits non-zero. Without a store it names those there are.
+
+The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in that store.
+
+Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
 
 ### `crewlet objects migrate`
 
@@ -2570,7 +2582,8 @@ number: rows of the deleted one print `left`, and to a node with such rows every
 `ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
-an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
+an older copy, with how far each node's rows reach on it and which reach furthest. A node whose row can't be
+read shows `?` there, and nobody is named the furthest beside it. The block is absent when
 there is none, and leaves out the usage log, which each node re-anchors for
 itself. `RESERVE` is the top of the ceiling every log but the usage log keeps
 for gate records ([the gate

@@ -80,7 +80,10 @@ func (d *directoryOfTwo) peopleWrites() (order []string, write map[string]func(i
 		return err
 	})
 	add("Revoke", func(w iamapi.Writer) error { return result(w.Revoke(ctx, d.admin, caseOp(), "a case")) })
-	add("InvalidateAll", func(w iamapi.Writer) error { return result(w.InvalidateAll(ctx, caseOp(), "a case")) })
+	add("InvalidateAll", func(w iamapi.Writer) error {
+		ended, err := w.InvalidateAll(ctx, caseOp(), "a case")
+		return result(ended.Result, err)
+	})
 	return order, write
 }
 

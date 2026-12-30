@@ -52,9 +52,3 @@ func (r *Reader) in(ctx context.Context, tx *sql.Tx) (*Reader, error) {
 func (w *Writer) Suspend(ctx context.Context, person, opID, reason string) (Ended, error) {
 	return w.setStage(ctx, person, iam.StageSuspended, opID, reason)
 }
-
-// EndEveryone is [Writer.InvalidateAll] with the session generation it moved the
-// company to.
-func (w *Writer) EndEveryone(ctx context.Context, opID, reason string) (Ended, error) {
-	return w.invalidateAll(ctx, opID, reason)
-}

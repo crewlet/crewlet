@@ -28,6 +28,19 @@ type fakeFleetSettings struct {
 	changed engine.FleetSettingsChanged
 	refuses error
 	asked   []engine.FleetSettingsChange
+	comes   engine.StoreGivenUp // what it comes to that a store is given up
+	gone    []storeGone
+}
+
+// storeGone is a store that somebody gives up, or asks about.
+type storeGone struct {
+	store string
+	check bool
+}
+
+func (f *fakeFleetSettings) GiveUp(_ context.Context, store string, check bool) (engine.StoreGivenUp, error) {
+	f.gone = append(f.gone, storeGone{store, check})
+	return f.comes, f.refuses
 }
 
 func (f *fakeFleetSettings) Said(context.Context) (engine.FleetSettingsSaid, error) {
@@ -59,7 +72,7 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 	t.Parallel()
 	since := clock.Add(-time.Minute)
 	seam := &fakeFleetSettings{said: engine.FleetSettingsSaid{Tag: "7", By: "ada", At: clock,
-		Files: engine.FilesSaid{In: "nats", Also: []string{}, Waits: "node-c is away"},
+		Files: engine.FilesSaid{In: "nats", Also: []string{}, GivenUp: []string{}, Waits: "node-c is away"},
 		Settings: map[string]engine.FleetSettingSaid{
 			"stream.replicas": {Value: 3, Looked: true, Is: json.RawMessage("1"), Streams: 50, Done: 12, Since: &since,
 				Waits: "node-c is away", HoldsMore: true},
@@ -93,8 +106,8 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 	if _, said := body["fleet_error"]; said {
 		t.Errorf("a store that was read is said to be unread: %v", body["fleet_error"])
 	}
-	if want := map[string]any{"in": "nats", "also": []any{}, "next": "", "count": nil, "met": false, "since": nil, "waits": "node-c is away",
-		"goes_by": false, "pass": nil}; !reflect.DeepEqual(body["files"], want) {
+	if want := map[string]any{"in": "nats", "also": []any{}, "next": "", "given_up": []any{}, "count": nil, "met": false, "since": nil,
+		"waits": "node-c is away", "goes_by": false, "pass": nil}; !reflect.DeepEqual(body["files"], want) {
 		t.Errorf("where the company's files are is answered as %v, want %v", body["files"], want)
 	}
 	if want := map[string]any{

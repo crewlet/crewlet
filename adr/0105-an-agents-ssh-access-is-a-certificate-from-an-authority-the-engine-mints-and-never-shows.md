@@ -4,6 +4,7 @@
 - **Authority:** `internal/ssh`
 - **Enforced-by:**
   - `internal/api/setupapi.TestTheCAIsMintedOnSaveAndNeverShown`
+  - `internal/api/setupapi.TestReconnectingSSHKeepsTheAuthorityServersTrust`
   - `internal/setup.TestAnSSHAuthorityThatIsNotOneIsRefused`
   - `internal/ssh.TestSSHAccessIsTheDocumentAlone`
   - `internal/ssh.TestOperateIsAStepUp`
@@ -14,12 +15,12 @@
 ## The decision
 
 **Agents reach a company's servers only with OpenSSH user certificates signed
-by one certificate authority the engine mints itself.** The connect form's Save
+by one certificate authority the engine mints itself.** The first connect
 mints an unencrypted Ed25519 key (`setup.ShapeSSHCertificateAuthority`) and
 seals it as `SSH_CERTIFICATE_AUTHORITY`; the document holds only the reference,
 a value written inline is refused, and every answer renders only the
 authority's public line, named by its own fingerprint. Servers trust that line
-once. A rotation stages a second authority the engine never signs with until it
+once, so connecting again keeps the sealed key. A rotation stages a second authority the engine never signs with until it
 is promoted.
 
 **A seat's access is the document alone.** Its level (`read` or `operate`, one

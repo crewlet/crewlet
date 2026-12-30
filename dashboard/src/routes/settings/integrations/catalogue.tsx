@@ -69,6 +69,7 @@ import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import {
   CATALOG,
   entryState,
+  moduleEntries,
   presentSurfaces,
   type Entry,
   type EntryState,
@@ -76,6 +77,7 @@ import {
 } from "./entries.ts";
 import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
+import { NotHere } from "./NotHere.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -845,6 +847,20 @@ export function stuckOn(
     }
   }
   return "";
+}
+
+/**
+ * What the button that disconnects says, "" for no button: a disconnect that is
+ * running has been asked for. A HELD ONE KEEPS IT, since its question holds the
+ * only way out where an app never answers again. So does an app with a surface
+ * nobody asked to disconnect yet.
+ */
+export function disconnectLabel(entry: Entry, rows: Map<string, IntegrationRow>): string {
+  const held = stuckOn(entry, rows);
+  if (held !== "") return held === "settings" ? "Disconnect again" : "Disconnect anyway";
+  const here = entry.surfaces.flatMap((s) => rows.get(s.key) ?? []);
+  const leaving = here.length > 0 && here.every((row) => row.reconcile?.disconnecting);
+  return leaving ? "" : "Disconnect";
 }
 
 /**
@@ -1661,16 +1677,17 @@ export function IntegrationPeek({ kind }: { kind: string }) {
     () => new Map((data?.integrations ?? []).map((row) => [row.key, row])),
     [data],
   );
-  const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
+  const entry = [...CATALOG, ...moduleEntries(rows)].find(
+    (e) => e.key === kind || e.surfaces.some((s) => s.key === kind),
+  );
 
   if (!entry) {
+    // NOT HERE IS SAID ONCE THE ROWS ARE READ, which hold the modules' connections.
+    if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
-      <EmptyState
-        size="compact"
-        icon={<PlugGlyph size="xl" />}
-        title={`This build serves no integration called “${kind}”`}
-        description="See Company › Integrations for the ones available."
-      />
+      <QueryState error={error} refusal={refusal} loading={loading}>
+        <NotHere kind={kind} />
+      </QueryState>
     );
   }
 

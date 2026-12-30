@@ -30,6 +30,9 @@ const (
 	// StatusUnconnected is a lane that is on at an integration that is not
 	// ([Unconnected]), so nobody has access there and no sync gives it.
 	StatusUnconnected LaneStatus = "unconnected"
+	// StatusTurningOff is a lane that is on, or has steps to take, at an
+	// integration that is being disconnected ([Answer.Disconnecting]).
+	StatusTurningOff LaneStatus = "turning_off"
 	// StatusDeparted is a seat that left the company document whose account
 	// the ledger still records.
 	StatusDeparted LaneStatus = "departed"
@@ -38,8 +41,8 @@ const (
 // LaneStatuses is every status, in the order [StatusOf] looks for them.
 func LaneStatuses() []LaneStatus {
 	return []LaneStatus{
-		StatusDeparted, StatusUnconnected, StatusSyncing, StatusRefused, StatusChangedAtVendor, StatusNeedsYou,
-		StatusNextSync, StatusInSync, StatusOffAccountKept, StatusOff,
+		StatusDeparted, StatusTurningOff, StatusUnconnected, StatusSyncing, StatusRefused, StatusChangedAtVendor,
+		StatusNeedsYou, StatusNextSync, StatusInSync, StatusOffAccountKept, StatusOff,
 	}
 }
 
@@ -66,6 +69,8 @@ func (s LaneStatus) Label(vendor string) string {
 		return "Off, account kept"
 	case StatusOff:
 		return "Off"
+	case StatusTurningOff:
+		return "Turning off"
 	case StatusUnconnected:
 		// THE WORDS OF A MODULE'S AGENT that waits for the same (its setup's
 		// `seats[].detail`).
@@ -77,12 +82,17 @@ func (s LaneStatus) Label(vendor string) string {
 }
 
 // StatusOf is one saved lane's status in answer a, whose integration may be
-// unconnected or have a sync running, and departed a seat that left the document.
+// unconnected, being disconnected or have a sync running, and departed a seat
+// that left the document.
 func StatusOf(a Answer, la LaneAnswer, departed bool) LaneStatus {
 	pending := len(la.Plan) > 0
 	switch {
 	case departed:
 		return StatusDeparted
+	case a.Disconnecting && (la.Desired.Enabled || pending):
+		// BEFORE EVERYTHING A SYNC DOES OR LEFT: none runs there any more, and what a
+		// person would be asked to do is undone with the integration.
+		return StatusTurningOff
 	case a.Unconnected && la.Desired.Enabled:
 		// BEFORE WHAT ITS LAST SYNC LEFT, which says nothing of now.
 		return StatusUnconnected

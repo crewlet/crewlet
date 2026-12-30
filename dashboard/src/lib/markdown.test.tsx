@@ -13,6 +13,7 @@ import {
   renderMarkdown,
   renderQuoted,
   splitSections,
+  withoutTitle,
   UnbrokenCode,
   imageSources,
   linkTargets,
@@ -1178,4 +1179,18 @@ describe("a fence hook", () => {
       '<pre class="md-code" data-lang="diff"><code>-a\n+b</code></pre>',
     ]);
   });
+});
+
+// ONLY THE NAME THE PAGE ALREADY SHOWS is left out, wherever the document first says it, and
+// no other heading. Mutation: cut the first heading whatever it is, or every one of the name.
+it("leaves out a document's first heading where it is the page's own title", () => {
+  const under = (source: string) => withoutTitle(source, "Acme");
+  expect(under("# Acme\n\nIt charges.\n\n## Acme")).toBe("\n\nIt charges.\n\n## Acme");
+  expect(under("![logo](a.png)\r\n\r\n# Acme \r\nIt charges.")).toBe(
+    "![logo](a.png)\r\n\r\n\r\nIt charges.",
+  );
+  expect(under("# Acme")).toBe("");
+  for (const kept of ["# About Acme\n\n## Acme", "Acme\n\nIt charges.", ""]) {
+    expect(under(kept)).toBe(kept);
+  }
 });

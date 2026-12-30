@@ -1,7 +1,6 @@
 package move
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
 
 // Records is the fleet's record of where the files are, as a move takes it from step to step ([coord.ObjectStores]).
@@ -88,12 +88,12 @@ func NewMover(cfg Config) (*Mover, error) {
 }
 
 // Look does what comes next for the files to be in wish, or with nil for all of them to be where new ones go, and says how
-// far they are. Without names the stores that somebody gave up ([Look.Without]). Beside an error it says where they are, if it could read that.
+// far they are. Beside an error it says where they are, if it could read that.
 //
 // A PASS GOES ON WHEN THIS RETURNS, until it is over, ctx ends, or a later look finds that the record is another one by then.
 // No step waits for it: what it copied stays, and the next one goes on from there. One goroutine looks, and ends it with
 // [Mover.End] once it looks no more.
-func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend, without ...string) (Progress, error) {
+func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, error) {
 	record, found, err := m.cfg.Records.ObjectBackends(ctx)
 	switch {
 	case err != nil:
@@ -113,7 +113,7 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend, without ...
 	m.mu.Lock()
 	passed := m.passed
 	m.mu.Unlock()
-	look := Look{Record: record, Wish: *wish, Without: without, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()}
+	look := Look{Record: record, Wish: *wish, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()}
 	step, err := Next(look)
 	if err == nil && m.cfg.Hinders != nil && step.turns(look) {
 		anew := record.Next != nil && look.called(*record.Next) == look.called(look.Wish)
@@ -135,32 +135,43 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend, without ...
 		return at, nil
 	}
 	if step.Pass {
-		at.Waits = cmp.Or(at.Waits, m.begin(ctx, record))
+		if waits, silent := m.begin(ctx, record, step.Last); at.Waits == "" {
+			at.Waits, at.Silent = waits, silent
+		}
 	}
 	return at, nil
 }
 
 // begin has a pass under way as record stands, unless there is one, or this node doesn't go by that record yet. It says what
-// this node lacks for one, "" for nothing.
+// this node lacks for one, "" for nothing, and which store didn't answer, if that is it ([Step.Silent]).
 //
 // NONE BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come [Again] later, where the store
-// may be open in a second.
-func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends) (lacks string) {
+// may be open in a second. One that was given up is waited for only until this node has tried to open it.
+func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last bool) (waits, silent string) {
 	kept, version := m.cfg.Kept(), record.Version
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.passes != nil || kept.Version != version {
-		return ""
+		return "", ""
 	}
-	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows, Proves: record.Closed, Spares: m.cfg.Spares != nil && m.cfg.Spares(record.In)}
-	for _, p := range append([]objstore.Place{kept.In}, kept.Also...) {
-		if p.Shut != nil {
-			return fmt.Sprintf("the files can't be copied yet (%s): %v", p.Name, p.Shut)
+	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows, Proves: record.Closed, Spares: m.cfg.Spares != nil && m.cfg.Spares(record.In), Last: last}
+	if kept.In.Shut != nil {
+		return cantYet(kept.In), ""
+	}
+	var from, givenUp []string // What the stores are called.
+	for i, p := range kept.Also[:len(record.Also)] {
+		switch {
+		case errors.Is(p.Shut, whereabouts.ErrNotYet):
+			return cantYet(p), ""
+		case record.Also[i].GivenUp:
+			opts.GivenUp, givenUp = append(opts.GivenUp, p), append(givenUp, p.Name)
+		case p.Shut != nil:
+			return cantYet(p), p.Name
+		default:
+			opts.From, from = append(opts.From, p.Backend), append(from, p.Name)
 		}
 	}
-	for _, p := range kept.Also {
-		opts.From = append(opts.From, p.Backend)
-	}
+	from = append(from, givenUp...)
 	ctx, end := context.WithCancel(ctx)
 	one := &passes{version: version, end: end}
 	opts.Seen = func(r Report) {
@@ -176,14 +187,42 @@ func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends) (lacks s
 		m.passes = nil
 		ended := ctx.Err() != nil
 		if !ended {
-			m.passed = &Passed{Version: version, Report: report, Err: err, Ended: m.cfg.Now()}
+			m.passed = m.passed.then(Passed{Version: version, Report: report, Err: err, Ended: m.cfg.Now()}, from)
 		}
 		m.mu.Unlock()
 		if !ended && m.cfg.Changed != nil {
 			m.cfg.Changed()
 		}
 	})
-	return ""
+	return "", ""
+}
+
+// cantYet is that p, which this node doesn't reach, keeps a pass from beginning.
+func cantYet(p objstore.Place) string {
+	return fmt.Sprintf("the files can't be copied yet (%s): %v", p.Name, p.Shut)
+}
+
+// then is the pass that ended after p, with what p has to say to it, and from is what the stores that it copied from are called.
+func (p *Passed) then(next Passed, from []string) *Passed {
+	if p != nil && p.Version == next.Version {
+		next.Asked = p.Asked
+	}
+	why := next.Err
+	if why == nil {
+		next.Asked++
+		if failed := next.Report.Failed; failed.Count > 0 {
+			why = failed.First[0].Why
+		}
+	}
+	called := func(err error) string {
+		var silent *SilentError
+		if errors.As(err, &silent) {
+			return from[silent.From]
+		}
+		return ""
+	}
+	next.Silent, next.Open = called(why), called(next.Report.Open)
+	return &next
 }
 
 // report is what the pass at version found, and when it was over ([Progress]).
