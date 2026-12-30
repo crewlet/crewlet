@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -24,26 +25,27 @@ import (
 // as Claude Code runs it after a tool call: once for a subagent's call, then
 // twice for the main agent's (observed/nested-sub, nested-1, nested-2), and
 // keeps each copied skill as the harness would read it then.
-const claudeCheckoutView = `#!/bin/sh
-case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
-cfg=$CLAUDE_CONFIG_DIR rec=$HOME/observed settings= prev=
+func claudeCheckoutView(t *testing.T) string {
+	t.Helper()
+	return "#!/bin/sh\n" + sandboxtest.ClaudeFires(t) + `case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
+cfg=$CLAUDE_CONFIG_DIR rec=$HOME/observed settings= nested= prev=
 mkdir -p "$rec"
 printf '%s\n' "$@" > "$rec/argv"
-for a; do case "$prev" in --settings) settings=$a;; --add-dir) [ "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" != 1 ] || cat "$a/CLAUDE.md" > "$rec/own.md";; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null;; esac; prev=$a; done
+for a; do case "$prev" in --settings) settings=$a;; --add-dir) [ "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" != 1 ] || cat "$a/CLAUDE.md" > "$rec/own.md";; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null; ! grep -q claude-nested "$a/hooks/hooks.json" 2> /dev/null || nested=$a;; esac; prev=$a; done
 cat "$settings" > "$rec/settings"
 cat "$cfg/CLAUDE.md" > "$rec/CLAUDE.md" 2> /dev/null
 ls "$cfg/skills" > "$rec/skills" 2> /dev/null
 cat "$cfg/skills/repo:check/SKILL.md" > "$rec/repo-check" 2> /dev/null
 if [ -d "$HOME/clone-src" ]; then
 	cp -R "$HOME/clone-src" ./late
-	hc=$(sed -n 's/^ *"command": "\(.*-adapter claude-nested[^"]*\)",*$/\1/p' "$rec/hooks")
-	printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1"}' | sh -c "$hc" > "$rec/nested-sub" 2>> "$rec/nested.err"
-	for i in 1 2; do printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' | sh -c "$hc" > "$rec/nested-$i" 2>> "$rec/nested.err"; done
+	printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1"}' | fires "$nested" PostToolUse > "$rec/nested-sub" 2>> "$rec/nested.err"
+	for i in 1 2; do printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' | fires "$nested" PostToolUse > "$rec/nested-$i" 2>> "$rec/nested.err"; done
 	cat "$cfg/skills/late:fix/SKILL.md" > "$rec/late-fix" 2> /dev/null
 fi
 echo 'harness: done' >&2
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `
+}
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A CLAUDE CODE RUN: on a real
 // box, a checkout at ./repo with every layer a repository brings. Its
@@ -60,7 +62,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAClaudeCodeRun(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	p := executor.PathsFor(box)
-	writeBoxStandIn(t, box, p.BinDir()+"/claude", claudeCheckoutView)
+	writeBoxStandIn(t, box, p.BinDir()+"/claude", claudeCheckoutView(t))
 	plant(t, box, map[string]string{
 		".claude/CLAUDE.md":                            "HOME-OWN\n",
 		"workspace/repo/.git/HEAD":                     "ref: refs/heads/main\n",
@@ -371,7 +373,7 @@ func TestABareRunWhoseBoxSwitchesHooksOffIsHandedItsCheckoutsAtLaunch(t *testing
 	t.Parallel()
 	runner, box := realBox(t)
 	p := executor.PathsFor(box)
-	writeBoxStandIn(t, box, p.BinDir()+"/claude", claudeCheckoutView)
+	writeBoxStandIn(t, box, p.BinDir()+"/claude", claudeCheckoutView(t))
 	plant(t, box, map[string]string{
 		".claude/settings.json":               `{"disableAllHooks": true}`,
 		"workspace/repo/.git/HEAD":            "ref: refs/heads/main\n",

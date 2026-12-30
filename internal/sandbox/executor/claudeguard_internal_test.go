@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,10 +145,11 @@ func TestTheGuardJudgesAWorkflowAgentsCrewletCall(t *testing.T) {
 // whichever settings file the gates chose for its guarded copy, whatever
 // release the box runs (a run is started on the newest Claude Code alone, and
 // no release is let start without the guard); a run with no bridge never
-// names a guarded copy.
+// names a guarded copy. Before a hook could be started with no shell the guard
+// is a command line, which is what such a release takes any hook for.
 //
 // Mutations, each red: gate the guarded copy on a release; leave the notes'
-// file out of the guarded arms.
+// file out of the guarded arms; hand every release the guard in one form.
 func TestAGuardedRunIsHandedTheGuardOnEveryRelease(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/box"}
@@ -161,6 +163,8 @@ func TestAGuardedRunIsHandedTheGuardOnEveryRelease(t *testing.T) {
 		{"2.1.300", p.ClaudeSettings(), p.ClaudeSettingsGuarded()},
 		{"2.1.330", p.ClaudeNotesSettings(), p.ClaudeNotesSettingsGuarded()},
 		{"2.1.300", p.ClaudeNotesSettings(), p.ClaudeNotesSettingsGuarded()},
+		{claudeExecFloor, p.ClaudeSettings(), p.ClaudeSettingsGuarded()},
+		{"2.1.138", p.ClaudeSettings(), p.ClaudeSettingsGuardedLine()},
 	} {
 		script := `claude() { echo '` + tc.release + ` (Claude Code)'; }` + "\n" + claudeRelease + "cs='" + tc.chosen + "'\n" +
 			gate(true) + `echo "$cs"`
@@ -207,8 +211,10 @@ func TestARunWithABridgeHasGuardedSettings(t *testing.T) {
 		}
 		return doc
 	}
-	want := `[{"hooks":[{"command":"sh '` + p.ClaudeBridgeGuard() + `'","timeout":10,"type":"command"}],"matcher":"^mcp__crewlet__"}]`
-	for _, file := range []string{p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded()} {
+	const guards = `[{"hooks":[{%s,"timeout":10,"type":"command"}],"matcher":"^mcp__crewlet__"}]`
+	started := fmt.Sprintf(guards, `"args":["`+p.ClaudeBridgeGuard()+`"],"command":"/bin/sh"`)
+	for file, want := range map[string]string{p.ClaudeSettingsGuarded(): started, p.ClaudeNotesSettingsGuarded(): started,
+		p.ClaudeSettingsGuardedLine(): fmt.Sprintf(guards, `"command":"sh '`+p.ClaudeBridgeGuard()+`'"`)} {
 		doc := read(file)
 		hooks, _ := doc["hooks"].(map[string]any)
 		guard, _ := json.Marshal(hooks["PreToolUse"])
@@ -238,7 +244,7 @@ func TestARunWithABridgeHasGuardedSettings(t *testing.T) {
 			URL: "http://127.0.0.1:7/x"}}}, Session{}, q); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
-	for _, file := range []string{q.ClaudeSettingsGuarded(), q.ClaudeBridgeGuard()} {
+	for _, file := range []string{q.ClaudeSettingsGuarded(), q.ClaudeSettingsGuardedLine(), q.ClaudeBridgeGuard()} {
 		if got, _ := plain.ReadFile(t.Context(), file); got != nil {
 			t.Errorf("a run with no bridge has %s", file)
 		}

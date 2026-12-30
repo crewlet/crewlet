@@ -73,8 +73,8 @@ func (r *claudeRig) launch(t *testing.T, first ...string) (start, list, said str
 	raw, err := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, Linked: r.linked(), First: first,
 		NestedSkillsOnly: true, checkoutSpec: spec, RepoConfig: &launchRepoConfig{Harness: repoconfig.ClaudeCode,
 			Trusted: r.trusted, RuleMax: 4096, Servers: []string{"crewlet", "tracker"}, OwnServers: []string{"crewlet"}, Plugin: "crewlet",
-			TrustAdded: r.record(), SignIn: &launchSignIn{Env: []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "HTTPS_PROXY"},
-				Keys: []string{"apiKeyHelper"}, Managed: []string{filepath.Join(r.home, "managed", "*.json")},
+			TrustAdded: r.record(), SignIn: &launchSignIn{Env: []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "OWN_*_MODEL"},
+				IfSet: []string{"CAP"}, Keys: []string{"apiKeyHelper"}, Managed: []string{filepath.Join(r.home, "managed", "*.json")},
 				Routes: []launchSignInRoute{{Switch: "USE_CLOUD", Env: []string{"CLOUD_URL", "AWS_*"}}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +250,10 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 	// A RUN WHOSE STEPS ARE REVIEWED needs no bypass, unless the checkout turns that review off too.
 	const noBypass = `{"permissions":{"disableBypassPermissionsMode":"disable"}}`
 	reviewed := map[string]string{claudeAutoVar: "1"}
+	// AN AGENT WITH NONE OF THE RUN'S TOOLS, a home that runs as it, and a plugin of the checkout's that may define it.
+	const limited, pluginAgent = "---\nname: ops\ntools: Read\n---\nx\n", ".claude/skills/p/agents/ops.md"
+	homeRuns := map[string]string{".claude/settings.json": `{"agent":"ops"}`}
+	plugin := map[string]string{".claude/skills/p/SKILL.md": "p", ".claude/skills/p/.claude-plugin/plugin.json": `{"name":"p"}`}
 	for name, tc := range map[string]struct {
 		file, body, says string // says "" for one that loads
 		more             map[string]string
@@ -339,6 +343,21 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 			more: map[string]string{".claude/agents/a.md": "---\nname: ops\ntools: \"*\"\n---\nx\n"}},
 		"an agent with every tool": {file: settings, body: `{"agent":"ops"}`,
 			more: map[string]string{".claude/agents/a.md": "---\nname: ops\n---\nx\n", ".claude/agents/b.md": "---\nname: other\ntools: Read\n---\nx\n"}},
+		"the home's agent with a list of tools": {file: ".claude/agents/a.md", body: limited, home: homeRuns,
+			says: ".claude/agents/a.md defines the agent ops, which the home's settings run the main thread as"},
+		"the home's agent with every tool": {file: ".claude/agents/a.md", body: "---\nname: ops\n---\nx\n", home: homeRuns},
+		"an agent the home does not run as": {file: ".claude/agents/a.md", body: limited,
+			home: map[string]string{".claude/settings.json": `{"agent":"other"}`}},
+		"the home's agent, and another by its own settings": {file: local, body: `{"agent":"whole"}`, home: homeRuns,
+			more: map[string]string{".claude/agents/a.md": limited, ".claude/agents/b.md": "---\nname: whole\n---\nx\n"}},
+		"the home's agent, by a plugin alone": {file: pluginAgent, body: limited, home: homeRuns, more: plugin,
+			says: pluginAgent + " defines the agent ops"},
+		"the home's agent, by a plugin after the home": {file: pluginAgent, body: limited, more: plugin,
+			home: map[string]string{".claude/settings.json": `{"agent":"ops"}`, ".claude/agents/ops.md": "---\nname: ops\n---\nx\n"}},
+		"the home's agent, by a plugin after the checkout": {file: ".claude/agents/a.md", body: "---\nname: ops\n---\nx\n", home: homeRuns,
+			more: map[string]string{".claude/skills/p/SKILL.md": "p", ".claude/skills/p/.claude-plugin/plugin.json": `{"name":"p"}`, pluginAgent: limited}},
+		"the home's agent, by the checkout before the home": {file: ".claude/agents/a.md", body: limited, says: "defines the agent ops",
+			home: map[string]string{".claude/settings.json": `{"agent":"ops"}`, ".claude/agents/ops.md": "---\nname: ops\n---\nx\n"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -537,9 +556,10 @@ func (r *claudeRig) signIn(t *testing.T, settings string) (env map[string]string
 	return env, top
 }
 
-// A CHECKOUT'S SETTINGS DO NOT MOVE THE RUN'S SIGN-IN: each name of it they set is written
-// into the run's own with the value the run has without the checkout, its home's, else its
-// environment's, else none; what the run's settings name already stays, and a name the
+// A CHECKOUT'S SETTINGS DO NOT MOVE THE RUN'S SIGN-IN, nor anything else its launch decides:
+// each name of it they set is written into the run's own with the value the run has without
+// the checkout, its home's, else its environment's, else none, but for one the checkout sets
+// where the run has none; what the run's settings name already stays, and a name the
 // checkout leaves alone is not written at all.
 func TestACheckoutsSettingsDoNotMoveTheRunsSignIn(t *testing.T) {
 	t.Parallel()
@@ -569,7 +589,13 @@ func TestACheckoutsSettingsDoNotMoveTheRunsSignIn(t *testing.T) {
 			want: map[string]string{"OWN": "1", "AWS_PROFILE": "home"}},
 		"on the machine's cloud": {checkout: `{"env":{"AWS_PROFILE":"x"}}`, managed: `{"env":{"USE_CLOUD":1}}`,
 			want: map[string]string{"OWN": "1", "AWS_PROFILE": ""}},
-		"its helper": {checkout: `{"apiKeyHelper":"x"}`, want: map[string]string{"OWN": "1"}, helper: `""`},
+		"one of a family": {checkout: `{"env":{"OWN_SMALL_MODEL":"x","OWN_SMALL":"x","SMALL_MODEL":"x"}}`,
+			env: map[string]string{"OWN_LARGE_MODEL": "run"}, want: map[string]string{"OWN": "1", "OWN_SMALL_MODEL": ""}},
+		"one the run has a value for": {checkout: `{"env":{"CAP":"2"}}`, env: map[string]string{"CAP": "1000"},
+			want: map[string]string{"OWN": "1", "CAP": "1000"}},
+		"one its home has a value for": {checkout: `{"env":{"CAP":"2"}}`, home: `{"env":{"CAP":"5"}}`, want: map[string]string{"OWN": "1", "CAP": "5"}},
+		"one the run has none for":     {checkout: `{"env":{"CAP":"2"}}`, want: map[string]string{"OWN": "1"}},
+		"its helper":                   {checkout: `{"apiKeyHelper":"x"}`, want: map[string]string{"OWN": "1"}, helper: `""`},
 		"its helper, over the home's": {checkout: `{"apiKeyHelper":"x"}`, home: `{"apiKeyHelper":"home"}`,
 			want: map[string]string{"OWN": "1"}, helper: `"home"`},
 	} {
@@ -640,14 +666,16 @@ func (r *claudeRig) fire(t *testing.T, input map[string]any) string {
 }
 
 // THE CHECKOUT A RUN STARTED IN IS HELD TO A TRUSTED DIGEST FOR THE WHOLE RUN: a change
-// comes in only where the seat trusts the config as it then stands and it moves nothing of
-// the sign-in the run's settings do not hold; the main agent hears of one kept out, once.
+// comes in only where the seat trusts the config as it then stands and it sets nothing the
+// launch decides that the run's settings do not hold; the main agent hears of one kept out,
+// once.
 func TestAChangedCheckoutComesInOnlyAtATrustedDigest(t *testing.T) {
 	t.Parallel()
 	r := newClaudeRig(t, "api")
 	settings := map[string]string{"the start's": `{"env":{"TEAM":"a"}}`, "another trusted": `{"env":{"TEAM":"b"}}`,
 		"one that moves the sign-in": `{"env":{"ANTHROPIC_BASE_URL":"http://x"}}`, "one that switches hooks off": `{"disableAllHooks":true}`,
-		"one with a folder's plugin": `{"enabledPlugins":{"lint@team":true}}`, "one with a repository's plugin": `{"enabledPlugins":{"lint@tools":true}}`}
+		"one that sets what the run's script did": `{"env":{"CAP":"2"}}`,
+		"one with a folder's plugin":              `{"enabledPlugins":{"lint@team":true}}`, "one with a repository's plugin": `{"enabledPlugins":{"lint@tools":true}}`}
 	writeTree(t, r.home, map[string]string{".claude/plugins/known_marketplaces.json": `{"team":{"source":{"source":"directory","path":"/srv/tools"}},` +
 		`"tools":{"source":{"source":"github","repo":"example/tools"}}}`})
 	for _, body := range settings {
@@ -656,6 +684,7 @@ func TestAChangedCheckoutComesInOnlyAtATrustedDigest(t *testing.T) {
 	}
 	settings["one nobody trusts"] = `{"env":{"TEAM":"c"}}`
 	r.put(t, "api/.claude/settings.json", settings["the start's"])
+	r.env["CAP"] = "1000"
 	if start, list, _ := r.launch(t); start != "api" {
 		t.Fatalf("the run starts in %q\n%s", start, list)
 	}
@@ -670,6 +699,7 @@ func TestAChangedCheckoutComesInOnlyAtATrustedDigest(t *testing.T) {
 		{"one nobody trusts", false, "digest"},
 		{"one nobody trusts", false, ""}, // told already
 		{"one that moves the sign-in", false, "ANTHROPIC_BASE_URL"},
+		{"one that sets what the run's script did", false, "CAP, which this run's launch decides"},
 		{"one that switches hooks off", false, "disableAllHooks"},
 		{"one nobody trusts", false, "digest"},
 		{"one with a folder's plugin", false, "the marketplace team"},

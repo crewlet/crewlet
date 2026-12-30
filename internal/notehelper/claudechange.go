@@ -56,7 +56,7 @@ func runClaudeConfigChange(_ context.Context, f flags, stdin io.Reader, stdout, 
 
 // changedConfig is why the config of the checkout a run started in, under the launch
 // config at config, may not load as it stands now, "" where it may: what a start there
-// asks ([launchRepoConfig.loads]), and that it sets nothing of the sign-in the run's
+// asks ([launchRepoConfig.loads]), and that it sets nothing the launch decides that the run's
 // own settings do not hold, WHICH ARE FIXED AT THE START, a trusted digest or not. The
 // answer is of the whole checkout, whatever file the change is in: a file of the
 // home's may only be taken up beside a checkout that may be.
@@ -87,7 +87,7 @@ func changedConfig(config string, getenv func(string) string, stderr io.Writer) 
 		}
 		names = slices.DeleteFunc(slices.Concat(names, keys), func(n string) bool { return slices.Contains(held.Held, n) })
 		if why = ""; len(names) > 0 {
-			why = "it sets " + strings.Join(names, ", ") + ", which decides where the run's model calls go and was not set as " +
+			why = "it sets " + strings.Join(names, ", ") + ", which this run's launch decides and the checkout did not set as " +
 				"the run started"
 		}
 	}
