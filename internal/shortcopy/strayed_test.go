@@ -281,6 +281,55 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 	}
 }
 
+// A MEMBER THAT COMES BACK BESIDE A SHORT LEADER TAKES ITS GAPS ON, by a clean stop and start like any, and is as short as that one from its
+// first look on. Nobody says that the leader lacked something, and beside it all is well. BUT THE THIRD COPY HAS MORE, so what this one had
+// is set aside, though that third one is short too by the time that all are alike.
+//
+// Mutation: go by the leader's copy alone; or take only another's copy that holds fewer for a difference.
+func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
+	t.Parallel()
+	for kind, is := range kindsOfStream {
+		for name, gap := range map[string]func(c *streamCopy){
+			"the first ten": func(c *streamCopy) { c.msgs, c.first = c.msgs-10, c.first+10 },
+			"ten others":    func(c *streamCopy) { c.msgs -= 10 },
+		} {
+			m, own, _, msgs := wholeSince(t, is)
+			m = anew(m, run{server: "a2", after: "a1"})
+			startsAs("b", run{server: "b2", after: "b1"})(m)
+			m.w.wholes.open(m.w.storeDir) // As its first look does.
+			r, at := m.w.record, noon.Add(relookEvery)
+			r.groups["S"] = own["S"].members
+			rests := func(c streamCopy) map[string]streamCopy {
+				return copies(with(c, func(c *streamCopy) { c.place, c.readers = place{1, 2000}, "r" }), c.leads)
+			}
+			mine := rests(with(own["S"], gap))
+			lose := func(member string) map[string]streamCopy {
+				said := r.said[idOf(member)]
+				said.copies = rests(with(said.copies["S"], gap))
+				r.said[idOf(member)] = said
+				return said.copies
+			}
+			r.own, r.before = mine, mine
+			r.look(mine, lose("b"), at)
+			if m.w.marks(at); r.looksOn("S") || r.strayed["S"] {
+				t.Fatalf("premise, %s, %s: beside the short leader's this member's copy differs", kind, name)
+			}
+			r.look(mine, r.said[idOf("c")].copies, at)
+			r.readers[idOf("c")] = readers{of: map[string]string{"S": "r"}}
+			for i := range readsApart {
+				r.closerAsked[idOf("c")] = question{own: mine}
+				m.w.answeredCloser(idOf("c"), mine, rests(r.said[idOf("c")].copies["S"]), at.Add(time.Duration(i+1)*closeEvery))
+			}
+			m.w.marks(at.Add(time.Second))
+			lose("c")
+			alikeAgain(m, "c")
+			if n := goesDown(t, name, m, mine, msgs, noon.Add(4*lookEvery)); n == 0 {
+				t.Errorf("%s, %s: nothing is set aside", kind, name)
+			}
+		}
+	}
+}
+
 // A LOOK THAT FINDS TWO COPIES TO DIFFER GOES ON for ten seconds, whichever of the two held fewer, and asks where in its log each was
 // counted. Nothing else tells whether they are alike, and nobody asks where they never differed.
 //
