@@ -128,8 +128,8 @@ type Block struct {
 }
 
 // private is what is sealed of an email. An address says who writes to the company, what
-// proves one names its domain, and a doubt says that it is a colleague's. Own stands beside
-// those, since nothing looks for an email by it.
+// proves one names its domain, and a doubt says that it is a colleague's. Own and Once stand
+// beside those, since nothing looks for an email by them.
 //
 // Reason is sealed by itself, since a step moves it. Most are words of the engine, but why
 // an email did not arrive is told by somebody else's mail server, which names the address.
@@ -140,6 +140,7 @@ type private struct {
 	Proof     string           `json:"proof,omitempty"`
 	Doubt     email.Doubt      `json:"doubt,omitempty"`
 	Own       bool             `json:"own,omitempty"`
+	Once      string           `json:"once,omitempty"`
 	Return    mailtext.Address `json:"return,omitzero"`
 	Subject   string           `json:"subject,omitempty" untrusted:"name"`
 	MessageID string           `json:"message_id,omitempty" untrusted:"name"`
@@ -150,7 +151,7 @@ type private struct {
 // equal is whether p and o are the same, but for the reason.
 func (p private) equal(o private) bool {
 	return p.Address == o.Address && p.Name == o.Name && p.Seat == o.Seat && p.Proof == o.Proof && p.Doubt == o.Doubt && p.Own == o.Own &&
-		p.Return == o.Return && p.Subject == o.Subject && p.MessageID == o.MessageID && slices.Equal(p.Refers, o.Refers)
+		p.Once == o.Once && p.Return == o.Return && p.Subject == o.Subject && p.MessageID == o.MessageID && slices.Equal(p.Refers, o.Refers)
 }
 
 // place and placeOfReason are what an email's sealed words are bound to, so that they open
@@ -218,7 +219,7 @@ func split(r book.Row) (Row, private) {
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
 		Size: r.Size, WorkingFor: r.For, WorkingForAccount: r.ForAccount, Stray: r.Stray,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
-		Doubt: r.Party.Doubt, Own: r.Own,
+		Doubt: r.Party.Doubt, Own: r.Own, Once: r.Once,
 		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
 		Reason: r.Reason}
 }
@@ -239,7 +240,7 @@ func joined(r Row, p private) (book.Row, error) {
 		Keys: book.Keys{Agent: r.AgentKey, Same: r.SameKey, Word: r.WordKey, Message: r.MessageKey,
 			Return: r.ReturnKey, Address: r.AddressKey, Writer: r.WriterKey, Domain: r.DomainKey, Ref: r.Ref},
 		Word: r.Word, Asked: instant(r.AskedAt), Silent: r.Silent, Counted: instant(r.CountedAt), Sent: instant(r.SentAt),
-		New: r.New, Own: p.Own, Shuts: r.Shuts, Handed: instant(r.HandedAt), Told: r.Told,
+		New: r.New, Own: p.Own, Once: p.Once, Shuts: r.Shuts, Handed: instant(r.HandedAt), Told: r.Told,
 		By: r.ClaimedBy, Claims: r.Claims, Copies: r.Copies, Leaving: r.Leaving,
 	}
 	for _, id := range []struct {

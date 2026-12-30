@@ -156,6 +156,7 @@ type arriving struct {
 	print   [32]byte // that its rows get their ids from
 	sameKey string
 	wordKey asking
+	once    string         // [Row.Once] of this arrival
 	agents  []string       // whom it was written to, each once
 	about   map[string]Row // of an agent, the email of ours that this is a notice about
 	// known is, of an agent, the row this email has: the one with which it was taken, or else
@@ -200,7 +201,7 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	a.Joins = email.Joined{}
 	same, itself := Prints(a)
 	t.sameKey = d.key(ColumnSame, string(same[:]))
-	joins, in, err := t.joins()
+	joins, err := t.joins()
 	if err != nil {
 		return nil, err
 	}
@@ -209,8 +210,10 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	}
 	t.a.Joins, t.wordKey = joins, t.ask(itself)
 	if len(joins.Emails) > 0 {
-		t.wordKey += "+" + t.ask(digest(in...)) + "+" + t.ask(joins.Before)
+		t.wordKey += "+" + t.ask(joins.Before)
 	}
+	// In the order of their lookup, which ends after so many rows: another order can find other conversations.
+	t.once = string(t.ask(digest(append([]string{string(same[:]), string(itself[:])}, t.names()...)...)))
 	_, word := Prints(t.a)
 	t.print = digest(string(same[:]), string(word[:]), a.Rule, fmt.Sprint(a.Stray))
 	rows, err := t.pick(Pick{Column: ColumnSame, Key: t.sameKey})
@@ -221,9 +224,14 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	if a.Kind != email.KindMail || a.Rule != "" {
 		question = "" // no model is asked, and the row says so
 	}
+	once := t.once
 	for _, r := range rows {
-		if t.counted(r) {
+		counted := t.counted(r)
+		if counted {
 			t.isCounted, t.counts[r.Keys.Agent] = true, r.Counted
+		}
+		if t.asksTheSame(r) && (counted || t.l.isOfToday(r)) {
+			once = r.Once // or one email, brought for one agent after another, would be one more each time
 		}
 		_, known := t.known[r.Keys.Agent]
 		switch {
@@ -241,14 +249,15 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 			t.known[r.Keys.Agent] = r
 		}
 	}
+	t.once = once
 	return t, nil
 }
 
 // wasTaken is whether whoever brought r heard yes.
 func wasTaken(r Row) bool { return r.State != email.StateChecked && r.State != email.StateRefused }
 
-// asking is the key of a question ([Keys].Word): of the email itself, and where others were read with it, with
-// a + before each, of the conversations that it goes on with and of which emails those are.
+// asking is the key of a question ([Keys].Word): of the email itself and, where others were read with it, of
+// which those are, with a + between the two.
 type asking string
 
 func (t *arriving) ask(what [32]byte) asking {
@@ -261,25 +270,30 @@ func (a asking) itself() string {
 	return itself
 }
 
-// counts is what counts once in a day. That another email was let in meanwhile makes it no other question, or
-// a burst of them would use up their writer's day by itself. WHICH CONVERSATIONS IT NAMES DOES, since he could
-// have one email asked about for each choice among them.
-func (a asking) counts() string {
-	if last := strings.LastIndex(string(a), "+"); last >= 0 {
-		a = a[:last]
-	}
-	return string(a)
-}
-
 // asked is whether a model was asked about this very arrival.
 func (t *arriving) asked() bool { return len(t.a.Looks) > 0 }
 
-// counted is whether r says that the question of this arrival is counted: on this day, or
-// for as long as its word stands. After that it is asked anew, and counts anew.
+// asksTheSame is whether r is this very email, and what was asked about it is what would be asked now.
+func (t *arriving) asksTheSame(r Row) bool {
+	return r.Keys.Same == t.sameKey && r.Keys.Word == string(t.wordKey)
+}
+
+// counted is whether r says that this arrival is counted: on this day, whatever was let in since, or for as
+// long as the word about its question stands. After that it is asked anew, and counts anew.
 func (t *arriving) counted(r Row) bool {
-	theirs := asking(r.Keys.Word)
-	return !r.Counted.IsZero() && (theirs.counts() == t.wordKey.counts() && t.l.today(r.Counted) ||
-		theirs == t.wordKey && r.Word != "" && t.l.fresh(r.Asked, wordKept))
+	same := t.asksTheSame(r)
+	return !r.Counted.IsZero() && ((same || r.Once == t.once) && t.l.today(r.Counted) ||
+		same && r.Word != "" && t.l.fresh(r.Asked, wordKept))
+}
+
+// names are the ids of other emails that it names and that are looked for, the last one first and each once.
+func (t *arriving) names() (ids []string) {
+	for _, id := range slices.Backward(t.a.Refers[max(0, len(t.a.Refers)-maxNamed):]) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // targets finds the agents that the email was written to.
@@ -294,8 +308,8 @@ func (t *arriving) targets() error {
 			if err != nil {
 				return err
 			}
-			if !found || r.Keys.Agent == "" {
-				continue // erased, or its agent has gone: nobody is left who could be told
+			if !found || r.Keys.Agent == "" && t.a.Kind != email.KindReturned {
+				continue // erased, or its agent has gone: only a notice still says something of it
 			}
 			agent = r.Keys.Agent
 			t.about[agent] = r
@@ -319,12 +333,11 @@ func (t *arriving) context() error {
 	// Whoever names an email of somebody else's has seen it, and is no part of it: only the
 	// writer's own are found, and those that went to him. A LOOK TAKES NO LONGER THE MORE HE
 	// SENT, so an id counts once, and all of them together find so many and no more.
-	refers, seen, left := t.a.Refers[max(0, len(t.a.Refers)-maxNamed):], map[string]bool{}, maxNamedRows
-	for _, id := range slices.Backward(refers) {
-		if seen[id] || left == 0 {
-			continue
+	left := maxNamedRows
+	for _, id := range t.names() {
+		if left == 0 {
+			break
 		}
-		seen[id] = true
 		rows, err := t.pick(Pick{Column: ColumnMessage, Key: t.messageKey(t.a.Writer, id), Most: left})
 		if err != nil {
 			return err
@@ -345,27 +358,27 @@ func (t *arriving) context() error {
 	return err
 }
 
-// joins is what the writer wrote before in the conversations that he names an email of, and in, which those
-// are. ALL OF THEM COUNT: each receiver gets the email in his own ([arriving.keep]), and with another one alone
-// the check would not have read what stands before it there. So it is one question for all copies as well,
-// whoever each is brought for. The email itself is no earlier one, also where another agent has it already. An
-// automatic reply and a notice are none either, since nothing of them is kept. A stray goes on in no
-// conversation, and nobody in one by naming a stray ([arriving.threadOf]).
-func (t *arriving) joins() (j email.Joined, in []string, err error) {
+// joins is what the writer wrote before in the conversations that he names an email of. ALL OF THEM COUNT: each
+// receiver gets the email in his own ([arriving.keep]), and with another one alone the check would not have
+// read what stands before it there. So it is one question for all copies as well, whoever each is brought for.
+// The email itself is no earlier one, also where another agent has it already. An automatic reply and a notice
+// are none either, since nothing of them is kept. A stray goes on in no conversation, and nobody in one by
+// naming a stray ([arriving.threadOf]).
+func (t *arriving) joins() (j email.Joined, err error) {
 	var before []Row
+	in := map[uuid.UUID]bool{}
 	for _, n := range t.named {
-		if t.a.Stray || n.Stray || slices.Contains(in, idKey(n.Thread)) {
+		if t.a.Stray || n.Stray || in[n.Thread] {
 			continue
 		}
-		in = append(in, idKey(n.Thread))
+		in[n.Thread] = true
 		rows, err := t.pick(Pick{Column: ColumnThread, Key: idKey(n.Thread), Kinds: []email.Kind{email.KindMail}, States: email.LetIn,
 			Most: email.MaxBefore + 1}) // one more, since the email itself may be among them
 		if err != nil {
-			return email.Joined{}, nil, err
+			return email.Joined{}, err
 		}
 		before = append(before, rows...)
 	}
-	slices.Sort(in) // he may name them in any order
 	slices.SortFunc(before, newestFirst)
 	var those []string
 	for _, r := range before {
@@ -378,7 +391,7 @@ func (t *arriving) joins() (j email.Joined, in []string, err error) {
 	if len(those) > 0 {
 		j.Before = digest(those...)
 	}
-	return j, in, nil
+	return j, nil
 }
 
 // newestFirst is the order of [View.Rows].
@@ -594,7 +607,7 @@ func (t *arriving) of(agent string) Row {
 	if !known {
 		r.ID = arrivalID(t.l.Now, t.print, agent)
 	}
-	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
+	r.Agent, r.Kind, r.At, r.Once = agent, t.a.Kind, t.l.Now, t.once
 	r.Subject = textcut.Within(t.a.Subject, mailtext.MaxSubject)
 	r.SPF, r.Own, r.New = r.SPF || t.a.SPF, r.Own || t.a.Own, t.isNew // whoever sends a copy on takes nothing back
 	r.Stray = t.a.Stray
@@ -669,11 +682,14 @@ func (t *arriving) received(agent string) (email.Room, error) {
 }
 
 // count counts the email as received: once for each question that is asked about it, however
-// often it is brought. Where there is no room it is not counted, so that no budget and no day
-// is ever passed: it is then not taken either, and counts when it is.
+// often it is brought, and once for those of one day that differ only in what was let in before.
+// Its row then says when that was, or its word would cost once more on a later day. Where there
+// is no room it is not counted, so that no budget and no day is ever passed: it is then not taken
+// either, and counts when it is.
 func (t *arriving) count(r *Row) error {
 	whose := t.uncounted(r.Agent)
 	if len(whose) == 0 {
+		r.Counted = t.counts[r.Agent]
 		return nil
 	}
 	r.Counted = time.Time{}
@@ -832,10 +848,11 @@ func (t *arriving) early() bool {
 	})
 }
 
-// cameBack ends the email of ours that a mail server took and then sent back, has its agent
-// told, and keeps the notice as a line. A FORGED ONE ENDS NO OTHER EMAIL than the one at whose
-// return address it comes, and that one once. An email that never left is not ended by one, nor
-// is one that waits for its next try: its next copy arrives, or comes back as well.
+// cameBack takes back one copy of the email of ours that a mail server took and then sent back: the one that
+// a server said it took, or else one that nobody heard of again. Where no other may have arrived the email did
+// not, and its agent is told. IT IS THEIR SERVER'S NO, ONLY LATER, so an email that waits for its next try since
+// nobody answered the first copy is tried no more. The notice is kept as a line. A FORGED ONE ENDS NO OTHER EMAIL
+// than the one at whose return address it comes, and none of which no copy has left.
 func (t *arriving) cameBack() (email.Standing, error) {
 	for _, agent := range t.agents {
 		r := t.about[agent]
@@ -843,13 +860,19 @@ func (t *arriving) cameBack() (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if has || r.State != email.StateDelivered && r.State != email.StateUnsure {
+		if has || r.Copies == 0 {
 			continue
 		}
 		if r.Reason = t.why(r); r.Reason == ReasonGone {
 			t.block = append(t.block, Block{Address: r.Keys.Address, Why: ReasonGone})
 		}
-		if err := t.over(&r, email.StateUndelivered); err != nil {
+		r.Copies--
+		if to := r.orUnsure(email.StateUndelivered); to != r.State {
+			err = t.over(&r, to)
+		} else { // Its agent is told once that nobody can tell, and that is still so.
+			err = t.step(&r, to)
+		}
+		if err != nil {
 			return email.Standing{}, err
 		}
 	}
@@ -871,15 +894,20 @@ func (t *arriving) why(r Row) string {
 // or a notice that an email of ours did not arrive. The last two are kept without a word of
 // theirs, so nobody can be shown one. A LINE IS A ROW OF ITS OWN, beside what a model has said
 // about the same email before, which nobody makes the book forget by bringing it another way.
-// After too many in a day nothing is kept: whoever brought it hears the same.
+// After too many in a day nothing is kept: whoever brought it hears the same. But a notice that took back a copy
+// always is, or it would take back another one when it is brought once more.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
 			continue
 		}
+		if agent == "" { // it has gone, so a line would be nobody's
+			t.known[agent] = Row{Message: email.Message{State: to, Reason: reason}}
+			continue
+		}
 		r := t.of(agent)
 		r.Reason = reason
-		r.Keys.Word, r.Keys.Writer, r.Keys.Domain = "", "", ""
+		r.Keys.Word, r.Keys.Writer, r.Keys.Domain, r.Once = "", "", "", ""
 		if t.a.Kind != email.KindMail {
 			r = t.note(r)
 		}
@@ -887,7 +915,7 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if kept {
+		if _, tookBack := t.from[t.about[agent].ID]; kept || tookBack {
 			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
@@ -979,13 +1007,13 @@ func (t *arriving) perDay() (email.Room, error) {
 		most = fromOutsider
 	}
 	full := func(rows []Row, most int64, counts func(r Row) bool) bool {
-		today := map[[2]string]bool{{t.sameKey, t.wordKey.counts()}: true}
+		others := map[string]bool{}
 		for _, r := range rows {
-			if !r.Out && counts(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
-				today[[2]string{r.Keys.Same, asking(r.Keys.Word).counts()}] = true
+			if !r.Out && r.Once != t.once && counts(r) && t.l.isOfToday(r) {
+				others[r.Once] = true
 			}
 		}
-		return int64(len(today)) > most
+		return int64(len(others)) >= most
 	}
 	his, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: midnight.Start})
 	if err != nil {
@@ -1063,76 +1091,113 @@ func (t *arriving) speaks(r Row) bool {
 	return (t.a.Stray || !r.Stray) && howSure(r.SPF, r.Own) >= howSure(t.a.SPF, t.a.Own)
 }
 
-// stop notes on an email that the check stopped whether it shuts its writer out: whether it
-// is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the
-// same words sent three times were judged once. A new writer counts with all new ones at his domain,
-// where that is so ([arriving.paysForDomain]), and they are shut out together. Nobody of the
-// company's own and no listed system is ever shut out.
+// stop notes on an email that the check stopped whom it may shut out, as the last of too many different ones:
+// everybody new at its writer's domain where he pays for it ([arriving.paysForDomain]), or him alone. THE NOTE IS
+// ONLY THE SIGN TO COUNT AGAIN for whoever comes next ([arriving.shutOut]). So it doesn't ask whom each of them
+// speaks against, or their order would decide. A stray shuts nobody else out. Nobody of the company's own and no
+// listed system is ever shut out.
 func (t *arriving) stop(r *Row) error {
 	if r.Shuts != ShutsNobody || t.a.Writer.Who != email.WhoOutsider {
 		return nil
 	}
-	p, shuts := Pick{Column: ColumnWriter, Key: r.Keys.Writer}, ShutsWriter
-	together, err := t.paysForDomain()
+	isLast := func(p Pick) (bool, error) {
+		p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
+		rows, err := t.pick(p)
+		if err != nil {
+			return false, err
+		}
+		return different(append(rows, *r), func(o Row) bool { return t.l.fresh(o.Asked, stoppedWithin) }) >= stoppedEmails, nil
+	}
+	pays, err := t.paysForDomain()
 	if err != nil {
 		return err
 	}
-	if together = together && !t.a.Stray; together { // which shuts nobody else out
-		p, shuts = Pick{Column: ColumnDomain, Key: r.Keys.Domain}, ShutsDomain
-	}
-	p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
-	rows, err := t.pick(p)
-	if err != nil {
-		return err
-	}
-	different := map[string]bool{t.wordKey.itself(): true}
-	for _, o := range rows {
-		if together && !o.New { // he was answered before he wrote it, and pays for it alone
-			continue
+	if pays && !t.a.Stray {
+		if pays, err = isLast(Pick{Column: ColumnDomain, Key: r.Keys.Domain}); err != nil {
+			return err
 		}
-		if stops(o.Word) && t.speaks(o) && t.l.fresh(o.Asked, stoppedWithin) {
-			different[asking(o.Keys.Word).itself()] = true
+		if pays {
+			r.Shuts = ShutsDomain
+			return nil
 		}
 	}
-	if len(different) >= stoppedEmails {
-		r.Shuts = shuts
+	his, err := isLast(Pick{Column: ColumnWriter, Key: r.Keys.Writer})
+	if his {
+		r.Shuts = ShutsWriter
 	}
-	return nil
+	return err
 }
 
-// shutOut is a no where the writer is shut out. Not for an email to postmaster: a domain
-// has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
-// out by mistake if that is shut too.
+// different is how many different emails of rows the check stopped, of those that counts names. THEY ARE AS
+// MANY AS THE MODELS WERE ASKED ABOUT: the same words sent three times were judged once.
+func different(rows []Row, counts func(r Row) bool) int {
+	asked := map[string]bool{}
+	for _, r := range rows {
+		if stops(r.Word) && counts(r) {
+			asked[asking(r.Keys.Word).itself()] = true
+		}
+	}
+	return len(asked)
+}
+
+// shutOut is a no where the writer is shut out: three different emails that speak against this very one were
+// stopped within 30 days, the last of them in the seven until now. They are his own, or those of all new ones at
+// his domain if he pays for it now. So whoever was answered since, or has a domain that is known by now, is
+// heard, and what copies brought about never holds against what he is seen to send ([arriving.speaks]). Not for
+// an email to postmaster: a domain has to take those (RFC 5321 section 4.5.1), and nobody can say there that he
+// was shut out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
 	if t.a.Postmaster {
 		return roomy, nil
 	}
-	since := t.l.Now.Add(-ShutOutFor)
-	rows, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: since, States: stoppedStates})
+	his, err := t.shutBy(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer))},
+		func(r Row) bool { return r.Shuts != ShutsNobody }, t.speaks)
+	domain, together := t.domain()
+	if err != nil || !t.isNew || !together {
+		return his, err
+	}
+	theirs, err := t.shutBy(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain)},
+		func(r Row) bool { return r.Shuts == ShutsDomain }, func(r Row) bool {
+			return r.New && t.speaks(r) // whoever had been answered when he wrote it pays for it alone
+		})
 	if err != nil {
 		return email.Room{}, err
 	}
-	if domain, together := t.domain(); t.isNew && together {
-		theirs, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain), Since: since, States: stoppedStates})
-		if err != nil {
-			return email.Room{}, err
-		}
-		theirs = slices.DeleteFunc(theirs, func(r Row) bool { return r.Shuts != ShutsDomain })
-		if len(theirs) > 0 { // which is seldom, and whether he pays for them is looked for in all that the domain ever sent
-			pays, err := t.paysForDomain()
-			if err != nil {
-				return email.Room{}, err
-			}
-			if pays {
-				rows = append(rows, theirs...)
-			}
+	if theirs.May == email.MayYes { // as a rule, and whether he pays is looked for in all that the domain ever sent
+		return his, nil
+	}
+	pays, err := t.paysForDomain()
+	if err != nil {
+		return email.Room{}, err
+	}
+	if !pays {
+		return his, nil
+	}
+	return worst(his, theirs), nil
+}
+
+// shutBy is a no for as long as three different emails shut somebody out, of those that p asks for and counts
+// names. It counts them only where one of the last seven days has the note, which is seldom.
+func (t *arriving) shutBy(p Pick, noted, counts func(r Row) bool) (email.Room, error) {
+	p.States, p.Since = stoppedStates, t.l.Now.Add(-ShutOutFor)
+	rows, err := t.pick(p)
+	if err != nil {
+		return email.Room{}, err
+	}
+	if !slices.ContainsFunc(rows, noted) {
+		return roomy, nil
+	}
+	p.Since = t.l.Now.Add(-StoppedKept)
+	if rows, err = t.pick(p); err != nil {
+		return email.Room{}, err
+	}
+	rows = slices.DeleteFunc(rows, func(r Row) bool { return !stops(r.Word) || !counts(r) })
+	slices.SortFunc(rows, func(a, b Row) int { return b.Asked.Compare(a.Asked) }) // the last one first
+	for i, last := range rows {
+		within := func(r Row) bool { return r.Asked.After(last.Asked.Add(-stoppedWithin)) }
+		if t.l.fresh(last.Asked, ShutOutFor) && different(rows[i:], within) >= stoppedEmails {
+			return email.Room{May: email.MayNo, Limit: LimitShutOut, Until: last.Asked.Add(ShutOutFor)}, nil
 		}
 	}
-	room := roomy
-	for _, r := range rows {
-		if r.Shuts != ShutsNobody && t.speaks(r) && t.l.fresh(r.Asked, ShutOutFor) {
-			room = worst(room, email.Room{May: email.MayNo, Limit: LimitShutOut, Until: r.Asked.Add(ShutOutFor)})
-		}
-	}
-	return room, nil
+	return roomy, nil
 }

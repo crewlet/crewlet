@@ -28,7 +28,7 @@ var (
 		email.StateWaiting:     {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbAhead},
 		email.StateDelivered:   {book.VerbEnd},
 		email.StateUndelivered: {book.VerbEnd, book.VerbClaim, book.VerbTake}, // the last one with a notice that it came back
-		email.StateUnsure:      {book.VerbEnd, book.VerbClaim},
+		email.StateUnsure:      {book.VerbEnd, book.VerbClaim, book.VerbTake}, // the same, while another copy may have arrived
 		email.StateDropped:     {book.VerbEnd, book.VerbClaim, book.VerbClose},
 	}
 )
@@ -103,9 +103,9 @@ func TestNothingChangesSidesOrPassesItsCheck(t *testing.T) {
 func TestWhatIsAtRestStaysThere(t *testing.T) {
 	t.Parallel()
 	for _, a := range book.Arrows() {
-		if a.By == book.VerbTake && a.To == email.StateUndelivered {
-			if a.From != email.StateDelivered && a.From != email.StateUnsure {
-				t.Errorf("one that is %q comes back, and no copy of it had arrived", a.From)
+		if a.By == book.VerbTake && (a.To == email.StateUndelivered || a.To == email.StateUnsure) {
+			if a.From != email.StateDelivered && a.From != email.StateUnsure && a.From != email.StateWaiting {
+				t.Errorf("one that is %q comes back, and no copy of it has left", a.From)
 			}
 			continue
 		}

@@ -412,6 +412,10 @@ func emailSaid(m email.Message) string {
 	switch {
 	case m.Out && theirWords.MatchString(m.Reason):
 		return "The other mail server said: " + m.Reason
+	case m.Out && saidBack[m.Reason] != "" && m.State == email.StateUnsure:
+		return "One copy of it came back: " + saidBack[m.Reason]
+	case m.Out && saidBack[m.Reason] != "":
+		return "It came back: " + saidBack[m.Reason]
 	case m.Out:
 		return saidOut[m.Reason]
 	case m.Reason == "":
@@ -461,7 +465,14 @@ var saidIn = map[string]string{
 	book.ReasonStray:    "No answer left, and its writer was told nothing, since nothing shows that they sent it to the company.",
 }
 
-// saidOut is why an email that an agent wrote is where it is.
+// saidBack is why an email that an agent wrote came back, or one copy of it where another may have arrived.
+var saidBack = map[string]string{
+	book.ReasonFull:   "the inbox of its receiver is full.",
+	book.ReasonSpam:   "a mail server took it for spam, or has another rule against it.",
+	book.ReasonUnsaid: "a mail server took it and gave no reason later that Crewlet can read.",
+}
+
+// saidOut is why an email that an agent wrote is where it is, where no server took it and sent it back.
 var saidOut = map[string]string{
 	"":                      "",
 	book.ReasonStopped:      "The check doesn't let it leave.",
@@ -474,9 +485,6 @@ var saidOut = map[string]string{
 	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",
 	book.ReasonUnread:       "For too long no mail server of the company's could read what it says, what it answers or its receiver's account.",
 	book.ReasonGone:         "There is no such address.",
-	book.ReasonFull:         "It came back: the inbox of its receiver is full.",
-	book.ReasonSpam:         "It came back: a mail server took it for spam, or has another rule against it.",
-	book.ReasonUnsaid:       "It came back: a mail server took it and gave no reason later that Crewlet can read.",
 	book.ReasonNoAnswer:     "Its agent said then that no answer is needed.",
 	book.ReasonSentence:     "Its receiver had got Crewlet's own sentence by then, that there is no answer.",
 	book.ReasonNotRewritten: "The check wanted other words, and its agent wrote none within a day.",

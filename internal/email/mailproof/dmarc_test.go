@@ -197,7 +197,7 @@ func TestTwoCustomersOfAPublicSuffixAreNeverOne(t *testing.T) {
 func TestTwoCustomersOfAServiceAreNeverOne(t *testing.T) {
 	yes, no := mailproof.Yes, mailproof.No
 	const relaxed, strict = "v=DMARC1; p=reject", "v=DMARC1; p=reject; aspf=s; adkim=s"
-	for _, service := range []string{"zendesk.com", "onmicrosoft.com", "mail.onmicrosoft.com"} {
+	for _, service := range []string{"zendesk.com", "onmicrosoft.com", "mail.onmicrosoft.com", "fastmail.com", "e.telefonica.net"} {
 		for _, c := range []struct {
 			writer, other, record string
 			want                  mailproof.Answer
@@ -216,6 +216,30 @@ func TestTwoCustomersOfAServiceAreNeverOne(t *testing.T) {
 			if r.SPF.Verdict != mailproof.VerdictPass || r.Signatures[0].Verdict != mailproof.VerdictPass || r.Proven != c.want || !r.Valid() {
 				t.Errorf("%s: %s proves %s: %q, want %q: %+v", c.record, other, writer, r.Proven, c.want, r)
 			}
+		}
+	}
+}
+
+// A SERVICE THAT SHARES OUT A NAME BELOW ITS OWN DOMAIN HAS A WORD FOR EACH CUSTOMER WITH ANY NAME
+// OF ITS OWN, and no customer has one for the service.
+//
+// Mutation: ask in related whether domain itself is shared out.
+func TestAServiceSpeaksForItsCustomersWithItsOwnDomain(t *testing.T) {
+	yes, no := mailproof.Yes, mailproof.No
+	for _, c := range []struct {
+		writer, other string
+		want          mailproof.Answer
+	}{
+		{"ada.e.telefonica.net", "telefonica.net", yes},
+		{"ada.e.telefonica.net", "mail.telefonica.net", yes},
+		{"telefonica.net", "ada.e.telefonica.net", no},
+		{"mail.telefonica.net", "ada.e.telefonica.net", no},
+	} {
+		z := dns(map[string][]string{"TXT _dmarc.telefonica.net": {"v=DMARC1; p=reject"}, "TXT " + c.other: {"v=spf1 +all"},
+			"TXT s1._domainkey." + c.other: {edKey().record}})
+		r := check(t, z, from("x@"+c.other), signature{domain: c.other}.on(strings.Replace(letter, "example.com", c.writer, 1)))
+		if r.SPF.Verdict != mailproof.VerdictPass || r.Signatures[0].Verdict != mailproof.VerdictPass || r.Proven != c.want || !r.Valid() {
+			t.Errorf("%s proves %s: %q, want %q: %+v", c.other, c.writer, r.Proven, c.want, r)
 		}
 	}
 }

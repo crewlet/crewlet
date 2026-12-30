@@ -142,6 +142,12 @@ func (l Limits) fresh(t time.Time, within time.Duration) bool {
 // today is whether t is in the company's day.
 func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) && !l.ahead(t) }
 
+// isOfToday is whether r, which came in, is an email of the company's day: a model was asked about it, or it was
+// taken or refused.
+func (l Limits) isOfToday(r Row) bool {
+	return l.today(r.Counted) || r.State != email.StateChecked && l.today(r.At)
+}
+
 // longest is how long an email in a state waits for its next step at most.
 func longest(s email.State) time.Duration {
 	switch s {

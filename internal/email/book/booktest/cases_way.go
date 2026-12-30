@@ -51,6 +51,8 @@ var wayCases = []suiteCase{
 	{"AnAutomaticReplyIsALineAndNothingElse", anAutomaticReplyIsALine},
 	{"AnEmailThatComesBackSaysWhy", anEmailThatComesBackSaysWhy},
 	{"ANoticeEndsOnlyWhatMayHaveArrived", aNoticeEndsOnlyWhatMayHaveArrived},
+	{"ANoticeEndsWhatWaitsToGoOnceMore", aNoticeEndsWhatWaitsToGoOnceMore},
+	{"ANoticeTakesBackOneCopy", aNoticeTakesBackOneCopy},
 	{"ANoticeCanBeFasterThanTheWordThatItWasTaken", aNoticeCanBeFaster},
 	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
@@ -1244,8 +1246,8 @@ func anEmailThatComesBackSaysWhy(w *world) {
 	}
 }
 
-// A FORGED NOTICE ENDS NO EMAIL THAT NOBODY OUTSIDE HAD, and one that waits for its next try is
-// tried: that copy arrives, or comes back as well.
+// A FORGED NOTICE ENDS NO EMAIL THAT NOBODY OUTSIDE HAD: one that was never tried, or whose only copy their server
+// refused, waits for its next try as before.
 func aNoticeEndsOnlyWhatMayHaveArrived(w *world) {
 	says := email.Notice{Why: mailtext.NoSuchAddress, To: tom.Address}
 	stands := func(id uuid.UUID, state email.State) {
@@ -1269,20 +1271,152 @@ func aNoticeEndsOnlyWhatMayHaveArrived(w *world) {
 	id = w.written(w.draft(w.taken(tom, "ben")))
 	w.check(id, email.WordSend)
 	stands(id, email.StateWaiting)
-	leaves := func(o email.Outcome) {
-		w.Helper()
-		_, by := w.claim(id)
-		w.must(w.book.Ahead(w.Context(), id, by), "ahead")
-		w.end(id, by, o)
-	}
-	leaves(email.Outcome{Unsure: true})
+	w.leaves(id, email.Outcome{Reason: "busy"})
 	stands(id, email.StateWaiting)
 	w.pass(5 * time.Minute)
-	leaves(email.Outcome{Unsure: true})
+	w.leaves(id, email.Outcome{Unsure: true})
+	w.pass(15 * time.Minute)
+	w.leaves(id, email.Outcome{State: email.StateUndelivered, Reason: "550 no"})
 	w.is(id, email.StateUnsure)
 	w.end(id, "", email.Outcome{State: email.StateUnsure}) // its agent was told that nobody knows
 	if s := w.take(w.notice(id, says)); s.State != email.StateClosed || w.message(id).State != email.StateUndelivered || !w.isDue(id) {
-		w.Errorf("one that may have arrived came back, and is %s", w.message(id).State)
+		w.Errorf("one of which one copy may have arrived came back, and is %s", w.message(id).State)
+	}
+}
+
+// A NOTICE ABOUT THE ONLY COPY THAT LEFT IS THEIR SERVER'S NO, also where nobody had answered that copy and the
+// email waits to go once more. It has not arrived, so its agent is told why, and no second copy goes: not from a
+// server that is at it by then either, and what that one says of its try takes nothing back and tells the agent nothing.
+//
+// Mutation: leave one alone that waits, or whose agent has gone, or take the end of a try for the word that its
+// agent was told.
+func aNoticeEndsWhatWaitsToGoOnceMore(w *world) {
+	for _, why := range mailtext.Failures {
+		for at, atIt := range []bool{false, true} {
+			to := outsider(fmt.Sprintf("r%d@%s.example", at, strings.ReplaceAll(string(why), "_", "-")))
+			id := w.written(w.draft(w.taken(to, "maya")))
+			w.check(id, email.WordSend)
+			w.leaves(id, email.Outcome{Unsure: true})
+			by := ""
+			if w.pass(5 * time.Minute); atIt {
+				_, by = w.claim(id)
+			}
+			notice := w.notice(id, email.Notice{Why: why, To: to.Address})
+			for range 2 { // which its server brings again
+				if s := w.take(notice); s.State != email.StateClosed {
+					w.Errorf("%s: the notice is %s", why, words(s))
+				}
+				notice = again(notice)
+			}
+			if atIt {
+				w.lost(w.book.Ahead(w.Context(), id, by), "the last bytes of a second copy")
+				w.lost(w.book.End(w.Context(), id, by, email.Outcome{State: email.StateUndelivered, Reason: "550 no"}), "the end of its try")
+			}
+			if m := w.message(id); m.State != email.StateUndelivered || m.Reason != string(why) || !w.isDue(id) {
+				w.Fatalf("%s, a server at it: %v: the email is %q for %q, and its agent hears of it: %v", why, atIt, m.State, m.Reason, w.isDue(id))
+			}
+			w.end(id, "", email.Outcome{State: email.StateUndelivered}) // it was told
+			first := w.write(w.unasked("ben", to))
+			if blocked := first.Reason == book.ReasonGone; blocked != (why == mailtext.NoSuchAddress) {
+				w.Errorf("%s: an email to the same address is %s", why, words(first))
+			}
+		}
+		w.newDayKeeping()
+	}
+
+	// The same where its agent has gone since, though nobody is left to be told: neither it nor a line stays.
+	to := outsider("r@left.example")
+	id := w.written(w.draft(w.taken(to, "ben")))
+	w.check(id, email.WordSend)
+	w.leaves(id, email.Outcome{Unsure: true})
+	w.must(errOf(w.book.Delete(w.Context(), email.Filter{Agent: "ben"})), "remove its agent")
+	other := w.mail(system("bills"))
+	other.To, other.Rule = []email.Target{{Returned: id}}, "bulk"
+	if s := w.take(other); s.State != email.StateClosed {
+		w.Errorf("what is no notice, and comes to the return address of one whose agent has gone, is %s", words(s))
+	}
+	notice := w.notice(id, email.Notice{Why: mailtext.NoSuchAddress, To: to.Address})
+	if s := w.look(notice); s.State != "" || s.Room.May != email.MayYes {
+		w.Errorf("the notice of one whose agent has gone is %s before it is taken", words(s))
+	}
+	for range 2 {
+		s := w.take(notice)
+		kept := slices.ContainsFunc(w.list(email.Filter{}), func(m email.Message) bool { return m.Agent == "" })
+		if _, goesOn := w.find(id); s.State != email.StateClosed || goesOn || kept {
+			w.Errorf("the notice of one whose agent has gone is %s, that one goes on: %v, and a line is kept: %v", words(s), goesOn, kept)
+		}
+		notice = again(notice)
+	}
+	if first := w.write(w.unasked("maya", to)); first.Reason != book.ReasonGone {
+		w.Errorf("an email to the address that the notice named is %s", words(first))
+	}
+}
+
+// leaves has the last bytes of a copy go, and the try end so.
+func (w *world) leaves(id uuid.UUID, o email.Outcome) {
+	w.Helper()
+	_, by := w.claim(id)
+	w.must(w.book.Ahead(w.Context(), id, by), "ahead")
+	w.end(id, by, o)
+}
+
+// A NOTICE TAKES BACK ONE COPY. Nobody answered the first of two here, and one notice leaves one that may have
+// arrived, whatever became of the second. So nobody says that the email did not arrive, or its agent would write
+// the same again: it hears once that nobody can tell. The next notice takes back the other copy.
+//
+// Mutation: end the email with the first notice, or tell its agent again what it knows.
+func aNoticeTakesBackOneCopy(w *world) {
+	for _, why := range mailtext.Failures {
+		for second, o := range map[string]email.Outcome{
+			"taken": {State: email.StateDelivered}, "not answered": {Unsure: true}, "not answered, which its agent isn't told yet": {Unsure: true},
+		} {
+			to := outsider(fmt.Sprintf("r@far%d.example", w.next()))
+			id := w.written(w.draft(w.taken(to, "maya")))
+			w.check(id, email.WordSend)
+			w.leaves(id, email.Outcome{Unsure: true})
+			w.pass(5 * time.Minute)
+			w.leaves(id, o)
+			told := func(state email.State) {
+				w.Helper()
+				if m := w.message(id); m.State != state || !w.isDue(id) {
+					w.Fatalf("%s, the second copy %s: the email is %q for %q, and its agent hears of it: %v; want it to hear %q",
+						why, second, m.State, m.Reason, w.isDue(id), state)
+				}
+				w.end(id, "", email.Outcome{State: state})
+			}
+			if second == "not answered" {
+				told(email.StateUnsure)
+			}
+
+			notice := w.notice(id, email.Notice{Why: why, To: to.Address})
+			for range 2 { // which its server brings again
+				if s := w.take(notice); s.State != email.StateClosed {
+					w.Errorf("%s, the second copy %s: the notice is %s", why, second, words(s))
+				}
+				notice = again(notice)
+			}
+			if m := w.message(id); m.State != email.StateUnsure || m.Reason != string(why) {
+				w.Errorf("%s, the second copy %s: behind one notice the email is %q for %q", why, second, m.State, m.Reason)
+			}
+			if second != "not answered" {
+				told(email.StateUnsure)
+			}
+			if w.isDue(id) {
+				w.Errorf("%s, the second copy %s: its agent is told twice that nobody can tell", why, second)
+			}
+			first := w.write(w.unasked("ben", to))
+			if blocked := first.Reason == book.ReasonGone; blocked != (why == mailtext.NoSuchAddress) {
+				w.Errorf("%s, the second copy %s: an email to the same address is %s", why, second, words(first))
+			}
+
+			w.take(w.notice(id, email.Notice{Why: why, To: to.Address}))
+			told(email.StateUndelivered)
+			w.take(w.notice(id, email.Notice{Why: why, To: to.Address}))
+			if w.is(id, email.StateUndelivered); w.isDue(id) {
+				w.Errorf("%s, the second copy %s: a third notice, and its agent is told once more", why, second)
+			}
+			w.newDayKeeping()
+		}
 	}
 }
 
@@ -1340,15 +1474,19 @@ func whoeverWroteInItsThreadHasIt(w *world) {
 	// Their server took the first copy without a word, and says no to the second.
 	id := w.written(w.unasked("maya", eve))
 	w.check(id, email.WordSend)
-	_, by := w.claim(id)
-	w.must(w.book.Ahead(w.Context(), id, by), "ahead")
-	w.end(id, by, email.Outcome{Unsure: true})
+	w.leaves(id, email.Outcome{Unsure: true})
 	w.pass(5 * time.Minute)
-	w.accepted(w.take(fine(answers(w.mail(eve, "maya"), w.message(id)))))
-	_, by = w.claim(id)
-	w.end(id, by, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 no such user"})
+	theirs := w.accepted(w.take(fine(answers(w.mail(eve, "maya"), w.message(id)))))
+	w.leaves(id, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 no such user"})
 	arrived(id, "a no to the second copy after they had written")
 	w.written(w.unasked("ben", eve))
+
+	// Once theirs is erased a notice counts, and it takes back the one copy that may have arrived.
+	if _, err := w.book.Delete(w.Context(), email.Filter{ID: theirs.ID}); err != nil {
+		w.Fatal(err)
+	}
+	w.take(w.notice(id, email.Notice{Why: mailtext.InboxFull}))
+	w.is(id, email.StateUndelivered)
 
 	id = w.written(w.unasked("maya", outsider("away@far.example")))
 	w.check(id, email.WordSend)
