@@ -338,10 +338,12 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
+  /** The disconnect that runs also removes the accounts Crewlet made. */
+  removing: boolean;
   /** A person entered a key or a token, which stays under Secrets. */
   keys: boolean;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
-  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  module?: { address: boolean; events: boolean; agents?: "gave" | "made" | undefined } | undefined;
 }
 
 /**
@@ -914,6 +916,7 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
+      removing: tool.entry.surfaces.some((s) => rows.get(s.key)?.reconcile?.remove_seats === true),
       keys: tool.sections.some((s) =>
         s.tool.requirements.some((r) => r.kind === "secret" && r.present),
       ),
@@ -921,6 +924,8 @@ export function useIntegrations(): Model {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
         ),
+        // ONLY WHERE THE ENGINE NAMES A PATH, never where this node can't say.
+        events: tool.entry.surfaces.some((s) => !!rows.get(s.key)?.inbound_path),
         agents: accountsOf(tool.sections.flatMap((s) => s.tool.seats ?? [])),
       },
     }),

@@ -2061,8 +2061,9 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 						{Kind: integration.FindingGrantShort, Subject: "ceo"},
 						{Kind: integration.FindingGrantExcess, Subject: "cto"},
 					},
-					Outcome:  integration.OutcomeBlocked,
-					Attempts: 2,
+					Outcome:     integration.OutcomeBlocked,
+					Attempts:    2,
+					RemoveSeats: true,
 				}}
 			},
 		})
@@ -2073,6 +2074,10 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		}
 		if got["phase"] != "degraded" || got["actor"] != "admin" {
 			t.Errorf("phase/actor = %v/%v, want degraded/admin", got["phase"], got["actor"])
+		}
+		// Who asks for a held disconnect again asks for the same.
+		if got["remove_seats"] != true {
+			t.Errorf("remove_seats = %v, want what was asked", got["remove_seats"])
 		}
 		if got["detail"] != "ceo needs maintainer on api-gateway" {
 			t.Errorf("detail = %v", got["detail"])

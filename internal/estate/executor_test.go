@@ -584,10 +584,11 @@ func harnessProvenance() executorkeep.TurnProvenance {
 		Authors: []executorkeep.EntryAuthor{{Kind: iam.ActorHuman, Seat: "cto"}}}
 }
 
-// harnessLeftOuts is what an apply left out, a file named and one counted.
+// harnessLeftOuts is what an apply left out, a file named, its every field set, and one
+// counted.
 func harnessLeftOuts() executorkeep.LeftOuts {
 	return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/big.md",
-		Why: executorkeep.LeftStoreRefused, Size: 8 << 10}}, More: 1}
+		Why: executorkeep.LeftStoreRefused, Size: 8 << 10, Config: true}}, More: 1}
 }
 
 // harnessFileOf is one harness file with every field set, so a field the

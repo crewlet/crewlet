@@ -37,6 +37,11 @@ const (
 	homeWord     = "fulmar-the-home-skill" // its name
 	asideWord    = "petrel-set-aside"      // the name of a skill whose text alone is there, set aside
 	besideWord   = "whimbrel-beside-the-skill"
+	ownWord      = "whinchat-in-its-own-folder"
+	ownRule      = "The word a run wrote for itself is " + ownWord + "."
+	ownAgent     = "wheatear-its-own-agent" // its name
+	ownSkill     = "fieldfare-its-own-skill"
+	linkedSkill  = "redwing-a-linked-skill"
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's

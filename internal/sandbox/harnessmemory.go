@@ -767,7 +767,7 @@ func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why execut
 		left.AddStore(f.Path, why, f.Size)
 		return
 	}
-	left.Add(f.Path, why)
+	left.Name(f.Left(why, 0))
 }
 
 // recordMemoryTake puts came on due's run's record in one write

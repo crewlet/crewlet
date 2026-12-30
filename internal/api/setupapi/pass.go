@@ -181,7 +181,7 @@ func (s *Service) passOf(w http.ResponseWriter, r *http.Request) (integration.Ki
 	if !ok {
 		return kind, ToolState{}, false
 	}
-	state, ok := s.state(fc.company, fc.roster, kind)
+	state, ok := s.state(r.Context(), fc.company, fc.roster, kind)
 	if !ok {
 		refuseKind(w, fc.company, kind)
 	}

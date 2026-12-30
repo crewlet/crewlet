@@ -155,17 +155,11 @@ func backUpPastTheCopy(t *testing.T, nc *nats.Conn, log string) {
 	}); err != nil {
 		t.Fatalf("where the estate's copy of the log ends: %v", err)
 	}
-	logs := []string{log}
-	for _, table := range references.All {
-		if table.Log != "" && !slices.Contains(logs, table.Log) {
-			logs = append(logs, table.Log)
-		}
-	}
 	fleet := memory.NewFleet()
 	service, err := backup.New(backup.Options{
 		Store: db, Estate: backup.HoldsReplicated, NodeID: "member", Holds: fleet, Register: fleet, Backups: fleet,
 		Conn: nc, API: jsapi.Embedded(), Timing: jsprovision.Clustered(true).Timing(),
-		Keyring: ring, Logs: logs, Now: time.Now, Clock: fleettime.New(time.Now, nil),
+		Keyring: ring, Logs: logsOfABackup(log), Now: time.Now, Clock: fleettime.New(time.Now, nil),
 	})
 	if err != nil {
 		t.Fatalf("a backup's service: %v", err)
@@ -177,4 +171,15 @@ func backUpPastTheCopy(t *testing.T, nc *nats.Conn, log string) {
 	if !slices.ContainsFunc(manifest.Streams, func(s backup.StreamArtifact) bool { return s.Name == log }) {
 		t.Errorf("the backup holds %v, not the log", manifest.Streams)
 	}
+}
+
+// logsOfABackup is log and every log that a table naming a file is written from, without which a backup of a data node is refused.
+func logsOfABackup(log string) []string {
+	logs := []string{log}
+	for _, table := range references.All {
+		if table.Log != "" && !slices.Contains(logs, table.Log) {
+			logs = append(logs, table.Log)
+		}
+	}
+	return logs
 }

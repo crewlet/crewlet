@@ -132,6 +132,68 @@ roles: [{name: Ada}]
 	}
 }
 
+// AN APP THAT DOES NOT ANSWER LEAVES NO ID TO READ: its agents' levels and what they work in
+// have the names that the last sync recorded, or that the module's own file has, and nothing is
+// offered by them. What this node keeps of the app's own answers is not touched by it.
+//
+// Mutation: answer the tab with the offer as it was read, and the ids are all it has.
+func TestASilentAppIsReadByTheNamesKnownLast(t *testing.T) {
+	t.Parallel()
+	before, rest, _ := strings.Cut(moduletest.Robots, "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	for name, tc := range map[string]struct {
+		module, level string
+		words         *seataccess.GrantWords
+		grant, scope  string
+	}{
+		"the program's level": {listed, "r7", &seataccess.GrantWords{Level: &seataccess.Level{ID: "r7", Name: "Release manager"},
+			ScopeNames: map[string]string{"p1": "Storefront"}}, "Release manager", "Storefront"},
+		"the file's level, never synced": {moduletest.Robots, "build", nil, "Build", "p1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := connectedEngine(t, "")
+			(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+				return nil, errors.New("the robots do not answer")
+			}}}).on(e)
+			runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true, level: `+tc.level+`, scope: [p1]}}}]
+`, tc.module)
+			ledger, err := e.SeatAccessLedger()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.Put(t.Context(), seataccess.Record{Kind: "desk", Handle: "ada", Name: "Ada",
+				Lanes: map[seataccess.Lane]seataccess.LaneRecord{desk: {Words: tc.words}}}); err != nil {
+				t.Fatal(err)
+			}
+			q := setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config, Roster: e.Company().Org, Revision: "rev-1"}
+			answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, ok := seataccess.RowOf(answer, "ada", desk)
+			if !ok || row.Grant != tc.grant || row.Scope != tc.scope {
+				t.Errorf("her row reads %q for %q, want %q for %q", row.Grant, row.Scope, tc.grant, tc.scope)
+			}
+			// THE FORMS' WORDS HAVE THE SAME NAMES, and wait for no app.
+			named, err := e.SeatAccessAPI(nil).LastNamed(t.Context(), q.Company, q.Kind)
+			if level, scope := named.LevelName(tc.level), named.ScopeName("p1"); err != nil || level != tc.grant || scope != tc.scope {
+				t.Errorf("a form reads %q for %q (%v), want %q for %q", level, scope, err, tc.grant, tc.scope)
+			}
+			if offer := answer.Options[0]; len(offer.Levels) != 0 || len(offer.Scope) != 0 {
+				t.Errorf("a silent app offers %+v and %v", offer.Levels, offer.Scope)
+			}
+			for _, o := range e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, q.Revision, true) {
+				if len(o.UnlistedLevels) != 0 || len(o.ScopeNames) != 0 {
+					t.Errorf("what is kept of the app's own answer has %+v and %v in it", o.UnlistedLevels, o.ScopeNames)
+				}
+			}
+		})
+	}
+}
+
 // AN APP THAT IS BEING DISCONNECTED IS NOT ASKED WHAT IT OFFERS, since one that never answers
 // would hold back the word that it is leaving. What it said last stands, however old it is.
 //

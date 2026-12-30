@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,17 +51,23 @@ func sessionsRig(t *testing.T) (r *runsRig, turn *turnctx.Turn) {
 
 // A RUN IS SHOWN A COLLEAGUE'S SESSIONS THAT A MEET CAN BE ABOUT: what they work on now, then
 // the last session each conversation of theirs ended in, newest first, each by its task.
-// Whoever it works for sees what was asked; anybody else only where it stands. Left out: work
-// an outsider is waiting for, and a session no turn can go on with, whose conversation is at
-// work now, or that nothing can be said of.
+// Whoever it works for sees what was asked; anybody else only where it stands. One on another
+// part of the run's goal is said to be. Left out: work an outsider is waiting for, and a
+// session no turn can go on with, whose conversation is at work now, or that nothing can be
+// said of.
 //
 // Mutations, each red: list an outsider's run; show another requester's words, or any as
-// trusted ones; list a conversation twice, or an ended session of one at work; or show no
-// task's title.
+// trusted ones; list a conversation twice, or an ended session of one at work; show no
+// task's title; or relate one on another part of the goal, at work or ended, to nothing.
 func TestARunIsShownAColleaguesSessionsAMeetCanBeAbout(t *testing.T) {
 	t.Parallel()
 	ctx, task := t.Context(), worklet.ItemConversation
 	r, turn := sessionsRig(t)
+	r.desk.tree = func(_ context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		tree := map[string]worklet.TreeTask{"4": {Title: "one part"}, "6": {Title: "another part"}}
+		maps.DeleteFunc(tree, func(id string, _ worklet.TreeTask) bool { return !slices.Contains(q.Among, id) })
+		return tree, nil
+	}
 	r.launchOn(t, "now", "qa", "cto", "1", task("1"))
 	r.launchOn(t, "adas", "qa", "ada", "4", task("4"))
 	r.begin(t, sandbox.PendingRun{TurnID: "bobs", AgentHandle: "qa", Role: "qa", Harness: "claude-code",
@@ -88,11 +95,13 @@ func TestARunIsShownAColleaguesSessionsAMeetCanBeAbout(t *testing.T) {
 	for name, want := range map[string]prompts.RunAround{
 		"now": {Turn: "now", Seat: "qa", Stage: "running", Item: "1", ItemTitle: "the task 1", SameRequester: true,
 			Relation: prompts.RelationSameItem, Title: "work of now", TakesMessages: true},
-		"adas": {Turn: "adas", Seat: "qa", Stage: "running", Item: "4", ItemTitle: "the task 4", TakesMessages: true},
+		"adas": {Turn: "adas", Seat: "qa", Stage: "running", Item: "4", ItemTitle: "the task 4", TakesMessages: true,
+			Relation: prompts.RelationSameTopLevelItem},
 		"change": {Turn: "change", Seat: "qa", Item: "ENG-1", ItemTitle: "the task 1", SameRequester: true,
 			Relation: prompts.RelationSameItem, Title: "the words of change"},
-		"adas-old": {Turn: "adas-old", Seat: "qa", Item: "ENG-6", ItemTitle: "the task 6"},
-		"talk":     {Turn: "talk", Seat: "qa", SameRequester: true, Title: "the words of talk"},
+		"adas-old": {Turn: "adas-old", Seat: "qa", Item: "ENG-6", ItemTitle: "the task 6",
+			Relation: prompts.RelationSameTopLevelItem},
+		"talk": {Turn: "talk", Seat: "qa", SameRequester: true, Title: "the words of talk"},
 	} {
 		s := by[name]
 		if ended := s.Stage == ""; ended == s.Ended.IsZero() || s.Whole() != (s.For == "cto") {
