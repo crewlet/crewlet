@@ -64,7 +64,7 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, "", nil,
 		func(tx *sql.Tx, _ Position) (Decision, error) {
 			stamp := p.stampAt(Position{Stream: p.stream})
-			stamp.Stands = stands
+			stamp.stands = stands
 			return req.Decide(tx, stamp)
 		})
 	if err != nil {

@@ -131,9 +131,11 @@ type MeetMessage struct {
 	// Awaits is the outcome the meet waited for the reader's word on as this was
 	// sent (internal/meet's Meet.Awaits), this message's own where it says one.
 	Awaits MeetAwaits `json:"awaits,omitzero"`
-	// Conversation, the item with its basis and WorkingFor are what a turn
-	// the message starts continues, is charged to and works for: the
-	// caller's, off the meet's record.
+	// Conversation, the item with its basis and WorkingFor are what a turn the
+	// message starts continues, is charged to and works for: the caller's, off the
+	// meet's record, but for a reader met in a session of its own on other work or in
+	// another conversation (internal/meet's Participant.Session), whose conversation and
+	// item are that session's.
 	Conversation  string        `json:"conversation,omitempty"`
 	WorkItem      *WorkItem     `json:"work_item,omitempty"`
 	WorkItemBasis WorkItemBasis `json:"work_item_basis,omitempty"`

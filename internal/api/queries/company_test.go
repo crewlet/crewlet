@@ -1395,9 +1395,9 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 }
 
 // A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
-// present once it is written there, whether or not it resolved, and one the
-// engine makes is present once the node holds it. Where events come to an agent's
-// address alone, nobody lacks a secret before an agent is on.
+// present once it is written there, whether or not it resolved. One that the engine
+// makes or an agent has is present once the node holds it, and ASKED OF NOBODY before.
+// Mutation: say false of it, and a person is told to set what no form asks for.
 func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	t.Parallel()
 	inDocument := strings.NewReplacer(
@@ -1417,15 +1417,17 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 		roles           string
 	}{
 		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true, ""},
-		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false, ""},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, nil, nil, ""},
 		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil, ""},
 		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true, ""},
 		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false, ""},
 		"asked for, and not written": {inDocument, "{}", []string{}, false, false, ""},
 		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil, ""},
 		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true, ""},
+		"written beside agents' own": {besideAgents, `{key: "${DESK_KEY}"}`, []string{}, true, false, ""},
+		"left out beside them":       {besideAgents, "{}", []string{}, nil, nil, ""},
 		"an agent's, with none on":   {file: agentsAlone, settings: "{}", verifiable: []string{}},
-		"an agent's, and not held":   {agentsAlone, "{}", []string{}, false, false, on},
+		"an agent's, and not held":   {agentsAlone, "{}", []string{}, nil, nil, on},
 		"an agent's, and held":       {agentsAlone, "{}", []string{"desk"}, true, true, on},
 	} {
 		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +

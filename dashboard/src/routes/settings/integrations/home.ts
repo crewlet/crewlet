@@ -57,17 +57,20 @@ export function homeFacts(items: readonly InUse[], admin: boolean): HomeFacts {
 const onAt = (tool: Tool) => tool.seats.filter((s) => s.seat?.enrolled);
 
 /** Whether the app gives each agent an account and none has one: connected, and used by nobody. */
-const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
+const unused = (tool: Tool) =>
+  tool.bucket === "unused" ||
+  (tool.bucket === "ready" && tool.seats.length > 0 && onAt(tool).length === 0);
 
 /**
  * An app's agents in a card's words, or nothing for an app that gives them no account.
  * NOR FOR ONE OUT OF REACH, TRIED AGAIN OR LEAVING: what each agent has there was read before, and
- * none of them is ready to work there now.
+ * none of them is ready to work there now. One that is unused says so as its state.
  */
 export function agentsFigure(tool: Tool): string {
-  if (tool.seats.length === 0 || ["away", "retrying", "leaving"].includes(tool.bucket)) return "";
-  if (unused(tool)) return "No agent on it yet";
+  const silent = ["away", "retrying", "leaving", "unused"].includes(tool.bucket);
+  if (silent || tool.seats.length === 0) return "";
   const on = onAt(tool);
+  if (on.length === 0) return "No agent on it";
   const ready = on.filter((s) => s.status === "ready").length;
   return `${ready} of ${plural(on.length, "agent")} ready`;
 }
@@ -118,7 +121,7 @@ export function standing(tools: readonly Tool[]): Standing[] {
   const leaving = connected.filter((t) => t.bucket === "leaving");
   const away = connected.filter((t) => t.bucket === "away");
   const retrying = connected.filter((t) => t.bucket === "retrying");
-  const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
+  const idle = connected.filter(unused);
   const lines: Standing[] = [];
   if (attention.length > 0)
     lines.push({

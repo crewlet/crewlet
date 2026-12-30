@@ -8,13 +8,18 @@ A written round between two agents ends the writer's turn, wakes the other, runs
 
 ## Calling a meet
 
-An agent's executor run calls a meet with `call_meet`: the colleagues (up to seven, by handle, each needed unless it says otherwise), the summary (one line, at most 200 characters: what the meet is for), and its first message, which asks each colleague for an answer unless it says otherwise. Whom it works for, the work it is about and the call's depth are its turn's, never the call's.
+An agent's executor run calls a meet with `call_meet`: the colleagues (up to seven, by handle, each needed unless it says otherwise), the summary (one line, at most 200 characters: what the meet is for), and its first message, which asks each colleague for an answer unless it says otherwise. Whom it works for and the call's depth are its turn's, never the call's.
 
-**The call answers for each colleague:**
+**A meet is about one session's work**: the caller's own, unless the call names a session of the colleague's. An agent that needs a colleague on the colleague's work rather than its own (how they built something, why they left something out) lists that colleague's sessions, at work and ended ([`list_runs`](code-sandbox.md#a-seats-runs-see-each-other) with their `handle`), judges which one the meet is about, and names it by its `turn_id`. Crewlet lists them and suggests none.
 
-- a run of theirs is already on that work (its conversation, its work item, or a record it wrote): it joins in that run, whomever the run works for and with the run's own permissions, and reads the message as a note at its next step. Where either run works for an [outsider who wrote an email](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for), it joins only if both work for the same one. Otherwise the colleague is busy on that work, unless all that run did there was write;
-- otherwise their seat has room for one more run: a run starts for the meet, continuing the session the seat has for that work, or a new one where the work is new to it;
+**The call answers for each colleague, by that work:**
+
+- a run of theirs is at work in it: it joins in that run, which takes no slot and goes on after the meet, whomever it works for and with its own permissions, and reads the message as a note at its next step. Where either run works for an [outsider who wrote an email](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for), it joins only if both work for the same one. A run that cannot take a message now leaves the colleague busy on that work;
+- they worked on it before, and their seat has room for one more run: a run starts for the meet in that session, resumed;
+- it is new to them, and their seat has room for one more run: a run starts in a session of its own;
 - otherwise they cannot join, and the answer says why: paused, the company on hold, out of budget, their models at a limit, every run on other work, no room for another run on their machine or in the company's Kubernetes quota, the chain of calls at its depth limit, a person holding the conversation its turn would continue, their own choice to finish what they are working on or to keep what is left of their usage for it, a seat the caller may not call, or that Crewlet could not tell whether it can join.
+
+**Which run is at work in it** goes by the nearest tie: the session named, or a run in the work's conversation; then one on its work item; then, where the call names no session, one tied to it by a record that one of the two runs wrote, unless each is on a task of its own. **A run on other work never joins**, however the tracker links the two: its session holds nothing of what the meet is about. A colleague whose own session on the work ended is resumed in the newest that kept one, in the work's conversation or on its item, though not in a conversation where another of their runs is at work.
 
 **A colleague set to `sandbox.concurrency: auto` decides that itself** while another of its runs works, before a run starts for the meet: it weighs who calls, the summary and its own work, and joins in a new run, has the run whose work the call is part of join, or stays out ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)). The call waits up to thirty seconds for it, and with no decision by then the colleague joins.
 
@@ -109,7 +114,7 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `call_meet` | `colleagues` (of `handle`, `needed` default true) and `runs` (of `turn_id`, `needed` default true), 1 to 7 together, `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id, every seat's answer and who may not have got the message; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
+| `call_meet` | `colleagues` (of `handle`, `needed` default true, `turn_id` for a session of theirs the meet is about) and `runs` (of `turn_id`, `needed` default true), 1 to 7 together, `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id, every seat's answer and who may not have got the message; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
 | `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (members' keys, or the name of a person who spoke in it; everyone when absent), `asks_answer`, `wait` | the message's number (`sent`), whom it went to, who is still to join (`called`), who is out of the meet and why (`absent`), and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | how the wait ended (`wait`) and the `messages` heard; with none, what each other member is doing and who has not answered or is not done |
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left, and who may not have got its reason |

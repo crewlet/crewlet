@@ -277,6 +277,8 @@ export interface IntegrationTool {
   label: string;
   /** One sentence saying why, about `surface`. Empty when nothing is owed. */
   reason: string;
+  /** True where nobody signs in at a connected tool yet, so nothing says that it works. */
+  unused: boolean;
   /** The surface the state was taken from; absent when nothing is configured. */
   surface?: string;
 }

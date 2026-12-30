@@ -11,10 +11,11 @@ import (
 )
 
 // RunAround is one run in flight around an executor's run, as `list_runs`
-// answers it and a launch's brief lists it ([RunsAround], ADR-0176). One of the
-// caller's own seat, or for the caller's requester, is shown whole
-// ([RunAround.Whole]); another seat's for another requester shows its stage, its
-// item and whether it is in the caller's conversation alone, since its task's
+// answers it and a launch's brief lists it ([RunsAround], ADR-0176), or one session
+// of a colleague's, running or ended, as `list_runs` answers those of a seat it is
+// asked for. One of the caller's own seat, or for the caller's requester, is shown
+// whole ([RunAround.Whole]); another seat's for another requester shows its stage,
+// its item and whether it is in the caller's conversation alone, since its task's
 // words carry its requester's data (ADR-0109).
 type RunAround struct {
 	// Turn is its turn id, which `wait_for_run` names.
@@ -24,16 +25,20 @@ type RunAround struct {
 	Seat    string
 	OwnSeat bool
 
-	// Stage is where it stands (internal/sandbox's RunStage), and Started
-	// when its run was first launched.
-	Stage   string
-	Started time.Time
+	// Stage is where it stands (internal/sandbox's RunStage), "" once it ended,
+	// Started when its run was first launched, and Ended when it ended.
+	Stage          string
+	Started, Ended time.Time
 
-	// Item is the work item it is charged to, "" for none.
-	Item string
+	// Item is the work item it is charged to, "" for none, and ItemTitle its
+	// title, where a colleague's sessions were asked for and the caller may read
+	// the tracker.
+	Item      string
+	ItemTitle string `untrusted:"name"`
 
 	// Relation is how a run of another seat bears on the caller's work
-	// ([RunRelation]); "" for a run of the caller's own seat.
+	// ([RunRelation]); "" for a run of the caller's own seat, and for a
+	// colleague's that does not.
 	Relation RunRelation
 
 	// SameRequester says it works for whom the caller works for.
@@ -137,12 +142,16 @@ func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 	return w.String()
 }
 
+// meetAboutTheirs is how a call says that a meet is about the run it names of another
+// seat's, on other work than the caller's.
+const meetAboutTheirs = "with its turn id where the meet is about its work rather than yours"
+
 // meetAround is the sentence offering a meet with the runs around a launch that
-// meet reaches, "" for none: another seat's by its handle, which joins it in
-// that run, since a meet finds the runs on the caller's work as this list does
-// (internal/engine's runsDesk), and the caller's own seat's by turn id in
-// `runs`. A run that collides with a colleague's is told it can settle it with
-// them live, not only wait for them (docs/concepts/meets.md).
+// meet reaches, "" for none: another seat's by its handle, which joins it in the
+// run it has on the caller's work, or in the one the call names ([meetAboutTheirs]),
+// since most of these runs are only near that work, and the caller's own seat's by
+// turn id in `runs`. A run that collides with a colleague's is told it can settle it
+// with them live, not only wait for them (docs/concepts/meets.md).
 func meetAround(runs []RunAround, meet RunsMeet) string {
 	if !meet.Offered {
 		return ""
@@ -152,9 +161,9 @@ func meetAround(runs []RunAround, meet RunsMeet) string {
 	var with string
 	switch {
 	case own && other:
-		with = "its seat's handle, or its turn id in `runs` for your own seat's"
+		with = "its seat's handle, " + meetAboutTheirs + ", or its turn id in `runs` for your own seat's"
 	case other:
-		with = "its seat's handle"
+		with = "its seat's handle, " + meetAboutTheirs
 	case own:
 		with = "its turn id in `runs`"
 	default:

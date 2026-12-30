@@ -452,7 +452,8 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 }
 
 // A CALL A SEAT SAYS A RUN OF ITS IS ON JOINS THAT RUN, as a run the engine finds on
-// the caller's work does, and none starts beside it. Where that run takes no message
+// the caller's work does, named as the session the seat is met in where it is in another
+// conversation, and none starts beside it. Where that run takes no message
 // now, the seat is busy on the work. Where it has ended as the call is claimed, the
 // seat, which never said a new one starts, stays out while another run it decided
 // beside works, and goes by its room once none does; and a revision that left it no
@@ -463,7 +464,7 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 // and this goes red.
 func TestACallASeatGivesToARunOfItsJoinsThatRun(t *testing.T) {
 	t.Parallel()
-	joined := meetSeatAnswer{Seat: "swe", State: meet.StateJoined, How: meet.HowRun, TurnID: "t2"}
+	joined := meetSeatAnswer{Seat: "swe", State: meet.StateJoined, How: meet.HowRun, TurnID: "t2", Session: "t2"}
 	called := meetSeatAnswer{Seat: "swe", State: meet.StateCalled}
 	for name, tc := range map[string]struct {
 		harness string
@@ -945,7 +946,8 @@ func TestASeatThatSaidItJoinsIsNotAskedAgain(t *testing.T) {
 	if err := r.e.meets.Create(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	if v := r.e.meetRoom(t.Context(), m, r.e.conditionsFor(nil)("swe"), "swe"); v.act != meetStart {
+	if v := r.e.meetRoom(t.Context(), meetSeat{handle: "swe", conversation: m.Conversation,
+		c: r.e.conditionsFor(nil)("swe")}); v.act != meetStart {
 		t.Errorf("a later message of the meet was decided %+v, want its turn started", v)
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, ""))

@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,10 +109,13 @@ type MeetCall struct {
 	AsksAnswer bool
 }
 
-// MeetColleague is one colleague called, and whether the caller needs them.
+// MeetColleague is one colleague called, whether the caller needs them, and the turn of
+// the session of theirs the meet is about, as `list_runs` shows it, "" for the caller's
+// own work.
 type MeetColleague struct {
-	Seat   string
-	Needed bool
+	Seat    string
+	Session string
+	Needed  bool
 }
 
 // MeetRun is one run of the caller's own seat called, by its turn id as
@@ -136,12 +140,15 @@ type MeetCalled struct {
 // seat's handle, or `<seat>/<turn id>` for a run of the caller's seat, which
 // is always in it as a run ([meet.HowRun]). In the meet ([meet.StateJoined],
 // or [meet.StateCalled] while a turn starts for it, How saying which), or out
-// of it with its Reason. Done is one that is done with the outcome put to it.
+// of it with its Reason. On is the item a colleague's session is on where a call's
+// answer finds that it is not the caller's. Done is one that is done with the outcome
+// put to it.
 type MeetSeat struct {
 	Seat   string      `json:"seat"`
 	Needed bool        `json:"needed"`
 	State  meet.State  `json:"state"`
 	How    meet.How    `json:"how,omitempty"`
+	On     string      `json:"on,omitempty"`
 	Reason meet.Reason `json:"reason,omitempty"`
 	Done   bool        `json:"done,omitempty"`
 }
@@ -518,6 +525,9 @@ func (t *callMeet) Parameters() map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"handle": map[string]any{"type": "string"},
+						"turn_id": map[string]any{"type": "string", "description": "Which of their sessions the " +
+							"meet is about, where that is not your own work: as `" + ListRunsTool + "` with their " +
+							"`handle` shows it. They join as that session, with all it knows."},
 						"needed": map[string]any{"type": "boolean", "description": "Default true: nothing " +
 							"starts unless they can join."},
 					},
@@ -638,9 +648,14 @@ func seatsSaid(seats []MeetSeat, refused bool) string {
 		case s.State == meet.StateJoined && s.How == meet.HowRun && strings.Contains(s.Seat, "/"):
 			out = append(out, "your run "+s.Seat+couldOr(refused, " could join", " joined"))
 		case s.State == meet.StateJoined && s.How == meet.HowRun:
-			out = append(out, s.Seat+couldOr(refused, " could join", " joined")+" in its run on this work")
+			out = append(out, s.Seat+couldOr(refused, " could join", " joined")+" in its run on "+
+				cmp.Or(s.On, "this work"))
 		case inMeet(s):
-			out = append(out, s.Seat+couldOr(refused, " had room for", " has")+" a run starting for the meet")
+			session := ""
+			if s.On != "" {
+				session = ", in its session on " + s.On
+			}
+			out = append(out, s.Seat+couldOr(refused, " had room for", " has")+" a run starting for the meet"+session)
 		default:
 			need := ""
 			if s.Needed {
@@ -661,7 +676,8 @@ func couldOr(refused bool, could, did string) string {
 
 // colleaguesArg is the colleagues argument resolved against the turn's chart,
 // or its refusal: no more than [meet.MaxColleagues], each an agent's seat
-// other than the caller's, named once. None is a call of runs alone
+// other than the caller's, named once, with the session of theirs the meet is about
+// where one is named, which is the engine's to find. None is a call of runs alone
 // ([meetRunsArg]).
 func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *tools.Result) {
 	list, _ := argval.List(args["colleagues"])
@@ -696,11 +712,22 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 			r := failedArg("colleagues", CallMeetTool+" names "+seat.Handle+" twice: name each colleague once.")
 			return nil, &r
 		}
+		session := ""
+		if named := strings.TrimSpace(argString(fields, "turn_id")); named != "" {
+			id, err := uuid.Parse(named)
+			if err != nil {
+				r := failedArg("colleagues", CallMeetTool+": "+seat.Handle+"'s `turn_id` is none: name one of "+
+					"their sessions as `"+ListRunsTool+"` with their `handle` shows it, or leave it out for a meet "+
+					"about your own work.")
+				return nil, &r
+			}
+			session = id.String()
+		}
 		needed := true
 		if v, ok := argval.Bool(fields["needed"]); ok {
 			needed = v
 		}
-		out = append(out, MeetColleague{Seat: seat.Handle, Needed: needed})
+		out = append(out, MeetColleague{Seat: seat.Handle, Session: session, Needed: needed})
 	}
 	return out, nil
 }

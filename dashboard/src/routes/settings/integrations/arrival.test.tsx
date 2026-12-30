@@ -84,6 +84,7 @@ const INTEGRATIONS = {
     {
       key: "storefront",
       surfaces: ["storefront"],
+      unused: false,
       state: "connected",
       label: "Connected",
       reason: "",
