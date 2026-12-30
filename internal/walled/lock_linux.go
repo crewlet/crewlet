@@ -90,7 +90,7 @@ func giveUpRights(dir string) (string, error) {
 		if err := unix.Chdir(dir); err != nil {
 			return "", fmt.Errorf("going to its folder %s: %w", dir, err)
 		}
-		dir = "/proc/self/cwd"
+		dir = Here
 	}
 	version := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var none [2]unix.CapUserData // of the 64 there can be, in two halves

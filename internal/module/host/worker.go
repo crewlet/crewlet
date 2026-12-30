@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -160,11 +161,16 @@ type worker struct {
 	runs map[uint64]*input
 }
 
-// fail tells the engine why there is no program to run, where there is none.
+// fail tells the engine why there is no program to run, where there is none. The program's folder
+// has the engine's name for it there, also where this process was told another ([walled.Here]).
 func (w *worker) fail(err error) error {
-	if err != nil {
-		_ = w.out.write(frameFailed, 0, []byte(err.Error())[:min(len(err.Error()), maxFrame)])
+	if err == nil {
+		return nil
 	}
+	if dir, no := os.Readlink(walled.Here); no == nil {
+		err = errors.New(strings.ReplaceAll(err.Error(), walled.Here, dir))
+	}
+	_ = w.out.write(frameFailed, 0, []byte(err.Error())[:min(len(err.Error()), maxFrame)])
 	return err
 }
 

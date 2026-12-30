@@ -34,6 +34,10 @@ type Keep struct {
 	Good bool
 }
 
+// Here is what a process is told that [Keep].Dir is called where its engine has a right of root's
+// ([StartAgain]): a link to the folder it is in, which takes no way there.
+const Here = "/proc/self/cwd"
+
 // Footprint is what a process holds of memory ([FootprintOf]).
 type Footprint struct {
 	// Resident is what it has of its own in RAM, the files it maps aside.

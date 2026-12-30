@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -396,6 +397,30 @@ func TestAWorkerThatRootStarts(t *testing.T) {
 	}
 	close(v.pass)
 	wantAnswer(t, <-run, `"asked"`)
+}
+
+// WHAT A WORKER SAYS OF ITS PROGRAM'S FOLDER NAMES THAT, also where it was told another name for it.
+func TestAWorkerNamesItsFolder(t *testing.T) {
+	h := alone(t)
+	p := shipped("tracker", answers)
+	dir := h.folder(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.command = func(args []string) *exec.Cmd {
+		args[slices.Index(args, "-dir="+dir)] = "-dir=" + walled.Here
+		cmd := workerProcess(args)
+		cmd.Dir = dir
+		return cmd
+	}
+	file := filepath.Join(dir, programFile)
+	_, err := h.compileOn(t.Context(), p, dir, 1)
+	wantReason(t, err, Unloadable, "open "+file+": no such file or directory")
+	if err := os.WriteFile(file, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.compileOn(t.Context(), p, dir, 1)
+	wantReason(t, err, Unloadable, "the program in "+dir+" has SHA-256 ")
 }
 
 // WHAT A FILTER AROUND THE ENGINE ENDS IS TOLD AS THAT, with what there is to do, whichever of the
