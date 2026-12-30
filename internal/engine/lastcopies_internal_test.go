@@ -318,7 +318,9 @@ func TestAnOrderThatWasntJudgedInTimeSaysWhatForceMayLose(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, e := besideItsLast(t, lastKnown)
 				e.backends.Queue.(*comparedQueue).fail = context.DeadlineExceeded // As for an asker whose time is up.
-				e.orders.taking <- struct{}{}
+				if _, err := e.orders.taking.take(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 				ctx, cancel := context.WithTimeout(t.Context(), nodeJudgeWait)
 				defer cancel()
 				err := tc.order(ctx, e)

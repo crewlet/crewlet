@@ -1658,8 +1658,10 @@ func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
 		"told otherwise as it is": {order: &restart, said: []string{"asks", "back", "goes", "goes"},
 			spared: func(t *testing.T, _ *toldFleet, e *Engine) { takes(t, e) }},
 		"stopped by its machine as it is, while an order is taken": {order: &restart, said: []string{"asks", "back", "goes"},
-			spared: func(_ *testing.T, _ *toldFleet, e *Engine) {
-				e.orders.taking <- struct{}{}
+			spared: func(t *testing.T, _ *toldFleet, e *Engine) {
+				if _, err := e.orders.taking.take(t.Context()); err != nil {
+					t.Error(err)
+				}
 				e.StopInstead()
 			}},
 		"another goes past it as it is": {order: &restart, keeps: 1, waits: kept, then: "node-b is restarting",

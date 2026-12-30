@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -244,10 +245,10 @@ type Engine struct {
 	// can give each back. See [Engine.releaseDuties].
 	duties claimedDuties
 
-	// keyMint keeps two goroutines from minting one company key at once, and
-	// personBlinds is the identity estate's blinder once resolved. See
+	// keyMint keeps two goroutines from minting one company key at once, by its
+	// name, and personBlinds is the identity estate's blinder once resolved. See
 	// companykeys.go.
-	keyMint      ctxGate
+	keyMint      keylock.Lock[string]
 	personBlinds personBlinds
 
 	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
@@ -1152,7 +1153,7 @@ type Engine struct {
 
 	// harnessFiling is held while a take files harness memory to wait
 	// ([harnessPending.file]).
-	harnessFiling ctxGate
+	harnessFiling keylock.Lock[struct{}]
 
 	// harnessSwept is when a sweep last came to each set of what waits
 	// ([harnessPending.sweep]).

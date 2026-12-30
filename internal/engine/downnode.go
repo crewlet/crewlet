@@ -149,7 +149,7 @@ func configuredDown(b *config.Bootstrap, id string, files DownNodeFiles) *DownNo
 func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
 	reach func(context.Context) (*fleetReached, error)) *DownNode {
 	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
-		reach: reach, asked: newSaid(), left: newSaid(), changing: newOrderTurn()}
+		reach: reach, asked: newSaid(), left: newSaid()}
 }
 
 // reachFleet reaches the fleet of a node configured as b.
