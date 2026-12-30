@@ -33,3 +33,32 @@ func TestADelegateIsToldItsRulesOnBothSidesOfARequest(t *testing.T) {
 		t.Errorf("a delegate is not told what to answer with:\n%s\n%s", after, review.FencedBrief(b))
 	}
 }
+
+// A COMMAND FOR A SERVER STANDS IN THE BRIEF ALONE, whole, under the source whose
+// words no record keeps: the ask in words, which a turn's title and what it recalls
+// by are made of, says who asks for what and why, and holds none of it.
+//
+// Mutation: fence the command as the rest of the request, or say it in either form of
+// the ask, and this is red.
+func TestACommandForAServerStandsInADelegatesBriefAlone(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	read := DelegatedReviewRead{DelegatedReview: DelegatedReview{RequestID: "r-1", Kind: "ssh_operate",
+		Requester: "sre", Rule: 1}, Request: &DelegatedRequest{Digest: "d-1", Parts: []RequestPart{
+		{Title: "Command, exactly", Text: "mysql -popen-sesame-7", Fenced: true, ServerCommand: true},
+		{Title: "Reason given", Text: "rotate the login", Fenced: true}}}}
+	brief := read.FencedBrief(b)
+	if in := provenance.Passages(brief, provenance.SourceServerCommand); len(in) != 1 ||
+		in[0].Words != "mysql -popen-sesame-7" || in[0].Seat != "sre" {
+		t.Errorf("the brief fences the command as %+v:\n%s", in, brief)
+	}
+	if in := provenance.Passages(brief, provenance.SourceDelegatedRequest); len(in) != 1 || in[0].Words != "rotate the login" {
+		t.Errorf("the brief fences the reason as %+v:\n%s", in, brief)
+	}
+	lead, words, _ := read.Quoted()
+	for form, said := range map[string]string{"in words": read.Brief(), "as its parts": lead + "\n" + words} {
+		if strings.Contains(said, "mysql") || !strings.Contains(said, "rotate the login") {
+			t.Errorf("the ask %s says %q, want the reason and not the command", form, said)
+		}
+	}
+}

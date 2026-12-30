@@ -526,10 +526,10 @@ func sshRequest(c *Company, run sandbox.PendingRun, args map[string]any, pattern
 	if act := held.Acting; act != nil {
 		about += fmt.Sprintf(" It carries out a decision %s answered on %s.", act.AnsweredBy, act.Key)
 	}
-	parts := []types.RequestPart{{Title: "Command, exactly", Text: command, Fenced: true}}
+	parts := []types.RequestPart{{Title: "Command, exactly", Text: command, Fenced: true, ServerCommand: true}}
 	if stdin != "" {
 		parts = append(parts, types.RequestPart{Title: fmt.Sprintf("Standard input, all %d bytes", len(stdin)),
-			Text: stdin, Fenced: true})
+			Text: stdin, Fenced: true, ServerCommand: true})
 	} else {
 		parts = append(parts, types.RequestPart{Title: "Standard input", Text: "none"})
 	}

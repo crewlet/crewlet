@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -381,6 +382,36 @@ func TestADelegatedReviewIsReadAgainEachTimeItsWakeComesBack(t *testing.T) {
 	}
 	if left := e.readDelegatedRequests(ctx, "security-a", wake); len(left) != 0 {
 		t.Fatal("a review its delegate had answered came back as work")
+	}
+}
+
+// THE COMMAND PUT TO A DELEGATE, and what the command is given, are whole in its
+// prompt and stand there under the source no record of its turn keeps; what a
+// record does keep says who asks, for which server and why.
+//
+// Mutation: put the standard input, or the command, among the request's other
+// words, and this is red.
+func TestTheCommandPutToADelegateStandsUnderTheSourceNoRecordKeeps(t *testing.T) {
+	t.Parallel()
+	run := sandbox.PendingRun{AgentHandle: "sre", HeldCall: &sandbox.HeldCall{Act: string(delegated.KindSSHOperate),
+		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security"}, Digest: strings.Repeat("ab", 32)}}}
+	args := map[string]any{"host": "db-1", "command": "mysql -popen-sesame-7", "stdin": "open-sesame-8\n",
+		"reason": "rotate the login"}
+	brief := types.DelegatedReviewRead{DelegatedReview: types.DelegatedReview{Requester: "sre", Rule: 1,
+		Kind: string(delegated.KindSSHOperate), RequestID: "req-1"}, Request: sshRequest(nil, run, args, nil)}.
+		FencedBrief(provenance.NewBoundary())
+	const mark = "(left out)"
+	recorded := provenance.Without(brief, provenance.SourceServerCommand, mark)
+	for _, words := range []string{"mysql -popen-sesame-7", "open-sesame-8"} {
+		if !strings.Contains(brief, words) || strings.Contains(recorded, words) {
+			t.Errorf("%q: in the prompt %v, on the record %v; want it in the prompt alone", words,
+				strings.Contains(brief, words), strings.Contains(recorded, words))
+		}
+	}
+	for _, words := range []string{"sre asks to run a command", "db-1", "rotate the login", mark} {
+		if !strings.Contains(recorded, words) {
+			t.Errorf("the record does not say %q:\n%s", words, recorded)
+		}
 	}
 }
 

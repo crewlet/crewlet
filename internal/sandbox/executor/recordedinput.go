@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/plainjson"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -66,6 +67,14 @@ func recordedInput(tool, input string) (string, bool) {
 		return kept.Unrecorded, true
 	}
 	return string(out), true
+}
+
+// recordedWords is a text of a harness's record as a record keeps it: without the words
+// of a command for a server that a delegate's prompt handed it to decide. That prompt is
+// far inside [TranscriptValueMaxBytes], since a held call's arguments are at most
+// [sandbox.MaxHeldArgsBytes], so a text streamed past the bound has none to leave out.
+func recordedWords(text string) string {
+	return provenance.Without(text, provenance.SourceServerCommand, kept.Unrecorded)
 }
 
 // writtenInput is input itself, or the text it is where it is a JSON string: a harness may

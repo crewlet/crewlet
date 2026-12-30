@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -118,6 +119,43 @@ func TestAKeptSessionReadBackShowsNoCommandForAServer(t *testing.T) {
 				t.Errorf("another tool's call reads %+v, want it as it was made", other)
 			}
 		})
+	}
+}
+
+// A DELEGATE'S SESSION READ BACK SHOWS ITS PROMPT WITHOUT THE COMMAND it was handed to
+// decide: the rest of the prompt reads as it was written, one whose command is longer than
+// a read shows of an entry too, and a search finds the prompt by its other words alone.
+//
+// Mutation: shape an entry's text as the harness's record holds it, and each is red.
+func TestADelegatesSessionReadBackShowsNoCommandForAServer(t *testing.T) {
+	t.Parallel()
+	claude := Harness(ClaudeCode{}).(carrier)
+	b := provenance.NewBoundary()
+	for name, command := range map[string]string{"short": "mysql -popen-sesame-7",
+		"long": "mysql -popen-sesame-7 " + strings.Repeat("select 1; ", 4000)} {
+		archive := claudeArchiveOf(t, []string{`{"type":"user","message":{"role":"user","content":` + boundedQuoted(
+			"Decide it.\n\n"+provenance.ServerCommand("sre").Fence(b, command)+"\n\n"+
+				provenance.DelegatedRequest("sre").Fence(b, "rotate the login")) + `}}`}, nil)
+		read := func(terms ...string) []TranscriptEntry {
+			page, err := ReadTranscriptAs(t.Context(), ReadBySeat, TranscriptFilter{Kinds: []EntryKind{EntryBrief},
+				Terms: terms}, ClaudeCodeName, claude.ArchiveFormat(), func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(archive)), nil
+			}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return page.Entries
+		}
+		briefs := read()
+		if len(briefs) != 1 || strings.Contains(briefs[0].Text, "sesame") || strings.Contains(briefs[0].Text, "select") ||
+			!strings.Contains(briefs[0].Text, kept.Unrecorded) || !strings.Contains(briefs[0].Text, "rotate the login") {
+			t.Fatalf("a prompt with a %s command reads %+v, want it without the command", name, briefs)
+		}
+		for term, found := range map[string]int{"login": 1, "mysql": 0} {
+			if got := read(term); len(got) != found {
+				t.Errorf("a search of a prompt with a %s command for %q finds %+v, want %d", name, term, got, found)
+			}
+		}
 	}
 }
 

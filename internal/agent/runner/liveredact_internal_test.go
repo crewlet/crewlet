@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -379,6 +380,40 @@ func TestAPhaseShowsNoCommandForAServer(t *testing.T) {
 		if text, _ := arguments.(string); tools.ReadArgs(text)["host"] != "api-1" {
 			t.Errorf("%s shows %v, want the server it was for", where, arguments)
 		}
+	}
+}
+
+// A PHASE'S PROMPT IS SHOWN WITHOUT A COMMAND FOR A SERVER that its delegate was
+// handed to decide, on its opening frame and on its record, each outline still
+// tiling its text; the model's own copy holds the command.
+//
+// Mutation: redact a prompt's text as it came, whole or part by part, and this is
+// red.
+func TestAPhasesPromptIsShownWithoutACommandForAServer(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	user := outlined("Decide it.\n\n" + provenance.ServerCommand("sre").Fence(b, "mysql -popen-sesame-7") +
+		"\n\n" + provenance.DelegatedRequest("sre").Fence(b, "rotate the login"))
+	frame, record := &collector{}, &collector{}
+	quietEmitter(frame).prompted(context.Background(), phase.Execute, 1, outlined("You decide."), user, roundCaps{})
+	quietEmitter(record).completed(context.Background(), phaseRecord{Phase: phase.Execute, System: outlined("You decide."),
+		User: user})
+	for where, pub := range map[string]*collector{"the opening frame": frame, "the record": record} {
+		ev, _ := published(t, pub)
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown := string(raw); strings.Contains(shown, "open-sesame-7") || !strings.Contains(shown, kept.Unrecorded) ||
+			!strings.Contains(shown, "rotate the login") {
+			t.Errorf("%s shows\n%s\nwant the request without its command", where, shown)
+		}
+	}
+	if shown := recordedPrompt(user); !shown.Valid() || len(shown.Sections) != len(user.Sections) {
+		t.Errorf("the record's outline is %+v of %q, want each of the prompt's parts", shown.Sections, shown.Text)
+	}
+	if !strings.Contains(user.Text, "open-sesame-7") {
+		t.Error("the model's own prompt lost the command")
 	}
 }
 

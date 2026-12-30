@@ -191,6 +191,12 @@ const (
 	// is read at [TrustExternal], naming the requesting seat.
 	SourceDelegatedRequest Source = "delegated_request"
 
+	// SourceServerCommand is the command for a server within such a request, and
+	// what it is given on its standard input. A source of its own, read as the
+	// request is, since no record of the delegate's turn keeps its words: the
+	// servers' audit does (ADR-0107).
+	SourceServerCommand Source = "server_command"
+
 	// SourceDelegatedAnswer is why delegates denied a request (ADR-0125), as the
 	// run that asked is told it: agents' words, read as colleagues', since each
 	// read a request that an outsider's words may stand in.
@@ -253,7 +259,8 @@ var Sources = []Source{
 	SourcePageContext,
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
-	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceDelegatedAnswer, SourceAtlas, SourceWebPage,
+	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceServerCommand, SourceDelegatedAnswer,
+	SourceAtlas, SourceWebPage,
 	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
 	SourceEmail, SourceEmailDraft,
 }
@@ -541,6 +548,18 @@ func Passages(text string, src Source) []Passage {
 		}
 		text = text[size:]
 	}
+}
+
+// Without is text with mark in place of the words of every whole fence of src
+// ([Passages]), each fence's own two lines and all else as it stands: what a record
+// shows of a prompt whose passages of src it does not keep.
+func Without(text string, src Source, mark string) string {
+	for _, p := range Passages(text, src) {
+		opening, _, _ := strings.Cut(p.Fence, "\n")
+		closing := p.Fence[strings.LastIndexByte(p.Fence, '\n')+1:]
+		text = strings.Replace(text, p.Fence, opening+"\n"+mark+"\n"+closing, 1)
+	}
+	return text
 }
 
 // labelSeat is the seat an opening line's labels name as the author ([authorLabel]),
@@ -1060,6 +1079,14 @@ func DelegatedRequest(requester string) Label {
 		writers = []Author{{Kind: iam.ActorAgent, Seat: requester}}
 	}
 	return Label{Source: SourceDelegatedRequest, Trust: TrustExternal, Authors: writers}
+}
+
+// ServerCommand is the label of the command for a server in such a request, and of
+// what it is given: read as the request is, under the source no record keeps.
+func ServerCommand(requester string) Label {
+	label := DelegatedRequest(requester)
+	label.Source = SourceServerCommand
+	return label
 }
 
 // DelegatedAnswer is the label of why delegates denied a request (ADR-0125), as the

@@ -648,3 +648,28 @@ func TestASeatsKeptSessionIsReadAtTheLeastTrustWhoeverKeptIt(t *testing.T) {
 	}
 	assertFenceHolds(t, fixed, fenced)
 }
+
+// A PROMPT WITHOUT THE PASSAGES OF ONE SOURCE KEEPS EVERYTHING ELSE: each fence of
+// that source stays, saying whose words it held, with the mark in their place, and
+// the fences of other sources and the engine's own lines stay as they were.
+//
+// Mutation: leave out the first fence alone, or look for the words in the opening
+// line too, and this is red.
+func TestAPromptWithoutASourcesPassagesKeepsEverythingElse(t *testing.T) {
+	t.Parallel()
+	b := NewBoundary()
+	label := ServerCommand("sre")
+	const mark = "(not kept)"
+	reason := DelegatedRequest("sre").Fence(b, "rotate the login")
+	prompt := func(command, stdin string) string {
+		return "Decide it.\n\nCommand:\n\n" + label.Fence(b, command) + "\n\nStandard input:\n\n" +
+			label.Fence(b, stdin) + "\n\nReason:\n\n" + reason + "\n\nAnswer it."
+	}
+	got := Without(prompt("sre", "echo one\n\necho two\n"), SourceServerCommand, mark)
+	if want := prompt(mark, mark); got != want {
+		t.Errorf("the prompt reads\n%s\nwant\n%s", got, want)
+	}
+	if plain := "Decide it.\n\n" + reason; Without(plain, SourceServerCommand, mark) != plain {
+		t.Error("a prompt without a passage of the source was changed")
+	}
+}
