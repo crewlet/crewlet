@@ -2098,8 +2098,8 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
-// longest reason, a size and the mark of its harness's configuration, and the count past
-// them at its widest, under an operation's id at the most bytes one takes
+// longest reason, a size, the mark of its harness's configuration and an entry, and the
+// count past them at its widest, under an operation's id at the most bytes one takes
 // (statelog.MaxCallerOpIDBytes).
 func worstMemoryLeftOut() *RunLeftOut {
 	left := executorkeep.LeftOuts{More: math.MaxInt}
@@ -2108,7 +2108,7 @@ func worstMemoryLeftOut() *RunLeftOut {
 	})
 	for range executorkeep.LeftOutNamedMax {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
-			Why: longest, Size: math.MaxInt64, Config: true})
+			Why: longest, Size: math.MaxInt64, Config: true, Entry: strings.Repeat("e", executorkeep.EntryKeyMaxBytes)})
 	}
 	return NewRunLeftOut(strings.Repeat("o", 128), left)
 }

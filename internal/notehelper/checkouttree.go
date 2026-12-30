@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
 // THE INSTRUCTION TREE: a slot that walks a directory of the checkout for the
@@ -361,26 +363,10 @@ func readWalked(f treeFile) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(in, f.info.Size()))
 }
 
-// frontmatter is raw's frontmatter lines, and whether it has one: line 1,
-// after an optional BOM, is `---`, and a later `---` line closes it, either
-// line LF or CRLF (Copilot 1.0.129, measured, rows F1 and i1; Claude Code
-// 2.1.310 reads an unclosed one as none, measured).
-func frontmatter(raw []byte) ([]string, bool) {
-	lines := strings.Split(strings.TrimPrefix(string(raw), "\uFEFF"), "\n")
-	if strings.TrimSuffix(lines[0], "\r") != "---" {
-		return nil, false
-	}
-	end := slices.IndexFunc(lines[1:], func(l string) bool { return strings.TrimSuffix(l, "\r") == "---" })
-	if end < 0 {
-		return nil, false
-	}
-	return lines[1 : 1+end], true
-}
-
-// pastFrontmatter is raw less its [frontmatter], as Claude Code 2.1.310 and 2.1.330 hand a
-// file they import (measured).
+// pastFrontmatter is raw less its [claudesettings.Frontmatter], as Claude Code 2.1.310 and
+// 2.1.330 hand a file they import (measured).
 func pastFrontmatter(raw []byte) []byte {
-	front, ok := frontmatter(raw)
+	front, ok := claudesettings.Frontmatter(raw)
 	if !ok {
 		return raw
 	}
@@ -393,7 +379,7 @@ func pastFrontmatter(raw []byte) []byte {
 // (case-exact, its indentation trimmed) has a value with an entry outside
 // s.Whole ([scopePatterns]).
 func copilotScopedAway(raw []byte, s treeScope) bool {
-	front, ok := frontmatter(raw)
+	front, ok := claudesettings.Frontmatter(raw)
 	if !ok {
 		return false
 	}
@@ -422,7 +408,7 @@ func claudeScopedAway(raw []byte, s treeScope) bool {
 // claudeScope is the patterns the first of s's keys present in raw's frontmatter holds,
 // none for a file with no scope; false where the frontmatter is not valid YAML.
 func claudeScope(raw []byte, s treeScope) ([]string, bool) {
-	front, ok := frontmatter(raw)
+	front, ok := claudesettings.Frontmatter(raw)
 	if !ok {
 		return nil, true
 	}

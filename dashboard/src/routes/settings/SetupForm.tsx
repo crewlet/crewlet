@@ -73,7 +73,10 @@ import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { useAfterPress } from "~/lib/afterPress.ts";
+import { useLeaveGuard } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { isWholeReference } from "~/lib/references.ts";
+import { alongTo, movedFrom } from "./moved.ts";
 import { wrongForm } from "./wrongForm.ts";
 import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
@@ -422,17 +425,18 @@ export function checkBlocked(r: SetupRequirement, missing: string[]): string | u
 export function splitFields(
   reqs: SetupRequirement[],
   answered: Answered,
+  again: (r: SetupRequirement) => boolean = () => false,
 ): {
   connect: SetupRequirement[];
   more: SetupRequirement[];
 } {
   // WHAT IS RENDERED, on both sides of the fold. See [shownField].
-  const shown = reqs.filter((r) => shownField(r, answered));
+  const shown = reqs.filter((r) => shownField(r, answered) || again(r));
   if (!shown.some((r) => r.connect)) return { connect: shown, more: [] };
   // WHAT THE APP CANNOT WORK WITHOUT IS NEVER FOLDED. Folded, a needed field
   // was a closed "More settings" over a field the engine then refused the save
   // for, by a config path nobody could find on the form.
-  const upFront = (r: SetupRequirement) => r.connect || neededField(r, answered);
+  const upFront = (r: SetupRequirement) => r.connect || neededField(r, answered) || again(r);
   return { connect: shown.filter(upFront), more: shown.filter((r) => !upFront(r)) };
 }
 
@@ -534,6 +538,7 @@ export function SetupForm({
   rotate,
   rotateAt,
   atSignIn = false,
+  signInOnly = false,
   to,
   onClose,
   onDone,
@@ -571,6 +576,11 @@ export function SetupForm({
   rotateAt?: string | undefined;
   /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
   atSignIn?: boolean;
+  /**
+   * The company's document is written elsewhere, so the sign-in is all there is to do here: it
+   * changes nothing in the document, and everything else on the form would.
+   */
+  signInOnly?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -631,10 +641,11 @@ export function SetupForm({
         section.seat === undefined
           ? section.tool.requirements
           : ((section.tool.seats ?? []).find((s) => s.handle === section.seat)?.requirements ?? []);
-      out.set(sectionKey(section), fieldsFor(reqs));
+      const asked = signInOnly ? reqs.filter((r) => r.kind === "consent") : reqs;
+      out.set(sectionKey(section), fieldsFor(asked));
     }
     return out;
-  }, [sections]);
+  }, [sections, signInOnly]);
 
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
@@ -694,6 +705,22 @@ export function SetupForm({
     return initial;
   });
 
+  // WHAT WAS TYPED AND NOT SAVED asks before the page is left. Cancel says it itself, and
+  // a form that opened with its defaults has nothing of anybody's in it.
+  const [kept, setKept] = useState(values);
+  const [leaving, setLeaving] = useState<null | (() => void)>(null);
+  const typed = Object.keys(values).some(
+    (key) => (values[key] ?? "").trim() !== (kept[key] ?? "").trim(),
+  );
+  useLeaveGuard(
+    typed
+      ? (_to, leave) => {
+          setLeaving(() => leave);
+          return true;
+        }
+      : null,
+  );
+
   // WHAT ANOTHER FIELD HOLDS RIGHT NOW, for a gated requirement. See
   // [gateOpen]: the gating field is being answered in this same dialog, so
   // the stored value is the one being replaced and reading it would hide the
@@ -711,6 +738,16 @@ export function SetupForm({
       };
       return answered;
     },
+    [values],
+  );
+  // WHAT WAS GIVEN FOR ANOTHER ADDRESS than the form now holds, and is entered again: why, or
+  // "". The raw boxes, since a key is held to it whether or not an answer asks for it now.
+  const againIn = useCallback(
+    (section: SetupSection, reqs: SetupRequirement[], r: SetupRequirement): string =>
+      movedFrom(r, reqs, (field) => {
+        const other = reqs.find((o) => o.field === field);
+        return other ? (values[valueKey(section, other)] ?? "") : "";
+      }),
     [values],
   );
   // WHAT A LIVE BLOCK IS DRAWN FROM, as typed: the engine redraws it from these.
@@ -738,10 +775,11 @@ export function SetupForm({
       sections
         .map((section) => {
           const own = ownBy.get(sectionKey(section)) ?? [];
-          return { section, ...splitFields(own, answeredIn(section, own)) };
+          const again = (r: SetupRequirement) => againIn(section, own, r) !== "";
+          return { section, ...splitFields(own, answeredIn(section, own), again) };
         })
         .filter((g) => g.connect.length > 0 || g.more.length > 0),
-    [sections, ownBy, answeredIn],
+    [sections, ownBy, answeredIn, againIn],
   );
   const folded = useMemo(
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
@@ -921,9 +959,12 @@ export function SetupForm({
       const own = ownBy.get(sectionKey(section)) ?? [];
       // A STEP AT THE VENDOR: the form shows it and holds no value for it.
       if (atVendor(r.kind)) return false;
-      return publicView(r) === undefined && shownField(r, answeredIn(section, own));
+      return (
+        publicView(r) === undefined &&
+        (shownField(r, answeredIn(section, own)) || againIn(section, own, r) !== "")
+      );
     },
-    [ownBy, answeredIn],
+    [ownBy, answeredIn, againIn],
   );
 
   // WHAT IS OPEN, for the assistant: every field the form shows, a
@@ -987,10 +1028,15 @@ export function SetupForm({
     setValues((c) => ({ ...c, [key]: v }));
     // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
     setWrong(({ [key]: _, ...rest }) => rest);
+    // So does a new address for the keys that go there ([movedFrom]).
+    const judged = (ownBy.get(sectionKey(section)) ?? [])
+      .filter((o) => o.sent_to?.includes(r.field))
+      .map((o) => valueKey(section, o))
+      .concat(key);
     setFieldErrors((was) => {
-      if (!(key in was)) return was;
+      if (!judged.some((k) => k in was)) return was;
       const next = { ...was };
-      delete next[key];
+      for (const k of judged) delete next[k];
       return next;
     });
     // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
@@ -1050,6 +1096,8 @@ export function SetupForm({
       const answered = answeredIn(section, own);
       for (const r of own) {
         const key = valueKey(section, r);
+        const again = againIn(section, own, r);
+        if (drawn.has(key) && again !== "") out[key] = again;
         if (!drawn.has(key) || !holdsSave(r, answered)) continue;
         if ((values[key] ?? "").trim() !== "" || r.present) continue;
         out[key] = r.asked_when ? "Needed by the answer above." : NEEDED;
@@ -1246,6 +1294,7 @@ export function SetupForm({
         else letGo(file);
       }
       handed.current.clear();
+      setKept(values);
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
@@ -1548,26 +1597,41 @@ export function SetupForm({
             onClick={onClose}
             disabledReason={busy ? waiting.reason : undefined}
           >
-            Cancel
+            {signInOnly ? "Close" : "Cancel"}
           </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={busy}
-            disabledReason={first && `${first}.`}
-          >
-            {busy
-              ? connecting && !alone
-                ? "Connecting"
-                : "Saving"
-              : connecting
-                ? alone
-                  ? "Save and turn on"
-                  : "Connect"
-                : "Save"}
-          </Button>
+          {!signInOnly && (
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={busy}
+              disabledReason={first && `${first}.`}
+            >
+              {busy
+                ? connecting && !alone
+                  ? "Connecting"
+                  : "Saving"
+                : connecting
+                  ? alone
+                    ? "Save and turn on"
+                    : "Connect"
+                  : "Save"}
+            </Button>
+          )}
         </div>
       </div>
+      <ConfirmModal
+        open={leaving !== null}
+        destructive
+        title="Leave without saving?"
+        message="What you typed here isn’t saved."
+        cancelLabel="Keep editing"
+        confirmLabel="Leave"
+        onClose={() => setLeaving(null)}
+        onConfirm={() => {
+          setLeaving(null);
+          leaving?.();
+        }}
+      />
     </form>
   );
 
@@ -1655,6 +1719,9 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
+    const own = ownBy.get(sectionKey(section)) ?? [];
+    const again = againIn(section, own, r);
+    const along = alongTo(r, values[key] ?? "");
     const shown = publicView(r);
     const help = (
       <FieldHelp
@@ -1732,13 +1799,13 @@ export function SetupForm({
               // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
               // field is required by an ANSWER, so the marker follows the
               // answer rather than a static flag: see [neededField].
-              required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
+              required={again !== "" || neededField(r, answeredIn(section, own))}
               // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
               // news: it was not on screen a moment ago, and it is now the one
               // thing standing between the answer above it and its working.
               // Required is the unmarked default everywhere else.
               markRequired={r.required && r.asked_when !== undefined}
-              error={withProblems(fieldErrors[key] ?? wrong[key])}
+              error={withProblems(fieldErrors[key] ?? (wrong[key] || again || undefined))}
               choices={
                 r.kind === "toggle"
                   ? [
@@ -1758,9 +1825,11 @@ export function SetupForm({
         {r.checkable &&
           editable(section, r) &&
           onlyHeld(r) &&
+          again === "" &&
           (values[key] ?? "").trim() === "" && (
             <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
           )}
+        {along !== "" && <span className="t-caption">{along}</span>}
       </div>
     );
   }
@@ -1861,6 +1930,7 @@ export function SetupForm({
     return own
       .filter((other) => needed.has(other.field) && gateOpen(other, answered))
       .filter((other) => {
+        if (againIn(section, own, other) !== "") return true;
         const typed = (values[valueKey(section, other)] ?? "").trim();
         if (typed !== "") return false;
         // A KEY CREWLET MADE has no box to type in, and the engine reads it from

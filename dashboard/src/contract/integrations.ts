@@ -230,6 +230,13 @@ export interface IntegrationRow {
 }
 
 /**
+ * This page as a sentence names it. The engine sends people to it in the same words, held
+ * by `internal/seataccess.TestTheEngineNamesTheIntegrationsPageAsTheDashboardDoes`, and
+ * `app/navIntegrations.test.ts` holds them to the sidebar's.
+ */
+export const INTEGRATIONS_PAGE = "Company › Integrations";
+
+/**
  * Every tool the catalogue draws, keyed by the tool, with the answer's
  * surface keys behind it in the engine's order.
  *

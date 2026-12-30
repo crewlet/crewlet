@@ -64,6 +64,10 @@ func TestAnAnswerIsHeldToItsQuestion(t *testing.T) {
 		{Setting{Kind: SettingList}, []any{"a", 2}, "number 2"},
 		{Setting{Kind: SettingList}, []any{""}, "number 1"},
 		{Setting{Kind: SettingList, Shape: shape}, []any{"acme", "Acme"}, `"Acme"`},
+		// SEVERAL IN ONE LINE are told apart where each would do, and only there.
+		{Setting{Kind: SettingList, Shape: shape}, []any{"acme, globex"}, `"acme, globex", which is 2 entries: give each a line of its own`},
+		{Setting{Kind: SettingList, Shape: shape}, []any{"acme globex initech"}, "is 3 entries"},
+		{Setting{Kind: SettingList, Shape: shape}, []any{"acme, Globex"}, shape.Says},
 		// Nothing is no wrong answer, whatever the kind.
 		{Setting{Kind: SettingURL}, "", ""},
 		{Setting{Kind: SettingList}, nil, ""},

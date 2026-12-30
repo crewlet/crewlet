@@ -145,14 +145,15 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 // NO MEMORY SCOPE HOLDS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A RUN'S HOOK
 // OR A LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A
 // memory is the seat's, restored into every box its next turn runs in, so a
-// scope may not hold what travels with one session (its record, its plans)
-// or what the engine writes for a run or keeps apart (its settings, hooks and
-// configs, the instructions it holds, a profile's login). What a launch puts
-// into a scope is kept out by its manifest (harnesscarry.go), and a harness's own
-// instructions and hook scripts are in the folder around the others alone.
+// scope may not hold what travels with one session (its record, its plans) or what
+// the engine writes for a run or keeps apart (its hooks and configs, the instructions
+// it holds, a profile's login). A launch's own is kept out by its manifest; a harness's
+// instructions and hook scripts are in the folder around the others alone, and its
+// settings are the seat's one at a time ([layeredFile]), never as a file.
 //
-// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/, its settings.json
-// or, as a memory, its CLAUDE.md; drop sessions, tasks or settings.json from the folder's own.
+// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
+// CLAUDE.md; drop sessions, tasks or settings.local.json from the folder's own; keep its
+// settings.json as a file, no row taking it apart.
 func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	t.Parallel()
 	const session = "11111111-2222-4333-8444-0000000000b1"
@@ -234,13 +235,16 @@ func memoryScopePaths(paths Paths) []string {
 }
 
 // folderHolding is the folder around others that would keep p, a path or a glob in a box at
-// paths, as the seat's; "" for none.
+// paths, as a file of the seat's; "" for none.
 func folderHolding(paths Paths, p string) string {
 	for _, row := range harnessMemory {
 		if row.State != memoryOn {
 			continue
 		}
 		rel, below := strings.CutPrefix(p, row.Root(paths)+"/")
+		if _, apart := row.Layered[rel]; apart {
+			continue
+		}
 		if s, in := row.scopeOf(paths, rel); below && in && s.Around {
 			return s.stored()
 		}

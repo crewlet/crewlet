@@ -56,7 +56,7 @@ closed catalogue, and the grant is made only by a person who previewed it.**
   Read and write, which the config entity write applies behind the same
   step-up the Agents tab's save takes for an administration role. An agent
   that needs a level asks in words, and the tool tells it where an
-  administrator sets it: Settings, Integrations, then the integration's Agents
+  administrator sets it: Company › Integrations, then the integration's Agents
   tab.
 - **The request is a decision (ADR-0100).** The tool posts it through
   `comment_on_work_item` on the work item that needs the access, asked of a

@@ -622,7 +622,8 @@ func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 // WHOEVER APPROVES THAT A STORE IS GIVEN UP READS WHICH ONE, and what becomes of the company's files without it, as the engine answered when it was
 // asked: that is a destruction. One that the engine doesn't give up is no card at all.
 //
-// Mutations: call it by its route; leave out what is lost, or what it does; call it harmless; make a card of a refusal.
+// Mutations: call it by its route; leave out what is lost, or what it does; call it harmless; say of the fleet's own store that nothing is deleted there;
+// make a card of a refusal.
 func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -642,6 +643,12 @@ func TestAGivenUpStoreSaysWhatBecomesOfTheFiles(t *testing.T) {
 	if err != nil || p.Title != "Give up the object store "+store || p.ApproveLabel != "Approve and give up" || p.Risk != wire.RiskDestructive ||
 		p.Summary.Text() != "This has the company's files go on without that store. "+files || !strings.Contains(p.Note.Text(), "Nothing is deleted in that store") {
 		t.Errorf("it reads %q / %q at risk %q, says %q, and notes %q (%v)", p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), p.Note.Text(), err)
+	}
+	p, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"store":"nats","again":false,"files":"Every file is there."}`)}, nil
+	}, wednesday, map[string]any{"route": "POST /objects/give-up", "query": map[string]any{"store": "nats", "confirm": "nats"}})
+	if err != nil || !strings.Contains(p.Note.Text(), "what is left there is deleted then") || strings.Contains(p.Note.Text(), "Nothing is deleted") {
+		t.Errorf("of the fleet's own store it notes %q (%v)", p.Note.Text(), err)
 	}
 	var refused *catalog.PreviewRefusal
 	if _, err = change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {

@@ -1045,11 +1045,12 @@ export type ExecutorStatus =
   | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
-/** A file a take of a run's harness memory left out, and why (the engine's
- *  `executorkeep.LeftOutReason`); `size` is its bytes, null for one nobody
- *  sized. */
+/** A file a take of a run's harness memory left out, or one entry of it
+ *  (`entry`, by its name), and why (the engine's `executorkeep.LeftOutReason`);
+ *  `size` is its bytes, null for one nobody sized. */
 export interface MemoryLeftOutFile {
   path: string;
+  entry?: string;
   why: string;
   size: number | null;
 }

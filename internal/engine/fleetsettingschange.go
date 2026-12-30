@@ -351,7 +351,7 @@ func (s *FleetSettings) now(ctx context.Context, copies int) (now streamsNow) {
 // "" for none: the duty goes by what they do at the time ([fleetSettingsDuty.hinders]).
 func (n streamsNow) hinders(of fleetSetting, to int64) string {
 	due := slices.DeleteFunc(slices.Clone(n.streams), func(stream jetstream.FleetStream) bool {
-		is := seenStream{FleetStream: stream, read: true}
+		is := seenStream{FleetStream: stream, read: true, ahead: true}
 		return stream.Unread != nil || !of.about(is) || of.asks(is) == to
 	})
 	switch {
@@ -380,7 +380,7 @@ func (n streamsNow) hinders(of fleetSetting, to int64) string {
 // takes is how much more its stream may take where the setting is a size, less than 0 for less, and 0 for any other setting.
 func (n streamsNow) takes(of fleetSetting, to int64) (more int64) {
 	for _, stream := range n.streams {
-		if is := (seenStream{FleetStream: stream, read: true}); of.most != nil && stream.Unread == nil && of.about(is) {
+		if is := (seenStream{FleetStream: stream, read: true, ahead: true}); of.most != nil && stream.Unread == nil && of.about(is) {
 			more += to - of.has(is)
 		}
 	}

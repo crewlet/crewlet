@@ -546,7 +546,8 @@ const (
 	// the home), or under a delivered skill's name: a seat may not shadow
 	// what a person wrote around the gate that keeps it theirs. So is a
 	// skill of the harness's own the run changed, named by its directory, or
-	// by the file where the launch left or restored that.
+	// by the file where the launch left or restored that; and a setting of
+	// the setup's the run took out of the file it stands in.
 	LeftDelivered LeftOutReason = "delivered"
 
 	// LeftUnbased is a file of a box whose record of what its launch gave it
@@ -601,6 +602,17 @@ const (
 	// kept with the value taken out: a script or a definition with a word missing is one
 	// that fails in every later run, where a note only reads oddly.
 	LeftHoldsSecret LeftOutReason = "holds_secret"
+
+	// LeftOverrules is an entry of the harness's settings ([LeftOut.Entry]) that would take
+	// from a run what its launch gives it, or decide that in the launch's place: its model,
+	// its sign-in, its own tools. The turn's is not kept, and one the seat holds is given to
+	// no run whose launch it would overrule.
+	LeftOverrules LeftOutReason = "overrules_launch"
+
+	// LeftInvalid is an entry the harness itself reads no setting in ([LeftOut.Entry]), or a
+	// file of entries that is none: Claude Code drops a whole settings file for one value of
+	// a wrong type, so kept it would cost the seat every other.
+	LeftInvalid LeftOutReason = "invalid"
 
 	// LeftSetupUnknown is a memory directory the harness shares with the
 	// box's setup, in a box whose setup the engine cannot list: what of it is
@@ -734,6 +746,8 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftNoRoom:           true,
 	LeftDelivered:        true,
 	LeftHoldsSecret:      true,
+	LeftOverrules:        true,
+	LeftInvalid:          true,
 	LeftHeldBySeat:       true,
 	LeftChangedMeanwhile: true,
 	LeftChangedUnkept:    true,
@@ -880,7 +894,7 @@ func (r LeftOutReason) HoldsRemovals() bool {
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftSetupUnknown,
+	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftOverrules, LeftInvalid, LeftSetupUnknown,
 	LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
@@ -909,6 +923,10 @@ type LeftOut struct {
 	// Config is one of the harness's configuration ([FileConfig]), or the directory it
 	// lies in: NOTHING THE TURN REMOVED WAITS FOR IT ([LeftOut.Holds]).
 	Config bool `json:"config,omitempty"`
+
+	// Entry is the one entry of the file that was left out, as a person knows it
+	// ([EntryName]): `env.NODE_ENV`, `hooks.Stop`. Empty for the file.
+	Entry string `json:"entry,omitempty" untrusted:"name"`
 }
 
 // Holds reports whether what the turn removed stands as stored, f having been left out:
@@ -954,6 +972,7 @@ func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
 // Name is [LeftOuts.Add] of f as it stands.
 func (l *LeftOuts) Name(f LeftOut) {
 	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
+	f.Entry = textcut.Bytes(f.Entry, EntryKeyMaxBytes)
 	if len(l.Files) >= LeftOutNamedMax {
 		l.More++
 		if f.Holds() && !l.HoldRemovals() {
@@ -992,7 +1011,8 @@ func (l LeftOuts) Within() bool {
 		return false
 	}
 	for _, f := range l.Files {
-		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" || f.Size < 0 {
+		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" || f.Size < 0 ||
+			!ValidEntryKey(f.Entry) {
 			return false
 		}
 	}

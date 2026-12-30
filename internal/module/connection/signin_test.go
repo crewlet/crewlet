@@ -503,7 +503,8 @@ func TestTheFormOfASignIn(t *testing.T) {
 		r.Hint.String() != "As somebody who may invite members." {
 		t.Errorf("its button is %+v", r)
 	}
-	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required || r.Hint.String() == "" {
+	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required ||
+		r.Hint.String() != "Add it to the OAuth client that you make at Acme Club." {
 		t.Errorf("where people come back to is %+v", r)
 	}
 	if r := by["client_secret"]; r.CheckNote != "Signing in proves it." {

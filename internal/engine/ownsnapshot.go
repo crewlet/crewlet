@@ -234,21 +234,27 @@ func (s *stateLog) helps(ctx context.Context, taken statelog.Manifest, places ma
 }
 
 // waysOn is what ends the wait of each log that need asks a snapshot for, as a person does it. NO COMMAND ENDS A GAP
-// ([statelog.StopHole]): what the log lost is in the rows of the node that applied it, once that one runs again.
+// ([statelog.StopHole]): what the log lost is in the rows of the node that applied it, once that one runs again. That node is
+// named here, since the newest `statelog_records_lost` may say that no node's row has those records any more.
 func (s *stateLog) waysOn(need joinNeed) string {
-	var gaps, others []words.Said
+	var peers []string
+	var others []words.Said
+	lostTo := map[string][]words.Said{}
 	for _, name := range slices.Concat(need.behind, need.passed) {
 		running := s.Domain(name)
-		if max(running.gapThrough.Load(), need.gaps[name]) > 0 {
-			gaps = append(gaps, words.Said(running.spec.Name))
+		if gap := need.gapOf(running); gap.through > 0 {
+			if lostTo[gap.peer] == nil {
+				peers = append(peers, gap.peer)
+			}
+			lostTo[gap.peer] = append(lostTo[gap.peer], words.Said(running.spec.Name))
 			continue
 		}
 		others = append(others, words.Said(running.spec.Name))
 	}
 	var ways []string
-	if len(gaps) > 0 {
-		ways = append(ways, "For "+words.And(gaps)+", the node that `statelog_records_lost` in this node's log names in "+
-			"`applied_by` applied what the log lost: start it again unless it runs, and this node takes its snapshot once it has one")
+	for _, peer := range peers {
+		ways = append(ways, "For "+words.And(lostTo[peer])+", start "+peer+" again unless it runs: that node applied what the log "+
+			"lost, and this node takes its snapshot once it has one")
 	}
 	if len(others) > 0 {
 		ways = append(ways, "For "+words.And(others)+", `crewlet retention status` on this node names the way on")
@@ -265,7 +271,7 @@ func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelo
 	if generation := need.want.Generations[name]; at.Generation < generation {
 		return fmt.Sprintf("it was re-anchored to generation %d, and the snapshot is of generation %d", generation, at.Generation), nil
 	}
-	if through := max(running.gapThrough.Load(), need.gaps[name]); through > 0 {
+	if through := need.gapOf(running).through; through > 0 {
 		next, err := gapAfter(ctx, running.log, at.Seq)
 		if err != nil {
 			return "", err

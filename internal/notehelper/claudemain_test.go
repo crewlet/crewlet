@@ -65,37 +65,3 @@ func TestAPluginThatTakesTheRunsToolsKeepsItOut(t *testing.T) {
 		})
 	}
 }
-
-// AN AGENT KEEPS THE RUN'S TOOLS BY WHAT IT SAYS OF THEM, in each form Claude Code 2.1.358
-// was measured to read: a list that brings the run's servers whole, and the skill tool.
-//
-// Mutation, red: take any list for a limit; or one tool of a server's for all of them.
-func TestAnAgentsListOfToolsIsHeldToTheRunsOwn(t *testing.T) {
-	t.Parallel()
-	rc := &launchRepoConfig{Plugin: "crewlet", OwnServers: []string{"crewlet"}}
-	for front, limits := range map[string]bool{
-		"model: opus":                         false,
-		"tools: *":                            false,
-		`tools: "*"`:                          false,
-		"tools: Read, Skill, mcp__crewlet":    false,
-		"tools: Read, Skill, mcp__crewlet__*": false,
-		"tools: [\"Read\", \"Skill\", \"mcp__crewlet\"]":                 false,
-		"tools:\n  - Read\n  - Skill\n  - mcp__crewlet # ours\ncolor: x": false,
-		"tools:\r\n- Skill\r\n- mcp__crewlet\r":                          false,
-		"disallowedTools: WebSearch, mcp__other":                         false,
-		"tools: Read":                                                    true,
-		"tools:":                                                         true,
-		`tools: Read, "*"`:                                               true,
-		"tools: Skill, mcp__*":                                           true,
-		"tools: Skill, mcp__crewlet__submit_work":                        true,
-		"tools: Read, mcp__crewlet":                                      true,
-		"tools: Read\nskills:\n  - Skill\n  - mcp__crewlet":              true,
-		"disallowedTools: WebSearch, mcp__crewlet":                       true,
-		"disallowedTools:\n  - mcp__crewlet__submit_work":                true,
-		"disallowedTools: [\n  Skill\n]":                                 true,
-	} {
-		if got := rc.agentLimits(strings.Split(front, "\n")); got != limits {
-			t.Errorf("%q limits the run's tools %t, want %t", front, got, limits)
-		}
-	}
-}

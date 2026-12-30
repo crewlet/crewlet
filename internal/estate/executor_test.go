@@ -654,7 +654,7 @@ func harnessProvenance() executorkeep.TurnProvenance {
 // counted.
 func harnessLeftOuts() executorkeep.LeftOuts {
 	return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/big.md",
-		Why: executorkeep.LeftStoreRefused, Size: 8 << 10, Config: true}}, More: 1}
+		Why: executorkeep.LeftStoreRefused, Size: 8 << 10, Config: true, Entry: "env.NODE_ENV"}}, More: 1}
 }
 
 // harnessFileOf is one harness file with every field set, so a field the

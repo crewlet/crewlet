@@ -195,7 +195,7 @@ func TestTheAccessCatalogueIsWhatASeatCanHold(t *testing.T) {
 	if offered != 5 {
 		t.Errorf("the hub offers %d grants, want both levels of two permissions and one of the third", offered)
 	}
-	if issues.Place(c) != "Settings, Integrations, Acme Hub, Agents" || advisor.AccessHealth.Place(c) != "" {
+	if issues.Place(c) != "Company › Integrations › Acme Hub › Agents" || advisor.AccessHealth.Place(c) != "" {
 		t.Errorf("places = %q and %q, want the hub's Agents tab and none",
 			issues.Place(c), advisor.AccessHealth.Place(c))
 	}

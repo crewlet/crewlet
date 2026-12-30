@@ -249,6 +249,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Kind: executorkeep.FileConfig}.Left(executorkeep.LeftNotText, 0))
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Entry":
+		h := harnessOf(id)
+		h.LeftOut.Name(executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "env." + strings.ToUpper(id),
+			Why: executorkeep.LeftHoldsSecret})
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.AsOf":
 		h := harnessOf(id)
 		h.AsOf = suiteStamped

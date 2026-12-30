@@ -287,6 +287,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBeside: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)},
 			"another company's collector works in this company's object store, and was last there at 2026-09-01T12:00:00Z",
 		},
+		"what the files left behind and nobody can delete": {
+			statelog.KindFilesLeftBehind,
+			statelog.Reading{FilesLeftFor: 30 * time.Hour, FilesLeftBytes: 5 << 30, FilesLeftWaits: "only a newer build can read what 2 uploads left there"},
+			"what the company's files left in the broker's own bucket (5.0 GiB) is still there, 30h past its time: only a newer build " +
+				"can read what 2 uploads left there",
+		},
 		"repositories a Gitlet node's memory cannot index": {
 			statelog.KindCodeMaintenanceRefused,
 			statelog.Reading{CodeMaintenanceRefused: 2, CodeMaintenanceLargest: 19 << 30,
@@ -989,6 +995,25 @@ func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
 	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetSettingWaits ||
 		raised[0].Detail != "12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 30m" {
 		t.Errorf("at its time it raises %+v, want the one that comes no nearer", raised)
+	}
+}
+
+// WHAT THE FILES LEFT BEHIND HAS UNTIL IT WON'T GO BY ITSELF, a day and more past its time, before a person is told of it.
+//
+// Mutations: raise it as soon as it is due; a moment late; leave out what keeps it.
+func TestWhatTheFilesLeftIsRaisedOnceItWontGoByItself(t *testing.T) {
+	t.Parallel()
+	left := func(past time.Duration) []statelog.Alarm {
+		return statelog.Evaluate(statelog.Reading{FilesLeftFor: past, FilesLeftBytes: 7, FilesLeftWaits: "2 objects there aren't the company's"})
+	}
+	if raised := left(statelog.FilesLeftAlarmAfter - time.Second); len(raised) > 0 {
+		t.Errorf("a second before that it raises %v", raised)
+	}
+	raised := left(statelog.FilesLeftAlarmAfter)
+	if len(raised) != 1 || raised[0].Kind != statelog.KindFilesLeftBehind ||
+		raised[0].Detail != "what the company's files left in the broker's own bucket (7 B) is still there, 26h past its time: 2 objects "+
+			"there aren't the company's" {
+		t.Errorf("at its time it raises %+v", raised)
 	}
 }
 

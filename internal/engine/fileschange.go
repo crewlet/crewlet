@@ -116,8 +116,12 @@ func (s *FleetSettings) judgeFiles(ctx context.Context, change *config.FleetChan
 	if count, counted, unread := askBriefly(ctx, s.e.backends.Fleet.StorageCount); unread == nil && counted {
 		files += fmt.Sprintf(" (%s, %s)", words.Count(count.Files, "file", "files"), objstore.SizeAbout(count.Bytes))
 	}
-	return fmt.Sprintf("%s are copied into %s while the company works, and new ones go there once every node that runs can use it. Nothing is "+
-		"deleted from %s, where they are now.%s", files, filesSaid(to), filesSaid(in), keep(to)), warns, nil
+	leaves := fmt.Sprintf("Nothing is deleted from %s, where they are now.", filesSaid(in))
+	if in.BackendOrDefault() == config.ObjectBackendNATS {
+		leaves = fmt.Sprintf("What they leave in %s, where they are now, is deleted a day after all of them are there.", filesSaid(in)) // [filesStayBehind]
+	}
+	return fmt.Sprintf("%s are copied into %s while the company works, and new ones go there once every node that runs can use it. %s%s", files,
+		filesSaid(to), leaves, keep(to)), warns, nil
 }
 
 // bucketTried is what is wrong with the bucket that to says when this node reaches for it as every node would, or that it is one of record
@@ -199,6 +203,8 @@ type FilesSaid struct {
 	GoesBy bool       `json:"goes_by"`
 	// Pass is what whoever copies them has found, or found last, null before the first time.
 	Pass *FilesPassSaid `json:"pass"`
+	// Emptying is what they left behind in the broker's own bucket, null for nothing.
+	Emptying *FilesEmptyingSaid `json:"emptying"`
 }
 
 // FilesCounted is how many files the company had at At, and the bytes that they take.
@@ -220,6 +226,14 @@ type FilesPassSaid struct {
 	Lost    FilesFoundSaid `json:"lost"`
 	// Ended is when it was over, null while it is under way.
 	Ended *time.Time `json:"ended"`
+}
+
+// FilesEmptyingSaid is what is deleted a day after the files left it ([filesStayBehind]): how many bytes, from when on, and what keeps it there for
+// longer, "" for nothing.
+type FilesEmptyingSaid struct {
+	Bytes int64     `json:"bytes"`
+	From  time.Time `json:"from"`
+	Waits string    `json:"waits"`
 }
 
 // FilesFoundSaid is how many files there are of a kind, and the first of them.
@@ -305,6 +319,9 @@ func (f filesRead) said(set coord.FleetSettings, given config.FleetSettings) Fil
 		}
 		out.Pass = &FilesPassSaid{Held: p.Held, Copied: p.Copied, Damaged: found(p.Damaged), Failed: found(p.Failed), Lost: found(p.Lost),
 			Ended: instantOrNil(p.Ended)}
+	}
+	if e := f.move.Emptying; e != nil {
+		out.Emptying = &FilesEmptyingSaid{Bytes: e.Bytes, From: e.From.Shown(), Waits: e.Waits}
 	}
 	_, told, _ := given.Files()
 	switch {

@@ -230,6 +230,10 @@ var alarmMeaning = map[Kind]string{
 		"started from its disks. Each finds marks there that it didn't leave, so neither deletes anything: " +
 		"it would take the other's files for its own leftovers. Raised by the node that holds the object " +
 		"collector's duty, and gone a few hours after one of them has left.",
+	KindFilesLeftBehind: "The company's files were moved out of the broker's own bucket, and what they left there " +
+		"was to be deleted a day later. " + spoken(FilesLeftAlarmAfter) + " past that time it is still there, so what keeps " +
+		"it doesn't go by itself. The alarm names it, as `crewlet fleet settings` does. Raised by the node that moves the " +
+		"files, and gone once it is deleted or files go there again.",
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
@@ -512,7 +516,8 @@ var alarmMeaning = map[Kind]string{
 	KindNodeRemovalWaits: "A node that somebody removed can't leave, or one that was taken back can't come back, " +
 		"until somebody does what the detail names: another node is away that has to be asked, no other has the room " +
 		"for what this one keeps or a role of its that is needed, this one runs and asks about more that it had read " +
-		"than a log holds, or it is down and may have something that no other has. It clears as soon as the removal gets further.",
+		"than a log holds, or it is down and may have something that no other has. Or nobody has taken the removal on, since " +
+		"each node that could sees to none for now. It clears as soon as the removal gets further.",
 }
 
 // perLogNote says which alarms are evaluated once per log, rendered from the

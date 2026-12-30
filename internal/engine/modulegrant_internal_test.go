@@ -776,7 +776,7 @@ func TestAModulesSignInThatIsNotKeptEndsNoOther(t *testing.T) {
 // Mutation: answer every refusal with "sign in again", or name the product's page.
 func TestAFailedSignInSaysWhatToCorrect(t *testing.T) {
 	t.Parallel()
-	const again = "Sign in again from its page under Company, Integrations"
+	const again = "Sign in again from its page under Company › Integrations"
 	for name, tc := range map[string]struct {
 		at             string
 		forgot         bool

@@ -79,6 +79,10 @@ export interface SetupRequirement {
   resolved_value?: string;
   /** What a person does before they can sign in at a `consent`, absent once they can. */
   before?: string;
+  /** The fields whose address this credential is sent to: another address takes it again. */
+  sent_to?: string[];
+  /** On an address: the agents, by name, whose own stored keys go there and follow it. */
+  keys_of?: string[];
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
   /** The answers to a field, this one or another, that the Test is offered under, absent for all. */

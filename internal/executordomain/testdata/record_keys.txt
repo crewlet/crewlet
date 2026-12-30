@@ -220,6 +220,7 @@ executorkeep.LeftOutReason held_by_seat
 executorkeep.LeftOutReason holds_harness_files
 executorkeep.LeftOutReason holds_secret
 executorkeep.LeftOutReason in_checkout
+executorkeep.LeftOutReason invalid
 executorkeep.LeftOutReason never_carried
 executorkeep.LeftOutReason no_room
 executorkeep.LeftOutReason not_restored
@@ -227,6 +228,7 @@ executorkeep.LeftOutReason not_text
 executorkeep.LeftOutReason other_key
 executorkeep.LeftOutReason outside_home
 executorkeep.LeftOutReason over_set
+executorkeep.LeftOutReason overrules_launch
 executorkeep.LeftOutReason pending
 executorkeep.LeftOutReason place_unchecked
 executorkeep.LeftOutReason place_untimed

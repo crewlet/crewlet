@@ -943,6 +943,12 @@ crewlet retention readmit node-4 -confirm node-4
 A node that was [removed](fleet.md#removing-a-node) is had back with `crewlet fleet
 readmit`, which makes this gesture once the node has caught up. It is refused here.
 
+**An evicted node can't readmit itself.** Where it is the only one left, add a new
+node beside it, under an id of its own and with an empty database: it takes what
+the evicted one holds, and goes on with the company. That needs a stream both can
+reach: an external NATS server, or a cluster of embedded members that still has its
+majority. The only one left of three has none, and its cluster takes no new member in.
+
 It is **refused while the node is below a trim floor**, and the refusal prints
 its position beside the floor. Readmitting a node the floor has passed
 (typically a machine still switched off) makes the trim count it again, putting
@@ -1366,7 +1372,7 @@ Run it on the node that asks. The first call says what the snapshot holds and wh
 
 A node that comes back later and had read further than one of these logs reaches refuses its own writes to that log until the reanchor.
 
-**Where its snapshot helps none of the logs that wait for one, the node leaves it where it is**, asks again less and less often, and goes on reading its other logs. So it is where another node re-anchored the log since the snapshot was taken, even if that node is stopped for good, or where the log lost records from its middle and the snapshot ends before them. `statelog_own_snapshot_not_put_back` gives the reason for each of these logs and the way on, and the log waits until you act. After a reanchor, `crewlet retention status` names what to do. Records lost from the middle come back with the node that applied them, which `statelog_records_lost` names: start it again unless it runs, and this node takes its snapshot once it has one.
+**Where its snapshot helps none of the logs that wait for one, the node leaves it where it is**, asks again less and less often, and goes on reading its other logs. So it is where another node re-anchored the log since the snapshot was taken, even if that node is stopped for good, or where the log lost records from its middle and the snapshot ends before them. `statelog_own_snapshot_not_put_back` gives the reason for each of these logs and the way on, and the log waits until you act. After a reanchor, `crewlet retention status` names what to do. Records lost from the middle come back with the node that applied them, which the same line names: start it again unless it runs, and this node takes its snapshot once it has one.
 
 While another data node is running, or nobody can tell whether one is, the node changes nothing either. Where its snapshot would help a log, fits, and would replace no last copy of a lost record, the same line names the node that runs; otherwise it gives that reason. Either wait until another node has a snapshot that the logs go on from, which this node then takes by itself, or run the command. A snapshot of its own that every log still goes on from is taken like another node's, in a fleet too.
 

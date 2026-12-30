@@ -2863,6 +2863,8 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `format` is the one form a value has at the app, in words, and `pattern` the same as a regular expression for JavaScript's `u` flag that the whole value has to match, so a form can mark a wrong one as its field is left. The engine writes `pattern` from the module's own, so that a browser reads it alike, and leaves it out where a browser reads one otherwise or could take very long over a wrong value. The save judges every value either way.
 
+`sent_to`, on a `secret`, lists the fields whose address it is sent to. A save or a check that changes such an address to another origin has to carry the secret again, as a value or another reference, and is `400 invalid_input` at the secret's `field` without it. `keys_of`, on a `url`, names the agents with a stored secret of their own that is sent to it. While it has any, a save or a check with another origin there takes `secrets.write`, as one with a credential does, and the settings route refuses it.
+
 `printed_by` names the field whose `public` block, run at the vendor, prints this value. Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
 
 `before`, on a `consent` requirement alone, is what a person does before they can sign in, where the app they would sign in as is not there yet: every part that is missing, by its label, and the connection whose form takes it when that is another one. It is absent once they can sign in.
@@ -7680,9 +7682,9 @@ own), on every page, empty for none.
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
       "left_outs": [
-        { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null,
-          "files": 1, "takes": 3, "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-          "newest": true } ],
+        { "path": ".claude/settings.json", "entry": "env.HTTPS_PROXY",
+          "why": "overrules_launch", "size": null, "files": 1, "takes": 3,
+          "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z", "newest": true } ],
       "unmerged": [
         { "path": "memory/release.md", "kind": "memory", "digest": "<sha-256>",
           "size": 398, "turn_id": "<turn>", "read": { "…": "as an entry's" },
@@ -7713,11 +7715,12 @@ the first eight named and the rest counted in `more_authors` (counted up to 56,
 (`outside`), and whether it read web content nothing attributes (`web`). A
 harness's `left_outs` is what its jobs' takes left out, kept on the log beside
 its files so it outlives its run and the seat's next take: one line for each
-file and reason, however many of the newest 64 takes that left anything out name
-it. Lines are in the order those takes were applied, the newest first. It is
+file, or entry of one, and reason, however many of the newest 64 takes that left
+anything out name it. Lines are in the order those takes were applied, the newest first. It is
 empty where none left anything out, and `null` where it is not known: the data
 node that answered runs a build that does not say. Each has the file's `path`,
-`why` it was left out (the reasons are [the
+the `entry` left out of a file the rest of which was taken, such as one setting
+(absent for the file), `why` it was left out (the reasons are [the
 take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), how many `takes` left it out, the last such
 take's turn (`turn_id`) and when the log recorded that take (`at`), which may be
@@ -9954,7 +9957,8 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       "failed": {"count": 0, "first": []},
       "lost": {"count": 0, "first": []},
       "ended": null
-    }
+    },
+    "emptying": null
   }
 }
 ```
@@ -9974,6 +9978,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `fleet` | The last change of those: its `tag`, for the `If-Match` of the next one and the answer's `ETag` too, `by` whom, and `at` when, `""` and `null` where nobody ever made one. `null` where the store that keeps them can't be read, and then `fleet_error` says so |
 | `files` | [Where the company's files are](../concepts/object-store.md#one-store-per-fleet), `null` where that can't be read. `in` is the store that new ones go into, `also` each other that may still hold some, and `next` the one they are to go into once every node has it open, `""` for none, each named as `backend` in [`GET /fleet`](#get-fleet)'s `objects` is. `given_up` is each of `also` that somebody [gave up](#post-objectsgive-up). `count` is how many there are and what they take, `null` before anybody counted. `met`, `since` and `waits` say how far they are as they do of a setting, and `goes_by` whether what they wait for is over by itself before long |
 | `files.pass` | What the node that moves them has found on its way through all that the stores hold, or found last (`ended`): what was there already (`held`), what it `copied`, what no store gives back whole (`damaged`), what it couldn't copy and tries again (`failed`), and what no store had any more (`lost`), with the `first` of each. `null` before the first time |
+| `files.emptying` | What they [left behind](../concepts/object-store.md#moving-the-files-to-a-bucket) in the fleet's own bucket: how much there is in it (`bytes`), `from` when on it is deleted, and in `waits` what keeps it there for longer, `""` for nothing. `null` where nothing is left there |
 
 **Takes `admin`.** The node that answers says it of its own release. No cache keeps an answer (`Cache-Control: no-store`).
 
