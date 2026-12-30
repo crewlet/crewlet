@@ -72,8 +72,9 @@ func events(body io.Reader, hear func(event)) error {
 
 // follow hands each message of the stream body to hear until finished, taking
 // the stream up again after its last event where it ends before that. A server
-// that numbers no events has nothing to take up.
-func (r *Relay) follow(ctx context.Context, body io.Reader, hear func([]byte), finished func() bool) error {
+// that numbers no events has nothing to take up. in is the session the stream belongs to, WHICHEVER THE RELAY IS IN BY THEN:
+// one begun meanwhile knows nothing of it.
+func (r *Relay) follow(ctx context.Context, in *session, body io.Reader, hear func([]byte), finished func() bool) error {
 	after, wait := "", time.Duration(0)
 	for tries := 1; ; tries++ {
 		ended := events(body, func(e event) {
@@ -95,7 +96,7 @@ func (r *Relay) follow(ctx context.Context, body io.Reader, hear func([]byte), f
 		case after == "":
 			return errors.New("it ended its reply without one")
 		}
-		a, err := r.again(ctx, after, wait, &tries)
+		a, err := r.again(ctx, in, after, wait, &tries)
 		if err != nil {
 			return err
 		}
@@ -106,7 +107,7 @@ func (r *Relay) follow(ctx context.Context, body io.Reader, hear func([]byte), f
 
 // again takes a stream up after the event after, waiting wait or, where the
 // server states none, longer each time; tries counts on over the attempts.
-func (r *Relay) again(ctx context.Context, after string, wait time.Duration, tries *int) (*http.Response, error) {
+func (r *Relay) again(ctx context.Context, in *session, after string, wait time.Duration, tries *int) (*http.Response, error) {
 	for ; ; *tries++ {
 		if *tries > resumes {
 			return nil, errors.New("the connection broke in the middle of its reply and could not be taken up again")
@@ -114,7 +115,7 @@ func (r *Relay) again(ctx context.Context, after string, wait time.Duration, tri
 		if !pause(ctx, cmp.Or(wait, backoff.Doubling(max(*tries, 1), firstPause, longestPause))) {
 			return nil, ctx.Err()
 		}
-		a, err := r.get(ctx, after)
+		a, err := r.get(ctx, in, after)
 		if err != nil {
 			continue
 		}
