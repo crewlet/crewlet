@@ -42,7 +42,7 @@ func (row memoryStore) scopeDirs(paths Paths, places map[string]string) []string
 // in a box whose placed scopes places names ([memoryStore.scopeDirs]).
 func (s memoryScope) dirs(root string, places map[string]string) []string {
 	var out []string
-	if s.Around != nil {
+	if s.Around {
 		return out
 	}
 	if s.Place == nil {

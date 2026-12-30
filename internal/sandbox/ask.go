@@ -323,6 +323,6 @@ func (r PendingRun) AskedBy(launch string) bool {
 func withoutQuestion(r PendingRun) PendingRun {
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.Branch = "", "", nil, "", ""
 	r.HeldCall, r.HarnessPrompt, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil, nil
-	r.Questions = nil
+	r.Questions, r.MeetBeside = nil, nil
 	return r
 }

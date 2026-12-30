@@ -53,7 +53,7 @@ func releaseFor(run PendingRun, failed failure, hold *Refusal) Release {
 		Launch: run.LaunchID, To: claimedFrom(run), Charge: run.Charge,
 		Published: run.Launch.Published, CollectFailedAt: failed.collectFailed, ResumeFailedAt: failed.resumeFailed,
 		SeenOver: !failed.collectFailed.IsZero() && !run.ClaimedUnreached,
-		Clock:    failed.clock, ResumeBackedOff: failed.backedOff,
+		Clock:    failed.clock, ResumeBackedOff: failed.backedOff, MeetLetGo: failed.meetLetGo,
 		Collected: run.Collected, CollectedAt: run.Launch.CollectedAt, BoxAnswered: run.BoxAnswered,
 		HarnessEnd: run.BoxHarnessEnd, Fence: fenceOf(run), Hold: hold,
 	}

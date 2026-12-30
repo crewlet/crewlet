@@ -69,29 +69,37 @@ func readClaudeSeeded(t *testing.T) claudeSeeded {
 // each by its kind and with its executable bit, and one the run deletes is gone from it.
 // NEVER WHAT CLAUDE CODE'S OWN CLOUD RUNNER LEAVES OUT of the folder it seeds a session
 // with, which no take names either, a closed directory of theirs among them: every run
-// leaves its sessions, its caches and its sign-in there.
+// leaves its sessions, its caches and its sign-in there. Nor is a skill of a repository's,
+// which the run's script copied there and a killed run left.
 //
-// Mutations, each red: drop the folder's scope; keep every file of it as configuration;
-// drop a name from the scope's own; walk its own directories, which the closed one fails.
+// Mutations, each red: drop the folder's scope, or its skills'; keep every file of it as
+// configuration; drop a name from either's own; walk its own directories, which the closed one
+// fails; take a copied skill for the seat's.
 func TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox(t *testing.T) {
 	t.Parallel()
 	r, box, dir := folderBox(t)
 	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-	config, words := executorkeep.FileConfig, executorkeep.FileInstructions
+	config, words, skill := executorkeep.FileConfig, executorkeep.FileInstructions, executorkeep.FileSkill
 	seats := map[string]executorkeep.FileKind{"CLAUDE.md": words, "rules/go/tests.md": words, "agents/reviewer.md": config,
 		"commands/ship.md": config, "output-styles/short.md": config, "workflows/check.js": config, "hooks/format.sh": config,
 		"statusline.sh": config, "keybindings.json": config, "extra/deep/imported.md": config, "SKILL.md": config,
-		"hooks/.lib/common.sh": config, "hooks/cache/seen.txt": config}
+		"hooks/.lib/common.sh": config, "hooks/cache/seen.txt": config, "skills/mine/SKILL.md": skill,
+		"skills/mine/scripts/run.sh": skill, "skills/.quiet one/SKILL.md": skill, "skills/lint/SKILL.md": skill,
+		"skills/lint/.trash/seen": skill}
 	for rel := range seats {
 		put(t, dir, rel, "of "+rel+"\n")
 	}
 	for _, rel := range slices.Concat(readClaudeSeeded(t).LeftOut, []string{"settings.json", "settings.local.json",
-		"plugins/cache/m/p/1/plugin.json", "skills/mine/SKILL.md", "rm-guard/0a1b2c/rm", "hooks/__pycache__/format.pyc",
-		"skills" + copyLists + "/repo:s", "skills" + heldShared + ".d/0a1b", "skills" + heldShared + ".lock"}) {
+		"plugins/cache/m/p/1/plugin.json", "rm-guard/0a1b2c/rm", "hooks/__pycache__/format.pyc", "skills/mine/__pycache__/x.pyc",
+		"skills/repo:lint/SKILL.md", "skills" + heldShared + ".d/0a1b", "skills" + heldShared + ".lock"}) {
 		put(t, dir, rel, "{}\n")
 	}
-	if err := os.Chmod(filepath.Join(dir, "hooks/format.sh"), 0o700); err != nil {
-		t.Fatal(err)
+	put(t, dir, "skills"+copyLists+"/repo:lint", copyListOf("f SKILL.md", "{}\n"))
+	runs := []string{"hooks/format.sh", "skills/mine/scripts/run.sh"}
+	for _, rel := range runs {
+		if err := os.Chmod(filepath.Join(dir, rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	put(t, dir, "sessions/closed/f", "x")
 	opened := closeDir(t, filepath.Join(dir, "sessions/closed"))
@@ -100,7 +108,7 @@ func TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox(t *testing.T) {
 	delete(got, claudeUserAgentStored+"/a/MEMORY.md") // a memory, by its own scope
 	for rel, kind := range seats {
 		c, ok := got[inFolder(rel)]
-		if delete(got, inFolder(rel)); !ok || c.Kind != kind || c.Executable != (rel == "hooks/format.sh") {
+		if delete(got, inFolder(rel)); !ok || c.Kind != kind || c.Executable != slices.Contains(runs, rel) {
 			t.Errorf("%s came back %v, as %q, executable %v; want it as %q", rel, ok, c.Kind, c.Executable, kind)
 		}
 	}
@@ -111,42 +119,48 @@ func TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox(t *testing.T) {
 	mem := &sandbox.HarnessMemory{}
 	for rel := range seats {
 		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: inFolder(rel), Content: "of " + rel + "\n",
-			Executable: rel == "hooks/format.sh"})
+			Executable: slices.Contains(runs, rel)})
 	}
 	r, box, dir = folderBox(t)
 	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
 	for rel := range seats {
 		info, err := os.Stat(filepath.Join(dir, rel))
-		if err != nil || readBoxFile(dir, rel) != "of "+rel+"\n" || info.Mode()&0o100 != 0 != (rel == "hooks/format.sh") {
+		if err != nil || readBoxFile(dir, rel) != "of "+rel+"\n" || info.Mode()&0o100 != 0 != slices.Contains(runs, rel) {
 			t.Errorf("in the next box %s holds %q (%v)", rel, readBoxFile(dir, rel), err)
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, "agents/reviewer.md")); err != nil {
+	gone := map[string]executorkeep.FileKind{"agents/reviewer.md": config, "skills/lint/SKILL.md": skill, "skills/lint/.trash/seen": skill}
+	if err := errors.Join(os.Remove(filepath.Join(dir, "agents/reviewer.md")), os.RemoveAll(filepath.Join(dir, "skills/lint"))); err != nil {
 		t.Fatal(err)
 	}
 	got, left = taken(t, r, box)
-	if c := got[inFolder("agents/reviewer.md")]; len(got) != 1 || !c.Removed() || c.Kind != config || !left.Empty() {
-		t.Errorf("the agent the run deleted came back as %+v, beside %v, left out %+v; want its removal alone", c, keysOf(got), left)
+	for rel, kind := range gone {
+		if c := got[inFolder(rel)]; !c.Removed() || c.Kind != kind {
+			t.Errorf("%s, which the run deleted, came back as %+v, want its removal", rel, c)
+		}
+	}
+	if len(got) != len(gone) || !left.Empty() {
+		t.Errorf("the take hands back %v and leaves out %+v, want the removals alone", keysOf(got), left)
 	}
 }
 
 // THE FOLDER'S OWN NAMES ARE THE CLOUD RUNNER'S: everything its session is seeded with is
-// the seat's here, but the settings, plugins and skills, which are no files kept whole, the
-// guard each session writes anew, and what a program fetches or makes again; and nothing it
-// leaves out is.
+// the seat's here, but the settings and plugins, which are no files kept whole, the guard
+// each session writes anew, and what a program fetches or makes again; and nothing it leaves
+// out is.
 //
-// Mutations, each red: drop a name from the scope's own; add one the runner copies; let a
-// `*` stand inside one, which find reads past a directory.
+// Mutations, each red: drop a name from the scope's own; add one the runner copies; give the
+// folder what is its skills' own; let a `*` stand inside one, which find reads past a directory.
 func TestTheFoldersOwnNamesAreTheCloudRunners(t *testing.T) {
 	t.Parallel()
 	seeded := readClaudeSeeded(t)
 	row, _ := memoryOf(ClaudeCodeName)
 	paths := Paths{Home: "/home/crewlet"}
-	apart := []string{"settings.json", "settings.local.json", "plugins", "skills", "rm-guard", "node_modules",
+	apart := []string{"settings.json", "settings.local.json", "plugins", "rm-guard", "node_modules",
 		"notes/venv", "hooks/.git", "hooks/__pycache__"}
 	seats := func(rel string) bool {
 		s, in := row.scopeOf(paths, inFolder(rel))
-		return in && s.Around != nil
+		return in && s.Folder != nil // a memory below the folder is one by its own scope
 	}
 	for _, rel := range seeded.LeftOut {
 		if seats(rel) {
@@ -158,7 +172,7 @@ func TestTheFoldersOwnNamesAreTheCloudRunners(t *testing.T) {
 			t.Errorf("%s is the seat's: %v; want %v, as Claude Code's own cloud runner seeds a session with it", rel, held, !held)
 		}
 	}
-	for _, own := range claudeFolderScope.Around.Own {
+	for _, own := range slices.Concat(claudeFolderScope.Folder.Own, claudeSkillsScope.Folder.Own) {
 		if name, anywhere := strings.CutPrefix(own, "**/"); strings.Contains(strings.TrimSuffix(name, "*"), "*") ||
 			anywhere && strings.Contains(name, "/") {
 			t.Errorf("%s is no name find and the engine read alike", own)
@@ -351,8 +365,9 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 	}
 	last := launchMemory(t, r, box, folderOf(map[string]string{"agents/mine.md": "mine\n"}), sandbox.MemorySetup{Made: true})
 	theirs := map[string]string{".credentials.json": "{}", "projects/" + claudeProjectDir + "/s.jsonl": "{}",
-		"sessions/1.json": "{}", "settings.json": "{}", "skills/x/SKILL.md": "x", "plugins/store/p.json": "{}",
-		"skills" + copyLists + "/repo:s": copyListOf("f SKILL.md", "x"), "skills" + heldShared + ".d/another-run": "a host\n"}
+		"sessions/1.json": "{}", "settings.json": "{}", "skills/.trash/x/SKILL.md": "x", "plugins/store/p.json": "{}",
+		"skills" + copyLists + "/repo:s": copyListOf("f SKILL.md", "x"), "skills" + heldShared + ".d/another-run": "a host\n",
+		"skills/repo:s/SKILL.md": "x"}
 	for rel, content := range theirs {
 		put(t, dir, rel, content)
 	}
@@ -362,6 +377,8 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 	put(t, dir, "SKILL.md", hermesSkill("loose"))
 	put(t, dir, "deep/er/left.txt", "left\n")
 	put(t, dir, "agents/left.md", "left\n")
+	put(t, dir, "skills/left/SKILL.md", "left\n")
+	put(t, dir, "skills/left/node_modules/x/index.js", "left\n")
 	launchMemory(t, r, box, folderOf(map[string]string{"agents/next.md": "next\n"}), sandbox.MemorySetup{From: last})
 	for rel, content := range theirs {
 		if got := readBoxFile(dir, rel); got != content {
@@ -373,7 +390,7 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 			t.Errorf("the setup's %s holds %d bytes after the launch, want its %d", rel, len(got), len(content))
 		}
 	}
-	for _, rel := range []string{"SKILL.md", "deep", "agents/left.md", "agents/mine.md"} {
+	for _, rel := range []string{"SKILL.md", "deep", "agents/left.md", "agents/mine.md", "skills/left"} {
 		if _, err := os.Lstat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
 			t.Errorf("the launch left the last run's %s (%v)", rel, err)
 		}
@@ -447,62 +464,65 @@ func TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot(t *testing.T) {
 	}
 }
 
-// A FOLDER PAST WHAT A LISTING READS COSTS NOTHING BUT ITSELF: where the setup's is, it is
-// left alone and named, the notes are kept as ever and the box is taken again. WHERE THE
-// LAST RUN FILLED IT, no launch fails by it, but the box is not taken again, since what a
-// revert cannot list it cannot empty.
+// A FOLDER PAST WHAT A LISTING READS COSTS NOTHING BUT ITSELF, Claude Code's own or its skills':
+// where the setup's is, it is left alone and named, the notes are kept as ever and the box is
+// taken again. WHERE THE LAST RUN FILLED IT, no launch fails by it, but the box is not taken
+// again, since what a revert cannot list it cannot empty.
 //
 // Mutations, each red: call such a setup unknown; fail the launch; take the box again.
 func TestAFolderPastAListingCostsItselfAlone(t *testing.T) {
 	t.Parallel()
-	mem := folderOf(map[string]string{"agents/mine.md": "mine\n"})
-	mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a note\n"})
-	unknown := executorkeep.LeftOut{Path: claudeFolder, Why: executorkeep.LeftSetupUnknown, Config: true}
-	keepsTheNotes := func(t *testing.T, r *Runner, box sandbox.Sandbox, dir string) {
-		t.Helper()
-		if readBoxFile(dir, "projects/"+claudeProjectDir+"/memory/a.md") != "a note\n" || readBoxFile(dir, "agents/mine.md") != "" {
-			t.Errorf("the launch restored the note as %q and the agent as %q, want the note alone",
-				readBoxFile(dir, "projects/"+claudeProjectDir+"/memory/a.md"), readBoxFile(dir, "agents/mine.md"))
-		}
-		put(t, dir, "projects/"+claudeProjectDir+"/memory/b.md", "the run's\n")
-		if got, left := taken(t, r, box); !slices.Equal(keysOf(got), []string{cm + "b.md"}) ||
-			!slices.Equal(left.Files, []executorkeep.LeftOut{unknown}) {
-			t.Errorf("the take hands back %v and leaves out %+v, want the run's note and the folder named", keysOf(got), left)
-		}
-	}
-	t.Run("the setup's", func(t *testing.T) {
-		t.Parallel()
-		r, box, dir := folderBox(t)
-		fillMemory(t, filepath.Join(dir, "assets"), 9)
-		last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
-		keepsTheNotes(t, r, box, dir)
-		reverted, err := r.RevertSetup(t.Context(), box, last)
-		if err != nil || !slices.Equal(reverted.Unseen, []string{claudeFolder}) || len(reverted.Lost) != 0 {
-			t.Fatalf("the revert answers %+v (%v), want the folder unseen and nothing lost", reverted, err)
-		}
-		launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Reverted: reverted})
-		if readBoxFile(dir, "agents/mine.md") != "" || readBoxFile(dir, "assets/ref-8.md") == "" {
-			t.Error("the next launch in the kept box did not leave the folder alone")
-		}
-	})
-	t.Run("a run's", func(t *testing.T) {
-		t.Parallel()
-		r, box, dir := folderBox(t)
-		last := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-		if err := os.MkdirAll(filepath.Join(dir, "many"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		for i := range memoryListingMaxFiles + 1 {
-			if err := os.WriteFile(filepath.Join(dir, "many", strconv.Itoa(i)), nil, 0o600); err != nil {
-				t.Fatal(err)
+	for at, stored := range map[string]string{"": "agents/mine.md", "skills": "skills/mine/SKILL.md"} {
+		mem := folderOf(map[string]string{stored: "mine\n"})
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a note\n"})
+		folder := inFolder(at)
+		unknown := executorkeep.LeftOut{Path: folder, Why: executorkeep.LeftSetupUnknown, Config: at == ""}
+		keepsTheNotes := func(t *testing.T, r *Runner, box sandbox.Sandbox, dir string) {
+			t.Helper()
+			if note, file := readBoxFile(dir, "projects/"+claudeProjectDir+"/memory/a.md"), readBoxFile(dir, stored); note != "a note\n" || file != "" {
+				t.Errorf("the launch restored the note as %q and %s as %q, want the note alone", note, stored, file)
+			}
+			put(t, dir, "projects/"+claudeProjectDir+"/memory/b.md", "the run's\n")
+			if got, left := taken(t, r, box); !slices.Equal(keysOf(got), []string{cm + "b.md"}) ||
+				!slices.Equal(left.Files, []executorkeep.LeftOut{unknown}) {
+				t.Errorf("the take hands back %v and leaves out %+v, want the run's note and the folder named", keysOf(got), left)
 			}
 		}
-		if _, err := r.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
-			t.Errorf("the revert of a folder it could not empty answers %v, want %v", err, sandbox.ErrSetupUnknown)
-		}
-		launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
-		keepsTheNotes(t, r, box, dir)
-	})
+		t.Run(folder+", the setup's", func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := folderBox(t)
+			fillMemory(t, filepath.Join(dir, at, "assets"), 9)
+			last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			keepsTheNotes(t, r, box, dir)
+			reverted, err := r.RevertSetup(t.Context(), box, last)
+			if err != nil || !slices.Equal(reverted.Unseen, []string{folder}) || len(reverted.Lost) != 0 {
+				t.Fatalf("the revert answers %+v (%v), want the folder unseen and nothing lost", reverted, err)
+			}
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Reverted: reverted})
+			if readBoxFile(dir, stored) != "" || readBoxFile(dir, filepath.Join(at, "assets/ref-8.md")) == "" {
+				t.Error("the next launch in the kept box did not leave the folder alone")
+			}
+		})
+		t.Run(folder+", a run's", func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := folderBox(t)
+			last := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			many := filepath.Join(dir, at, "many")
+			if err := os.MkdirAll(many, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for i := range memoryListingMaxFiles + 1 {
+				if err := os.WriteFile(filepath.Join(many, strconv.Itoa(i)), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+				t.Errorf("the revert of a folder it could not empty answers %v, want %v", err, sandbox.ErrSetupUnknown)
+			}
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
+			keepsTheNotes(t, r, box, dir)
+		})
+	}
 }
 
 // A STORED FILE NO LAUNCH CAN WRITE FAILS NONE, and stands: one whose path is a directory of
@@ -534,8 +554,9 @@ func TestAStoredFileNoLaunchCanWriteFailsNone(t *testing.T) {
 	}
 }
 
-// A SCOPE AROUND OTHERS IS ITS ROW'S LAST, shared and placed nowhere else: a path is the
-// first scope's that holds it, so one before another would take the other's files.
+// A FOLDER AROUND OTHERS IS ITS ROW'S LAST: a path is the first scope's that holds it, so one
+// before another would take the other's files. And every folder is shared, a directory, and
+// placed nowhere else.
 //
 // Mutation: put it first in its row.
 func TestAScopeAroundOthersComesLast(t *testing.T) {
@@ -543,15 +564,24 @@ func TestAScopeAroundOthersComesLast(t *testing.T) {
 	around := 0
 	for name, row := range harnessMemory {
 		for i, s := range row.Scopes {
-			if s.Around == nil {
+			if s.Folder == nil {
+				if s.Around {
+					t.Errorf("%s's scope %s is around others and no folder", name, s.stored())
+				}
 				continue
 			}
-			if around++; i != len(row.Scopes)-1 || !s.Shared || s.placed() || s.File || s.WorkspaceRepo {
-				t.Errorf("%s's scope around others is number %d of %d: %+v", name, i+1, len(row.Scopes), s)
+			if !s.Shared || s.placed() || s.File || s.WorkspaceRepo {
+				t.Errorf("%s's folder %s is not a shared directory where its harness is told: %+v", name, s.stored(), s)
+			}
+			if !s.Around {
+				continue
+			}
+			if around++; i != len(row.Scopes)-1 {
+				t.Errorf("%s's folder around others is number %d of %d", name, i+1, len(row.Scopes))
 			}
 		}
 	}
 	if around == 0 {
-		t.Fatal("no row has a scope around others: the sweep reads nothing")
+		t.Fatal("no row has a folder around others: the sweep reads nothing")
 	}
 }

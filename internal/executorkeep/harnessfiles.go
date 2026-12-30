@@ -81,6 +81,28 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// KeptAsOne parts files, in the order a set is filled in, into what the set has room for or not
+// as one: each skill's among them, where the first of them stands, and every other alone. HALF
+// OF A SKILL IS NONE: its text names a script that is not there. Of is a file's path and kind,
+// and holds whether there is a file at a path, a skill's own being one the turn may have left
+// as it was ([SkillDir]).
+func KeptAsOne[F any](files []F, of func(F) (string, FileKind), holds func(p string) bool) [][]F {
+	out, at := make([][]F, 0, len(files)), map[string]int{} // each skill's place in out, by its directory
+	for i, f := range files {
+		if p, kind := of(f); kind == FileSkill {
+			if dir, ok := SkillDir(p, holds); ok {
+				if n, seen := at[dir]; seen {
+					out[n] = append(out[n], f)
+					continue
+				}
+				at[dir] = len(out)
+			}
+		}
+		out = append(out, files[i:i+1:i+1])
+	}
+	return out
+}
+
 // Together is a store files of a turn's memory mean nothing without: its path,
 // the digest of it as the turn left it, "" for none there, and With, those
 // files, each a file's path or a directory's for all under it. They name what
@@ -175,10 +197,10 @@ const (
 	// MiB), half of which this leaves to the rows' metadata at their caps; it
 	// is a forty-seventh of the session a launch already restores
 	// ([SessionKeptMaxBytes]), and what about 900 session rows of a seat put
-	// in every data node's estate at two KiB each. It holds about a hundred
-	// skills of Hermes Agent's typical size (its 185 shipped skills: median 14
-	// to 20 KB, p90 120 to 140 KB, measured on 0.23.3). Reaching it, an apply
-	// keeps what fits and names the rest ([LeftOut]).
+	// in every data node's estate at two KiB each. The three quarters skills may
+	// take ([SetRoom]) hold about ninety of Hermes Agent's typical size (its 185
+	// shipped skills: median 14 to 20 KB, p90 120 to 140 KB, measured on 0.23.3).
+	// Reaching it, an apply keeps what fits and names the rest ([LeftOut]).
 	HarnessSetMaxBytes = 2 << 20
 
 	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each a row and
@@ -503,7 +525,7 @@ const (
 
 	// LeftOverSet is a file the set's bytes ([HarnessSetMaxBytes]), files
 	// ([HarnessSetMaxFiles]) or entries ([HarnessSetMaxEntries]) had no room
-	// left for.
+	// left for, or one of a skill they had none for whole ([KeptAsOne]).
 	LeftOverSet LeftOutReason = "over_set"
 
 	// LeftNoRoom is a change the record had no room for with every file's
@@ -564,7 +586,8 @@ const (
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
-	// One a run made a link into a checkout, or around one, is not taken.
+	// One a run made a link into a checkout, or around one, is not taken, nor is
+	// a skill a run linked from the checkout of one of its repositories.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
 	// LeftNeverCarried is a path inside what the take carries (a skill's directory,
@@ -590,20 +613,22 @@ const (
 	// stands where it was, or one of those hides it from above. At a launch it
 	// is neither restored nor taken. At a take the files the listing did reach
 	// are taken, none of a directory past its share behind a link, and no file
-	// is read as deleted.
+	// is read as deleted. Of skills a run linked in, those past as many as a
+	// take reads through.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
 	// the box's home: a mount or a place they chose, maybe shared with more
 	// than the seat, which the seat's set, kept by paths under the home, does
 	// not name. It is neither restored nor taken, and the stored copy stands.
+	// Or a skill a run linked from there, whose files are not taken.
 	LeftOutsideHome LeftOutReason = "outside_home"
 
 	// LeftHoldsHarnessFiles is a memory directory a person's setting, or a
 	// link a run left in its place, put at or around the harness's other files
 	// (the home, its configuration directory, its sessions, credentials or
 	// settings, or another scope the seat carries): carrying it would carry
-	// them, so it is neither restored nor taken.
+	// them, so it is neither restored nor taken. Or a skill that is a link there.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
@@ -774,25 +799,35 @@ func (r Room) plus(of Room, n int) Room {
 	return Room{Files: r.Files + n*of.Files, Bytes: r.Bytes + int64(n)*of.Bytes, Entries: r.Entries + n*of.Entries}
 }
 
-// within reports whether r is no more than one part in parts of a set's bounds.
-func (r Room) within(parts int) bool {
-	return parts*r.Files <= HarnessSetMaxFiles && int64(parts)*r.Bytes <= HarnessSetMaxBytes &&
-		parts*r.Entries <= HarnessSetMaxEntries
+// within reports whether r is no more than quarters of a set's bounds.
+func (r Room) within(quarters int) bool {
+	return setQuarters*r.Files <= quarters*HarnessSetMaxFiles &&
+		setQuarters*r.Bytes <= int64(quarters)*HarnessSetMaxBytes &&
+		setQuarters*r.Entries <= quarters*HarnessSetMaxEntries
 }
 
-// configParts is how much of a set may be its harness's configuration ([FileConfig]):
-// one part in two, so a folder a run fills with scripts leaves the seat's notes and
-// skills the other half, whichever came first. A person's own folder holds some tens
-// of such files, a few KB each.
-const configParts = 2
+// How much of a set, in quarters, its harness's configuration ([FileConfig]) may take, and
+// how much its skills and configuration together, WHICHEVER CAME FIRST. A person's own folder
+// holds some tens of configuration files, a few KB each. Skills come by the pack: one command
+// installs a public one of 19 in 478 files, past all of a set (github.com/anthropics/skills,
+// counted in December 2026). A skill can be installed again, where a note is what a run
+// learned: so notes and instructions keep a quarter, eighty files and half a mebibyte.
+const (
+	setQuarters    = 4
+	configQuarters = 2
+	skillQuarters  = 3
+)
 
-// SetRoom is what a set's files take of its bounds, and what of that is its harness's
-// configuration. Its zero is an empty set's.
-type SetRoom struct{ all, config Room }
+// SetRoom is what a set's files take of its bounds, what of that is its harness's
+// configuration, and what its skills and configuration. Its zero is an empty set's.
+type SetRoom struct{ all, skills, config Room }
 
 // Add counts n more files of kind that take of each, or fewer where n is negative.
 func (r *SetRoom) Add(kind FileKind, of Room, n int) {
 	r.all = r.all.plus(of, n)
+	if kind == FileSkill || kind == FileConfig {
+		r.skills = r.skills.plus(of, n)
+	}
 	if kind == FileConfig {
 		r.config = r.config.plus(of, n)
 	}
@@ -801,7 +836,8 @@ func (r *SetRoom) Add(kind FileKind, of Room, n int) {
 // Fits reports whether a set of r has room for a file of kind that takes of.
 func (r SetRoom) Fits(kind FileKind, of Room) bool {
 	r.Add(kind, of, 1)
-	return r.all.within(1) && (kind != FileConfig || r.config.within(configParts))
+	return r.all.within(setQuarters) && (kind != FileSkill && kind != FileConfig || r.skills.within(skillQuarters)) &&
+		(kind != FileConfig || r.config.within(configQuarters))
 }
 
 // LeftFor is why c, not kept for why, is named: a state file for being one,

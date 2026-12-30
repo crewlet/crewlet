@@ -4,7 +4,10 @@ import (
 	"context"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -26,13 +29,13 @@ func (s *runSteers) openHeard(turnID string, asked *sandbox.AskedRun, told *runn
 	told.Meet.Heard, told.Meet.Unopened = &w, false
 }
 
-// hearInMeet carries run, parked in a meet, on with h: what carries it on
-// written on its record ([sandbox.PendingStore.HearInMeet]), then its seat's
-// watch woken ([Engine.watchWaits]), which delivers the carry-on and delivers
-// it again at each backstop until the holder claims it ([Engine.answerWaits]).
-// So once the write lands the message is the run's, whatever the delivery
-// does next, and the run's wait comes off the meet's record. HeardBefore
-// wakes the watch too: the delivery may be the step that was lost.
+// hearInMeet carries run, parked in a meet or on a person's question with a meet to go
+// on in, on with h: what carries it on written on its record
+// ([sandbox.PendingStore.HearInMeet]), then its seat's watch woken ([Engine.watchWaits]),
+// which delivers the carry-on and delivers it again at each backstop until the holder
+// claims it ([Engine.answerWaits]). So once the write lands the message is the run's,
+// whatever the delivery does next, and the run's wait comes off the meet's record.
+// HeardBefore wakes the watch too: the delivery may be the step that was lost.
 func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.PendingRun,
 	h sandbox.Hearing) (sandbox.HeardOutcome, error) {
 
@@ -46,6 +49,51 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 		}
 	}
 	return outcome, err
+}
+
+// goOnUnread carries run, just parked on a person's question, on in the meets a message
+// of which its job ended without reading: the brief of its next job tells those
+// ([sandbox.PendingRun.BriefWakes]), and only the person's answer would open that job, days
+// away perhaps, while the meets wait. One that may not go on now leaves them, and why
+// ([Engine.meetMayCarryOn]).
+func (e *Engine) goOnUnread(ctx context.Context, run sandbox.PendingRun) {
+	unread := e.runSteers.unreadMeets(run)
+	if len(unread) == 0 || !run.HearsBesideQuestion() {
+		return
+	}
+	if why := e.meetMayCarryOn(ctx, run); why != "" {
+		for _, id := range unread {
+			e.leaveMeetAs(ctx, run, id, why)
+			e.meetOverFor(ctx, run, id)
+		}
+		return
+	}
+	outcome, err := e.hearInMeet(ctx, run.AgentHandle, run, sandbox.Hearing{Launch: run.LaunchID, Meet: unread[0]})
+	if err != nil {
+		log.WarnContext(ctx, "meet_unread_not_gone_on_with", "seat", run.AgentHandle, "turn_id", run.TurnID,
+			"meet", unread[0].String(), "outcome", string(outcome), "error", err.Error(),
+			"detail", "the run waits for its person with a meet's message unread, until the meet's next message "+
+				"or the answer")
+	}
+}
+
+// unreadMeets is each meet run is in whose member's message its record holds that no step
+// read, oldest first.
+func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
+	var in []uuid.UUID
+	for _, n := range run.Steer.Notes {
+		if !n.Waiting() {
+			continue
+		}
+		for _, w := range s.openWakes(run.TurnID, n) {
+			id, err := uuid.Parse(w.Meet)
+			if err == nil && w.Relation != steer.RelationEngine && slices.Contains(run.Meets, id) &&
+				!slices.Contains(in, id) {
+				in = append(in, id)
+			}
+		}
+	}
+	return in
 }
 
 // mailCarriesOn carries every run of listed that waits in a meet, parked or its job

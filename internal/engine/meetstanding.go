@@ -78,10 +78,13 @@ func (e *Engine) memberDoing(ctx context.Context, in uuid.UUID, p meet.Participa
 		return builtin.MeetDoingStart
 	case !found, run.Ending != nil:
 		return builtin.MeetDoingEnded
-	case run.MeetWait != nil && run.MeetWait.Meet == in && p.Unread > 0:
-		return builtin.MeetDoingStart // CARRIED ON by what was said to it since it parked.
+	case p.Unread > 0 && (run.MeetWait != nil && run.MeetWait.Meet == in || run.HearsBesideQuestion()),
+		run.MeetBeside.Over(), run.Status == sandbox.StatusAnswered:
+		return builtin.MeetDoingStart // CARRIED ON by what was said to it since it parked, or by its answer.
 	case run.MeetWait != nil && run.MeetWait.Meet == in:
 		return builtin.MeetDoingWaitHere
+	case run.HearsBesideQuestion():
+		return builtin.MeetDoingWaitPerson
 	case run.MeetWait != nil, run.WaitsFor != nil, !slices.Contains(sandbox.Holding, run.Status):
 		return builtin.MeetDoingWaitElsewhere
 	}
@@ -103,7 +106,7 @@ func (e *Engine) meetWorks(ctx context.Context, m meet.Meet) bool {
 // may: nothing is refused or closed on a silence.
 func (e *Engine) runSpeaks(ctx context.Context, carried uuid.UUID, p meet.Participant) bool {
 	switch e.memberDoing(ctx, carried, p) {
-	case builtin.MeetDoingEnded, builtin.MeetDoingWaitElsewhere:
+	case builtin.MeetDoingEnded, builtin.MeetDoingWaitPerson, builtin.MeetDoingWaitElsewhere:
 		return false
 	}
 	return true

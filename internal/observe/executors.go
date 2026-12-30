@@ -101,11 +101,15 @@ func (r *SandboxReconciler) Stop() {
 //
 // A run whose status is not one a live entry carries is left out: `resumed` is a
 // run whose turn has already taken its result back, so it is over rather than
-// in flight.
+// in flight. BUT ONE BETWEEN TWO JOBS WITH ITS QUESTION STILL PUT waits, as the
+// person it asked sees it.
 func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 	out := make([]livestate.ExecutorRecord, 0, len(runs))
 	for _, run := range runs {
 		status := livestate.ExecutorStatus(run.Status)
+		if run.Status == sandbox.StatusResumed && run.QuestionWaits() {
+			status = livestate.ExecutorAwaiting
+		}
 		if !status.Valid() {
 			continue
 		}
@@ -136,7 +140,9 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 		// A RUNNING RUN'S QUESTION is a person's to answer only once it is put
 		// and while it is unanswered (ADR-0213): one recorded on its way to a
 		// park, or answered and not yet taken, waits on nobody.
-		entry.QuestionWaits = run.QuestionWaits()
+		if entry.QuestionWaits = run.QuestionWaits(); entry.QuestionWaits {
+			entry.AskedIn = run.QuestionJob()
+		}
 		if status == livestate.ExecutorRunning && !run.AwaitsHeldAnswer(run.LaunchID) {
 			entry.Question, entry.QuestionContext, entry.Decision, entry.Audience = "", "", nil, ""
 			entry.Questions, entry.AudienceHandles = nil, nil

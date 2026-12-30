@@ -97,7 +97,7 @@ func (t *answerExecutor) Parameters() map[string]any {
 			},
 			"launch_id": map[string]any{
 				"type": "string",
-				"description": "The run's `launch_id` there, read with the question: one that has since asked " +
+				"description": "The run's `asked_in` there, read with the question: one that has since asked " +
 					"another refuses the answer.",
 			},
 			"choice": map[string]any{
@@ -154,7 +154,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	launchID := strings.TrimSpace(argString(args, "launch_id"))
 	if launchID == "" {
 		return failed(AnswerExecutorTool + " needs a `launch_id`: the question you are answering, " +
-			"the executor's `launch_id` read with it on the executors board."), nil
+			"the executor's `asked_in` read with it on the executors board."), nil
 	}
 	given, err := readAnswer(args)
 	if err != nil {
@@ -195,7 +195,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		// and is never told as an answer the executor resumes with (ADR-0114).
 		recorded := t.deps.Desk.Answered(run)
 		by := recorded.By
-		if _, isRefusal := run.Refused(); !isRefusal && launchID == run.LaunchID &&
+		if _, isRefusal := run.Refused(); !isRefusal && run.NamesQuestion(launchID) &&
 			given.is(recorded, actor) {
 			// THIS PERSON'S OWN ANSWER, LANDED: a retry of a press whose
 			// answer was lost is told it was recorded, and nothing is sent.
@@ -224,7 +224,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	// The question the person read: a run that moved on since must not take
 	// an answer, or a choice by id, given to one it no longer asks.
-	if launchID != run.LaunchID {
+	if !run.NamesQuestion(launchID) {
 		return toPerson(refused(tools.RefusalStaleVersion, fmt.Sprintf("The executor of "+
 			"turn %s has moved on to another question since the one you answered (launch "+
 			"%s): read its question again on the executors board and answer that one. "+
@@ -252,8 +252,8 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		Answer: given.words, Choice: given.choice, Answers: given.answers, AnsweredBy: actor.Handle,
 		AnsweredByKind: string(actor.Kind),
 		OperatorID:     actor.OperatorID,
-		// The run resumes with the answer only while it still waits on this.
-		LaunchID: run.LaunchID,
+		// The run takes the answer only while it still waits on this.
+		LaunchID: run.QuestionJob(),
 	}
 	outcome := statelog.OutcomePending
 	answerID, err := t.deps.Desk.Deliver(ctx, delivered)
@@ -277,7 +277,7 @@ func answerReceipt(ctx context.Context, turn *turnctx.Turn, actor Actor, run san
 		"turn_id": run.TurnID, "agent_handle": handle,
 		"question": run.Question, "outcome": string(outcome),
 		// With answer_id, what the run's record is read against.
-		"launch_id": run.LaunchID,
+		"launch_id": run.QuestionJob(),
 	}
 	if answerID != uuid.Nil {
 		result["answer_id"] = answerID.String()

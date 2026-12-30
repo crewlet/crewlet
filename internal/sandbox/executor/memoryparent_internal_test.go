@@ -391,7 +391,7 @@ func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
 			by: `"` + claudeMemoryOverride + `"`},
 		"the remote directory": {settings: `{"env":{"` + claudeRemoteMemory + `":"` + theirs + `/r"}}`,
 			by: `"` + claudeRemoteMemory + `"`},
-		"a link alone": {scopes: []string{claudeUserAgentStored, claudeFolder}},
+		"a link alone": {scopes: []string{claudeUserAgentStored + `","` + claudeSkillsScope.Dir, claudeFolder}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, box, _ := memoryBox(t)

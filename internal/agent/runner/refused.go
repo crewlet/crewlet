@@ -68,7 +68,7 @@ func (r *Refused) continuation(provenance.Boundary) string { return r.Reseed() }
 func (r *Refused) reseed(provenance.Boundary) string       { return r.Reseed() }
 func (r *Refused) tellsHeld() (id, tool string)            { return "", "" }
 func (r *Refused) tellsCalled() []types.CallReturned       { return nil }
-func (r *Refused) lead() *sandbox.Lead                     { return nil }
+func (r *Refused) leads() []*sandbox.Lead                  { return nil }
 func (r *Refused) keeps() bool                             { return false }
 func (r *Refused) branch() string                          { return "" }
 func (r *Refused) refusal() error                          { return nil }

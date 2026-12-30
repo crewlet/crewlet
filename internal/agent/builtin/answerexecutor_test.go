@@ -423,10 +423,13 @@ func TestAnswerExecutorDeliversAChoiceOfTheQuestionsOwnOptions(t *testing.T) {
 // AN ANSWER IS TO THE QUESTION THE PERSON READ, named by the job that asked
 // it: a run that has moved on since refuses it, saying to read the question
 // again, rather than take it (a choice by id above all) for a question nobody
-// showed them. One naming no question is refused before anything is read.
+// showed them. A run at work in a meet beside its question has not moved on from it,
+// whichever of its jobs the person read it by, and the answer names the one that asked. One
+// naming no question is refused before anything is read.
 //
-// Mutation: deliver against the row's own launch whatever the call named, and
-// the answer to the old question resumes the run on the new one.
+// Mutations, each red: deliver against the row's own launch whatever the call named, and
+// the answer to the old question resumes the run on the new one; or refuse the name the
+// question was asked under once a later job holds it.
 func TestAnAnswerIsToTheQuestionItsPersonRead(t *testing.T) {
 	t.Parallel()
 	moved := decided(t, "t1")
@@ -448,6 +451,22 @@ func TestAnAnswerIsToTheQuestionItsPersonRead(t *testing.T) {
 	}
 	if len(desk.delivered) != 0 {
 		t.Fatalf("delivered %+v, want nothing", desk.delivered)
+	}
+
+	beside := decided(t, "t2")
+	beside.Status, beside.LaunchID = sandbox.StatusRunning, "launch-after"
+	beside.Hold = &sandbox.RunHold{Launch: "launch-after", AskedIn: "launch-t2", Put: true}
+	for named, taken := range map[string]bool{"launch-t2": true, "launch-after": true, "launch-before": false} {
+		desk := &deskFake{runs: map[string]sandbox.PendingRun{"t2": beside}}
+		got, err := answerExecutorTool(t, desk).Call(t.Context(), map[string]any{"turn_id": "t2", "launch_id": named,
+			"choice": "keep"})
+		if err != nil || got.Failed == taken || (len(desk.delivered) == 1) != taken {
+			t.Errorf("an answer by %s to a run at work beside its question = %+v, %v; want it taken: %v", named, got, err,
+				taken)
+		}
+		if taken && len(desk.delivered) == 1 && desk.delivered[0].LaunchID != "launch-t2" {
+			t.Errorf("an answer by %s names job %s, want the one that asked", named, desk.delivered[0].LaunchID)
+		}
 	}
 }
 

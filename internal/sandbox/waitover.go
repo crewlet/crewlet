@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE ENGINE'S ANSWER IS NEVER RECORDED AS AN ANSWER. A run parked on what the
@@ -99,14 +100,16 @@ func (w *WaitOver) UnmarshalJSON(raw []byte) error {
 var ErrWaitOverTaken = errors.New("sandbox: a resumed turn already took the run's carrying on")
 
 // waitsForEngine reports whether run waits, unanswered, on what the engine
-// answers: the one state [PendingStore.ClaimWaitOver] claims out of.
+// answers, or has what the engine carries it on with beside its question
+// ([PendingRun.EngineCarriesOn]): the one state [PendingStore.ClaimWaitOver]
+// claims out of.
 func waitsForEngine(run PendingRun) bool {
-	return run.EngineAnswers() && run.Answer == nil && run.Ending == nil &&
+	return run.EngineCarriesOn() && run.Answer == nil && run.Ending == nil &&
 		slices.Contains(Awaiting, run.Status)
 }
 
 // forgetOtherJobs drops what r holds of a job it no longer runs, its parked
-// calls ([CallWait.Job]), its wait's claim ([WaitOver.Job]), its wait in a
+// calls ([CallWait.Job]), its wait's claim ([WaitOver.Job]), its waits in a
 // meet ([MeetWait.Job]) and its harness's prompt ([HarnessPrompt.Job]): a build
 // without them carried them through its relaunch, unread. Every row this build
 // reads goes through it ([decodeRun]), and its next write drops them.
@@ -121,6 +124,9 @@ func (r *PendingRun) forgetOtherJobs() {
 	if r.MeetWait != nil && r.MeetWait.Job != r.LaunchID {
 		r.MeetWait = nil
 	}
+	if r.MeetBeside != nil && r.MeetBeside.Job != r.LaunchID {
+		r.MeetBeside = nil
+	}
 	if r.HarnessPrompt != nil && r.HarnessPrompt.Job != r.LaunchID {
 		r.HarnessPrompt = nil
 	}
@@ -129,6 +135,14 @@ func (r *PendingRun) forgetOtherJobs() {
 // claimedWaitOver reports whether a claimed run is the engine's carrying on.
 func claimedWaitOver(run PendingRun) bool {
 	return run.Status == StatusResumed && run.Answer == nil && run.WaitOver != nil
+}
+
+// GoesOnFromWait reports whether run, as its row reads, was claimed out of waiting, by the
+// answer it holds or by the engine, so its next job opens: that of one claimed to be
+// collected may not. A claim in hand is read by [resumedFromWait], which tells an answer
+// it was taken for from one its job was to be told.
+func (r PendingRun) GoesOnFromWait() bool {
+	return r.Status == StatusResumed && (r.Answer != nil || r.WaitOver != nil)
 }
 
 // ClaimWaitOver claims a run waiting on what the engine answers out of
@@ -190,6 +204,16 @@ func (s *CoordStore) ReviveWaitOver(ctx context.Context, turnID string, revival 
 	written, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		if !claimedWaitOver(*run) || run.LaunchID != launch || outranked(*run, fence) {
 			return false
+		}
+		if revival.MeetLetGo && run.MeetBeside != nil {
+			from := run.WaitOver.From
+			run.withdraw()
+			run.letMeetGo()
+			run.Status = from
+			if fence.Fenced() {
+				s.own(run, fence.Owner, fence.Epoch)
+			}
+			return true
 		}
 		if wasTaken = run.WaitOver.Taken() && !run.answerUnheard(); wasTaken {
 			taken = *run
@@ -279,23 +303,25 @@ func (c *Coordinator) OnWaitOver(ctx context.Context, over types.ExecutorWaitOve
 
 // carriedOn is what run is carried on with, its wait over: how the run it
 // waited for left, as the engine reads it now, that its own calls returned, or
-// what was heard in the meet it waited in; false where none is over. Never a
-// person's answer.
+// what was heard in the meet it is in, its question to a person standing where
+// it asked one; false where none is over. Never a person's answer.
 func (c *Coordinator) carriedOn(ctx context.Context, run PendingRun) (*AskedRun, bool) {
 	asked := &AskedRun{Question: run.Question, Branch: run.Branch, SessionID: run.SessionRan(),
 		BoxKept: run.SandboxID != "", Called: run.CallsReturned()}
+	// CARRIED ON BY WHAT ITS DELIVERY WROTE, never read now: the message
+	// is on the row until the job carrying the run on opens.
+	if asked.Meet = heardInMeet(run); asked.Meet != nil {
+		if run.MeetBeside.Over() {
+			asked.Stands, asked.Question = run.TurnID, redact.Secrets(run.AskedText())
+		}
+		return asked, true
+	}
 	if run.WaitsOnOwnCalls() {
 		asked.CallsReturned = true
 		return asked, true
 	}
-	if wait := run.MeetWait; wait != nil {
-		// CARRIED ON BY WHAT ITS DELIVERY WROTE, never read now: the message
-		// is on the row until the job carrying the run on opens.
-		if !wait.Over() {
-			return nil, false
-		}
-		asked.Meet = &MeetHeard{Meet: wait.Meet, Job: wait.Job, Heard: wait.Heard, Mail: wait.Mail}
-		return asked, true
+	if run.MeetWait != nil {
+		return nil, false
 	}
 	if c.waitedFor == nil {
 		return nil, false
@@ -401,20 +427,29 @@ func (c *Coordinator) giveBackWaitOver(ctx context.Context, run PendingRun) (Pen
 // this lease and counted, the seat's watch carrying it on again; a revival the
 // store did not confirm is retried ([Coordinator.oweRevival]). handled is false
 // where run is not that claim, is past its revivals ([Coordinator.revivableAfter])
-// or a turn took it: reaped as used.
+// or a turn took it: reaped as used. BUT NEVER A RUN WHOSE QUESTION STANDS
+// ([PendingRun.MeetBeside]): the claim opened no job, or the row would name it, so
+// the run lets the meet go and waits for its person.
 func (c *Coordinator) reviveWaitOver(ctx context.Context, run PendingRun, fence Fence,
 ) (moved *PendingRun, did reaped, handled bool) {
 	over := run.WaitOver
-	if !claimedWaitOver(run) || over.Taken() && !run.answerUnheard() {
+	if !claimedWaitOver(run) {
 		return nil, reapLeft, false
 	}
-	if why := c.revivableAfter(run, "this run's carrying on", over.LostClaims, over.lostWait()); why != "" {
-		log.WarnContext(ctx, "sandbox_wait_over_not_revived", "turn_id", run.TurnID,
-			"agent", run.AgentHandle, "reason", why)
+	why, taken := "a turn took it and opened no job", over.Taken() && !run.answerUnheard()
+	if !taken {
+		why = c.revivableAfter(run, "this run's carrying on", over.LostClaims, over.lostWait())
+	}
+	letGo := why != "" && run.MeetBeside != nil
+	if why != "" && !letGo {
+		if !taken {
+			log.WarnContext(ctx, "sandbox_wait_over_not_revived", "turn_id", run.TurnID,
+				"agent", run.AgentHandle, "reason", why)
+		}
 		return nil, reapLeft, false
 	}
 	revived, won, err := c.pending.ReviveWaitOver(ctx, run.TurnID, Revival{Launch: run.LaunchID, Fence: fence,
-		Lost: true, Clock: c.incarnation})
+		Lost: true, Clock: c.incarnation, MeetLetGo: letGo})
 	switch {
 	case errors.Is(err, ErrWaitOverTaken):
 		return nil, reapLeft, false
@@ -424,6 +459,9 @@ func (c *Coordinator) reviveWaitOver(ctx context.Context, run PendingRun, fence 
 	case !won:
 		moved, did = c.rereadClaim(ctx, run, fence)
 		return moved, did, true
+	case letGo:
+		c.meetLetGo(ctx, run, why)
+		return &revived, reapRevived, true
 	}
 	log.InfoContext(ctx, "sandbox_wait_over_revived", "turn_id", run.TurnID, "agent", run.AgentHandle,
 		"lost_claims", revived.WaitOver.LostClaims,

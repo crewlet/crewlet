@@ -20,7 +20,7 @@ const (
 	homeInside  homeSide = iota
 	homeOutside          // really elsewhere
 	homeUnknown          // behind a link that leads nowhere the box can enter
-	homeLinked           // at a link the launch leaves standing, wherever it leads (memorysetuplink.go, memoryaround.go)
+	homeLinked           // at a link the launch leaves standing, wherever it leads (memorysetuplink.go, memoryfolder.go)
 )
 
 // homeInsideShell defines crinhome, which answers the [homeSide] of the directory

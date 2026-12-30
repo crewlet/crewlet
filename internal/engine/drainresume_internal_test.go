@@ -646,15 +646,15 @@ func TestARefusedCompletionIsHandedBackByItsCondition(t *testing.T) {
 	}
 }
 
-// A STORE'S SILENCE IS THIS NODE'S FAILURE, NEVER THE MESSAGE'S, and so is
-// every failure controlOutcome hands back as the node's (queue.NakNode): the
-// store's silence or no waiter to announce the job (sandbox.ErrStoreSilent,
-// sandbox.ErrUnannounced), what the queue tells as its node's (queue.NodeFault),
-// a condition of the infrastructure (nodesFailure), a row a newer lease owns
-// (sandbox.ErrSeatNotHeld not named SeatLost) and a claim the recovery gate
-// refused (sandbox.ErrSeatRecovering). A failure of the completion itself, past
-// its deadline among them, stays the message's. The package doc's "Everything
-// else on the control topic NAKs" says why.
+// A STORE'S SILENCE IS THIS NODE'S FAILURE, NEVER THE MESSAGE'S, and so is every failure
+// controlOutcome hands back as the node's (queue.NakNode): the store's silence or no waiter
+// to announce the job (sandbox.ErrStoreSilent, sandbox.ErrUnannounced), what the queue tells
+// as its node's (queue.NodeFault), a condition of the infrastructure (nodesFailure), a row a
+// newer lease owns (sandbox.ErrSeatNotHeld not named SeatLost), a claim the recovery gate
+// refused (sandbox.ErrSeatRecovering) and an answer that finds its run between two jobs
+// (sandbox.ErrRunBetweenJobs). A failure of the completion itself, past its deadline among
+// them, stays the message's. The package doc's "Everything else on the control topic NAKs"
+// says why.
 //
 // Mutation: hand any of these back with queue.Nak, ask queue.NodeFault alone
 // after a refusal that waits, or read every condition as the node's: red.
@@ -705,6 +705,8 @@ func TestAStoreSilenceIsNeverTheMessagesFailure(t *testing.T) {
 			"completion (refused) is not recorded: %w", sandbox.ErrSeatNotHeld), nodes: true},
 		"a claim the seat's recovery gate refused": {err: fmt.Errorf("sandbox: claiming t1: "+
 			"sandbox: claiming run t1 of seat \"swe\": %w", sandbox.ErrSeatRecovering), nodes: true},
+		"an answer that came between two of its run's jobs": {
+			err: fmt.Errorf("%w: run t1", sandbox.ErrRunBetweenJobs), nodes: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
