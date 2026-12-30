@@ -1201,12 +1201,26 @@ func TestAReadNoCopyCouldAnswerIsUnavailable(t *testing.T) {
 				context.DeadlineExceeded)}},
 		{"the board on a store held closed", "work_items", map[string]any{},
 			&stubWork{err: closed}},
+		{"the board on a node that serves no company yet", "work_items", map[string]any{},
+			&stubWork{expandErr: fmt.Errorf("%w: no company", queries.ErrUnavailable)}},
 	} {
 		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: tc.work}, tc.what, tc.params)
 		if !errors.Is(err, queries.ErrUnavailable) || errors.Is(err, queries.ErrBadParams) {
 			t.Errorf("%s: a read no copy could answer = %v, want %v and never %v", tc.name,
 				err, queries.ErrUnavailable, queries.ErrBadParams)
 		}
+	}
+}
+
+// A BOARD WHOSE SERVICE IS OFF IS NO MISTAKE OF THE REQUEST, though its source says so while
+// the parameters are read. Mutation: let the expansion's refusal arm take it.
+func TestTheBoardOfAServiceThatIsOffIsNotABadParameter(t *testing.T) {
+	t.Parallel()
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Work: &stubWork{expandErr: &queries.Off{Detail: "Worklet is off"}}}, "work_items", map[string]any{})
+	if !errors.Is(err, queries.ErrUnknown) || errors.Is(err, queries.ErrBadParams) {
+		t.Errorf("a board whose service is off = %v, want %v and never %v", err, queries.ErrUnknown,
+			queries.ErrBadParams)
 	}
 }
 

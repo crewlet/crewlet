@@ -59,6 +59,9 @@ func TestTheChatDomainIsACertifiedDomain(t *testing.T) {
 			EncodeBarrier: chatlet.EncodeBarrier,
 			// THE PRODUCTION ENCODER the engine hands the trim (ADR-0080).
 			EncodeTrimmed: chatlet.EncodeTrimmed,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost:    lostRows(),
+			History: lostHistory,
 		}
 	})
 }

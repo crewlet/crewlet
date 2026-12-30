@@ -1,5 +1,5 @@
 // Package move copies into one object store what others hold and it doesn't, so that a company's files can go to another
-// store while its nodes work.
+// store while its nodes work (ADR-4272).
 //
 // # A pass goes by what the stores list
 //
@@ -13,6 +13,10 @@
 // those of any other to what its store says of it. Each is asked for again where it went, so what a store took and
 // doesn't hold is no copy.
 //
+// A LISTING MAY LEAVE OUT WHAT ITS STORE HOLDS, and every later one the same: a gateway that counts wrong, a policy that
+// hides a part. So before a store is let go the rows are asked what the one that the files went to lacks of all that they
+// name, and that is copied by its name ([Options.Proves]). What nothing names by then only the listings can show.
+//
 // # The order of a move
 //
 // Whoever moves the files takes the fleet's record of where they are ([coord.ObjectBackends]) through these steps, each
@@ -20,11 +24,12 @@
 //
 //  1. The new store is named as the next one. Every node that runs opens it, and none puts an object there or looks for
 //     one yet, so whoever named the wrong store takes it back at once.
-//  2. New objects go into it, and the store that they went into is left. A node that hasn't heard of that yet still puts
-//     them where they went. A read asks each store that may hold the object.
+//  2. New objects go into it, unless it holds files that aren't the company's ([Others]), and the store that they went
+//     into is left. A node that hasn't heard of that yet still puts them where they went. A read asks each store that may
+//     hold the object.
 //  3. The stores that are left are closed, once no node puts anything there any more: what is put there from then on is
 //     found by nobody. Until then a pass copies what is there already.
-//  4. A pass copies all that they hold.
+//  4. A pass copies all that they hold, and what the rows name beside it.
 //  5. They are taken out of the record.
 //
 // NOTHING IS LOST BETWEEN 3 AND 5, whatever a node has heard by then. A put stores its object first and asks the record
@@ -44,10 +49,17 @@
 // A FILE THAT NO STORE GIVES BACK WHOLE HOLDS THE MOVE UP ([Report.Damaged]). It is damaged already, but the store that is
 // left may be the only thing to repair it from, so somebody has to bring the file back or delete it first. Whether a row
 // names it is asked of rows as new as the logs, since the ones that a node holds may be older. What the company isn't owed
-// is left behind ([Report.Left]): the engine builds it again, or nothing names it.
+// is left behind ([Report.Left]): the engine builds it again, or nothing names it. And what a row names that no store has
+// was lost before ([Report.Lost]): there is nothing to wait for.
 //
-// SO DOES A STORE THAT DOESN'T ANSWER, until it does or somebody gives it up ([Look.Without]). What it still gives then is
-// copied first, and only what no other store has is lost with it.
+// WHAT A READER GOES ON WITHOUT GOES WHERE THERE IS A PLACE FOR IT ([objstore.Expendable], [Options.Spares]): a box sealed for
+// a conversation's next turn takes up to 1,280 MiB, and none is restored from the broker's own bucket. Between two others it
+// comes along, since the conversation may well go on.
+//
+// SO DOES A STORE THAT DOESN'T ANSWER, until it does or somebody gives it up ([coord.ObjectBackend.GivenUp]). It is asked all
+// the same then, after every other, by [Tries] passes with [Again] between one and the next, and only what it has left open in
+// each of them is as good as not there. ONE QUESTION WITHOUT AN ANSWER SAYS LITTLE: whoever gives up a store that works would
+// lose whatever it stumbled over, and all that it holds while a node that has just started doesn't reach it.
 //
 // ANY OTHER FAILURE IS THAT OBJECT'S ALONE ([Report.Failed]): the pass goes on, and the next one tries it again. Only
 // [failedInARow] of them with none done between are the store's, and end the pass.
@@ -93,9 +105,19 @@ const Shown = 100
 
 // Rows says what the company's rows say of objects, as collect.References does.
 type Rows interface {
-	// Named answers, for each of among that a row names and whose object the company is owed, such a row, and whether every
-	// row was read that may name one: as this node holds them, or with current no older than the logs were when it was asked.
+	// Named answers, for each of among that a row names and whose object the company is owed, such a row: as this node holds
+	// them, or with current no older than the logs were when it was asked, and then whether every row was read that may name
+	// one.
 	Named(ctx context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error)
+
+	// Expendable answers which of among a row names whose object a reader goes on without, as this node holds them.
+	Expendable(ctx context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error)
+
+	// Lacking hands found each object that a row names, that the company is owed and that in doesn't hold as the row says or,
+	// as open says, only didn't answer for, by rows no older than the logs were as it was asked, and without a hash each that
+	// something else than a row names and in doesn't have: each once, one after the other, until found answers an error, which
+	// it answers then. unread is what it can't read of what may name an object, in a sentence's words, "" for nothing.
+	Lacking(ctx context.Context, in objstore.Backend, found func(ref objstore.Reference, open bool) error) (unread string, err error)
 }
 
 // Options is what a pass copies.
@@ -104,7 +126,20 @@ type Options struct {
 	From []objstore.Backend
 	To   objstore.Backend
 
+	// GivenUp is each other that may and that somebody gave up, as this node reaches it. It is read after From. What it leaves
+	// open keeps nothing else from being copied, and is for another pass to ask it again ([Report.Open]), or with Last is as
+	// good as not there.
+	GivenUp []objstore.Place
+	Last    bool
+
 	Rows Rows
+
+	// Proves is whether the pass, once it brought all that is listed, asks the rows what To lacks and brings that too: as the
+	// one does after which From are let go.
+	Proves bool
+
+	// Spares is whether To is given nothing that a reader goes on without ([Rows.Expendable]).
+	Spares bool
 
 	// Seen is handed the report whenever it changed, or nil. The pass waits for it, and calls it from one goroutine at a time.
 	Seen func(Report)
@@ -113,7 +148,7 @@ type Options struct {
 // Report is what a pass found of the objects that it saw listed, each of them counted once.
 type Report struct {
 	// Held is what To had already, and Copied what the pass copied into it.
-	Held, Copied Amount
+	Held, Copied objstore.Amount
 
 	// Damaged is what no store gives back whole and the company is owed.
 	Damaged Objects
@@ -121,24 +156,25 @@ type Report struct {
 	// Failed is what wasn't copied, or not told from what may stay behind, for any other reason.
 	Failed Objects
 
-	// Left is how many no store gives back whole that the company isn't owed, and Gone how many were deleted before they
-	// were read.
+	// Left is how many stay behind that the company isn't owed: To is spared them, or no store gives them back whole. Gone is
+	// how many were listed and no store had any more once they were read.
 	Left, Gone int
+
+	// Lost is what a row names and no store has, of a pass that asked the rows ([Options.Proves]).
+	Lost Objects
+
+	// Proven is whether it did, and read all that may name an object: Unread is what this node can't, "" for nothing.
+	Proven bool
+	Unread string
+
+	// Open is why one of [Options.GivenUp] left something open, a [SilentError] of the first time, nil for nothing. What it was
+	// asked for then is counted nowhere.
+	Open error
 }
 
-// Done reports whether To holds everything that the pass saw and the company is owed.
+// Done reports whether To holds everything that the pass saw and the company is owed, but for what was lost before, and for
+// what is Open.
 func (r Report) Done() bool { return r.Damaged.Count == 0 && r.Failed.Count == 0 }
-
-// Amount is how much there is of something.
-type Amount struct {
-	Objects int
-	Bytes   int64
-}
-
-func (a *Amount) add(objects int, bytes int64) {
-	a.Objects += objects
-	a.Bytes += bytes
-}
 
 // Objects is how many objects there are of a kind, and the first [Shown] of them.
 type Objects struct {
@@ -151,6 +187,16 @@ func (o *Objects) add(one Object) {
 		o.First = append(o.First, one)
 	}
 }
+
+// SilentError is that a store to copy from didn't answer: the one at From of [Options.From] and, after those, [Options.GivenUp].
+type SilentError struct {
+	From int
+	Err  error
+}
+
+func (e *SilentError) Error() string { return e.Err.Error() }
+
+func (e *SilentError) Unwrap() error { return e.Err }
 
 // Object is one that wasn't copied.
 type Object struct {
@@ -175,6 +221,9 @@ type pass struct {
 	from   []*side
 	to     *side
 	rows   Rows
+	proves bool
+	spares bool
+	last   bool
 	window int
 
 	// mu guards the rest: the report, how many objects failed since the last one that didn't, and those that no store gives
@@ -190,33 +239,68 @@ type pass struct {
 type object struct {
 	name string
 
-	// owed is the row that names it, nil where none that this node holds does.
-	owed *objstore.Reference
+	// owed is the row that names it, nil where none that this node holds does, asked whether that is how it was found, and
+	// unanswered whether To only didn't answer for it then.
+	owed              *objstore.Reference
+	asked, unanswered bool
 
 	// why is what a store answered for its bytes, of one that no store gives back whole.
 	why error
 }
 
 func newPass(opts Options) (*pass, error) {
-	if len(opts.From) == 0 || opts.To == nil || opts.Rows == nil {
+	if len(opts.From)+len(opts.GivenUp) == 0 || opts.To == nil || opts.Rows == nil {
 		return nil, errors.New("objstore/move: a pass needs the stores to copy from, the one to copy into and the rows")
 	}
-	p := &pass{rows: opts.Rows, window: Window, seen: opts.Seen}
-	for _, b := range append(slices.Clone(opts.From), opts.To) {
-		store, err := objstore.NewStore(b)
+	p := &pass{rows: opts.Rows, proves: opts.Proves, spares: opts.Spares, last: opts.Last, window: Window, seen: opts.Seen}
+	for _, b := range opts.From {
+		from, err := newSide(b)
 		if err != nil {
 			return nil, err
 		}
-		p.from = append(p.from, &side{Backend: b, store: store})
+		p.from = append(p.from, from)
 	}
-	last := len(p.from) - 1
-	p.from, p.to = p.from[:last], p.from[last]
-	return p, nil
+	for _, place := range opts.GivenUp {
+		from := &side{silent: place.Shut}
+		if place.Shut == nil {
+			var err error
+			if from, err = newSide(place.Backend); err != nil {
+				return nil, err
+			}
+		}
+		from.givenUp = true
+		p.from = append(p.from, from)
+	}
+	var err error
+	p.to, err = newSide(opts.To)
+	return p, err
 }
 
 func (p *pass) run(ctx context.Context) (Report, error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
+	err := p.copying(ctx, end, p.windows)
+	if err == nil && p.proves && p.done() {
+		err = p.copying(ctx, end, p.prove)
+	}
+	if ctx.Err() != nil {
+		// WHAT ENDED IT, rather than what the end of it made fail.
+		err = context.Cause(ctx)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.report, err
+}
+
+// done is whether nothing has kept the pass from bringing everything so far.
+func (p *pass) done() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.report.Done()
+}
+
+// copying has the copiers bring what find hands them, and returns once each is brought, or judged where no store gives it.
+func (p *pass) copying(ctx context.Context, end context.CancelCauseFunc, find func(context.Context, chan<- object) error) error {
 	lacking := make(chan object)
 	var copiers sync.WaitGroup
 	for range Copies {
@@ -228,19 +312,30 @@ func (p *pass) run(ctx context.Context) (Report, error) {
 			}
 		})
 	}
-	err := p.windows(ctx, lacking)
+	err := find(ctx, lacking)
 	close(lacking)
 	copiers.Wait()
-	if err == nil {
-		err = p.judge(ctx)
+	if err != nil {
+		return err
 	}
-	if ctx.Err() != nil {
-		// WHAT ENDED IT, rather than what the end of it made fail.
-		err = context.Cause(ctx)
+	return p.judge(ctx)
+}
+
+// prove hands the copiers what the rows name and To doesn't give. ONCE NOTHING ELSE IS LEFT TO BRING: what a store didn't give
+// before would be found again, and counted twice.
+func (p *pass) prove(ctx context.Context, lacking chan<- object) error {
+	unread, err := p.rows.Lacking(ctx, p.to.Backend, func(ref objstore.Reference, open bool) error {
+		o := object{name: ref.Object.Key.Name(), asked: true, unanswered: open}
+		if ref.Object.Hash != "" {
+			o.owed = &ref
+		}
+		return give(ctx, lacking, o)
+	})
+	if err != nil {
+		return fmt.Errorf("objstore/move: ask the rows what the store lacks that the files went to: %w", err)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.report, err
+	p.note(func(r *Report) { r.Proven, r.Unread = unread == "", unread })
+	return nil
 }
 
 // windows goes through what From hold, a window of names after the other, and hands the copiers what To lacks.
@@ -274,11 +369,18 @@ type found struct {
 // ([objstore.ErrUndated]), so what may be one of From's ends the pass, and one of To's is copied again.
 func (p *pass) next(ctx context.Context, after string) (window map[string]found, through string, more bool, err error) {
 	kept := objstore.NewSmallest[string, found](p.window, strings.Compare)
-	for _, from := range p.from {
-		if err = from.list(ctx, after, pastOurs, func(i objstore.Info) bool {
-			return kept.Add(i.Name, found{size: i.Size, digest: i.Digest})
-		}); err != nil {
-			return nil, "", false, fmt.Errorf("objstore/move: list the files to move: %w", err)
+	for at, from := range p.from {
+		if err = p.silence(from); err == nil {
+			err = from.list(ctx, after, pastOurs, func(i objstore.Info) bool {
+				return kept.Add(i.Name, found{size: i.Size, digest: i.Digest})
+			})
+		}
+		switch {
+		case err != nil && from.givenUp:
+			// WHAT A ROW NAMES IS ASKED FOR BY ITS NAME all the same ([pass.prove]), and for the rest it is listed by the next pass.
+			p.note(func(r *Report) { p.leavesOpen(r, &SilentError{at, err}) })
+		case err != nil:
+			return nil, "", false, fmt.Errorf("objstore/move: list the files to move: %w", &SilentError{at, err})
 		}
 	}
 	window = kept.Held()
@@ -307,12 +409,12 @@ func fits(i objstore.Info, size int64, digest objstore.Hash) bool {
 
 // hand counts what To holds of a window, and hands the copiers the rest with the rows that name it.
 func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<- object) error {
-	var held Amount
+	var held objstore.Amount
 	var lacks, differs []string
 	for name, f := range window {
 		switch {
 		case f.held:
-			held.add(1, f.size)
+			held.Add(1, f.size)
 		case f.other != nil:
 			differs = append(differs, name)
 		default:
@@ -323,8 +425,12 @@ func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<-
 	// of its log, up to 8 MiB, and keeps it in memory for ten seconds. In any other order it would soon hold most of them.
 	slices.Sort(lacks)
 	slices.Sort(differs)
-	p.note(func(r *Report) { r.Held.add(held.Objects, held.Bytes) })
-	for names := range slices.Chunk(lacks, objstore.WalkPage) {
+	p.note(func(r *Report) { r.Held.Add(held.Objects, held.Bytes) })
+	for some := range slices.Chunk(lacks, objstore.WalkPage) {
+		names, err := p.given(ctx, some)
+		if err != nil {
+			return err
+		}
 		rows, _, err := p.named(ctx, names, false)
 		if err != nil {
 			return err
@@ -334,11 +440,25 @@ func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<-
 				return err
 			}
 		}
-		if err = p.judgeSome(ctx); err != nil {
-			return err
-		}
 	}
 	return p.settle(ctx, window, differs, lacking)
+}
+
+// given is which of names To is given, and counts what it is spared of them.
+func (p *pass) given(ctx context.Context, names []string) ([]string, error) {
+	if !p.spares {
+		return names, nil
+	}
+	left, err := p.rows.Expendable(ctx, keysOf(names))
+	if err != nil {
+		return nil, fmt.Errorf("objstore/move: read which objects a reader goes on without: %w", err)
+	}
+	p.note(func(r *Report) { r.Left += len(left) })
+	return slices.DeleteFunc(names, func(name string) bool {
+		key, unread := objstore.KeyOfName(name)
+		_, spared := left[key]
+		return unread == nil && spared
+	}), nil
 }
 
 // give hands o to a copier, or answers why the pass ended.
@@ -367,7 +487,7 @@ func (p *pass) settle(ctx context.Context, window map[string]found, differs []st
 					return err
 				}
 			case row != nil, whole && readable(name):
-				p.note(func(r *Report) { r.Held.add(1, other.Size) })
+				p.note(func(r *Report) { r.Held.Add(1, other.Size) })
 			default:
 				p.note(func(r *Report) { r.Failed.add(Object{Name: name, Why: errUnsettled}) })
 			}
@@ -390,15 +510,20 @@ func readable(name string) bool {
 	return err == nil
 }
 
-// named is the row of each of names that one names, and whether every row was read that may ([Rows]).
-func (p *pass) named(ctx context.Context, names []string, current bool) (map[string]*objstore.Reference, bool, error) {
+// keysOf is the key of each of names that this build's rows can name.
+func keysOf(names []string) []objstore.Key {
 	keys := make([]objstore.Key, 0, len(names))
 	for _, name := range names {
 		if key, err := objstore.KeyOfName(name); err == nil {
 			keys = append(keys, key)
 		}
 	}
-	rows, whole, err := p.rows.Named(ctx, keys, current)
+	return keys
+}
+
+// named is the row of each of names that one names, and whether every row was read that may ([Rows]).
+func (p *pass) named(ctx context.Context, names []string, current bool) (map[string]*objstore.Reference, bool, error) {
+	rows, whole, err := p.rows.Named(ctx, keysOf(names), current)
 	if err != nil {
 		return nil, false, fmt.Errorf("objstore/move: read which files name the objects: %w", err)
 	}
@@ -411,30 +536,96 @@ func (p *pass) named(ctx context.Context, names []string, current bool) (map[str
 
 // bring copies o from the first store that gives it back whole. An error ends the pass.
 func (p *pass) bring(ctx context.Context, o object) error {
-	var failed error
-	for _, from := range p.from {
-		size, unread, unstored := p.copy(ctx, from, o)
+	if o.unanswered {
+		// THE STORE THAT THEY GO TO IS ASKED ONCE MORE for what it only didn't answer for: no other ever had what was put there
+		// since they go there, and a file isn't lost for one question without an answer.
+		held, err := p.to.Stat(ctx, o.name)
+		switch {
+		case err == nil && (o.owed == nil || fits(held, o.owed.Object.Size, o.owed.Object.Hash)):
+			p.answered(func(*Report) {})
+			return nil
+		case err != nil && !errors.Is(err, objstore.ErrNotFound):
+			return p.failed(ctx, o, fmt.Errorf("ask for it where it goes: %w", err))
+		}
+	}
+	var failed, open error
+	for at, from := range p.from {
+		size, unread, unstored := p.ask(ctx, from, o)
 		switch {
 		case unstored != nil:
 			return p.failed(ctx, o, unstored)
 		case unread == nil:
-			p.answered(func(r *Report) { r.Copied.add(1, size) })
+			p.answered(func(r *Report) { r.Copied.Add(1, size) })
 			return nil
+		case errors.Is(unread, objstore.ErrNotFound):
+		case from.givenUp:
+			open = &SilentError{at, unread}
 		case errors.Is(unread, objstore.ErrCorrupt):
 			o.why = unread
-		case !errors.Is(unread, objstore.ErrNotFound):
-			failed = unread
+		default:
+			failed = &SilentError{at, unread}
 		}
+	}
+	if o.asked && o.why == nil {
+		o.why = objstore.ErrNotFound // Lost, unless its file was deleted meanwhile, which [pass.judge] asks.
 	}
 	switch {
 	case failed != nil:
 		return p.failed(ctx, o, failed)
+	case open != nil && p.proves && o.owed != nil && !o.asked:
+		p.answered(func(*Report) {}) // It is asked for by its row once more ([pass.prove]).
+		return nil
+	case open != nil && !p.last:
+		p.answered(func(r *Report) { p.leavesOpen(r, open) })
+		return nil
 	case o.why != nil:
 		p.answered(func(*Report) { p.damaged = append(p.damaged, o) })
-	default:
-		p.answered(func(r *Report) { r.Gone++ })
+		return p.judgeSome(ctx)
 	}
+	p.answered(func(r *Report) { r.Gone++ })
 	return nil
+}
+
+// ask is [pass.copy], but of a store that was given up no more in this pass once it is silent: once it has left [failedInARow]
+// questions in a row open, of which each may take a minute, and doesn't say what time it is either.
+func (p *pass) ask(ctx context.Context, from *side, o object) (size int64, unread, unstored error) {
+	if !from.givenUp {
+		return p.copy(ctx, from, o)
+	}
+	if why := p.silence(from); why != nil {
+		return 0, why, nil
+	}
+	size, unread, unstored = p.copy(ctx, from, o)
+	p.mu.Lock()
+	if from.leftOpen++; unread == nil || errors.Is(unread, objstore.ErrNotFound) || errors.Is(unread, objstore.ErrCorrupt) {
+		from.leftOpen = 0
+	}
+	silent := from.leftOpen == failedInARow
+	p.mu.Unlock()
+	if !silent {
+		return size, unread, unstored
+	}
+	_, why := from.Clock(ctx)
+	p.mu.Lock()
+	if from.leftOpen = 0; !errors.Is(why, objstore.ErrNoClock) {
+		from.silent = why
+	}
+	p.mu.Unlock()
+	return size, unread, unstored
+}
+
+// silence is why from isn't asked any more, nil for one that is.
+func (p *pass) silence(from *side) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return from.silent
+}
+
+// leavesOpen has r say why a store that was given up left something open, the first time in a pass that isn't the last.
+func (p *pass) leavesOpen(r *Report, why error) {
+	if r.Open == nil && !p.last {
+		r.Open = why
+	}
 }
 
 // copy copies o from one store, and answers how large it is, or why that one doesn't give it back or To doesn't hold it.
@@ -552,6 +743,8 @@ func (p *pass) judge(ctx context.Context) error {
 		p.note(func(r *Report) {
 			for _, o := range some {
 				switch row := rows[o.name]; {
+				case row != nil && errors.Is(o.why, objstore.ErrNotFound):
+					r.Lost.add(Object{Name: o.name, NamedBy: row.NamedBy, Why: o.why})
 				case row != nil:
 					r.Damaged.add(Object{Name: o.name, NamedBy: row.NamedBy, Why: o.why})
 				case whole && readable(o.name):

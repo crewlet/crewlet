@@ -175,6 +175,11 @@ type streamEnds struct {
 	before      statelog.Position
 }
 
+// of is whether e describes the log that at is a position of: ends read before a reanchor don't.
+func (e streamEnds) of(at statelog.Position) bool {
+	return e.before.Stream == at.Stream && e.before.Generation == at.Generation
+}
+
 // readEnds reads running's log's two ends, noting this node's REACHED position
 // first, the one its health describes ([stateLog.observeWith]): every record
 // through it is on the log, so ends read after it are at or past it.
@@ -201,9 +206,7 @@ func freshEnds(ctx context.Context, running *runningLog, _ statelog.Position) (s
 // held, where they were read on the generation of the stream this node is at
 // and no longer ago than [endsStale].
 func servedEnds(ctx context.Context, running *runningLog, at statelog.Position) (streamEnds, error) {
-	return running.ends.serve(ctx, endsStale, func(e streamEnds) bool {
-		return e.before.Stream == at.Stream && e.before.Generation == at.Generation
-	}, func(ctx context.Context) (streamEnds, error) {
+	return running.ends.serve(ctx, endsStale, func(e streamEnds) bool { return e.of(at) }, func(ctx context.Context) (streamEnds, error) {
 		return readEnds(ctx, running)
 	})
 }

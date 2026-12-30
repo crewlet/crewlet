@@ -175,6 +175,14 @@ func (p *besidePeer) starts() {
 
 func (p *besidePeer) beats() { p.e.core.Load().log.publishPositions(p.t.Context()) }
 
+// beatless runs f with none of the node's own heartbeats under way, one of which would read what f writes only for a while.
+func (p *besidePeer) beatless(f func()) {
+	s := p.e.core.Load().log
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	f()
+}
+
 // says writes node's row on the tracker's log, ahead or level, and answers when it says so.
 func (p *besidePeer) says(node string, ahead bool) time.Time {
 	p.t.Helper()
@@ -487,9 +495,11 @@ func TestAReadmissionOutdatesWhatARowSaidBeforeIt(t *testing.T) {
 				p.refuses("started once that machine is evicted", false)
 
 				p.readsOn()
-				p.says("node-x", false)
-				readmitsX(t, p.e)
-				unreadRow(t, p.back, "node-x", true)
+				p.beatless(func() {
+					p.says("node-x", false)
+					readmitsX(t, p.e)
+					unreadRow(t, p.back, "node-x", true)
+				})
 				if c.down {
 					// The start itself, before a beat looks too: it needs nobody's snapshot.
 					on := p.e.core.Load().log
@@ -576,8 +586,10 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 		p.beats()
 		p.refuses("once it is evicted", false)
 		p.keeps("once it is evicted")
-		readmitsX(t, p.e)
-		unreadRow(t, p.back, "node-x", true)
+		p.beatless(func() {
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
 		for _, when := range []string{"started beside a row it knows nothing of", "and once more"} {
 			p.starts()
 			p.refuses(when, true)
@@ -593,11 +605,13 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 		p.starts()
 		p.refuses("started once it is evicted", false)
 		p.readsOn()
-		p.says("node-x", false)
-		p.register.away.Store(true)
-		readmitsX(t, p.e)
-		p.register.away.Store(false)
-		unreadRow(t, p.back, "node-x", true)
+		p.beatless(func() {
+			p.says("node-x", false)
+			p.register.away.Store(true)
+			readmitsX(t, p.e)
+			p.register.away.Store(false)
+			unreadRow(t, p.back, "node-x", true)
+		})
 		for _, when := range []string{"by a readmission that doesn't say where it stood", "and started again"} {
 			p.beats()
 			p.refuses(when, true)

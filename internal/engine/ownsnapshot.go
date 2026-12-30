@@ -85,26 +85,16 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	if err = statelog.ConfirmsStream(req.Confirm, req.Stream, own.created[running.domain.Name()]); err != nil {
 		return OwnSnapshot{}, err
 	}
-	taken, places := own.taken, own.places
-	deps := e.adoptDeps(s, conn.Conn(), statelog.OfferRequest{})
-	deps.Hold = func(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
-		return s.pinTail(ctx, at, "this node is going back to its own snapshot")
-	}
-	deps.StillUsable = s.ownStillFits(running, taken)
-	adopter, err := statelog.NewAdopter(deps)
-	if err != nil {
-		return OwnSnapshot{}, err
-	}
-	adoption, err := adopter.AdoptOwn(ctx, taken, places, filepath.Join(s.snapshotDir, taken.Artifact))
-	if adoption.Release != nil {
-		s.holdUntilCounted(adoption.Release)
-	}
+	taken := own.taken
+	err = e.putsBack(ctx, s, conn.Conn(), own, func(ctx context.Context, logs map[string]statelog.OwnLog) (
+		map[string]statelog.Placement, error) {
+		return s.ownSnapshotFits(ctx, running, taken, logs)
+	})
 	if errors.Is(err, statelog.ErrEstateNotRestored) {
 		replaced = true
 		s.tellLost(err)
-		return OwnSnapshot{}, err
 	}
-	if err != nil && !errors.Is(err, statelog.ErrAdoptionUnrecorded) {
+	if err != nil {
 		return OwnSnapshot{}, err
 	}
 	replaced = true
@@ -118,18 +108,129 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	return own.said, nil
 }
 
-// ownStillFits weighs taken once more, UNDER THE HOLD on what it needs: a trim that ran since it was weighed may have
-// taken that, and none does from here on ([retention.heldSince]).
-func (s *stateLog) ownStillFits(running *runningLog, taken statelog.Manifest) func(context.Context, statelog.Manifest) (
-	map[string]statelog.Placement, error) {
+// putsBack installs own over the rows this node has, every applier halted. An install that only its history row lacks is one
+// ([statelog.ErrAdoptionUnrecorded]), and [statelog.ErrEstateNotRestored] one that left no database open.
+//
+// FITS IS ASKED ONCE MORE UNDER THE HOLD on what the snapshot needs: a trim that ran since it was weighed may have taken
+// that, and none does from here on ([retention.heldSince]).
+func (e *Engine) putsBack(ctx context.Context, s *stateLog, conn *nats.Conn, own weighedSnapshot,
+	fits func(context.Context, map[string]statelog.OwnLog) (map[string]statelog.Placement, error)) error {
 
-	return func(ctx context.Context, _ statelog.Manifest) (map[string]statelog.Placement, error) {
+	deps := e.adoptDeps(s, conn, statelog.OfferRequest{})
+	deps.Hold = func(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
+		return s.pinTail(ctx, at, "this node is going back to its own snapshot")
+	}
+	deps.StillUsable = func(ctx context.Context, _ statelog.Manifest) (map[string]statelog.Placement, error) {
 		logs, _, err := s.ownLogs(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return s.ownSnapshotFits(ctx, running, taken, logs)
+		return fits(ctx, logs)
 	}
+	adopter, err := statelog.NewAdopter(deps)
+	if err != nil {
+		return err
+	}
+	adoption, err := adopter.AdoptOwn(ctx, own.taken, own.places, filepath.Join(s.snapshotDir, own.taken.Artifact))
+	if adoption.Release != nil {
+		s.holdUntilCounted(adoption.Release)
+	}
+	if errors.Is(err, statelog.ErrAdoptionUnrecorded) {
+		return nil
+	}
+	return err
+}
+
+// goesBackAlone puts this node's newest snapshot back without anybody's word, where a join ended as found with none to take
+// and no other data node runs: nobody else's is on its way, and until then the node lacks what its logs no longer hold.
+// NOTHING IS LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot still
+// waits for its reanchor. It answers what the join came to, every applier halted.
+//
+// WHERE ANOTHER ONE RUNS IT IS THE OPERATOR'S TO SAY ([Engine.AdoptOwnSnapshot]): rows that hold more than a log make the
+// others refuse to write to it, and one of them can have a snapshot that the logs go on from. So that is asked again under
+// the hold, as the fit is.
+//
+// ONCE, by what asks for it: from the snapshot on, every log can be read again, so no beat asks for a join.
+func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutcome) (joinOutcome, error) {
+	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
+	taken, have := newestSnapshot(s.snapshotDir)
+	if !ok || conn.Conn() == nil || !have {
+		return found, nil
+	}
+	kept := func(why error) (joinOutcome, error) {
+		log.WarnContext(ctx, "statelog_own_snapshot_not_put_back", "node", s.nodeID, "taken_at", taken.TakenAt, "reason", why.Error(),
+			"detail", "no node offered a snapshot that this node could take, and its own one stays where it is")
+		return found, nil
+	}
+	logs, created, err := s.ownLogs(ctx)
+	if err != nil {
+		return kept(err)
+	}
+	fits := func(ctx context.Context, logs map[string]statelog.OwnLog) (map[string]statelog.Placement, error) {
+		from, unfit := statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
+		if why, told := statelog.Tell(unfit); told {
+			return nil, &statelog.Telling{Say: why + ". `crewlet retention status` names what each log waits for. What neither its " +
+				"log, this snapshot nor another node holds is only in a backup from before it was trimmed", Err: unfit}
+		}
+		if unfit != nil {
+			return nil, unfit
+		}
+		return from, e.runsAlone(ctx, s.nodeID)
+	}
+	places, err := fits(ctx, logs)
+	if err != nil {
+		return kept(err)
+	}
+	own, err := s.weighedOn(ctx, taken, logs, created, places)
+	if err != nil {
+		return kept(err)
+	}
+	if err = e.putsBack(ctx, s, conn.Conn(), own, fits); err != nil {
+		if ended := found.afterOwn(err); ended != found || ctx.Err() != nil {
+			return ended, fmt.Errorf("engine: put this node's own snapshot of %s back: %w", taken.TakenAt.UTC().Format(time.RFC3339), err)
+		}
+		return kept(err)
+	}
+	log.WarnContext(ctx, "statelog_own_snapshot_put_back", "node", s.nodeID, "taken_at", taken.TakenAt, "decide", own.said.Decide,
+		"detail", "this node lacked records that its logs no longer hold, and no other data node runs that could have "+
+			"them, so its rows are those of its own snapshot again; each log in `decide` ends before them or lost what this "+
+			"node had read, and is followed once it is re-anchored: crewlet retention reanchor")
+	return joinAdopted, nil
+}
+
+// afterOwn is what a join that ended as o came to where putting this node's own snapshot back failed with err: a fault of
+// this node's own is one as it is over a peer's, and any other failure left the rows and the join's answer as they were.
+func (o joinOutcome) afterOwn(err error) joinOutcome {
+	switch {
+	case errors.Is(err, statelog.ErrEstateNotRestored):
+		return ""
+	case errors.Is(err, statelog.ErrJoinerFault):
+		return joinUnable
+	}
+	return o
+}
+
+// runsAlone refuses where another data node than self runs, listed now, or whether one does can't be told.
+//
+// NOT THE COUNTED SET: a node's row stays in the register until it is evicted, so one that was stopped for good would
+// keep a node that nobody can help from its own snapshot for good.
+func (e *Engine) runsAlone(ctx context.Context, self string) error {
+	live, err := e.holdersOf().LiveData(ctx)
+	if err != nil {
+		return fmt.Errorf("whether another data node runs couldn't be read, so this node asks again: %w", err)
+	}
+	var others []string
+	for _, node := range live {
+		if node.NodeID != self {
+			others = append(others, node.NodeID)
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	return &statelog.Telling{Say: "another data node runs (" + words.And(others) + "), so whether to go back to it is an " +
+		"operator's to say. Either wait until another node has a snapshot that the logs go on from, which this node then takes " +
+		"by itself, or put its own one back with `crewlet retention adopt-snapshot`"}
 }
 
 // ownSnapshotFits is [statelog.OwnSnapshotFits], its refusal with the way on: a peer whose rows reach as far as the
@@ -216,8 +317,17 @@ func (s *stateLog) weighOwnSnapshot(ctx context.Context, running *runningLog) (w
 	if err != nil {
 		return weighedSnapshot{}, err
 	}
-	out := weighedSnapshot{taken: taken, created: created, places: places,
-		said: OwnSnapshot{TakenAt: taken.TakenAt, Read: *more}}
+	out, err := s.weighedOn(ctx, taken, logs, created, places)
+	out.said.Read = *more
+	return out, err
+}
+
+// weighedOn is taken, which fits logs from places on, with what each log does once it is put back.
+func (s *stateLog) weighedOn(ctx context.Context, taken statelog.Manifest, logs map[string]statelog.OwnLog,
+	created map[string]time.Time, places map[string]statelog.Placement) (weighedSnapshot, error) {
+
+	var err error
+	out := weighedSnapshot{taken: taken, created: created, places: places, said: OwnSnapshot{TakenAt: taken.TakenAt}}
 	for _, one := range s.running() {
 		name := one.domain.Name()
 		to, now, on := taken.Domains[name], one.runner.Committed(), logs[name]

@@ -30,7 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -439,7 +439,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// keeps companyDoc unless it opts in with [withCode], as the restore
 	// case does: Gitlet is a git pool and a cache on every node, which
 	// a case that pushes nothing would pay for nothing.
-	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model)))
+	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model, false)))
 	if err != nil {
 		// THE SAME FILE PARSES THE SAME WAY on every attempt.
 		return fail(fmt.Errorf("%w: company config: %w", errNotRetryable, err))
@@ -718,6 +718,7 @@ var fleetClaims = []struct {
 		claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees},
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
 	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
+	{"TheFilesGoToABucketAndBack", claimTheFilesGoToABucketAndBack},
 	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
 	{"ANodeIsTakenOutAndHadBack", claimANodeIsTakenOutAndHadBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},
@@ -1467,9 +1468,9 @@ func (c *cluster) logEnds(t *testing.T) []statelog.Position {
 	for _, domain := range engine.Domains() {
 		name := domain.Stream().Name
 		// THE LEADER'S END, looked up as the product looks a stream up
-		// ([jsprovision.LookupStream]): re-asked while nobody answers, and
+		// ([jsapi.LookupStream]): re-asked while nobody answers, and
 		// never a member's own copy, which can be short of the quorum's.
-		info, err := jsprovision.LookupStream(t.Context(), js, name)
+		info, err := jsapi.LookupStream(t.Context(), js, name)
 		if err != nil {
 			t.Fatalf("read %s's end: %v", name, err)
 		}

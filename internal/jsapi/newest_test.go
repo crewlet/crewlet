@@ -218,6 +218,10 @@ func TestAPassTwoServersAnswerIsTheLeadersOrLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Heard by the broker before the leader is asked, which the hold does on a connection of its own.
+		if err := nc.Flush(); err != nil {
+			t.Fatal(err)
+		}
 		older := func() {
 			ask.Stream, ask.Config.FilterSubject = "OLD", "old.>"
 			body, err := json.Marshal(ask)

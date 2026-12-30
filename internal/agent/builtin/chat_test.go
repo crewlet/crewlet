@@ -88,6 +88,10 @@ type fakeChat struct {
 	// the same rule for an unvouched one.
 	outcome *statelog.Result
 
+	// elsewhere is that every write landed as another copy that isn't applied
+	// here yet, which the store answers with the room's id alone.
+	elsewhere bool
+
 	searched []estate.ChatQuery
 	viewers  []string
 	building bool
@@ -323,8 +327,11 @@ func (f *fakeChat) CreateChannel(_ context.Context, actor chatlet.Actor,
 	f.actors = append(f.actors, actor)
 	out := f.wrote(41)
 	out.Channel = chatlet.Channel{ID: chatRoomID, Name: in.Name, Kind: chatlet.KindPublic}
-	if f.outcome != nil && f.outcome.Unvouched {
+	switch {
+	case f.outcome != nil && f.outcome.Unvouched:
 		out.Channel = chatlet.Channel{}
+	case f.elsewhere:
+		out.Channel = chatlet.Channel{ID: chatRoomID}
 	}
 	return out, nil
 }
@@ -404,6 +411,10 @@ func (f *fakeChat) Search(_ context.Context, q estate.ChatQuery) (estate.ChatSea
 }
 
 func (f *fakeChat) wrote(seq uint64) chatlet.Written {
+	if f.elsewhere {
+		return chatlet.Written{Channel: chatlet.Channel{ID: chatRoomID}, Revision: seq,
+			Outcome: statelog.Result{Outcome: statelog.OutcomePending, Collapsed: true}}
+	}
 	if f.outcome != nil {
 		if f.outcome.Unvouched {
 			return chatlet.Written{ChangeID: f.outcome.OpID, Outcome: *f.outcome}
@@ -415,7 +426,7 @@ func (f *fakeChat) wrote(seq uint64) chatlet.Written {
 	}
 	return chatlet.Written{
 		// The room's settings as they stand: a settings write answers them whole.
-		Channel: chatlet.Channel{ID: chatRoomID, Name: chatRoomName,
+		Channel: chatlet.Channel{ID: chatRoomID, Name: chatRoomName, Kind: chatlet.KindPublic,
 			Topic: f.room.Topic, Purpose: f.room.Purpose},
 		Revision: seq,
 		Outcome: statelog.Result{

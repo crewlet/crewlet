@@ -383,7 +383,7 @@
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
-| `appgate` | Test-only: no file names a third-party app, against an inventory of today's names that only shrinks (#3722) |
+| `appgate` | Test-only: no file names a third-party app, but for a reason of its own, which the inventory says |
 | `devtoolsgate` | Test-only: no Go text but the artifact render's client names a DevTools method either pinned Chromium describes (ADR-0165) |
 | `storegate` | Test-only: one writer and one reader of each database file, one door to the driver, and release targets that are the driver's |
 | `brokergate` | Test-only: every subject and seat mailbox comes from `queue/topics`, every answer counts against the node's budget, and every test's NATS server declares its size and store |

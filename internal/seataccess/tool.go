@@ -18,6 +18,17 @@ func Unconnected(c *config.Company, kind integration.Kind) bool {
 	return kind.Valid() && !c.SeatAccessProvisioned(string(kind))
 }
 
+// Disconnecting reports whether kind's integration, whose status on the fleet is state, is being
+// taken away from c. One that c no longer connects is gone, whatever its status still says: a
+// forced disconnect can leave the row for the reconcile loop to sweep.
+func Disconnecting(c *config.Company, kind integration.Kind, state integration.State) bool {
+	return state.TearingDown() && c.SeatAccessConnected(string(kind))
+}
+
+// DisconnectingWords is why no agent's access changes at the integration called name while it is
+// being disconnected.
+func DisconnectingWords(name string) string { return "Crewlet is disconnecting " + name + "." }
+
 // ToolStateOf is whether an agent can use lane through its tools right now: off
 // while the seat, its account or the integration is off, else builtin, since
 // every lane's tools are the engine's own (`ssh_read`, `ssh_operate`) or its

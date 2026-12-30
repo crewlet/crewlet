@@ -265,20 +265,12 @@ func (n *nodeSight) keepsData() bool {
 	return there && profile.HoldsData() || slices.ContainsFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id })
 }
 
-// profile is what the node does as it takes work: by its presence, or by its entry where it is on its way down or back, which says its
-// roles and no labels. False where neither says it, and for one that can't run its engine, whose roles the company does without already.
+// profile is what the node does as it takes work ([whereabouts.profile]).
 func (n *nodeSight) profile() (placement.NodeProfile, bool) {
 	if n.id == n.self.ID {
 		return n.self, true
 	}
-	at := n.where.nodes[n.id]
-	if at.held != nil {
-		return placement.FromLease(*at.held)
-	}
-	if at.away != nil && at.away.Roles != "" && !at.fails() {
-		return placement.NodeProfile{ID: n.id, Roles: placement.RolesOf(at.away.Roles)}, true
-	}
-	return placement.NodeProfile{}, false
+	return n.where.nodes[n.id].profile(n.id)
 }
 
 // wentBefore is the nodes that nobody counts on once the one called id is gone: itself, and each whose removal is so far that it is

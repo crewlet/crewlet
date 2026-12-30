@@ -280,6 +280,7 @@ func TestAProgramsTestIsHeldToWhatEveryTestIs(t *testing.T) {
 // TestAProgramsTestSaysWhatItFound holds what stands beside the Test of a form whose
 // program looks at it.
 func TestAProgramsTestSaysWhatItFound(t *testing.T) {
+	const keys = "https://desk.example.com/keys"
 	soon := time.Now().Add(48 * time.Hour)
 	for name, c := range map[string]struct {
 		says any
@@ -294,13 +295,24 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 			{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it", Remedy: "Add Audit: Read"},
 			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}, nil,
 			"partly: Not everything works. | ! The key can't read it. Add Audit: Read. | ! Some are hidden. Look at Acme Desk."},
+		"where each is done": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it", Remedy: "Add Audit: Read", URL: keys},
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden.", URL: "http://desk.example.com/old"}}}, nil,
+			"partly: Not everything works. | ! The key can't read it. Add Audit: Read. <" + keys + "> | ! Some are hidden. Look at Acme Desk."},
 		"what only warns": {ask.CompanyAnswer{Found: []ask.Found{
 			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}, nil,
 			"works: Works. Acme Desk accepts it. | ! Some are hidden. Look at Acme Desk."},
+		"what only warns, and where": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden.", URL: keys}}}, nil,
+			"works: Works. Acme Desk accepts it. | ! Some are hidden. Look at Acme Desk. <" + keys + ">"},
 		"a refusal": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this"}}, nil,
 			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this."},
 		"a refusal without a remedy": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account."}}, nil,
 			"refused: Acme Desk does not work with this. | ! The key is of another account. Check each answer against Acme Desk."},
+		"a refusal that says where": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this", URL: keys}}, nil,
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this. <" + keys + ">"},
+		"a refusal whose address no page would open": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this", URL: "javascript:alert(1)"}}, nil,
+			"refused: Acme Desk does not work with this. | ! The key is of another account. Paste one of this."},
 		"a fault": {nil, errors.New("the desk is closed"),
 			"unreachable: The Acme Desk module could not say whether this works. Nothing was saved. Try again. | said: the desk is closed"},
 		"an answer that is none": {map[string]any{"well": true}, nil,
@@ -324,7 +336,7 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 			}
 			setuptest.Said(t, "the test", verdict, "sk-typed")
 			got := shown(verdict)
-			if !strings.HasPrefix(got, c.want) {
+			if rest, ok := strings.CutPrefix(got, c.want); !ok || strings.Contains(rest, "<") {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
 		})
@@ -451,6 +463,9 @@ func shown(verdict setup.Verdict) string {
 	}
 	for _, w := range verdict.Warnings {
 		got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
+		if w.ActionURL != "" {
+			got += " <" + w.ActionURL + ">"
+		}
 	}
 	if verdict.Said != "" {
 		got += " | said: " + verdict.Said

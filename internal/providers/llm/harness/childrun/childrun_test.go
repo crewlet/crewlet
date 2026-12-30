@@ -3,11 +3,13 @@ package childrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,28 +190,26 @@ func TestWhichCameFirstIsSaidHoweverLateARunLooks(t *testing.T) {
 	}
 }
 
-// A RUN THAT ITS OUTPUT ENDED SAYS SO, HOWEVER FAST ITS CHILD GOES: here it is gone before
-// the kill has returned, and the run was ended for its [Cut] all the same.
+// A RUN THAT ITS OUTPUT ENDED SAYS SO, HOWEVER FAST ITS CHILD GOES: here the kill returns
+// only once the child is gone and the run has looked at what ended it, and it was ended for
+// its [Cut] all the same.
 //
 // Mutation: kill the child before the call is cancelled, or before it is noted that the
 // engine ends it.
 func TestARunItsOutputEndedSaysSoHoweverFastItsChildGoes(t *testing.T) {
 	t.Parallel()
-	gone := make(chan struct{})
-	// The volume gives no more room once the child has written, which ends the run.
-	full := func(_ *os.File, off, _ int64) error {
-		if off > 0 {
-			return errors.New("no room")
-		}
-		return nil
-	}
+	looked := make(chan struct{})
 	spec := standInSpec(t, "stay")
 	spec.Hooks = &Hooks{
-		Reserve: full,
-		waited:  func() { close(gone) },
+		Reserve: noRoom,
+		// Asked for as the end begins, after the run has looked. This one never comes.
+		Deadline: func(time.Time) <-chan time.Time {
+			close(looked)
+			return nil
+		},
 		kill: func(pid int) error {
 			err := procgroup.Kill(pid)
-			<-gone
+			<-looked
 			return err
 		},
 	}
@@ -223,7 +223,7 @@ func TestARunItsOutputEndedSaysSoHoweverFastItsChildGoes(t *testing.T) {
 
 	// The call's own end notes it too, as fast as it gets a turn. Without one:
 	spec = standInSpec(t, "stay")
-	spec.Hooks = &Hooks{Reserve: full}
+	spec.Hooks = &Hooks{Reserve: noRoom}
 	child, err := Start(t.Context(), spec)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -232,6 +232,162 @@ func TestARunItsOutputEndedSaysSoHoweverFastItsChildGoes(t *testing.T) {
 	<-child.Exited()
 	if !child.ended.Load() {
 		t.Error("a child that its output ended is taken for one that exited by itself")
+	}
+}
+
+// noRoom refuses a stream more room once its child has written, which ends the run.
+func noRoom(_ *os.File, off, _ int64) error {
+	if off > 0 {
+		return errors.New("no room")
+	}
+	return nil
+}
+
+// ONLY A RUN THAT ITS OUTPUT ENDED IS NEVER ASKED TO GO, WHICHEVER END OF IT IS FIRST: the
+// engine's own kill is held here until the child is gone, so what ended it is what os/exec
+// does on the cancellation. A stopped run and one past its deadline are asked, and have
+// their grace. All of it holds of a child whose group cannot be read too, which is reached
+// alone.
+//
+// Mutation: ask every child (SIGTERM), or none; or go by the cause for the group alone.
+func TestOnlyARunItsOutputEndedIsNotAskedToGo(t *testing.T) {
+	t.Parallel()
+	stopped := errors.New("the case stopped it")
+	for name, asked := range map[string]bool{"its output": false, "a stop": true, "its deadline": true} {
+		for _, unread := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, its group unread %v", name, unread), func(t *testing.T) {
+				t.Parallel()
+				late := &lateContext{Context: t.Context(), passed: make(chan struct{})}
+				ctx, stop := context.WithCancelCause(late)
+				defer stop(nil)
+				gone := make(chan struct{})
+				spec := standInSpec(t, "leave")
+				// Longer than the case waits for anything, so it is never what ends the child.
+				spec.Grace = time.Minute
+				spec.Hooks = &Hooks{waited: func() { close(gone) }}
+				if unread {
+					spec.Hooks.Current = func(leader procgroup.Leader) (bool, error) {
+						select {
+						case <-gone:
+							return leader.Current()
+						default:
+							return false, errors.New("the process table could not be read")
+						}
+					}
+				}
+				switch name {
+				case "a stop":
+					spec.Err.OnLine = func(string) { stop(stopped) }
+				case "its deadline":
+					pass := sync.OnceFunc(func() { close(late.passed) })
+					spec.Err.OnLine = func(string) { pass() }
+				default:
+					spec.Hooks.Reserve = noRoom
+					spec.Hooks.cancelled = func() {
+						select {
+						case <-gone:
+						case <-time.After(30 * time.Second): //fixedwait:liveness
+							t.Error("the cancelled call left its child running")
+						}
+					}
+				}
+				res, err := Run(ctx, spec)
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				said, code := "up\n", -1
+				if asked {
+					said, code = "up\nasked to stop\n", 0
+				}
+				if res.Stderr != said || res.ExitCode != code || (res.Cut == nil) != asked {
+					t.Errorf("it said %q and exited %d, cut %v: want %q and %d", res.Stderr, res.ExitCode, res.Cut, said, code)
+				}
+			})
+		}
+	}
+}
+
+// A RUN THAT PASSES ITS BOUND IN ITS GRACE HAS NONE LEFT: it was asked to go, writes on
+// instead, and is killed there and then.
+//
+// Mutation: leave the kill to the call's cancellation, which is spent by then.
+func TestARunThatPassesItsBoundInItsGraceIsKilledAtOnce(t *testing.T) {
+	t.Parallel()
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	asked := make(chan struct{})
+	told := sync.OnceFunc(func() { close(asked) })
+	var killed atomic.Bool
+	spec := standInSpec(t, "stay")
+	spec.Grace = time.Minute
+	spec.Err.OnLine = func(line string) {
+		if line == "asked to stop" {
+			told()
+			return
+		}
+		stop(errors.New("the case stopped it"))
+	}
+	spec.Hooks = &Hooks{
+		Reserve: func(f *os.File, off, n int64) error {
+			select {
+			case <-asked:
+				return noRoom(f, off, n)
+			default:
+				return nil
+			}
+		},
+		kill: func(pid int) error {
+			killed.Store(true)
+			return procgroup.Kill(pid)
+		},
+	}
+	res, err := Run(ctx, spec)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !killed.Load() {
+		t.Error("it was left to the end of its grace")
+	}
+	if res.Cut == nil || res.ExitCode != -1 {
+		t.Errorf("cut %v, code %d: want one that its output ended", res.Cut, res.ExitCode)
+	}
+}
+
+// A CHILD THAT NO CALL ENDS IS KILLED AT ITS BOUND TOO, as a harness's server is: alone, where
+// its group cannot be read, since nothing else would end it.
+//
+// Mutation: signal the group and leave it at that.
+func TestAChildWithNoCallToCancelIsKilledAtItsBound(t *testing.T) {
+	t.Parallel()
+	for name, current := range map[string]func(procgroup.Leader) (bool, error){
+		"with its group": nil,
+		"alone": func(procgroup.Leader) (bool, error) {
+			return false, errors.New("the process table could not be read")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			spec := standInSpec(t, "stay")
+			spec.Hooks = &Hooks{Reserve: noRoom, Current: current}
+			child, err := Start(ctx, spec)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			select {
+			case <-child.Exited():
+			case <-time.After(30 * time.Second): //fixedwait:liveness
+				t.Error("it outlived its bound")
+				stop()
+				<-child.Exited()
+			}
+			res := child.End(time.Now().Add(spec.Grace))
+			child.Close()
+			if res.Cut == nil || res.ExitCode != -1 || strings.Contains(res.Stderr, "asked to stop") {
+				t.Errorf("cut %v, code %d, it said %q: want one that was killed", res.Cut, res.ExitCode, res.Stderr)
+			}
+		})
 	}
 }
 

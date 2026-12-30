@@ -32,6 +32,8 @@ func TestTheArtifactsDomainIsACertifiedDomain(t *testing.T) {
 			Applier: artifactsdomain.NewApplier("suite-node", nil, nil),
 			Record:  artifactsdomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the replicated estate's migration 0043 ships
 			// these tables.
 			Encode: encodeSuiteRecord,

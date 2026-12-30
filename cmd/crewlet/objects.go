@@ -34,10 +34,13 @@ func runObjects(environ config.Source, args []string, stdout, stderr io.Writer) 
 	switch sub {
 	case "status":
 		return objectsStatus(environ, rest, stdout, stderr)
+	case "give-up":
+		return objectsGiveUp(environ, rest, stdout, stderr)
 	case "migrate":
 		return objectsMigrate(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet objects status [<config.yaml>] [-api URL] [-json]")
+		fmt.Fprintln(stderr, "       "+objectsGiveUpUsage)
 		fmt.Fprintln(stderr, "       crewlet objects migrate -to s3 -target <absolute path on the "+
 			"engine's host> [-final] [<config.yaml>] [-api URL] [-json]")
 		return flag.ErrHelp
@@ -61,14 +64,22 @@ type objectsView struct {
 }
 
 type objectsCollectView struct {
-	At         time.Time `json:"at"`
-	Completed  bool      `json:"completed"`
-	Listed     int       `json:"listed"`
-	Deleted    int       `json:"deleted"`
-	Abandoned  int       `json:"abandoned"`
-	Skipped    string    `json:"skipped"`
-	SweepError string    `json:"sweep_error"`
-	Error      string    `json:"error"`
+	At         time.Time        `json:"at"`
+	Completed  bool             `json:"completed"`
+	Listed     int              `json:"listed"`
+	Deleted    int              `json:"deleted"`
+	Kept       int              `json:"kept"`
+	Held       *objectsHeldView `json:"held"`
+	Abandoned  int              `json:"abandoned"`
+	Skipped    string           `json:"skipped"`
+	SweepError string           `json:"sweep_error"`
+	Error      string           `json:"error"`
+}
+
+type objectsHeldView struct {
+	Left   time.Time `json:"left"`
+	Until  time.Time `json:"until"`
+	Beside bool      `json:"beside"`
 }
 
 type objectsAuditView struct {
@@ -146,6 +157,9 @@ func renderObjects(w io.Writer, v objectsView) error {
 			"%d unfinished upload(s) abandoned%s\n",
 			c.At.Format(time.RFC3339), c.Listed, c.Deleted, c.Abandoned,
 			passNote(c.Completed, c.Skipped, c.Error))
+		if c.Held != nil {
+			fmt.Fprintf(&b, "                   %s\n", heldLine(*c.Held, c.Kept))
+		}
 		if c.SweepError != "" {
 			fmt.Fprintf(&b, "                   unfinished uploads could not be swept: %s\n", c.SweepError)
 		}
@@ -198,6 +212,19 @@ func backendName(identity string) string {
 		return "the fleet's own NATS bucket (OBJ_crewlet_files)"
 	}
 	return identity
+}
+
+// heldLine says for whose sake a collection deleted nothing, and what ends that: for another company that works in the
+// store as well a person, and otherwise the time.
+func heldLine(h objectsHeldView, kept int) string {
+	at := h.Left.Format(time.RFC3339)
+	if h.Beside {
+		return fmt.Sprintf("nothing is deleted, and %d unused object(s) are kept: another company, or a copy of this one, "+
+			"keeps its files in the same place, and was last there at %s. Give one of them a bucket or a prefix of its own",
+			kept, at)
+	}
+	return fmt.Sprintf("nothing is deleted until %s, and %d unused object(s) are kept: another company was there until %s, "+
+		"or this one was before it was restored from a backup", h.Until.Format(time.RFC3339), kept, at)
 }
 
 // passNote is what to say after a pass's counts when it did not run in full.

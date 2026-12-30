@@ -59,6 +59,29 @@ func reported(missing ...objstore.Key) *queries.FleetObjects {
 	return &block
 }
 
+// A COLLECTION THAT DELETED NOTHING FOR ANOTHER COMPANY'S SAKE SAYS SO, and what ends it: where both work there now
+// somebody has to give one of them a place of its own, and otherwise it is over by itself.
+func TestObjectsStatusSaysForWhoseSakeNothingIsDeleted(t *testing.T) {
+	t.Parallel()
+	for beside, want := range map[bool]string{
+		true: "nothing is deleted, and 12 unused object(s) are kept: another company, or a copy of this one, keeps its files " +
+			"in the same place, and was last there at 2026-09-01T11:40:00Z. Give one of them a bucket or a prefix of its own\n",
+		false: "nothing is deleted until 2026-10-01T11:40:00Z, and 12 unused object(s) are kept: another company was there " +
+			"until 2026-09-01T11:40:00Z, or this one was before it was restored from a backup\n",
+	} {
+		left := time.Date(2026, 9, 1, 11, 40, 0, 0, time.UTC)
+		block := queries.RenderObjects(engine.CollectionReport{
+			Node: "data-a", Backend: "s3:https://s3.example.com/files/acme/",
+			Status: collect.Status{Collect: collect.CollectionReport{Completed: true, Listed: 1840, Kept: 12, At: objectsAt,
+				Held: &collect.Held{Left: left, Until: left.Add(collect.QuietFor), Beside: beside}}},
+		})
+		out, _, err := cli(t, "objects", "status", bootstrapForURL(t, serveObjects(t, &block).URL))
+		if err != nil || !strings.Contains(out, "1840 objects listed, 0 deleted") || !strings.Contains(out, want) {
+			t.Errorf("with the other there now = %v status says (%v):\n%s\nwant %q", beside, err, out, want)
+		}
+	}
+}
+
 // STATUS SAYS WHERE THE FILES ARE AND WHAT THE COLLECTOR FOUND, and names
 // every file that cannot be read — the one thing an operator must act on.
 func TestObjectsStatusNamesTheBackendAndWhatIsMissing(t *testing.T) {

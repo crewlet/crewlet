@@ -108,15 +108,25 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
+	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
+		if statelog.SameRecord(at.Holds.StoredAt, read) {
+			at.Holds.StoredAt = own.Stood.StoredAt
+		}
+	})
+	return own
+}
+
+// manifestsSay has the manifests of the stopped node's snapshots say of domain's log what change makes of it.
+func (n *lostRead) manifestsSay(t *testing.T, domain statelog.Domain, change func(at *statelog.DomainPosition)) {
+	t.Helper()
 	for _, file := range n.manifests(t) {
 		m, err := statelog.ReadManifest(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at := m.Domains[domain.Name()]; statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
-			m.Domains[domain.Name()] = at
-		}
+		at := m.Domains[domain.Name()]
+		change(&at)
+		m.Domains[domain.Name()] = at
 		body, err := json.Marshal(m)
 		if err == nil {
 			err = os.WriteFile(file, body, 0o600)
@@ -125,7 +135,6 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 			t.Fatal(err)
 		}
 	}
-	return own
 }
 
 // readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row.
@@ -764,6 +773,50 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node, started again,", b)
+}
+
+// WHAT A NODE GAVE UP OF ONE LOG ANSWERS FOR NO OTHER AS IT STARTS, wherever that one stands in the list. Both its databases
+// are gone and its row can't be read, so nobody can say what it had read, but of the one log that a snapshot of its names: what
+// that lost was given up with the node's eviction. It asks about every other log that holds a record. The one it gives up is
+// THE FIRST IN THE LIST, so that all the others are judged after it.
+//
+// Mutation: have what a log gives up count for the logs after it.
+func TestWhatOneLogGivesUpAtAStartAnswersNoOther(t *testing.T) {
+	t.Parallel()
+	gone := registeredDomains()[0]
+	n := readsPastACopy(t)
+	n.brokerBack(t)
+	n.together(t)
+	n.manifestsSay(t, gone, func(at *statelog.DomainPosition) { at.Holds.StoredAt = at.Holds.StoredAt.Add(-time.Minute) })
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() || len(res.Domains) < 2 {
+		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	}
+
+	n.drops(t, true)
+	SeedStore(t, &n.node)
+	b, _ := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+		claimPresences(t, back.Coord, map[string][]string{n.node.Node.ID: {"data"}})
+		unreadRow(t, back, n.node.Node.ID, false)
+	})
+	s := b.core.Load().log
+	for _, d := range res.Domains {
+		running := s.Domain(d.Domain)
+		lost := running.runner.LostRead()
+		if d.Domain == gone.Name() {
+			if own := s.ownRead(running.spec.Name); lost != nil || own.GivenUp.Seq == 0 {
+				t.Errorf("the node asks about %+v on %s, and gave up %+v, want what its snapshot names given up", lost, d.Domain, own.GivenUp)
+			}
+			continue
+		}
+		if lost == nil || lost.Unread == "" || lost.By != statelog.WitnessRegister {
+			t.Errorf("the node asks about %+v on %s, want the question over its row: nobody can say what it had read there", lost, d.Domain)
+		}
+	}
 }
 
 // evictedAt is when the log took e's eviction of node, forced, which every log holds.

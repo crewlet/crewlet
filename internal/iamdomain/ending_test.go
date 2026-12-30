@@ -239,19 +239,30 @@ func TestAnEndMadeForAnotherNodeIsHeldToTheseRows(t *testing.T) {
 // AN END OF EVERY SESSION SAYS THE EPOCH IT MOVED THE PERSON TO, which a node
 // whose rows will not take the record holds their sessions to.
 //
-// Mutation: answer the epoch the decision read, and it is one short.
+// Mutation: answer the epoch the decision read, and it is the one before.
 func TestEndingEverySessionSaysTheEpochItMovedTo(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
 	person := enrolForSessions(t, rig)
-	for want := uint64(1); want <= 2; want++ {
+	var before uint64
+	for end := range 2 {
 		var ended iamdomain.Ended
 		if err := rig.during(func() (err error) {
 			ended, err = rig.node.EndSessions(t.Context(), iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
 				person, "signed out everywhere", statelog.NewOpID(time.Now(), "logout-all"))
 			return err
-		}); err != nil || ended.Epoch != want {
-			t.Fatalf("end %d = %+v, %v, want epoch %d", want, ended, err, want)
+		}); err != nil {
+			t.Fatalf("end %d: %v", end, err)
 		}
+		rig.drain()
+		seen, err := rig.reader(t).Resolve(t.Context(), "", person)
+		if err != nil {
+			t.Fatalf("read the person after end %d: %v", end, err)
+		}
+		if ended.Epoch <= before || ended.Epoch != seen.Person.Epoch {
+			t.Errorf("end %d says epoch %d after %d, want the later one these rows hold, %d",
+				end, ended.Epoch, before, seen.Person.Epoch)
+		}
+		before = ended.Epoch
 	}
 }

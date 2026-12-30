@@ -273,7 +273,7 @@ func (b *lossBench) keeps() (joinNeed, bool) {
 			b.Fatal(err)
 		}
 	}
-	passed := map[string]uint32{b.running.domain.Name(): b.here().Generation + 1}
+	passed := map[string]fleetGeneration{b.running.domain.Name(): {newest: b.here().Generation + 1}}
 	if err := b.s.undecided(b.Context(), &need, logs, stats, passed); err != nil {
 		b.Fatal(err)
 	}

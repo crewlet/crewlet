@@ -326,6 +326,9 @@ Usage:
                               row it produced and which nothing undoes
   crewlet objects status      Where the company's files are kept, and what the
                               object store's collector last found missing
+  crewlet objects give-up <store>  Have the company's files go on without a store
+                              that is gone for good, one that they are being moved
+                              out of; without -confirm, say what that comes to
   crewlet objects migrate     Move the company's files to an S3 bucket: copy on a
                               live fleet, then -final in maintenance mode
   crewlet gitlet <cmd>        Gitlet: status, verify a node's cache,
@@ -1893,6 +1896,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The credential store /secrets writes: removing an MCP server offers
 		// the values only it read and deletes those the caller names.
 		Secrets: fleetsecrets.New(e.Backends().Fleet, cipher),
+		// And what the whole fleet's settings read of it, which none deletes.
+		FleetReads: e.FleetSettings().References,
 	})
 }
 
@@ -2012,7 +2017,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads
 		// re-activates its revision (ADR-0070) through `POST /config/reload`'s Reload.
-		Config: configSurface,
+		Config: configSurface, FleetReads: e.FleetSettings().References,
 	})
 	if err != nil {
 		return nil, err
@@ -2265,7 +2270,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// domain may be trimmed, what stops it, what replacing this node
 			// costs. Assembled per call, since half is coordination that
 			// changes under the answer.
-			Retention: api.RetentionSource(ctx, e),
+			Retention: api.RetentionSource(e),
 			// What the fleet has backed up: each node's newest announced point
 			// and the operator's newest acknowledgement per log, marked by the
 			// trim's policy (Tier A, fixed for this process).

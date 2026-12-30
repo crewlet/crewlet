@@ -117,12 +117,11 @@ func (t *createChannel) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatUnknown(name, written.Outcome, next(written.Outcome.Unvouched)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return jsonResult(map[string]any{
-		"channel": written.Channel.ID, "name": written.Channel.Name,
-		"kind": written.Channel.Kind, "revision": written.Revision,
-		"outcome":  outcomeOf(written.Outcome),
-		"position": positionOf(written.Outcome.Position),
-	})
+	out := aboutRoom(written.Channel, map[string]any{"channel": written.Channel.ID})
+	if written.Channel.Kind != "" {
+		out["kind"] = written.Channel.Kind
+	}
+	return jsonResult(statedReceipt(written, out))
 }
 
 // ---- open_dm ----------------------------------------------------------- //
@@ -320,12 +319,15 @@ func (t *updateChannel) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	read := newForeignRead(turn, actor.Name())
 	read.fence(fieldPath{}.key("topic"), provenance.SourceChatRoom, nil, true, written.Channel.Topic)
 	read.fence(fieldPath{}.key("purpose"), provenance.SourceChatRoom, nil, true, written.Channel.Purpose)
-	return read.answer(ctx, name, statedReceipt(written, map[string]any{
-		"channel": id, "name": written.Channel.Name,
-		"topic": written.Channel.Topic, "purpose": written.Channel.Purpose,
-		"archived":  written.Channel.ArchivedAt != nil,
-		"auto_join": written.Channel.AutoJoin,
-	}), "")
+	out := aboutRoom(written.Channel, map[string]any{"channel": id})
+	if written.Channel.Kind != "" {
+		// NOT WHERE THE ANSWER IS THE ID ALONE ([aboutRoom]): it would say of
+		// a room that it has no topic and is not archived.
+		out["topic"], out["purpose"] = written.Channel.Topic, written.Channel.Purpose
+		out["archived"] = written.Channel.ArchivedAt != nil
+		out["auto_join"] = written.Channel.AutoJoin
+	}
+	return read.answer(ctx, name, statedReceipt(written, out), "")
 }
 
 // archiveAuthority decides whether the caller may archive the room, or open it
@@ -439,9 +441,8 @@ func (t *setChannelMembers) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	for _, m := range members {
 		handles = append(handles, m.Handle)
 	}
-	return stated(name, written, look, map[string]any{
-		"channel": id, "name": written.Channel.Name, "members": handles,
-	})
+	return stated(name, written, look, aboutRoom(written.Channel,
+		map[string]any{"channel": id, "members": handles}))
 }
 
 // ---- add_channel_members ----------------------------------------------- //
@@ -500,9 +501,8 @@ func (t *addChannelMembers) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatWriteFailure(ctx, name, err, restateNext(look)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return stated(name, written, look, map[string]any{
-		"channel": id, "name": written.Channel.Name, "added": added,
-	})
+	return stated(name, written, look, aboutRoom(written.Channel,
+		map[string]any{"channel": id, "added": added}))
 }
 
 // ---- edit_message ------------------------------------------------------ //

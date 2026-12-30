@@ -118,10 +118,19 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 	}
 	putDay(t, e, d.a.Node.ID, turnsOfTail)
 	putDay(t, e, "tail-last", turnsOfTail)
+	// AND THE TRACKER'S FIRST RECORD, which that log loses below: nothing else is sure to have put one there by now.
+	const trackerStart = 2
+	trackerName := worklet.Domain{}.Name()
+	aTracker := e.core.Load().log.Domain(trackerName)
+	first := barrierOn(t, aTracker)
+	waitUntil(t, 20*time.Second, "node A to hold the tracker's first record", func() bool {
+		return aTracker.runner.Committed().Seq >= first
+	})
 	d.offered = snapshotOf(t, e, d.a.Node.ID)
 	stop(e, back)
 	// READ OFF THE STOPPED FILE: the node's own publisher writes until then.
 	d.checkpoint = stoppedCheckpoint(t, &d.a, streamNamed(t, usageName)).Seq
+	covers := stoppedCheckpoint(t, &d.a, streamNamed(t, trackerName)).Seq
 
 	// THE RESTORE, into a directory of its own ([restoreBroker]).
 	from := d.a.Stream.StoreDir
@@ -180,9 +189,13 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 		}
 	}
 	// THE TRACKER LOSES ITS START, which A's snapshot covers.
-	tracker := b.Domain(worklet.Domain{}.Name())
+	if covers+1 < trackerStart {
+		t.Fatalf("the premise: node A's rows end at %d of the tracker's log, so they don't cover what it loses below %d",
+			covers, trackerStart)
+	}
+	tracker := b.Domain(trackerName)
 	barrierOn(t, tracker)
-	if err := tracker.log.Purge(t.Context(), 2); err != nil {
+	if err := tracker.log.Purge(t.Context(), trackerStart); err != nil {
 		t.Fatalf("purge the tracker's log: %v", err)
 	}
 	stop(e, back)

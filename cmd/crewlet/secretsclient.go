@@ -266,13 +266,14 @@ func (c *secretsClient) Values(ctx context.Context, names []string) (map[string]
 func (c *secretsClient) Unset(ctx context.Context, name string) (removedSecret, error) {
 	var body struct {
 		Removed bool                `json:"removed"`
+		ReadBy  []string            `json:"read_by"`
 		Reload  *configapi.Reloaded `json:"reload"`
 	}
 	err := c.call(ctx, http.MethodDelete, "/secrets/"+url.PathEscape(name), nil, &body)
 	if err != nil {
 		return removedSecret{}, err
 	}
-	return removedSecret{Removed: body.Removed, Reload: body.Reload}, nil
+	return removedSecret{Removed: body.Removed, ReadBy: body.ReadBy, Reload: body.Reload}, nil
 }
 
 // Rekey re-seals every stale row on the node.
