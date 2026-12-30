@@ -188,8 +188,9 @@ func TestACheckIsNotTheNextConnectionsStatus(t *testing.T) {
 	t.Parallel()
 	d := newLoopedDesk(t)
 	d.pass.release, d.pass.watchCtx = make(chan struct{}), make(chan error)
-	checked := make(chan int)
-	go func() { checked <- d.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil).Code }()
+	if res := d.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil); res.Code != http.StatusAccepted {
+		t.Fatalf("the check answers %d: %s", res.Code, res.Body)
+	}
 	for {
 		if _, calls := d.pass.last(); calls == 1 {
 			break
@@ -202,9 +203,7 @@ func TestACheckIsNotTheNextConnectionsStatus(t *testing.T) {
 	if err := <-d.pass.watchCtx; err != nil {
 		t.Fatal(err)
 	}
-	if code := <-checked; code >= 300 {
-		t.Errorf("the check answers %d", code)
-	}
+	d.setup.ChecksEnded()
 	if state, found, err := d.status.LoadIntegration(t.Context(), "desk"); err != nil || found {
 		t.Errorf("the next connection's status is the check's: %+v (%v)", state, err)
 	}

@@ -17,7 +17,13 @@ import { Router, useRoute } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store, sessionRestored } from "~/protocol/index.ts";
-import type { IntegrationsAnswer, ReconcileFinding } from "~/contract/integrations.ts";
+import type {
+  IntegrationTool,
+  IntegrationsAnswer,
+  ReconcileFinding,
+  ReconcileStatus,
+} from "~/contract/integrations.ts";
+import { CHECK_BOUND_MS } from "~/contract/setup.ts";
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
@@ -57,7 +63,7 @@ const answer: IntegrationsAnswer = {
         findings: [
           {
             kind: "credential_expiring",
-            subject: "admin_token",
+            subject: "integrations.acme_ads.admin_token",
             detail: expiring,
             expires_at: "2026-10-02T00:00:00Z",
             phase: "degraded",
@@ -181,7 +187,7 @@ function mount(
     limits?: unknown;
     /** The `settings` answer, the engine's rows of the settings that are not numbers. */
     settings?: unknown;
-    /** What a press of Check now is answered with; `{}` otherwise. */
+    /** What a press of Check now is answered with; accepted over no look otherwise. */
     check?: () => Response;
     /** What `/setup/integrations/ssh` answers, which holds the servers. */
     ssh?: unknown;
@@ -215,7 +221,8 @@ function mount(
           { status: 200 },
         );
       }
-      if (extra.check && method === "POST" && path.endsWith("/check")) return extra.check();
+      if (method === "POST" && path.endsWith("/check"))
+        return extra.check?.() ?? engineJson({ since: "2026-06-01T10:00:00Z" }, 202);
       return new Response(JSON.stringify({}), { status: 200 });
     }),
   );
@@ -698,14 +705,122 @@ test("Check now sits beside the tabs on every tab, and asks the loop to look", a
   expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Check now" }));
   await waitFor(() => expect(fetched).toContain("POST /setup/integrations/acme_ads/check"));
-  // THE BUTTON'S OWN BUSY STATE IS THE ANSWER: nothing is said beside it
-  // unless the loop refused.
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Check now" }).getAttribute("aria-busy")).not.toBe(
-      "true",
+});
+
+/** The integrations answer with Acme Ads last looked at `at`, and what that found. */
+function lookedAt(
+  at: string,
+  found: ReconcileStatus = { phase: "ready" },
+  tool: Partial<IntegrationTool> = { state: "connected", label: "Connected", reason: "" },
+): IntegrationsAnswer {
+  return {
+    ...answer,
+    integrations: answer.integrations.map((row) =>
+      row.key === "acme_ads"
+        ? { ...row, reconcile: { findings: [], ...found, last_attempt_at: at } }
+        : row,
+    ),
+    tools: answer.tools!.map((row) => (row.key === "acme_ads" ? { ...row, ...tool } : row)),
+  };
+}
+
+const LOOKED = "2026-06-01T10:00:00Z";
+const PRESSED = "2026-06-01T10:05:00Z";
+
+/** Acme Ads looked at once before the press, on a clock that only the case moves. */
+async function beforeACheck(check?: () => Response, kind: string | typeof ROUTED = "acme_ads") {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const read = lookedAt(LOOKED);
+  const { asked, fetched } = mount(ADMIN, kind, BUILT_IN, undefined, undefined, {
+    integrations: read,
+    check: check ?? (() => engineJson({ since: PRESSED }, 202)),
+  });
+  const reads = () => asked.length + fetched.length;
+  await settled(reads);
+  return {
+    fetched,
+    press: async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+      await settled(reads);
+    },
+    /** Moves the clock, and lets what that asked for land. */
+    pass: async (ms: number) => {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      await settled(reads);
+    },
+    /** What the engine's rows say from now on. */
+    now: (next: IntegrationsAnswer) => Object.assign(read, next),
+  };
+}
+
+// CHECK NOW LASTS AS LONG AS THE APP TAKES, and what comes of it is the app's own
+// state: a silent app outlasts every request, and the page said of the engine, which
+// was well, that it did not answer, over a "Connected" that was true no longer.
+// Mutation: end the check with its request, or follow it at the settled cadence.
+test("Check now is at work until the app was looked at, and the state turns with it", async () => {
+  const at = await beforeACheck();
+  await at.press();
+  await at.pass(55_000);
+  expect(screen.getByRole("button", { name: "Checking" }).getAttribute("aria-busy")).toBe("true");
+  expect(screen.queryByText(/engine/i, { selector: ".t-caption" })).toBeNull();
+
+  const away = "Acme Ads did not answer in time.";
+  at.now(
+    lookedAt(
+      PRESSED,
+      { phase: "activating", actor: "engine", unreached: true, last_problem: away },
+      { state: "not_connected", label: "Can't be reached", reason: away },
     ),
   );
-  expect(screen.queryByText("Crewlet is looking now.")).toBeNull();
+  await at.pass(SYNC_POLL_MS);
+  // On the page and in the list beside it.
+  expect(screen.getAllByText("Can't be reached")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Check now" }).getAttribute("aria-busy")).not.toBe(
+    "true",
+  );
+  expect(at.fetched.filter((path) => path.endsWith("/check"))).toHaveLength(1);
+});
+
+// A LOOK AT WORK BEFORE THE PRESS IS NO ANSWER TO IT: it may have read the app before
+// the person put it right. Mutation: end the check on any look the page did not hold.
+test("a look that had begun before the press does not end the check", async () => {
+  const at = await beforeACheck();
+  await at.press();
+  at.now(lookedAt("2026-06-01T10:04:59Z"));
+  await at.pass(SYNC_POLL_MS);
+  expect(screen.getByRole("button", { name: "Checking" })).toBeTruthy();
+  at.now(lookedAt("2026-06-01T10:05:09Z"));
+  await at.pass(SYNC_POLL_MS);
+  expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+});
+
+// THE CHECK IS THE APP'S, not the view's: a person who looks at another app meanwhile
+// comes back to one still at work. Mutation: hold it in the app's pane.
+test("a check is still at work when its app is opened again", async () => {
+  location.hash = "#/company/integrations/acme_ads";
+  const at = await beforeACheck(undefined, ROUTED);
+  await at.press();
+  const nav = screen.getByRole("navigation", { name: "Integrations" });
+  fireEvent.click(within(nav).getByRole("link", { name: /SSH/ }));
+  await at.pass(0);
+  expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
+  fireEvent.click(within(nav).getByRole("link", { name: /Acme Ads/ }));
+  await at.pass(0);
+  expect(screen.getByRole("button", { name: "Checking" })).toBeTruthy();
+});
+
+// A CHECK THAT LEFT NOTHING ENDS WITH THE ENGINE'S OWN BOUND on one, and says so until
+// the app is looked at after all. Mutation: wait for a look alone, and it never ends.
+test("a check that comes to nothing says so, until the next look", async () => {
+  const unfinished = "This check didn’t finish. Crewlet looks at Acme Ads again by itself.";
+  const at = await beforeACheck();
+  await at.press();
+  await at.pass(CHECK_BOUND_MS);
+  expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
+  expect(screen.getByText(unfinished)).toBeTruthy();
+  at.now(lookedAt("2026-06-01T10:20:00Z"));
+  await at.pass(60_000);
+  expect(screen.queryByText(unfinished)).toBeNull();
 });
 
 // CHECK NOW REFUSED IS SAID BY WHOEVER ANSWERED IT: the engine's words where
@@ -720,47 +835,28 @@ test.each([
   ],
   [
     "the engine's",
-    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
-    "a pass is running",
+    () => engineJson({ error: "unavailable", detail: "Nothing was checked." }, 503),
+    "Nothing was checked.",
   ],
 ])("Check now %s answer refused says who refused it", async (_whose, check, said) => {
   mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { check });
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
   expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
   expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
-// A REFUSAL FOR A PASS AT WORK IS OVER WITH THAT PASS: it stood on beside what
-// the pass had found. Mutation: keep the words until the next press.
-test.each([
-  [
-    "another pass",
-    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
-    /a pass is running/,
-  ],
-  [
-    "its own, no longer waited for",
+// AN ANSWER THAT NEVER CAME IS OVER WITH THE NEXT LOOK: the check may have begun all
+// the same. Mutation: keep the words until the next press.
+test("what Check now says of a gateway goes once a later look stands", async () => {
+  const at = await beforeACheck(
     () => new Response(JSON.stringify({ message: "Gateway Timeout" }), { status: 504 }),
-    /answered 504/,
-  ],
-])("what Check now says of %s goes once a later check stands", async (_whose, check, said) => {
-  const checkedAt = (at: string): IntegrationsAnswer => ({
-    ...answer,
-    integrations: answer.integrations.map((row) =>
-      row.key === "acme_ads"
-        ? { ...row, reconcile: { phase: "ready", findings: [], last_attempt_at: at } }
-        : row,
-    ),
-  });
-  const read = checkedAt("2026-06-01T10:00:00Z");
-  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
-    check,
-    integrations: read,
-  });
-  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
-  expect(await screen.findByText(said)).toBeTruthy();
-  read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
-  await waitFor(() => expect(screen.queryByText(said)).toBeNull());
+  );
+  await at.press();
+  expect(screen.getByText(/answered 504/)).toBeTruthy();
+  at.now(lookedAt("2026-06-01T10:01:00Z"));
+  await at.pass(4_000);
+  expect(screen.queryByText(/answered 504/)).toBeNull();
 });
 
 // THE COMPANY'S OWN CHAT IS NOT DISCONNECTED: the page reads the engine's row of
@@ -816,10 +912,9 @@ test("an app being disconnected offers no Disconnect until something holds it", 
   expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
 });
 
-// A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
-// what the check before it had found. Mutation: read the page again only after a success,
-// and the earlier check's finding stands below this one's answer.
-test("a failed Check now takes the earlier check's findings off the page", async () => {
+// A LOOK THAT FAILED TAKES AWAY WHAT THE ONE BEFORE IT FOUND, as the engine recorded
+// it: left standing, that reads as this one's finding.
+test("a check that failed takes the earlier look's findings off the page", async () => {
   const away = "Acme Ads could not be reached: the connection failed.";
   const seen = structuredClone(answer);
   mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
@@ -829,14 +924,14 @@ test("a failed Check now takes the earlier check's findings off the page", async
         phase: "activating",
         last_error: "dial tcp: connection refused",
         last_problem: away,
+        last_attempt_at: LOOKED,
       };
       seen.tools![0]!.reason = away;
-      return engineJson({ error: "vendor_unreached", detail: `${away} Try again.` }, 502);
+      return engineJson({ since: LOOKED }, 202);
     },
   });
   expect(await screen.findByText(expiring)).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
-  expect(await screen.findByText(`${away} Try again.`)).toBeTruthy();
   expect(await screen.findByText(away)).toBeTruthy();
   expect(screen.queryByText(expiring)).toBeNull();
 });
@@ -901,6 +996,98 @@ test("what is wrong with a connection is said once above its tabs, on each of th
   fireEvent.click(within(issue).getByRole("button", { name: "Replace key" }));
   expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
   expect(document.querySelector(".int-issue")).toBeNull();
+});
+
+// THE WAY TO A SIGN-IN ENDS AT ITS BUTTON, also where the form folds the row away and where
+// others write the document, which a sign-in doesn't change. The page's head offers no key.
+// Mutation: open the settings at the top, or hold the form with the document.
+test.each([
+  ["an administrator", ADMIN],
+  [
+    "one who can't write the document",
+    { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] },
+  ],
+])("a sign-in that ended leads %s to the form's own button", async (_who, viewer) => {
+  const ended = "The company's sign-in at Acme Ads came to its end.";
+  const [ads, ...rest] = answer.integrations;
+  const integrations = {
+    ...answer,
+    integrations: [
+      {
+        ...ads!,
+        reconcile: {
+          phase: "unconfigured",
+          findings: [
+            {
+              kind: "credential_rejected",
+              subject: "integrations.acme_ads.session",
+              detail: ended,
+              remedy: "Sign in again",
+              phase: "unconfigured",
+            },
+          ],
+        },
+      },
+      ...rest,
+    ],
+  } as IntegrationsAnswer;
+  const held = tool("acme_ads", true);
+  const [token] = held.requirements;
+  const requirements = [
+    { ...token!, connect: true },
+    {
+      field: "session",
+      label: "Sign in with Acme",
+      kind: "consent",
+      config_path: "",
+      required: false,
+      present: true,
+      resolved: true,
+    },
+  ];
+  const body = { ...listing, tools: [{ ...held, requirements }] };
+  mount(viewer, undefined, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const links = await screen.findAllByRole("link", { name: "Sign in again Acme Ads" });
+  expect(links[0]!.getAttribute("href")).toBe("#/company/integrations/acme_ads?edit=signin");
+  cleanup();
+  location.hash = "#/company/integrations/acme_ads";
+  mount(viewer, ROUTED, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const issue = (await screen.findByText(ended)).closest(".int-issue") as HTMLElement;
+  expect(screen.queryByRole("button", { name: /^Replace key/ })).toBeNull();
+  fireEvent.click(within(issue).getByRole("button", { name: "Sign in again" }));
+  const form = await screen.findByRole("form", { name: "Acme Ads settings" });
+  expect(location.hash).toBe("#/company/integrations/acme_ads?edit=signin");
+  const button = within(form).getByRole("button", { name: "Sign in again" });
+  expect(button.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(button);
+});
+
+// WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own
+// button says who to ask rather than doing nothing. Mutation: hold it with the tool alone.
+test("a managed document holds an issue's way to the settings, with why", async () => {
+  const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
+  const refused = "Acme Ads does not know what the setup names.";
+  const [ads, ...rest] = answer.integrations;
+  const finding = {
+    kind: "credential_rejected",
+    subject: "integrations.acme_ads",
+    detail: refused,
+    phase: "unconfigured",
+  };
+  const integrations = {
+    ...answer,
+    integrations: [{ ...ads!, reconcile: { phase: "unconfigured", findings: [finding] } }, ...rest],
+  } as IntegrationsAnswer;
+  const held = tool("acme_ads", true);
+  const requirements = held.requirements.map((r) => ({ ...r, required: false }));
+  const body = { ...listing, tools: [{ ...held, requirements }] };
+  location.hash = "#/company/integrations/acme_ads";
+  mount(managed, ROUTED, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const issue = (await screen.findByText(refused)).closest(".int-issue") as HTMLElement;
+  const button = within(issue).getByRole("button", { name: "Open settings" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button);
+  expect(location.hash).toBe("#/company/integrations/acme_ads");
 });
 
 // THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: an agent at Acme Ads has a step left, so

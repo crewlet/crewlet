@@ -32,7 +32,14 @@ import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { andList } from "~/lib/words.ts";
 import { useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
+import {
+  agentArrivalOf,
+  formFor,
+  formOf,
+  isAgentForm,
+  tabOf,
+  type IntegrationForm,
+} from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
 import {
   SetupPasses,
@@ -174,9 +181,10 @@ export function AppPane({
   const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
-  // document but for Replace key) lands on the page, which says why.
+  // document) lands on the page, which says why. A new key and a sign-in change
+  // nothing in the document.
   const holds = (form: IntegrationForm) =>
-    tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
+    tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
   const open: IntegrationForm | null =
     askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
@@ -188,9 +196,7 @@ export function AppPane({
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
   const setOpen = (intent: Intent) =>
-    intent === "agents"
-      ? setTab("agents")
-      : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
+    intent === "agents" ? setTab("agents") : nav.replace(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -222,10 +228,12 @@ export function AppPane({
   // A PERSON'S CHOICE OF OPEN OR PUT AWAY for the form's Setup steps, held
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  // WHY CHECK NOW WAS REFUSED, and the check it was refused beside: one refused
-  // for a pass at work is over once a later check stands.
+  // CHECK NOW IS AT WORK until the app was looked at, on whichever page the person
+  // is meanwhile, so the page's model holds it.
+  const checking = model.checking.has(tool.entry.key);
+  // WHY CHECK NOW CAME TO NOTHING, and the look it was pressed beside: where the app
+  // may still have been looked at, that is over once a later look stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
   const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
@@ -374,6 +382,7 @@ export function AppPane({
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
       rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
+      atSignIn={open === "signin"}
       onClose={closeForm}
       onDone={afterWrite}
     />
@@ -408,7 +417,13 @@ export function AppPane({
           key={`${issue.key}:${at}`}
           tool={tool}
           issue={issue}
-          {...(open ? {} : { onFix: setOpen })}
+          {...(open
+            ? {}
+            : {
+                onFix: setOpen,
+                held: (intent: Intent) =>
+                  intent === "agents" ? undefined : holds(formFor(intent)),
+              })}
         />
       ))}
     </div>
@@ -463,19 +478,15 @@ export function AppPane({
                 disabledReason={model.managed ?? (data?.syncing ? "A sync is running." : undefined)}
                 onClick={async () => {
                   if (model.managed) return;
-                  setChecking(true);
-                  try {
-                    // A REFUSAL IS SAID in the loop's own words; the button's
-                    // own busy state is the rest of the answer.
-                    const no = await model.check(tool);
-                    setRefused(no && { ...no, beside: lastCheck });
-                  } finally {
-                    void access.reload({ quiet: true });
-                    setChecking(false);
-                  }
+                  setRefused(null);
+                  // A REFUSAL IS SAID in the engine's own words; what the check
+                  // found is the app's own state, here and in the list.
+                  const no = await model.check(tool);
+                  setRefused(no && { ...no, beside: lastCheck });
+                  void access.reload({ quiet: true });
                 }}
               >
-                Check now
+                {checking ? "Checking" : "Check now"}
               </Button>
             )
           }
