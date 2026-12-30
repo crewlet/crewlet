@@ -863,6 +863,15 @@ describe("seat fields", () => {
     tab("Model");
     expect(screen.getByText("Empty runs on smart, the default.")).toBeDefined();
     cleanup();
+    // WITH NO MODEL, the page that adds one, by the name its row in Settings has.
+    const bare = connected();
+    delete bare.providers;
+    edit(keyedState(bare), "seat:dev");
+    tab("Model");
+    expect(
+      screen.getByText("No model provider yet. Add one under Settings › Models & Fleets."),
+    ).toBeDefined();
+    cleanup();
     const doc = connected();
     doc.units![0]!.roles![1]!.llm = { default: "fast", review: ["smart", "fast"] };
     edit(keyedState(doc), "seat:dev");
