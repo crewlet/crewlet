@@ -136,7 +136,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		if lacks = append(lacks, p); r.mailbox(p) && r.told(p) != copyLacking {
 			// WHAT WAS ANSWERED ONCE HOLDS until closer looks have proven the copy whole.
 			r.disproves(p)
-			r.weighed(p, copyLacking, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last})
+			r.weighed(p, copyLacking, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last, Beside: r.self})
 			r.glimpsed[p] = true
 		}
 	}
@@ -368,7 +368,7 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 					r.proves(p, r.self, v, now)
 				}
 				if c.seen[p] {
-					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
+					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, said.copies[stream], mine))
 				}
 				if d.since.IsZero() {
 					d.since = now

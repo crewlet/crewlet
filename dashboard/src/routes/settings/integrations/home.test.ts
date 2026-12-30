@@ -65,7 +65,7 @@ test("an app is read by the agents that are on it", () => {
 
 // NO AGENT IS READY at an app that can't be reached or is being taken away. Mutation: count them.
 test("an app out of reach or leaving says nothing of its agents", () => {
-  for (const bucket of ["away", "leaving"] as const)
+  for (const bucket of ["away", "retrying", "leaving"] as const)
     expect(agentsFigure(app("Acme Chat", bucket, [ON, WAITS]))).toBe("");
   expect(agentsFigure(app("Acme Chat", "working", [ON, WAITS]))).toBe("1 of 2 agents ready");
 });
@@ -86,5 +86,8 @@ test("the home says every app works only where each does and is used", () => {
   expect(words(app("Acme Chat", "leaving", [ON]))).toEqual(["Crewlet is disconnecting Acme Chat."]);
   expect(words(app("Acme Chat", "away", [ON]), app("Acme Board", "away", [ON]))).toEqual([
     "Crewlet can't reach Acme Chat and Acme Board right now and tries again by itself.",
+  ]);
+  expect(words(app("Acme Chat", "retrying", [ON]))).toEqual([
+    "Something went wrong with Acme Chat, and Crewlet tries again by itself.",
   ]);
 });

@@ -90,6 +90,13 @@ func TestALaneViewWordsALevelAndARefusal(t *testing.T) {
 		view.Status != seataccess.StatusRefused || len(view.Plan) != 1 || view.AppHolds != "" {
 		t.Fatalf("view = %+v", view)
 	}
+
+	// ONE THAT CREWLET ACTS ON is no refusal, and is nobody else's.
+	answer.Seats[0].Lanes[robots].Sync.Error.Actor = seataccess.ByCrewlet
+	if view, _ = seataccess.ViewOf(answer, "qa", robots, seataccess.ViewQuery{}); view.Outcome != "Not finished" ||
+		view.Status != seataccess.StatusTryingAgain || view.Reason != "The last sync did not finish, and Crewlet tries again by itself." {
+		t.Errorf("a fault on the way: view = %+v", view)
+	}
 }
 
 // AN AGENT THE ANSWER DOES NOT LIST, OR ONE THAT HAS LEFT, HAS NO LANE TO VIEW.
