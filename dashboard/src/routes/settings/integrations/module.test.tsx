@@ -351,6 +351,42 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   ]);
 });
 
+// THE LOCK IS THERE FROM THE PRESS ON, on a page nobody left: the connection's row knows of the
+// disconnect at once, while the answer about its agents is not read yet.
+// Mutation: hand the access no row, and the switch stays free.
+test("an open Agents tab is locked as soon as a disconnect is asked for", async () => {
+  let leaving = false;
+  const reads: string[] = [];
+  await open(PAGE, ["desk"], undefined, {
+    answers: {
+      integrations: () => {
+        const answer = connectedAs(["desk"]);
+        const [row] = answer.integrations;
+        return {
+          ...answer,
+          integrations: [{ ...row, reconcile: { phase: "ready", disconnecting: leaving } }],
+        };
+      },
+    },
+    engine: (call) => {
+      if (call.method === "DELETE") leaving = true;
+      if (!call.path.endsWith("/access")) return undefined;
+      reads.push(leaving ? "after" : "before");
+      // IT CANNOT BE REACHED once the disconnect runs, which keeps what was read.
+      if (leaving) throw new TypeError("Failed to fetch");
+      return engineAnswer(deskAccess("desk", { sre: "on" }), 200);
+    },
+  });
+  expect(await screen.findByRole("switch")).toHaveProperty("disabled", false);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("alertdialog");
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
+  fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.getByRole("switch")).toHaveProperty("disabled", true));
+  expect(reads).toContain("after");
+});
+
 /** The module with a tool that gives money back, and whether an administrator allows each call. */
 function withRefund(asks: "" | "each"): ModuleRow {
   const refund = { name: "refund", about: "Refund a ticket.", writes: true, asks, from: "" };

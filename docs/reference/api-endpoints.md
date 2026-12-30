@@ -3271,6 +3271,8 @@ A seat lane whose integration puts anything in the agent's own box while it is o
 
 `revision` is the company revision the answer was read at, and the `ETag` is the same value quoted.
 
+While the integration is [being disconnected](#disconnecting) its app is not asked: `options` is then what this node read of it last, or what the lane holds without the app.
+
 Fields of an `options` entry:
 
 - An entry whose vendor did not answer just now carries no levels: which of its levels administers is unknown, so a turn-on or a change of level on that lane asks the step-up a raise does, and the next read asks the vendor again.
