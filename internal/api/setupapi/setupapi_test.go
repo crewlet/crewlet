@@ -2276,8 +2276,9 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	}
 
 	// A SETTINGS WRITE is the same party on the revision it stores.
+	at, _ := requirementOf(t, s, "desk", "url")["value"].(string)
 	res = s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
-		`{"values": {"url": "https://desk.example.com/eu"}}`, nil)
+		`{"values": {"url": "`+at+`/eu"}}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("a setting = %d: %s", res.Code, res.Body)
 	}

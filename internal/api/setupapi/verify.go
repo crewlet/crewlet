@@ -93,6 +93,15 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	typed := with(req.Values, target.Field, req.Value)
+	if refused := s.moved(typed, against); refused != nil {
+		refuseValue(w, refused)
+		return
+	}
+	if s.takesKeys(typed, against) != nil && !s.mayWriteCredentials(w, r) {
+		return
+	}
+
 	// A FIELD NOTHING CAN CHECK AHEAD answers its own sentence, and no
 	// vendor is asked: see [setup.Requirement.CheckNote].
 	if !target.Checkable {
@@ -100,12 +109,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	typed := map[string]string{target.Field: req.Value}
-	for field, value := range req.Values {
-		if field != target.Field {
-			typed[field] = value
-		}
-	}
 	// EVERY TYPED REFERENCE IS RESOLVED HERE, and one naming nothing is the
 	// request's fault, named: checked as the literal text `${NAME}`, a
 	// vendor would refuse it and the person would rotate a key that may
@@ -157,6 +160,41 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.answerVerdict(w, r, kind, req.Seat, target.Field, verdict)
+}
+
+// with is values and the one of field.
+func with(values map[string]string, field, value string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, values)
+	out[field] = value
+	return out
+}
+
+// moved is [setup.Moved] over what a person typed: the first stored credential
+// that it would take to another address. A Test asks it as a save does, so
+// neither sends one there.
+func (s *Service) moved(typed map[string]string, against []setup.Requirement) *setup.ValueError {
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.Moved(against, typed, was, now)
+}
+
+// takesKeys is [setup.TakesKeys] over the same.
+func (s *Service) takesKeys(typed map[string]string, against []setup.Requirement) *setup.Requirement {
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.TakesKeys(against, was, now)
+}
+
+// beforeAndAfter is what each field holds now, and with what was typed.
+func (s *Service) beforeAndAfter(typed map[string]string, against []setup.Requirement) (was, now func(string) string) {
+	read := make(map[string]string, len(typed))
+	for field, value := range typed {
+		// A reference to nothing leads nowhere known, so it is another address.
+		read[field], _ = s.dereference(value)
+		if read[field] == "" {
+			read[field] = value
+		}
+	}
+	return s.formValues(nil, against), s.formValues(read, against)
 }
 
 // answerVerdict writes a verdict and logs that a check was made.
