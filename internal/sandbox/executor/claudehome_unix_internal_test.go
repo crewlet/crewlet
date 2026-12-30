@@ -172,13 +172,14 @@ func TestALinkedClaudeDirectoryThatTakesNoDirectorySaysSo(t *testing.T) {
 
 // A `~/.claude` IN THE HOME IS USED AS IT STANDS, whether it is missing, a directory
 // or a link that stays in the home: the directory the wrapper names, the state the
-// home's own, no sign-in directory named. One the box had of its own goes at the
-// launch, which says so once and not where none stood; the question before a launch
-// leaves it, so that the launch can say it.
+// home's own or the `.config.json` there, which Claude Code reads first, no sign-in
+// directory named. One the box had of its own goes at the launch, which says so once
+// and not where none stood; the question before a launch leaves it, so that the
+// launch can say it.
 //
 // Mutations, each red: give such a home a directory of the box's own; name a
 // sign-in directory; leave the box's own; drop the line, or say it always; have
-// the question remove it.
+// the question remove it; look for no `.config.json`.
 func TestAClaudeDirectoryInTheHomeIsUsedAsItStands(t *testing.T) {
 	t.Parallel()
 	inEveryBoxShell(t, func(t *testing.T, argv []string) {
@@ -219,6 +220,10 @@ func TestAClaudeDirectoryInTheHomeIsUsedAsItStands(t *testing.T) {
 			leadsTo(t, dir+"/.claude.json", paths.ClaudeState())
 			if got := namesIn(t, linked); slices.Contains(got, ".claude.json") {
 				t.Errorf("%s: the directory linked before holds %q", lies, got)
+			}
+			putAt(t, dir+"/.config.json", "{}")
+			if dirs, _ := claudeSettled(t, argv, paths, true); dirs != dir+"||"+dir+"/.config.json" {
+				t.Errorf("%s: over a .config.json there the run starts with %q", lies, dirs)
 			}
 		}
 	})
