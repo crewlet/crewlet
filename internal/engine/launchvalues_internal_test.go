@@ -413,9 +413,9 @@ func TestEveryNameALaunchReadsIsJudgedFirst(t *testing.T) {
 // context that has ended, as a fleet's store does.
 type boundedFleet struct{ innerFleet }
 
-func (f boundedFleet) IntegrationStatus(ctx context.Context, kind string) ([]byte, bool, error) {
+func (f boundedFleet) IntegrationStatus(ctx context.Context, kind string) ([]byte, uint64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	return f.innerFleet.IntegrationStatus(ctx, kind)
 }

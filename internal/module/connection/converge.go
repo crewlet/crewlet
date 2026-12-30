@@ -246,12 +246,12 @@ func (c *Connection) expiring(ends, now time.Time) []integration.Finding {
 	if !integration.ExpiresSoon(ends, now) {
 		return nil
 	}
-	remedy := "Create its replacement and paste it here"
+	subject, remedy := c.subject(""), "Create its replacement and paste it here"
 	if c.needsSignIn() != nil {
-		remedy = "Sign in again"
+		subject, remedy = c.signInSubject(), "Sign in again"
 	}
 	return []integration.Finding{{
-		Kind: integration.FindingCredentialExpiring, Subject: "integrations." + c.Name,
+		Kind: integration.FindingCredentialExpiring, Subject: subject,
 		Title: "Credential expires soon",
 		Detail: "What Crewlet signs in to " + c.Module.Title + " with ends on " + ends.Format(time.DateOnly) +
 			", and nothing works there from then on",
@@ -294,7 +294,7 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		f.Detail = c.Module.Title + " knows what Crewlet signs in with, and does not let it do what is needed"
 		f.Remedy = "Give it the access the steps name, or paste one that has it"
 		if no.SignIn {
-			f.Title = signInMayNot
+			f.Subject, f.Title = c.signInSubject(), signInMayNot
 			f.Detail = c.Module.Title + " knows who signed in for the company, and does not let them do what is needed"
 			f.Remedy = "Sign in as somebody who may, and allow all that is asked for"
 		}

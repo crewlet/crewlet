@@ -63,14 +63,6 @@ func (g *listingGate) hold(ctx context.Context) {
 	})
 }
 
-func (f *aheadRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if err := f.listed(ctx); err != nil {
-		return nil, err
-	}
-	rows, err := f.wrappedFleet.Positions(ctx)
-	return f.shifted(rows), err
-}
-
 func (f *aheadRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if err := f.listed(ctx); err != nil {
 		return nil, nil, err

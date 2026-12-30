@@ -248,7 +248,9 @@ func TestFilesOutOfABucketAreRestoredOntoTheBroker(t *testing.T) {
 		b.Store.Objects = bucketOn(srv)
 	})
 	applyIdentityRecord(t, e)
-	// AS ITS FILES ARE BEING MOVED: some may still be in the broker's bucket, which this node has by that.
+	// AS ITS FILES ARE BEING MOVED: some may still be in the broker's bucket, which this node has by that. Nobody moves them on,
+	// or the record would be another one by the time anybody looks.
+	e.objects.mover.stop()
 	record := inStores(t, bucketOn(srv))
 	record.Also = []coord.ObjectBackend{toldEntry(t, config.StoreObjects{})}
 	version := recordFiles(t, e.backends.Fleet, record)

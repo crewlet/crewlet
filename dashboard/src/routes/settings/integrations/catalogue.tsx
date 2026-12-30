@@ -66,9 +66,11 @@ import { useRest } from "~/lib/useRest.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
+import type { SetupRequirement } from "~/contract/setup.ts";
 import {
   CATALOG,
   entryState,
+  moduleEntries,
   presentSurfaces,
   type Entry,
   type EntryState,
@@ -76,6 +78,7 @@ import {
 } from "./entries.ts";
 import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
+import { NotHere } from "./NotHere.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -591,10 +594,52 @@ export const ROTATE_FINDINGS: ReadonlySet<string> = new Set([
   "credential_rejected",
 ]);
 
-/** The credential findings the loop holds on a tool, across its surfaces. */
-export function credentialFindings(present: Present[]): ReconcileFinding[] {
+/** What answers a finding about what a connection signs in with, and its row on the form. */
+export interface CredentialFix {
+  by: "key" | "signin";
+  /** The row the finding names, absent where it is about the connection as a whole. */
+  row?: SetupRequirement;
+}
+
+/**
+ * What answers a finding about what the connection `key` signs in with, for every place that
+ * offers it: a new key, the form's sign-in, or null for nothing on this form.
+ *
+ * WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED, since there is nothing to paste. The engine
+ * names the form's row where it knows which it is about. A finding about the connection as a
+ * whole is about the one it can't do without: a required key, or else a required sign-in. One
+ * about an agent's own key, or the connection this one rests on, is not put right here, and a
+ * form that was not read says of neither.
+ */
+export function credentialFix(
+  key: string,
+  f: ReconcileFinding,
+  asked: readonly SetupRequirement[],
+): CredentialFix | null {
+  const connection = `integrations.${key}`;
+  const signIns = asked.filter((r) => r.kind === "consent");
+  const signIn = signIns.find((r) => f.subject === `${connection}.${r.field}`);
+  if (signIn) return { by: "signin", row: signIn };
+  const held = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
+  if (held) return { by: "key", row: held };
+  if (!ROTATE_FINDINGS.has(f.kind) || (f.subject && f.subject !== connection)) return null;
+  // ONE THAT CREWLET MADE has no box to paste another into.
+  if (asked.some((r) => r.kind === "secret" && r.required && r.present && !r.mintable)) {
+    return { by: "key" };
+  }
+  const needed = signIns.find((r) => r.required);
+  return needed ? { by: "signin", row: needed } : null;
+}
+
+/** The findings that a new key answers, across a tool's surfaces: what the page's head offers. */
+export function credentialFindings(
+  present: Present[],
+  asked: readonly SetupRequirement[],
+): ReconcileFinding[] {
   return present.flatMap((p) =>
-    (p.row.reconcile?.findings ?? []).filter((f) => ROTATE_FINDINGS.has(f.kind)),
+    (p.row.reconcile?.findings ?? []).filter(
+      (f) => ROTATE_FINDINGS.has(f.kind) && credentialFix(p.surface.key, f, asked)?.by === "key",
+    ),
   );
 }
 
@@ -845,6 +890,20 @@ export function stuckOn(
     }
   }
   return "";
+}
+
+/**
+ * What the button that disconnects says, "" for no button: a disconnect that is
+ * running has been asked for. A HELD ONE KEEPS IT, since its question holds the
+ * only way out where an app never answers again. So does an app with a surface
+ * nobody asked to disconnect yet.
+ */
+export function disconnectLabel(entry: Entry, rows: Map<string, IntegrationRow>): string {
+  const held = stuckOn(entry, rows);
+  if (held !== "") return held === "settings" ? "Disconnect again" : "Disconnect anyway";
+  const here = entry.surfaces.flatMap((s) => rows.get(s.key) ?? []);
+  const leaving = here.length > 0 && here.every((row) => row.reconcile?.disconnecting);
+  return leaving ? "" : "Disconnect";
 }
 
 /**
@@ -1661,16 +1720,17 @@ export function IntegrationPeek({ kind }: { kind: string }) {
     () => new Map((data?.integrations ?? []).map((row) => [row.key, row])),
     [data],
   );
-  const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
+  const entry = [...CATALOG, ...moduleEntries(rows)].find(
+    (e) => e.key === kind || e.surfaces.some((s) => s.key === kind),
+  );
 
   if (!entry) {
+    // NOT HERE IS SAID ONCE THE ROWS ARE READ, which hold the modules' connections.
+    if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
-      <EmptyState
-        size="compact"
-        icon={<PlugGlyph size="xl" />}
-        title={`This build serves no integration called “${kind}”`}
-        description="See Company › Integrations for the ones available."
-      />
+      <QueryState error={error} refusal={refusal} loading={loading}>
+        <NotHere kind={kind} />
+      </QueryState>
     );
   }
 

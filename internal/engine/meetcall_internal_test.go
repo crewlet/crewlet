@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -358,6 +359,14 @@ func TestASeatClaimedUnderAnOlderLeaseIsLostToItsNextHolder(t *testing.T) {
 	if p := r.participant(t, current, "swe"); p.State != meet.StateCalled {
 		t.Errorf("swe claimed under this node's lease is %s %s, want still called", p.State, p.Reason)
 	}
+
+	// ALSO WHERE THE RECORD OF THE LEASES' NUMBERS WAS LOST between the two. Mutation: count on from it alone.
+	first, next := kvtest.AcrossALoss(t)
+	last := open(first)
+	r.e.sweepLostMeetStarts(t.Context(), "swe", next)
+	if p := r.participant(t, last, "swe"); p.State != meet.StateDeclined || p.Reason != meet.ReasonLost {
+		t.Errorf("swe claimed at %d is %s %s for the holder at %d, want declined lost", first, p.State, p.Reason, next)
+	}
 }
 
 // A STARTED TURN REFUSED ITS ADMISSION LEAVES THE MEET: swe is recorded joined
@@ -410,7 +419,7 @@ func (r *meetRig) started(t *testing.T) (uuid.UUID, func()) {
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, ""))
 	return m.ID, func() {
-		r.e.runMeetStart(t.Context(), "swe", m, "run-1",
+		r.e.runMeetStart(t.Context(), "swe", m.ID, m.Conversation, "run-1",
 			[]*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
 	}
 }

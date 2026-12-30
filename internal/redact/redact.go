@@ -386,7 +386,9 @@ type rule struct {
 	// does could not begin. What it holds the pattern to is the pattern with
 	// the bound written into it, which RE2 cannot count to (its repeats stop
 	// at a thousand), so the matches taken are that pattern's own, leftmost
-	// first. Nil for a rule whose pattern bounds what it reads by itself.
+	// first. Nil for a rule whose pattern bounds what it reads by itself. A
+	// file's passwords are held to one of their own: whether a key names a
+	// value there, and where a match that does runs on to it ([judged.names]).
 	bound *boundFunc
 
 	// run is how a token's match runs on past where it is decided, and
@@ -438,7 +440,13 @@ func (r rule) in(text string) bool {
 // over a clean transcript would be two full copies of it — and a clean
 // transcript is the overwhelming case, since this runs on every sandbox result
 // and every executor's transcript whether or not a credential is in it.
-func (r rule) apply(text string) string {
+func (r rule) apply(text string) string { return r.applyBut(text, nil) }
+
+// applyBut is [rule.apply] but for each value of the rule's that keep, handed where one
+// begins and ends in text, says to leave as written, up to where it says; the pass goes on from
+// there, reading the next beside it as beside one replaced. Nil keeps none. A value over several
+// lines, or in two ranges ([aValue]), is never asked of.
+func (r rule) applyBut(text string, keep func(from, to int) (end int, ok bool)) string {
 	if r.keyed == nil && !r.pattern.MatchString(text) {
 		return text
 	}
@@ -455,13 +463,22 @@ func (r rule) apply(text string) string {
 	done := 0
 	for found {
 		b.WriteString(text[done:start])
-		if v.run.form != runNone {
+		kept := false
+		if keep != nil && v.run.form == runNone && v.also[1] <= v.also[0] {
+			if to, ok := keep(start, end); ok {
+				end, kept = to, true
+			}
+		}
+		switch {
+		case kept:
+			b.WriteString(text[start:end])
+		case v.run.form != runNone:
 			writeRun(r, &b, text, start, end, v.run)
-		} else {
+		default:
 			r.write(&b, text[start:end], int(v.layer))
 		}
 		done = end
-		if r.value != nil {
+		if r.value != nil && end > start {
 			prior = append(prior, [2]int{start, end})
 		}
 		if also := v.also; also[1] > also[0] {
@@ -768,7 +785,7 @@ func findReadIn[T textual](r rule, text T, from int, c *lineStarts) (int, int, b
 		}
 		within, resume := callBound(r.bound, text, start, end)
 		if within {
-			return start, cutToken(r, text, start, end), true
+			return start, cutToken(r, text, start, max(end, resume)), true
 		}
 		// Past where the match began, whatever the bound answers, so the
 		// search ends: a bound that named that place or one before it
@@ -4736,22 +4753,28 @@ func Secrets(text string) string {
 // secretsOver is [Secrets] of text, spans being its keys' blocks
 // ([keySpans]), for a caller that has read them already.
 func secretsOver(text string, spans [][2]int) string {
-	if len(spans) > 0 {
-		var b strings.Builder
-		b.Grow(len(text))
-		at := 0
-		for _, s := range spans {
-			b.WriteString(text[at:s[0]])
-			b.WriteString(keyMarker)
-			at = s[1]
-		}
-		b.WriteString(text[at:])
-		text = b.String()
-	}
+	text = markKeys(text, spans)
 	for _, r := range rules() {
 		text = r.apply(text)
 	}
 	return text
+}
+
+// markKeys is text with its keys' marker over each of spans ([keySpans]).
+func markKeys(text string, spans [][2]int) string {
+	if len(spans) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	at := 0
+	for _, s := range spans {
+		b.WriteString(text[at:s[0]])
+		b.WriteString(keyMarker)
+		at = s[1]
+	}
+	b.WriteString(text[at:])
+	return b.String()
 }
 
 // OwnWords is text's stretches outside every marker this pass writes, each

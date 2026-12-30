@@ -105,6 +105,23 @@ type vault struct {
 	// replaced is what the next Set of a name stores in place of its value:
 	// another writer's value winning the store.
 	replaced map[string]string
+	// unread is what Resolve answers: a store that could not be asked, or a
+	// row no key opens.
+	unread error
+}
+
+// Resolve reads one sealed value, as the fleet store's does.
+func (v *vault) Resolve(_ context.Context, name string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unread != nil {
+		return "", v.unread
+	}
+	value, ok := v.values[name]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", secrets.ErrNotFound, name)
+	}
+	return value, nil
 }
 
 // override makes the next Set of name store value instead.
@@ -177,8 +194,10 @@ type surface struct {
 	// takes down to stand for a coordination store that cannot be read.
 	plane coord.Plane
 	gate  *gatedPlane
-	// status is the fleet row every write on this surface records to.
-	status *statusStore
+	// status is the fleet row every write on this surface records to, and
+	// statuses where the config surface takes a connection's away.
+	status   *statusStore
+	statuses *connectionStatuses
 	// webhookBase and webhookBaseKey are this fixture's vendor address and
 	// the Tier A key it is read from, kept so that [surface.withPass], which
 	// rebuilds the service, hands over the same address the surface was
@@ -236,6 +255,8 @@ type configFixture struct {
 	cipher secrets.Cipher
 	plane  coord.Plane
 	gate   *gatedPlane
+	// statuses is where svc takes a connection's status away.
+	statuses *connectionStatuses
 }
 
 // gatedPlane is a fleet a case can take down: while down, the pointer cannot
@@ -300,9 +321,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 	t.Cleanup(func() { _ = db.Close() })
 	fleet := coordmemory.NewFleet()
 	gate := &gatedPlane{Plane: fleet}
-	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate}
+	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate, statuses: &connectionStatuses{Statuses: fleet}}
 	cfg, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
-		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{},
+		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{}, Statuses: f.statuses,
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
@@ -496,8 +517,9 @@ func buildSurface(t *testing.T, webhookBase, webhookBaseKey string, writers ...s
 		mux: http.NewServeMux(), config: cfg, vault: v, configs: fixture.db.Configs(),
 		cipher: fixture.cipher, plane: fixture.plane, gate: fixture.gate,
 		status: &statusStore{}, webhookBase: webhookBase, webhookBaseKey: webhookBaseKey,
-		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()},
+		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()}, statuses: fixture.statuses,
 	}
+	s.statuses.Statuses = s.status
 	externalBase := ""
 	if webhookBase != "" {
 		externalBase = fixtureExternalBase
@@ -1695,6 +1717,14 @@ func (s *statusStore) write(state integration.State) error {
 	return nil
 }
 
+// connectionStatuses is where the config surface takes a connection's status
+// away: what the case records them in, which is made after that surface.
+type connectionStatuses struct{ configapi.Statuses }
+
+func (s *statusStore) DeleteIntegrationStatus(ctx context.Context, kind string) error {
+	return s.ForgetIntegration(ctx, integration.Kind(kind))
+}
+
 func (s *statusStore) ForgetIntegration(_ context.Context, kind integration.Kind) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1760,7 +1790,7 @@ func (s *surface) withPassSink(
 	}
 	runner := setup.NewRunner(wired, nil, func() time.Time { return pinned })
 	s.mux = http.NewServeMux()
-	s.status = status
+	s.status, s.statuses.Statuses = status, status
 	s.setup = newService(t, setupapi.Options{
 		Config: s.config, Secrets: s.vault, Access: s.access,
 		Resolve:        s.vault.get,
@@ -1876,9 +1906,10 @@ func TestAPassIsHandedTheKeyItsAddressIsReadFrom(t *testing.T) {
 			s.seedDesk(t)
 
 			res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
-			if res.Code != http.StatusOK {
+			if res.Code/100 != 2 {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
+			s.setup.ChecksEnded()
 			in, calls := pass.last()
 			if calls != 1 {
 				t.Fatalf("the pass ran %d times", calls)
@@ -1944,9 +1975,10 @@ func TestACheckRunsTheSamePassReadOnly(t *testing.T) {
 	s.seedDesk(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if res.Code != http.StatusOK {
+	if res.Code != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the pass ran %d times", calls)
@@ -1976,9 +2008,10 @@ func TestACheckWithNoExternalURLRunsAndReportsIt(t *testing.T) {
 	s.seedDesk(t)
 
 	got := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if got.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", got.Code, got.Body)
+	if got.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", got.Code, got.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the check ran %d times", calls)
@@ -2114,8 +2147,8 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 }
 
 // NO FAILED PASS SAYS THAT THE APP REFUSED: one nobody reached, a program still getting
-// ready and a fault of the engine's own are each answered as what they are, on a check and
-// on a pass that writes. Mutation: answer every fault as a refusal.
+// ready and a fault of the engine's own are each answered as what they are on a pass that
+// writes, and stand so in the status after a check. Mutation: answer every fault as a refusal.
 func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	t.Parallel()
 	const away = "Desk could not be reached: the connection failed."
@@ -2127,6 +2160,8 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	}{
 		"out of reach": {&integration.Plain{Says: away, Err: errors.New("dial tcp"), Unreached: true}, http.StatusBadGateway,
 			httpjson.CodeVendorUnreached, away + " Try again."},
+		"in trouble": {&integration.Plain{Says: "Desk answered with an error of its own (503).", Err: errors.New("503"), Failing: true},
+			http.StatusBadGateway, httpjson.CodeVendorUnreached, "Desk answered with an error of its own (503). Try again."},
 		"not ready": {&integration.Plain{Says: "Desk is still getting ready.", Err: &host.RunError{Reason: host.NotReady}}, http.StatusServiceUnavailable,
 			httpjson.CodeModuleNotReady, nil},
 		"the engine's own": {errors.New("the ledger is closed"), http.StatusInternalServerError, httpjson.CodePassFailed, nil},
@@ -2137,9 +2172,20 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 				t.Parallel()
 				s := newSurface(t)
 				s.seed(t)
-				s.withPass(t, &recordingPass{err: c.err})
+				status, _ := s.withPass(t, &recordingPass{err: c.err})
 				s.seedDesk(t)
 				res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
+				if route == "check" {
+					s.setup.ChecksEnded()
+					state, _ := status.get("desk")
+					// An app that answers with an error of its own is a 502 too, and was reached.
+					plain, _ := errors.AsType[*integration.Plain](c.err)
+					if silent := plain != nil && plain.Unreached; state.LastError != c.err.Error() ||
+						state.LastProblem != integration.Problem(c.err) || state.Unreached != silent {
+						t.Errorf("the status says %+v of %v", state, c.err)
+					}
+					return
+				}
 				body := decode(t, res)
 				if res.Code != c.status || body["error"] != string(c.code) || body["detail"] != c.detail {
 					t.Errorf("it is answered %d: %s, want %d %s saying %v", res.Code, res.Body, c.status, c.code, c.detail)

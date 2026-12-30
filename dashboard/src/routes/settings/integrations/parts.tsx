@@ -23,7 +23,9 @@ import {
 } from "@crewlethq/ui";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
-import type { SetupRequirement } from "~/contract/setup.ts";
+import type { SetupRequirement, SetupToolState } from "~/contract/setup.ts";
+import { useRest } from "~/lib/useRest.ts";
+import { rest } from "~/protocol/index.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { FixAtVendor, WordForWord } from "../VerdictResult.tsx";
@@ -198,13 +200,15 @@ function Subjects({ about }: { about: About }) {
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
- * else in a list across apps sends the reader to the app's page.
+ * control; a fix at the connection this one rests on opens that one's page; a
+ * fix only the vendor takes goes there ("Fix on GitHub"); anything else in a
+ * list across apps sends the reader to the app's page.
  */
 export function IssueRow({
   tool,
   issue,
   onFix,
+  held,
   showTool = false,
   go,
 }: {
@@ -212,20 +216,23 @@ export function IssueRow({
   issue: Issue;
   /** Open the control that answers it here. Absent where the row links to the app's page instead. */
   onFix?: (intent: Intent) => void;
+  /** Why what `onFix` opens can't open now, or undefined. */
+  held?: (intent: Intent) => string | undefined;
   /** Name the app the issue is about, for a list across apps. */
   showTool?: boolean;
   /** The app's page, for a list across apps: where its fix opens. */
   go?: string;
 }) {
   const variant = issue.owner === "you" ? "primary" : "secondary";
+  const why = (issue.fix && held?.(issue.fix.intent)) ?? tool.blocked;
   const action =
     issue.fix && onFix ? (
       <Button
         size="small"
         variant={variant}
-        disabledReason={tool.blocked}
+        disabledReason={why}
         onClick={() => {
-          if (!tool.blocked && issue.fix) onFix(issue.fix.intent);
+          if (!why && issue.fix) onFix(issue.fix.intent);
         }}
       >
         {issue.fix.label}
@@ -238,6 +245,14 @@ export function IssueRow({
         aria-label={actionName(issue.fix.label, tool.entry.name)}
       >
         {issue.fix.label}
+      </ButtonLink>
+    ) : issue.at ? (
+      <ButtonLink
+        size="small"
+        variant={variant}
+        href={href(["company", "integrations", issue.at.key])}
+      >
+        Open {issue.at.name}
       </ButtonLink>
     ) : issue.external ? (
       <FixAtVendor app={tool.entry.name} href={issue.external} variant={variant} />
@@ -461,6 +476,15 @@ export function useDisconnect(model: Model | null) {
   return { disconnect, node };
 }
 
+/** How many servers SSH lists, once read, for the question about taking them away. */
+function useServersListed(ssh: boolean): number | undefined {
+  const state = useRest(
+    ssh ? "/setup/integrations/ssh" : null,
+    async (signal) => (await rest.get("/setup/integrations/ssh", signal)) as SetupToolState | null,
+  );
+  return state.data?.ssh?.hosts.length;
+}
+
 /** The dialog over one plan, with the jobs the company has given the app read as it opens. */
 function Disconnecting({
   plan,
@@ -480,6 +504,7 @@ function Disconnecting({
       keys={plan.keys}
       jobs={useJobsHeldBy(plan.kinds)}
       module={plan.module}
+      servers={useServersListed(plan.kinds.includes("ssh"))}
       // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it.
       accounts={useAccountsThere(plan.module?.agents === "made" ? plan.kinds[0] : undefined)}
       onClose={onClose}

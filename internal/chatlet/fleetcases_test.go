@@ -467,29 +467,57 @@ func TestANodeWhoseRowsMissedItsReadmissionWritesOnTheNewLog(t *testing.T) {
 	w.agrees()
 }
 
-// A GATE IN FLIGHT FROM A GENERATION SOMEBODY RE-ANCHORED PAST counts for nobody on a restored
-// log either, the node left behind included: every node at the new generation drops it.
-func TestAGateInFlightPastItsAbandonedGenerationCountsForNobody(t *testing.T) {
+// A GATE IN FLIGHT WHILE SOMEBODY GOES ON WITHOUT ITS WRITER counts for nobody on a restored log
+// either, the node left behind included. For either reason alone: its writer was evicted before it,
+// though its generation goes on, or its generation was made void, though its writer counts again.
+//
+// Mutations: count a gate whose writer was evicted before it; count one of a generation that was made void.
+func TestAGateInFlightWhileSomebodyGoesOnWithoutItsWriterCountsForNobody(t *testing.T) {
 	t.Parallel()
-	w, a, b, c := fleetOf(t)
-	saved := len(w.log.recs)
-	a.takes("z1", false)
-	for _, n := range w.nodes {
-		n.sync()
+	for name, void := range map[string]bool{"its writer evicted": false, "its generation void": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			writer, gen, behind := a, uint32(1), []*fleetNode{b, c, w.nodes[3]}
+			saved := len(w.log.recs)
+			a.takes("z1", false)
+			if void { // c never read what a's generation was opened over, so it opens the next
+				writer, gen, behind = w.nodes[3], 2, behind[2:]
+			}
+			for _, n := range behind {
+				n.sync()
+			}
+			w.restored(saved)
+			a.goesOn(false)
+			if void {
+				writer.adoptsFrom("a")
+			}
+			w.log.before = func() {
+				c.sync() // which tells it that a went past it
+				c.takes("a", false)
+				if void {
+					c.takes("d", false)
+				}
+				c.goesOn(void)
+				if void {
+					c.takes("d", true)
+				}
+			}
+			res, err := writer.gates("c", false, w.op())
+			w.say("  its gate on c, in flight: %s %v", res.Outcome, err)
+			if last := w.log.recs[len(w.log.recs)-1]; last.subject != gateSubject("c") {
+				w.fails("the log ends with a record of %q, want the gate", last.subject)
+			}
+			c.sync()
+			if at := c.stands(); at.gen != gen {
+				w.fails("c went on into generation %d, want %d", at.gen, gen)
+			}
+			b.reads("a")
+			c.reads("a")
+			b.staysOut(false)
+			w.agrees()
+		})
 	}
-	w.restored(saved)
-	a.goesOn(false)
-	w.log.before = func() {
-		c.takes("a", false)
-		c.goesOn(false)
-	}
-	res, err := a.gates("c", false, w.op())
-	w.say("  a's gate on c, in flight: %s %v", res.Outcome, err)
-	c.sync()
-	b.reads("a")
-	c.reads("a")
-	b.staysOut(false)
-	w.agrees()
 }
 
 // AN EVICTION WRITTEN SINCE A RESTORE STAYS TAKEN when the node whose rows reach furthest
@@ -558,6 +586,8 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 // A NODE LEFT BEHIND EVICTS THE PEER THAT WENT PAST IT, though that peer evicted it first: going
 // on past that peer makes void what it said. An eviction from before the peer's move holds: the
 // node's gate then applies nowhere, whoever goes on, and it's told so though it read neither.
+//
+// Mutations: judge the gate by the whole log, the peer's word of its writer included; ask the log nothing about the writer.
 func TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
@@ -570,6 +600,7 @@ func TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore(t *testing.T) {
 	b.goesOn(false)
 	b.takes("c", false)
 	w.say("  b is gone for good")
+	d.sync() // which tells it that b went past it, and reads no record
 	d.refusedGate("z2", statelog.ReasonEvicted, "is d's, which is evicted there")
 	d.refusedGate("b", statelog.ReasonEvicted, "is d's, which is evicted there")
 	a.reads("c", "d")
@@ -863,7 +894,10 @@ func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
 }
 
 // NOR DOES IT SAY ITS ROWS WENT THROUGH A GENERATION THEY PASSED, when a restore took both that
-// one's record and the record that passed it: a gate written in it since is void there too.
+// one's record and the record that passed it: a gate written in it since is void there too. That gate was on its way: the check
+// before the write passed, then the log was restored, then the write arrived, over nothing else on its subject.
+//
+// Mutation: say of every earlier generation that the rows went through it.
 func TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords(t *testing.T) {
 	t.Parallel()
 	// judges is d evicting c, after which the log takes no eviction of d from c.
@@ -882,11 +916,19 @@ func TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords(t *testing.T)
 		for _, z := range []string{"z2", "z3", "z4", "z5"} {
 			a.takes(z, false)
 		}
-		w.restored(saved)
-		c.takes("z6", false)
-		c.takes("z7", false)
+		lost := func() {
+			w.restored(saved)
+			c.takes("z6", false)
+			c.takes("z7", false)
+		}
 		if judges {
-			d.takes("c", false)
+			w.log.before = lost // once d's check has passed: after this it's refused
+			op := w.op()
+			if res, err := d.gates("c", false, op); w.log.recs[len(w.log.recs)-1].id != op {
+				w.fails("d's eviction of c, in flight as the log is restored, is %v (%v), want it on the log", res, err)
+			}
+		} else {
+			lost()
 		}
 		// d is readmitted and hasn't taken a's rows: the eviction of z1 is in its own alone.
 		a.staysOut(false, `"d" stands on record 2 of generation 1`)
@@ -974,6 +1016,8 @@ func TestAPeerPassedInTurnComesBackByTheRowsPastIt(t *testing.T) {
 
 // A GENERATION'S GATES OUTLIVE ITS RECORD: a restore takes that off the log, and a node that went
 // through it evicts the peer past it there. That eviction lets it go on, so it must stand after.
+//
+// Mutation: make a generation void once its record is off the log, whatever the rows say they went through.
 func TestAGateCountsThoughARestoreTookItsGenerationsRecord(t *testing.T) {
 	t.Parallel()
 	w, a, _, c := fleetOf(t)
@@ -984,6 +1028,8 @@ func TestAGateCountsThoughARestoreTookItsGenerationsRecord(t *testing.T) {
 	c.adoptsFrom("a")
 	w.restored(saved)
 	a.goesOn(false)
+	c.refusedGate("a", statelog.ReasonWrongStream, "Another node may have re-anchored this log meanwhile", "try again in a minute first")
+	c.sync() // which tells it that a went past it: until then its rows, which the log lost, evict nobody
 	c.takes("a", false)
 	c.goesOn(false)
 	c.reads("a")
@@ -2378,6 +2424,7 @@ func TestAStrayGateIsNotTheEvictionThatARestoreTook(t *testing.T) {
 				a.sync()
 				w.restored(1)
 				a.goesOn(false)
+				b.sync() // which tells it that a went past it: until then its rows, which the log lost, evict nobody
 				if _, err := b.gates("a", false, w.op()); err != nil {
 					w.fails("b can't evict a: %v", err)
 				}

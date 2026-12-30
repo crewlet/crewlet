@@ -1265,6 +1265,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			}
 		}
 	}
+	if by := slices.DeleteFunc(slices.Clone(in.ReanchoredPeers), func(peer string) bool { return !slices.Contains(in.UnreadRows, peer) }); len(by) > 0 {
+		onward += ". That goes by an earlier reading of the register: " + SayRowsUnread(by)
+	}
 	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed, and those right below it not
 	// that they agree with it: only the trim's row can say that ([TrimWord]).
 	holds := "on the record the checkpoint names. It still holds every record the rows are missing"
@@ -1819,6 +1822,9 @@ func rowsReadAgain(nodes []string) string {
 	return fmt.Sprintf("Start each of %s, which writes its row again. One that runs already is a newer build than this node: "+
 		"upgrade this one", words.And(nodes))
 }
+
+// SayRowsUnread is that the rows of nodes can't be read, and how they read again.
+func SayRowsUnread(nodes []string) string { return rowsUnread(nodes) + ". " + rowsReadAgain(nodes) }
 
 // served is whether these facts are the [ReanchorServed] case.
 func (in ReanchorInputs) served() bool {

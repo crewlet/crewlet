@@ -165,6 +165,15 @@ const MaxBody = 64 << 10
 // out.
 const RetryBusy = disconnectRetryFor
 
+// Secrets is the sealed store as these routes use it: what [setup.Writer]
+// writes, and the read and removal the SSH authority takes. Nothing read is
+// answered to anybody.
+type Secrets interface {
+	setup.Secrets
+	Resolve(ctx context.Context, name string) (string, error)
+	Unset(ctx context.Context, name string) (bool, error)
+}
+
 // Options wire the service.
 //
 // Every field but Now is required and [New] refuses a missing one by name: a
@@ -176,7 +185,7 @@ type Options struct {
 	Config *configapi.Service
 
 	// Secrets seals a submitted credential under the fleet keyring.
-	Secrets setup.Secrets
+	Secrets Secrets
 
 	// Resolve turns a ${VAR} name into what this process resolved, through the
 	// engine's own chain.
@@ -292,7 +301,7 @@ type Service struct {
 	// A key it is read from. See [Options.WebhookBase].
 	webhookBase, webhookBaseKey string
 	consents                    ConsentSignIns
-	secrets                     setup.Secrets
+	secrets                     Secrets
 	passes                      *setup.Runner
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
@@ -307,6 +316,8 @@ type Service struct {
 	clock func() time.Time
 	fleet fleettime.Clock
 	trips *trips.Pages
+	// checks are the checks people asked for that are on their way ([Service.Stop]).
+	checks checks
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -1090,6 +1101,13 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		}
 	}
 
+	// WHO SAVES AN AGENT'S OWN FORM TURNS IT ON THERE, below, as a save of its access does.
+	// The company's own stays open: a teardown may wait for the very value it changes.
+	if req.Seat != "" && !s.accessStays(w, r, AccessQuery{Kind: kind, Company: fc.company, Roster: fc.roster,
+		Revision: fc.revision}) {
+		return
+	}
+
 	values := map[string]string{}
 	for field, value := range req.Values {
 		values[field] = value
@@ -1099,8 +1117,12 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		// that is off, the next pass forgets it.
 		values[connection.OnField] = "true"
 	}
+	generate, ok := s.keepAuthority(w, r, kind, against, values, req.Generate)
+	if !ok {
+		return
+	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := mintInto(values, against, req.Generate); err != nil {
+	if err := mintInto(values, against, generate); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})
@@ -1238,13 +1260,10 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// Nor is one queued, or forced, that the document will refuse: a product
 	// works only with the connection to its module that it rests on.
 	if resting := company.RestOn(string(kind)); len(resting) > 0 {
-		names := make([]string, len(resting))
-		for i, name := range resting {
-			names[i] = seataccess.KindNameIn(company, integration.Kind(name))
-		}
+		names := words.And(seataccess.KindNamesIn(company, resting))
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
-			"hint":   "disconnect " + words.And(resting) + " first",
+			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + names,
+			"hint":   "disconnect " + names + " first",
 		})
 		return
 	}
@@ -1323,12 +1342,9 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, err, setup.Result{})
 		return
 	}
-	// Forced, so what the app still holds is the operator's to remove. The
-	// status row goes with the block, or it would report an unconfigured
-	// surface. Under the surface's own guard: a reconcile tick that ran its pass
-	// just before would write the row straight back, and the forced-away surface
-	// would reappear healthy with no block and nothing to remove it.
-	s.forgetUnderGuard(r.Context(), kind)
+	// Forced, so what the app still holds is the operator's to remove. Its
+	// status went with the block ([configapi.Service.Disconnect]), and no pass
+	// that is running there writes it back.
 	log.InfoContext(r.Context(), "setup_disconnected",
 		"kind", kind, "revision", applied.RevisionID, "seats_off", applied.SeatsOff,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
@@ -1450,6 +1466,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		log.WarnContext(r.Context(), "setup_write_unknown", "revision", unanswered.Stored,
 			"error", err.Error(), "secrets", strings.Join(partial.Secrets, ","))
 		configapi.RefuseActivationUnknown(w, unanswered, sealed)
+	case configapi.RefuseStatusKept(w, err, sealed):
 	case configapi.RefuseUnreadableWith(w, err, sealed):
 		// A revision this node cannot open, met by the apply's own read (a
 		// disconnect with no If-Match racing a pointer move): the config
@@ -1567,10 +1584,10 @@ var errSurfaceBusy = errors.New("setupapi: this surface is being written at")
 // moment from finishing.
 const disconnectRetryFor = 3 * time.Second
 
-// disconnectRetryEvery is the retry cadence: six attempts per window, enough to
-// catch a pass finishing, few enough that a dozen operators pressing Disconnect
-// are no load.
-const disconnectRetryEvery = 500 * time.Millisecond
+// surfaceRetryEvery is how often a disconnect or a check asks again for a surface
+// that another writer holds: soon enough to catch a pass finishing, seldom enough
+// that a dozen people pressing at once are no load.
+const surfaceRetryEvery = 500 * time.Millisecond
 
 // markDisconnecting records the intent on the fleet row, so the loop picks it
 // up and the screen stops showing a connected integration. The row is written
@@ -1594,7 +1611,7 @@ func (s *Service) markDisconnecting(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(disconnectRetryEvery):
+		case <-time.After(surfaceRetryEvery):
 		}
 		if _, release, held, err = s.passes.Hold(ctx, kind); err != nil {
 			return fmt.Errorf(
@@ -1622,29 +1639,12 @@ func (s *Service) markDisconnecting(
 	// Through the package that owns the row ([integration.AskTeardown]), which
 	// also records who asked ([integration.State.RequestedBy]) for the teardown's
 	// writes.
-	return s.status.RecordPass(ctx,
-		integration.AskTeardown(state, kind, removeSeats, by))
-}
-
-// forgetUnderGuard removes a surface's status row with every other writer
-// excluded. A failed guard is not a failed disconnect: the block is already
-// gone, so the row is merely stale and the loop's sweep removes it later;
-// refusing would report failure for work that succeeded.
-func (s *Service) forgetUnderGuard(ctx context.Context, kind integration.Kind) {
-	_, release, held, err := s.passes.Hold(ctx, kind)
-	if err != nil || !held {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", errorOrBusy(err),
-			"detail", "another writer holds this surface, so its row is left "+
-				"for the reconcile loop to sweep once the block is gone")
-		return
+	err = s.status.RecordPass(ctx, integration.AskTeardown(state, kind, removeSeats, by))
+	if errors.Is(err, integration.ErrMoved) {
+		return fmt.Errorf("%w: %s changed as the disconnect was asked for, so it was "+
+			"not started; look at it again: %w", errSurfaceBusy, kind, err)
 	}
-	defer release()
-
-	if err := s.status.ForgetIntegration(ctx, kind); err != nil {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", err)
-	}
+	return err
 }
 
 // authorOf is a party as the secret store records an author.

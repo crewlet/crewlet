@@ -19,6 +19,7 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 | `ingress_blocked` | Deliveries cannot reach this engine, and it will not fix itself. A `project` of a unit or an agent that the company's tracker does not show is one, on [a tracker from a module](../getting-started/configuration.md#tracker) whose program says which projects there are: work there reaches nobody. So is a page space that the settings name and [a module's wiki](../getting-started/configuration.md#knowledge) lacks. |
 | `ingress_pending` | The delivery path is not established yet; the next pass tries again. |
 | `identity_failed` | A seat's account could not be created or its credential was refused, or a lane's access names more scope entries and grants than its record in the fleet's ledger holds (256 KiB: some 700 entries of 60 bytes on a lane whose vendor names them apart from their ids, 1,400 where it does not): that lane takes no step until its scope or grants are narrowed, while the seat's other lanes, and a lane being turned off, are synced. The record keeps each sentence and name a vendor or a step writes cut to a kilobyte. |
+| `identity_pending` | A pass could not look at a seat's account or bring it in line, for a fault that nobody was asked to put right; the next pass tries again. |
 | `unknown_tier` | The company document names something the app does not have. |
 | `grant_short` | A seat holds less access than its role asks for. |
 | `deliveries_missed` | Events the app may not have sent this engine: it stopped calling the webhook, or switched the app's events off, while the engine could not take them. What an installed module's program or its file says of the app are the cases ([webhook catch-up](webhook-catch-up.md)). Actor: the **admin**, at the app. |
@@ -171,6 +172,8 @@ Only a seat's **own** credentials are deleted. A company-level one (an admin tok
 
 **The guard is held across the write that records the pass, not only the pass.** Otherwise a writer would fold its outcome into a status row read *before* the pass, silently overwriting a disconnect pressed meanwhile (the card going from *Disconnecting* back to *Connected*). The guard spans the row re-read, the pass and the write, and *what to do* (converge or tear down) is decided from the re-read row, so a disconnect that arrived earlier gets a teardown, not a converge pass that reports healthy.
 
+**A status goes with its connection, and waits for no guard.** The change that ends a connection takes its status away, and so does the one that makes a connection, before any node runs it: another app under the same name, or the same one connected again, is a new connection. A pass or a teardown writes only over the status it began from, and a teardown asks for it again before it deletes a sealed credential or removes the block, so one that was still running for the old connection leaves the new one's settings and status alone.
+
 **The pass is bounded inside its own lease.** The lease is taken once and never renewed, so work outliving it would create accounts with nothing excluding a peer. `internal/setup` holds the two values together: a pass is cut off strictly before the lease expires, and the margin is what the status write runs in. Nothing in the dashboard calls it any more; it is for an operator who wants a pass now rather than at the next tick. See [Setting an integration up](../reference/api-endpoints.md#running-the-provisioning-pass).
 
 ---
@@ -199,6 +202,7 @@ GET /query/integrations
     "attempts": 3,
     "last_error": "",
     "last_problem": "",
+    "unreached": false,
     "teardown_held_by": "",
     "last_attempt_at": "2026-03-01T12:00:00Z",
     "settled_at": "2026-03-01T09:14:00Z",
@@ -239,7 +243,7 @@ The **findings list travels with the report**: the report says what to do next, 
 | `ready` | Connected |
 | `degraded` | Action required |
 | `awaiting_admin` | Action needed |
-| `activating` | Trying again |
+| `activating` | Trying again, or Can't be reached |
 | `unconfigured` | Failed |
 | `disconnecting` | Disconnecting |
 
@@ -248,6 +252,10 @@ The **findings list travels with the report**: the report says what to do next, 
 There is no `disconnected` phase:
 
 - An integration nobody has connected is a company document with no block, so there is no row and no phase. The screen shows **no status badge**, only a Connect button.
+
+`unreached` is true where the last pass failed because the app gave no answer: an address that doesn't resolve, a refused connection, or a timeout. The app refused nothing and nobody has anything to do, so the label is **Can't be reached** until a pass gets an answer. The fact is the engine's own, never read out of `last_error`. An answer that says no, a `5xx` included, is not silence.
+
+**An app that is away for an agent's account is away for the integration.** A pass that gets no answer, or a `5xx`, as it looks at an agent's account or changes it ends on that fault, said once in `last_problem` ("Acme Desk answered with an error of its own (503).") however many agents there are. An agent it could not look at keeps what was last known of it. A pass that was shown another agent's account ends as a pass: the app is there, so the fault is an `identity_pending` of the one agent, with its name. Where another finding waits on a person, that stays what the integration reports, and the app's trouble stands beside it as an `identity_pending` of the engine's.
 
 `disconnecting` sorts **first**, so it wins a tool row's tag over every other surface: disconnect asks the app to remove what the engine registered before the block leaves the document, so a surface sits in it as long as that takes and reports a failure.
 
@@ -265,16 +273,16 @@ The answer carries one **roll-up** per tool in `tools`, for every tool this buil
 |---|---|
 | `attention` | A **person** has to act: a phase whose actor is an `admin` or the `operator`, a `ready` surface whose deliveries cannot work, or a credential about to expire. Only what a person can do, which makes it countable. |
 | `not_connected` | Configured and not working **yet**, nobody owing anything: the engine or vendor is mid-flight (setting up agents, applying a grant, the window before the loop's first report, a disconnect being carried out), or this node could not read the fleet's status. Nothing a person does moves it. |
-| `connected` | Every configured surface works. |
+| `connected` | Every configured surface works. Where only its agents have a key and none is on, `unused` is `true` and the `label` *No agent on it*: nothing was asked of the app, so nothing is wrong and nothing says that it works. |
 | `not_in_use` | No block at all (`label` *Not in use*), or every block switched off (`label` *Paused*). |
 
-Each configured surface is judged by its report's **outcome** (who has to act, not what failed): *settled* is connected, *blocked* is attention, *waiting* is not connected. Over a `ready` phase two more facts are read: a delivery path that cannot work (`secret_usable`, `routes` or `endpoint_current` false) is **Action needed**, and a `credential_expiring` finding is **Credential expiring**. A surface with no report is *Paused* where its block is off; *Status unavailable* where this node could not read the status; else *Connecting*, the window of one reconcile interval after a connect.
+Each configured surface is judged by its report's **outcome** (who has to act, not what failed): *settled* is connected, *blocked* is attention, *waiting* is not connected. Over a `ready` phase two more facts are read: a delivery path that cannot work (`secret_usable`, `routes` or `endpoint_current` false) is **Action needed**, one that nobody signs in at is **No agent on it**, and a `credential_expiring` finding is **Credential expiring**. A surface with no report is *Paused* where its block is off; *Status unavailable* where this node could not read the status; else *Connecting*, the window of one reconcile interval after a connect.
 
 The tool takes one surface's verdict: a **teardown** first, whatever else is wrong; then the first state in the order above, so a surface a person owes something outranks one the engine is still bringing up; then, within a state, the least ready phase by `Phases` (a phase a newer node wrote sits between the worst phase this build knows and ready, never presented as ready and never masking a known phase); then the catalogue's order. `label` is that surface's phase label or the roll-up's own word, `reason` its sentence, `surface` which surface it was.
 
 ### What the dashboard shows
 
-**On the dashboard** Company › Integrations lists every tool in a directory grouped by need, beside the page of the chosen one, and draws each from the roll-up: its `label` as the state on its line and page once the company has set the tool up, and, while something is owed, the reason as an issue on its page. A tool nobody set up carries no state on its line; its page says what connecting gives. Each page carries **one action** in its header: **Connect** where nothing is configured; **Replace key** where a configured surface holds a `credential_expiring` or `credential_rejected` finding, which opens the tool's settings form (a new key typed over the held one is sealed and the revision re-activated), and beside each issue about a key, by a finding whose subject is that key's `config_path`, the same with its field in view; **Finish setup** where the form is unfinished; none otherwise. Its **Agents** tab, labelled with how many agents are on, carries **Check now**, which asks this loop to look at the tool at once ([`POST /setup/integrations/{kind}/check`](../reference/api-endpoints.md)), for a person who has just made an app or account at the vendor. A change on the tab itself needs no press: every access sync (a save, an action at the vendor, a keep) ends in the same read-only pass, recorded on the surface's row before the tab stops reading as syncing, and the page then re-reads the rows. The tool's issues sit above its agents and its advisories, as notes led by their titles, below them.
+**On the dashboard** Company › Integrations lists every tool in a directory grouped by need, beside the page of the chosen one, and draws each from the roll-up: its `label` as the state on its line and page once the company has set the tool up, and, while something is owed, the reason as an issue on its page. A tool nobody set up carries no state on its line; its page says what connecting gives. Each page carries **one action** in its header: **Connect** where nothing is configured; **Replace key** where a configured surface holds a `credential_expiring` or `credential_rejected` finding about a key that was pasted, which opens the tool's settings form (a new key typed over the held one is sealed and the revision re-activated), and beside each issue about a key, by a finding whose subject is that key's `config_path`, the same with its field in view (a finding about the company's sign-in names `integrations.{kind}.{field}` of the form's sign-in row, and has **Sign in** or **Sign in again**, which open the form there, in place of a key to replace); **Finish setup** where the form is unfinished; none otherwise. Its **Agents** tab, labelled with how many agents are on, carries **Check now**, which has the tool looked at at once ([`POST /setup/integrations/{kind}/check`](../reference/api-endpoints.md#a-check-is-answered-before-the-app-is)), for a person who has just made an app or account at the vendor. It is a pass of its own beside the loop's, recorded on the same row, and the page follows the row until that look is there. A change on the tab itself needs no press: every access sync (a save, an action at the vendor, a keep) ends in the same read-only pass, recorded on the surface's row before the tab stops reading as syncing, and the page then re-reads the rows. The tool's issues sit above its agents and its advisories, as notes led by their titles, below them.
 
 **A key can be tested before it is stored.** The setup form has one **Test key** beside its buttons, for each credential the vendor can check with a read-only call (`checkable` on the requirement), called **Test keys** where several are checked together (`check_with`). It calls [`POST /setup/integrations/{kind}/verify`](../reference/api-endpoints.md#checking-a-credential-before-it-is-stored), which asks the vendor who the credential is (the account a module's key signs in as), answers *works*, *partly*, *refused*, *unreachable* or, where there was nothing to ask the vendor yet, *unchecked*, and **writes nothing**: no secret, config, revision or row on this loop. A key that tested working is connected only once saved and the next pass has run. Webhook signing secrets cannot be tested ahead (a vendor only signs deliveries with it): those fields say the vendor proves them with its first signed delivery, which this loop's ingress facts then see.
 

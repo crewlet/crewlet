@@ -76,6 +76,12 @@ type DriftRestored struct {
 type SyncReport struct {
 	Records  map[string]Record
 	Findings []integration.Finding
+
+	// Away is the fault that the vendor itself was behind ([integration.Plain.Away]) as a seat
+	// was read or a step taken, nil where there was none and where it showed the account of
+	// another. NO FINDING SAYS IT OF THE SEAT: it is no agent's, and a person can do nothing
+	// about it.
+	Away error
 }
 
 var log = logging.Get("seataccess")
@@ -152,7 +158,7 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	passFleet := in.Fleet.Pinned()
 	s := &syncer{
 		in: in, cat: cat, kind: kind, sess: sess, refs: refs, now: passNow, fleet: passFleet,
-		options: map[Lane]Options{}, records: records,
+		options: map[Lane]Options{}, records: records, there: shown(obs, unread),
 		report: SyncReport{Records: map[string]Record{}},
 	}
 	for _, h := range handles {
@@ -179,6 +185,16 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 		s.report.Findings = append(s.report.Findings, r.Findings()...)
 	}
 	return s.report, nil
+}
+
+// shown reports whether obs has an account of a seat that was read.
+func shown(obs map[string]map[Lane]Observed, unread SeatFaults) bool {
+	for h, lanes := range obs {
+		if _, faulty := unread[h]; !faulty && anyExists(lanes) {
+			return true
+		}
+	}
+	return false
 }
 
 // working is the record of each seat whose account works now, as far as this sync
@@ -255,6 +271,9 @@ type syncer struct {
 	// identity another seat keeps is refused, and a record the ledger refuses
 	// for its size falls back to its seat's ([syncer.put]).
 	records map[string]Record
+	// there is whether the vendor showed this pass anybody's account, so that it
+	// is no vendor out of reach.
+	there bool
 }
 
 // seat syncs one seat. An error is a fault the kind shares.
@@ -311,7 +330,7 @@ func (s *syncer) seat(
 	// goes ahead.
 	var sharedFailure *Failure
 	if refusal := SharedRefusal(s.cat, h, s.refs); refusal != nil {
-		sharedFailure = s.failureOf(Step{Verb: VerbMint}, "", refusal)
+		sharedFailure = s.failureOf(h, Step{Verb: VerbMint}, refusal)
 	}
 
 	// A LEVEL OR SCOPE THE VENDOR DOES NOT OFFER is a finding, never a
@@ -327,7 +346,7 @@ func (s *syncer) seat(
 		if _, refused := RefusalOf(offerErr); refused {
 			// A PERSON'S TO FIX, and it stops only who is on: one that is off
 			// needs nothing of what is offered.
-			f, unread[lane] = s.failureOf(Step{Verb: VerbObserve}, lane, offerErr), true
+			f, unread[lane] = s.failureOf(h, Step{Verb: VerbObserve}, offerErr), true
 		} else if offerErr != nil {
 			return offerErr
 		}
@@ -451,15 +470,18 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 	if rec.Lanes == nil {
 		rec.Lanes = map[Lane]LaneRecord{}
 	}
-	f := s.failureOf(Step{Verb: VerbObserve}, "", err)
+	f := s.failureOf(h, Step{Verb: VerbObserve}, err)
+	if s.away(err) && (s.in.Sink == nil || len(s.in.Handles) == 0) {
+		// ITS RECORD STAYS AS IT WAS READ LAST, since nothing was learned of the seat. A sync
+		// that somebody asked for on its row says below what came of that.
+		s.report.Records[h] = rec
+		return nil
+	}
 	if s.in.Sink == nil {
 		// A DRY RUN keeps the last sync's result, and still says the seat
 		// could not be read: on the integration, since the seat's record
 		// does not carry it.
-		s.report.Findings = append(s.report.Findings, integration.Finding{
-			Kind: integration.FindingIdentityFailed, Subject: h, Detail: f.Said,
-			Remedy: f.Remedy, ActionURL: f.ActionURL,
-		})
+		s.report.Findings = append(s.report.Findings, seatFinding(integration.FindingIdentityFailed, h, f, false))
 		s.report.Records[h] = rec
 		return nil
 	}
@@ -718,6 +740,7 @@ func (s *syncer) take(
 	var prior []StepResult
 	var began *Credential // never changed in place: a new one takes its place in rec
 	var settling *Settling
+	away := false // the vendor itself stopped it, which is said once for every seat
 	for i, step := range steps {
 		if i == 0 || steps[i-1].Op != step.Op {
 			prior, began = nil, rec.Credential
@@ -730,7 +753,7 @@ func (s *syncer) take(
 		if err == nil && res.Waiting != nil {
 			if merr := s.made(ctx, rec, res, &eff); merr != nil {
 				result.Steps = append(result.Steps, StepOutcome{Step: step})
-				result.Outcome, result.Error = OutcomeFailed, s.failureOf(step, lane, merr)
+				result.Outcome, result.Error = OutcomeFailed, s.failureOf(ref.Handle, step, merr)
 				break
 			}
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
@@ -755,7 +778,7 @@ func (s *syncer) take(
 		if err != nil {
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
 			result.Outcome = OutcomeFailed
-			result.Error = s.failureOf(step, lane, err)
+			result.Error, away = s.failureOf(ref.Handle, step, err), s.away(err)
 			break
 		}
 		prior = append(prior, res)
@@ -776,7 +799,9 @@ func (s *syncer) take(
 	switch result.Outcome {
 	case OutcomeFailed:
 		eff.removed = false
-		s.finding(integration.FindingIdentityFailed, ref.Handle, result.Error)
+		if !away {
+			s.finding(integration.FindingIdentityFailed, ref.Handle, result.Error)
+		}
 	case OutcomeWaiting:
 		eff.removed = false
 		s.finding(integration.FindingApprovalRequired, ref.Handle, result.Error)
@@ -1099,9 +1124,24 @@ func (s *syncer) failAll(rec *Record, lanes []Lane, f *Failure) {
 	s.finding(integration.FindingIdentityFailed, rec.Handle, f)
 }
 
+// away reports that the vendor itself is behind err, and keeps the first such fault for the
+// report. ONE THAT SHOWED ANOTHER SEAT'S ACCOUNT IS THERE, so what it does to this seat is
+// said of it, or nobody learns whose account never answers. A DISCONNECT ANSWERS FOR EACH
+// ACCOUNT, so there it is that account's failure too.
+func (s *syncer) away(err error) bool {
+	plain, ok := errors.AsType[*integration.Plain](err)
+	if !ok || !plain.Away() || s.there || s.in.Disconnect {
+		return false
+	}
+	if s.report.Away == nil {
+		s.report.Away = plain
+	}
+	return true
+}
+
 // faultAll is failAll for a fault rather than a refusal.
 func (s *syncer) faultAll(rec *Record, lanes []Lane, verb StepVerb, err error) {
-	s.failAll(rec, lanes, s.failureOf(Step{Verb: verb}, "", err))
+	s.failAll(rec, lanes, s.failureOf(rec.Handle, Step{Verb: verb}, err))
 }
 
 // finding adds one seat's finding to the report.
@@ -1116,8 +1156,11 @@ func (s *syncer) finding(kind integration.FindingKind, h string, f *Failure) {
 }
 
 // seatFinding is one seat's failure as a finding; seat is whether its record
-// carries the failure too.
+// carries the failure too. ONE THAT CREWLET ACTS ON is nobody else's to put right.
 func seatFinding(kind integration.FindingKind, h string, f *Failure, seat bool) integration.Finding {
+	if kind == integration.FindingIdentityFailed && f.Actor == ByCrewlet {
+		kind = integration.FindingIdentityPending
+	}
 	return integration.Finding{
 		Kind: kind, Subject: h, Detail: f.Said, Remedy: f.Remedy, ActionURL: f.ActionURL,
 		Seat: seat,
@@ -1137,7 +1180,7 @@ func refusedWhole(r *Refusal) SyncReport {
 
 // failureOf is the failure a step's error reports: the vendor's own refusal,
 // or a fault the next pass retries.
-func (s *syncer) failureOf(step Step, lane Lane, err error) *Failure {
+func (s *syncer) failureOf(h string, step Step, err error) *Failure {
 	if r, ok := RefusalOf(err); ok {
 		actor := r.Actor
 		if !actor.Valid() {
@@ -1145,22 +1188,13 @@ func (s *syncer) failureOf(step Step, lane Lane, err error) *Failure {
 		}
 		return &Failure{Step: step.Verb, Said: r.Said, Remedy: r.Remedy, Actor: actor, ActionURL: r.ActionURL}
 	}
-	where := "the vendor"
-	if lane != "" {
-		where = LaneNameIn(s.in.Open.Config, lane)
-	}
 	said := err.Error()
 	if plain, ok := errors.AsType[*integration.Plain](err); ok {
 		// THE RECORD HAS A PERSON'S WORDS, so the fault's own go to the log.
-		log.Warn("seat_access_step_failed", "integration", s.kind.String(), "step", string(step.Verb), "error", err)
+		log.Warn("seat_access_step_failed", "integration", s.kind.String(), "agent", h, "step", string(step.Verb), "error", err)
 		said = strings.TrimRight(plain.Says, ".")
 	}
-	return &Failure{
-		Step: step.Verb, Actor: ByCrewlet,
-		Said: said,
-		Remedy: fmt.Sprintf("Crewlet tries again on the next sync; if %s keeps failing, "+
-			"choose Retry once it answers", where),
-	}
+	return &Failure{Step: step.Verb, Actor: ByCrewlet, Said: said, Remedy: "Crewlet tries again by itself"}
 }
 
 // observedFor is what the vendor showed for each lane, with the ledger's

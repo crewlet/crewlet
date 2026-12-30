@@ -70,7 +70,7 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 				for i := range n {
 					w, err := e.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), fmt.Sprintf("busy-%d", i)), "busy")
 					if err == nil {
-						err = e.WaitReached(ctx, w.Position)
+						err = e.WaitReached(ctx, w.Result.Position)
 					}
 					if err != nil {
 						t.Fatal(err)
@@ -148,11 +148,11 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 				t.Fatalf("a write after the restore is answered %v, want it refused as long as a question is open: %v", err, tc.open)
 			}
 			if !tc.open {
-				if err = r.WaitReached(ctx, w.Position); err != nil {
+				if err = r.WaitReached(ctx, w.Result.Position); err != nil {
 					t.Fatal(err)
 				}
 			}
-			rows, err := r.backends.Fleet.Positions(ctx)
+			rows, _, err := r.backends.Fleet.ReadablePositions(ctx)
 			has := func(node string) bool {
 				return slices.ContainsFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node })
 			}

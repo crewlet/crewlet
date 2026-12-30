@@ -32,12 +32,20 @@ import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { andList } from "~/lib/words.ts";
 import { useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
+import {
+  agentArrivalOf,
+  formFor,
+  formOf,
+  isAgentForm,
+  tabOf,
+  type IntegrationForm,
+} from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
 import {
   SetupPasses,
   SurfaceDeliveries,
   appHeading,
+  disconnectLabel,
   integrationFacts,
   lastCheckOf,
   takesEvents,
@@ -68,7 +76,8 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
-import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
+import { UpdateNote } from "./store/UpdateNote.tsx";
+import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
 function PrimaryAction({
@@ -172,9 +181,10 @@ export function AppPane({
   const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
-  // document but for Replace key) lands on the page, which says why.
+  // document) lands on the page, which says why. A new key and a sign-in change
+  // nothing in the document.
   const holds = (form: IntegrationForm) =>
-    tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
+    tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
   const open: IntegrationForm | null =
     askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
@@ -186,9 +196,7 @@ export function AppPane({
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
   const setOpen = (intent: Intent) =>
-    intent === "agents"
-      ? setTab("agents")
-      : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
+    intent === "agents" ? setTab("agents") : nav.replace(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -220,13 +228,15 @@ export function AppPane({
   // A PERSON'S CHOICE OF OPEN OR PUT AWAY for the form's Setup steps, held
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  // WHY CHECK NOW WAS REFUSED, and the check it was refused beside: one refused
-  // for a pass at work is over once a later check stands.
+  // CHECK NOW IS AT WORK until the app was looked at, on whichever page the person
+  // is meanwhile, so the page's model holds it.
+  const checking = model.checking.has(tool.entry.key);
+  // WHY CHECK NOW CAME TO NOTHING, and the look it was pressed beside: where the app
+  // may still have been looked at, that is over once a later look stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
-  const access = useAccess(tool.configured ? tool.entry.key : null);
+  const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
@@ -234,14 +244,18 @@ export function AppPane({
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
-  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  const formHeld = held ?? disconnectHold(data);
+  const setupFor = useMemo(
+    () => agentSetupFor(tool, formHeld, readOnly),
+    [tool, formHeld, readOnly],
+  );
   // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
   // that says who may change it is read.
   const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
   const agentForm = useMemo(() => {
-    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    const section = askedAgent && agentSection(tool, askedAgent, formHeld, readOnly);
     return section ? [section] : undefined;
-  }, [askedAgent, tool, held, readOnly]);
+  }, [askedAgent, tool, formHeld, readOnly]);
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
     () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
@@ -302,6 +316,7 @@ export function AppPane({
   // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
   const staying =
     model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
+  const dropLabel = disconnectLabel(tool.entry, model.rows);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -321,7 +336,7 @@ export function AppPane({
               Connect another
             </Button>
           )}
-          {tool.configured && (
+          {tool.configured && dropLabel !== "" && (
             <Button
               size="small"
               variant="danger"
@@ -330,7 +345,7 @@ export function AppPane({
                 if (!staying) onDisconnect();
               }}
             >
-              Disconnect
+              {dropLabel}
             </Button>
           )}
         </>
@@ -367,6 +382,7 @@ export function AppPane({
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
       rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
+      atSignIn={open === "signin"}
       onClose={closeForm}
       onDone={afterWrite}
     />
@@ -401,7 +417,13 @@ export function AppPane({
           key={`${issue.key}:${at}`}
           tool={tool}
           issue={issue}
-          {...(open ? {} : { onFix: setOpen })}
+          {...(open
+            ? {}
+            : {
+                onFix: setOpen,
+                held: (intent: Intent) =>
+                  intent === "agents" ? undefined : holds(formFor(intent)),
+              })}
         />
       ))}
     </div>
@@ -412,6 +434,7 @@ export function AppPane({
   return (
     <>
       {header}
+      <UpdateNote installed={model.modules.data?.modules.find((m) => m.name === module?.name)} />
       {another && module && (
         <AnotherDialog
           to={{ module: module.name }}
@@ -455,19 +478,15 @@ export function AppPane({
                 disabledReason={model.managed ?? (data?.syncing ? "A sync is running." : undefined)}
                 onClick={async () => {
                   if (model.managed) return;
-                  setChecking(true);
-                  try {
-                    // A REFUSAL IS SAID in the loop's own words; the button's
-                    // own busy state is the rest of the answer.
-                    const no = await model.check(tool);
-                    setRefused(no && { ...no, beside: lastCheck });
-                  } finally {
-                    void access.reload({ quiet: true });
-                    setChecking(false);
-                  }
+                  setRefused(null);
+                  // A REFUSAL IS SAID in the engine's own words; what the check
+                  // found is the app's own state, here and in the list.
+                  const no = await model.check(tool);
+                  setRefused(no && { ...no, beside: lastCheck });
+                  void access.reload({ quiet: true });
                 }}
               >
-                Check now
+                {checking ? "Checking" : "Check now"}
               </Button>
             )
           }

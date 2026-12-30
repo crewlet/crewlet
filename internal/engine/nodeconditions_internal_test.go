@@ -276,7 +276,7 @@ func TestForHowLongAnybodyWasHeard(t *testing.T) {
 					nodes[node].publishPositions(t.Context())
 				}
 			}
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -322,8 +322,9 @@ type oneKeepsItsRow struct {
 	kept, silent time.Duration
 }
 
-func (o oneKeepsItsRow) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	rows, err := o.wholeFleet.Positions(ctx)
+func (o oneKeepsItsRow) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
+	nodes, err := o.wholeFleet.NodeRecords(ctx, read)
+	rows := nodes.Positions
 	for i, row := range rows {
 		if row.NodeID == o.node {
 			rows[i] = keptFor(row, o.kept)
@@ -331,7 +332,7 @@ func (o oneKeepsItsRow) Positions(ctx context.Context) ([]coord.NodePositions, e
 			rows[i].StoredAt = coord.StoredOn[coord.InPositions](row.StoredAt.Shown().Add(-o.silent))
 		}
 	}
-	return rows, err
+	return nodes, err
 }
 
 // keptFor is row as one its node has kept for as long as d.
@@ -349,7 +350,7 @@ func keptFor(row coord.NodePositions, d time.Duration) coord.NodePositions {
 //
 // Mutation: leave one of the reads out of the reading, or judge a start by another window than the
 // node's own; go on judging a node that every log has let go of; call a node gone however short
-// anybody was heard.
+// anybody was heard; leave out a node whose row can't be read, or judge nobody beside one.
 func TestAReportJudgesTheOtherNodes(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -383,6 +384,12 @@ func TestAReportJudgesTheOtherNodes(t *testing.T) {
 	kept.kept = 11 * time.Minute
 	r.fleet = kept
 	got := said()
+	r.fleet = rowUnread{kept, "node-gone"}
+	if beside := said(); len(beside) != len(got) || !strings.HasPrefix(beside["node-gone"], "node_gone: ") ||
+		!strings.Contains(beside["node-gone"], fmt.Sprintf("%d of the company's logs", len(registeredNames()))) {
+		t.Errorf("where node-gone's row can't be read the report judges %v, want what it does where it can: %v", beside, got)
+	}
+	r.fleet = kept
 	for node, want := range map[string][]string{
 		"node-gone":  {"node_gone: ", fmt.Sprintf("%d of the company's logs", len(registeredNames()))},
 		"node-went":  {"node_gone: ", "since " + went.Until.Shown().Add(-e.LeaseTTL()).UTC().Format(time.RFC3339)},

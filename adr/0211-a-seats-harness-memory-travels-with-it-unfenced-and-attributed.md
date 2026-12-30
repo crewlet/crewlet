@@ -152,6 +152,13 @@
   - `internal/engine.TestALaunchIsGivenWhatStillWaits`
   - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
   - `internal/estate.TestASetsInstantsAtTheirCapsCrossTheEstateRouter`
+  - `internal/sandbox/executor.TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheFoldersOwnNamesAreTheCloudRunners`
+  - `internal/sandbox/executor.TestAMemoryInsideTheFolderIsTheMemorysAlone`
+  - `internal/sandbox/executor.TestWhatTheFolderCannotKeepHoldsNoNoteBack`
+  - `internal/sandbox/executor.TestAConfigurationFileWithASecretIsLeftOutWhole`
+  - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
+  - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -701,3 +708,38 @@ naming the line, so the take of a run that ended by itself removes it.
   merge but their reader's.
 - **Saving on a clock.** A hook after a batch of tool calls sees each write once
   and costs a run that writes nothing no request.
+
+## Amendment: a harness's own folder is the seat's
+
+What a harness writes for itself is its configuration as well as its memory: a
+subagent, a command, a hook's script, its CLAUDE.md. On a person's machine that
+lasts, and with a box that goes it did not. So a harness's folder is the seat's,
+Claude Code's `~/.claude` first: a scope around the others, of kind `config`.
+Each file is kept, listed and deleted as a note is, by the turn that wrote it,
+since **what one run writes there, every later one runs with**, and a person has
+to be able to find it and take it out.
+
+**The folder is told by what is not the seat's in it.** A harness finds most
+files by where they lie, and a run names a hook's script as it likes, so a list
+of what to keep would lose the script the kept hook calls. What is left out is
+what the vendor's own runner leaves out of the folder it seeds a session with,
+measured and committed as a fixture: sign-ins, sessions, caches, logs, the state
+of the machine.
+
+**It costs nothing but itself.** The harness works in the folder whether or not
+the seat's files are there. So one that is a link, or holds more than a launch
+lists, is left alone and named, where any other shared directory fails the launch
+or costs the box; no file of it that was not kept holds back what the turn
+removed; and its files take half of the set at most, after the notes and skills.
+
+**A file with a secret in it is kept nowhere**, where a note is kept redacted. A
+script or a definition with a word missing fails in every later run.
+
+**Refused:**
+
+- **The folder as one archive**, as the vendor's runner copies a host's: two runs
+  of a seat overlap, and the second would put back what the first removed.
+- **Carrying what a program fetched there.** One `node_modules` holds more files
+  than a set does, and the program fetches it again.
+- **Asking a person before a file is kept.** On their own machine nobody asks,
+  and what it could do is held by the box it runs in.

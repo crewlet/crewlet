@@ -240,6 +240,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		row["endpoint_current"] = endpointCurrent
 		status := integration.SurfaceStatus{
 			Key: kind, Enabled: enabled, Known: reconcileKnown,
+			Unused:       c != nil && c.Unused(),
 			SecretUsable: secretUsable, Routes: routes, EndpointCurrent: endpointCurrent,
 		}
 		if state, checked := reconciled[kind]; reconcileKnown && checked {
@@ -270,11 +271,11 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
 		var secret *bool
-		if c != nil && c.Receives() {
-			if written, inDocument := deliverySecretWritten(c); inDocument {
+		if c != nil && c.Module.Webhook != nil {
+			if written, asked := deliverySecretWritten(c); asked {
 				secret = boolPtr(written)
-			} else if verifiableKnown {
-				secret = boolPtr(slices.Contains(verifiable, name))
+			} else if slices.Contains(verifiable, name) {
+				secret = boolPtr(true)
 			}
 		}
 		add(name, true, secret, detail)
@@ -338,19 +339,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 }
 
 // deliverySecretWritten reports whether the document has an answer for the
-// secret c's deliveries are proven with. inDocument is false where that secret
-// never stands there: one the engine makes or a vendor brings, and an agent's
-// own, are sealed, so only the node can say whether it holds one. So it is
-// with an agent's address beside the company's, which delivers without it.
-func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+// secret c's deliveries are proven with. NOBODY IS ASKED for one that the engine
+// makes, a vendor brings or an agent has, nor for the company's beside agents'
+// addresses, which deliver without it: a node that holds none has nothing to say.
+func deliverySecretWritten(c *connection.Connection) (written, asked bool) {
 	hook := c.Module.Webhook
 	place := hook.Proof.Secret[module.AddressCompany]
-	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
+	if setting, _ := c.Module.Find(place); setting == nil {
 		return false, false
 	}
 	anything := func(string) (string, bool) { return "set", true }
 	_, written, err := c.Text(anything, "", place)
-	return written && err == nil, true
+	written = written && err == nil
+	return written, written || !hook.Has(module.AddressAgent)
 }
 
 // traffic is what the event store can say about inbound deliveries, and about
@@ -633,7 +634,7 @@ func reconcileRow(state integration.State) map[string]any {
 		// client. A screen that mapped six phase values to five labels
 		// would be a second place that has to know what they mean, and it
 		// could not label a phase a newer node wrote at all.
-		"phase_label": report.Phase.Label(),
+		"phase_label": state.Label(),
 		"actor":       string(report.Actor),
 		"detail":      report.Detail,
 		"action_url":  report.ActionURL,
@@ -645,6 +646,9 @@ func reconcileRow(state integration.State) map[string]any {
 		"attempts":      state.Attempts,
 		"last_error":    state.LastError,
 		"last_problem":  state.LastProblem,
+		// THE APP GAVE NO ANSWER, as a value: a screen that read it out of the
+		// fault's words would lose it with the next wording.
+		"unreached": state.Unreached,
 		// WHAT A FAILED DISCONNECT WAS HELD BY (`vendor` or `settings`), ""
 		// where none failed, so a screen names the real cause.
 		"teardown_held_by": string(state.TeardownHeldBy),

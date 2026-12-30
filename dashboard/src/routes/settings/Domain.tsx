@@ -61,7 +61,14 @@ interface Position {
   /** Whether `seq` compares with this domain's sequences at all. */
   generation_state?: RetentionGenerationState;
   log_diverged?: boolean;
+  /** Its row can't be read: it has a position, and nobody can tell which. */
+  row_unreadable?: boolean;
 }
+
+const noPositionHere = (p: Position): string =>
+  p.row_unreadable
+    ? "This node’s row can’t be read, so where it stands is unknown"
+    : "This node has published no position for this log";
 
 export function DomainScreen({ name }: { name: string }) {
   const { data, loading, error, refusal } = useRetentionReport(name !== "");
@@ -89,6 +96,7 @@ export function DomainScreen({ name }: { name: string }) {
           seq: -1,
           applied_through: -1,
           generation: 0,
+          row_unreadable: node.row_unreadable,
         });
         continue;
       }
@@ -206,7 +214,7 @@ export function DomainScreen({ name }: { name: string }) {
                         p.seq < 0 ? (
                           // COUNTED AND SILENT, which is the state that pins a
                           // log: the trim waits for a node it cannot see.
-                          <EmptyValue label="This node has published no position for this log" />
+                          <EmptyValue label={noPositionHere(p)} />
                         ) : (
                           <span className="t-num">
                             {p.seq}
@@ -228,7 +236,7 @@ export function DomainScreen({ name }: { name: string }) {
                       // current generation".
                       cell: (p) =>
                         p.seq < 0 ? (
-                          <EmptyValue label="This node has published no position for this log" />
+                          <EmptyValue label={noPositionHere(p)} />
                         ) : (
                           <span className="t-num">{p.generation}</span>
                         ),

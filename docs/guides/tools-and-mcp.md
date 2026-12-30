@@ -542,14 +542,18 @@ Sandbox](../concepts/code-sandbox.md#repositories-on-gitlet)).
 **Nor are the two tools for the runs around a run:** `list_runs` and
 `wait_for_run`, offered on an executor's run's surface beside
 `ask_and_wait` when its launch found other runs in flight around it, its seat's or other seats' on its work,
-including work one of the two filed or wrote
+including work one of the two filed or wrote, and `list_runs` also where the run
+may call colleagues into a meet
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
-`list_runs` takes nothing and answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
+`list_runs` answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
 `work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
 (`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
-`branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
+`branch`, `started` and `title`, the title fenced. With a colleague's `handle` it
+answers that colleague's sessions instead, for `call_meet` to name one: each also
+with its `work_item_title`, and one that ended with the `stage` `ended` and when
+it `ended`. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
@@ -570,7 +574,8 @@ once the run is ending are refused, each named; a note states no id.
 `read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
 every launch whose node holds the meet desk, `call_meet` only where the run may
 call one or another run of its seat is in flight. `call_meet` takes colleagues
-by handle in `colleagues` and the seat's own runs by turn id in `runs`. Their
+by handle in `colleagues`, each with a `turn_id` where the meet is about that session
+of theirs, and the seat's own runs by turn id in `runs`. Their
 arguments and answers are in [Meets](../concepts/meets.md#the-tools).
 
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's
@@ -1040,7 +1045,7 @@ server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
 
 A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself, or a question to the [program](../getting-started/configuration.md#a-modules-program) the module brings, which has the engine send as many as it takes. It can also name [MCP servers the app's vendor runs](#an-apps-own-mcp-servers).
 
-- **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
+- **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Company → Integrations** names it.
 - **An agent has them where it is turned on** at the connection, but for those the module gives only from a [level](../getting-started/configuration.md#connecting-an-installed-module) on. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
 - **Some ask an administrator before each call**: one that spends money, that customers read, or that manages the account ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)). The agent says why, and the run [waits](#asking-a-person-before-a-tool-runs). The administrator reads every request as it would go out, without what signs it, and, where the module's program planned the call, what it changes: each value before and after, and any text whole. They answer **Allow once** or **Deny** within a day, after signing in again. What they allowed is sent once. If a setting, the module, the agent's level or anything the program says of the call but its notes and its amounts is different by then, nothing is, and the agent has to ask again. No limit takes the question away, and no [delegate](delegated-decisions.md) answers it. The connection's **Settings** tab lists what was asked and what came of it, to an administrator.
 - **A request can use an id that an earlier one brings**, such as the campaign that a new ad set goes into. The app gives it only as the call is made, so the administrator reads its name where it will stand: `{campaign.id}`. Nothing but an id goes there, at most 128 letters, digits and `_.:/-`, the first a letter or a digit. Where the app's answer has none, the rest is not sent.
@@ -1063,7 +1068,7 @@ Where a module names a server its vendor runs, the engine connects each agent to
 - **Its writing tools run without asking anybody.** What they can do is set by the agent's own account at the app. To hold one tool back, for one agent or for a unit, set it to `approve` or `blocked` in [`mcp_limits`](#setting-each-tools-level). A tool whose definition changes waits for no review.
 - **It is connected to while the agent is on and has all it signs in with**, by the node that runs the agent. A credential you replace, or an agent you turn off, ends the connection that was made with it.
 - **Each request is signed as it is sent**, with that agent's credential, to the hosts the module declared and public addresses alone. An address you gave the connection yourself may be on a private network. The credential is taken out of whatever the server answers.
-- **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Settings → Integrations** says whom it is down for and why, as of its last sync.
+- **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Company → Integrations** says whom it is down for and why, as of its last sync.
 - **A module can have one for some connections only**, such as a server that the vendor runs for its own cloud and not for an installation of yours. An agent at any other connection is not connected to it, and its credential isn't sent there.
 - **A tool can go without its name.** The module's own tool keeps a name both have, and of two servers the one the file names first. A name too long for a model to call is left out. The connection's row names each, and how short the connection's own name would have to be.
 - **It is not on [the MCP & tools page](#the-mcp--tools-page)**, which holds the servers you added.

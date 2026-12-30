@@ -1,10 +1,13 @@
 package iamdomain_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,7 +35,9 @@ import (
 // decide, and the retry the ledger answers never runs one, so announcing it
 // would say generation zero beside a row that says one.
 //
-// Mutation: announce a collapsed result and the retry announces generation 0.
+// Nor does the retry say that its clock isn't measured, which only the node that made the end could tell.
+//
+// Mutations: announce a collapsed result and the retry announces generation 0; say of it what its own decide would have measured.
 func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
@@ -47,9 +52,12 @@ func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	}
 	again, err := rig.writer.InvalidateAll(rig.t.Context(), op,
 		"restored from a backup")
-	if err != nil || !again.Collapsed || again.Outcome != statelog.OutcomeApplied {
+	if err != nil || !again.Result.Collapsed || again.Result.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the retry answered %+v (%v), want applied, collapsed into "+
 			"the first copy", again, err)
+	}
+	if again.Unmeasured {
+		t.Error("the retry says that its clock isn't measured: the first copy made the end, and nobody can tell what that one's was")
 	}
 	if seen := rig.events.take(); len(seen) != 0 {
 		t.Errorf("the retry announced %#v — its decide never ran, so every "+
@@ -78,7 +86,7 @@ func TestAnEndAskedForAgainStatesWhereThingsStand(t *testing.T) {
 			return rig.writer.Suspend(t.Context(), person, op, "a case")
 		}},
 		{"everybody's sessions", func(op string) (iamdomain.Ended, error) {
-			return rig.writer.EndEveryone(t.Context(), op, "a case")
+			return rig.writer.InvalidateAll(t.Context(), op, "a case")
 		}},
 	} {
 		asked := func(op string, again bool) uint64 {
@@ -100,6 +108,107 @@ func TestAnEndAskedForAgainStatesWhereThingsStand(t *testing.T) {
 			t.Errorf("%s asked for again after another states %d, want %d", tc.name, got, second)
 		}
 	}
+}
+
+// AN END STATES THE NUMBER ON THE LOG while its rows don't hold it yet: the first try landed and
+// isn't applied, and the broker's answer to the second, on a later clock, is lost. A node whose own
+// rows never take the record ends by this number what was open before, and nothing opened since. Where
+// the record can't be read again, it states what this call would have moved it to, which is no less.
+// The first try's record is its own though its answer is lost as well.
+//
+// Mutations: state what this call decided, or what the rows hold; or don't say that the record may be
+// an earlier try's; or state what the rows hold where the record can't be read.
+func TestAnEndNotAppliedYetStatesTheNumberOnTheLog(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(ctx context.Context, w *iamdomain.Writer, person, op string) (iamdomain.Ended, error){
+		"one person's sessions": func(ctx context.Context, w *iamdomain.Writer, person, op string) (iamdomain.Ended, error) {
+			return w.EndSessions(ctx, w.Author(), person, "a case", op)
+		},
+		"a suspension": func(ctx context.Context, w *iamdomain.Writer, person, op string) (iamdomain.Ended, error) {
+			return w.Suspend(ctx, person, op, "a case")
+		},
+		"a password change": func(ctx context.Context, w *iamdomain.Writer, person, op string) (iamdomain.Ended, error) {
+			id := "password-" + op
+			return w.ChangeOwnPassword(ctx, iamdomain.OwnPassword{PersonID: person, Proved: "password-" + person,
+				CredentialID: id, Verifier: sealedDigest(person, id, "a case"), OpID: op, Reason: "a case"})
+		},
+		"everybody's sessions": func(ctx context.Context, w *iamdomain.Writer, _, op string) (iamdomain.Ended, error) {
+			return w.InvalidateAll(ctx, op, "a case")
+		},
+	} {
+		for _, lost := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, the first answer lost %v", name, lost), func(t *testing.T) {
+				t.Parallel()
+				var broker answersLost
+				rig := newWriteRigWith(t, func(log statelog.Appender) statelog.Appender {
+					broker.Appender, broker.records = log, log.(statelog.LogReader)
+					return &broker
+				})
+				person, op := enrolForSessions(t, rig), operationKey()
+				rig.proved(person) // which gives them a password
+				// AN APPLIED END OF EVERYBODY'S FIRST: without one the second try finds a record on a subject these rows know
+				// nothing of, and is refused as behind before it writes anything.
+				if err := rig.draining(func() error {
+					_, err := nodeWriter(rig).InvalidateAll(t.Context(), operationKey(), "a case")
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				ask := func(at time.Time) iamdomain.Ended {
+					t.Helper()
+					w := *nodeWriter(rig)
+					w.Fleet = fleetAt(at)
+					ended, err := end(statelog.WithResolveBudget(t.Context(), 100*time.Millisecond), &w, person, op)
+					if err != nil || ended.Result.Outcome != statelog.OutcomePending {
+						t.Fatalf("the end = %+v, %v, want it pending", ended, err)
+					}
+					return ended
+				}
+				broker.lost.Store(lost)
+				first := ask(brokerAt.Add(time.Minute))
+				broker.lost.Store(true)
+				before := broker.reads.Load()
+				again := ask(brokerAt.Add(time.Hour))
+				// The number's own read of the record is the last one that a try makes.
+				reads := broker.reads.Load()
+				broker.unread.Store(reads + reads - before)
+				unread := ask(brokerAt.Add(2 * time.Hour))
+				if said, least := unread.Epoch+unread.Generation, again.Epoch+again.Generation; said <= least {
+					t.Errorf("with the record unread it states %d, want its own number, above the %d on the log", said, least)
+				}
+				if first.Result.Collapsed || !again.Result.Collapsed {
+					t.Errorf("collapsed: %v, then %v, want the second alone", first.Result.Collapsed, again.Result.Collapsed)
+				}
+				if got, want := again.Epoch+again.Generation, first.Epoch+first.Generation; got != want || want == 0 {
+					t.Errorf("asked for again it states %d, want the %d on the log", got, want)
+				}
+			})
+		}
+	}
+}
+
+// answersLost is a broker that stores an append and whose answer never comes, once lost is set. Its log can't be read the one
+// time that unread counts to, none for zero.
+type answersLost struct {
+	statelog.Appender
+	records       statelog.LogReader
+	lost          atomic.Bool
+	reads, unread atomic.Int64
+}
+
+func (a *answersLost) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	if a.reads.Add(1) == a.unread.Load() {
+		return "", nil, time.Time{}, false, errors.New("no response from stream")
+	}
+	return a.records.At(ctx, seq)
+}
+
+func (a *answersLost) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	seq, duplicate, err := a.Appender.Append(ctx, subject, msgID, expect, body)
+	if a.lost.Load() {
+		return 0, false, errors.New("no response from stream")
+	}
+	return seq, duplicate, err
 }
 
 // A RETRIED SESSION START HANDS OUT NO COUNTERS.

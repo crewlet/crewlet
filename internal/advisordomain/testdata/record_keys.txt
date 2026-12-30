@@ -272,6 +272,8 @@ statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
+statelog.PeerStands.row
+statelog.PeerStands.said_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
@@ -286,3 +288,10 @@ statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
+statelog.RowSaid.asks
+statelog.RowSaid.log_diverged
+statelog.RowSaid.stood
+statelog.RowStood.generation
+statelog.RowStood.seq
+statelog.RowStood.stored_at
+statelog.RowStood.stream_created_at

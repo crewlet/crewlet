@@ -84,7 +84,7 @@ var nodeRemovalCases = []fleetCase{{
 		}
 		h.jump(time.Second)
 		write("node-c")
-		rows, err := h.node().Positions(h.ctx)
+		rows, _, err := h.node().ReadablePositions(h.ctx)
 		if err != nil || len(rows) != 2 {
 			h.t.Fatalf("the positions read %+v, %v", rows, err)
 		}

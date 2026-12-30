@@ -1760,7 +1760,7 @@ a.prof-row:hover {
 }
 
 /* ---- Org builder --------------------------------------------------------
-   Org chart › Edit org (`routes/org/builder/`, at `#/company/org/edit`),
+   Company › Structure (`routes/org/builder/`, at `#/company/org`),
    the one screen that WRITES the org. Its recipes live here beside the
    chart's because it draws the same chart, and the two must read as one.
 

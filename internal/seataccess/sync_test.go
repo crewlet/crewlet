@@ -1,6 +1,7 @@
 package seataccess_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -997,19 +998,22 @@ func TestAStepIsHandedTheCredentialItsOpBeganWith(t *testing.T) {
 }
 
 // faultingVendor reads every seat but one, which it names as a seat fault.
+// It is a fault of no kind anybody knows, where err is nil.
 type faultingVendor struct {
 	*seataccesstest.Vendor
 	fault string
+	err   error
 }
 
 func (v faultingVendor) Open(ctx context.Context, in seataccess.OpenInput) (seataccess.Session, error) {
 	s, err := v.Vendor.Open(ctx, in)
-	return faultingSession{Session: s, fault: v.fault}, err
+	return faultingSession{Session: s, fault: v.fault, err: cmp.Or(v.err, errors.New("the vendor timed out reading this account"))}, err
 }
 
 type faultingSession struct {
 	seataccess.Session
 	fault string
+	err   error
 }
 
 func (s faultingSession) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
@@ -1018,7 +1022,7 @@ func (s faultingSession) Observe(ctx context.Context, in seataccess.ObserveInput
 		return nil, err
 	}
 	delete(obs, s.fault)
-	return obs, seataccess.SeatFaults{s.fault: errors.New("the vendor timed out reading this account")}
+	return obs, seataccess.SeatFaults{s.fault: s.err}
 }
 
 // ONE SEAT THE VENDOR COULD NOT READ IS THAT SEAT'S FAULT: it is recorded on
@@ -1054,9 +1058,118 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 			t.Errorf("%s: %+v", lane, lr.Sync)
 		}
 	}
-	if len(report.Findings) != 1 || report.Findings[0].Subject != "ops" {
-		t.Errorf("findings = %+v, want the one unreadable seat", report.Findings)
+	if len(report.Findings) != 1 || report.Findings[0].Subject != "ops" || report.Findings[0].Kind != integration.FindingIdentityPending {
+		t.Errorf("findings = %+v, want the one unreadable seat, for Crewlet to try again", report.Findings)
 	}
+}
+
+// A VENDOR THAT IS AWAY IS NO AGENT'S FAULT. The seat it had no answer for keeps what was
+// last known of it and has no finding, and the report says it once. Somebody who asked for
+// that seat's sync is told on its row, and a disconnect answers for every account.
+//
+// Mutation: record it as any fault, and the first case has a finding and a failed sync.
+func TestAVendorThatIsAwayIsNoAgentsFault(t *testing.T) {
+	t.Parallel()
+	away := &integration.Plain{Says: "Robots could not be reached.", Err: errors.New("dial tcp"), Unreached: true}
+	for name, tc := range map[string]struct {
+		set      func(*seataccess.SyncInput)
+		said     bool // once, for every seat
+		recorded bool
+	}{
+		"a pass":               {func(*seataccess.SyncInput) {}, true, false},
+		"a look":               {func(in *seataccess.SyncInput) { in.Sink, in.Handles = nil, []string{"sre"} }, true, false},
+		"asked for on its row": {func(in *seataccess.SyncInput) { in.Handles = []string{"sre"} }, true, true},
+		"a disconnect":         {func(in *seataccess.SyncInput) { in.Disconnect = true }, false, true},
+		"a step it does not take": {func(in *seataccess.SyncInput) {
+			in.Open.Config = company(&config.RoleConnection{Enabled: yes(), Level: "b"})
+			in.Vendor = stoppedVendor{in.Vendor.(faultingVendor).Vendor, away}
+		}, false, true}, // it showed this seat's account
+		"beside one that it showed": {func(in *seataccess.SyncInput) {
+			in.Open.Config.Roles = append(in.Open.Config.Roles, config.Role{Name: "Ops", Handle: "ops",
+				Integrations: atRobots(&config.RoleConnection{Enabled: yes(), Level: "a"})})
+			in.Vendor.(faultingVendor).Seed("ops", "a", nil)
+		}, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+			h.sync(t, c, nil)
+			before := h.record(t)
+			sync := seataccess.SyncInput{
+				Fleet:  fleettime.New(func() time.Time { return at }, nil),
+				Vendor: faultingVendor{Vendor: h.v, fault: "sre", err: fmt.Errorf("robots: %w", away)}, Open: seataccess.OpenInput{Config: c},
+				Ledger: h.ledger, Sink: h.sink, Pass: "pass-2", By: "reconcile loop",
+				Now: func() time.Time { return at.Add(time.Hour) },
+			}
+			tc.set(&sync)
+			report, err := seataccess.Sync(t.Context(), sync)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (report.Away != nil) != tc.said || tc.said && !errors.Is(report.Away, away.Err) {
+				t.Errorf("the vendor is said to be away: %v", report.Away)
+			}
+			if told := !tc.said || name == "asked for on its row"; (len(report.Findings) > 0) != told {
+				t.Errorf("findings = %+v", report.Findings)
+			}
+			for _, f := range report.Findings {
+				if f.Kind != integration.FindingIdentityPending || f.Subject != "sre" || f.Remedy != "Crewlet tries again by itself" {
+					t.Errorf("a person is sent to it: %+v", f)
+				}
+			}
+			after := h.record(t)
+			if !tc.recorded && !reflect.DeepEqual(after, before) {
+				t.Errorf("its record was  %+v\nand is now %+v", before, after)
+			}
+			last := after.Lanes[robots].Sync
+			if tc.recorded && (last.Outcome != seataccess.OutcomeFailed || last.Error.Said != "Robots could not be reached" || last.Error.Actor != seataccess.ByCrewlet) {
+				t.Errorf("its row says %+v, %+v", last, last.Error)
+			}
+		})
+	}
+}
+
+// A VENDOR THAT SHOWED NOBODY'S ACCOUNT AND MAKES NONE IS AWAY TOO, said once and beside the
+// failed sync of the agent it was asked to make one for.
+func TestAVendorThatMakesNoFirstAccountIsAway(t *testing.T) {
+	t.Parallel()
+	h := newHarness()
+	away := &integration.Plain{Says: "Robots could not be reached.", Err: errors.New("dial tcp"), Unreached: true}
+	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
+		Vendor: stoppedVendor{h.v, away}, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
+		Ledger: h.ledger, Sink: h.sink, Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(report.Away, away.Err) || len(report.Findings) != 0 {
+		t.Errorf("the report has %v, and %+v", report.Away, report.Findings)
+	}
+	if last := h.record(t).Lanes[robots].Sync; last == nil || last.Outcome != seataccess.OutcomeFailed || last.Error.Actor != seataccess.ByCrewlet {
+		t.Errorf("its row says %+v", last)
+	}
+}
+
+// stoppedVendor reads every seat and takes no step, for err.
+type stoppedVendor struct {
+	seataccess.Vendor
+	err error
+}
+
+func (v stoppedVendor) Open(ctx context.Context, in seataccess.OpenInput) (seataccess.Session, error) {
+	s, err := v.Vendor.Open(ctx, in)
+	return stoppedSession{s, v.err}, err
+}
+
+type stoppedSession struct {
+	seataccess.Session
+	err error
+}
+
+func (s stoppedSession) Apply(context.Context, seataccess.ApplyInput) (seataccess.StepResult, error) {
+	return seataccess.StepResult{}, s.err
 }
 
 // A FINDING IS THE VENDOR'S SENTENCE ALONE, since the list it is drawn in already names

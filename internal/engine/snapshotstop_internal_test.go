@@ -157,10 +157,6 @@ func (h *heldRegister) hold() error {
 	return context.Canceled
 }
 
-func (h *heldRegister) Positions(context.Context) ([]coord.NodePositions, error) {
-	return nil, h.hold()
-}
-
 func (h *heldRegister) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
 	return nil, nil, h.hold()
 }

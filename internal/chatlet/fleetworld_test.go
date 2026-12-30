@@ -311,6 +311,7 @@ type fleetNode struct {
 	// failing is told as the applier only fails ([fleetApplier]).
 	failing chan error
 	gate    *chatlet.GateWriter
+	pub     *statelog.Publisher
 	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
 	// the last sequence up to which they are still this log's.
 	astray bool
@@ -543,12 +544,16 @@ func (n *fleetNode) build() {
 	}
 	fence.Ends = func(ctx context.Context) (statelog.LogEnds, error) {
 		first, last, err := w.log.Bounds(ctx)
-		return statelog.LogEnds{First: first, Last: last}, err
+		ends := statelog.LogEnds{First: first, Last: last}
+		if err == nil {
+			_, err = n.runner.VerifyCheckpointWithin(ctx, ends) // as internal/engine's read of a log's ends has it
+		}
+		return ends, err
 	}
 	fence.Committed = n.runner.Committed
 	reserve, err := statelog.NewReserve(spec, func(context.Context) (statelog.Usage, error) { return statelog.Usage{}, nil })
 	w.must(err)
-	pub, err := statelog.NewPublisher(statelog.Deps{
+	n.pub, err = statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: w.log, Standings: w.log, Peers: w.standsOn,
 		Records: statelog.VerifiedLog{Log: w.log, Verifier: w.verifier}, Rows: rows, Fence: fence, Signer: w.signer,
 		Gates: chatlet.NewGates(n.estate.Reader()), Waiter: fleetWaiter{n}, Voids: n.runner, Identity: n.runner,
@@ -556,7 +561,7 @@ func (n *fleetNode) build() {
 		ResolveBudget: 300 * time.Millisecond,
 	})
 	w.must(err)
-	n.gate, err = chatlet.NewGateWriter(chatlet.GateOptions{Publisher: pub})
+	n.gate, err = chatlet.NewGateWriter(chatlet.GateOptions{Publisher: n.pub})
 	w.must(err)
 	n.publish()
 }

@@ -815,13 +815,6 @@ func onRead(ctx context.Context, happens func()) context.Context {
 	return context.WithValue(ctx, onReadKey{}, happens)
 }
 
-func (r readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
-		happens()
-	}
-	return r.fleetRegister.Positions(ctx)
-}
-
 func (r readBetween) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
 		happens()
@@ -838,10 +831,10 @@ type handoverFleet struct {
 	handover func()
 }
 
-func (f *handoverFleet) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	rows, err := f.fleetRegister.Positions(ctx)
+func (f *handoverFleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	rows, unread, err := f.fleetRegister.ReadablePositions(ctx)
 	f.once.Do(f.handover)
-	return rows, err
+	return rows, unread, err
 }
 
 func (f *handoverFleet) Holds(ctx context.Context) ([]coord.TrimHold, error) {

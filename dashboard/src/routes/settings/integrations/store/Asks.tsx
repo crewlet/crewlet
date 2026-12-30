@@ -14,6 +14,7 @@ import {
   BookOpenGlyph,
   CodeGlyph,
   CoinsGlyph,
+  CopyGlyph,
   ExternalLinkGlyph,
   GitBranchGlyph,
   GitMergeGlyph,
@@ -158,6 +159,8 @@ interface Line {
   /** What it says when it is closed, with `names` after it. */
   says: string;
   names?: ReactNode;
+  /** What it says after the names. */
+  after?: string;
   opened: ReactNode;
 }
 
@@ -206,14 +209,17 @@ function secretsLine(asks: ModuleAsks): string {
   const whose = [];
   if (shared > 0) whose.push(`${plural(shared, "secret")} of your company`);
   if (own > 0) whose.push(`${shared > 0 ? own : plural(own, "secret")} of each agent`);
-  return `Signs in with ${whose.join(" and ")}, which Crewlet keeps`;
+  const spare = asks.secrets.filter((s) => s.optional).length;
+  const without = spare < asks.secrets.length ? `${spare} of them` : spare === 1 ? "it" : "them";
+  return `Signs in with ${whose.join(" and ")}, which Crewlet keeps${spare > 0 ? `, and can do without ${without}` : ""}`;
 }
 
 /**
  * The lines of what `asks` holds, nothing for a kind it has none of. WHAT IT REACHES,
- * KEEPS AND DOES comes first, and what somebody does to set it up after that.
+ * KEEPS AND DOES comes first, and what somebody does to set it up after that. `elsewhere`
+ * is where it sends requests too that `asks` leaves out.
  */
-function linesOf(asks: ModuleAsks, title: string): Line[] {
+function linesOf(asks: ModuleAsks, title: string, elsewhere: readonly string[]): Line[] {
   const lines: Line[] = [];
   const says = (key: keyof typeof ASK_LINES) => saying(key, asks, title);
   const line = (
@@ -222,7 +228,8 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     words: string,
     opened: ReactNode,
     names?: ReactNode,
-  ) => lines.push({ key, glyph, says: words, opened, names });
+    after?: string,
+  ) => lines.push({ key, glyph, says: words, opened, names, after });
 
   if (asks.hosts.length > 0) {
     line(
@@ -231,7 +238,11 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
       says("hosts"),
       <>
         <All of={asks.hosts} draw={host} />
-        <p>It sends requests nowhere else.</p>
+        <p>
+          {elsewhere.length > 0
+            ? `It sends requests to these and ${elsewhere.join(" and ")}, and nowhere else.`
+            : "It sends requests nowhere else."}
+        </p>
       </>,
       <Some of={asks.hosts} draw={host} />,
     );
@@ -244,6 +255,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
       asks.secrets.map((s) => (
         <p key={`${s.agents}:${s.name}`}>
           {s.label}, {s.agents ? "one for each agent" : "one for the company"}
+          {s.optional && ". You can leave it out."}
         </p>
       )),
     );
@@ -273,10 +285,15 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
       <ServerGlyph size="sm" aria-hidden />,
       `Gives agents the tool ${asks.servers.length === 1 ? "set" : "sets"}`,
       <>
-        <All of={asks.servers} draw={code} />
-        <p>The tools there are their maker&apos;s, who can change them.</p>
+        {/* WHAT THE LINE NAMES ITSELF isn't said again. */}
+        {asks.servers.length > NAMED && <All of={asks.servers} draw={code} />}
+        <p>
+          The tools there are their maker&apos;s, who can change them. With them an agent can make
+          changes at {title}, as far as what it signs in with allows.
+        </p>
       </>,
       <Some of={asks.servers} draw={code} />,
+      ", which can make changes",
     );
   }
   if (asks.spend) {
@@ -301,8 +318,9 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
         ? `Wakes agents when 1 kind of event happens at ${title}`
         : `Wakes agents when one of ${kinds(asks.events.length)} happens at ${title}`,
       <>
+        <p>The agent it wakes reads one of these:</p>
         {asks.events.map((e) => (
-          <p key={e.wakes.join()}>{e.did}</p>
+          <p key={e.wakes.join()}>{said([e.did])}</p>
         ))}
         <ForAgents>
           {asks.events.map((e) => (
@@ -321,16 +339,29 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "accounts",
       <UsersGlyph size="sm" aria-hidden />,
-      says("accounts"),
+      says(asks.accounts_chosen ? "accounts_chosen" : "accounts"),
       <>
+        {asks.accounts_chosen && <p>The others work there with your company&apos;s account.</p>}
         <p>
-          It changes what an account may do as you choose here, and turns it off or deletes it with
-          the agent.
+          It turns the account off or deletes it with the agent. Where you choose what the agent may
+          do there, it changes the account too.
         </p>
         {asks.permissions.length > 0 && <p>{chosen(asks)}</p>}
       </>,
     );
-  } else if (asks.permissions.length > 0) {
+  } else if (asks.accounts_chosen) {
+    // AN UPDATE THAT MOVES THEM, from the accounts it made for every agent before.
+    line(
+      "as_company",
+      <UsersGlyph size="sm" aria-hidden />,
+      says("as_company"),
+      <p>
+        An agent whose account you never chose moves to it from its own, which is turned off and
+        kept.
+      </p>,
+    );
+  }
+  if (!asks.accounts && asks.permissions.length > 0) {
     // AN UPDATE THAT ADDS ONE, to accounts it made before.
     line(
       "permissions",
@@ -426,7 +457,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "sign_in",
       <LogInGlyph size="sm" aria-hidden />,
-      says("sign_in"),
+      says(asks.sign_in.optional ? "sign_in_optional" : "sign_in"),
       <>
         <p>{asks.sign_in.label}</p>
         {asks.sign_in.scopes.length > 0 && (
@@ -435,6 +466,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
             <All of={asks.sign_in.scopes} draw={code} />
           </>
         )}
+        {asks.sign_in.optional && <p>Nobody has to. It does some of its work without.</p>}
         <p>What is done there with it is done as that person.</p>
       </>,
     );
@@ -447,16 +479,31 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
       asks.trips.map((t) => <p key={t.name}>{t.label}</p>),
     );
   }
-  if (asks.runs.length > 0) {
+  const scripts = asks.runs.filter((r) => !r.text);
+  if (scripts.length > 0) {
     line(
       "runs",
       <SquareTerminalGlyph size="sm" aria-hidden />,
       says("runs"),
       <>
-        {asks.runs.map((r) => (
+        {scripts.map((r) => (
           <p key={r.name}>{r.label}</p>
         ))}
         <p>It runs with your own rights there. You see all of it first.</p>
+      </>,
+    );
+  }
+  const texts = asks.runs.filter((r) => r.text);
+  if (texts.length > 0) {
+    line(
+      "texts",
+      <CopyGlyph size="sm" aria-hidden />,
+      says("texts"),
+      <>
+        {texts.map((r) => (
+          <p key={r.name}>{r.label}</p>
+        ))}
+        <p>What you paste works there with your own rights. You see all of it first.</p>
       </>,
     );
   }
@@ -493,6 +540,7 @@ function brief(asks: ModuleAsks): string {
     ...(asks.events.length > 0 ? [kinds(asks.events.length)] : []),
     ...(asks.spend ? ["spending"] : []),
     ...(asks.accounts ? ["accounts for agents"] : []),
+    ...(asks.accounts_chosen && !asks.accounts ? ["your company's account for agents"] : []),
     ...(asks.secrets.length > 0 ? [plural(asks.secrets.length, "secret")] : []),
     ...(asks.hosts.length > 0 ? [plural(asks.hosts.length, "more address", "more addresses")] : []),
   ]);
@@ -506,21 +554,24 @@ export function Asks({
   asks,
   title,
   also = false,
-  within = false,
+  within,
 }: {
   asks: ModuleAsks;
   /** What people call the app. */
   title: string;
   also?: boolean;
-  /** Under a product's own line. */
-  within?: boolean;
+  /** What people call the app whose product this is, under that product's own line. */
+  within?: string;
 }) {
   const level = within ? 4 : 3;
   const sentence = (words: string) =>
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
+  const elsewhere = [also && "where it did before", within && `where ${within} does`].filter(
+    (where) => typeof where === "string",
+  );
   return (
     <ul className="int-asks">
-      {linesOf(asks, title).map(({ key, glyph, says, names, opened }) => (
+      {linesOf(asks, title, elsewhere).map(({ key, glyph, says, names, after, opened }) => (
         <li key={key}>
           <Disclosure
             headingLevel={level}
@@ -530,6 +581,7 @@ export function Asks({
                 <span>
                   {sentence(says)}
                   {names && <> {names}</>}
+                  {after}
                 </span>
               </span>
             }
@@ -557,7 +609,7 @@ export function Asks({
               {asksNothing(p.asks) ? (
                 <p>It asks for nothing more.</p>
               ) : (
-                <Asks asks={p.asks} title={p.title} also={also} within />
+                <Asks asks={p.asks} title={p.title} also={also} within={title} />
               )}
             </Disclosure>
           </li>

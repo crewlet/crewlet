@@ -146,6 +146,7 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
+		Statuses:       backends.Fleet,
 		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
@@ -175,6 +176,8 @@ func wireAPI(
 	if err != nil {
 		return fail("setup surface", err)
 	}
+	// The checks people asked for end before the engine, as cmd/crewlet has them.
+	stops = append(stops, func() { setupSurface.Stop(context.WithoutCancel(ctx)) })
 
 	// THE HUMAN SURFACES ARE NOT COPIED, the exception that shows the cure: the
 	// sign-in surface, the identity directory, the human write surface and the

@@ -23,7 +23,10 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "its harness names it after the box's path in a way not measured for that path or for the harness's release",
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "in a repository's checkout, or leading to one, which keeps it",
-  never_carried: "its harness's own state or configuration, never carried with the seat",
+  never_carried:
+    "its harness's own state or configuration, or what a program fetched there (a node_modules folder), never carried with the seat",
+  holds_secret:
+    "it holds a secret, and would not work with the secret taken out, so none of it is kept",
   setup_unknown:
     "shared with the box's setup, and what that left there could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again, unless its setup leaves the same there",
   unlisted:

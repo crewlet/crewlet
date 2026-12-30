@@ -41,6 +41,25 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// registerNow is the register as whoever asks just now judges it: as a beat does ([stateLog.readRegister]), which alone remembers it.
+func (s *stateLog) registerNow(ctx context.Context) (registerRows, error) {
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
+	if err != nil {
+		return registerRows{}, err
+	}
+	return s.asRegister(rows, s.stillCounted(ctx, unread)), nil
+}
+
+// hidden is the other nodes than self whose rows can't be read.
+func (r registerRows) hidden(self string) []string {
+	return slices.DeleteFunc(slices.Clone(r.unread), func(node string) bool { return node == self })
+}
+
+// asRegister is rows, read beside the rows of unread that can't be, with what each of those last said.
+func (s *stateLog) asRegister(rows []coord.NodePositions, unread []string) registerRows {
+	return registerRows{read: rows, unread: unread, last: s.lastSaid(unread)}
+}
+
 // idsOf is the node of each of rows.
 func idsOf(rows []coord.NodePositions) []string {
 	ids := make([]string, len(rows))
@@ -48,6 +67,21 @@ func idsOf(rows []coord.NodePositions) []string {
 		ids[i] = row.NodeID
 	}
 	return ids
+}
+
+// readRegister is the positions register's rows, and of each that can't be read its node and when the store took it.
+func readRegister(ctx context.Context, fleet coord.Fleet) (rows, unread []coord.NodePositions, err error) {
+	nodes, err := fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true})
+	return nodes.Positions, nodes.Unread, err
+}
+
+// withUnread is rows and one for each of unread, which counts as [mayHoldEveryLog] says and was last heard of as the store took it.
+func withUnread(rows, unread []coord.NodePositions) []coord.NodePositions {
+	beside := mayHoldEveryLog(idsOf(unread))
+	for i := range beside {
+		beside[i].StoredAt = unread[i].StoredAt
+	}
+	return slices.Concat(rows, beside)
 }
 
 // mayHoldEveryLog is a row for each of nodes, whose own can't be read, that names every log and no place in one: such a node may
@@ -70,6 +104,7 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	if err != nil {
 		return registerRows{}, err
 	}
+	unread = s.stillCounted(ctx, unread)
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
 	out, known := registerRows{read: rows, unread: unread}, make(map[string]coord.NodePositions, len(rows))
@@ -101,10 +136,31 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	for _, node := range was {
 		if node != s.nodeID && !slices.Contains(unread, node) {
 			log.InfoContext(ctx, "statelog_peer_row_readable", "node", s.nodeID, "peer", node,
-				"detail", node+"'s row in the positions register can be read again, or is gone")
+				"detail", node+"'s row in the positions register can be read again, or is gone, or its node was removed")
 		}
 	}
 	return out, nil
+}
+
+// stillCounted is unread without each node whose removal is over, WHICH ENDS ALL THAT IS KEPT OF ITS ROW. The row stays, since nothing but a
+// restore of the register takes one out, but every log has let go of its node, and nobody is going to write it again. One that was written
+// since is a node that runs ([coord.NodeRemoval.Gone]). WHILE A REMOVAL CAN'T BE READ each stays among them: this node goes on as it did
+// beside that row. It costs one listing, and only beside such a row.
+func (s *stateLog) stillCounted(ctx context.Context, unread []string) []string {
+	if !slices.ContainsFunc(unread, func(node string) bool { return node != s.nodeID }) {
+		return unread
+	}
+	records, err := s.fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true, Removals: true})
+	if err != nil {
+		return unread
+	}
+	over := map[string]bool{}
+	for _, row := range records.Unread {
+		over[row.NodeID] = row.NodeID != s.nodeID && slices.ContainsFunc(records.Removals, func(is coord.NodeRemoval) bool {
+			return is.Node == row.NodeID && is.Gone(row.StoredAt)
+		})
+	}
+	return slices.DeleteFunc(unread, func(node string) bool { return over[node] })
 }
 
 // lastRow is node's row as this node last read it, or else as far as it keeps it. Under rowsRead.
@@ -139,8 +195,8 @@ type readmissionAsk func(ctx context.Context, domain statelog.Domain, from *jets
 // this node knows of that row is from before the readmission ([statelog.Readmission.Outdates]), and has this node go by that from then on.
 // The gate read the row a moment before it wrote the record, so this is what the row said then, of whichever machine has the id
 // now. ALSO OF A ROW THAT THIS NODE KNOWS NOTHING OF: it never read that one, or forgot it over a restart, as one that refused
-// nothing while its node was evicted. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all
-// are asked at once.
+// nothing while its node was evicted. The record says for it how far the node had ever read, and that its log diverged. A log
+// that doesn't answer changes nothing until it does, and keeps no other waiting: all are asked at once.
 //
 // ONLY BESIDE A ROW THAT CAN'T BE READ: two requests for each log that keeps evictions and each such node.
 func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstream.DomainLog, register registerRows,

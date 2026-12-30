@@ -29,7 +29,8 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	c := e.core.Load()
 	// Unreadable, the log's own records still answer, and the reanchor refuses on
 	// the register unless forced ([statelog.ReanchorInputs.RegisterReadable]).
-	rows, _, _ := c.log.fleet.ReadablePositions(ctx)
+	register, _ := c.log.registerNow(ctx)
+	rows := register.judged()
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
 			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)

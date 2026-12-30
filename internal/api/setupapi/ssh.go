@@ -91,7 +91,7 @@ type SSHServer struct {
 	ReadAllowlist []string `json:"read_allowlist,omitempty"`
 	// Inventory is whether the engine itself reads the server for the atlas.
 	Inventory bool `json:"inventory,omitempty"`
-	// GrantedTo is every agent naming it, on or off.
+	// GrantedTo is every agent that is on and names it.
 	GrantedTo []string `json:"granted_to"`
 	// LastTest is its latest Test connection with the current authority as
 	// the server is now, absent where none was pressed since it changed.
@@ -292,7 +292,7 @@ func (s *Service) sshPutInventory(w http.ResponseWriter, r *http.Request) {
 }
 
 // sshDeleteHost serves DELETE /setup/integrations/ssh/hosts/{id}, refused while
-// an agent names the server.
+// an agent that is on names the server.
 func (s *Service) sshDeleteHost(w http.ResponseWriter, r *http.Request) {
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
 	if !ok || !sshConfigured(w, fc.company) {

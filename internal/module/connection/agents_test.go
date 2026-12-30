@@ -415,6 +415,47 @@ func TestARefusedCredentialIsAPersonsToReplace(t *testing.T) {
 	s.want("ada", "ok as U1 ")
 }
 
+// AN APP'S OWN ERROR FOR ONE AGENT IS SAID OF THAT AGENT, where another's account was read:
+// the app is there, and nobody would learn whose account never answers. Where it has one for
+// all of them it is the app's. Mutation: say it of the app both times.
+func TestAnErrorOfTheAppsForOneAgentNamesIt(t *testing.T) {
+	t.Parallel()
+	const says = "Acme Desk answered with an error of its own (502)"
+	for name, all := range map[string]bool{"for one": false, "for all": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newStaff(t)
+				s.users["pat-1"] = answers(http.StatusBadGateway, ``)
+				s.user("pat-2", "U2", "")
+				if all {
+					s.users["pat-2"] = answers(http.StatusBadGateway, ``)
+				}
+				s.seal(adasToken, "pat-1")
+				s.seal(bobsToken, "pat-2")
+				report, err := seataccess.Sync(t.Context(), s.input(s.company(ada, bob)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if all {
+					if integration.Problem(report.Away) != says+"." || len(report.Findings) != 0 || s.is("ada") != "nobody" {
+						t.Errorf("it says %v, %+v; ada is %q", report.Away, report.Findings, s.is("ada"))
+					}
+					return
+				}
+				if f := report.Findings; report.Away != nil || len(f) != 1 || f[0].Subject != "ada" || f[0].Detail != says ||
+					f[0].Kind != integration.FindingIdentityPending {
+					t.Errorf("it says %v, %+v", report.Away, f)
+				}
+				if got := s.is("ada"); !strings.HasPrefix(got, "failed: "+says) {
+					t.Errorf("ada is %q", got)
+				}
+				s.want("bob", "ok as U2 ")
+			})
+		})
+	}
+}
+
 // WHAT THE DESK ANSWERS IS A PERSON'S TO REPAIR ONLY WHERE IT SAID NO, and one
 // agent's answer is never another's.
 func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
@@ -427,7 +468,6 @@ func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
 		"forbidden": {answers(http.StatusForbidden, `{"error": "Read only."}`),
 			"failed: Acme Desk knows its account, and does not let it do what is needed. It said: Read only", seataccess.ByYou},
 		"unknown": {answers(http.StatusNotFound, `{}`), "failed: Acme Desk does not know what its setup names", seataccess.ByYou},
-		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: Acme Desk could not answer", seataccess.ByCrewlet},
 		"nobody": {answers(http.StatusOK, `{"mailbox": "a@example.com"}`),
 			"failed: Acme Desk answered nothing at id, where the account's id should be", seataccess.ByCrewlet},
 		"no id": {answers(http.StatusOK, `{"mailbox": "a@example.com", "id": "`+strings.Repeat("x", 300)+`"}`),

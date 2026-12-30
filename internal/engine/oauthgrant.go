@@ -801,6 +801,10 @@ type GrantSignOut struct {
 // answers what to report instead, with the client client resolves (the configuration before a
 // removal, whose secret the new one may no longer name). It reports whether
 // there was a grant, and re-activates nothing.
+//
+// ONLY WHAT WAS THERE WHEN IT BEGAN GOES. The vendor may take its time to
+// answer, in which somebody can have signed in under that name again: a renewal
+// keeps the grant's id and a sign-in makes another, so the id says which it is.
 func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	client func(grantClient) (oauth.Client, error), keep func(sealedGrant) *GrantSignOut) (GrantSignOut, bool, error) {
 
@@ -818,6 +822,14 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	if err != nil {
 		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant: %w", err)
 	}
+	record, recordFound, err := fleet.OAuthGrant(ctx, fam, name)
+	if err != nil {
+		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant record: %w", err)
+	}
+	// FIRST, so that a sign-in under way does not land while the vendor is asked.
+	if session, found, unread := fleet.OAuthSignIn(ctx, fam, name); unread == nil && found {
+		_, _ = fleet.DeleteOAuthSignIn(ctx, fam, name, session.Version)
+	}
 	if sealedFound {
 		var grant sealedGrant
 		_ = json.Unmarshal([]byte(held.Value), &grant)
@@ -826,24 +838,39 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 		} else {
 			out = e.revokeHeld(ctx, kind, name, held.Value, client)
 		}
-		if _, gone := estate.Delete(ctx, row); gone != nil {
-			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant: %w", gone)
+		if err = deleteEnded(grant.Grant, func() (uuid.UUID, uint64, bool, error) {
+			again, found, unread := estate.Held(ctx, row)
+			var now sealedGrant
+			_ = json.Unmarshal([]byte(again.Value), &now)
+			return now.Grant, again.Version, found, unread
+		}, func(version uint64) (bool, error) { return estate.DeleteAt(ctx, row, version) }); err != nil {
+			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant: %w", err)
 		}
 	}
-	record, recordFound, err := fleet.OAuthGrant(ctx, fam, name)
-	if err != nil {
-		return GrantSignOut{}, false, fmt.Errorf("engine: read the grant record: %w", err)
-	}
 	if recordFound {
-		if _, err := fleet.DeleteOAuthGrant(ctx, fam, name, record.Version); err != nil {
+		if err = deleteEnded(record.Grant, func() (uuid.UUID, uint64, bool, error) {
+			now, found, unread := fleet.OAuthGrant(ctx, fam, name)
+			return now.Grant, now.Version, found, unread
+		}, func(version uint64) (bool, error) { return fleet.DeleteOAuthGrant(ctx, fam, name, version) }); err != nil {
 			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant record: %w", err)
 		}
 	}
-	if session, found, err := fleet.OAuthSignIn(ctx, fam, name); err == nil && found {
-		_, _ = fleet.DeleteOAuthSignIn(ctx, fam, name, session.Version)
-	}
 	e.forgetSource(kind.key(name))
 	return out, sealedFound || recordFound, nil
+}
+
+// deleteEnded deletes what read answers for as long as it is of the grant ended,
+// reading it again where a renewal moved it on between the two.
+func deleteEnded(ended uuid.UUID, read func() (uuid.UUID, uint64, bool, error), remove func(version uint64) (bool, error)) error {
+	for {
+		grant, version, found, err := read()
+		if err != nil || !found || grant != ended {
+			return err
+		}
+		if gone, err := remove(version); err != nil || gone {
+			return err
+		}
+	}
 }
 
 // revokeHeld revokes a sealed grant at its vendor by the token in it, and says

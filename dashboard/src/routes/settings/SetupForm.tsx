@@ -100,13 +100,13 @@ import {
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
-import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
+import { fillTemplate, midSentence, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
-import type { ConnectionTo } from "./integrations/address.ts";
+import { agentAddress, type ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -183,6 +183,9 @@ function fieldRefusal(err: RestError): { path: string; said: string } | undefine
   return undefined;
 }
 
+/** The languages of a text that prints its answer as it runs (`module.Language.Prints`). */
+const SCRIPTS: ReadonlySet<string> = new Set(["sh", "sql"]);
+
 /**
  * A field's words: its hint, then More and the check note behind a disclosure.
  * One renderer for an input and a minted key's shell block alike.
@@ -248,6 +251,15 @@ export function exampleIn(r: SetupRequirement): string | undefined {
   return fieldKind(r) === "url" ? r.example?.replace(/^https:\/\//i, "") : r.example;
 }
 
+/**
+ * What a box now holds, as this form's answer. A SCHEME ALONE IS NO ADDRESS: the
+ * kit's box draws `https://` in front of what is typed, and an emptied one
+ * reports that and nothing after it.
+ */
+export function answerIn(r: SetupRequirement, held: string): string {
+  return fieldKind(r) === "url" && held === "https://" ? "" : held;
+}
+
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -275,6 +287,29 @@ export function shownField(r: SetupRequirement, answered: Answered): boolean {
  */
 export function publicView(r: SetupRequirement): SetupRequirement["public"] {
   return r.kind === "secret" && r.mintable ? r.public : undefined;
+}
+
+/** Whether a requirement is a credential a person types, and may keep in Secrets instead. */
+function keepable(r: SetupRequirement): boolean {
+  return r.kind === "secret" && !r.sealed_only && !publicView(r);
+}
+
+/**
+ * Where a credential may be kept instead. ONE LINE: a paragraph at a form's foot is
+ * read once, and competes with the fields for the same attention.
+ */
+function KeptInSecrets() {
+  return (
+    <p className="int-form-note">
+      <span>
+        Tip: keep credentials in{" "}
+        <a className="prose-link" href={href(["settings", "secrets"])}>
+          Secrets
+        </a>{" "}
+        and reference them here as {"${NAME}"}.
+      </span>
+    </p>
+  );
 }
 
 /** What another field currently holds on this form. See [gateOpen]. */
@@ -495,6 +530,7 @@ export function SetupForm({
   onStepsOpen,
   rotate,
   rotateAt,
+  atSignIn = false,
   to,
   onClose,
   onDone,
@@ -530,6 +566,8 @@ export function SetupForm({
   rotate?: string;
   /** Where the settings hold the key to replace, where the reason names one: its field is brought in view. */
   rotateAt?: string | undefined;
+  /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
+  atSignIn?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -589,8 +627,6 @@ export function SetupForm({
     }
     return out;
   }, [sections]);
-
-  const shown = useMemo(() => [...ownBy.values()].flat(), [ownBy]);
 
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
@@ -703,6 +739,7 @@ export function SetupForm({
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
     [grouped],
   );
+  const keptUpFront = grouped.some(({ connect }) => connect.some(keepable));
 
   /**
    * Whether this field still holds exactly what the engine reports.
@@ -768,9 +805,11 @@ export function SetupForm({
   }
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
-  // is refused for a field inside it, unless the key to replace is there.
-  const [moreOpen, setMoreOpen] = useState(
-    () => rotateAt !== undefined && folded.some(({ r }) => r.config_path === rotateAt),
+  // is refused for a field inside it, unless what the form was opened for is there.
+  const [moreOpen, setMoreOpen] = useState(() =>
+    folded.some(({ r }) =>
+      r.kind === "consent" ? atSignIn : rotateAt !== undefined && r.config_path === rotateAt,
+    ),
   );
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
@@ -1359,6 +1398,17 @@ export function SetupForm({
                 {intro}
               </p>
             ))}
+            {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
+            choose by: that is the Agents tab's, with its review. */}
+            {alone && agent?.module?.turns_on && (
+              <p className="int-form-intro">
+                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
+                  Agents tab
+                </a>{" "}
+                first.
+              </p>
+            )}
             <NeedsFirst steps={steps} />
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
@@ -1395,30 +1445,15 @@ export function SetupForm({
                   {folded.map(({ section, r }) => (
                     <Fragment key={valueKey(section, r)}>{renderField(section, r)}</Fragment>
                   ))}
+                  {!keptUpFront && folded.some(({ r }) => keepable(r)) && <KeptInSecrets />}
                 </div>
               </details>
             )}
 
             {/* LAST, because it is an alternative to what the form just asked
-            for rather than an instruction for filling it in. It is shown
-            only where there is a credential to keep somewhere: a form with
-            no secret on it has nothing this offers.
-
-            ONE LINE. A paragraph at the foot of a form is read once and then
-            never again, and it competes with the fields for the same
-            attention; the sentence that says what to do is short enough to
-            skim past. */}
-            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
-              <p className="int-form-note">
-                <span>
-                  Tip: keep credentials in{" "}
-                  <a className="prose-link" href={href(["settings", "secrets"])}>
-                    Secrets
-                  </a>{" "}
-                  and reference them here as {"${NAME}"}.
-                </span>
-              </p>
-            )}
+            for rather than an instruction for filling it in. IN THE FOLD where
+            the only credential is: outside it, it is about a box nobody sees. */}
+            {keptUpFront && <KeptInSecrets />}
           </div>
 
           {mintFailed && (
@@ -1525,12 +1560,15 @@ export function SetupForm({
    * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
    * follows the box. But a reference is not an address: `${ACCOUNT_ID}`
    * names the account rather than being it, so the path takes what the
-   * engine reads for it.
+   * engine reads for it. And a value in the wrong form is none yet: the words
+   * keep their example, and a link waits, until it is right.
    */
   function addressed(section: SetupSection, field: string, settled?: string): string {
     if (settled !== undefined) return placed(section, field, settled);
     const typed = (values[refKey(section, field)] ?? "").trim();
-    return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+    const asked = siblingOf(section, field);
+    if (isWholeReference(typed)) return asked?.resolved_value ?? "";
+    return asked && wrongForm(asked, typed) ? "" : typed;
   }
 
   /** A section's words with their places filled in. */
@@ -1605,8 +1643,11 @@ export function SetupForm({
             label={r.label}
             optional={!r.required}
             signedIn={r.present}
-            first={section.tool.configured ? undefined : `Connect ${section.name} first`}
+            first={
+              r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
+            }
             help={help}
+            focused={atSignIn}
           />
         ) : r.kind === "redirect" ? (
           <RedirectStep r={r} integrations={[section.tool.key]} />
@@ -1630,7 +1671,7 @@ export function SetupForm({
               accept={r.accept}
               rows={r.multiline ? 4 : undefined}
               value={values[key] ?? ""}
-              onChange={(v) => changeValue(section, r, v)}
+              onChange={(v) => changeValue(section, r, answerIn(r, v))}
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
@@ -1713,25 +1754,31 @@ export function SetupForm({
     // A LIVE BLOCK FOLLOWS WHAT IS TYPED, so a change never waits on a save;
     // after a run, the new block is still to run again.
     if (shown.live) {
+      const called = midSentence(r.label);
       return (
-        <>
-          {changed.length > 0 && printed?.present && (
-            <Callout variant="warning" title="This block changed" live="polite">
-              {`You changed ${listed(changed)}. Run the new block, then paste its new last line into ${printed.label}.`}
-            </Callout>
-          )}
-          <LiveBlock
-            kind={section.tool.key}
-            field={r.field}
-            view={shown}
-            typed={typedIn(section, shown.drawn_from ?? [])}
-            to={to}
-            onRefused={(field, said) => {
-              const at = own.find((o) => o.field === field);
-              if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
-            }}
-          />
-        </>
+        <LiveBlock
+          kind={section.tool.key}
+          field={r.field}
+          called={called}
+          view={shown}
+          again={
+            changed.length > 0 &&
+            printed?.present && (
+              <Callout variant="warning" title={`The ${called} changed`} live="polite">
+                {`You changed ${listed(changed)}. ` +
+                  (SCRIPTS.has(shown.language)
+                    ? `Run the new ${called}, then paste its new last line into ${printed.label}.`
+                    : `Paste the new ${called} at ${section.name}, then check ${printed.label}.`)}
+              </Callout>
+            )
+          }
+          typed={typedIn(section, shown.drawn_from ?? [])}
+          to={to}
+          onRefused={(field, said) => {
+            const at = own.find((o) => o.field === field);
+            if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
+          }}
+        />
       );
     }
     if (changed.length > 0) {
@@ -1921,6 +1968,7 @@ export function ConsentSignIn({
   signedIn,
   first,
   help,
+  focused = false,
 }: {
   kind: string;
   label: string;
@@ -1930,7 +1978,13 @@ export function ConsentSignIn({
   /** What a person does before they can: the vendor is told what is saved, not what is typed. */
   first?: string;
   help: ReactNode;
+  /** The form was opened for it, so the button is where the keyboard and the eye land. */
+  focused?: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focused) button.current?.focus();
+  }, [focused]);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
   async function start() {
@@ -1952,10 +2006,17 @@ export function ConsentSignIn({
   return (
     <FormField as="fieldset" label={label} optional={optional} helper={help}>
       <div className="row gap-2">
-        <Button onClick={() => !first && void start()} disabled={busy} disabledReason={first}>
+        <Button
+          ref={button}
+          onClick={() => !first && void start()}
+          disabled={busy}
+          disabledReason={first}
+        >
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
+        {/* IN PLAIN SIGHT: a reason that only pointing at the button shows is one most never read. */}
+        {first && <span className="t-caption">{first}.</span>}
       </div>
       {refused && <Callout variant="danger">{refused}</Callout>}
     </FormField>

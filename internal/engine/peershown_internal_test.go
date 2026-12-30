@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,6 +176,14 @@ func (p *besidePeer) starts() {
 
 func (p *besidePeer) beats() { p.e.core.Load().log.publishPositions(p.t.Context()) }
 
+// beatless runs f with none of the node's own heartbeats under way, one of which would read what f writes only for a while.
+func (p *besidePeer) beatless(f func()) {
+	s := p.e.core.Load().log
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	f()
+}
+
 // says writes node's row on the tracker's log, ahead or level, and answers when it says so.
 func (p *besidePeer) says(node string, ahead bool) time.Time {
 	p.t.Helper()
@@ -329,11 +340,11 @@ func TestARefusalSaysWhenTheRowItRestsOnSaidSo(t *testing.T) {
 }
 
 // AN EVICTION THAT A PEER'S ROW SPOKE AGAINST ISN'T TAKEN FOR ONE THAT STANDS once that row goes bad: the node goes on refusing the
-// generation the peer went into after it, over a restart too, and says what evicting it again gives up. A new eviction ends it, and
-// a row that reads again and is level leaves nothing behind.
+// generation the peer went into after it, over a restart too, and says what evicting it again gives up. A new eviction ends it, also
+// where that row says the same once it reads again, until it says more. One that reads again and is level leaves nothing behind.
 //
 // Mutations: ask the log alone beside such a row; keep which eviction it was in memory alone, or not at all; drop what is kept while
-// that is remembered; say nothing of what a new eviction gives up; remember it once the row is gone.
+// that is remembered; say nothing of what a new eviction gives up, or name nothing in it; remember it once the row is gone.
 func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	t.Parallel()
 	p := startsBesideAPeer(t, rowRefusals[1])
@@ -384,7 +395,11 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	p.keeps("evicted again, beside its row unreadable", "node-x")
 	p.starts()
 	p.refuses("evicted again and started", false)
+	p.says("node-x", true)
+	p.beats()
+	p.refuses("once its row reads again and says what it last said, which that eviction names", false)
 
+	p.readsOn()                 // or its row would say the same once more
 	p.table.refuses.Store(true) // so that nothing it keeps ends the memory
 	p.says("node-x", true)
 	p.beats()
@@ -481,9 +496,11 @@ func TestAReadmissionOutdatesWhatARowSaidBeforeIt(t *testing.T) {
 				p.refuses("started once that machine is evicted", false)
 
 				p.readsOn()
-				p.says("node-x", false)
-				readmitsX(t, p.e)
-				unreadRow(t, p.back, "node-x", true)
+				p.beatless(func() {
+					p.says("node-x", false)
+					readmitsX(t, p.e)
+					unreadRow(t, p.back, "node-x", true)
+				})
 				if c.down {
 					// The start itself, before a beat looks too: it needs nobody's snapshot.
 					on := p.e.core.Load().log
@@ -509,6 +526,7 @@ func TestAReadmissionOutdatesWhatARowSaidBeforeIt(t *testing.T) {
 type awayRegister struct {
 	sharedFleet
 	away, unlisted atomic.Bool
+	leaves         atomic.Pointer[context.CancelFunc] // whoever asks for node-x's row goes away meanwhile
 }
 
 func (r *awayRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
@@ -519,6 +537,12 @@ func (r *awayRegister) ReadablePositions(ctx context.Context) ([]coord.NodePosit
 }
 
 func (r *awayRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
+	if leave := r.leaves.Load(); node == "node-x" && leave != nil {
+		(*leave)()
+		if err := ctx.Err(); err != nil { // and not the node's own beat
+			return coord.NodePositions{}, false, err
+		}
+	}
 	if node == "node-x" && r.away.Load() {
 		return coord.NodePositions{}, false, errors.New("the register doesn't answer")
 	}
@@ -563,12 +587,67 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 		p.beats()
 		p.refuses("once it is evicted", false)
 		p.keeps("once it is evicted")
-		readmitsX(t, p.e)
-		unreadRow(t, p.back, "node-x", true)
+		p.beatless(func() {
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
 		for _, when := range []string{"started beside a row it knows nothing of", "and once more"} {
 			p.starts()
 			p.refuses(when, true)
 			p.keeps(when, "node-x")
+		}
+	})
+	// Right below the log's first record, where the gate still takes it back, nothing but its row shows that it had read another one.
+	t.Run("this node forgot that the row said the log diverged", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusal{"saying that the log diverged where the log begins", func(at *coord.DomainPosition) {
+			at.LogDiverged, at.CheckpointStoredAt = true, at.CheckpointStoredAt.Add(-time.Hour)
+		}, statelog.ErrLogTruncated, (*statelog.Runner).Truncated})
+		tracker := p.e.core.Load().log.Domain(worklet.Domain{}.Name())
+		readsOne(t, tracker)
+		p.beats()
+		row, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.level = row.Domains[worklet.Domain{}.Name()]
+		readsOne(t, tracker)
+		if err := tracker.log.Purge(t.Context(), p.level.Seq+1); err != nil {
+			t.Fatal(err)
+		}
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("beside its row", true)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("once it is evicted", false)
+		p.keeps("once it is evicted")
+		p.beatless(func() {
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
+		for _, when := range []string{"started beside a row it knows nothing of", "and once more"} {
+			p.starts()
+			p.refuses(when, true)
+		}
+	})
+	// Its rows stay where they were as the log diverges, so by its place the older word is as good as the later one.
+	t.Run("this node had read the row before the log diverged", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusals[slices.IndexFunc(rowRefusals, func(r rowRefusal) bool { return r.name == "saying that the log diverged" })])
+		p.says("node-x", false)
+		p.beats()
+		p.refuses("beside its row as it was", false)
+		p.beatless(func() {
+			p.says("node-x", true)
+			evictsX(t, p.e)
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
+		for _, when := range []string{"by what the readmission found", "and started again"} {
+			p.beats()
+			p.refuses(when, true)
+			p.starts()
 		}
 	})
 	t.Run("the register was away at the readmission", func(t *testing.T) {
@@ -580,11 +659,13 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 		p.starts()
 		p.refuses("started once it is evicted", false)
 		p.readsOn()
-		p.says("node-x", false)
-		p.register.away.Store(true)
-		readmitsX(t, p.e)
-		p.register.away.Store(false)
-		unreadRow(t, p.back, "node-x", true)
+		p.beatless(func() {
+			p.says("node-x", false)
+			p.register.away.Store(true)
+			readmitsX(t, p.e)
+			p.register.away.Store(false)
+			unreadRow(t, p.back, "node-x", true)
+		})
 		for _, when := range []string{"by a readmission that doesn't say where it stood", "and started again"} {
 			p.beats()
 			p.refuses(when, true)
@@ -633,6 +714,66 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 	}
 }
 
+// EVERY LOG'S READMISSION SAYS WHAT THE ROW DID, and says nothing where nobody could read the row then, which is no no.
+//
+// Mutations: have one log's writer leave it out, or take it for an eviction's; say of a row that isn't there that it asks nothing.
+func TestEveryLogsReadmissionSaysWhatTheRowSaid(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[0])
+	own, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+	for name, at := range own.Domains {
+		at.Asks = new(false)
+		at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt.Truncate(time.Microsecond).UTC(), Generation: at.Generation,
+			Seq: at.Seq + 5, StoredAt: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)}
+		row.Domains[name] = at
+	}
+	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	s := p.e.core.Load().log
+	says := func(when string, whole bool) {
+		t.Helper()
+		logs := s.openLogs()
+		for _, domain := range registeredDomains() {
+			from, held := logs[domain.Name()]
+			if !domain.ClaimsIdentity() {
+				continue
+			}
+			if !held {
+				t.Fatalf("the premise: %s's log, which keeps evictions, doesn't run here", domain.Name())
+			}
+			if at, err := s.lastStandsOn(domain)(t.Context(), "node-nobody"); err != nil || at != (statelog.PeerStands{}) {
+				t.Errorf("of a node without a row the record on %s's log would say %+v (%v), want nothing", domain.Name(), at, err)
+			}
+			verifier, err := s.verifierFor(domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			back, err := statelog.ReadmittedOn(t.Context(), domain, domain.Stream(), statelog.StandingOf(from, verifier), "node-x")
+			if err != nil || back == nil || back.Whole != whole {
+				t.Errorf("%s the record on %s's log says %+v (%v), want what the row said: %v", when, domain.Name(), back, err, whole)
+				continue
+			}
+			want := row.Domains[domain.Name()]
+			if whole && (back.At.Stood != want.Stood || back.At.Asks == nil || *back.At.Asks || back.At.LogDiverged) {
+				t.Errorf("%s the record on %s's log says %+v, want %+v", when, domain.Name(), back.At, want)
+			}
+		}
+	}
+	evictsX(t, p.e)
+	readmitsX(t, p.e)
+	says("beside the row", true)
+	evictsX(t, p.e)
+	p.register.away.Store(true)
+	readmitsX(t, p.e)
+	p.register.away.Store(false)
+	says("with the register away", false)
+}
+
 // A ROW IS KEPT WHOLE AS IT GOES BAD, though nothing is refused over it: a log may lose what it alone names after the next start.
 // Once, not with every beat, and until it reads again or is gone.
 //
@@ -647,7 +788,7 @@ func TestARowThatRefusedNothingIsKeptWholeAsItGoesBad(t *testing.T) {
 	level.CheckpointStoredAt = level.CheckpointStoredAt.Truncate(time.Microsecond)
 	tracker, pages := level, level
 	tracker.Stood = coord.StoodIn{StreamCreatedAt: at.Add(-time.Hour), Generation: 3, Seq: 7, StoredAt: at.Add(-time.Minute)}
-	pages.Seq = 0
+	tracker.Asks, pages.Asks, pages.Seq = new(true), nil, 0
 	row := coord.NodePositions{NodeID: "node-x", At: at, Domains: map[string]coord.DomainPosition{
 		worklet.Domain{}.Name(): tracker, doclet.Domain{}.Name(): pages}}
 	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
@@ -761,4 +902,195 @@ func TestAHealthyFleetKeepsNothingOfItsPeersRows(t *testing.T) {
 		t.Errorf("a start and a hundred beats read what is kept %d times and write it %d times, want once and never", reads, writes)
 	}
 	p.refuses("beside a level peer", false)
+}
+
+// readsTo writes node-x's row on the tracker's log at at, as a node that read it to there does, asking what becomes of more as asks says.
+func (p *besidePeer) readsTo(at coord.DomainPosition, asks *bool) {
+	p.t.Helper()
+	at.Asks = asks
+	at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
+	if err := p.back.Fleet.PutPositions(p.t.Context(), row); err != nil {
+		p.t.Fatal(err)
+	}
+	p.beats()
+}
+
+// removesX asks for node-x's removal, and has what comes of it.
+func (p *besidePeer) removesX(ask NodeRemovalAsk) (NodeRemovalSaid, error) {
+	ask.Node, ask.By = "node-x", ada
+	return p.e.NodeRemovals().Remove(p.t.Context(), ask)
+}
+
+// A REMOVAL GIVES NOTHING UP THAT NOBODY NAMED: of a node that went on after its eviction it says what that had read and the log doesn't
+// hold, and takes somebody's word for it, whether the node's row reads, went bad, or went bad before this node was started again. Every log
+// has that node evicted already, so no new eviction gives it up. Once the word is given and the removal is over beside a row that can't be
+// read, the refusal that rested on it ends. What a new eviction gave up is named to nobody again.
+//
+// Mutations: pass over each log that has the node evicted; name what an eviction gave up that stands; go by what a beat found alone.
+func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
+	t.Parallel()
+	went := func(t *testing.T) *besidePeer {
+		t.Helper()
+		p := startsBesideAPeer(t, rowRefusals[1])
+		p.readsTo(p.level, nil)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("beside a level peer that is evicted", false)
+		at := p.level
+		at.Generation++
+		at.Seq += 10
+		at.CheckpointStoredAt = at.CheckpointStoredAt.Add(-time.Hour) // a record that the log lost is one of some time ago
+		p.readsTo(at, nil)
+		p.refuses("once the peer went on", true)
+		return p
+	}
+	named := func(p *besidePeer, when string, want bool) {
+		t.Helper()
+		loss, what := losesOnceDown(p.t, p.e, "node-x")
+		of := fmt.Sprintf("it had read %s up to record %d of generation 1", worklet.Domain{}.Stream().Name, p.level.Seq+10)
+		if (loss == coord.LosesCopies) != want || strings.Contains(fmt.Sprint(what), of) != want {
+			p.t.Errorf("%s its removal loses %q: %q, want it to name that %s: %v", when, loss, what, of, want)
+		}
+		if _, err := p.removesX(NodeRemovalAsk{Check: true}); err == nil == want {
+			p.t.Errorf("%s its removal without a word for that is answered %v, want a refusal: %v", when, err, want)
+		}
+	}
+	t.Run("given up by the removal", func(t *testing.T) {
+		t.Parallel()
+		p := went(t)
+		named(p, "while its row reads", true)
+		p.starts()
+		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before. TEN TIMES,
+		// since whoever else judges the eviction meanwhile remembers it for all.
+		for range 10 {
+			p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
+			named(p, "started again, before a beat judged its row", true)
+		}
+		p.beats()
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		named(p, "once its row can't be read", true)
+		p.starts()
+		named(p, "started again beside that row", true)
+		p.refuses("started again beside that row", true)
+
+		if _, err := p.removesX(NodeRemovalAsk{WithoutCopies: true}); err != nil {
+			t.Fatalf("the removal with somebody's word for the loss is refused: %v", err)
+		}
+		// A NODE WHOSE COPY OF A LOG IS OUT OF SERVICE LEAVES THE REMOVAL TO ANOTHER ([Engine.declinesRemovals]), and here there is none. So the
+		// test ends it as one that serves does, once this node has seen that its copy is out: before that it may still end it itself.
+		waitUntil(t, time.Minute, "this node to leave the removal to another", func() bool {
+			return p.e.declinesRemovals(t.Context()).key != ""
+		})
+		waitUntil(t, time.Minute, "the removal to be over", func() bool {
+			is, _, err := p.back.Fleet.NodeRemoval(t.Context(), "node-x")
+			if err != nil || is.Step == coord.RemovalOut {
+				return err == nil
+			}
+			is.Step, is.StaysOut = coord.RemovalOut, true
+			_, ok, err := p.back.Fleet.SetNodeRemoval(t.Context(), is)
+			return err == nil && ok
+		})
+		p.beats()
+		p.refuses("once it is removed", false)
+		p.keeps("once it is removed")
+	})
+	t.Run("given up by a new eviction", func(t *testing.T) {
+		t.Parallel()
+		p := went(t)
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		evictsX(t, p.e)
+		p.beats()
+		named(p, "evicted again", false)
+	})
+}
+
+// WHAT KEEPS A REMOVAL FROM KNOWING WHETHER A NODE WENT ON IS SAID AS IT CHANGES, since the duty looks again within seconds. Nothing is
+// said, or taken for passed, where whoever asked went away.
+//
+// Mutations: say it at every ask; say that somebody went away; say nothing once it is read again.
+//
+// NOT PARALLEL: it reads the process's log.
+func TestAnEvictionThatCannotBeJudgedIsLoggedWhenThatChanges(t *testing.T) {
+	p := startsBesideAPeer(t, rowRefusals[1])
+	p.readsTo(p.level, nil)
+	evictsX(t, p.e)
+	p.beats()
+	s, err := p.e.stateLogOf()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+	asks := func(ctx context.Context) (said []string) {
+		before := len(logs.records(t))
+		p.e.standingEvictions(ctx, s, []string{"node-x"})
+		for _, r := range logs.records(t)[before:] {
+			if msg, _ := r["msg"].(string); strings.HasPrefix(msg, "node_removal_eviction_") {
+				said = append(said, msg)
+			}
+		}
+		return said
+	}
+	leaves := func() []string {
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		p.register.leaves.Store(&leave)
+		defer p.register.leaves.Store(nil)
+		return asks(ctx)
+	}
+	got := [][]string{asks(t.Context()), leaves()}
+	p.register.away.Store(true)
+	got = append(got, asks(t.Context()), asks(t.Context()), leaves(), asks(t.Context()))
+	p.register.away.Store(false)
+	got = append(got, asks(t.Context()), asks(t.Context()))
+	unread, again := []string{"node_removal_eviction_unread"}, []string{"node_removal_eviction_read_again"}
+	if want := [][]string{nil, nil, unread, nil, nil, nil, again, nil}; !reflect.DeepEqual(got, want) {
+		t.Errorf("eight asks logged %q, want %q", got, want)
+	}
+}
+
+// THAT A NODE ASKS WHAT BECOMES OF WHAT IT HAD READ OUTLIVES A START BESIDE ITS ROW UNREADABLE, so its removal takes somebody's word
+// then as before, also where the node was evicted and readmitted before its row went bad. One whose row said that it doesn't ask, or
+// didn't say, is removed without one before that start and after it.
+//
+// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks; let
+// a readmission, which doesn't say, stand for the row there.
+func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		asks *bool
+		back bool // it was evicted and readmitted before its row went bad
+	}{"it asks": {asks: new(true)}, "it doesn't": {asks: new(false)}, "it doesn't say": {}, "it asks, and was readmitted since": {new(true), true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, want := startsBesideAPeer(t, rowRefusals[0]), tc.asks != nil && *tc.asks
+			p.readsTo(p.level, tc.asks)
+			answers := func(when string) {
+				t.Helper()
+				loss, what := losesOnceDown(t, p.e, "node-x")
+				if (loss == coord.LosesCopies) != want || strings.Contains(fmt.Sprint(what), "it asks what becomes of what it had read of") != want {
+					t.Errorf("%s its removal loses %q: %q, want it to say that the node asks: %v", when, loss, what, want)
+				}
+				if _, err := p.removesX(NodeRemovalAsk{Check: true}); err == nil == want {
+					t.Errorf("%s its removal without a word for that is answered %v, want a refusal: %v", when, err, want)
+				}
+			}
+			answers("while its row reads")
+			if tc.back {
+				evictsX(t, p.e)
+				readmitsX(t, p.e)
+				p.beats()
+				answers("readmitted, while its row reads")
+			}
+			unreadRow(t, p.back, "node-x", true)
+			p.beats()
+			answers("once its row can't be read")
+			p.starts()
+			answers("started again beside that row")
+			p.starts()
+			answers("and once more")
+		})
+	}
 }

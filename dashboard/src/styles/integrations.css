@@ -785,6 +785,8 @@ a.int-product-name:hover {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
+  /* A refusal repeats the address, one long word. */
+  overflow-wrap: anywhere;
 }
 .int-dialog > button {
   align-self: flex-start;

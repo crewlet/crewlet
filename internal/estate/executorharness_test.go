@@ -98,7 +98,7 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	left := executordomain.HarnessLeftOut{Turn: strings.Repeat("t", executorkeep.TurnIDMaxBytes),
 		At: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}
 	for range executorkeep.LeftOutNamedMax + 1 {
-		left.AddSized(maxPath, executorkeep.LeftChangedMeanwhile, 1<<62)
+		left.Name(executorkeep.LeftOut{Path: maxPath, Why: executorkeep.LeftChangedMeanwhile, Size: 1 << 62, Config: true})
 	}
 	for range executorkeep.HarnessLeftOutTakes {
 		set.LeftOuts = append(set.LeftOuts, left)

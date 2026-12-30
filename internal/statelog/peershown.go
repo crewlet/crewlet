@@ -16,8 +16,9 @@ type PeerShown struct {
 	Stream, Peer string
 
 	// At is where the peer stood by its row ([coord.DomainPosition.Judged]): its log, generation, sequence and stored instant,
-	// whether the log diverged from its rows, and the furthest that it ever read ([coord.StoodIn]). Said is an instant at which
-	// the row said so: the newest this node read where it ran as the row went bad.
+	// whether the log diverged from its rows, the furthest that it ever read ([coord.StoodIn]), and whether it asks what becomes
+	// of that, nil where the row doesn't say. Said is an instant at which the row said so: the newest this node read where it ran
+	// as the row went bad.
 	At   coord.DomainPosition
 	Said time.Time
 
@@ -31,26 +32,36 @@ func ShownBy(stream, peer string, at coord.DomainPosition, said time.Time) PeerS
 	return PeerShown{Stream: stream, Peer: peer, Said: said.UTC(), At: coord.DomainPosition{StreamCreatedAt: at.StreamCreatedAt.UTC(),
 		Generation: at.Generation, Seq: at.Seq, CheckpointStoredAt: at.CheckpointStoredAt.UTC(), LogDiverged: at.LogDiverged,
 		Stood: coord.StoodIn{StreamCreatedAt: at.Stood.StreamCreatedAt.UTC(), Generation: at.Stood.Generation, Seq: at.Stood.Seq,
-			StoredAt: at.Stood.StoredAt.UTC()}}}
+			StoredAt: at.Stood.StoredAt.UTC()}, Asks: at.Asks}}
 }
 
 // Same is whether both show the same, whenever either said it.
 func (p PeerShown) Same(other PeerShown) bool {
 	a, b := p.At, other.At
 	return p.Stream == other.Stream && p.Peer == other.Peer && a.Generation == b.Generation && a.Seq == b.Seq &&
-		a.LogDiverged == b.LogDiverged && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
+		a.LogDiverged == b.LogDiverged && asksOf(a) == asksOf(b) && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
 		a.Stood.Generation == b.Stood.Generation && a.Stood.Seq == b.Stood.Seq &&
 		a.Stood.StreamCreatedAt.Equal(b.Stood.StreamCreatedAt) && a.Stood.StoredAt.Equal(b.Stood.StoredAt) &&
 		(p.Evicted.IsZero() && other.Evicted.IsZero() || sameEviction(p.Evicted, other.Evicted))
 }
 
+// asksOf is at's Asks as the node's own database keeps it, null where the row doesn't say.
+func asksOf(at coord.DomainPosition) sql.NullBool {
+	if at.Asks == nil {
+		return sql.NullBool{}
+	}
+	return sql.NullBool{Bool: *at.Asks, Valid: true}
+}
+
 // Readmission is the last word of a log on a node, where that readmits it.
 type Readmission struct {
 	// Seq and When name the record, by the broker's instant. At is where the node's row had it as the record was written, nil
-	// where the register couldn't be read then, and zero where it held no such row.
-	Seq  uint64
-	When time.Time
-	At   *coord.DomainPosition
+	// where that row couldn't be read then, whatever it had last said, and zero where the register held none. Whole is that At also
+	// says what that row did beside its place ([RowSaid]), which it otherwise doesn't know.
+	Seq   uint64
+	When  time.Time
+	At    *coord.DomainPosition
+	Whole bool
 }
 
 // ReadmittedOn is node's readmission on domain d's log, nil where the log's last word on it is another, or the log holds none.
@@ -65,9 +76,12 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 		return nil, err
 	}
 	out := &Readmission{Seq: last.seq, When: last.at.UTC()}
-	if p := last.names; p != nil {
+	if p := last.names; p != nil && p.SaidAt.IsZero() {
 		out.At = &coord.DomainPosition{StreamCreatedAt: p.StreamCreatedAt, Generation: p.Generation, Seq: p.Seq,
 			CheckpointStoredAt: p.StoredAt, OpenerSeq: p.OpenerSeq, OpenerStoredAt: p.OpenerStoredAt}
+		if out.Whole = p.Row != nil; out.Whole {
+			out.At.Stood, out.At.Asks, out.At.LogDiverged = coord.StoodIn(p.Row.Stood), p.Row.Asks, p.Row.LogDiverged
+		}
 	}
 	return out, nil
 }
@@ -76,8 +90,10 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // row names was written before the readmission, and at itself otherwise. NEVER BY WHEN THE ROW WAS SAID, which is that node's
 // clock. A readmission that doesn't say where the node stood outdates nothing.
 //
-// That a row said the log diverged stays with the place at which it did. And the furthest that the node ever read stays as the
-// row said it: a readmission doesn't say it, and what was read stays read, also once the log lost it ([coord.StoodIn]).
+// WHERE BOTH NAME ONE PLACE THE MORE CAREFUL WORD COUNTS of each ([moreCareful]): the log can diverge, and a node can come to ask,
+// with its rows where they were, and nothing says which of the two is later. A readmission that doesn't say what else the row
+// said leaves the furthest that the node ever read, and whether it asks what becomes of that, as the row had them: what was
+// read stays read, also once the log lost it ([coord.StoodIn]).
 func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bool) {
 	if r.At == nil || r.At.StreamCreatedAt.IsZero() || !r.follows(at.StreamCreatedAt, at.Seq, at.CheckpointStoredAt) ||
 		!r.follows(at.StreamCreatedAt, at.OpenerSeq, at.OpenerStoredAt) ||
@@ -85,10 +101,33 @@ func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bo
 		return at, false
 	}
 	now, was, is := *r.At, at.Judged(), r.At.Judged()
-	now.Stood = at.Stood
-	now.LogDiverged = at.LogDiverged && was.Generation == is.Generation && was.Seq == is.Seq &&
-		SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) && SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt)
-	return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
+	if was.Generation == is.Generation && was.Seq == is.Seq && SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) &&
+		SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt) {
+		if r.Whole {
+			now = moreCareful(at, *r.At)
+			return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
+		}
+		return at, false
+	}
+	if !r.Whole {
+		now.Stood, now.Asks = at.Stood, at.Asks
+	}
+	return now, true
+}
+
+// moreCareful is at with what refuses more of it and other, two words on one place: that the log diverged, the furthest that the node
+// ever read, and that it asks. A question that was answered already can come back by it, for as long as the row can't be read and
+// its node isn't evicted. The other way round a loss would go unnoticed.
+func moreCareful(at, other coord.DomainPosition) coord.DomainPosition {
+	at.LogDiverged = at.LogDiverged || other.LogDiverged
+	at.Stood = furthestStood(at.Stood, other.Stood, at.StreamCreatedAt)
+	switch asks := func(p coord.DomainPosition) bool { return p.Asks != nil && *p.Asks }; {
+	case asks(at) || asks(other):
+		at.Asks = new(true)
+	case at.Asks == nil || other.Asks == nil:
+		at.Asks = nil // which nobody takes for a node that serves the log, and what it had read tells whether it may ask ([mayAsk])
+	}
+	return at
 }
 
 // follows is whether the readmission was written after the record at seq of the log created at created, 0 for none. BY THE LOG'S
@@ -106,7 +145,7 @@ func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 	var out []PeerShown
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged, evicted_at,
-				stood_stream_created_at, stood_generation, stood_seq, stood_stored_at
+				stood_stream_created_at, stood_generation, stood_seq, stood_stored_at, asks
 			FROM statelog_peer_shown ORDER BY stream, peer`)
 		if err != nil {
 			return err
@@ -116,14 +155,18 @@ func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 			var p PeerShown
 			var said, created, generation, seq, stored, diverged, evicted int64
 			var stoodCreated, stoodGeneration, stoodSeq, stoodStored int64
+			var asks sql.NullBool
 			if err := rows.Scan(&p.Stream, &p.Peer, &said, &created, &generation, &seq, &stored, &diverged, &evicted,
-				&stoodCreated, &stoodGeneration, &stoodSeq, &stoodStored); err != nil {
+				&stoodCreated, &stoodGeneration, &stoodSeq, &stoodStored, &asks); err != nil {
 				return err
 			}
 			p.Said, p.Evicted = decodeInstant(said), decodeInstant(evicted)
 			p.At = coord.DomainPosition{StreamCreatedAt: decodeInstant(created), Generation: uint32(generation), Seq: uint64(seq),
 				CheckpointStoredAt: decodeInstant(stored), LogDiverged: diverged != 0, Stood: coord.StoodIn{StreamCreatedAt: decodeInstant(stoodCreated),
 					Generation: uint32(stoodGeneration), Seq: uint64(stoodSeq), StoredAt: decodeInstant(stoodStored)}}
+			if asks.Valid {
+				p.At.Asks = &asks.Bool
+			}
 			out = append(out, p)
 		}
 		return rows.Err()
@@ -144,8 +187,8 @@ func KeepPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) error
 			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO statelog_peer_shown (stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged,
-					evicted_at, stood_stream_created_at, stood_generation, stood_seq, stood_stored_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					evicted_at, stood_stream_created_at, stood_generation, stood_seq, stood_stored_at, asks)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (stream, peer) DO UPDATE SET
 					said_at           = excluded.said_at,
 					stream_created_at = excluded.stream_created_at,
@@ -157,10 +200,11 @@ func KeepPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) error
 					stood_stream_created_at = excluded.stood_stream_created_at,
 					stood_generation        = excluded.stood_generation,
 					stood_seq               = excluded.stood_seq,
-					stood_stored_at         = excluded.stood_stored_at`,
+					stood_stored_at         = excluded.stood_stored_at,
+					asks                    = excluded.asks`,
 				p.Stream, p.Peer, encodeInstant(p.Said), encodeInstant(p.At.StreamCreatedAt), int64(p.At.Generation), int64(p.At.Seq),
 				encodeInstant(p.At.CheckpointStoredAt), diverged, encodeInstant(p.Evicted), encodeInstant(p.At.Stood.StreamCreatedAt),
-				int64(p.At.Stood.Generation), int64(p.At.Stood.Seq), encodeInstant(p.At.Stood.StoredAt)); err != nil {
+				int64(p.At.Stood.Generation), int64(p.At.Stood.Seq), encodeInstant(p.At.Stood.StoredAt), asksOf(p.At)); err != nil {
 				return fmt.Errorf("%s on %s: %w", p.Peer, p.Stream, err)
 			}
 		}

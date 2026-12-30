@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // onRebuilt is whether err refused req because its log was built again under this node's
@@ -62,7 +64,7 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, "", nil,
 		func(tx *sql.Tx, _ Position) (Decision, error) {
 			stamp := p.stampAt(Position{Stream: p.stream})
-			stamp.Stands = stands
+			stamp.stands = stands
 			return req.Decide(tx, stamp)
 		})
 	if err != nil {
@@ -185,11 +187,17 @@ func (p *Publisher) outlived(ctx context.Context, req Request, gates foldedGates
 	}
 	gate := gates.events[i]
 	if !gates.cameBack(gate.node, at) {
+		if gate.names == nil {
+			return nil
+		}
 		row, err := p.peers(ctx, gate.node)
+		if errors.Is(err, coord.ErrPositionsUnreadable) {
+			return nil // It shows nothing against the eviction ([unchanged]).
+		}
 		if err != nil {
 			return fmt.Errorf("statelog: read where %s stands on %s: %w", gate.node, p.stream, err)
 		}
-		if gate.names == nil || gate.names.Same(row) {
+		if gate.names.Same(row) {
 			return nil
 		}
 	}

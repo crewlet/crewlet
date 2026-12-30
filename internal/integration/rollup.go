@@ -119,7 +119,9 @@ const (
 	labelExpiring          = "Credential expiring"
 	labelPaused            = "Paused"
 	labelConnecting        = "Connecting"
+	labelUnreached         = "Can't be reached"
 	labelStatusUnavailable = "Status unavailable"
+	labelUnused            = "No agent on it"
 	labelNotInUse          = "Not in use"
 )
 
@@ -139,6 +141,9 @@ type SurfaceStatus struct {
 	Known bool
 	// State is the fleet's row for this surface, nil where there is none.
 	State *State
+	// Unused is whether nobody signs in there yet, so that a pass had nothing
+	// to ask it.
+	Unused bool
 	// SecretUsable, Routes and EndpointCurrent are the row's ingress facts.
 	SecretUsable    *bool
 	Routes          *bool
@@ -158,6 +163,10 @@ type ToolRollup struct {
 	// Reason is one sentence saying why, about [ToolRollup.Surface]. Empty
 	// for a tool that works or is not in use.
 	Reason string `json:"reason"`
+	// Unused is whether nobody signs in at a connected tool yet. NOTHING IS
+	// WRONG THERE, so it is no state of its own, which whoever reads one would
+	// take for a fault, but nothing says that it works either.
+	Unused bool `json:"unused"`
 	// Surface is the key of the surface the state was taken from, empty for
 	// a tool with nothing configured.
 	Surface string `json:"surface,omitempty"`
@@ -172,6 +181,7 @@ type verdict struct {
 	// that is not a phase, which ranks as ready.
 	phase   Phase
 	tearing bool
+	unused  bool
 }
 
 // Rollup is one tool's state, from the rows of its configured surfaces.
@@ -183,7 +193,8 @@ type verdict struct {
 // is bringing up); within a state the least ready phase ([Phases]) wins, then
 // catalogue order. A surface is judged by its reported phase through
 // [Report.Outcome] (who has to act); over READY, a delivery path that cannot
-// work and an expiring credential also need action. With no report: paused if
+// work and an expiring credential also need action, and one that nobody signs
+// in at yet says so. With no report: paused if
 // its block is off, unavailable if unreadable, else connecting.
 func Rollup(tool Tool, present []SurfaceStatus) ToolRollup {
 	out := ToolRollup{Key: tool.Key, Surfaces: make([]string, 0, len(tool.Surfaces))}
@@ -218,6 +229,7 @@ func Rollup(tool Tool, present []SurfaceStatus) ToolRollup {
 		}
 	}
 	out.State, out.Label, out.Reason, out.Surface = best.state, best.label, best.reason, best.surface
+	out.Unused = best.unused
 	return out
 }
 
@@ -260,7 +272,7 @@ func judge(s SurfaceStatus, name string) verdict {
 	}
 	if s.Known && s.State != nil && s.State.Observed() {
 		r := s.State.Reported()
-		v.phase, v.label, v.reason = r.Phase, r.Phase.Label(), r.Detail
+		v.phase, v.label, v.reason = r.Phase, s.State.Label(), r.Detail
 		switch r.Outcome() {
 		case OutcomeSettled:
 			v.state = ToolConnected
@@ -279,6 +291,10 @@ func judge(s SurfaceStatus, name string) verdict {
 				return v
 			}
 		}
+		if v.state == ToolConnected && s.Unused {
+			v.unused, v.label = true, labelUnused
+			v.reason = "nothing is asked of " + name + " until an agent is turned on there"
+		}
 		if v.state != ToolAttention {
 			// AN EXPIRING CREDENTIAL IS A PERSON'S DEADLINE whatever the
 			// engine is doing meanwhile: it lapses on its date whether or
@@ -287,13 +303,13 @@ func judge(s SurfaceStatus, name string) verdict {
 			// Judged from the status's count, which every read holds: the
 			// findings may be unread or cut, and neither means no deadline.
 			if f, ok := expiring(s.State.Findings); ok {
-				v.state, v.label = ToolAttention, labelExpiring
+				v.state, v.label, v.unused = ToolAttention, labelExpiring, false
 				v.reason = f.Detail
 				if v.reason == "" {
 					v.reason = f.Kind.sentence(f.Subject)
 				}
 			} else if s.State.FindingsRecord.Expiring > 0 {
-				v.state, v.label = ToolAttention, labelExpiring
+				v.state, v.label, v.unused = ToolAttention, labelExpiring, false
 				v.reason = FindingCredentialExpiring.sentence("")
 			}
 		}

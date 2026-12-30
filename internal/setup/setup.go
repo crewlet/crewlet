@@ -303,6 +303,10 @@ type Requirement struct {
 	// kind and until [FillRedirects] runs.
 	Redirect *RedirectStep `json:"redirect,omitempty"`
 
+	// Before is what a person does before they can sign in at a [KindConsent],
+	// as a sentence without its full stop, and empty once they can.
+	Before string `json:"before,omitempty"`
+
 	// Checkable reports that this value, a credential or not, can be checked
 	// at the vendor before it is stored, with a read-only call, so a form
 	// offers a Test control for it. See [Probe].

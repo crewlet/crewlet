@@ -129,6 +129,8 @@ export interface ReconcileStatus {
   last_error?: string;
   /** `last_error` in a person's words, where the engine knows what it comes to. */
   last_problem?: string;
+  /** The last pass failed because the app gave no answer: it refused nothing. */
+  unreached?: boolean;
   /**
    * What the last failed disconnect pass was held by: `vendor` (the
    * third-party app's half) or `settings` (the company's settings refused the
@@ -273,6 +275,8 @@ export interface IntegrationTool {
   label: string;
   /** One sentence saying why, about `surface`. Empty when nothing is owed. */
   reason: string;
+  /** True where nobody signs in at a connected tool yet, so nothing says that it works. */
+  unused: boolean;
   /** The surface the state was taken from; absent when nothing is configured. */
   surface?: string;
 }

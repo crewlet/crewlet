@@ -57,10 +57,17 @@ const WAITS: [boolean, boolean] = [true, false];
 // AN AGENT THAT IS OFF IS NOT READY FOR ANYTHING, though it lacks nothing.
 // Mutation: count every agent and a new connection reads "3 of 3 agents ready".
 test("an app is read by the agents that are on it", () => {
-  expect(agentsFigure(app("Acme Chat", "ready", [OFF, OFF, OFF]))).toBe("No agent on it yet");
+  expect(agentsFigure(app("Acme Chat", "ready", [OFF, OFF, OFF]))).toBe("No agent on it");
   expect(agentsFigure(app("Acme Chat", "ready", [ON, OFF, WAITS]))).toBe("1 of 2 agents ready");
   expect(agentsFigure(app("Acme Chat", "ready", [ON]))).toBe("1 of 1 agent ready");
   expect(agentsFigure(app("SSH", "ready", []))).toBe("");
+});
+
+// NO AGENT IS READY at an app that can't be reached or is being taken away. Mutation: count them.
+test("an app out of reach or leaving says nothing of its agents", () => {
+  for (const bucket of ["away", "retrying", "leaving", "unused"] as const)
+    expect(agentsFigure(app("Acme Chat", bucket, [ON, WAITS]))).toBe("");
+  expect(agentsFigure(app("Acme Chat", "working", [ON, WAITS]))).toBe("1 of 2 agents ready");
 });
 
 // ALL GOOD IS SAID OF ALL OF THEM. Mutation: say it once nothing waits for a person.
@@ -77,4 +84,10 @@ test("the home says every app works only where each does and is used", () => {
     "Crewlet is still setting up Acme Chat.",
   ]);
   expect(words(app("Acme Chat", "leaving", [ON]))).toEqual(["Crewlet is disconnecting Acme Chat."]);
+  expect(words(app("Acme Chat", "away", [ON]), app("Acme Board", "away", [ON]))).toEqual([
+    "Crewlet can't reach Acme Chat and Acme Board right now and tries again by itself.",
+  ]);
+  expect(words(app("Acme Chat", "retrying", [ON]))).toEqual([
+    "Something went wrong with Acme Chat, and Crewlet tries again by itself.",
+  ]);
 });

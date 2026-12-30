@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
+	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
@@ -326,6 +327,9 @@ Usage:
                               row it produced and which nothing undoes
   crewlet objects status      Where the company's files are kept, and what the
                               object store's collector last found missing
+  crewlet objects give-up <store>  Have the company's files go on without a store
+                              that is gone for good, one that they are being moved
+                              out of; without -confirm, say what that comes to
   crewlet objects migrate     Move the company's files to an S3 bucket: copy on a
                               live fleet, then -final in maintenance mode
   crewlet gitlet <cmd>        Gitlet: status, verify a node's cache,
@@ -1591,6 +1595,9 @@ type httpSurface struct {
 	// auth is the sign-in surface, whose post-answer work (a stale
 	// password's rewrite) must stop before the engine its writes go to.
 	auth *authapi.Service
+	// setup is the setup surface, whose checks outlive the requests that asked
+	// for them and must give their integrations back before the engine goes.
+	setup *setupapi.Service
 	// runs and turns read the durable run record and the turn record back
 	// over the projection every interval; they write into it, so stop before
 	// the app.
@@ -1704,6 +1711,10 @@ func (s *httpSurface) stop(ctx context.Context, log *slog.Logger) {
 	// the same grace.
 	if s.auth != nil {
 		s.auth.Stop(grace)
+	}
+	// Likewise the checks of an integration that people asked for.
+	if s.setup != nil {
+		s.setup.Stop(grace)
 	}
 	log.InfoContext(ctx, "api_stopped")
 }
@@ -1853,6 +1864,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		Store: e.Backends().Store, Cipher: cipher,
 		// Each MCP server's OAuth grant, which removing the server revokes.
 		Grants: e,
+		// What the fleet recorded of a connection that ends, or is made anew.
+		Statuses: e.Backends().Fleet,
 		// The activation pointer; without it every /config write reached a nil plane.
 		Plane: e.Backends().Fleet,
 		// The nudge, so a change lands on every node in milliseconds, not
@@ -2498,6 +2511,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 
 	surface := &httpSurface{
 		app: app, projector: projector, runs: runs, turns: turns, seeding: seeding, auth: humans.SignIn,
+		setup:    setupSurface,
 		drainGit: app.DrainGit, assistant: assistantSvc, bridge: e.Bridge(),
 	}
 	// The public listener was bound by the rule the app serves one by
@@ -3122,12 +3136,25 @@ type engineConfigWriter struct{ surface *configapi.Service }
 // Disconnect is the one write of a disconnect: the block gone and the agents
 // on through it turned off, as one revision ([configapi.Service.Disconnect]).
 func (w engineConfigWriter) Disconnect(ctx context.Context, kind integration.Kind, summary string,
-	by iam.Actor) ([]string, error) {
+	by iam.Actor, still func(context.Context) error) ([]string, error) {
 
 	done, err := w.surface.Disconnect(ctx, configapi.DisconnectRequest{
-		Kind: string(kind), Summary: summary, By: by,
+		Kind: string(kind), Summary: summary, By: by, Still: still,
 	})
-	return done.SeatsOff, err
+	return done.SeatsOff, disconnectFault(err)
+}
+
+// disconnectFault says of a disconnect's failed write whether the company's
+// settings refused it, or nobody did and the next tick makes it again.
+func disconnectFault(err error) error {
+	var raced *configapi.RacedError
+	switch {
+	case errors.As(err, &raced):
+		return fmt.Errorf("%w: %w", integration.ErrDisconnectUnavailable, err)
+	case configapi.RefusedByCompany(err):
+		return fmt.Errorf("%w: %w", integration.ErrBlockNotRemoved, err)
+	}
+	return err
 }
 
 // Reload re-activates the current document, so a pass that sealed a

@@ -116,8 +116,17 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	if err != nil {
 		return answer, plan, err
 	}
+	store, err := a.engine.IntegrationStore()
+	if err != nil {
+		return answer, plan, err
+	}
+	state, _, err := store.LoadIntegration(ctx, q.Kind)
+	if err != nil {
+		return answer, plan, fmt.Errorf("%w: whether %s is being disconnected: %w", setupapi.ErrAccessUnavailable, q.Kind, err)
+	}
+	answer.Disconnecting = seataccess.Disconnecting(q.Company, q.Kind, state)
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
-	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
+	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -308,15 +317,18 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 // offers no levels, so a turn-on or level change asks a step-up
 // ([seataccess.NeedsStepUp]), and an offer not read whole is not kept. An
 // empty revision (a document not yet stored) is never cached.
+//
+// ONE THAT IS LEAVING IS NOT ASKED, since an app that never answers would hold
+// back the answer that says so: what was last read of it stands, however old.
 func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
-	company *config.Company, roster *org.Organization, revision string) []seataccess.Options {
+	company *config.Company, roster *org.Organization, revision string, leaving bool) []seataccess.Options {
 
 	key := string(kind) + "\x00" + revision
 	if revision != "" {
 		e.offers.mu.Lock()
 		cached, ok := e.offers.byKey[key]
 		e.offers.mu.Unlock()
-		if ok && time.Since(cached.at) < optionsTTL {
+		if ok && (leaving || time.Since(cached.at) < optionsTTL) {
 			return cached.options
 		}
 	}
@@ -328,7 +340,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	openCtx, cancel := context.WithTimeout(ctx, optionsDeadline)
 	defer cancel()
 	open := e.offerInput(company, roster)
-	if registered && provisioned {
+	if registered && provisioned && !leaving {
 		open.Reads = e.seatReads(kind, company)
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
@@ -418,7 +430,7 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 			return seataccess.UnreadOffers(company, kind)
 		}
 		out := map[seataccess.Lane]seataccess.Options{}
-		for _, o := range e.seatOffers(ctx, kind, company, roster, revision) {
+		for _, o := range e.seatOffers(ctx, kind, company, roster, revision, false) {
 			out[o.Lane] = o
 		}
 		return out

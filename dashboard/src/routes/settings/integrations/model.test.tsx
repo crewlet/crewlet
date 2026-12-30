@@ -19,7 +19,12 @@ import type {
   ReconcileStatus,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { FindingSubjects, HELD_BY_A_FAULT, stuckDisconnecting } from "./catalogue.tsx";
+import {
+  disconnectLabel,
+  FindingSubjects,
+  HELD_BY_A_FAULT,
+  stuckDisconnecting,
+} from "./catalogue.tsx";
 import { CATALOG, type Entry } from "./entries.ts";
 import { BUCKET_WORDS, STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
@@ -49,7 +54,7 @@ function rolled(
   label: string,
   reason = "",
 ): IntegrationTool[] {
-  return [{ key, surfaces: [key], state, label, reason }];
+  return [{ key, surfaces: [key], state, label, reason, unused: false }];
 }
 
 function listing(key: string, over: Partial<SetupToolState> = {}): SetupToolState {
@@ -138,6 +143,23 @@ test("a surface's own fault is an issue naming the surface", () => {
   ]);
   expect(tool.issues[0]!.problem).toMatch(/^A secret Acme Wiki needs is not set/);
   expect(tool.bucket).toBe("attention");
+});
+
+// THE ENGINE'S WORD THAT A PERSON HAS TO ACT STANDS with no reason beside it: the sidebar
+// counts the app. Mutation: call it "Setting up", which asks nobody.
+test("an app the engine says waits for a person says so without a reason too", () => {
+  const rows = rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "degraded" } });
+  const as = (state: IntegrationToolState) =>
+    deriveTool(acme, inputs({ rows, rollups: rolled("acme", state, "Action needed") }));
+  expect(as("attention").issues).toEqual([]);
+  expect(as("attention").bucket).toBe("attention");
+  expect(as("not_connected").bucket).toBe("working");
+  // NOR IS ONE THAT NOBODY SIGNS IN AT YET said to work. Mutation: call it connected.
+  const rollups = rolled("acme", "connected", "No agent on it").map((t) => ({
+    ...t,
+    unused: true,
+  }));
+  expect(deriveTool(acme, inputs({ rows, rollups })).bucket).toBe("unused");
 });
 
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
@@ -275,6 +297,50 @@ test("an app being taken away says so, unless the settings hold it", () => {
   expect(
     standsAs({ disconnecting: true, last_error: "refused", teardown_held_by: "settings" }),
   ).toBe("Needs attention");
+});
+
+// A DISCONNECT UNDER WAY ISN'T ASKED FOR AGAIN, and one that is held keeps its way out.
+// Mutation: leave the button whatever the app is doing, or take it from a held one.
+test("the button to disconnect goes with what the disconnect is doing", () => {
+  const going = { phase: "disconnecting", disconnecting: true };
+  const label = (crm: ReconcileStatus, ...others: IntegrationRow[]) =>
+    disconnectLabel(acme, rowsOf({ key: "acme_crm", configured: true, reconcile: crm }, ...others));
+  expect(label({ phase: "ready" })).toBe("Disconnect");
+  expect(label(going)).toBe("");
+  expect(label({ ...going, last_error: "401", teardown_held_by: "vendor" })).toBe(
+    "Disconnect anyway",
+  );
+  expect(label({ ...going, last_error: "refused", teardown_held_by: "settings" })).toBe(
+    "Disconnect again",
+  );
+  const wiki = { key: "acme_wiki", configured: true };
+  expect(label(going, { ...wiki, reconcile: { phase: "ready" } })).toBe("Disconnect");
+  expect(label(going, { ...wiki, reconcile: going })).toBe("");
+});
+
+// NOTHING IS BEING SET UP while an app gives no answer, on a first connection too. What a
+// person owes and a disconnect come before it. Mutation: call it "Setting up".
+test("an app that gives no answer can't be reached", () => {
+  const standsAs = (over: Partial<ReconcileStatus>, row: Partial<IntegrationRow> = {}) =>
+    BUCKET_WORDS[
+      deriveTool(
+        acme,
+        inputs({
+          rows: rowsOf({
+            key: "acme_crm",
+            configured: true,
+            reconcile: { phase: "activating", last_error: "dial tcp", ...over },
+            ...row,
+          }),
+        }),
+      ).bucket
+    ].label;
+  expect(standsAs({ unreached: true })).toBe("Can't be reached");
+  expect(standsAs({ unreached: false })).toBe("Setting up");
+  // One that was through once is not set up again by a fault.
+  expect(standsAs({ settled_at: "2026-12-29T10:00:00Z" })).toBe("Trying again");
+  expect(standsAs({ unreached: true, disconnecting: true })).toBe("Disconnecting");
+  expect(standsAs({ unreached: true }, { secret_usable: false })).toBe("Needs attention");
 });
 
 // A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
@@ -493,7 +559,16 @@ test("an issue a control here answers offers it, and holds it where the form can
           ],
         },
       }),
-      setup: new Map([["acme_crm", listing("acme_crm")]]),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: [
+              { kind: "secret", config_path: "integrations.acme.api_key" },
+            ] as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
     }),
   );
   const onFix = vi.fn();
@@ -505,6 +580,179 @@ test("an issue a control here answers offers it, and holds it where the form can
   render(<IssueRow tool={held} issue={tool.issues[0]!} onFix={onFix} />);
   fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
   expect(onFix).toHaveBeenCalledTimes(1);
+  cleanup();
+  render(
+    <IssueRow
+      tool={tool}
+      issue={tool.issues[0]!}
+      onFix={onFix}
+      held={() => "Managed by gitops."}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
+  expect(onFix).toHaveBeenCalledTimes(1);
+});
+
+// WHAT IS PUT RIGHT AT ANOTHER CONNECTION LEADS THERE: a product rests on its base, whose
+// page asks for what is missing or refused, and nothing on the product's own page answers it.
+// Mutation: offer the product's own Replace key, or its own page.
+test.each([
+  ["credential_missing", "Nobody is signed in"],
+  ["credential_rejected", "Crewlet can't sign in to Acme Cloud"],
+])("a %s of the connection it rests on opens that one's page", (kind, title) => {
+  const product: Entry = {
+    key: "acme_ads",
+    name: "Acme Ads",
+    description: "",
+    module: {
+      name: "acme_cloud",
+      product: "ads",
+      base: "acme_cloud",
+      category: "advertising",
+      logo: "",
+      asks: false,
+      spend: null,
+    },
+    surfaces: [{ key: "acme_ads", name: "Acme Ads" }],
+  };
+  const about = (subject: string) =>
+    deriveTool(
+      product,
+      inputs({
+        rows: rowsOf(
+          { key: "acme_cloud", title: "Acme Cloud", configured: true },
+          {
+            key: "acme_ads",
+            configured: true,
+            reconcile: {
+              phase: "unconfigured",
+              actor: "operator",
+              findings: [
+                {
+                  kind,
+                  subject,
+                  title,
+                  detail: "Acme Ads does not work until somebody signs in there for the company",
+                  remedy: "Give the Client ID on Acme Cloud's page first",
+                  phase: "unconfigured",
+                },
+              ],
+            },
+          },
+        ),
+        setup: new Map([["acme_ads", listing("acme_ads")]]),
+      }),
+    );
+  const show = (tool: ReturnType<typeof about>) =>
+    render(
+      <Router>
+        <IssueRow
+          tool={tool}
+          issue={tool.issues[0]!}
+          onFix={() => {}}
+          go="#/company/integrations/acme_ads"
+        />
+      </Router>,
+    );
+  show(about("integrations.acme_cloud"));
+  expect(screen.getByRole("link", { name: "Open Acme Cloud" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_cloud",
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  cleanup();
+  show(about("integrations.acme_ads"));
+  expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
+});
+
+// WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED: there is nothing to paste, so what is
+// missing, ended, refused, ends soon or allows too little leads to the form's own button, and
+// the page's head offers no key. A key that was pasted keeps Replace key.
+// Mutation: choose by the finding's kind alone.
+type Row = Partial<SetupToolState["requirements"][number]>;
+const CONSENT: Row = { field: "token", label: "Sign in", kind: "consent", config_path: "" };
+const KEY: Row = {
+  field: "key",
+  label: "Key",
+  kind: "secret",
+  config_path: "integrations.acme_crm.settings.key",
+};
+const AT_FORM = { label: "Sign in", intent: "signin" };
+const AGAIN = { label: "Sign in again", intent: "signin" };
+const NEW_KEY = { label: "Replace key", intent: "rotate" };
+const SETTINGS = { label: "Open settings", intent: "settings" };
+const answers = (finding: Partial<ReconcileFinding>, rows: Row[]) =>
+  deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({
+        key: "acme_crm",
+        configured: true,
+        reconcile: {
+          phase: "unconfigured",
+          actor: "operator",
+          findings: [{ detail: "x", phase: "unconfigured", ...finding } as ReconcileFinding],
+        },
+      }),
+      rollups: rolled("acme", "attention", "Action required"),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: rows.map((r) => ({
+              hint: [],
+              required: true,
+              present: true,
+              resolved: true,
+              ...r,
+            })) as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
+    }),
+  );
+const HERE = "integrations.acme_crm";
+test.each([
+  ["nobody signed in", "credential_missing", `${HERE}.token`, AT_FORM],
+  ["it ended or was refused", "credential_rejected", `${HERE}.token`, AGAIN],
+  ["it ends soon", "credential_expiring", `${HERE}.token`, AGAIN],
+  ["it allows too little", "grant_short", `${HERE}.token`, AGAIN],
+])("where %s, the finding leads to the form's sign-in", (_state, kind, subject, fix) => {
+  const tool = answers({ kind, subject }, [CONSENT, KEY]);
+  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.action.kind).toBe("manage");
+});
+
+// WHAT COMES BEFORE IT IS SAID BESIDE THE BUTTON, so the finding has the one way there.
+test("a sign-in that waits for something leads to the form's row all the same", () => {
+  const waits: Row = { ...CONSENT, before: "Save the client ID first" };
+  const tool = answers({ kind: "credential_missing", subject: `${HERE}.token` }, [waits]);
+  expect(tool.issues[0]?.fix).toEqual(AT_FORM);
+});
+
+// ONE THAT NAMES THE CONNECTION AS A WHOLE is about what it can't do without, as the form has it.
+test.each([
+  ["a pasted key by its setting", `${HERE}.settings.key`, [CONSENT, KEY], NEW_KEY, "rotate"],
+  ["a connection with a key", HERE, [KEY], NEW_KEY, "rotate"],
+  ["one with a sign-in alone", HERE, [CONSENT], AGAIN, "manage"],
+  ["one whose key is beside the point", HERE, [{ ...KEY, required: false }], SETTINGS, "manage"],
+  ["one whose key Crewlet made", HERE, [{ ...KEY, mintable: true }], SETTINGS, "manage"],
+  ["one whose sign-in is", HERE, [{ ...CONSENT, required: false }], SETTINGS, "manage"],
+  ["an agent's own key", "sre", [KEY], undefined, "manage"],
+  ["the connection it rests on", "integrations.acme_cloud", [KEY], undefined, "manage"],
+  ["a form that was not read", HERE, [], undefined, "manage"],
+])("a refusal of %s offers what answers it", (_what, subject, rows, fix, action) => {
+  const tool = answers({ kind: "credential_rejected", subject }, rows);
+  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.action.kind).toBe(action);
+});
+
+// AND WHERE THE ENGINE'S WORDS ARE CUT the page's own say nothing of a key either.
+test("a sign-in without the engine's words is not called a key", () => {
+  const [issue] = answers({ kind: "credential_rejected", subject: `${HERE}.token`, detail: "" }, [
+    CONSENT,
+  ]).issues;
+  expect(issue!.problem).toBe("The company's sign-in was refused.");
+  expect(issue!.remedy).toBeUndefined();
 });
 
 // AN AGENT'S OWN WAIT IS ITS ROW'S: the engine marks it `seat`, so the issue
