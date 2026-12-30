@@ -83,17 +83,39 @@ const (
 	doubtShort
 )
 
-// doubtOf is the doubt about member's copy of stream.
+// doubtOf is the doubt about member's copy of stream. One that came back from a crash is in none once another one vouched for
+// it, or once it met every other one.
 func (r *record) doubtOf(stream string, member peerID) doubt {
 	switch {
 	case r.lacks(stream, member):
 		return doubtShort
-	case r.runs[member].crashed && !slices.ContainsFunc(slices.Collect(maps.Keys(r.proofs)), func(of versus) bool {
+	case r.runs[member].crashed && !r.metEvery(stream, member) && !slices.ContainsFunc(slices.Collect(maps.Keys(r.proofs)), func(of versus) bool {
 		return of.pair == pair{stream, member} && of.against != member && r.proofs[of].stands()
 	}):
 		return doubtCrashed
 	}
 	return doubtNone
+}
+
+// metEvery is whether member's copy of stream met that of every other member of the group twice. ONE FOUND SHORT ASIDE, which
+// it can't meet, and some other at least. THAT EVERY OTHER IS THERE IS NOT ENOUGH: where two lost as many letters each and a
+// third holds them, the two are alike, and only that they never meet the third tells.
+func (r *record) metEvery(stream string, member peerID) (met bool) {
+	for _, m := range r.groups[stream] {
+		switch {
+		case m == member:
+		case r.met(stream, member, m):
+			met = true
+		case !r.lacks(stream, m):
+			return false
+		}
+	}
+	return met
+}
+
+// met is whether the copies of stream of a and b met twice, whichever of them was held against the other.
+func (r *record) met(stream string, a, b peerID) bool {
+	return r.proofs[versus{pair{stream, a}, b}].twice() || r.proofs[versus{pair{stream, b}, a}].twice()
 }
 
 // there is whether member's copy of stream can be looked at now.
@@ -107,18 +129,32 @@ func (r *record) there(stream string, member peerID, now time.Time) bool {
 
 // vouches is whether another copy may be called whole for being like of.against's. NEVER ITS OWN, AND NEVER ONE THAT WAS
 // FOUND SHORT: two that lost as many letters are alike, whichever those were. So after a crash of some members one that
-// didn't crash has to vouch. AFTER A POWER CUT there is none, and those that crashed may. BUT ONLY WHERE EVERY COPY OF THE
-// GROUP IS THERE: one that is away isn't known to be in any doubt, and may be the only one that holds what two others lost.
-func (r *record) vouches(of versus, now time.Time) bool {
-	switch r.doubtOf(of.stream, of.against) {
-	case doubtNone:
-		return of.member != of.against
-	case doubtCrashed:
-		return of.member != of.against && !slices.ContainsFunc(r.groups[of.stream], func(m peerID) bool {
-			return !r.there(of.stream, m, now) || r.doubtOf(of.stream, m) == doubtNone
-		})
+// didn't crash has to vouch. AFTER A POWER CUT there is none, and the first to vouch is one that met every other. One that is
+// away was met by none, and may be the only one that holds what two others lost.
+func (r *record) vouches(of versus) bool {
+	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone
+}
+
+// vouched takes the copies of stream for whole that met one twice which is in no doubt any more. ONE THAT IS OUT OF DOUBT BY
+// THIS vouches for the next.
+func (r *record) vouched(stream string) {
+	for again := true; again; {
+		again = false
+		for of, is := range r.proofs {
+			if of.stream != stream || !is.open || !is.twice() || !r.vouches(of) {
+				continue
+			}
+			is.open, again = false, true
+			r.proofs[of] = is
+			if now := r.full[stream][of.member]; of.member == r.self || now != copyUnseen && now != copyLacking {
+				continue
+			}
+			r.weighed(of.pair, copyWhole, lack{})
+			if _, doubt := r.cut[pair{stream, of.against}]; !doubt {
+				delete(r.cut, of.pair)
+			}
+		}
 	}
-	return false
 }
 
 // outlived ends what was found of a mailbox's copies once nothing of it is left: every copy of the group is there and begins
@@ -156,16 +192,21 @@ func (r *record) outlived(now time.Time) {
 	}
 }
 
-// witness is whose copy of stream member's is held against: the fullest there is, but where member's is a mailbox's in
-// doubt, another one that may vouch for it, if there is any.
+// witness is whose copy of stream member's is held against: the fullest there is. But where member's is a mailbox's in doubt,
+// another one that may vouch for it, or else one that it hasn't met yet, if there is any.
 func (r *record) witness(stream string, member peerID, now time.Time) peerID {
 	fullest, _ := r.fullest(stream)
 	if !r.mailbox(pair{stream, member}) || r.doubtOf(stream, member) == doubtNone {
 		return fullest
 	}
-	for _, m := range append([]peerID{fullest}, slices.Sorted(slices.Values(r.groups[stream]))...) {
-		if r.there(stream, m, now) && r.vouches(versus{pair{stream, member}, m}, now) {
-			return m
+	others := append([]peerID{fullest}, slices.Sorted(slices.Values(r.groups[stream]))...)
+	others = slices.DeleteFunc(others, func(m peerID) bool { return m == member || !r.there(stream, m, now) })
+	for _, may := range []func(m peerID) bool{
+		func(m peerID) bool { return r.vouches(versus{pair{stream, member}, m}) },
+		func(m peerID) bool { return !r.lacks(stream, m) && !r.met(stream, member, m) },
+	} {
+		if i := slices.IndexFunc(others, may); i >= 0 {
+			return others[i]
 		}
 	}
 	return fullest

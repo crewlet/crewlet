@@ -59,7 +59,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	}
 	l.latest = now
 	switch {
-	case v.sure() && r.vouches(of, now):
+	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
 		return verdict{compared: true, readers: v.readers}, true

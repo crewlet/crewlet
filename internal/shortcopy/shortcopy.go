@@ -62,17 +62,19 @@
 //
 // # What proves a mailbox's copy whole
 //
-// NEVER ITS COUNT ALONE: while a mailbox is read empty, a member behind on the drops holds as
-// many as a whole one though it lacks some. But a drop is an entry of the stream's raft log,
-// as a write is. So a copy in doubt is whole once it MEETS another ([streamCopy.meets]): both
-// at rest behind one entry under the same consumers, and alike. TWICE, half a minute apart, as
-// each member clears by itself what a removed consumer leaves. The other may not be in doubt,
-// unless all are, as after a power cut, and none is away ([record.vouches]): two that lost
-// different letters can be alike. What was found short stays that until such a proof, or until
-// nobody holds a letter of that time ([record.outlived]): where one of those is never read, a
-// wrong find on every copy stands. FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a
-// crash a member may hold some that nobody waits for. A crash that costs exactly as many as it
-// leaves of those goes unnoticed until the server's own check, every few minutes, clears them.
+// NEVER ITS COUNT ALONE: while a mailbox is read empty, a short one behind on the drops holds
+// as many as a whole one. But a drop is an entry of the stream's raft log, as a write is. So a
+// copy in doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one
+// entry under the same consumers, and alike. TWICE, half a minute apart. The other may not be
+// in doubt. After a power cut all are, and one is whole that met every other not found short
+// ([record.metEvery]): two that lost different letters can be alike. What was found short
+// stays that until such a proof, or until nobody holds a letter of that time
+// ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
+// FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
+// nobody waits for. A crash that costs exactly as many as it leaves of those goes unnoticed
+// until the server's own check clears them. Where a power cut costs one copy most, two
+// that lost other blocks of one size count as whole: the first one's old blocks may hold what
+// they lack.
 //
 // # A copy that is no longer written
 //
@@ -841,14 +843,16 @@ type versus struct {
 }
 
 // proof is the first and the last look that found a copy whole, with none between that found it short, and who read the
-// stream at both.
+// stream at both. open is that of a mailbox's copy beside one that is in doubt itself ([record.vouches]).
 type proof struct {
 	since, last time.Time
 	readers     string
+	open        bool
 }
 
-// stands is whether they are far enough apart ([record.proves]).
-func (p proof) stands() bool { return p.last.Sub(p.since) >= staysFor }
+// twice is whether they are far enough apart ([record.proves]), and stands whether they prove the copy whole too.
+func (p proof) twice() bool  { return p.last.Sub(p.since) >= staysFor }
+func (p proof) stands() bool { return p.twice() && !p.open }
 
 // proves takes a look at the copy p names, v being what it says of that beside the copy of the member
 // against, and is whether the copy counts as whole by it.
@@ -860,9 +864,15 @@ func (p proof) stands() bool { return p.last.Sub(p.since) >= staysFor }
 // stop once it was proven: a single look that finds it short is wrong too often to doubt it again ([closeFor]).
 func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 	of := versus{p, against}
-	crashed := r.runs[p.member].crashed
-	if mailbox := r.mailbox(p); mailbox && (!r.doubted(of) || !crashed && r.glimpsed[p]) || !mailbox && !crashed {
+	crashed, mailbox := r.runs[p.member].crashed, r.mailbox(p)
+	// One of a stream that this member no longer writes is held against what it held itself ([record.remains]).
+	_, alone := r.still[p.stream]
+	open := mailbox && (against != r.self || !alone) && !r.vouches(of)
+	switch {
+	case mailbox && !r.doubted(of) || !mailbox && !crashed:
 		return v.whole()
+	case mailbox && !crashed && r.glimpsed[p]:
+		return v.whole() && !open
 	}
 	switch {
 	case v.missing > 0:
@@ -872,6 +882,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 		if is.last = now; !seen || is.readers != v.readers {
 			is.since, is.readers = now, v.readers // What a removed one left may still be there.
 		}
+		is.open = open
 		r.proofs[of] = is
 	}
 	return v.sure() && r.proofs[of].stands()
@@ -890,9 +901,11 @@ func (r *record) mendsBeside(of versus) bool {
 	return of.member == r.self && mending && r.own[of.stream].dropsOnAcks
 }
 
-// disproves ends every proof of the copy p names.
+// disproves ends every proof of the copy p names, and what others met of it as long as that proves nothing.
 func (r *record) disproves(p pair) {
-	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.pair == p })
+	maps.DeleteFunc(r.proofs, func(of versus, is proof) bool {
+		return of.pair == p || of.stream == p.stream && of.against == p.member && !is.stands()
+	})
 }
 
 // mailbox is whether p names a copy of a stream that drops what was acknowledged.
@@ -1113,6 +1126,7 @@ func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 		default:
 			r.weighs(p, c, streamCopy{}, streamCopy{}, now)
 		}
+		r.vouched(stream)
 	}
 }
 
