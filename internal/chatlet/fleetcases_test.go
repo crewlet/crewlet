@@ -467,32 +467,57 @@ func TestANodeWhoseRowsMissedItsReadmissionWritesOnTheNewLog(t *testing.T) {
 	w.agrees()
 }
 
-// A GATE IN FLIGHT FROM A GENERATION SOMEBODY RE-ANCHORED PAST counts for nobody on a restored
-// log either, the node left behind included: every node at the new generation drops it.
+// A GATE IN FLIGHT WHILE SOMEBODY GOES ON WITHOUT ITS WRITER counts for nobody on a restored log
+// either, the node left behind included. For either reason alone: its writer was evicted before it,
+// though its generation goes on, or its generation was made void, though its writer counts again.
 //
-// Mutation: count a gate of a generation that was made void.
-func TestAGateInFlightPastItsAbandonedGenerationCountsForNobody(t *testing.T) {
+// Mutations: count a gate whose writer was evicted before it; count one of a generation that was made void.
+func TestAGateInFlightWhileSomebodyGoesOnWithoutItsWriterCountsForNobody(t *testing.T) {
 	t.Parallel()
-	w, a, b, c := fleetOf(t)
-	saved := len(w.log.recs)
-	a.takes("z1", false)
-	for _, n := range w.nodes {
-		n.sync()
+	for name, void := range map[string]bool{"its writer evicted": false, "its generation void": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			writer, gen, behind := a, uint32(1), []*fleetNode{b, c, w.nodes[3]}
+			saved := len(w.log.recs)
+			a.takes("z1", false)
+			if void { // c never read what a's generation was opened over, so it opens the next
+				writer, gen, behind = w.nodes[3], 2, behind[2:]
+			}
+			for _, n := range behind {
+				n.sync()
+			}
+			w.restored(saved)
+			a.goesOn(false)
+			if void {
+				writer.adoptsFrom("a")
+			}
+			w.log.before = func() {
+				c.sync() // which tells it that a went past it
+				c.takes("a", false)
+				if void {
+					c.takes("d", false)
+				}
+				c.goesOn(void)
+				if void {
+					c.takes("d", true)
+				}
+			}
+			res, err := writer.gates("c", false, w.op())
+			w.say("  its gate on c, in flight: %s %v", res.Outcome, err)
+			if last := w.log.recs[len(w.log.recs)-1]; last.subject != gateSubject("c") {
+				w.fails("the log ends with a record of %q, want the gate", last.subject)
+			}
+			c.sync()
+			if at := c.stands(); at.gen != gen {
+				w.fails("c went on into generation %d, want %d", at.gen, gen)
+			}
+			b.reads("a")
+			c.reads("a")
+			b.staysOut(false)
+			w.agrees()
+		})
 	}
-	w.restored(saved)
-	a.goesOn(false)
-	w.log.before = func() {
-		c.sync() // which tells it that a went past it
-		c.takes("a", false)
-		c.goesOn(false)
-	}
-	res, err := a.gates("c", false, w.op())
-	w.say("  a's gate on c, in flight: %s %v", res.Outcome, err)
-	c.sync()
-	b.reads("a")
-	c.reads("a")
-	b.staysOut(false)
-	w.agrees()
 }
 
 // AN EVICTION WRITTEN SINCE A RESTORE STAYS TAKEN when the node whose rows reach furthest
