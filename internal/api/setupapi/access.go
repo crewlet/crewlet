@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -274,7 +276,7 @@ func (s *Service) writeAccess(w http.ResponseWriter, r *http.Request, q AccessQu
 	q.Shown = true
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
-		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
+		s.accessUnread(w, r, q.Kind, "setup_access_unread", err)
 		return
 	}
 	s.writeAnswer(w, answer)
@@ -357,7 +359,7 @@ func (s *Service) accessPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.access.Plan(r.Context(), q, seataccess.Draft{Seats: draft.Seats})
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unplanned", err)
+		s.accessUnread(w, r, kind, "setup_access_unplanned", err)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, plan)
@@ -416,7 +418,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.access.Plan(r.Context(), q, seataccess.Draft{Seats: draft.Seats})
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unplanned", err)
+		s.accessUnread(w, r, kind, "setup_access_unplanned", err)
 		return
 	}
 	if plan.StepUp && !check &&
@@ -490,7 +492,7 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 		}
 		err = answerErr
 	}
-	log.WarnContext(r.Context(), "setup_access_reread_failed", "kind", before.Kind,
+	log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_access_reread_failed", "kind", before.Kind,
 		"revision", revision, "error", err.Error(),
 		"detail", "the save landed; the answer is the tab as read before it, with the saved settings")
 	saved := before
@@ -628,7 +630,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unsynced", err)
+		s.accessFault(w, r, slog.LevelError, kind, "setup_access_unsynced", err)
 		return
 	}
 	log.InfoContext(r.Context(), "setup_access_asked",
@@ -728,18 +730,26 @@ func (s *Service) accessCurrent(w http.ResponseWriter, r *http.Request,
 
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
-		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
+		s.accessUnread(w, r, q.Kind, "setup_access_unread", err)
 		return seataccess.Answer{}, false
 	}
 	return answer, true
 }
 
-// accessFault answers an error from the engine's access half: a fault in this
-// node or the store, never the caller's, so it is logged and answered as such.
-func (s *Service) accessFault(w http.ResponseWriter, r *http.Request, kind integration.Kind,
+// accessUnread is [Service.accessFault] for a read, nobody's fault where whoever asked has
+// gone: a tab that is left ends the reads it had under way.
+func (s *Service) accessUnread(w http.ResponseWriter, r *http.Request, kind integration.Kind,
 	event string, err error) {
 
-	log.ErrorContext(r.Context(), event, "kind", kind, "error", err.Error(),
+	s.accessFault(w, r, logging.UnreadFaultLevel(r.Context()), kind, event, err)
+}
+
+// accessFault answers an error from the engine's access half: a fault in this
+// node or the store, never the caller's, so it is logged and answered as such.
+func (s *Service) accessFault(w http.ResponseWriter, r *http.Request, level slog.Level,
+	kind integration.Kind, event string, err error) {
+
+	log.Log(r.Context(), level, event, "kind", kind, "error", err.Error(),
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	if errors.Is(err, ErrAccessUnavailable) {
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,

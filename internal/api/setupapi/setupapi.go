@@ -717,15 +717,15 @@ func (s *Service) companyFor(w http.ResponseWriter, r *http.Request, hint string
 			map[string]string{"hint": hint})
 	case configapi.RefuseUnreadable(w, err):
 	case errors.Is(err, coord.ErrUnavailable):
-		log.WarnContext(r.Context(), "setup_company_unavailable", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_company_unavailable", "error", err.Error())
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 			httpjson.Detail{"reason": "the fleet's activation could not be read " +
 				"from the coordination store"})
-	case operator.AnswerCondition(r.Context(), w, log, "setup_company_unavailable", err, nil):
+	case operator.AnswerUnread(r.Context(), w, log, "setup_company_unavailable", err, nil):
 		// Any other condition of the node (a store busy or closed, a request
 		// out of time) is told as one, never as the engine having broken.
 	default:
-		log.ErrorContext(r.Context(), "setup_company_unread", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadFaultLevel(r.Context()), "setup_company_unread", "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 	}
 	return fleetCompany{}, false
@@ -782,7 +782,7 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 	if kind == integration.KindSSH {
 		servers, err := s.sshServers(r.Context(), fc.company, fc.revision)
 		if err != nil {
-			log.WarnContext(r.Context(), "setup_ssh_tests_unavailable", "error", err.Error())
+			log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_ssh_tests_unavailable", "error", err.Error())
 			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 				httpjson.Detail{"reason": "the servers' latest tests could not be read from the coordination store"})
 			return
@@ -899,7 +899,7 @@ func (s *Service) signInCallback() string {
 func (s *Service) lastNamed(ctx context.Context, company *config.Company, kind integration.Kind) seataccess.Options {
 	names, err := s.access.LastNamed(ctx, company, kind)
 	if err != nil {
-		log.WarnContext(ctx, "setup_names_unread", "kind", kind, "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_names_unread", "kind", kind, "error", err.Error())
 	}
 	return names
 }
@@ -1240,7 +1240,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 			fresh = refreshed
 		}
 	} else {
-		log.WarnContext(r.Context(), "setup_state_unread", "kind", kind,
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_state_unread", "kind", kind,
 			"revision", result.RevisionID, "error", afterErr.Error(),
 			"detail", "the write landed; its answer carries the state read before it")
 	}

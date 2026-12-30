@@ -2,6 +2,7 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -73,6 +74,30 @@ func TestAConditionIsLoggedWhereItsSurfaceSaysAndAtTheOneLevel(t *testing.T) {
 			!strings.Contains(line, "component=surface") ||
 			!strings.Contains(line, `what="read the fleet's activation"`) {
 			t.Errorf("%s: AnswerCondition logged %q", name, line)
+		}
+	}
+	// A READ WHOSE CALLER LEFT is no operator's business, whatever it ended on, and a write
+	// that ended so is one that somebody lost.
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	for name, c := range map[string]struct {
+		ctx    context.Context
+		answer func(context.Context, http.ResponseWriter, *slog.Logger, string, error, httpjson.Detail, ...any) bool
+		level  string
+	}{
+		"a read somebody waits for": {t.Context(), AnswerUnread, "level=WARN"},
+		"a read nobody waits for":   {left, AnswerUnread, "level=DEBUG"},
+		"a write nobody waits for":  {left, AnswerCondition, "level=WARN"},
+	} {
+		var out bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		rec := httptest.NewRecorder()
+		if !c.answer(c.ctx, rec, logger, "surface_unavailable", full, nil, "what", "x") ||
+			rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s is answered %d", name, rec.Code)
+		}
+		if line := out.String(); !strings.Contains(line, c.level) || !strings.Contains(line, "what=x") {
+			t.Errorf("%s: logged %q, want %s", name, line, c.level)
 		}
 	}
 	// NOTHING FOR A FAULT: it is the caller's to answer, and to log as one.
