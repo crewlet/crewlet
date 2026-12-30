@@ -342,6 +342,9 @@ export function scopeApplies(lane: Lane): boolean {
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
   // HELD WHILE THE LEVELS AREN'T READ TOO, or a sync takes what nobody can.
   if (!want.enabled || want.level || !hasLevels(lane)) return null;
+  // NOBODY CAN CHOOSE FROM A LIST THAT ISN'T THERE, so the reason says where it is.
+  const unread = levelsUnread(lane);
+  if (unread) return lane.reading ? `${unread}…` : `${unread}.`;
   return `Choose the access at ${lane.name} for every agent that is on.`;
 }
 

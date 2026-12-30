@@ -296,10 +296,12 @@ test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
   // Harbor has permissions rather than levels.
   expect(refusedLevel(HARBOR_LANE, { enabled: true })).toBeNull();
-  // ROLES THAT AREN'T READ are still to be chosen from.
-  expect(
-    refusedLevel({ ...PAGER_LANE, levelled: true, levels: [] }, { enabled: true }),
-  ).not.toBeNull();
+  // ROLES THAT AREN'T READ are still to be chosen from, and the reason says where they are.
+  const unread = { ...PAGER_LANE, levelled: true, levels: [] };
+  expect(refusedLevel({ ...unread, reading: true }, { enabled: true })).toBe(
+    "Reading what Pager offers…",
+  );
+  expect(refusedLevel(unread, { enabled: true })).toBe("Crewlet could not read what Pager offers.");
 });
 
 test("an agent that left the company reads as such when its details open, not as off", () => {
