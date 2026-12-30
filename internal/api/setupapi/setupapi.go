@@ -109,6 +109,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -537,10 +538,17 @@ func (c configWriter) Apply(
 	return applied.RevisionID, applied.Epoch, err
 }
 
-// Authorize is [configapi.Service.Authorize], so /setup refuses exactly the
-// credentials /config does, before any side effect.
-func (c configWriter) Authorize(by iam.Actor) error {
-	return c.svc.Authorize(by)
+// Check and CheckSeat are [configapi.Service.CheckApply] and
+// [configapi.Service.CheckApplyEntity], so /setup refuses exactly what /config
+// does, before any side effect.
+func (c configWriter) Check(ctx context.Context, patch []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApply(ctx, configapi.ApplyRequest{Patch: patch, By: by, Expect: expect})
+}
+
+func (c configWriter) CheckSeat(ctx context.Context, handle string, body []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApplyEntity(ctx, configapi.ApplyEntityRequest{
+		Kind: "roles", ID: handle, Body: body, By: by, Expect: expect,
+	})
 }
 
 // StillStands is [configapi.Service.StillStands].
@@ -1171,11 +1179,6 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	if !s.vetted(w, r, state, req.Seat, values, against) {
 		return
 	}
-	if err := s.setAside(r, state, req.Seat, values); err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
-		return
-	}
-
 	summary := auditSummary(kind, req.Summary)
 	// On the revision the requirements were read from where the caller named
 	// none: the write lands on that document or is refused as stale.
@@ -1186,6 +1189,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	result, err := s.writer.Write(r.Context(), against, setup.Submission{
 		Kind: kind, Values: values, Seat: req.Seat,
 		Summary: summary, By: attributionOf(r), Expect: expect,
+		Before: func(context.Context) error { return s.setAside(r, state, req.Seat, values) },
 	})
 	if err != nil {
 		s.refuse(w, r, err, result)
@@ -1392,6 +1396,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 	var seal *setup.SealError
 	var value *setup.ValueError
 	var entity *configapi.EntityError
+	var kept *keepError
 	// The names sealed before the write failed ([setup.Result] carries them),
 	// on every arm below, empty for a refusal before anything was written: the
 	// values are in the fleet's store whatever became of the document, a retry
@@ -1410,6 +1415,8 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		configapi.RefuseManaged(w, managed)
 	case errors.As(err, &value):
 		refuseValue(w, value)
+	case errors.As(err, &kept):
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": kept.Error()})
 	case errors.As(err, &literal):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeLiteralInConfig, map[string]string{
 			"path": literal.Path,
@@ -1445,7 +1452,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		// The config surface's structure (located problems, derived hierarchy),
 		// so a screen reads one shape whichever surface refused.
 		fields := with(configapi.RefusalFields(err))
-		fields["detail"] = invalid.Err.Error()
+		fields["detail"] = inPlain(invalid.Err)
 		fields["hint"] = "the values are checked as the whole company document they " +
 			"produce, so a field that is fine on its own is still refused " +
 			"when it leaves the company invalid"
@@ -1529,6 +1536,20 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeInternalError,
 			with(httpjson.Detail{}))
 	}
+}
+
+// inPlain is what is wrong with a refused document, a line for each problem: in a
+// person's words where its rule has some ([config.Problem.Said]), since whoever sent
+// the values wrote no document, and as `crewlet validate` says it where it has none.
+func inPlain(refused error) string {
+	var lines []string
+	for _, p := range config.Problems(refused) {
+		// SEVERAL PROBLEMS CAN BE ONE LINE that names each of them.
+		if line := cmp.Or(p.Said, p.Message); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // attributionOf is who a write on this request is attributed to (author, kind,

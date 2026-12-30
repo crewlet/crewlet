@@ -255,7 +255,9 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 		s.unoffered = s.refusal(refused) // for the next agent as well
 		return nil, s.unoffered
 	}
-	if s.nobody = errors.Is(err, ask.ErrNobody); s.nobody {
+	// AN ACCOUNT NOBODY READ YET IS NO FAILURE EITHER: the sync that reads it asks this
+	// first, so the first agent would wait for itself.
+	if s.nobody = errors.Is(err, ask.ErrNobody) || errors.Is(err, ask.ErrUnread); s.nobody {
 		answer, err = s.unseen(), nil
 	}
 	if err != nil {
@@ -265,8 +267,8 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 	return answer, nil
 }
 
-// unseen is what can be given where the program looks with the agents' accounts and nobody
-// is on yet. THE FIRST AGENT IS ALWAYS HERE, so a person can name what it reaches.
+// unseen is what can be given where the program looks with the agents' accounts and none
+// is known yet. THE FIRST AGENT IS ALWAYS HERE, so a person can name what it reaches.
 func (s *session) unseen() *ask.OptionsAnswer {
 	out := &ask.OptionsAnswer{}
 	if reach := s.Module.Reach(); reach != nil {
@@ -282,7 +284,7 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 	if err != nil {
 		return seataccess.Options{}, err
 	}
-	out.ActionURL, out.VendorAccount = answer.Where, answer.VendorAccount
+	out.ActionURL, out.VendorAccount, out.GrantsUnseen = answer.Where, answer.VendorAccount, s.nobody
 	out.Live, out.OwnUnavailable = s.Module.ListsLevels(), closed(answer.Own)
 	for _, l := range answer.Levels {
 		if out.Live {

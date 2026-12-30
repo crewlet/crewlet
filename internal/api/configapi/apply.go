@@ -274,6 +274,14 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (Applied, error) 
 	return s.commit(ctx, prepared, req.Summary)
 }
 
+// CheckApply is a dry run of [Service.Apply] from inside this process: nil, or the refusal that
+// Apply would answer with before it stores anything. For a caller with something to write
+// first, which must not be left behind by a document that is refused.
+func (s *Service) CheckApply(ctx context.Context, req ApplyRequest) error {
+	_, err := s.prepare(ctx, patchDraft(req, nil))
+	return err
+}
+
 // base is the active revision a write is built on, opened.
 type base struct {
 	revision store.Revision
