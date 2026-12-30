@@ -814,6 +814,9 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 	if err != nil {
 		return Applied{}, err
 	}
+	if err = StartConnections(ctx, s.statuses, p.prior, p.company); err != nil {
+		return Applied{}, err
+	}
 	r := store.Revision{
 		ParentID: p.base.ID, Source: p.source, CreatedBy: by.Name,
 		CreatedByKind: by.Kind, OperatorID: by.OperatorID,
@@ -890,6 +893,7 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 			"detail", "the fleet is running this revision; this node's history "+
 				"shows the activation once its reconciler meets the pointer")
 	}
+	s.endConnections(ctx, p)
 	s.nudge(ctx, id, summary, p.source, by)
 	log.InfoContext(ctx, "config_revision_written",
 		"revision", id, "epoch", published.Epoch, "by", by.Name,

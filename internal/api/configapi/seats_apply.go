@@ -200,6 +200,15 @@ type DisconnectRequest struct {
 	// request named it in an If-Match header; see [ApplyRequest.Expect].
 	Expect string
 	Stated bool
+
+	// Still is asked once the document the disconnect is of has been read,
+	// and its error refuses it: a teardown that ran for a while says here
+	// whether the connection there is the one it was asked of
+	// ([integration.TeardownRequest]). THE WRITE REPLACES THAT DOCUMENT OR
+	// NOTHING, and a connection's status is gone before the next one under
+	// its name is there ([StartConnections]), so no answer goes stale
+	// before the write. Nil asks nothing.
+	Still func(context.Context) error
 }
 
 // Disconnected is what a disconnect wrote: the revision, and the seats it
@@ -247,6 +256,11 @@ func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Discon
 		requireActive: true, by: req.By,
 		rules: authoredRules, authored: true,
 		build: func(b base) (*config.Company, []byte, error) {
+			if req.Still != nil {
+				if err := req.Still(ctx); err != nil {
+					return nil, nil, err
+				}
+			}
 			document, err := applyMergePatch(b.document, patch)
 			if err != nil {
 				return nil, nil, &PatchError{Err: err}

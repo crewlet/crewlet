@@ -194,6 +194,13 @@ func (s *refreshingSink) Forget(ctx context.Context, names ...string) error {
 	return err
 }
 
+// ForgetWhile is [refreshingSink.Forget] for a teardown: everything sealed that
+// match names, as long as still says so ([fleetsecrets.Store.UnsetWhile]).
+func (s *refreshingSink) ForgetWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	s.changed = true
+	return s.store.UnsetWhile(ctx, still, match)
+}
+
 func (s *refreshingSink) Flush(ctx context.Context) error {
 	err := s.TokenSink.Flush(ctx)
 	// Even on a failed Flush: a write-through sink already made its values

@@ -3057,6 +3057,16 @@ has moved past is `412 revision_advanced`, with nothing dropped. That is the
 status `/config` answers the same header with; a connect, whose base is the
 body's `if_match`, loses as `409`.
 
+**A disconnect ends with the connection it was asked of**, however that one
+ended: forced, or its block taken out through `/config`. One made again under
+the name, or another app's, is a new connection that the old disconnect leaves
+alone. A teardown that was still running may have turned off accounts or removed
+webhooks there; the reconcile loop's next look sets them up again. A connection
+that can't be parted from the old one's status, because the coordination store
+does not answer, is not made: `503 unavailable`, with no revision stored. What
+the form had sealed by then stays, named in `wrote_secrets`, and sending the
+same form again connects.
+
 **Either way the removal is recorded as yours.** The intent carries who asked
 (the author, their kind and the credential they asked through) and the loop
 carries the teardown out for them: the revision that drops the block and the sealed values the teardown

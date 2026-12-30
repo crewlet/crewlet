@@ -720,25 +720,103 @@ func TestAnEngineRowIsRewrittenOnlyAtTheVersionItWasReadAt(t *testing.T) {
 	}
 }
 
-// THE ENGINE'S VIEW NAMES ONE OWNER'S ROWS, never another's and never an
-// operator's: whoever deletes what it kept goes by that list.
-func TestTheEnginesViewNamesOneOwnersRows(t *testing.T) {
+// sealed is the name of every row the fleet holds, the operator's and the engine's.
+func sealed(t *testing.T, fleet coord.Fleet) []string {
+	t.Helper()
+	rows, err := fleet.SecretValues(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// EACH VIEW DELETES ITS OWN ROWS: the engine's one owner's, never another's and never an
+// operator's, and the operator's none of the engine's, whatever a caller matches.
+func TestADeleteOfWhatMatchesStaysInItsView(t *testing.T) {
 	t.Parallel()
-	s, _ := fleetStore(t, ring(t, "k1"))
+	s, fleet := fleetStore(t, ring(t, "k1"))
 	for _, name := range []string{"mcp/linear/refresh", "module/module_hub/access", "module/module_depot/access"} {
 		mustCreate(t, s.Estate(), name, "v")
 	}
 	if err := s.Set(t.Context(), "MODULE_DEPOT__KEY", "v", sam, secrets.SourceAPI, clock); err != nil {
 		t.Fatal(err)
 	}
-	names, err := s.Estate().Names(t.Context(), "module")
-	slices.Sort(names)
-	if want := []string{"module/module_depot/access", "module/module_hub/access"}; err != nil || !slices.Equal(names, want) {
-		t.Errorf("the modules' rows are %q (%v), want %q", names, err, want)
-	}
+	all := func(string) bool { return true }
 	for _, owner := range []string{"", "MODULE", "modul"} {
-		if names, err := s.Estate().Names(t.Context(), owner); !errors.Is(err, secrets.ErrInvalidName) {
-			t.Errorf("the rows of %q are %q (%v)", owner, names, err)
+		if err := s.Estate().DeleteWhile(t.Context(), owner, nil, all); !errors.Is(err, secrets.ErrInvalidName) {
+			t.Errorf("deleting the rows of %q says %v", owner, err)
+		}
+	}
+	if err := s.Estate().DeleteWhile(t.Context(), "module", nil, func(name string) bool { return !strings.Contains(name, "hub") }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sealed(t, fleet), []string{"MODULE_DEPOT__KEY", "mcp/linear/refresh", "module/module_hub/access"}; !slices.Equal(got, want) {
+		t.Errorf("the engine's delete left %q, want %q", got, want)
+	}
+	if err := s.UnsetWhile(t.Context(), nil, all); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sealed(t, fleet), []string{"mcp/linear/refresh", "module/module_hub/access"}; !slices.Equal(got, want) {
+		t.Errorf("the operator's delete left %q, want %q", got, want)
+	}
+}
+
+// sealingFleet seals another value under a name just before a delete reaches it.
+type sealingFleet struct {
+	coord.Fleet
+	before func()
+}
+
+func (f *sealingFleet) first() {
+	if before := f.before; before != nil {
+		f.before = nil
+		before()
+	}
+}
+
+func (f *sealingFleet) DeleteSecret(ctx context.Context, name string) (bool, error) {
+	f.first()
+	return f.Fleet.DeleteSecret(ctx, name)
+}
+
+func (f *sealingFleet) DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error) {
+	f.first()
+	return f.Fleet.DeleteSecretAt(ctx, name, version)
+}
+
+// WHAT IS SEALED BETWEEN THE ASKING AND THE DELETE STAYS once it is another connection's, and goes
+// too while the teardown still stands: one left behind goes on resolving.
+//
+// Mutation: delete by name alone, and the new connection's key goes.
+func TestATeardownDeletesWhatItReadAndNothingSealedSince(t *testing.T) {
+	t.Parallel()
+	over := errors.New("the disconnect is over")
+	for name, tc := range map[string]struct {
+		ends error
+		want []string
+	}{
+		"another connection's":  {over, []string{"DESK_KEY"}},
+		"the same connection's": {nil, []string{}},
+	} {
+		fleet := &sealingFleet{Fleet: coordmem.NewFleet()}
+		s := fleetsecrets.New(fleet, ring(t, "k1"))
+		set := func(value string) {
+			t.Helper()
+			if err := s.Set(t.Context(), "DESK_KEY", value, sam, secrets.SourceAPI, clock); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set("old")
+		var stands error
+		fleet.before = func() { set("new"); stands = tc.ends }
+		err := s.UnsetWhile(t.Context(), func(context.Context) error { return stands }, func(name string) bool { return name == "DESK_KEY" })
+		if got := sealed(t, fleet.Fleet); !errors.Is(err, tc.ends) || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v; left %q, want %q", name, err, got, tc.want)
 		}
 	}
 }

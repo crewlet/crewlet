@@ -154,9 +154,7 @@ func TestAMintAnIntegrationCannotSayOfIsWarnedUnlessStillBeingRead(t *testing.T)
 			t.Fatal(err)
 		}
 		state, _ := integration.Observe(integration.State{}, "desk", findings, nil, at)
-		if err := store.RecordPass(t.Context(), state); err != nil {
-			t.Fatalf("record a pass: %v", err)
-		}
+		recordOver(t, store, state)
 		e.backends = &Backends{Fleet: fleet}
 		e.withheldForCredentials(t.Context(), []mcpOutcome{{server: "tracker",
 			err: &credentialMissing{seat: seat, server: "tracker",

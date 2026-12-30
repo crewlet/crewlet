@@ -1327,12 +1327,9 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, err, setup.Result{})
 		return
 	}
-	// Forced, so what the app still holds is the operator's to remove. The
-	// status row goes with the block, or it would report an unconfigured
-	// surface. Under the surface's own guard: a reconcile tick that ran its pass
-	// just before would write the row straight back, and the forced-away surface
-	// would reappear healthy with no block and nothing to remove it.
-	s.forgetUnderGuard(r.Context(), kind)
+	// Forced, so what the app still holds is the operator's to remove. Its
+	// status went with the block ([configapi.Service.Disconnect]), and no pass
+	// that is running there writes it back.
 	log.InfoContext(r.Context(), "setup_disconnected",
 		"kind", kind, "revision", applied.RevisionID, "seats_off", applied.SeatsOff,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
@@ -1454,6 +1451,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		log.WarnContext(r.Context(), "setup_write_unknown", "revision", unanswered.Stored,
 			"error", err.Error(), "secrets", strings.Join(partial.Secrets, ","))
 		configapi.RefuseActivationUnknown(w, unanswered, sealed)
+	case configapi.RefuseStatusKept(w, err, sealed):
 	case configapi.RefuseUnreadableWith(w, err, sealed):
 		// A revision this node cannot open, met by the apply's own read (a
 		// disconnect with no If-Match racing a pointer move): the config
@@ -1626,29 +1624,12 @@ func (s *Service) markDisconnecting(
 	// Through the package that owns the row ([integration.AskTeardown]), which
 	// also records who asked ([integration.State.RequestedBy]) for the teardown's
 	// writes.
-	return s.status.RecordPass(ctx,
-		integration.AskTeardown(state, kind, removeSeats, by))
-}
-
-// forgetUnderGuard removes a surface's status row with every other writer
-// excluded. A failed guard is not a failed disconnect: the block is already
-// gone, so the row is merely stale and the loop's sweep removes it later;
-// refusing would report failure for work that succeeded.
-func (s *Service) forgetUnderGuard(ctx context.Context, kind integration.Kind) {
-	_, release, held, err := s.passes.Hold(ctx, kind)
-	if err != nil || !held {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", errorOrBusy(err),
-			"detail", "another writer holds this surface, so its row is left "+
-				"for the reconcile loop to sweep once the block is gone")
-		return
+	err = s.status.RecordPass(ctx, integration.AskTeardown(state, kind, removeSeats, by))
+	if errors.Is(err, integration.ErrMoved) {
+		return fmt.Errorf("%w: %s changed as the disconnect was asked for, so it was "+
+			"not started; look at it again: %w", errSurfaceBusy, kind, err)
 	}
-	defer release()
-
-	if err := s.status.ForgetIntegration(ctx, kind); err != nil {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", err)
-	}
+	return err
 }
 
 // authorOf is a party as the secret store records an author.

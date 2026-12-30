@@ -171,6 +171,8 @@ Only a seat's **own** credentials are deleted. A company-level one (an admin tok
 
 **The guard is held across the write that records the pass, not only the pass.** Otherwise a writer would fold its outcome into a status row read *before* the pass, silently overwriting a disconnect pressed meanwhile (the card going from *Disconnecting* back to *Connected*). The guard spans the row re-read, the pass and the write, and *what to do* (converge or tear down) is decided from the re-read row, so a disconnect that arrived earlier gets a teardown, not a converge pass that reports healthy.
 
+**A status goes with its connection, and waits for no guard.** The change that ends a connection takes its status away, and so does the one that makes a connection, before any node runs it: another app under the same name, or the same one connected again, is a new connection. A pass or a teardown writes only over the status it began from, and a teardown asks for it again before it deletes a sealed credential or removes the block, so one that was still running for the old connection leaves the new one's settings and status alone.
+
 **The pass is bounded inside its own lease.** The lease is taken once and never renewed, so work outliving it would create accounts with nothing excluding a peer. `internal/setup` holds the two values together: a pass is cut off strictly before the lease expires, and the margin is what the status write runs in. Nothing in the dashboard calls it any more; it is for an operator who wants a pass now rather than at the next tick. See [Setting an integration up](../reference/api-endpoints.md#running-the-provisioning-pass).
 
 ---

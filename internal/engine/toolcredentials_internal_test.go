@@ -486,6 +486,19 @@ func statedAs(kind integration.Kind, findings ...integration.Finding) integratio
 	return state
 }
 
+// recordOver records state over whatever store holds for its integration.
+func recordOver(t *testing.T, store *integration.CoordStore, state integration.State) {
+	t.Helper()
+	held, _, err := store.LoadIntegration(t.Context(), state.Kind)
+	if err != nil {
+		t.Fatalf("read the status to record over: %v", err)
+	}
+	state.Version = held.Version
+	if err := store.RecordPass(t.Context(), state); err != nil {
+		t.Fatalf("record a pass: %v", err)
+	}
+}
+
 // WHETHER AN INTEGRATION WILL ISSUE A SEAT'S CREDENTIAL IS READ OFF ITS PASS'S OWN
 // LAST CONCLUSION, by the vocabulary it reported in, so a child is not left waiting
 // for ever, reported as nothing wrong, on a credential the integration's own
@@ -671,9 +684,7 @@ func TestAWaitingChildIsReportedFailedWhileItsIntegrationWaitsOnAPerson(t *testi
 	}
 	save := func(state integration.State) {
 		t.Helper()
-		if err := store.RecordPass(t.Context(), state); err != nil {
-			t.Fatalf("save: %v", err)
-		}
+		recordOver(t, store, state)
 	}
 	save(statedAs(fakeCloud, integration.Finding{
 		Kind:   integration.FindingCredentialMissing,
