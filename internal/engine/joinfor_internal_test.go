@@ -2,8 +2,8 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +61,7 @@ func emailFrom(outsider *types.WorkingFor, words string) *events.Event {
 //
 // Mutations, each red in its own door's case: answer yes in [mayJoinFor] whatever the
 // two are, for two outsiders alike or for whosever words; and leave the rule out at any
-// one of the doors.
+// one of the doors, or at a meet's for a run that waits for a person.
 func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 	t.Parallel()
 	t.Run("the rule", func(t *testing.T) {
@@ -351,8 +351,8 @@ func newWorkIsGivenToTheirOwn(t *testing.T) {
 }
 
 // callsJoinTheirOwn holds a colleague's call to the rule, in the seat's run on the
-// caller's work, where a run that may not join keeps the seat busy on it: a second run
-// of the seat there would collide with the first.
+// caller's work, at work or waiting for a person, where a run that may not join keeps the
+// seat busy on it: a second run of the seat there would collide with the first.
 func callsJoinTheirOwn(t *testing.T) {
 	r := newMeetRig(t)
 	waitHeld(t, r.e, "swe")
@@ -370,25 +370,30 @@ func callsJoinTheirOwn(t *testing.T) {
 		{"with bob's words, a run with none", withWordsOf("boss", bob), forSeat("boss"), false},
 		{"with bob's words, a run with them", withWordsOf("boss", bob), withWordsOf("swe", bob), true},
 	} {
-		n := strconv.Itoa(i)
-		for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {
-			run := sandbox.PendingRun{TurnID: seat + "-" + n, AgentHandle: seat, Role: seat, Harness: "claude-code",
-				ConversationKey: "chatlet:p" + n, WorkingFor: by, CreatedAt: time.Now().UTC()}
-			if _, err := r.rt.pending.BeginLaunch(t.Context(), run, sandbox.Fence{}); err != nil {
-				t.Fatalf("%s: BeginLaunch %s: %v", tc.name, run.TurnID, err)
+		for _, waits := range []bool{false, true} {
+			n := fmt.Sprintf("%d-%v", i, waits)
+			for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {
+				run := sandbox.PendingRun{TurnID: seat + "-" + n, AgentHandle: seat, Role: seat, Harness: "claude-code",
+					ConversationKey: "chatlet:p" + n, WorkingFor: by, CreatedAt: time.Now().UTC()}
+				if _, err := r.rt.pending.BeginLaunch(t.Context(), run, sandbox.Fence{}); err != nil {
+					t.Fatalf("%s: BeginLaunch %s: %v", tc.name, run.TurnID, err)
+				}
 			}
-		}
-		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: "lead-" + n, Summary: "the release plan",
-			Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: "swe", Needed: true}}})
-		if err != nil || len(got.Seats) != 1 {
-			t.Fatalf("%s: the call answers %+v, %v", tc.name, got, err)
-		}
-		answer := got.Seats[0]
-		switch {
-		case tc.joins && (got.Meet == nil || answer.State != meet.StateJoined || answer.TurnID != "swe-"+n):
-			t.Errorf("%s: swe answers %+v, want joined in its run", tc.name, answer)
-		case !tc.joins && answer != declined("swe", meet.ReasonBusyOnWork):
-			t.Errorf("%s: swe answers %+v, want declined, busy on the work", tc.name, answer)
+			if waits {
+				r.waitsForPerson(t, "swe-"+n)
+			}
+			got, err := r.e.callMeet(t.Context(), meetCalling{Turn: "lead-" + n, Summary: "the release plan",
+				Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: "swe", Needed: true}}})
+			if err != nil || len(got.Seats) != 1 {
+				t.Fatalf("%s, waiting for a person %v: the call answers %+v, %v", tc.name, waits, got, err)
+			}
+			answer := got.Seats[0]
+			switch {
+			case tc.joins && (got.Meet == nil || answer.State != meet.StateJoined || answer.TurnID != "swe-"+n):
+				t.Errorf("%s, waiting for a person %v: swe answers %+v, want joined in its run", tc.name, waits, answer)
+			case !tc.joins && answer != declined("swe", meet.ReasonBusyOnWork):
+				t.Errorf("%s, waiting for a person %v: swe answers %+v, want declined, busy on the work", tc.name, waits, answer)
+			}
 		}
 	}
 
@@ -416,18 +421,19 @@ func callsJoinTheirOwn(t *testing.T) {
 func runsMeetTheirOwn(t *testing.T) {
 	r := newMeetRig(t)
 	for turnID, whom := range map[string]*types.WorkingFor{"bobs": bob, "bobs-too": bob, "mias": mia,
-		"ours": forSeat("boss"), "ours-with-words": withWordsOf("boss", bob)} {
+		"ours": forSeat("boss"), "ours-with-words": withWordsOf("boss", bob), "waits-with-words": withWordsOf("boss", bob)} {
 		if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: turnID, AgentHandle: "lead",
 			Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:" + turnID, WorkingFor: whom,
 			CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
 			t.Fatalf("BeginLaunch %s: %v", turnID, err)
 		}
 	}
+	r.waitsForPerson(t, "waits-with-words")
 	for _, tc := range []struct {
 		caller, run string
 		joins       bool
 	}{{"bobs", "bobs-too", true}, {"bobs", "mias", false}, {"bobs", "ours", false}, {"ours", "bobs", false},
-		{"ours", "ours-with-words", false}, {"ours-with-words", "ours", false}} {
+		{"ours", "ours-with-words", false}, {"ours-with-words", "ours", false}, {"ours", "waits-with-words", false}} {
 		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: tc.caller, Summary: "the branch",
 			Message: "Which of us pushes?", Seats: []meetInvite{{Seat: "lead", Run: tc.run}}})
 		var refused *meetRunRefused
@@ -472,7 +478,7 @@ func callsAreGivenToTheirOwn(t *testing.T) {
 }
 
 // meetMessagesJoinTheirOwn holds a later message of a meet to the rule, where it finds a
-// run of the seat on the meet's work that no call joined.
+// run of the seat on the meet's work that no call joined, at work or waiting for a person.
 func meetMessagesJoinTheirOwn(t *testing.T) {
 	onWork := sandbox.PendingRun{TurnID: "talk", AgentHandle: "swe", Status: sandbox.StatusRunning,
 		ConversationKey: "chatlet:c1"}
@@ -495,14 +501,23 @@ func meetMessagesJoinTheirOwn(t *testing.T) {
 	} {
 		m := meet.Meet{ID: uuid.New(), Conversation: "chatlet:c1", Budget: meet.MessageBudget, WorkingFor: tc.meet,
 			Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined}, {Seat: "swe", State: meet.StateJoined}}}
-		run := onWork
-		run.WorkingFor = tc.run
-		s := meetSeat{handle: "swe", key: "swe", conversation: m.Conversation, runs: []sandbox.PendingRun{run},
-			c:     inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true},
-			takes: func(sandbox.PendingRun) bool { return true }}
-		got := decideMeet(m, s, "lead", func() meetVerdict { return meetVerdict{act: meetStart} })
-		if got.act != tc.want.act || got.joins != tc.want.joins || got.why != tc.want.why {
-			t.Errorf("%s: decided %+v, want %+v", name, got, tc.want)
+		for _, waits := range []bool{false, true} {
+			run, want := onWork, tc.want
+			run.WorkingFor = tc.run
+			if waits {
+				run.Status, run.Question = sandbox.StatusAwaiting, besideAsked
+				if want.act == meetNote {
+					want.act = meetBeside
+				}
+			}
+			s := meetSeat{handle: "swe", key: "swe", conversation: m.Conversation, runs: []sandbox.PendingRun{run},
+				c:          inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true},
+				takes:      func(run sandbox.PendingRun) bool { return run.Status == sandbox.StatusRunning },
+				mayCarryOn: func(sandbox.PendingRun) meet.Reason { return "" }}
+			got := decideMeet(m, s, "lead", func() meetVerdict { return meetVerdict{act: meetStart} })
+			if got.act != want.act || got.joins != want.joins || got.why != want.why {
+				t.Errorf("%s, waiting for a person %v: decided %+v, want %+v", name, waits, got, want)
+			}
 		}
 	}
 }
