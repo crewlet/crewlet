@@ -331,7 +331,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
-			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
+			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, narrowedDigest: narrowed, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
 			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
 			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf, clubDigest: moduletest.Club,

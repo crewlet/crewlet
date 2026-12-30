@@ -3,6 +3,7 @@ package connection
 import (
 	"cmp"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
@@ -13,12 +14,21 @@ import (
 // THE FORM SAYS IT AND HAS NOTHING TO CHOOSE IT BY. A level is chosen on the Agents tab, with
 // its review and the sign-in that some levels ask for.
 type TurnsOn struct {
-	// Says is that in one sentence: "Saving turns Ada on at Read."
+	// Says is that in one sentence: "Saving turns Ada on at Read." Where Held, it is why
+	// saving can't: "With no project chosen, Ada can't be turned on at Acme Robots."
 	Says string `json:"says"`
 
 	// Choose is what of it the Agents tab has to choose, as a sentence goes on after "To
-	// choose": "another level and its projects".
+	// choose": "another level and its projects". Where Held, it is what has to be chosen
+	// there first, after "Choose": "Ada's projects".
 	Choose string `json:"choose"`
+
+	// Held is that an agent can't be on without something nobody has chosen yet, so the
+	// form can't be saved until somebody has.
+	//
+	// ITS KEY IS NOT TAKEN MEANWHILE. A pass forgets what an agent that is off signs in
+	// with, so one saved before the agent is on would be gone by the time it is.
+	Held bool `json:"held,omitempty"` //wiregate:absent-is-false the form can be saved
 }
 
 // TurnsOn is that of agent. It is nil for one that is on, and at a module whose agents are on or
@@ -29,31 +39,33 @@ func (c *Connection) TurnsOn(agent string) *TurnsOn {
 		return nil
 	}
 	with := ""
-	var choose, lacks []words.Said
+	var choose, lacks, first []words.Said
 	switch {
 	case v.ofPermissions():
 		with = " with " + v.levelOf(seataccess.StepsInput{Op: seataccess.OpCreate, Want: own.want})
 		choose = append(choose, "its permissions")
 	case !v.hasLevels():
 	case own.want.Level == "":
-		choose, lacks = append(choose, "its level"), append(lacks, "no level")
+		lacks, first = append(lacks, "no level"), append(first, "level")
 	default:
 		with = " at " + v.levelNamed(own.want.Level)
 		choose = append(choose, "another level")
 	}
 	if reach := c.Module.Reach(); reach != nil {
-		choose = append(choose, words.Said("its "+(setup.Requirement{Label: reach.Label}).Noun()))
+		noun := (setup.Requirement{Label: reach.Label}).Noun()
 		if reach.Required && len(own.want.Scope) == 0 {
-			lacks = append(lacks, words.Said("no "+reach.One))
-		} else {
-			with += " for " + v.scopeNamed(seataccess.Options{}, own.want.Scope)
+			lacks, first = append(lacks, words.Said("no "+reach.One)), append(first, words.Said(noun))
 		}
+		choose = append(choose, words.Said("its "+noun))
+		with += " for " + v.scopeNamed(seataccess.Options{}, own.want.Scope)
+	}
+	if len(lacks) > 0 {
+		app := module.ConnectionName(c.Module.Title, c.Ref, c.Name)
+		return &TurnsOn{Held: true, Choose: own.name + "'s " + words.And(first),
+			Says: "With " + words.And(lacks) + " chosen, " + own.name + " can't be turned on at " + app + "."}
 	}
 	if len(choose) == 0 {
 		return nil
-	}
-	if len(lacks) > 0 {
-		with += ", with " + words.And(lacks) + " chosen, so it can do nothing there yet"
 	}
 	return &TurnsOn{Says: "Saving turns " + own.name + " on" + with + ".", Choose: words.And(choose)}
 }
