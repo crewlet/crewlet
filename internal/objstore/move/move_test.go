@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -32,6 +33,8 @@ type store struct {
 	onPut   func(ctx context.Context, name string) error
 	onGet   func(name string) error
 	onStat  func(name string, i objstore.Info) (objstore.Info, error)
+	onList  func() error
+	onClock func() error
 	reorder func([]objstore.Info)
 	undated map[string]bool
 	hidden  map[string]bool // what no listing says anything of
@@ -72,6 +75,15 @@ func (s *store) Stat(ctx context.Context, name string) (objstore.Info, error) {
 	return i, err
 }
 
+func (s *store) Clock(ctx context.Context) (time.Time, error) {
+	if s.onClock != nil {
+		if err := s.onClock(); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return s.Backend.Clock(ctx)
+}
+
 func (s *store) List(ctx context.Context, visit func(objstore.Info) error) error {
 	return s.dated(s.Backend.List(ctx, s.hiding(visit)))
 }
@@ -80,6 +92,11 @@ func (s *store) ListRange(ctx context.Context, after, through string, visit func
 	s.mu.Lock()
 	s.ranges++
 	s.mu.Unlock()
+	if s.onList != nil {
+		if err := s.onList(); err != nil {
+			return err
+		}
+	}
 	if s.reorder == nil {
 		return s.dated(s.Backend.ListRange(ctx, after, through, s.hiding(visit)))
 	}
@@ -169,23 +186,25 @@ func (r *rows) Expendable(_ context.Context, among []objstore.Key) (map[objstore
 }
 
 // Lacking asks in for each by its name, as the rows were when it was asked.
-func (r *rows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (string, error) {
+func (r *rows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference, bool) error) (string, error) {
 	r.asked++
 	named := maps.Clone(r.named)
 	for _, k := range slices.SortedFunc(maps.Keys(named), objstore.Key.Compare) {
 		row := named[k]
-		if i, err := in.Stat(ctx, k.Name()); err == nil && fits(i, row.Object.Size, row.Object.Hash) {
+		i, err := in.Stat(ctx, k.Name())
+		if err == nil && fits(i, row.Object.Size, row.Object.Hash) {
 			continue
 		}
-		if err := found(row); err != nil {
+		if err = found(row, err != nil && !errors.Is(err, objstore.ErrNotFound)); err != nil {
 			return "", err
 		}
 	}
 	for _, k := range r.others {
-		if _, err := in.Stat(ctx, k.Name()); err == nil {
+		_, err := in.Stat(ctx, k.Name())
+		if err == nil {
 			continue
 		}
-		if err := found(objstore.Reference{Object: objstore.Object{Key: k}}); err != nil {
+		if err = found(objstore.Reference{Object: objstore.Object{Key: k}}, !errors.Is(err, objstore.ErrNotFound)); err != nil {
 			return "", err
 		}
 	}
@@ -200,6 +219,9 @@ type company struct {
 	proves bool // whether a pass asks the rows
 	spares bool // whether the store that they go to is spared what a reader goes on without
 	next   int
+
+	givenUp []objstore.Place // each store besides that they may be in and that was given up
+	last    bool             // whether those are asked no more after a pass
 }
 
 func newCompany(t *testing.T) *company {
@@ -248,7 +270,7 @@ func (c *company) pass(n int, more ...objstore.Backend) (Report, error) {
 
 func (c *company) over(ctx context.Context, n int, to objstore.Backend, from ...objstore.Backend) (Report, error) {
 	c.t.Helper()
-	p, err := newPass(Options{From: from, To: to, Rows: c.rows, Proves: c.proves, Spares: c.spares})
+	p, err := newPass(Options{From: from, GivenUp: c.givenUp, Last: c.last, To: to, Rows: c.rows, Proves: c.proves, Spares: c.spares})
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -968,6 +990,164 @@ func TestWhatAStoreDidntAnswerForIsntLost(t *testing.T) {
 	}
 }
 
+// A STORE THAT WAS GIVEN UP IS ASKED ALL THE SAME, and for what a row names once more: what it gives back is copied, and what it leaves open keeps nothing
+// else from being, counts as nothing, and is said. Only the last pass that asks it takes that for what isn't there.
+//
+// Mutations: go on without it; ask it once; let what it leaves open fail, or be lost, before the last pass; say nothing of it, or of another store; call what is
+// damaged there damaged.
+func TestAStoreThatWasGivenUpIsAskedAllTheSame(t *testing.T) {
+	t.Parallel()
+	away := errors.New("no answer")
+	stumbles := func(name string, times int) func(string) error {
+		asked := 0
+		return func(n string) error {
+			if n != name {
+				return nil
+			}
+			if asked++; asked > times {
+				return nil
+			}
+			return away
+		}
+	}
+	for name, tc := range map[string]struct {
+		arrange            func(c *company, old *store, plan, stray string)
+		copied, lost, gone int
+		open               error
+	}{
+		"it works": {copied: 2},
+		"it can't be listed": {arrange: func(_ *company, old *store, _, _ string) { old.onList = func() error { return away } },
+			copied: 1, open: away},
+		"it doesn't say when it took one": {arrange: func(_ *company, old *store, plan, _ string) { old.undated = map[string]bool{plan: true} },
+			copied: 2, open: objstore.ErrUndated},
+		"it can't be opened": {arrange: func(c *company, _ *store, _, _ string) { c.givenUp[0] = objstore.Place{Name: "old", Shut: away} },
+			lost: 1, open: away},
+		"it stumbles over a file": {arrange: func(_ *company, old *store, plan, _ string) { old.onGet = stumbles(plan, 1) }, copied: 2},
+		"it never gives a file back": {arrange: func(_ *company, old *store, plan, _ string) { old.onGet = stumbles(plan, 100) },
+			copied: 1, lost: 1, open: away},
+		"nor what no row names": {arrange: func(_ *company, old *store, _, stray string) { old.onGet = stumbles(stray, 100) },
+			copied: 1, gone: 1, open: away},
+		"a file is damaged in it": {arrange: func(_ *company, old *store, plan, _ string) { old.Corrupt(plan, []byte("not that")) },
+			copied: 1, lost: 1, open: objstore.ErrCorrupt},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, other := newCompany(t), newStore()
+			c.proves = true
+			plan, stray := c.file("team/plan.md", "the plan"), c.stray("a stray")
+			c.givenUp = []objstore.Place{{Name: "old", Backend: c.at}}
+			if tc.arrange != nil {
+				tc.arrange(c, c.at, plan, stray)
+			}
+			r, err := c.over(t.Context(), 10, c.to, other)
+			if err != nil || !r.Done() || !r.Proven || r.Copied.Objects != tc.copied || r.Lost.Count+r.Gone+r.Left != 0 || !errors.Is(r.Open, tc.open) {
+				t.Fatalf("the pass = %+v, %v; want %d copied, and %v said of the rest", r, err, tc.copied, tc.open)
+			}
+			if silent := (*SilentError)(nil); tc.open != nil && (!errors.As(r.Open, &silent) || silent.From != 1) {
+				t.Errorf("it says %+v, want it said of the second store", r.Open)
+			}
+			c.last = true
+			r, err = c.over(t.Context(), 10, c.to, other)
+			if err != nil || !r.Done() || !r.Proven || r.Copied.Objects != 0 || r.Lost.Count != tc.lost || r.Gone != tc.gone || r.Open != nil {
+				t.Errorf("the last pass = %+v, %v; want %d lost and %d gone", r, err, tc.lost, tc.gone)
+			}
+			for _, o := range r.Lost.First {
+				if o.Name != plan || o.NamedBy != "team/plan.md" || !errors.Is(o.Why, objstore.ErrNotFound) {
+					t.Errorf("it says %+v, want the plan, which no store has", o)
+				}
+			}
+		})
+	}
+}
+
+// ANOTHER STORE IS ASKED BEFORE ONE THAT WAS GIVEN UP, and what is damaged there isn't called so while the other may still have it whole.
+//
+// Mutations: ask that one first; judge what is damaged before its last pass; never judge it.
+func TestAStoreThatWasGivenUpIsAskedLast(t *testing.T) {
+	t.Parallel()
+	c, old := newCompany(t), newStore()
+	c.proves = true
+	c.givenUp = []objstore.Place{{Name: "old", Backend: old}}
+	whole, torn := c.file("team/whole.md", "whole"), c.file("team/torn.md", "torn")
+	c.at.Corrupt(torn, []byte("not that"))
+	c.hold(old, whole, "whole")
+	c.hold(old, torn, "torn")
+	var mu sync.Mutex
+	asked := map[string]int{}
+	away := errors.New("no answer")
+	old.onGet = func(name string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[name]++
+		return away
+	}
+	if r, err := c.pass(10); err != nil || !r.Done() || r.Copied.Objects != 1 || !errors.Is(r.Open, away) || asked[whole] != 0 || asked[torn] != 2 {
+		t.Errorf("the pass = %+v, %v, which asked %v; want the torn file left open, and asked for twice", r, err, asked)
+	}
+	c.last = true
+	if r, err := c.pass(10); err != nil || r.Damaged.Count != 1 || r.Lost.Count != 0 || r.Open != nil || r.Damaged.First[0].Name != torn {
+		t.Errorf("the last pass = %+v, %v; want the torn file damaged", r, err)
+	}
+	old.onGet = nil
+	if r := c.done(10); r.Copied.Objects != 1 || read(t, c.to, torn) != "torn" {
+		t.Errorf("once it answers the pass = %+v, want the torn file from there", r)
+	}
+}
+
+// HOWEVER MANY A STORE THAT WAS GIVEN UP LEAVES OPEN, THE PASS GOES ON, and what is behind them is copied, as long as the store says what time it is or
+// anything of an object. One that no longer does is left alone until the next pass, or each question might take a minute.
+//
+// Mutations: end the pass; ask no more after so many in a row, whatever it says of the time; never ask for the time; take what it hasn't got for no answer;
+// ask it for good.
+func TestAStoreThatWasGivenUpLeavesManyOpen(t *testing.T) {
+	t.Parallel()
+	away := errors.New("no answer")
+	const many = 3 * failedInARow
+	for name, tc := range map[string]struct {
+		why, clock error // what it answers for each but the last object, and for the time
+		copied     int
+	}{
+		"it says what time it is":    {why: away, copied: 1},
+		"it has no clock":            {why: away, clock: objstore.ErrNoClock, copied: 1},
+		"it is away":                 {why: away, clock: away},
+		"it says that they're gone":  {why: objstore.ErrNotFound, clock: away, copied: 1},
+		"it says that they're wrong": {why: objstore.ErrCorrupt, clock: away, copied: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := newCompany(t)
+				for i := range many {
+					c.stray(fmt.Sprint(i))
+				}
+				good := c.stray("behind them")
+				var asked atomic.Int32
+				c.at.onGet = func(name string) error {
+					asked.Add(1)
+					time.Sleep(time.Second) // While somebody asks for the time, nobody goes on to the object after next.
+					if name == good {
+						return nil
+					}
+					return tc.why
+				}
+				c.at.onClock = func() error { return tc.clock }
+				c.givenUp = []objstore.Place{{Name: "old", Backend: c.at}}
+				r, err := c.over(t.Context(), 1000, c.to)
+				if err != nil || !r.Done() || r.Copied.Objects != tc.copied || (r.Open == nil) != errors.Is(tc.why, objstore.ErrNotFound) {
+					t.Fatalf("the pass = %+v, %v; want %d copied and none failed", r, err, tc.copied)
+				}
+				if n := asked.Load(); tc.copied == 1 && n != many+1 || tc.copied == 0 && n > failedInARow+Copies {
+					t.Errorf("it was asked for %d of %d objects", n, many+1)
+				}
+				c.at.onGet, c.at.onClock = nil, nil
+				if r, err = c.over(t.Context(), 1000, c.to); err != nil || r.Copied.Objects != many+1-tc.copied || r.Open != nil {
+					t.Errorf("the pass after it = %+v, %v; want all that is left copied", r, err)
+				}
+			})
+		})
+	}
+}
+
 // THE ROWS ARE ASKED ONCE NOTHING ELSE IS LEFT TO COPY: what a store didn't give back before would be found again, and counted twice.
 func TestTheRowsAreAskedLast(t *testing.T) {
 	t.Parallel()
@@ -1144,6 +1324,7 @@ func TestAPassNeedsItsStoresAndTheRows(t *testing.T) {
 		{From: []objstore.Backend{c.at}, Rows: c.rows},
 		{From: []objstore.Backend{c.at}, To: c.to},
 		{From: []objstore.Backend{nil}, To: c.to, Rows: c.rows},
+		{GivenUp: []objstore.Place{{Name: "old"}}, To: c.to, Rows: c.rows},
 	} {
 		if r, err := Run(t.Context(), o); err == nil {
 			t.Errorf("a pass over %+v = %+v, want an error", o, r)

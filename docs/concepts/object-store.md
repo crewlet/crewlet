@@ -200,6 +200,7 @@ crewlet fleet set store.objects.backend=s3 \
 One node with [`data` and `workers`](../guides/fleet.md#node-roles) that can use all of these stores does this, and another goes on where it stops. `crewlet fleet settings` says how far it is and what it waits for. After half an hour without coming nearer it raises [`fleet_setting_waits`](../reference/alarms.md#every-alarm).
 
 - **A file that no store gives back whole, or that can't be copied, holds up the last step.** `crewlet fleet settings` names the first of them: restore it from a [backup](../guides/backup.md), upload it again, or delete it. One that no store had any more was lost before. It is listed, and holds up nothing.
+- **[Give up](../reference/cli.md#crewlet-objects-give-up) an old store that is gone for good**, or the files wait for it. It is asked for them three times all the same, ten minutes apart, so one that was only down loses nothing. What it hasn't given back by then is lost, and listed. Nothing is deleted there: if it comes back after all, have the files go there again.
 - **You can take it back at any time**: name the store before, and what has gone into the new one is copied back.
 - **On the way to the fleet's own bucket**, that has to have room for all of the files, with a fifth of it still free. The same request may give it more, with `store.objects.nats_max_bytes`.
 - **`null` for each setting** has nobody say any more where the files are to be. They stay where they are, and what is still elsewhere is copied there.

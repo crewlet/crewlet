@@ -25,6 +25,7 @@ subcommand below is served by it.
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
+| `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
@@ -1603,6 +1604,7 @@ be stated; `crewlet retention status` names those nodes.
 
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
+crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
 crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
@@ -1630,6 +1632,14 @@ coordination store did not answer, it runs no object store, or it answered a
 state this build does not know) and zero otherwise, unreadable files included: a
 store that lost bytes is an answer, and the [`objects_missing`](alarms.md) alarm
 is what pages for it.
+
+### `crewlet objects give-up`
+
+Has the company's files go on without an object store that is gone for good, one that they are [being moved out of](../concepts/object-store.md#moving-the-files-to-a-bucket). Without `-confirm` it says what that comes to, with how many files are nowhere else yet and the first of them, does nothing and exits non-zero. Without a store it names those there are.
+
+The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in that store.
+
+Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
 
 ### `crewlet objects migrate`
 
