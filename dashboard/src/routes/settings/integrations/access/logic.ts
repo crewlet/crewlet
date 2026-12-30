@@ -580,7 +580,9 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
   const applied = !s
     ? "never applied"
     : s.outcome === "failed"
-      ? `${s.error?.actor === "crewlet" ? "not finished" : "refused"} ${ago(s.at, now)}`
+      ? s.error?.actor === "crewlet"
+        ? `not finished ${ago(s.at, now)}`
+        : `refused ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;
