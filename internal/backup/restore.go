@@ -544,8 +544,9 @@ type ObjectsRestored struct {
 // RestoreObjects writes every object the backup's directory carries into
 // target under its own name, skipping one the store already holds at its size.
 // Each put reads the file through its indexed digest, so a file that changed
-// since [Verify] fails its put and the store keeps nothing of it. A backup
-// whose objects ride a stream has nothing to write here.
+// since [Verify] fails its put and the store keeps nothing of it. A bucket just
+// made may be served a moment later ([untilTaken]). A backup whose objects ride
+// a stream has nothing to write here.
 func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, progress Progress) (ObjectsRestored, error) {
 	o := v.manifest.Objects
 	if o == nil || o.Dir == "" {
@@ -553,26 +554,28 @@ func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, p
 	}
 	var put, held atomic.Int64
 	err := eachObject(ctx, v.dir, o, func(ctx context.Context, e indexEntry) error {
-		f, info, err := openIn(e.dir, e.rel)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		have, err := target.Stat(ctx, e.name)
-		switch {
-		case err == nil && have.Size == info.Size():
-			held.Add(1)
+		return untilTaken(ctx, func() error {
+			f, info, err := openIn(e.dir, e.rel)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = f.Close() }()
+			have, err := target.Stat(ctx, e.name)
+			switch {
+			case err == nil && have.Size == info.Size():
+				held.Add(1)
+				return nil
+			case err != nil && !errors.Is(err, objstore.ErrNotFound):
+				return fmt.Errorf("restore: ask the object store about %s: %w", e.name, err)
+			}
+			body := &digestReader{r: f, size: info.Size(), sum: sha256.New(), want: e.hash,
+				name: filepath.Join(e.dir, e.rel)}
+			if err := target.Put(ctx, e.name, body, objstore.PutMeta{}); err != nil {
+				return fmt.Errorf("restore: put %s into the object store: %w", e.name, err)
+			}
+			put.Add(1)
 			return nil
-		case err != nil && !errors.Is(err, objstore.ErrNotFound):
-			return fmt.Errorf("restore: ask the object store about %s: %w", e.name, err)
-		}
-		body := &digestReader{r: f, size: info.Size(), sum: sha256.New(), want: e.hash,
-			name: filepath.Join(e.dir, e.rel)}
-		if err := target.Put(ctx, e.name, body, objstore.PutMeta{}); err != nil {
-			return fmt.Errorf("restore: put %s into the object store: %w", e.name, err)
-		}
-		put.Add(1)
-		return nil
+		})
 	})
 	done := ObjectsRestored{Put: int(put.Load()), Held: int(held.Load())}
 	if err != nil {
