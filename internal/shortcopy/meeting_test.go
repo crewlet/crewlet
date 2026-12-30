@@ -311,9 +311,9 @@ func TestAWholeGroupIsProvenInHalfAMinute(t *testing.T) {
 }
 
 // OF FIVE THAT CAME BACK FROM A CRASH THREE ARE WHOLE, and this member's isn't: each of the three has to meet the two others,
-// one after the other, and none of the short ones.
+// or one that did, and none of the short ones.
 //
-// Mutation: hold a copy against one that it met already, or against a short one.
+// Mutation: hold a copy against a short one.
 func TestCopiesMeetEachOtherWhereThisMembersIsShort(t *testing.T) {
 	t.Parallel()
 	in := func(c *streamCopy) { c.members, c.copies = ids("a", "b", "c", "d", "e"), 5 }
@@ -385,6 +385,15 @@ func TestAShortCopyProvesNoOtherUntilItIsFilled(t *testing.T) {
 	r.weighed(c, copyLacking, lack{Missing: 9})
 	if r.doubtOf("S", a) != doubtCrashed {
 		t.Error("beside two short copies one that met none is in no doubt")
+	}
+	if r.vouches(versus{pair{"S", idOf("b")}, c.member}) {
+		t.Error("one that never crashed and was found short vouches for another")
+	}
+	r = recordOf("a")
+	r.groups["S"], r.own = ids("a", "c"), copies(mail("a", 990), false)
+	r.runs[a], r.runs[c.member] = run{crashed: true, began: now}, run{crashed: true, began: now}
+	if r.notes(versus{pair{"S", a}, c.member}, proof{since: now, last: now, open: true}); r.doubtOf("S", a) != doubtCrashed {
+		t.Error("one that met every other a single time is in no doubt")
 	}
 }
 

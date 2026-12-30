@@ -213,7 +213,8 @@ func (r *record) outlived(now time.Time) {
 }
 
 // witness is whose copy of stream member's is held against: the fullest there is. But where member's is a mailbox's in doubt,
-// another one that may vouch for it, or else one that it hasn't met yet, if there is any.
+// another one that may vouch for it, or else one that isn't short, if there is any. SO ALL ARE HELD AGAINST THE FULLEST, which is
+// out of doubt once it met every other, and vouches for them.
 func (r *record) witness(stream string, member peerID, now time.Time) peerID {
 	fullest, _ := r.fullest(stream)
 	if !r.mailbox(pair{stream, member}) || r.doubtOf(stream, member) == doubtNone {
@@ -223,7 +224,7 @@ func (r *record) witness(stream string, member peerID, now time.Time) peerID {
 	others = slices.DeleteFunc(others, func(m peerID) bool { return m == member || !r.there(stream, m, now) })
 	for _, may := range []func(m peerID) bool{
 		func(m peerID) bool { return r.vouches(versus{pair{stream, member}, m}) },
-		func(m peerID) bool { return !r.lacks(stream, m) && !r.proofs[pair{stream, member}][m].twice() },
+		func(m peerID) bool { return !r.lacks(stream, m) },
 	} {
 		if i := slices.IndexFunc(others, may); i >= 0 {
 			return others[i]
