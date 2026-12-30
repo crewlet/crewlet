@@ -276,6 +276,13 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 		//nolint:nilerr // A sign-in that is over is what the look found, not a look that failed.
 		return []integration.Finding{c.over(in.Over, in.Ends)}, k.SignIn.Optional, nil
 	}
+	// THE VENDOR'S LAST WORD COMES WITH A TOKEN, so one is asked for before anything goes
+	// out with it: the engine then says that it is over, and not a program whose every
+	// request was refused. A vendor that gave no answer said nothing about it.
+	_, err = in.Token(ctx)
+	if why, over := errors.AsType[*call.Over](err); over {
+		return []integration.Finding{c.over(why, in.Ends)}, k.SignIn.Optional, nil
+	}
 	if lacking := module.Lacking(c.scopes(), in.Scopes); len(lacking) > 0 {
 		found = append(found, c.signInFinding(integration.FindingGrantShort, "Sign-in allows too little",
 			"The company's sign-in at "+app+" lacks "+words.Count(len(lacking), "permission", "permissions")+

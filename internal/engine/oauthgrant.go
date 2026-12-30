@@ -1070,6 +1070,14 @@ func (e *Engine) forgetSource(key string) {
 	delete(e.oauth.seen, key)
 }
 
+// forgetSeen has the grant key names read again at the next look at how it stands
+// ([Engine.seenGrant]).
+func (e *Engine) forgetSeen(key string) {
+	e.oauth.mu.Lock()
+	defer e.oauth.mu.Unlock()
+	delete(e.oauth.seen, key)
+}
+
 // oauthSource is one grant's access token on this node: the
 // [mcp.BearerSource] its requests send with, and the token's only holder.
 //
@@ -1197,6 +1205,7 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	if errors.As(err, &refused) && refused.Definitive() {
 		said := oauthWords(err)
 		e.recordRenewalRefused(ctx, fam, record, said)
+		e.forgetSeen(kind.key(s.server))
 		n := needed()
 		n.failure = said
 		return oauth.Tokens{}, n

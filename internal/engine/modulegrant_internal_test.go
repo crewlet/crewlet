@@ -316,10 +316,17 @@ func TestAModulesSignInThatIsNotRenewedIsOver(t *testing.T) {
 	v := newClubVendor(t)
 	a, b, clock := clubNodes(t, v)
 	clubSignIn(t, v, a, b, "club")
+	if over := overAt(t, a, "club"); over != nil {
+		t.Fatalf("a sign-in that stands is over: %v", over)
+	}
 	v.set(func(v *clubVendor) { v.refuses, v.access = true, "another" })
 	no, ok := errors.AsType[*call.Error](clubAsks(t, a, "club"))
 	if !ok || no.Outcome != module.Refused || !no.SignIn {
 		t.Fatalf("a refused renewal is told as %+v", no)
+	}
+	// THE NODE THAT WAS TOLD KNOWS IT AT ONCE, whatever it had read just before.
+	if over := overAt(t, a, "club"); over == nil {
+		t.Error("the node whose renewal was refused still reads the sign-in as standing")
 	}
 	clock.advance(seenFor)
 	read, renewals, _ := v.now()
