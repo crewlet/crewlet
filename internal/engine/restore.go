@@ -358,7 +358,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 			}
 			progress.Say("deleted the stream %s the node held", name)
 		}
-		if err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), progress); err != nil {
+		if err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), 0, progress); err != nil {
 			return err
 		}
 		// ONLY WHERE THIS RESTORE BROUGHT THE REGISTER BACK: one that a cluster kept, or got

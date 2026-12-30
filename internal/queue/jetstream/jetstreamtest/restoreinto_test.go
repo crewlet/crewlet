@@ -72,7 +72,7 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 
 	c := StartCluster(t, 3, js.Config{})
 	into, api := memberAPI(t, c, 1)
-	if err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), nil); err != nil {
+	if err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), 0, nil); err != nil {
 		t.Fatalf("restore into the cluster: %v", err)
 	}
 	for i := range streams {

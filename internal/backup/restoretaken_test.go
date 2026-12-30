@@ -81,7 +81,7 @@ func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 			if err := takes.Flush(); err != nil {
 				t.Fatal(err)
 			}
-			err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), nil)
+			err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), 0, nil)
 			listens.Wait()
 			switch {
 			case c.restored && (err != nil || !bytes.Equal(got, snapshot)):

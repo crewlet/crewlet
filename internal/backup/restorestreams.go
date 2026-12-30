@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -15,15 +16,18 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // StreamsRoom is how much a broker has to have left to reserve, for streams of so many
 // copies, for [Verified.RestoreStreams] to bring it every one of the backup that is kept in
 // as many, and how much of that they go on taking: all that each may hold, whatever it holds
 // yet, and for one without a ceiling what it holds, for as long as it comes in alone.
-func (m Manifest) StreamsRoom(copies int) (needs, takes int64, err error) {
+//
+// GIVEN says that the restore gives each stream so many copies, whatever it was kept in.
+func (m Manifest) StreamsRoom(copies int, given bool) (needs, takes int64, err error) {
 	err = m.eachStream(func(config server.StreamConfig, holds int64) {
-		if max(config.Replicas, 1) == copies {
+		if given || max(config.Replicas, 1) == copies {
 			most := max(config.MaxBytes, 0)
 			needs = max(needs, takes+max(most, holds))
 			takes += most
@@ -65,14 +69,47 @@ func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)
 // its stream, and the server refuses one over a stream of the same name. So is
 // a restored stream that does not end at the sequence its snapshot ended at,
 // the one figure the manifest records that any restore must keep.
-func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, progress Progress) error {
+//
+// Each is kept in as many copies as it was, or in copies where that isn't 0, which one that comes onto another number of
+// servers needs.
+func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, copies int, progress Progress) error {
 	for _, artifact := range v.manifest.Streams {
-		if err := restoreStream(ctx, conn, api, v.dir, artifact); err != nil {
+		var err error
+		if copies > 0 {
+			if artifact.Config, err = inCopies(artifact.Config, copies); err != nil {
+				return fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
+			}
+		}
+		if err = restoreStream(ctx, conn, api, v.dir, artifact); err != nil {
 			return err
 		}
 		progress.Say("restored stream %s: %d messages", artifact.Name, artifact.Messages)
 	}
 	return nil
+}
+
+// inCopies is the recorded configuration config with so many copies, and without what it says of copies that were being made
+// or taken anew, which are other servers'. All else stays as the broker wrote it, whatever this build knows of it.
+func inCopies(config json.RawMessage, copies int) (json.RawMessage, error) {
+	var is map[string]json.RawMessage
+	if err := json.Unmarshal(config, &is); err != nil {
+		return nil, err
+	}
+	var metadata map[string]string
+	if said, has := is["metadata"]; has {
+		if err := json.Unmarshal(said, &metadata); err != nil {
+			return nil, err
+		}
+		delete(metadata, jsprovision.RefillCopies)
+		delete(metadata, jsprovision.WholeCopies)
+		left, err := json.Marshal(metadata)
+		if err != nil {
+			return nil, err
+		}
+		is["metadata"] = left
+	}
+	is["num_replicas"] = json.RawMessage(strconv.Itoa(copies))
+	return json.Marshal(is)
 }
 
 // restoreChunkSize is how much of a snapshot one chunk carries: 128 KiB, the
@@ -129,13 +166,9 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 	if err != nil {
 		return fmt.Errorf("restore: address the restore of %s: %w", a.Name, err)
 	}
-	reply, err := ask(ctx, conn, subject, request)
+	started, err := begin(ctx, conn, subject, request)
 	if err != nil {
 		return fmt.Errorf("restore: ask to restore %s: %w", a.Name, err)
-	}
-	var started server.JSApiStreamRestoreResponse
-	if decodeErr := json.Unmarshal(reply, &started); decodeErr != nil {
-		return fmt.Errorf("restore: read the answer to restoring %s: %w", a.Name, decodeErr)
 	}
 	if started.Error != nil {
 		return fmt.Errorf("restore: the broker refused to restore %s: %s", a.Name, started.Error.Description)
@@ -222,6 +255,35 @@ func untilTaken(ctx context.Context, send func() error) error {
 		select {
 		case <-waitCtx.Done():
 			return err
+		case <-time.After(restoreTakenStep):
+		}
+	}
+}
+
+// restorePlacedWait is how long a cluster may say that it has no servers for a stream: the leader of one that has just formed
+// counts a server as away until it has heard of it twice, seconds apart.
+const restorePlacedWait = 30 * time.Second
+
+// begin asks to restore a stream, and asks again only where the broker has refused it for want of servers, for as long as
+// restorePlacedWait: one that gave no answer may have begun.
+func begin(ctx context.Context, conn *nats.Conn, subject string, request []byte) (*server.JSApiStreamRestoreResponse, error) {
+	placed, cancel := context.WithTimeout(ctx, restorePlacedWait)
+	defer cancel()
+	for {
+		reply, err := ask(ctx, conn, subject, request)
+		if err != nil {
+			return nil, err
+		}
+		var started server.JSApiStreamRestoreResponse
+		if err = json.Unmarshal(reply, &started); err != nil {
+			return nil, fmt.Errorf("read the answer: %w", err)
+		}
+		if started.Error == nil || !jsprovision.Unplaceable(jsapi.ClientError(started.Error)) {
+			return &started, nil
+		}
+		select {
+		case <-placed.Done():
+			return &started, nil
 		case <-time.After(restoreTakenStep):
 		}
 	}
