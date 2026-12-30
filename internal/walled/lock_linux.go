@@ -248,10 +248,10 @@ func executable() ([]string, error) {
 	return files, nil
 }
 
-// RefuseStarts has this process open no socket, start no program, make no namespace and take
-// no memory out of the machine's use, from before it reads what somebody else wrote. It is what
-// Landlock leaves out: that knows TCP alone, which a socket for multipath TCP, or for UDP, is
-// not, and a kernel can be without it.
+// RefuseStarts has this process open no socket, start no program, get into no other namespace
+// and take no memory out of the machine's use, from before it reads what somebody else wrote. It
+// is what Landlock leaves out: that knows TCP alone, which a socket for multipath TCP, or for
+// UDP, is not, and a kernel can be without it.
 func RefuseStarts() error { return seccomp(loading()) }
 
 // loading is the filter [RefuseStarts] sets.
@@ -261,7 +261,9 @@ func loading() []unix.SockFilter {
 		// process or a program to this one.
 		unix.SYS_IO_URING_SETUP, unix.SYS_BPF, unix.SYS_PIDFD_OPEN, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
 		// What gives a thread that runs another namespace, as [starts] refuses a new one.
-		unix.SYS_UNSHARE, unix.SYS_SETNS),
+		unix.SYS_UNSHARE, unix.SYS_SETNS,
+		// What gives an advice as madvise does, to this process too.
+		unix.SYS_PROCESS_MADVISE),
 		advises, starts(), []unix.SockFilter{bpfEnd(allow)})
 }
 

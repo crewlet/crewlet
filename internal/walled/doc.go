@@ -21,12 +21,12 @@
 //     binary, the libraries that is linked to, and at most one folder ([Keep]). From 6.7
 //     it also takes TCP, and from 6.12 signals to a process outside.
 //   - SYSTEM CALL FILTERS, on every Linux. The first ([RefuseStarts]) takes sockets, of
-//     which Landlock knows one kind, starting programs, and namespaces, since whoever makes
-//     one of users is root in it. The second ([GiveUp]) leaves the 32 calls a Go program
-//     computes with: nothing is opened, connected, started or signalled, and no memory is made
-//     code. What gets past is a fault in how the kernel answers those. One that talks has a
-//     single filter, those and five more. None of the three lets by the two advices of madvise
-//     by which root takes memory out of the machine's use.
+//     which Landlock knows one kind, starting programs, and getting into another namespace,
+//     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 32 calls
+//     a Go program computes with: nothing is opened, connected, started or signalled, and no
+//     memory is made code. What gets past is a fault in how the kernel answers those. One that
+//     talks has a single filter, those and five more. None of the three lets by the two advices
+//     of madvise by which root takes memory out of the machine's use.
 //
 // IT HAS NONE OF ROOT'S RIGHTS (capabilities(7)), on Linux, be its engine root or a user who may
 // listen at port 25. It gives them up before it starts itself again, and can gain none.

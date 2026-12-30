@@ -119,10 +119,10 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	}
 }
 
-// NO WALLED PROCESS TAKES MEMORY OUT OF THE MACHINE'S USE OR MAKES A NAMESPACE, whoever its
-// engine runs as, and not while it still loads what it runs either. Only the filters are asked
-// here. NOBODY GIVES THOSE TWO ADVICES TO TRY THEM: a kernel follows root's, and the page is gone
-// until the machine starts again.
+// NO WALLED PROCESS TAKES MEMORY OUT OF THE MACHINE'S USE OR GETS INTO ANOTHER NAMESPACE, whoever
+// its engine runs as, and not while it still loads what it runs either. Only the filters are
+// asked here. NOBODY GIVES THOSE TWO ADVICES TO TRY THEM: a kernel follows root's, and the page is
+// gone until the machine starts again.
 func TestWhatEveryFilterRefuses(t *testing.T) {
 	const pid, high = 4321, 1 << 32 // the kernel looks at the low half of both arguments
 	thread := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
@@ -137,6 +137,7 @@ func TestWhatEveryFilterRefuses(t *testing.T) {
 		for _, advice := range []uint64{100, 101} { // MADV_HWPOISON and MADV_SOFT_OFFLINE
 			wants(refuse, unix.SYS_MADVISE, 0, 4096, advice)
 			wants(refuse, unix.SYS_MADVISE, 0, 4096, advice|high)
+			wants(refuse, unix.SYS_PROCESS_MADVISE, 3, 0, 1, advice)
 		}
 		// Go's own (runtime/mem_linux.go), and what comes after the two.
 		for _, advice := range []uint64{unix.MADV_DONTNEED, unix.MADV_FREE, unix.MADV_HUGEPAGE, unix.MADV_NOHUGEPAGE,
