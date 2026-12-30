@@ -390,7 +390,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	}
 	plane := coordmemory.NewFleet()
 	configs, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil), Store: db, Plane: plane,
-		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Holders: func(context.Context, func(string) bool) (
+		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Statuses: plane, Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 			return nil, nil
 		}})

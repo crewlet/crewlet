@@ -25,6 +25,7 @@ import type { PlacedRefusal } from "~/lib/seatAccess/api.ts";
 import { GrantsCell } from "./Grants.tsx";
 import {
   choosesAccess,
+  goneWords,
   levelName,
   levelsHeading,
   permissionCount,
@@ -142,6 +143,7 @@ export function AccessChoices({
   want,
   readOnly,
   shut,
+  scopeOnly,
   editsPermissions,
   editsScope,
   refused,
@@ -159,6 +161,8 @@ export function AccessChoices({
   readOnly: boolean;
   /** Nothing may change now: a held tab, a sync, or an agent that has left. */
   shut: boolean;
+  /** The agent is off, and only its scope is shown: an entry it keeps is gone. */
+  scopeOnly: boolean;
   editsPermissions: boolean;
   editsScope: boolean;
   /** What a control the engine refused carries: the mark, and the id of the sentence. */
@@ -173,8 +177,9 @@ export function AccessChoices({
 }) {
   const scope = lane.scoped ? laneWords(lane).scope : undefined;
   const held = want.scope ?? [];
+  const gone = goneWords(lane, held);
   const items: [string, ReactNode][] = [];
-  if (choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions))
+  if (!scopeOnly && choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions))
     items.push([
       "Access",
       <span key="access" id={choiceId("level")} className="agent-access-choice">
@@ -229,9 +234,10 @@ export function AccessChoices({
             onClick={onScope}
           />
         )}
+        {gone && <span className="agent-access-quiet">{gone}</span>}
       </span>,
     ]);
-  if (lane.grants !== undefined)
+  if (!scopeOnly && lane.grants !== undefined)
     items.push([
       "Grants",
       <GrantsCell

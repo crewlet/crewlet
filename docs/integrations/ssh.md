@@ -1,6 +1,6 @@
 # SSH
 
-SSH lets agents reach your servers with **certificates Crewlet signs for minutes at a time**. Crewlet runs its own SSH certificate authority: it makes it when you connect, seals its private key, and never shows or exports it. Each server trusts the authority's public line once, so turning an agent on or off, or changing its servers, touches no server.
+SSH lets agents reach your servers with **certificates Crewlet signs for minutes at a time**. Crewlet runs its own SSH certificate authority: it makes it when you first connect, seals its private key, and never shows or exports it. Each server trusts the authority's public line once, so turning an agent on or off, or changing its servers, touches no server.
 
 - **No key is stored on a server** for any agent, and none in an agent's box.
 - **Every certificate names the agent and its turn** in its key ID, so each server's log says which agent ran each command.
@@ -24,7 +24,7 @@ Granting `operate` asks for a fresh sign-in (step-up). Approvers of an operate c
 
 Open **Company › Integrations › SSH** and press **Save**.
 
-- Saving makes the certificate authority, an Ed25519 key sealed as `SSH_CERTIFICATE_AUTHORITY`.
+- Saving makes the certificate authority, an Ed25519 key sealed as `SSH_CERTIFICATE_AUTHORITY`. Where one is already sealed under that name, as after a [disconnect](#disconnecting-ssh), saving keeps it.
 - The form then shows its public line, for example `ssh-ed25519 AAAA... crewlet-ssh-ca-0123456789abcdef`. The name after the key is the first 16 hex digits of the key's SHA-256.
 - Servers trust that line. The private key never leaves the engine.
 
@@ -42,7 +42,7 @@ A host id is part of every principal for the server (`crewlet.<host id>.read` an
 In the dashboard, an administrator does all four on **Company › Integrations › SSH › Settings**, under **Servers**:
 
 - **Add a server** takes name, address, port, the two login users, a description and whether its read user may list containers. **Read its host keys** runs the scan and lists each fingerprint (a key the engine cannot pin is shown and left out); the server saves only once you tick that you compared each fingerprint with the console. You can paste the key lines instead. Once saved, the setup opens, ready to copy.
-- **Edit** saves the server whole on the revision the list was read from: its allowlist and Atlas switch are kept, and a change somebody made meanwhile is refused rather than overwritten. Its name is fixed. **Server setup** shows the setup again, **Test connection** proves each step and keeps the result under the server, and **Remove** is held while an agent is granted the server.
+- **Edit** saves the server whole on the revision the list was read from: its allowlist and Atlas switch are kept, and a change somebody made meanwhile is refused rather than overwritten. Its name is fixed. **Server setup** shows the setup again, **Test connection** proves each step and keeps the result under the server, and **Remove** is held while an agent that is on is granted the server.
 
 `GET /setup/integrations/ssh` carries what an edit sends back: each server's `host_keys` lines and `read_allowlist` beside its fingerprints, and the `revision_id` the servers were read from, which a `PUT` names as its `if_match`.
 
@@ -154,7 +154,7 @@ integrations:
   ssh:
     enabled: true
     provisioning:
-      certificate_authority: ${SSH_CERTIFICATE_AUTHORITY}             # minted on Save, sealed, never shown
+      certificate_authority: ${SSH_CERTIFICATE_AUTHORITY}             # minted on the first connect, sealed, never shown
       next_certificate_authority: ${SSH_CERTIFICATE_AUTHORITY_NEXT}   # only while a rotation is staged
       source_addresses: [203.0.113.7/32]                              # optional
     approvers: [ops-lead]          # optional: people who may approve operate commands, beside administrators
@@ -187,7 +187,7 @@ roles:
 
 | Field | Meaning |
 |---|---|
-| `provisioning.certificate_authority` | Reference to the sealed authority. Save mints it; an inline value is refused. |
+| `provisioning.certificate_authority` | Reference to the sealed authority. The first connect mints it; an inline value is refused. |
 | `provisioning.next_certificate_authority` | A second authority, present only while a rotation is staged. Servers trust both lines; Crewlet signs with this one only once promoted. Must differ from `certificate_authority`. |
 | `provisioning.source_addresses` | Up to 16 address ranges, such as the engine's egress address `203.0.113.7/32`, written into every certificate's `source-address`. Written in network form: `203.0.113.0/24`, never `203.0.113.7/24`. |
 | `approvers` | Handles of human seats who may approve an operate command, beside administrators. An agent's handle is refused. |
@@ -206,13 +206,27 @@ roles:
 | `roles[].integrations.ssh.level` | `read` or `operate`, one level for every server the agent names. |
 | `roles[].integrations.ssh.hosts` | The servers the agent may reach, each a host id above. Required when the agent is on. |
 
-An agent at `operate` on a server with no operate user reaches it at read, and the document says so as an advisory. A server an agent names cannot be removed or renamed until it is removed from that agent. A person's seat holds no SSH block.
+An agent at `operate` on a server with no operate user reaches it at read, and the document says so as an advisory. A server can't be removed or renamed while an agent that is on names it: take it from that agent, or turn the agent off. An agent that is off keeps the IDs of its servers, over a disconnect too: a [disconnect](#disconnecting-ssh) removes the servers themselves, so add them again under the same IDs before turning it on. One that is gone meanwhile is marked *No longer there* on the agent's row, and has to come off before the agent is turned on. A person's seat holds no SSH block.
 
 ## Turning access off
 
 Turning `integrations.ssh` off, turning an agent off, or removing a server from an agent stops Crewlet signing for it at the next use. A certificate already issued lasts at most its few minutes of validity. Nothing is made on a server for an agent, so there is nothing to remove.
 
 An agent that stays on while SSH is off reads **Waiting for SSH to be connected** on the Agents tab, and has no SSH tools until then.
+
+## Disconnecting SSH
+
+Disconnecting removes the `integrations.ssh` block, with every server, what each allows and who may approve, and turns each agent's SSH access off. Agents stop reaching the servers.
+
+The certificate authority stays sealed under Secrets as `SSH_CERTIFICATE_AUTHORITY`, and connecting again uses it, so a server that is set up needs no new setup when you add it again under the same host ID with the same users. Connecting never writes over what is sealed under that name: a value that is no authority is refused, and a [rotation](../reference/api-endpoints.md) is the way to a new one. A rotation that was staged when you disconnected ends there.
+
+A server goes on trusting the authority after a disconnect. To end that for good, empty the file its setup wrote the authority's line to, as root:
+
+```sh
+: > /etc/ssh/crewlet/user_ca.pub
+```
+
+sshd reads the file at each sign-in, so the server takes no Crewlet certificate from then on. The users and the other files the [server setup](#the-server-setup) made stay, and are yours to remove.
 
 ## What is not supported yet
 

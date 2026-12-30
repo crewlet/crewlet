@@ -96,6 +96,7 @@ import {
   lanesOf,
   levelName,
   offSentence,
+  goneWords,
   openChoice,
   sameDesired,
   scopeApplies,
@@ -456,16 +457,21 @@ export const AgentsAccess = memo(function AgentsAccess({
       : pending[row.key] !== undefined
         ? "Waiting for the last change"
         : undefined);
+  // AN AGENT THAT IS OFF KEEPS ITS SCOPE, shown only where an entry of it is gone: it can't be
+  // turned on again with that one. Read off what is saved too, so taking it off keeps the place.
+  const showsGone = ({ lane, want, saved }: AccessRow) =>
+    [want.scope, saved.desired.scope].some((held) => goneWords(lane, held) !== null);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
     !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
-  const editsScope = ({ seat, lane, want }: AccessRow) =>
-    Boolean(laneWords(lane).scope) &&
-    Boolean(lane.scoped) &&
-    !offRow(seat, want) &&
-    scopeApplies(lane) &&
+  const editsScope = (row: AccessRow) =>
+    Boolean(laneWords(row.lane).scope) &&
+    Boolean(row.lane.scoped) &&
+    (!offRow(row.seat, row.want) || showsGone(row)) &&
+    scopeApplies(row.lane) &&
     !readOnly &&
-    !scopeUnavailable(lane, want.scope);
-  const choicesShown = ({ seat, lane, want }: AccessRow) => !offRow(seat, want) && hasChoices(lane);
+    !scopeUnavailable(row.lane, row.want.scope);
+  const choicesShown = (row: AccessRow) =>
+    (!offRow(row.seat, row.want) || showsGone(row)) && hasChoices(row.lane);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
     lane.grants !== undefined && !offRow(seat, want);
   const detailActions = (row: AccessRow) =>
@@ -785,6 +791,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                       want={row.want}
                       readOnly={readOnly !== undefined}
                       shut={shut(row.seat)}
+                      scopeOnly={offRow(row.seat, row.want)}
                       editsPermissions={editsPermissions(row)}
                       editsScope={editsScope(row)}
                       refused={(field) => refusedProps(row.seat, row.lane, field)}

@@ -53,6 +53,8 @@ async function open(
   plans?: AccessPlanAnswer["plans"],
   /** Somebody asked to disconnect it, and it is not over yet. */
   disconnecting = false,
+  /** What the engine answers a save of an agent's form with, where it takes none. */
+  refused?: object,
 ): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
@@ -61,7 +63,7 @@ async function open(
       return engineAnswer({ modules: [{ ...DESK, connections: ["desk"] }] }, 200);
     }
     if (path === "/setup/integrations") {
-      const desk = staffedSetup("desk", standings);
+      const desk = staffedSetup("desk", standings, levels);
       if (plans) desk.seats = desk.seats?.map((s) => ({ ...s, requirements: [] }));
       return engineAnswer({ tools: [desk], external_url: null }, 200);
     }
@@ -76,8 +78,12 @@ async function open(
       return engineAnswer({ outcome: "works", summary: "Signs in as cto@acme-desk." }, 200);
     }
     if (path?.endsWith("/inputs")) {
+      if (refused) return engineAnswer(refused, 400);
       standings[(call.body as { seat: string }).seat] = "on";
-      return engineAnswer({ revision_id: "r2", state: staffedSetup("desk", standings) }, 201);
+      return engineAnswer(
+        { revision_id: "r2", state: staffedSetup("desk", standings, levels) },
+        201,
+      );
     }
     return engineAnswer({}, 200);
   });
@@ -172,6 +178,51 @@ test("an agent that is off is set up on a form of its own, and saving it turns i
   expect(saves(calls)).toEqual([
     { seat: "cto", values: { "connection.enabled": "true", token: "pat-1" }, generate: [] },
   ]);
+  expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+});
+
+// WHAT SAVING GIVES IS SAID BEFORE IT IS SAVED, since the form has nothing to choose a level
+// by. The way to the place that does lands on the agent's own row. A module without levels and
+// an agent that is on have nothing to say. Mutation: draw the line for every agent.
+test("the form of an agent that is off says at which level saving turns it on", async () => {
+  const says = "Saving turns CTO on at Read. To choose another level, open the Agents tab first.";
+  const calls = await open(`${TAB}&seat=cto&edit=agent`, false, LEVELS);
+  expect(await screen.findByRole("heading", { name: "Set up CTO on Acme Desk" })).toBeTruthy();
+  const form = screen.getByRole("form", { name: "Set up CTO on Acme Desk" });
+  expect(form.textContent).toContain(says);
+  expect(within(form).queryByRole("combobox", { name: /access/ })).toBeNull();
+  const way = within(form).getByRole("link", { name: "Agents tab" });
+  expect(way.getAttribute("href")).toBe(`${TAB}&seat=cto`);
+
+  fireEvent.change(screen.getByLabelText("Personal token"), { target: { value: "pat-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
+  await waitFor(() => expect(location.hash).toBe(TAB));
+  // NO LEVEL IS SENT: the engine turns the agent on at the one it said.
+  expect(saves(calls)).toEqual([
+    { seat: "cto", values: { "connection.enabled": "true", token: "pat-1" }, generate: [] },
+  ]);
+
+  cleanup();
+  await open(`${TAB}&seat=qa&edit=agent`, false, LEVELS);
+  expect(await screen.findByRole("heading", { name: "QA on Acme Desk" })).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Saving turns");
+});
+
+// A TOKEN THAT IS NOT WHAT SAVING GIVES is said on the form as the engine words it, and leads
+// nowhere the form does not: the place that it names is linked on the same form.
+test("a token of another level is refused on the form of an agent that is off", async () => {
+  const detail =
+    "Its account has the level Answer, and this turns CTO on at Read. Give its account the " +
+    "level Read at Acme Desk, or choose Answer on the Agents tab first.";
+  await open(`${TAB}&seat=cto&edit=agent`, false, LEVELS, undefined, undefined, false, {
+    error: "invalid_input",
+    field: "token",
+    detail,
+  });
+  fireEvent.change(await screen.findByLabelText("Personal token"), { target: { value: "pat-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
+  expect(await screen.findByText(detail)).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Agents tab" }));
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
 });
 
