@@ -211,19 +211,6 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 	switch {
 	case err == nil:
 		return GateRefusal{}, false
-	case errors.Is(err, engine.ErrNotPublishing):
-		// A NODE IN MAINTENANCE MODE appends nothing, and a gate record is
-		// an append: 409 with the sentence naming the mode, because the
-		// remedy is the fleet's return to normal mode rather than anything
-		// about the node named. Nothing was judged and nothing was written.
-		return GateRefusal{Status: http.StatusConflict, Code: httpjson.CodeNotPublishing,
-			Fields: withTold(httpjson.Detail{
-				"hint": "this node is in maintenance mode and writes nothing to " +
-					"the logs until it is restarted into normal mode; run the " +
-					"gesture again then",
-				"actions": []statelog.GateAction{statelog.GateWait},
-				"node":    node, "op_id": opID,
-			}, err)}, true
 	case errors.Is(err, engine.ErrInvalidGate):
 		// A NODE ID NO NODE COULD RUN UNDER is a typo rather than a fault,
 		// and it is the caller's to fix: nothing was judged and nothing
@@ -326,9 +313,6 @@ func logGateRefusal(by iam.Actor, node string, err error) {
 	case errors.As(err, &eviction):
 		log.Info("retention_eviction_refused", "by", by.Name,
 			"operator", by.OperatorID, "node", node, "detail", eviction.Detail)
-	case errors.Is(err, engine.ErrNotPublishing):
-		log.Info("retention_gate_not_publishing", "by", by.Name,
-			"operator", by.OperatorID, "node", node, "detail", err.Error())
 	case errors.Is(err, engine.ErrInvalidGate):
 		log.Info("retention_gate_invalid", "by", by.Name,
 			"operator", by.OperatorID, "node", node, "detail", err.Error())

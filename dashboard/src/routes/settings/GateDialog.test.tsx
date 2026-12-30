@@ -411,26 +411,6 @@ test("an unjudged readmission offers to ask again, not to wait for the node", as
   expect(screen.queryByText(/is readmitted/)).toBeNull();
 });
 
-// A GESTURE REFUSED BY A NODE THAT PUBLISHES NOTHING WAITS FOR NORMAL MODE. Keyed
-// on the gesture, the dialog told an eviction refused `not_publishing` to wait for a
-// lease to lapse and a readmission to wait for a position to catch up — neither
-// of which ends a node's maintenance mode.
-test("a gesture refused in maintenance mode says it waits for normal mode", async () => {
-  for (const evict of [true, false]) {
-    const refusal = golden.refusals["not_publishing"]!;
-    engine(refusal);
-    render(<GateDialog node="node-4" evict={evict} onHeld={() => {}} onClose={() => {}} />);
-    confirmAndPress("node-4", evict ? "Evict" : "Readmit");
-    await waitFor(() => expect(screen.getByText(String(refusal.body.hint))).toBeTruthy());
-    expect(
-      screen.getByText(`Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`),
-    ).toBeTruthy();
-    expect(screen.queryByText(/shows as not live/)).toBeNull();
-    expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
-    cleanup();
-  }
-});
-
 // A REQUEST NOBODY ANSWERED KEEPS ITS ID. The engine allows a gesture its own
 // answer budget and finishes it whatever the connection does; the dialog gave
 // up at thirty seconds holding nothing, and the only way on was a second

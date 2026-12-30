@@ -263,8 +263,7 @@ func nodeOptions(boot *config.Bootstrap, cfg *config.Company, env map[string]str
 	}
 }
 
-// bootNodeWith is [bootNode] over the engine options the caller chose — a
-// maintenance mode, say.
+// bootNodeWith is [bootNode] over the engine options the caller chose.
 func bootNodeWith(t *testing.T, opts engine.Options, model *scriptedModel) *node {
 	t.Helper()
 	n, err := newNode(t, opts, model)
@@ -835,12 +834,8 @@ func TestAStatelessNodeAnswersItsProbes(t *testing.T) {
 }
 
 // A NODE SEAT ADMISSION DOES NOT APPLY TO IS READY ON ITS PRESENCE. Admission
-// is a seats node's in a mode that publishes, and nobody else's: a node whose
-// roles leave out seats claims none whatever the gate says, and a node started
-// in maintenance mode withholds every claim BY DESIGN — that is the mode doing
-// its job, and a probe calling it unready would stall the rollout the mode
-// exists for. Each of the two rules is what keeps such a node out of
-// admission_withheld, and each case here is the one its rule decides.
+// is a seats node's and nobody else's: a node whose roles leave out seats claims
+// none whatever the gate says, and is kept out of admission_withheld by that.
 func TestANodeAdmissionDoesNotApplyToIsReadyOnItsPresence(t *testing.T) {
 	t.Parallel()
 	model := newScriptedModel(t)
@@ -848,55 +843,29 @@ func TestANodeAdmissionDoesNotApplyToIsReadyOnItsPresence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("company config: %v", err)
 	}
-	for _, tc := range []struct {
-		name  string
-		roles []string
-		mode  statelog.MaintenanceMode
-	}{
-		{name: "without the seats role", roles: []string{"data", "workers"},
-			mode: statelog.ModeNormal},
-		{name: "in maintenance mode, running seats", roles: []string{"data", "seats", "workers"},
-			mode: statelog.ModeMaintenance},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			boot := config.DefaultBootstrap()
-			boot.Node.ID = "probed"
-			boot.Node.Roles = tc.roles
-			boot.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-			brokertest.StoreIn(&boot.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-			brokertest.GitletCacheIn(&boot.Gitlet)
-			boot.Coordination.Type = config.CoordinationEmbeddedKV
-			withKeyring(t, &boot)
-			n := bootNodeWith(t, engine.Options{
-				Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation, Mode: tc.mode,
-				Environment: nodeEnvironment(nil),
-			}, model)
-			probes, runtime := serveProbes(t, n, &boot)
+	boot := config.DefaultBootstrap()
+	boot.Node.ID = "probed"
+	boot.Node.Roles = []string{"data", "workers"}
+	boot.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	brokertest.StoreIn(&boot.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+	brokertest.GitletCacheIn(&boot.Gitlet)
+	boot.Coordination.Type = config.CoordinationEmbeddedKV
+	withKeyring(t, &boot)
+	n := bootNodeWith(t, engine.Options{
+		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation, Environment: nodeEnvironment(nil),
+	}, model)
+	probes, runtime := serveProbes(t, n, &boot)
 
-			if work := runtime.Work(); work.Admission {
-				t.Errorf("seat admission applies to a node %s: %+v", tc.name, work)
-			}
-			waitFor(t, "the node to be ready on its presence", func() bool {
-				status, _ := probeAt(t, probes, http.MethodGet, "/ready")
-				return status == http.StatusOK
-			}, func() string {
-				_, body := probeAt(t, probes, http.MethodGet, "/ready")
-				return fmt.Sprint(body, " ", runtime.Work())
-			})
-			if tc.mode != statelog.ModeMaintenance {
-				return
-			}
-			// THE PREMISE: the mode's gate really did withhold this node's
-			// claims, so the rule is what kept it out of admission_withheld.
-			waitFor(t, "a placement pass to withhold its claims", func() bool {
-				last, swept := n.engine.Node().Host().LastSweep()
-				return swept && last.Withheld
-			})
-			if status, body := probeAt(t, probes, http.MethodGet, "/ready"); status != http.StatusOK {
-				t.Errorf("/ready after a withheld pass = %d %v, want 200", status, body)
-			}
-		})
+	if work := runtime.Work(); work.Admission {
+		t.Errorf("seat admission applies to a node without the seats role: %+v", work)
 	}
+	waitFor(t, "the node to be ready on its presence", func() bool {
+		status, _ := probeAt(t, probes, http.MethodGet, "/ready")
+		return status == http.StatusOK
+	}, func() string {
+		_, body := probeAt(t, probes, http.MethodGet, "/ready")
+		return fmt.Sprint(body, " ", runtime.Work())
+	})
 }
 
 // serveProbes is a node's probe surface, wired to its engine by the same

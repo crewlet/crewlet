@@ -652,8 +652,7 @@ func nativeHalves(e *engine.Engine) (workapi.Halves, bool) {
 		halves.PageStore = store
 	}
 	// CHAT'S WRITER THROUGH THE ROUTER, never this node's own store, for the
-	// tracker's reason; a node in a maintenance mode hands out none, and its
-	// chat routes answer as absent.
+	// tracker's reason.
 	if rooms, ok := engine.OperatorChatWriter(e); ok {
 		halves.ChatStore = rooms
 	}
@@ -702,13 +701,9 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 	// ([engine.Engine.AwaitEstate]), not this node's applier.
 	reader, readable := engine.OperatorWork(e)
 	writer, writable := engine.OperatorWorkWriter(e)
-	// THE READS WHEREVER THIS NODE SERVES THEM, THE WRITES ONLY WHERE IT HANDS
-	// OUT A WRITER: two facts, two gates. A node in a maintenance mode serves
-	// reads but hands no writer, so it gets the read tools and no write tool;
-	// gated on both at once its operator would have no read for as long as that
-	// lasts. Every tool is gated on its own seam ([builtin.OperatorTools]), so a
-	// reader without a writer serves exactly the reads ([readsOnly]).
-	if readable {
+	// BOTH SIDES OF A HALF OR NEITHER: an apply between the two reads can have
+	// changed what the company uses, and a write tool needs its writer.
+	if readable && writable {
 		work = builtin.WorkDeps{
 			Reader:       reader,
 			ArtifactLink: e.ArtifactLink,
@@ -873,13 +868,10 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			// THE ROUTER'S SESSION FLOOR, which every write above raises.
 			Await: e.AwaitEstate,
 		}
-		if !writable {
-			work = readsOnly(work)
-		}
 	}
 	pageReader, pagesReadable := engine.OperatorPages(e)
 	pageWriter, pagesWritable := engine.OperatorPageWriter(e)
-	if pagesReadable {
+	if pagesReadable && pagesWritable {
 		kb = builtin.PageDeps{
 			Reader: pageReader, Writer: pageWriter,
 			Mentions: engine.LiveMentions(e),
@@ -901,37 +893,8 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			SkillsContainer: engine.LiveSkillsContainer(e),
 			Await:           e.AwaitEstate,
 		}
-		if !pagesWritable {
-			// The zero estate.Pages the engine answers beside false is a
-			// value, so as an interface it is not nil and would register
-			// every page write tool over a writer that writes nothing.
-			kb.Writer = nil
-		}
 	}
 	return work, kb
-}
-
-// readsOnly is d with every per-actor seam cleared — each is a family of WRITE
-// tools ([TestAPersonsSurfacesAreHandedEveryWriterSeam] reads the same set off
-// the struct) — leaving the reads a node with no writer still serves.
-//
-// A seam added to [builtin.WorkDeps] is cleared here or a test fails
-// ([TestReadsOnlyClearsEveryWriterSeam]), because a seam left set on a node
-// with no writer is a tool whose every call reaches a writer that is nil.
-func readsOnly(d builtin.WorkDeps) builtin.WorkDeps {
-	d.Writer = nil
-	d.ProjectWriter = nil
-	d.Dependencies = nil
-	d.Merges = nil
-	d.Moves = nil
-	d.Watches = nil
-	d.ViewWriter = nil
-	d.CatalogueWriter = nil
-	d.PersonWriter = nil
-	d.TrashWriter = nil
-	d.Placer = nil
-	d.FileWriter = nil
-	return d
 }
 
 // ChatletDeps are chat's tool deps for the surfaces [NativeToolDeps] serves, on
@@ -939,24 +902,19 @@ func readsOnly(d builtin.WorkDeps) builtin.WorkDeps {
 // call, and every read and write goes through this node's estate router.
 //
 // A person's read state (how far they have read each room, what they muted, when
-// do-not-disturb ends) is the fleet's coordination record, not a chat-log one,
-// so it is wired WHEREVER THE ROOMS ARE THE ENGINE'S, a maintenance mode
-// included: the mode forbids publishing a record, not a compare-and-set, and
-// every dashboard gesture is a tool here (ADR-0024).
+// do-not-disturb ends) is the fleet's coordination record, not a chat-log one.
+// Every dashboard gesture is a tool here (ADR-0024).
 //
-// The rooms are both halves or neither: a node with no chat writer serves no
-// room tool, search included, not reads beside writes refused on every press.
+// All of it or nothing: an apply between two of these reads can have changed
+// what the company talks on.
 func ChatletDeps(e *engine.Engine) builtin.ChatDeps {
 	reader, readable := engine.OperatorChat(e)
-	if !readable {
+	writer, writable := engine.OperatorChatWriter(e)
+	searcher, searchable := engine.OperatorChatSearch(e)
+	if !readable || !writable || !searchable {
 		return builtin.ChatDeps{}
 	}
 	reads := chatReads{store: e.Backends().Fleet}
-	writer, writable := engine.OperatorChatWriter(e)
-	searcher, searchable := engine.OperatorChatSearch(e)
-	if !writable || !searchable {
-		return builtin.ChatDeps{Cursors: reads, ReadState: reads.ReadState}
-	}
 	return builtin.ChatDeps{
 		Reader: reader, Writer: writer, Search: searcher,
 		// THE CHART CURRENT WHEN THE MESSAGE IS WRITTEN, for the reason a

@@ -377,7 +377,7 @@ func CheckoutUnavailable(why string) *RefusedCheckout {
 }
 
 // CheckoutNotServedNow is a checkout this node cannot make while Gitlet
-// is not served here (starting, stopping, or in a maintenance window).
+// is not served here (it is starting or stopping).
 // [RetryAfter] answers it as met, the condition found, says, and an unknown
 // one under this node's wait: the next call may land once Gitlet is up.
 func CheckoutNotServedNow(met error, why string) *RefusedCheckout {

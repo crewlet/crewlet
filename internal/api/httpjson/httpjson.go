@@ -857,10 +857,6 @@ const (
 	// read it is decided on failed. 503: this node's condition; the body names the
 	// log being read.
 	CodeReadmissionUnjudged Code = "readmission_unjudged"
-	// CodeNotPublishing is an eviction or readmission sent to a node in maintenance
-	// mode, which appends nothing to any log. 409, nothing judged or written: the
-	// remedy is the fleet's return to normal mode.
-	CodeNotPublishing Code = "not_publishing"
 	// CodeReadmissionRefused is a readmission of a node below a trim floor it would
 	// be counted against. 409, carrying the numbers.
 	CodeReadmissionRefused Code = "readmission_refused"
@@ -1628,9 +1624,6 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeNotPublishing: "This node is in maintenance mode and writes nothing " +
-		"to the logs, so nothing was judged or written. Run it again once it " +
-		"is back in normal mode.",
 	CodeReadmissionRefused: "That node is too far behind to be counted again " +
 		"yet, so nothing was written. The detail gives the positions.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
