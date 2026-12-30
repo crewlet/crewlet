@@ -682,8 +682,8 @@ func (k *wholes) accounted(stream string, was lastwhole.Copy, is wholeCopy) bool
 // A MESSAGE GOES WITHOUT ITS BLOCK TOO, and the set is renewed by that block without it: measured with 8 letters of 64 that a
 // short leader had dropped, no file had them any more. THE COUNT SAYS HOW MANY WENT, of what the copy held and what was
 // written since, not which. Where only the first ones did, the lowest block that is left had them, else any one may have. In a
-// bucket each write drops a value, so there only fewer keys than before are any. A COUNT CAN BE TOO HIGH while letters are
-// missing (crewlet/crewlet#3975): then nothing is noticed here.
+// bucket each write drops a value, so there only fewer keys than before are any. A COUNT IS TOO HIGH after a
+// file was lost until the broker reads it again: until then nothing is noticed here.
 func (k *wholes) mayLack(stream string, was lastwhole.Copy, is wholeCopy, gone []string) ([]string, error) {
 	dropped := was.Dropped(is.Copy)
 	if is.replaces {
