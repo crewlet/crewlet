@@ -104,6 +104,9 @@ func (p *Provider) toolCompletion(
 	if p.capped(res, t.reader) {
 		return completion(llm.StopCap), nil
 	}
+	if out.unasked {
+		return nil, p.unaskedRun(res, out.says)
+	}
 	// The harness's own words where they stand: the answer it located and
 	// stderr — never the whole of stdout, which is the tools' words too.
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
@@ -188,6 +191,13 @@ func (p *Provider) capped(res *rawResult, reader *recordReader) bool {
 		}
 	}
 	return ok && matches(doc, c.Match)
+}
+
+// unaskedRun is the failure of a run that asked its model nothing
+// ([harnessprofile.ErrorMatch.Unasked]): BEFORE THE MARKERS, in the profile's words
+// and stderr's, never what the run printed.
+func (p *Provider) unaskedRun(res *rawResult, says string) error {
+	return p.fail(llm.KindServer, fmt.Errorf("%s%s", failedRun(p.harness, res.ExitCode, says), failureDetail(res.Stderr, "")))
 }
 
 // failedRun is the first sentence of a run's error the harness said failed:

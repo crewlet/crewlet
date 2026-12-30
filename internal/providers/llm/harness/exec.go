@@ -341,8 +341,10 @@ type extracted struct {
 	// failure inside a successful exit.
 	failed bool
 	// says is what the first [harnessprofile.ErrorMatch] the run met with
-	// words of its own says of the failure.
-	says string
+	// words of its own says of the failure, and unasked whether one it met says
+	// the run asked its model nothing.
+	says    string
+	unasked bool
 
 	// located reports that the profile FOUND where this harness puts its
 	// answer: a declared text path resolved to a string, empty or not, or the
@@ -835,7 +837,7 @@ func asCount(v any) (int, bool) {
 func (e *extracted) errorMatched(p harnessprofile.Profile, doc map[string]any) {
 	for _, m := range p.ErrorMatch {
 		if matches(doc, m.Match) {
-			e.failed = true
+			e.failed, e.unasked = true, e.unasked || m.Unasked
 			if e.says == "" {
 				e.says = m.Says
 			}

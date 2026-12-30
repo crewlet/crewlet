@@ -1012,6 +1012,10 @@ func (p *Provider) completion(
 			"counts_from", fallback)
 	}
 
+	if out.unasked {
+		return nil, p.unaskedRun(res, out.says)
+	}
+
 	// A spent subscription is checked BEFORE the exit code: it arrives on a
 	// successful one. THE ANSWER IF THERE IS ONE, EVERYTHING PRINTED IF NOT: a
 	// marker is something the VENDOR said, so losing it because the text paths

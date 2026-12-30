@@ -152,7 +152,7 @@ func (p Profile) Clone() Profile {
 	if p.ErrorMatch != nil {
 		out.ErrorMatch = make([]ErrorMatch, len(p.ErrorMatch))
 		for i, m := range p.ErrorMatch {
-			out.ErrorMatch[i] = ErrorMatch{Match: cloneMatches(m.Match), Says: m.Says}
+			out.ErrorMatch[i] = ErrorMatch{Match: cloneMatches(m.Match), Says: m.Says, Unasked: m.Unasked}
 		}
 	}
 	out.Usage = UsagePaths{
