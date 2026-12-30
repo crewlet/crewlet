@@ -477,9 +477,11 @@ A stream reserves all that it may hold of its broker's limit
 (`stream.store_max_bytes`, or three quarters of the disk). The bucket for files out
 of `objects/` reserves what `store.objects.nats_max_bytes` says, else what a node
 gives a bucket that it makes, or half as much again as the files take where that
-is more. A restore that the broker would refuse for want of room is refused before
-anything is written or fetched, saying how much is missing and what sets the limit;
-one onto a limit that the broker doesn't state is tried.
+is more. One that is there already keeps its size, unless the files
+[had left it](../concepts/object-store.md#moving-the-files-to-a-bucket) and it keeps
+no room for them. A restore that the broker would refuse for want of room is
+refused before anything is written or fetched, saying how much is missing and what
+sets the limit; one onto a limit that the broker doesn't state is tried.
 
 #### Before email goes on
 
