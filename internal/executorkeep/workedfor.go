@@ -30,11 +30,11 @@ var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCrede
 // Valid reports whether k is one of [WorkedForKinds].
 func (k WorkedForKind) Valid() bool { return slices.Contains(WorkedForKinds, k) }
 
-// WorkedFor is whom a turn worked for, as its end records it: said to the seat's other
-// runs, and what decides nothing that they are shown but that a conversation goes on after
-// an email that the same had written there (executordomain.HeadSight). It tells a
-// colleague's run too whether the two worked for one requester (internal/sandbox's
-// SameRequesterAs).
+// WorkedFor is whom a turn worked for, as its end records it, said to the seat's other runs.
+// It decides who goes on with a turn that wrote an email, or is told of it while waiting: the
+// same requester's; in which of a colleague's sessions a meet goes on (both by
+// executordomain.HeadSight); and whether a colleague's run worked for the asking one's
+// requester (internal/sandbox's SameRequesterAs).
 type WorkedFor struct {
 	Kind WorkedForKind `json:"kind"`
 
@@ -44,8 +44,9 @@ type WorkedFor struct {
 
 	// WordsOf is the outsider whose words came with the work, their own work among it, by
 	// the email thread they wrote in, or a word where that can't be told
-	// (internal/events/types' WorkingFor.OutsidersWords): "" for none. A turn of another's
-	// work goes on with the session only where that has the same (docs/concepts/meets.md).
+	// (internal/events/types' WorkingFor.OutsidersWords): "" for none. A turn that a meet starts
+	// in another conversation than its own goes on with the session only where the meet's work
+	// has the same (docs/concepts/meets.md).
 	WordsOf string `json:"words_of,omitempty"`
 }
 

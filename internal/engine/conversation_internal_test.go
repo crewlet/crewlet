@@ -152,8 +152,7 @@ func (l *headLog) SeenHead(_ context.Context, handle, conversationKey string, se
 	defer l.mu.Unlock()
 	l.asked = append(l.asked, seen)
 	return l.headLocked(handle, conversationKey, fresh, func(row executordomain.Session) bool {
-		return seen.Emails.Shows(row.Turn, row.Emails) || row.Emails == executorkeep.EmailWritten && seen.WorksFor.Name != "" &&
-			row.WorkedFor != nil && *row.WorkedFor == seen.WorksFor
+		return seen.Shows(row.Turn, row.Emails, row.WorkedFor)
 	})
 }
 

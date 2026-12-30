@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -48,9 +49,11 @@ func asOutsider(thread string) *types.WorkingFor {
 // WHAT THE ENGINE ITSELF SHOWS A TURN OF ITS AGENT'S PAST IS DECIDED AS A TOOL'S ANSWER IS: all of it to the
 // agent's own work, an email's own conversation to work that it started, none to work for a colleague who
 // doesn't lead the agent, nor for a stranger, NOR WHERE WHO MAY SEE IT CAN'T BE TOLD. And off a run's row it
-// is decided as it was for its turn, whose row says that a stranger's wake started it and not whose.
+// is decided as it was for its turn, whose row says that a stranger's wake started it and not whose. WHOEVER'S CALL
+// THE ENGINE DECIDES IT IN, it goes by whom that turn works for, and never by who calls.
 //
-// Mutations, each red: let the undecided see all, or leave the ceiling's kind out of a row's reading.
+// Mutations, each red: let the undecided see all, leave the ceiling's kind out of a row's reading, or take the ceiling
+// that is bound to a call.
 func TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision(t *testing.T) {
 	t.Parallel()
 	chart := audienceChart(t)
@@ -74,11 +77,13 @@ func TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision(t *testing.T) 
 		tc.run.TurnID, tc.run.AgentHandle, tc.want.Turn = "t1", "swe", "t1"
 		turn := &turnctx.Turn{RunID: "t1", Seat: chart.AgentSeatByHandle("swe"), Org: chart, Senders: tc.from,
 			ConversationKey: tc.run.ConversationKey, Requester: tc.run.Requester, WorkingFor: tc.run.WorkingFor}
-		if got := e.emailSight(t.Context(), turn); got != tc.want {
-			t.Errorf("%s: the turn sees %+v, want %+v", name, got, tc.want)
-		}
-		if got := e.goesOnWithRun(t.Context(), tc.run).Emails; got != tc.want {
-			t.Errorf("%s: off its row the turn sees %+v, want %+v", name, got, tc.want)
+		for of, ctx := range map[string]context.Context{"by itself": t.Context(), "in a call": builtin.OutsideAnyTurn(t.Context())} {
+			if got := e.emailSight(ctx, turn); got != tc.want {
+				t.Errorf("%s: %s the turn sees %+v, want %+v", name, of, got, tc.want)
+			}
+			if got := e.goesOnWithRun(ctx, tc.run).Emails; got != tc.want {
+				t.Errorf("%s: %s, off its row, the turn sees %+v, want %+v", name, of, got, tc.want)
+			}
 		}
 	}
 	gone := sandbox.PendingRun{TurnID: "t1", AgentHandle: "nobody"}
@@ -218,10 +223,12 @@ func TestATurnHoldsWhatItsWakesBringOfEmails(t *testing.T) {
 // A RUN TOLD OF TURNS THAT HOLD EMAILS HOLDS THEM FROM THEN ON, AND SAYS SO FIRST. What the seat ended
 // meanwhile is asked by what the run's turn may see, on the log and among the runs whose end is not there yet;
 // and where its row can't say what it is told, it is told nothing. WHO HAD AN EMAIL WRITTEN BY ANOTHER RUN has
-// theirs told of it, or that one would write it again.
+// theirs told of it, or that one would write it again: BUT NOT WHERE AN OUTSIDER'S WORDS CAME WITH THE WORK, which
+// answers that outsider and writes first to nobody.
 //
 // Mutations, each red: ask the log by no bound of the run's own, tell a hidden end off its row, leave the
-// run's row as it was, tell on where the row is gone, or weigh an end off its row by the emails alone.
+// run's row as it was, tell on where the row is gone, weigh an end off its row by the emails alone, or leave out
+// whose words came with the run's work.
 func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 	t.Parallel()
 	r := newRunsRig(t).charted(t)
@@ -269,7 +276,9 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 		}
 	}
 	launch("pms", "chat:a", asSeat("pm"), "")
+	launch("qas-with-hers", "chat:a", types.WithWords(asSeat("qa"), "swe", hersThread), "")
 	told("pms", executorkeep.EmailsNone, nil, executorkeep.EmailNone)
+	told("qas-with-hers", executorkeep.EmailsNone, nil, executorkeep.EmailNone)
 	told("qas", executorkeep.EmailsNone, []string{"wrote"}, executorkeep.EmailWritten)
 	told("own", executorkeep.EmailsAll, []string{"logged", "unlogged", "wrote"}, executorkeep.EmailOfMany)
 
@@ -286,7 +295,7 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 			t.Errorf("%s is shown as %+v, want where it stands", run.Turn, run)
 		}
 	}
-	if len(titles) != 4 || titles["pms"] != "the words of pms" || titles["qas"]+titles["reading"]+titles["answering"] != "" {
+	if len(titles) != 5 || titles["pms"] != "the words of pms" || titles["qas"]+titles["reading"]+titles["answering"] != "" {
 		t.Errorf("the runs around are titled %q, want no title of one that holds an email", titles)
 	}
 

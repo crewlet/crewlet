@@ -115,7 +115,7 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		AskExcerpt: "what " + handle + " was asked",
 		Summary:    fullSummary(),
 		WorkItem:   "worklet:t-1",
-		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"},
+		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead", WordsOf: sightOf.Conversation},
 		Emails:     executorkeep.EmailHeld(sightOf.Conversation),
 	}
 }
@@ -264,7 +264,8 @@ func (l *logbook) wrote(op string, c executordomain.Call) statelog.Result {
 
 // headSight is a next turn's bound with every field set.
 var headSight = executordomain.HeadSight{Emails: sightOf,
-	WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "dana"}}
+	WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "dana"},
+	CameWith: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, WordsOf: sightOf.Conversation}}
 
 func (l *logbook) SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
 	fresh statelog.Freshness) (executordomain.Head, error) {
@@ -324,7 +325,7 @@ func (l *logbook) Session(_ context.Context, handle, turn string,
 		Position: atLog(7), Complete: true}, nil
 }
 
-// SeenSession and SeenSessions answer as a person's reads do, and refuse a bound that is not the case's.
+// SeenSession, SeenSessions and SessionsFor answer as a person's reads do, and refuse a bound that is not the case's.
 func (l *logbook) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	if sight != sightOf {
@@ -342,6 +343,16 @@ func (l *logbook) SeenSessions(ctx context.Context, handle, cursor string, limit
 	}
 	page, err := l.Sessions(ctx, handle, cursor, limit, fresh)
 	page.Next = "seen/" + page.Next
+	return page, err
+}
+
+func (l *logbook) SessionsFor(ctx context.Context, handle, cursor string, limit int, next executordomain.HeadSight,
+	fresh statelog.Freshness) (executordomain.Page, error) {
+	if next != headSight {
+		return executordomain.Page{}, fmt.Errorf("asked for %+v, want %+v", next, headSight)
+	}
+	page, err := l.Sessions(ctx, handle, cursor, limit, fresh)
+	page.Next = "next/" + page.Next
 	return page, err
 }
 
@@ -887,14 +898,22 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	}
 	hereSeenPage, err := here.SeenSessions(ctx, "swe", "c", 5, sightOf, prefix)
 	sameHere(t, "a turn's read of a page", seenPage, hereSeenPage, err)
+	whole(t, "a next turn's bound", headSight)
+	nextPage, err := reads.SessionsFor(ctx, "swe", "c", 5, headSight, prefix)
+	if err != nil || nextPage.Next != "next/c+5" {
+		t.Errorf("a page for a next turn = (%+v, %v), want its bound crossed whole", nextPage, err)
+	}
+	hereNextPage, err := here.SessionsFor(ctx, "swe", "c", 5, headSight, prefix)
+	sameHere(t, "a page for a next turn", nextPage, hereNextPage, err)
 	for _, none := range []executorkeep.EmailSight{{}, {Turn: liveTurn}} {
 		_, one := reads.SeenSession(ctx, "swe", liveTurn, none, sessionLevel)
 		_, many := reads.SeenSessions(ctx, "swe", "c", 5, none, prefix)
 		_, line := reads.SeenHead(ctx, "swe", conversation, executordomain.HeadSight{Emails: none}, linearizable)
+		_, next := reads.SessionsFor(ctx, "swe", "c", 5, executordomain.HeadSight{Emails: none}, prefix)
 		if !errors.Is(one, executordomain.ErrInvalid) || !errors.Is(many, executordomain.ErrInvalid) ||
-			!errors.Is(line, executordomain.ErrInvalid) {
-			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v, %v): on the wire it is a person's",
-				none, one, many, line)
+			!errors.Is(line, executordomain.ErrInvalid) || !errors.Is(next, executordomain.ErrInvalid) {
+			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v, %v, %v): on the wire it is a person's",
+				none, one, many, line, next)
 		}
 	}
 

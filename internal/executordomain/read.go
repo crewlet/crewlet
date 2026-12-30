@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -684,26 +685,58 @@ func (h Head) Absorbs() []string {
 type HeadSight struct {
 	Emails executorkeep.EmailSight `json:"emails,omitzero"`
 
-	// WorksFor is whom the next turn works for, where that has a name.
+	// WorksFor is whom the next turn works for, where that has a name and no outsider's words came with it.
 	WorksFor executorkeep.WorkedFor `json:"works_for,omitzero"`
+
+	// CameWith narrows them to the turns whose work came with the same words from outside the company as the
+	// next one's, which it says by its kind and [executorkeep.WorkedFor.WordsOf], or with none as that has
+	// none. FOR A TURN THAT A MEET STARTS IN ANOTHER CONVERSATION THAN ITS OWN: one that its own conversation
+	// woke has whose words it goes by from what woke it. The zero value is no bound.
+	CameWith executorkeep.WorkedFor `json:"came_with,omitzero"`
 }
 
 // goesOnSQL is a [HeadSight] over a turn's row whose columns are named under table, "" for a statement of
 // one table, and [HeadSight.args] what it is asked with.
 func goesOnSQL(table string) string {
+	kind, words := table+"worked_for_kind", table+"worked_for_words"
+	const outsiders = "'" + string(executorkeep.WorkedForOutsider) + "'"
 	return "(" + executorkeep.SeenSQL(table+"turn_id", table+"emails") + " OR (? <> '' AND " + table + "emails = '" +
-		string(executorkeep.EmailWritten) + "' AND " + table + "worked_for_kind = ? AND " + table + "worked_for = ?))"
+		string(executorkeep.EmailWritten) + "' AND " + kind + " = ? AND " + table + "worked_for = ?))" +
+		" AND (? = '' OR (" + words + " = ? AND (" +
+		"(? = " + outsiders + " AND " + kind + " = " + outsiders + " AND " + words + " NOT IN ('', '" + types.WordsUntold + "'))" +
+		" OR (? <> " + outsiders + " AND " + kind + " NOT IN ('', " + outsiders + ")))))"
 }
 
 func (s HeadSight) args() []any {
-	return append(s.Emails.SeenArgs(), s.WorksFor.Name, string(s.WorksFor.Kind), s.WorksFor.Name)
+	came := string(s.CameWith.Kind)
+	return append(s.Emails.SeenArgs(), s.WorksFor.Name, string(s.WorksFor.Kind), s.WorksFor.Name,
+		came, s.CameWith.WordsOf, came, came)
 }
 
 // Shows is [goesOnSQL] for whoever has the turn itself: one that holds emails, and worked for worked, nil
 // where its end could not say.
 func (s HeadSight) Shows(turn string, emails executorkeep.EmailHeld, worked *executorkeep.WorkedFor) bool {
+	return s.ShowsEmails(turn, emails, worked) && s.cameWith(worked)
+}
+
+// ShowsEmails is [HeadSight.Shows] by what the turn holds of its agent's emails alone.
+func (s HeadSight) ShowsEmails(turn string, emails executorkeep.EmailHeld, worked *executorkeep.WorkedFor) bool {
 	return s.Emails.Shows(turn, emails) || s.WorksFor.Name != "" && emails == executorkeep.EmailWritten &&
 		worked != nil && worked.Kind == s.WorksFor.Kind && worked.Name == s.WorksFor.Name
+}
+
+// cameWith reports whether work for worked came with the words that [HeadSight.CameWith] says. AN OUTSIDER'S
+// OWN WORK IS NOBODY ELSE'S, whose words that has or not, and one of no thread is nobody in particular.
+func (s HeadSight) cameWith(worked *executorkeep.WorkedFor) bool {
+	switch {
+	case s.CameWith.Kind == "":
+		return true
+	case worked == nil || worked.Kind == "" || worked.WordsOf != s.CameWith.WordsOf:
+		return false
+	case s.CameWith.Kind == executorkeep.WorkedForOutsider:
+		return worked.Kind == executorkeep.WorkedForOutsider && worked.WordsOf != "" && worked.WordsOf != types.WordsUntold
+	}
+	return worked.Kind != executorkeep.WorkedForOutsider
 }
 
 // The statements a launch's reads run. Each but the point reads takes a [HeadSight] last, or before its limit.
@@ -1122,7 +1155,7 @@ func (r *Reader) session(ctx context.Context, handle, turn string, sight executo
 			return readErr
 		}
 		out = &one[0]
-		heads, readErr := headsOf(ctx, tx, handle, one, sight)
+		heads, readErr := headsOf(ctx, tx, handle, one, sight, HeadSight{})
 		head = heads[out.ConversationKey]
 		return readErr
 	})
@@ -1145,9 +1178,10 @@ func (r *Reader) session(ctx context.Context, handle, turn string, sight executo
 //
 // One seek per conversation, in the caller's transaction: never a head chosen
 // among the rows in hand, since a conversation's head may be on no page. ONE THAT
-// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of.
+// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of. next is the
+// bound of the turn whose head it is, zero for the conversation's own.
 func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
-	sight executorkeep.EmailSight) (map[string]string, error) {
+	sight executorkeep.EmailSight, next HeadSight) (map[string]string, error) {
 	var out map[string]string
 	for _, s := range sessions {
 		if s.ConversationKey == "" {
@@ -1156,7 +1190,7 @@ func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
 		if _, read := out[s.ConversationKey]; read {
 			continue
 		}
-		head, err := headOf(ctx, tx, handle, s.ConversationKey, HeadSight{})
+		head, err := headOf(ctx, tx, handle, s.ConversationKey, next)
 		if err != nil {
 			return nil, err
 		}
@@ -1212,7 +1246,17 @@ func pageArgs(handle string, after int64, sight executorkeep.EmailSight, limit i
 // skip or repeat a row that moved between two pages.
 func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 	fresh statelog.Freshness) (Page, error) {
-	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, fresh)
+	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, HeadSight{}, fresh)
+}
+
+// SessionsFor is [Reader.Sessions] whose heads are the sessions that a turn which next bounds goes on with, one
+// for each conversation: the newest of one may be a session that turn is not shown.
+func (r *Reader) SessionsFor(ctx context.Context, handle, cursor string, limit int, next HeadSight,
+	fresh statelog.Freshness) (Page, error) {
+	if err := checkSight(next.Emails); err != nil {
+		return Page{}, err
+	}
+	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, next, fresh)
 }
 
 // SeenSessions is [Reader.Sessions] for a turn of the seat, which sees what sight says of its agent's
@@ -1223,11 +1267,11 @@ func (r *Reader) SeenSessions(ctx context.Context, handle, cursor string, limit 
 	if err := checkSight(sight); err != nil {
 		return Page{}, err
 	}
-	return r.sessions(ctx, handle, cursor, limit, sight, fresh)
+	return r.sessions(ctx, handle, cursor, limit, sight, HeadSight{}, fresh)
 }
 
 func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
-	fresh statelog.Freshness) (Page, error) {
+	next HeadSight, fresh statelog.Freshness) (Page, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
 		return Page{}, err
@@ -1291,7 +1335,7 @@ func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int,
 			out.Next = strconv.FormatInt(begun[len(out.Sessions)-1], 10)
 		}
 		var headErr error
-		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight)
+		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight, next)
 		return headErr
 	})
 	if err != nil {

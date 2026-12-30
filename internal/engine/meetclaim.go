@@ -275,8 +275,8 @@ func (h meetHolder) standing(ctx context.Context, seat, given string) (topic mee
 	if answer, found := h.joined(ctx, seat, topic, runs, given); found {
 		return topic, answer, true
 	}
-	if topic.apart { // Its run ended since the call found it at work.
-		return no(meet.ReasonUnavailable)
+	if why := h.keptApart(ctx, seat, topic); why != "" {
+		return no(why)
 	}
 	topic = h.resumed(ctx, seat, topic, runs)
 	if why := h.e.meetMayStart(ctx, topic.conversation, seat); why != "" {

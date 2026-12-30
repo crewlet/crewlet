@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -30,9 +32,9 @@ import (
 const maxSeatSessions = 10
 
 // Sessions is seat's sessions that turn's run may name for a meet, newest first: its runs in
-// flight, then the last it ended that a turn can go on with, one for each conversation. Left
-// out: one a meet of the run's may not be about ([meetSight.opens]), an ended one in a
-// conversation that a run of the seat works in now, and one the run can be told nothing of.
+// flight, then the last it ended that a turn of the meet can go on with, one for each
+// conversation. Left out: one a meet of the run's may not be about ([meetSight.opens]), an ended
+// one in a conversation that a run of the seat works in now, and one the run can be told nothing of.
 func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
 	fail := func(err error) ([]prompts.RunAround, error) {
 		d.count(ctx, runToolList, runFailed, turn.RunID, seat, err)
@@ -58,7 +60,11 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	if err != nil {
 		return fail(err)
 	}
-	ended, err := d.endedSessions(ctx, seat, runs)
+	sight, err := d.engine.meetSight(ctx, seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
+	if err != nil {
+		return fail(err)
+	}
+	ended, err := d.endedSessions(ctx, seat, runs, sight.elsewhere)
 	if err != nil {
 		return fail(err)
 	}
@@ -70,7 +76,6 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 		refs = append(refs, s.WorkItem)
 	}
 	on, tree, items := d.workOf(ctx, caller), d.treeOf(ctx, caller.WorkItem, refs), d.itemsFor(ctx, turn)
-	sight := d.engine.meetSight(ctx, seat, sandbox.CarrierOf(caller))
 	slices.SortFunc(runs, func(a, b sandbox.PendingRun) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
 			return c
@@ -111,17 +116,17 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	return out, nil
 }
 
-// endedSessions is the sessions seat ended that a turn of it can go on with, newest begun
-// first: each the head of its conversation, whose session is kept, in no conversation that
-// one of runs, the seat's own, works in or read a message of. None where the company keeps
-// no session.
-func (d *runsDesk) endedSessions(ctx context.Context, seat string, runs []sandbox.PendingRun) (
-	[]executordomain.Session, error) {
+// endedSessions is the sessions seat ended that a turn of it which next bounds can go on with,
+// newest begun first: each what it goes on with in its conversation, whose session is kept, in no
+// conversation that one of runs, the seat's own, works in or read a message of. None where the
+// company keeps no session.
+func (d *runsDesk) endedSessions(ctx context.Context, seat string, runs []sandbox.PendingRun,
+	next executordomain.HeadSight) ([]executordomain.Session, error) {
 
 	if d.engine.executorSessions == nil || !keepsSessions(d.engine.Company()) {
 		return nil, nil
 	}
-	page, err := d.engine.executorSessions.Sessions(ctx, seat, "", executordomain.MaxPageSize,
+	page, err := d.engine.executorSessions.SessionsFor(ctx, seat, "", executordomain.MaxPageSize, next,
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
 	if err != nil {
 		return nil, err

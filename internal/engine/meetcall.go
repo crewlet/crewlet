@@ -791,7 +791,7 @@ func (e *Engine) publishMeetStart(ctx context.Context, m meet.Meet, caller sandb
 	if err != nil {
 		return err
 	}
-	msg.Conversation, msg.WorkItem = conversation, itemCopy(item)
+	msg = messageOn(msg, m, conversation, item)
 	ev := events.New(m.Start(claim, p.Seat, msg), tracing.TraceOf(ctx))
 	ev.ID = uuid.NewSHA1(m.ID, []byte(types.MeetStartType+":"+p.Seat))
 	ev.Source = caller.AgentHandle

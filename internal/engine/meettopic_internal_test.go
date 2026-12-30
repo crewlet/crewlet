@@ -25,7 +25,8 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// keptSessions is the sessions seats keep on the executor log, newest begun first.
+// keptSessions is the sessions seats keep on the executor log, newest begun first, for a meet's reads
+// and for those of the turns it starts.
 type keptSessions struct {
 	kept []executordomain.Session
 	// taken is, by a turn whose row a later one's end took, that later turn.
@@ -50,8 +51,8 @@ func (k keptSessions) Session(_ context.Context, handle, turn string, _ statelog
 	return executordomain.SessionRead{}, executordomain.ErrNotFound
 }
 
-func (k keptSessions) Sessions(_ context.Context, handle, _ string, _ int, _ statelog.Freshness) (
-	executordomain.Page, error) {
+func (k keptSessions) SessionsFor(_ context.Context, handle, _ string, _ int, next executordomain.HeadSight,
+	_ statelog.Freshness) (executordomain.Page, error) {
 
 	page := executordomain.Page{Heads: map[string]string{}}
 	for _, s := range k.kept {
@@ -59,7 +60,7 @@ func (k keptSessions) Sessions(_ context.Context, handle, _ string, _ int, _ sta
 			continue
 		}
 		page.Sessions = append(page.Sessions, s)
-		if _, headed := page.Heads[s.ConversationKey]; !headed && s.ConversationKey != "" {
+		if _, headed := page.Heads[s.ConversationKey]; !headed && s.ConversationKey != "" && next.Shows(s.Turn, s.Emails, s.WorkedFor) {
 			page.Heads[s.ConversationKey] = s.Turn
 		}
 	}
@@ -77,6 +78,27 @@ func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinc
 		}
 	}
 	return out, k.fails
+}
+
+// SeenHead answers the newest of the conversation that seen shows, and the others of it as told beside that.
+func (k keptSessions) SeenHead(_ context.Context, handle, conversation string, seen executordomain.HeadSight,
+	_ statelog.Freshness) (executordomain.Head, error) {
+
+	var out executordomain.Head
+	for _, s := range k.kept {
+		switch {
+		case s.Handle != handle || s.ConversationKey != conversation || !seen.Shows(s.Turn, s.Emails, s.WorkedFor):
+		case out.Session == nil && s.HasObject():
+			out.Session = &s
+		default:
+			out.Endings = append([]executordomain.Session{s}, out.Endings...)
+		}
+	}
+	return out, k.fails
+}
+
+func (k keptSessions) Head(context.Context, string, string, statelog.Freshness) (executordomain.Head, error) {
+	return executordomain.Head{}, errors.New("a meet and its turns read what they may see alone")
 }
 
 // sessionOn is a session swe keeps, of a turn that ended in conversation on the Worklet task
@@ -280,10 +302,11 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 	}
 }
 
-// answered is what caller's call of in is answered, nothing written and its claim held.
+// answered is what caller's call of in is answered, nothing written and its claim held. ASKED AS A TOOL'S
+// CALL IS, with the ceiling of whoever calls bound to it: the seat's own work, which nothing bounds.
 func (r *meetRig) answered(t *testing.T, caller sandbox.PendingRun, in meetInvite) meetSeatAnswer {
 	t.Helper()
-	c, _, err := r.e.claimedCall(t.Context(), uuid.New(), meetCalling{Turn: caller.TurnID, Summary: "the release plan",
+	c, _, err := r.e.claimedCall(builtin.OutsideAnyTurn(t.Context()), uuid.New(), meetCalling{Turn: caller.TurnID, Summary: "the release plan",
 		Message: "Can we ship on Friday?", Seats: []meetInvite{in}})
 	if err != nil {
 		t.Fatalf("%s's call of %+v: %v", caller.TurnID, in, err)
@@ -303,8 +326,8 @@ func TestAMeetAboutAColleaguesSessionGoesOnInIt(t *testing.T) {
 	t.Parallel()
 	theirs := worklet.ItemConversation("2")
 	r := newMeetRig(t)
-	r.e.executorSessions = keptSessions{kept: []executordomain.Session{
-		sessionOn("old", theirs, "2", executorkeep.WorkedForSeat)}}
+	kept := keptSessions{kept: []executordomain.Session{sessionOn("old", theirs, "2", executorkeep.WorkedForSeat)}}
+	r.e.executorSessions, r.e.executorHeads = kept, kept
 	turns := &heardTurns{}
 	r.e.backends.Queue.AddPublishListener(turns.hear(func() {}))
 	var mu sync.Mutex
@@ -356,8 +379,8 @@ func TestAMeetAboutAColleaguesSessionGoesOnInIt(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(said) != 1 || !onTheirs(said[0].Conversation, said[0].WorkItem) {
-		t.Errorf("the later message reaches swe as %+v, want one about its session's work", said)
+	if len(said) != 1 || !onTheirs(said[0].Conversation, said[0].WorkItem) || !said[0].Elsewhere {
+		t.Errorf("the later message reaches swe as %+v, want one about its session's work, elsewhere than the meet's", said)
 	}
 }
 

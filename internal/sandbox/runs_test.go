@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -524,6 +525,30 @@ func TestARunIsCarriedAsWhateverHandedItOnPinIncluded(t *testing.T) {
 			if held[0] != iam.GrantWorklet {
 				t.Errorf("%s: editing the carrier's pin edited the run's, now %v", name, held)
 			}
+		}
+	}
+}
+
+// WORK THAT NOBODY KNOWS WHO WOKE IS A STRANGER'S WHERE IT IS JUDGED BY WHAT IT MAY HAVE, though the run is carried on
+// as its seat's own; one that anything names somebody for is theirs, as it is carried.
+//
+// Mutation: answer [sandbox.CarrierOf] for every run, or the ceiling before what the run was handed on by.
+func TestAStrangersRunIsJudgedAsAStrangers(t *testing.T) {
+	t.Parallel()
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	lead := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lead"}
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want *types.WorkingFor
+	}{
+		"one a stranger woke":     {sandbox.PendingRun{AgentHandle: "swe", CeilingKind: authz.CeilingStranger}, stranger},
+		"one nobody woke":         {sandbox.PendingRun{AgentHandle: "swe"}, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe"}},
+		"one its requester woke":  {sandbox.PendingRun{AgentHandle: "swe", Requester: "lead", CeilingKind: authz.CeilingRequester}, lead},
+		"one handed on to it":     {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: lead, CeilingKind: authz.CeilingStranger}, lead},
+		"one of a run without id": {sandbox.PendingRun{}, nil},
+	} {
+		if got := sandbox.WorksFor(tc.run); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s works for %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

@@ -41,8 +41,8 @@ type EndedSinceAsk struct {
 	// where no brief of it told any.
 	Briefed int64
 
-	// Seen is which turns the run's own is told of, by what they hold of the agent's emails
-	// ([HeadSight]). One that it doesn't show is not counted either.
+	// Seen is which turns the run's own is told of ([HeadSight]). One that it doesn't show is not
+	// counted either.
 	Seen HeadSight
 }
 
@@ -96,12 +96,12 @@ const (
 		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 
 	// emailsStatement and takenEmailsStatement are what one of them holds of its agent's emails and whom it
-	// worked for, on its row and once a later turn's end took that.
+	// worked for with whose words, on its row and once a later turn's end took that.
 	emailsStatement = `
-		SELECT emails, worked_for_kind, worked_for
+		SELECT emails, worked_for_kind, worked_for, worked_for_words
 		FROM executor_sessions INDEXED BY ` + sessionKey + ` WHERE agent_handle = ? AND turn_id = ?`
 	takenEmailsStatement = `
-		SELECT emails, worked_for_kind, worked_for
+		SELECT emails, worked_for_kind, worked_for, worked_for_words
 		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 )
 
@@ -216,7 +216,7 @@ func shows(ctx context.Context, tx *sql.Tx, seen HeadSight, handle, turn string)
 			held   executorkeep.EmailHeld
 			worked executorkeep.WorkedFor
 		)
-		err := tx.QueryRowContext(ctx, statement, handle, turn).Scan(&held, &worked.Kind, &worked.Name)
+		err := tx.QueryRowContext(ctx, statement, handle, turn).Scan(&held, &worked.Kind, &worked.Name, &worked.WordsOf)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			continue

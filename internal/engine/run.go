@@ -4127,6 +4127,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// runner freezes it, and the head the first launch continues and freezes for
 	// its relaunches. No launch reads it again.
 	conversation := e.readConversation(ctx, company, req, turnIdentity.Context, tel.boundary)
+	if err := conversation.goesOnFromNothing(req); err != nil {
+		return turn.Result{}, err
+	}
 	conversation.emails = conversation.emails.With(tel.emails)
 	// AND WHAT IT BRINGS THE TURN IS IN EVERY PROMPT FROM HERE, so each of its records says so.
 	tel.emails = conversation.emails

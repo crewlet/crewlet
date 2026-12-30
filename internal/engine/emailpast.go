@@ -44,6 +44,11 @@ func (e *Engine) emailSight(ctx context.Context, turn *turnctx.Turn) executorkee
 
 // goesOnWithRun is [Engine.goesOnWith] for run's turn, off its row.
 func (e *Engine) goesOnWithRun(ctx context.Context, run sandbox.PendingRun) executordomain.HeadSight {
+	return headSight(e.emailSight(ctx, e.turnOfRow(run)), run)
+}
+
+// turnOfRow is run's turn off its row, as far as the decision who sees its agent's emails reads it.
+func (e *Engine) turnOfRow(run sandbox.PendingRun) *turnctx.Turn {
 	turn := &turnctx.Turn{RunID: run.TurnID, ConversationKey: run.ConversationKey, Requester: run.Requester,
 		RequesterLogin: run.RequesterLogin, RequesterApps: run.RequesterApps, WorkingFor: run.WorkingFor}
 	if company := e.Company(); company != nil && company.Org != nil {
@@ -52,7 +57,7 @@ func (e *Engine) goesOnWithRun(ctx context.Context, run sandbox.PendingRun) exec
 	if run.CeilingKind == authz.CeilingStranger { // who sent its wake is on no row, but that nobody knows them is
 		turn.Senders = []types.CanonicalIdentity{{}}
 	}
-	return headSight(e.emailSight(ctx, turn), run)
+	return turn
 }
 
 // goesOnWith is which turns of its conversation turn goes on with, and is told of.
@@ -60,13 +65,25 @@ func (e *Engine) goesOnWith(ctx context.Context, turn *turnctx.Turn) executordom
 	return headSight(e.emailSight(ctx, turn), asRun(turn, turn.Handle()))
 }
 
-// headSight is what a turn goes on with that sees emails and works for whom run does.
+// headSight is what a turn goes on with that sees emails and works for whom run does. WHERE AN OUTSIDER'S WORDS CAME
+// WITH ITS WORK it sees their conversation at most, so not what its agent wrote to somebody else for the same either.
 func headSight(emails executorkeep.EmailSight, run sandbox.PendingRun) executordomain.HeadSight {
 	out := executordomain.HeadSight{Emails: emails}
-	if _, worked := sandbox.WorkedOn(run); worked != nil && worked.Name != "" {
+	if _, worked := sandbox.WorkedOn(run); worked != nil && worked.Name != "" && worked.WordsOf == "" {
 		out.WorksFor = executorkeep.WorkedFor{Kind: worked.Kind, Name: worked.Name}
 	}
 	return out
+}
+
+// goesOnElsewhere is seen for a turn that a meet starts for run's work in another conversation than its own: only from
+// work that came with the same words from outside the company ([executordomain.HeadSight.CameWith]).
+func goesOnElsewhere(seen executordomain.HeadSight, run sandbox.PendingRun) executordomain.HeadSight {
+	// One past what an end records goes on from nothing, as an outsider's of no thread does.
+	seen.CameWith = executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}
+	if _, worked := sandbox.WorkedOn(run); worked != nil {
+		seen.CameWith = executorkeep.WorkedFor{Kind: worked.Kind, WordsOf: worked.WordsOf}
+	}
+	return seen
 }
 
 // holdEmails says on run's row that it holds held too ([builtin.EmailPast.Holds]).
