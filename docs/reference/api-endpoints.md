@@ -3060,7 +3060,9 @@ history attached.
 `force` drops the block immediately without waiting for the third-party app,
 answers `200`, and is the way out of a teardown that can never succeed (a
 revoked credential, an instance that is gone). The operator is saying they
-will remove what the third-party app holds themselves. A forced disconnect may
+will remove what the third-party app holds themselves. Every value kept for an
+agent stays, an ID beside its secret too, so reconnecting and turning the agent on
+restores it; what a check read for the company is deleted. A forced disconnect may
 carry `If-Match` naming the revision it was decided on; one the configuration
 has moved past is `412 revision_advanced`, with nothing dropped. That is the
 status `/config` answers the same header with; a connect, whose base is the
@@ -3089,7 +3091,9 @@ for a disconnect to decide. `crewlet secrets unset` is the deliberate path.
 The list is computed once, before the request splits, because every name is
 derived from a `${VAR}` in the company document, which both paths end by
 removing. It covers each seat's own credential too (the token a pass minted
-under the seat's own name). The dashboard shows the list rather than closing.
+under the seat's own name) and, on the `force` path, every secret the engine kept
+for the connection, one that no form shows too. The dashboard shows the list rather
+than closing.
 
 > **A connection to a module takes what was kept for it along**: the secrets the
 > engine made and every agent's own are deleted, so only the company's own are

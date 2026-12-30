@@ -249,36 +249,29 @@ func linkOf(v setup.Verdict) string {
 	return ""
 }
 
-// left is what a teardown would have deleted with the connection, by name: what
-// the engine kept for it, and all that is its agents'. named is the secrets among
-// them, which work at the app until somebody revokes them there. The rest is in
-// plain: what a check found, an ID say, which nobody needs to clean up by.
-func (s ToolState) left() (named, plain []string) {
+// left is what no teardown takes, by name: what the engine kept for the connection
+// and for its agents. named is what works at the app until somebody revokes it there.
+// found is what a check read for the company, an ID say, which the next connection
+// reads again.
+//
+// AN AGENT'S IS NEVER GIVEN UP: its account stays, to be turned on again, and an ID
+// there is half of what it signs in with. Without it the app would have to make the
+// agent another.
+func (s ToolState) left(read connection.Lookup) (named, found []string) {
 	if s.Module == nil {
 		return nil, nil
 	}
-	add := func(kept []connection.Kept) {
-		for _, k := range kept {
-			switch {
-			case !k.Present:
-			// ONLY A VALUE THAT IS NEITHER SECRET NOR MADE IS ANSWERED ([connection.Kept]).
-			case k.Value != "":
-				plain = append(plain, k.SecretName)
-			default:
-				named = append(named, k.SecretName)
-			}
-		}
-	}
-	add(s.Module.Kept)
+	named, found = s.Module.of.Left("", read)
 	for _, seat := range s.Seats {
-		add(seat.Module.Kept)
+		works, _ := s.Module.of.Left(seat.Handle, read)
+		named = append(named, works...)
 		for _, r := range seat.Requirements {
 			if r.SealedOnly && r.Present {
 				named = append(named, r.SecretName)
 			}
 		}
 	}
-	return named, plain
+	return named, found
 }
 
 // installed is the module the state is of a connection to, "" for a surface this
