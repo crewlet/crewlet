@@ -3,6 +3,7 @@ package jetstream
 import (
 	"errors"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -167,6 +168,69 @@ func TestAStreamsSizeChangesAlone(t *testing.T) {
 	if _, err := q.FleetStream(t.Context(), "CREWLET_NOT_THERE"); !errors.Is(err, jetstream.ErrStreamNotFound) {
 		t.Errorf("a stream that isn't there: %v, want %v", err, jetstream.ErrStreamNotFound)
 	}
+}
+
+// A STREAM IS EMPTIED AS FAR AS SOMEBODY SAYS, however late the request arrives: what it got after that stays. How far that is shows in the oldest message
+// that it still holds, which is the next one to come where it holds none. One that was made anew and never got as many goes on behind them, so that nobody
+// empties it for ever.
+//
+// Mutations: take away all there is; leave the last of what was meant; say that a stream which holds nothing begins where it began; ask for the message after
+// the last that there can be, which reads as all of them.
+func TestAStreamIsEmptiedAsFarAsSomebodySays(t *testing.T) {
+	t.Parallel()
+	q := sizedFileQueue(t)
+	const name = "CREWLET_PROBE_LOG"
+	spec := budgetLog(name, 1<<20)
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	log, err := q.DomainLog(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gets := func(messages int) {
+		t.Helper()
+		for range messages {
+			if _, _, err := log.Append(t.Context(), strings.TrimSuffix(spec.Subjects[0], ">")+"a", "", nil, []byte("one more")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	holds := func(first, last uint64) {
+		t.Helper()
+		if s, err := q.FleetStream(t.Context(), name); err != nil || s.First != first || s.Last != last || (s.Bytes == 0) != (first > last) {
+			t.Errorf("the stream is told as %+v (%v), want it to hold %d to %d", s, err, first, last)
+		}
+	}
+	empties := func(through uint64) {
+		t.Helper()
+		if err := q.EmptyStream(t.Context(), name, through); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds(1, 0)
+	gets(5)
+	holds(1, 5)
+	empties(0)
+	holds(1, 5)
+	empties(3)
+	holds(4, 5)
+	gets(1)
+	empties(5)
+	holds(6, 6)
+	empties(6)
+	holds(7, 6)
+	gets(2)
+	empties(6) // One that nobody answered, and that arrives once more.
+	holds(7, 8)
+	if err := q.EmptyStream(t.Context(), name, math.MaxUint64); err == nil {
+		t.Error("it is emptied through a message that no stream ever gets")
+	}
+	holds(7, 8)
+	empties(20)
+	holds(21, 20)
+	gets(1)
+	holds(21, 21)
 }
 
 // WHAT THE BROKER HAS LEFT ONCE A STREAM HAS ANOTHER SIZE is less by what that adds, and no more than what the stream holds
