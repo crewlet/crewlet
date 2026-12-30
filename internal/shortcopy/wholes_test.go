@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -316,33 +317,49 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 	}
 }
 
-// A START EMPTIES A SHORT COPY OF A STREAM WHOSE BLOCKS WERE KEPT AS NOBODY COULD TELL OF THEM. One look sets two such sets aside, the
-// blocks that the server dropped and what may lack letters, and neither is a refill that came out short. Both stay beside the old copy.
+// A START EMPTIES A SHORT COPY AFTER ORDINARY RESTARTS OF ITS LEADER TOO. Each restart leaves the blocks that the bucket's members
+// compacted meanwhile set aside, and none of them is a refill that came out short, however many there are. They stay beside the old copy.
 //
 // Mutation: count them among the tries.
-func TestAStartEmptiesACopyBesideUntoldBlocks(t *testing.T) {
+func TestAStartEmptiesACopyAfterOrdinaryRestarts(t *testing.T) {
 	t.Parallel()
-	m, own, storeDir, msgs := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks = true })
-	next := noon.Add(lookEvery)
-	if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
+	m, own, storeDir, msgs := wholeSince(t, func(c *streamCopy) { c.replaces = true })
+	at := noon
+	for i, restart := range []struct{ of, leads string }{{"b", "c"}, {"c", "b"}} {
+		at = at.Add(lookEvery)
+		old, written := filepath.Join(msgs, fmt.Sprintf("%d.blk", i+1)), filepath.Join(msgs, fmt.Sprintf("%d.blk", i+3))
+		if err := errors.Join(os.Remove(old), os.WriteFile(written, []byte("new"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		since, wrote := at.Add(-time.Second), func(c *streamCopy) { c.last += 100 }
+		own["S"] = with(own["S"], wrote)
+		looks(t, m, own, func(member string, said *report) {
+			said.copies = copies(with(said.copies["S"], func(c *streamCopy) {
+				if wrote(c); member == restart.of {
+					c.server = fmt.Sprintf("%s%d", member, i+2)
+				}
+				c.ledSince = since
+			}), member == restart.leads)
+		}, at)
+		at = at.Add(lookEvery)
+		looks(t, m, own, nil, at)
+		if kept, err := setAsideIn(storeDir, never, at); err != nil || len(kept) != i+1 {
+			t.Fatalf("premise: after %d restarts of the leader set aside are %+v (%v)", i+1, kept, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(msgs, "3.blk")); err != nil { // While this member is stopped.
 		t.Fatal(err)
 	}
-	read := func(c *streamCopy) { c.msgs, c.first = 90, 101 } // Ten letters of the other block too.
-	own["S"] = with(own["S"], read)
-	m.w.ns = reads{leaders: map[string]string{"r": "c"}} // Another member leads the reader, so what it read isn't known.
-	looks(t, m, own, func(member string, said *report) {
-		said.copies = copies(with(said.copies["S"], read), member == "b")
-	}, next)
-	kept, err := setAsideIn(storeDir, never, next)
-	if err != nil || len(kept) != 2 || kept[0].Outcome != outcomeUntold || kept[1].Outcome != outcomeUntold {
-		t.Fatalf("premise: one look sets aside %+v (%v), want the dropped block, and what may lack letters", kept, err)
+	kept, err := setAsideIn(storeDir, never, at)
+	if err != nil {
+		t.Fatal(err)
 	}
 	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, kept,
-		map[string]found{"S": {may: true, leader: leader(held("b", 200, 1, 200))}}, next.Add(lookEvery))
+		map[string]found{"S": {may: true, leader: leader(held("b", 200, 1, 400))}}, at.Add(lookEvery))
 	if len(left) > 0 || there(msgs) {
 		t.Errorf("left short: %+v; its blocks are still there: %t", left, there(msgs))
 	}
-	if now, err := setAsideIn(storeDir, never, next.Add(lookEvery)); err != nil || len(now) != 3 {
+	if now, err := setAsideIn(storeDir, never, at.Add(lookEvery)); err != nil || len(now) != 3 {
 		t.Errorf("set aside are %+v (%v), want the emptied copy beside the two", now, err)
 	}
 }
