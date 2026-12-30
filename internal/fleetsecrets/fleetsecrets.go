@@ -916,17 +916,17 @@ func (e *Estate) Swap(ctx context.Context, name, value string, version uint64, b
 	return wrote, nil
 }
 
-// Delete removes one of the engine's own rows, reporting whether one was
-// there. Only the engine's view deletes an engine row: the operator's
-// [Store.Unset] refuses every reserved name.
-func (e *Estate) Delete(ctx context.Context, name string) (bool, error) {
+// DeleteAt removes one of the engine's own rows where it is still at version,
+// what [Estate.Held] read, reporting whether it was. Only the engine's view
+// deletes an engine row: the operator's [Store.Unset] refuses every reserved name.
+func (e *Estate) DeleteAt(ctx context.Context, name string, version uint64) (bool, error) {
 	if e == nil {
 		return false, secrets.ErrNoKeyring
 	}
 	if err := secrets.CheckEstateName(name); err != nil {
 		return false, err
 	}
-	removed, err := e.store.fleet.DeleteSecret(ctx, name)
+	removed, err := e.store.fleet.DeleteSecretAt(ctx, name, version)
 	if err != nil {
 		return false, fmt.Errorf("fleetsecrets: delete %s: %w", displayName(name), err)
 	}

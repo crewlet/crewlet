@@ -705,17 +705,21 @@ func TestAnEngineRowIsRewrittenOnlyAtTheVersionItWasReadAt(t *testing.T) {
 		secrets.SourceMCPSignIn, clock); err != nil || wrote {
 		t.Fatalf("a swap at a version that moved wrote=%t (%v), want a lost race", wrote, err)
 	}
-	if held, _, err := estate.Held(t.Context(), name); err != nil || held.Value != "grant-2" {
+	held, _, err := estate.Held(t.Context(), name)
+	if err != nil || held.Value != "grant-2" {
 		t.Errorf("after the lost race the row reads %q (%v), want the first swap's", held.Value, err)
 	}
-	if removed, err := estate.Delete(t.Context(), name); err != nil || !removed {
-		t.Fatalf("Delete: (%v, %v)", removed, err)
+	if removed, err := estate.DeleteAt(t.Context(), name, first.Version); err != nil || removed {
+		t.Errorf("a delete at a version that moved removed=%t (%v), want a lost race", removed, err)
+	}
+	if removed, err := estate.DeleteAt(t.Context(), name, held.Version); err != nil || !removed {
+		t.Fatalf("DeleteAt: (%v, %v)", removed, err)
 	}
 	if wrote, err := estate.Swap(t.Context(), name, "grant-3", first.Version+1, nodeA,
 		secrets.SourceMCPSignIn, clock); err != nil || wrote {
 		t.Errorf("a swap over a deleted row wrote=%t (%v), want a lost race", wrote, err)
 	}
-	if removed, err := estate.Delete(t.Context(), name); err != nil || removed {
+	if removed, err := estate.DeleteAt(t.Context(), name, held.Version); err != nil || removed {
 		t.Errorf("deleting an absent row reported removed=%t (%v)", removed, err)
 	}
 }
@@ -861,7 +865,7 @@ func TestAnOAuthGrantIsUnreachableFromTheOperatorsView(t *testing.T) {
 	}
 	s, _ := fleetStore(t, ring(t, "k1"))
 	for _, other := range []string{"GITLAB_TOKEN", "iamx/x", "mcp//refresh", "integration//refresh"} {
-		if _, err := s.Estate().Delete(t.Context(), other); !errors.Is(err, secrets.ErrInvalidName) {
+		if _, err := s.Estate().DeleteAt(t.Context(), other, 1); !errors.Is(err, secrets.ErrInvalidName) {
 			t.Errorf("the engine's view deleted %q (%v)", other, err)
 		}
 	}
