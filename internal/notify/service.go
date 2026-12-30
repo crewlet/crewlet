@@ -815,6 +815,12 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		meta = map[string]string{}
 	}
 	meta[RecipientField] = party.Handle
+	// THE WAKE'S SENDER IS THE ACCOUNT THAT ACTED ([CausedBy]), and a name that
+	// the parser gave in its place is kept as the label it is.
+	by := CausedBy(r.Sender, meta)
+	if name := strings.TrimSpace(r.Sender); name != "" && name != by && meta[ActorNameField] == "" {
+		meta[ActorNameField] = name
+	}
 	r.Metadata = meta
 	// THE WAKE'S OWN FENCE TOKEN, minted here because this is where the
 	// trigger is built and no turn exists yet to lend one: the body is
@@ -827,7 +833,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		NotificationSource: r.Source,
 		SourceEventType:    r.EventType,
 		Agent:              party.AgentID.String(),
-		Sender:             CausedBy(r.Sender, r.Metadata),
+		Sender:             by,
 		SenderName:         senderName(reg, r.Inbound),
 		Writer:             r.Writer,
 		SentFor:            r.SentFor,

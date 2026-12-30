@@ -155,6 +155,20 @@ func (h *harness) inbox(t *testing.T, handle string) []*events.Event {
 	return h.settled(t, inbox(handle))
 }
 
+// woken is the one wake that a delivery parsed as r makes for the seat it is for.
+func (h *harness) woken(t *testing.T, r notify.Routed) *events.Event {
+	t.Helper()
+	h.parser.out = []notify.Routed{r}
+	if got := h.svc.Handle(t.Context(), delivery("tracker")); got.Outcome != queue.OutcomeAck {
+		t.Fatalf("Handle = %+v, want an ack", got)
+	}
+	woken := h.inbox(t, r.To.Handle)
+	if len(woken) != 1 {
+		t.Fatalf("%s was woken %d times, want once", r.To.Handle, len(woken))
+	}
+	return woken[0]
+}
+
 // quiet asserts a topic carried nothing, read the moment Handle has returned.
 //
 // NO WAIT, because nothing is left in flight to wait for. Handle publishes
@@ -420,18 +434,35 @@ func TestATurnIsTitledWithWhoeverCausedIt(t *testing.T) {
 			if tc.actor != "" {
 				r.Metadata[notify.ActorField] = tc.actor
 			}
-			h.parser.out = []notify.Routed{r}
-			if got := h.svc.Handle(t.Context(), delivery("tracker")); got.Outcome != queue.OutcomeAck {
-				t.Fatalf("Handle = %+v, want an ack", got)
-			}
-			woken := h.inbox(t, "engineering-lead")
-			if len(woken) != 1 {
-				t.Fatalf("the seat was woken %d times, want once", len(woken))
-			}
-			if got, want := woken[0].Summary(), "Message from "+tc.titled+": ENG-42"; got != want {
+			if got, want := h.woken(t, r).Summary(), "Message from "+tc.titled+": ENG-42"; got != want {
 				t.Errorf("the turn is titled %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A WAKE'S SENDER IS THE ACCOUNT THAT ACTED, and what an app calls them stands beside it as a label
+// ([notify.ActorNameField]): the one that the parser gave, else a name that it gave as the sender.
+func TestAWakesSenderIsTheAccountWithItsNameBesideIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ sender, actor, named, account, label string }{
+		{sender: "Tom", actor: "acct-tom", account: "acct-tom", label: "Tom"},
+		{sender: "Tom", actor: "acct-tom", named: "Tom Reyes", account: "acct-tom", label: "Tom Reyes"},
+		{sender: "acct-tom", actor: "acct-tom", account: "acct-tom"},
+		{sender: "acct-tom", account: "acct-tom"},
+		{actor: "acct-tom", account: "acct-tom"},
+	} {
+		r := to(notify.Recipient{Handle: "engineering-lead"}, "please look")
+		r.Sender = tc.sender
+		for key, value := range map[string]string{notify.ActorField: tc.actor, notify.ActorNameField: tc.named} {
+			if value != "" {
+				r.Metadata[key] = value
+			}
+		}
+		n, _ := events.DataAs[*types.ExternalNotification](newService(t, nil).woken(t, r))
+		if n.Sender != tc.account || n.Metadata[notify.ActorNameField] != tc.label {
+			t.Errorf("%+v: the wake is from %q, called %q", tc, n.Sender, n.Metadata[notify.ActorNameField])
+		}
 	}
 }
 

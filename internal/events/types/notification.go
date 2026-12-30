@@ -146,8 +146,8 @@ type ExternalNotification struct {
 	SourceEventType    string `json:"source_event_type"`
 	Agent              string `json:"agent_id"`
 	// Sender is the one id of whoever caused it, in its source's namespace
-	// (notify.CausedBy): an account, never the name its owner goes by there, or
-	// the actor a first-party record names.
+	// (notify.CausedBy): an account, or the actor a first-party record names.
+	// What an app calls them is a label in Metadata (notify.ActorNameField).
 	Sender string `json:"sender"`
 	// SenderName is the name the company knows them by (a seat's name on the
 	// chart), resolved where the wake is built, and empty for anybody it
