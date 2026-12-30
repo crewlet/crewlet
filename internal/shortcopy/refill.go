@@ -109,7 +109,7 @@ type mender struct {
 }
 
 func newMender(w *Watch) *mender {
-	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{},
+	return &mender{w: w, tried: map[string]try{}, lowered: map[string]time.Time{}, untold: map[string][]*aside{},
 		short: map[string]time.Time{}, ends: ends{map[string]uint64{}, map[string]uint64{}}}
 }
 

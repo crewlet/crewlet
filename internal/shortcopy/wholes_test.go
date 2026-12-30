@@ -285,6 +285,9 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 		}
 		at := next.Add(3 * lookEvery)
 		m.renews(t.Context(), own, at)
+		if got := m.w.Kept().Streams; got > 0 && full != nil {
+			t.Errorf("%s: the look that let all go has %d streams in the report still", name, got)
+		}
 		if _, err := m.keep(t.Context(), own, at); err != nil {
 			t.Fatal(err)
 		}

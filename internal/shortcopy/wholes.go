@@ -63,8 +63,10 @@ type wholes struct {
 	first map[string]firstWhole
 	// settled is the sets that end at their look ([lastwhole.Sets.Settle]).
 	settled map[string]bool
-	// counted is when the blocks that are kept were last counted, and failed whether the last look couldn't renew a set.
+	// counted is when the blocks that are kept were last read and counted, owes what those set aside were owed then ([gapsOwed]), and
+	// failed whether the last look couldn't renew a set.
 	counted time.Time
+	owes    int64
 	failed  bool
 	// needs is what the volume has to have free, by what [Watch.LeaveFree] was told at weighed, and wanted
 	// what a copy that is to be refilled found missing since the last look ([Watch.lacksRoom]).
@@ -94,11 +96,12 @@ func blocksAt(storeDir string) func(stream string) string {
 	return func(stream string) string { return filepath.Join(streamDir(storeDir, stream), blocksDir) }
 }
 
-// roomOn is what the volume of storeDir has for the sets where others need leave of it.
-func roomOn(storeDir string, leave int64) (lastwhole.Way, error) {
-	is, err := machine.StatVolume(storeDir)
-	gaps, unread := gapsIn(storeDir)
-	return lastwhole.Way{Free: is.Available, Used: int64(is.Blocks-is.Free) * is.Block, Leave: leave, Live: blocksAt(storeDir), First: gaps}, errors.Join(err, unread)
+// roomOn is what the volume of storeDir has for the sets where others need leave of it, and owes what the blocks set aside that
+// go before any of them ([gapsIn]) are owed.
+func roomOn(storeDir string, leave, owes int64) (lastwhole.Way, error) {
+	free, err := machine.FreeBytes(storeDir)
+	return lastwhole.Way{Free: free, Leave: leave, Live: blocksAt(storeDir), Owes: owes,
+		First: func() ([]lastwhole.Extra, error) { return gapsIn(storeDir) }}, err
 }
 
 // copiesBlocks has the sets outlast the start of this member's server, as far as the volume has room for them beside it and leave
@@ -106,8 +109,9 @@ func roomOn(storeDir string, leave int64) (lastwhole.Way, error) {
 func copiesBlocks(storeDir string, leave int64) {
 	log := logging.Get("shortcopy")
 	var did lastwhole.Started
-	way, err := roomOn(storeDir, leave)
-	if err == nil {
+	owes, err := gapsOwed(storeDir)
+	way, unread := roomOn(storeDir, leave, owes)
+	if err = errors.Join(err, unread); err == nil {
 		logOf := func(group string) string { return GroupDir(storeDir, group) }
 		did, err = lastwhole.BeforeStart(storeDir, way, logOf)
 		blocks, bytes, uncopied := gapsOwn(storeDir, logOf)
@@ -197,6 +201,15 @@ func gapsIn(storeDir string) ([]lastwhole.Extra, error) {
 	return out, err
 }
 
+// gapsOwed is what all of them are owed.
+func gapsOwed(storeDir string) (owed int64, err error) {
+	gaps, err := gapsIn(storeDir)
+	for _, gap := range gaps {
+		owed += gap.Owed
+	}
+	return owed, err
+}
+
 // gapsOwn has them outlast the start of this member's server like the sets ([lastwhole.Own]).
 func gapsOwn(storeDir string, logOf func(group string) string) (blocks int, bytes int64, err error) {
 	untold, err := untoldIn(storeDir)
@@ -278,6 +291,7 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 			var bytes int64
 			if bytes, err = m.keepsMissed(stream, was, is, gone.Names, now); bytes > 0 {
 				untold.Streams, untold.Bytes = untold.Streams+1, untold.Bytes+bytes
+				k.counted = time.Time{}
 			}
 		}
 		switch {
@@ -597,6 +611,7 @@ func (m *mender) keepsMissed(stream string, was lastwhole.Copy, is wholeCopy, go
 		}
 		made, bytes = append(made, a), bytes+a.Bytes
 	}
+	m.untold[stream] = append(m.untold[stream], made...)
 	return bytes, nil
 }
 
@@ -619,8 +634,8 @@ func (w *Watch) keepsUntold(stream string, was lastwhole.Copy, names []string, g
 }
 
 // makesRoom has whole sets go, the one that names most first, until the volume has free what others need there and what the
-// rest may still take ([lastwhole.Sets.GiveWay]), so that none of them ever is why somebody lacks room. One of renews that is to
-// go gets no names. Where that isn't enough, what was set aside goes too ([untoldGo]).
+// rest may still take ([lastwhole.Sets.GiveWay]). One of renews that is to go gets no names. Where that isn't enough, what was set
+// aside goes too ([untoldGo]).
 func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCopy, now time.Time) error {
 	w, k := m.w, &m.w.wholes
 	leads := map[string]int64{}
@@ -643,8 +658,12 @@ func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCop
 			k.needs = max(k.needs, roomLeft)
 		}
 	}
-	way, err := roomOn(w.storeDir, max(k.needs, k.wanted))
-	if err != nil {
+	owes, err := k.owes, error(nil)
+	if k.counted.IsZero() {
+		owes, err = gapsOwed(w.storeDir)
+	}
+	way, unread := roomOn(w.storeDir, max(k.needs, k.wanted), owes)
+	if err = errors.Join(err, unread); err != nil {
 		clear(renews) // Nobody can tell whether they fit.
 		return err
 	}
@@ -673,7 +692,10 @@ func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCop
 		went, err = went || more, errors.Join(err, unremoved)
 	}
 	if went {
-		m.untold, k.counted = nil, time.Time{} // Read again by the next look.
+		for stream, all := range m.untold {
+			m.untold[stream] = slices.DeleteFunc(all, func(a *aside) bool { _, gone := os.Stat(a.dir); return errors.Is(gone, fs.ErrNotExist) })
+		}
+		k.counted = time.Time{}
 	}
 	return err
 }
@@ -714,8 +736,10 @@ func (m *mender) counts(now time.Time) {
 		if of, _ := k.sets.Of(stream); of.Lacks {
 			kept.GivenUp++
 		}
-		_, taken, err := lastwhole.Beside(k.sets.Blocks(stream), blocksAt(w.storeDir)(stream))
-		if err == nil && taken > 0 {
+		if !k.at[stream].Equal(now) && k.sets.Read(stream, blocksAt(w.storeDir)(stream)) != nil {
+			continue // The next look that needs it says why.
+		}
+		if taken := k.sets.Taken(stream); taken > 0 {
 			streams[stream], kept.Bytes = true, kept.Bytes+taken
 		}
 	}
@@ -725,10 +749,12 @@ func (m *mender) counts(now time.Time) {
 	if len(m.untold) > 0 {
 		kept.Dirs = append(kept.Dirs, filepath.Join(w.storeDir, AsideDir))
 	}
+	k.owes = 0
 	for stream, all := range m.untold {
 		for i, a := range all {
 			if room, err := a.room(w.storeDir, all[i+1:]); err == nil {
 				kept.Bytes += room.Taken
+				k.owes += room.Owed
 			}
 			streams[stream] = true
 			if goes := a.goes(now); goes.After(kept.Goes) {

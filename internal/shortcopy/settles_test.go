@@ -333,6 +333,9 @@ func TestMessagesThatWentWithoutTheirBlockAreKept(t *testing.T) {
 		if got := contentOf(t, filepath.Join(dir, "3.blk")); slices.Contains(c.kept, "3.blk") && got != "two" {
 			t.Errorf("%s: its last block is %q, want it as at the look", name, got)
 		}
+		if got := m.w.Kept().Streams; got != 1 {
+			t.Errorf("%s: the look that set it aside has %d streams in the report, want it at once", name, got)
+		}
 		if _, err := m.keep(t.Context(), own, at); err != nil {
 			t.Fatal(err)
 		}
@@ -358,7 +361,7 @@ func gapOf(t *testing.T, storeDir string, at time.Time, blocks ...string) *aside
 // the least likely to hold what somebody misses. It costs the size of its blocks while the server has them, like a set, and a
 // file that another has too is nobody's twice.
 //
-// Mutation: give a set up first; give all of them up; or count a block for each that names it.
+// Mutation: give a set up first; give all of them up; count a block for each that names it; or owe them nothing between two counts.
 func TestWhatWentWithoutItsBlockGivesWayFirst(t *testing.T) {
 	t.Parallel()
 	m, own, storeDir, msgs := wholeSince(t, nil)
@@ -370,16 +373,26 @@ func TestWhatWentWithoutItsBlockGivesWayFirst(t *testing.T) {
 		}
 	}
 	says("while the server has all of it", 0)
-	is, err := roomOn(storeDir, 0)
+	is, err := roomOn(storeDir, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gaps, err := is.First()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var owed []int64
-	for _, gap := range is.First {
+	for _, gap := range gaps {
 		owed = append(owed, gap.Owed)
 	}
 	if !slices.Equal(owed, []int64{6, 3}) {
 		t.Errorf("the volume owes them %d, want the size of the blocks, the oldest first", owed)
+	}
+	if _, err := m.keep(t.Context(), own, noon.Add(lookEvery)); err != nil {
+		t.Fatal(err)
+	}
+	if m.counts(noon.Add(lookEvery)); m.w.wholes.owes != 9 {
+		t.Errorf("the looks until the next count go by %d bytes owed to them, want 9", m.w.wholes.owes)
 	}
 	if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
 		t.Fatal(err)
@@ -398,16 +411,13 @@ func TestWhatWentWithoutItsBlockGivesWayFirst(t *testing.T) {
 		}
 		return out
 	}
-	if is, err = roomOn(storeDir, 0); err != nil {
-		t.Fatal(err)
-	}
-	is.Leave, is.Used = 100, 1<<40
+	is.Leave = 100
 	is.Free = is.Leave + 6 - 1 // The set and the older one each name a block of three bytes that the server has.
 	if given, err := sets.GiveWay(is); err != nil || given.First != 1 || len(given.Streams) > 0 || !slices.Equal(there(), []string{filepath.Base(newer.dir)}) {
 		t.Errorf("short of the room for one, %+v goes (%v), and %q stay, want the older one gone alone", given, err, there())
 	}
 	m.w.LeaveFree(func() (int64, error) { return 1 << 62, nil })
-	looks(t, m, own, nil, noon.Add(lookEvery))
+	looks(t, m, own, nil, noon.Add(2*lookEvery))
 	if left := there(); len(left) > 0 || len(inside(t, sets.Blocks("S"))) > 0 {
 		t.Errorf("with no room at all %q stay, and the set has %q", left, inside(t, sets.Blocks("S")))
 	}

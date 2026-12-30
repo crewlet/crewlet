@@ -138,6 +138,8 @@ func (c Copy) Dense() bool { return c.Messages == 0 || c.Messages == c.Last-c.Fi
 type Sets struct {
 	dir string
 	of  map[string]Copy
+	// sizes is what each took of the volume when that was read last.
+	sizes map[string]sizes
 	// noted is whether the disk says all this.
 	noted bool
 }
@@ -145,7 +147,7 @@ type Sets struct {
 // Open reads what the last run noted of the sets below storeDir. One without a note is a set all
 // the same, of a [Copy] that is zero.
 func Open(storeDir string) (*Sets, error) {
-	s := &Sets{dir: filepath.Join(storeDir, Dir), of: map[string]Copy{}, noted: true}
+	s := &Sets{dir: filepath.Join(storeDir, Dir), of: map[string]Copy{}, sizes: map[string]sizes{}, noted: true}
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -307,6 +309,7 @@ func (s *Sets) Renew(stream string, c Copy, live string, gone Gone) error {
 		return fmt.Errorf("lastwhole: keep the blocks of stream %s: %w", stream, err)
 	}
 	s.of[stream], s.noted = c, false
+	s.sizes[stream] = sizes{named: c.Bytes, has: c.Bytes} // The server's own, all of them.
 	return nil
 }
 
@@ -469,6 +472,7 @@ func (s *Sets) GiveUp(stream string, c Copy) error {
 	}
 	c.Lacks, c.Block, c.Length, c.Bytes = true, "", 0, 0
 	s.of[stream], s.noted = c, false
+	delete(s.sizes, stream)
 	return nil
 }
 
@@ -478,6 +482,7 @@ func (s *Sets) Drop(stream string) error {
 		return fmt.Errorf("lastwhole: remove the kept names of stream %s: %w", stream, err)
 	}
 	delete(s.of, stream)
+	delete(s.sizes, stream)
 	s.noted = false
 	return nil
 }

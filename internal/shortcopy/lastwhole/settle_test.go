@@ -12,7 +12,7 @@ import (
 
 // way is a volume with free bytes left, of which others need leave.
 func (s store) way(free, leave int64) Way {
-	return Way{Free: free, Used: 1 << 40, Leave: leave, Live: func(string) string { return s.live }}
+	return Way{Free: free, Leave: leave, Live: func(string) string { return s.live }}
 }
 
 // A SET ENDS WHERE THE COPY ENDED AT ITS LOOK. The server notes in the last block what a short leader had it drop, so with a
@@ -96,8 +96,9 @@ func TestANameCostsItsBlocksSizeBeforeTheServerDropsIt(t *testing.T) {
 		{"less than the leader has", func() {}, 10, Room{Named: 6, Taken: 6, Owed: 2}},
 	} {
 		step.does()
-		if got, err := sets.Room("S", s.live, step.leads); err != nil || got != step.want {
-			t.Errorf("once %s, the set takes %+v (%v), want %+v", step.what, got, err, step.want)
+		s.must(sets.Read("S", s.live))
+		if got := sets.sizes["S"].room(step.leads); got != step.want {
+			t.Errorf("once %s, the set takes %+v, want %+v", step.what, got, step.want)
 		}
 	}
 }
@@ -116,7 +117,7 @@ func setsOf(t *testing.T, sizes map[string]int, dropped ...string) (s store, way
 		}
 	}
 	s.must(sets.Note())
-	return s, func(free, leave int64) Way { return Way{Free: free, Used: 1 << 40, Leave: leave, Live: live} }
+	return s, func(free, leave int64) Way { return Way{Free: free, Leave: leave, Live: live} }
 }
 
 // THE SET THAT NAMES MOST GOES FIRST, and whole, until the rest fits beside what others need: the big streams have snapshots and
@@ -162,6 +163,53 @@ func TestTheBiggestSetsGiveWayFirst(t *testing.T) {
 			if goes := slices.Contains(c.given, stream); of.Lacks != goes || len(names) == 0 != goes {
 				t.Errorf("%s: the set of %s has %q and says %+v, want it given up: %v", name, stream, names, of, goes)
 			}
+		}
+	}
+}
+
+// A LOOK EVERY FEW SECONDS READS NO FILE WHILE THERE IS ROOM by the sizes that were read last, and nothing goes for one that is no
+// longer so: a member that is sent its stream has less free with each block, and is owed less by as much.
+//
+// Mutation: read all at each look; give way by the sizes of then; leave out what goes first; go on by the sizes of
+// before a renewal; or read on once nothing is left to give.
+func TestSetsGiveWayByWhatWasReadLast(t *testing.T) {
+	t.Parallel()
+	s, way := setsOf(t, map[string]int{"LOG": 5000, "MAIL": 200}, "LOG")
+	sets, read := s.open(), 0
+	look := func(name string, free int64, wantRead bool) {
+		t.Helper()
+		w := way(free, 1000)
+		live := w.Live
+		w.Live = func(stream string) string { read++; return live(stream) }
+		read = 0
+		if given, err := sets.GiveWay(w); err != nil || len(given.Streams) > 0 || given.Short || read > 0 != wantRead {
+			t.Errorf("%s: gives up %+v (%v) and reads %d streams, want none given up and any read: %v", name, given, err, read, wantRead)
+		}
+	}
+	look("the first look", 6200, true)
+	look("a few seconds on", 6200, false)
+	s.must(os.WriteFile(filepath.Join(way(0, 0).Live("LOG"), "2.blk"), make([]byte, 4000), 0o600))
+	look("once 4000 bytes of it are written", 2200, true)
+	look("a few seconds after that", 2200, false)
+
+	w := way(2299, 1000)
+	went := 0
+	w.Owes, w.First = 100, func() ([]Extra, error) { return []Extra{{Owed: 100, Go: func() error { went++; return nil }}}, nil }
+	if given, err := sets.GiveWay(w); err != nil || given.First != 1 || went != 1 || len(given.Streams) > 0 {
+		t.Errorf("a byte short of what goes first is owed: gives up %+v (%v), want that alone", given, err)
+	}
+	mail := w.Live("MAIL")
+	s.must(os.WriteFile(filepath.Join(mail, "2.blk"), make([]byte, 300), 0o600), sets.Renew("MAIL", Copy{Group: "G", At: noon}, mail, Gone{}))
+	if given, err := sets.GiveWay(way(2200, 1000)); err != nil || !slices.Equal(given.Streams, []string{"LOG"}) {
+		t.Errorf("once another set names 300 bytes more: gives up %+v (%v), want the biggest", given, err)
+	}
+	for i, want := range []bool{true, true, false} { // The one that gives all up, and the first after it, which finds nothing kept.
+		read = 0
+		w := way(0, 1<<40)
+		live := w.Live
+		w.Live = func(stream string) string { read++; return live(stream) }
+		if given, err := sets.GiveWay(w); err != nil || !given.Short || read > 0 != want {
+			t.Errorf("look %d without any room: gives up %+v (%v) and reads %d streams, want any read: %v", i+1, given, err, read, want)
 		}
 	}
 }
