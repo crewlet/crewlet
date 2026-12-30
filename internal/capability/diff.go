@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -74,12 +75,12 @@ type Change struct {
 
 	// Items are what the change names: scope entries, a permission's name,
 	// tool names, a setup step's name.
-	Items []string `json:"items,omitempty"`
+	Items []string `json:"items,omitempty" untrusted:"name"`
 
 	// From and To are the values either side, as a person reads them: level
 	// names, a permission's grant, a tool state.
-	From string `json:"from,omitempty"`
-	To   string `json:"to,omitempty"`
+	From string `json:"from,omitempty" untrusted:"name"`
+	To   string `json:"to,omitempty" untrusted:"name"`
 
 	// Line is what the seat is told, at most [MaxLineBytes].
 	Line string `json:"line"`
@@ -226,40 +227,53 @@ func integrationChanges(old, now Snapshot, v voice) []Change {
 // grantChanges is each grant the credential gained or lost beside its level,
 // told once. A grant whose lapse moved is the same grant.
 func grantChanges(base Change, was, is Integration, v voice) []Change {
-	key := func(line string) string { k, _, _ := strings.Cut(line, " until "); return k }
 	had := map[string]bool{}
 	for _, line := range was.Grants {
-		had[key(line)] = true
+		had[grantNamed(line)] = true
 	}
 	has := map[string]bool{}
 	var out []Change
 	for _, line := range is.Grants {
-		has[key(line)] = true
-		if had[key(line)] {
+		has[grantNamed(line)] = true
+		if had[grantNamed(line)] {
 			continue
 		}
 		c := base
-		c.Kind, c.Items = ChangeGrantAdded, []string{key(line)}
+		c.Kind, c.Items = ChangeGrantAdded, []string{grantNamed(line)}
 		c.Line = fmt.Sprintf("%s: %s Crewlet grant now adds %s beside %s level.", base.Vendor, v.your, line, v.your)
 		out = append(out, c)
 	}
 	for _, line := range was.Grants {
-		if has[key(line)] {
+		if has[grantNamed(line)] {
 			continue
 		}
 		c := base
-		c.Kind, c.Items = ChangeGrantRemoved, []string{key(line)}
-		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, key(line), v.your)
+		c.Kind, c.Items = ChangeGrantRemoved, []string{grantNamed(line)}
+		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, grantNamed(line), v.your)
 		out = append(out, c)
 	}
 	return out
+}
+
+// grantNamed is a grant's line ([Integration.Grants]) up to when it lapses: which
+// permission, and where. A name that holds " until " is in quotes, which are passed over.
+func grantNamed(line string) string {
+	for i := 0; i < len(line); i++ {
+		if strings.HasPrefix(line[i:], " until ") {
+			return line[:i]
+		}
+		if quoted, err := strconv.QuotedPrefix(line[i:]); err == nil && line[i] == '"' {
+			i += len(quoted) - 1
+		}
+	}
+	return line
 }
 
 // grantedAt is " at <level>, in <scope>" for a lane just granted.
 func grantedAt(in Integration) string {
 	var b strings.Builder
 	if in.LevelName != "" {
-		b.WriteString(" at " + in.LevelName)
+		b.WriteString(" at " + in.levelSaid())
 	}
 	if len(in.Scope) > 0 {
 		if b.Len() > 0 {
@@ -279,10 +293,8 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.From, c.To = ChangeLevel, nameOr(was.LevelName, was.Level), nameOr(is.LevelName, is.Level)
 		c.Line = fmt.Sprintf("%s: %s Crewlet grant now sets %s level to %s (was %s).",
-			vendor, v.your, v.your, c.To, c.From)
-		if is.LevelNote != "" {
-			c.Line += " " + is.LevelNote
-		}
+			vendor, v.your, v.your, is.levelSaid(), was.levelSaid())
+		c.Line += is.noteSaid(vendor)
 		out = append(out, c)
 	}
 	names := maps.Clone(is.PermissionNames)
@@ -560,15 +572,16 @@ func pendingEntry(entry string) (string, config.PermissionLevel) {
 	return key, config.PermissionLevel(access)
 }
 
-// scopeList is entries by their ids, each with its label where it has one.
+// scopeList is entries by their ids, each with its label where it has one, which
+// somebody at the vendor wrote.
 func scopeList(entries []string, labels map[string]string) string {
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if label := labels[e]; label != "" {
-			out = append(out, e+` "`+label+`"`)
-		} else {
-			out = append(out, e)
+		said := seataccess.SaidID(e)
+		if label := seataccess.SaidName(labels[e]); label != "" {
+			said += " " + label
 		}
+		out = append(out, said)
 	}
 	return strings.Join(out, ", ")
 }

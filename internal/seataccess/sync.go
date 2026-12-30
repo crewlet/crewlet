@@ -672,7 +672,7 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 		f := integration.Finding{
 			Kind: integration.FindingUnknownTier, Subject: h,
 			Title:  "Grant not applied",
-			Detail: fmt.Sprintf("%s's grant of %s is not applied: %v", h, g.Permission, err),
+			Detail: fmt.Sprintf("%s's grant of %s is not applied: %v", h, SaidID(g.Permission), err),
 			Remedy: "Remove the grant on the Agents tab, or grant one the catalogue offers",
 		}
 		if listed && entry.Unavailable != "" {
