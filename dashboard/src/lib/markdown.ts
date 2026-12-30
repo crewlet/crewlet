@@ -162,6 +162,14 @@ export function headingLines(source: string): HeadingLine[] {
   return out;
 }
 
+/** A document without its first heading where that is `title`, which the page over it shows. */
+export function withoutTitle(source: string, title: string): string {
+  const [first] = headingLines(source);
+  if (!first || first.title.trim() !== title.trim()) return source;
+  const rest = source.slice(first.at);
+  return source.slice(0, first.at) + rest.slice(readLines(rest)[0]!.text.length);
+}
+
 /**
  * A document's lines, each with its offset and the heading it is, if it is
  * one of the document's own: a heading block at the top level.

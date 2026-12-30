@@ -368,14 +368,15 @@ func (r References) Expendable(ctx context.Context, among []objstore.Key) (map[o
 	return all, nil
 }
 
-// Lacking hands found each object that a REQUIRED row names and that in doesn't hold as the row says, or doesn't answer for:
-// once, with one of the rows that name it. It reports whether every one of those rows was read, no older than the logs were
-// as it was asked. It asks in as an audit does ([Collector.Audit]) and tells nobody else what it found, since in may be a
-// store that no file is read from yet. An error that found answers ends the walk, and found isn't called again then.
+// Lacking hands found each object that a REQUIRED row names and that in doesn't hold as the row says, or, as open says, only
+// didn't answer for: once, with one of the rows that name it. It reports whether every one of those rows was read, no older
+// than the logs were as it was asked. It asks in as an audit does ([Collector.Audit]) and tells nobody else what it found,
+// since in may be a store that no file is read from yet. An error that found answers ends the walk, and found isn't called
+// again then.
 //
 // WHAT A COORDINATION RECORD NAMES ([Records]) AND in DOESN'T HAVE COMES FIRST, by its key alone: before the tables are
 // pinned, for [References.recordsRead]'s reason.
-func (r References) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (bool, error) {
+func (r References) Lacking(ctx context.Context, in objstore.Backend, found func(ref objstore.Reference, open bool) error) (bool, error) {
 	store, err := objstore.NewStore(in)
 	if err != nil {
 		return false, err
@@ -397,7 +398,7 @@ func (r References) Lacking(ctx context.Context, in objstore.Backend, found func
 			_, err = store.Stat(ctx, key)
 			if errors.Is(err, objstore.ErrNotFound) {
 				handed[key] = true
-				err = found(objstore.Reference{Object: objstore.Object{Key: key}})
+				err = found(objstore.Reference{Object: objstore.Object{Key: key}}, false)
 			}
 			if err != nil {
 				return false, err
@@ -410,11 +411,11 @@ func (r References) Lacking(ctx context.Context, in objstore.Backend, found func
 	}
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	c.found = func(ref objstore.Reference) {
+	c.found = func(ref objstore.Reference, f Finding) {
 		if ctx.Err() != nil || handed[ref.Object.Key] {
 			return
 		}
-		if why := found(ref); why != nil {
+		if why := found(ref, f == FindingUnanswered); why != nil {
 			end(why)
 		}
 	}

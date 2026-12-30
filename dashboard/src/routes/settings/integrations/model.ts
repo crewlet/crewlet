@@ -96,7 +96,7 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet signs a certificate for each agent's session that names the agent and its turn, so each server's log says which agent ran each command.",
     byHand: [
       {
-        text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
+        text: "Save to create Crewlet's certificate authority, or to keep the one it has, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
     ],
   },

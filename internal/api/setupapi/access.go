@@ -827,7 +827,8 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 // one only where it was read just now, since one the vendor did not answer for
 // is the sync's finding and no refusal on a guess. So is a scope entry
 // ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
+// one is always refused. NEITHER IS HELD AGAINST AN AGENT THAT IS OFF, which keeps what it
+// was given: judged there, one whose project is gone could not be turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
 // and a draft that sets another is refused: nothing there could mean it.
 func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
 	want seataccess.Desired) *seataccess.OfferRefusal {
@@ -852,7 +853,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			}
 		}
 	}
-	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
+	if want.Enabled && want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
 		if _, _, listed := o.Level(want.Level); !listed {
 			offered := make([]string, 0, len(o.Levels))
 			for _, level := range o.Levels {
@@ -889,7 +890,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 		return refuse(seataccess.FieldScope, fmt.Sprintf("an agent turned on at %s must have at least "+
 			"one scope entry chosen, since one with none can reach nothing", name))
 	}
-	if o.ScopeLive {
+	if want.Enabled && o.ScopeLive {
 		// A SCOPE IS JUDGED ON WHAT WAS READ, as a live-listed level is: an
 		// unread list holds nothing to judge by, and the sync judges the
 		// entry against the vendor instead of a refusal on a guess.
