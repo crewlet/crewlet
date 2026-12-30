@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
@@ -116,6 +117,34 @@ func TestWhatSavingAnAgentsFormTurnsItOnWith(t *testing.T) {
 		got := connected(t, c.file, "integrations: {desk: {}}\nroles: ["+role+"]\n").TurnsOn("ada")
 		if want := (connection.TurnsOn{Says: c.says, Choose: c.choose, Held: c.held}); (got != nil) != (c.says != "") || got != nil && *got != want {
 			t.Errorf("%s: it says %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+// WHAT THE MODULE'S FILE DOES NOT NAME HAS THE NAME CREWLET KNEW LAST, on the form and in what a
+// test of it says. The names are read for such a one alone, as each form of the company is made.
+//
+// Mutations: say its id; read the names whatever the form is about.
+func TestAnAgentsFormNamesWhatTheVendorListed(t *testing.T) {
+	t.Parallel()
+	before, rest, _ := strings.Cut(moduletest.Pasted(), "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	names := seataccess.Options{UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}},
+		ScopeNames: map[string]string{"p1": "Storefront"}}
+	for name, c := range map[string]struct {
+		file, block, says string
+		asked             bool
+	}{
+		"both the vendor's":        {listed, "level: r7, scope: [p1]", "Saving turns Ada on at Release manager for Storefront.", true},
+		"never named":              {listed, "level: r8, scope: [p2]", "Saving turns Ada on at r8 for p2.", true},
+		"the file's level, no one": {moduletest.Pasted(), "level: admin", "Saving turns Ada on at Admin for every project.", false},
+	} {
+		of := connected(t, c.file, "integrations: {desk: {}}\nroles: [{name: Ada, integrations: {desk: {enabled: false, "+c.block+"}}}]\n")
+		asked := false
+		of.LastNamed = func() seataccess.Options { asked = true; return names }
+		if got := of.TurnsOn("ada"); got == nil || got.Says != c.says || asked != c.asked {
+			t.Errorf("%s: it says %+v and asked for names: %v, want %q and %v", name, got, asked, c.says, c.asked)
 		}
 	}
 }

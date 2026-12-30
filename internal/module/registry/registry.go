@@ -193,6 +193,14 @@ func over(c *http.Client) *Client {
 	return &Client{http: &held}
 }
 
+// manifestKinds are what may stand under a version, an image for several platforms among
+// them. A registry answers 404 for one of a kind that isn't asked for, so each left out reads
+// as a version that nobody published.
+var manifestKinds = []string{
+	manifestKind, "application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
+}
+
 // Resolve answers the package's digest for the version r names, and for the
 // newest where it names none. A digest in r decides whatever version stands
 // before it, and is a package's own unless the registry has an image by it.
@@ -214,8 +222,7 @@ func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
 			return "", err
 		}
 	}
-	body, err := c.read(ctx, r, "manifests/"+at, maxManifest,
-		"application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
+	body, err := c.read(ctx, r, "manifests/"+at, maxManifest, manifestKinds...)
 	switch {
 	case r.Digest != "" && errors.Is(err, ErrNotFound):
 		return r.Digest, nil

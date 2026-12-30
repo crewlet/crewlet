@@ -27,6 +27,7 @@ import { eventually } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { IntegrationPeek } from "../catalogue.tsx";
 import { Integrations } from "../Directory.tsx";
+import { deskSetup } from "../moduleFixtures.ts";
 import { Asks } from "./Asks.tsx";
 import { newer } from "./modules.ts";
 import { found } from "./StorePage.tsx";
@@ -211,7 +212,15 @@ interface Engine {
   fleet?: unknown;
   viewer?: Record<string, unknown>;
   /** The connections the company has, as the integrations answer rows them. */
-  connected?: { key: string; module: string; title: string }[];
+  connected?: {
+    key: string;
+    module: string;
+    product?: string;
+    title: string;
+    inbound_path?: string | null;
+  }[];
+  /** The modules whose own page can be drawn, connected or not. */
+  drawn?: string[];
   /** The company's settings as they are read before a change. */
   document?: Record<string, unknown>;
 }
@@ -232,7 +241,13 @@ async function open(
       return say({ modules: typeof installed === "function" ? installed() : installed });
     }
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
-    if (path === "/setup/integrations") return say({ tools: [], external_url: null });
+    if (path === "/setup/integrations") {
+      const tools = (engine.drawn ?? []).map((name) => {
+        const state = deskSetup(name, false);
+        return { ...state, module: { ...state.module, name, title: "Stripe" } };
+      });
+      return say({ tools, external_url: null });
+    }
     if (path === "/config" && call.method === "GET") {
       return engineAnswer(engine.document ?? { name: "Acme" }, 200, { ETag: '"r1"' });
     }
@@ -496,7 +511,7 @@ test("an install says in a line each what it asks for", async () => {
     "Can be where your company's code lives",
     "Can be where your company's tasks are kept",
     "Can be where your company's pages are kept",
-    "Makes an account at Stripe for each agent you turn on",
+    "Gives each agent you turn on access of its own at Stripe",
     "Cancels an agent's token at Stripe once you turn the agent off or paste another",
     "Signs each agent's own commands in to Stripe",
     "Signs each agent's git in to git.stripe.example.com",
@@ -571,23 +586,28 @@ test("a text to paste is told from a script to run", () => {
 // them there makes none.
 test("whose account an agent works with is said", () => {
   const some = { accounts: true, accounts_chosen: true };
-  const words = opened(some, /^Makes an account at Stripe for each agent you give one of its own$/);
+  const words = opened(some, /^Gives access of its own at Stripe to each agent you choose$/);
   expect(words).toContain("The others work there with your company's account.");
-  expect(words).not.toContain("for each agent you turn on");
+  expect(words).not.toContain("each agent you turn on");
   const permissions = [{ name: "issues", label: "Issues" }];
-  const every = opened({ accounts: true, permissions }, /for each agent you turn on$/);
+  const every = opened(
+    { accounts: true, permissions },
+    /^Gives each agent you turn on access of its own at Stripe$/,
+  );
   expect(every).not.toContain("The others");
   expect(every).toContain("You choose for each: Issues.");
   expect(every).not.toContain("Can give agents");
   const moved = opened(
     { accounts_chosen: true, permissions },
-    /^Has agents work at Stripe with your company's account until you give them one of their own$/,
+    /^Has agents work at Stripe with your company's account until you give them access of their own$/,
   );
-  expect(moved).toContain("An agent whose account you never chose moves to it from its own");
+  expect(moved).toContain("An agent whose access you never chose moves to it from its own");
   expect(moved).toContain("Can give agents 1 permission at Stripe");
-  expect(moved).not.toContain("Makes an account");
+  expect(moved).not.toContain("access of its own");
   const tax = { ...ASKS.products[0]!, asks: { ...NOTHING, accounts_chosen: true } };
   opened({ products: [tax] }, /^If you also connect Stripe Tax: your company's account for agents/);
+  const own = { ...tax, asks: { ...NOTHING, accounts: true } };
+  opened({ products: [own] }, /^If you also connect Stripe Tax: access for agents/);
 });
 
 // NOBODY HAS TO GIVE IT, so a line that only counts it would ask for too much.
@@ -678,7 +698,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "reaches nothing but the addresses this integration sends requests to",
-    "It turns the account off or deletes it with the agent.",
+    "It turns that access off, or takes it away with the agent.",
     "it stops working everywhere",
     "Setup script",
     "Install at Stripe",
@@ -784,7 +804,9 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain(
     "Also runs a program beside Crewlet, which can't read your files or secrets",
   );
-  expect(asked.textContent).toContain("Also makes an account at Stripe for each agent you turn on");
+  expect(asked.textContent).toContain(
+    "Also gives each agent you turn on access of its own at Stripe",
+  );
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
@@ -929,6 +951,94 @@ test("an integration that isn't installed leads to its page in the store", async
   expect(await screen.findByText(/the store's list can't be read right now/)).toBeTruthy();
 });
 
+// THE PEEK DATES THE DELIVERIES OF AN APP THAT SENDS ANY, by what the engine's row says of it.
+// Mutation: date those of every app, and one without a webhook reads as one that fell silent.
+test("a peek speaks of deliveries only where the app sends them", async () => {
+  const at = (inbound_path: string | null) =>
+    open(
+      "#/atlas",
+      { connected: [{ key: "stripe", module: "stripe", title: "Stripe", inbound_path }] },
+      <IntegrationPeek kind="stripe" />,
+    );
+  await at("/webhooks/stripe");
+  expect(await screen.findByText("Last delivery")).toBeTruthy();
+  cleanup();
+  await at(null);
+  expect(await screen.findAllByText("Stripe")).not.toHaveLength(0);
+  expect(screen.queryByText("Last delivery")).toBeNull();
+});
+
+// WHAT THE COMPANY HAS DECIDES, NOT THE STORE'S LIST: a product of an installed module was
+// said not to be installed, and to come with the module that was there. Mutation: look the
+// name up in the list alone, or among the installed modules' own names alone.
+test("a product of an installed module leads to where it is connected", async () => {
+  const at = "#/company/integrations/stripe_tax";
+  const lead = () => screen.getByRole("link", { name: "Open Stripe" }).getAttribute("href");
+  await open(at, { installed: [STRIPE], drawn: ["stripe"] });
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  expect(
+    screen.getByText("It comes with Stripe, which is installed. Connect that first."),
+  ).toBeTruthy();
+  expect(lead()).toBe("#/company/integrations/stripe");
+  cleanup();
+  // BY ITS ADDRESS, and the store's list unread.
+  await open(at, {
+    installed: [{ ...STRIPE, source: "ghcr.io/example/stripe" }],
+    drawn: ["stripe"],
+    shelf: engineAnswer({ error: "unavailable" }, 503),
+  });
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  cleanup();
+  await open(at, { installed: [STRIPE] });
+  expect(await screen.findByText("Stripe Tax is getting ready")).toBeTruthy();
+  cleanup();
+  await open(at, {
+    installed: [{ ...STRIPE, connections: ["stripe"] }],
+    connected: [{ key: "stripe", module: "stripe", title: "Stripe" }],
+  });
+  expect(
+    await screen.findByText("It comes with Stripe, which is connected. Connect it there."),
+  ).toBeTruthy();
+  expect(lead()).toBe("#/company/integrations/stripe?tab=products");
+});
+
+// WHICH CONNECTION IS TO WHAT, NOT WHICH COMES FIRST: a connection under a name of its own was
+// called none, and its module's first one, a product's perhaps, was led to. Mutation: go by the
+// names that the module's connections have.
+test("what is connected under another name leads to that connection", async () => {
+  const at = (kind: string) => `#/company/integrations/${kind}`;
+  const eu = { key: "stripe_eu", module: "stripe", title: "Stripe" };
+  const us = { ...eu, key: "stripe_us" };
+  const tax = { key: "a_tax", module: "stripe", product: "stripe_tax", title: "Stripe Tax" };
+  const reach = async (kind: string, ...connected: (typeof eu | typeof tax)[]) => {
+    cleanup();
+    const connections = connected.map((c) => c.key).sort();
+    await open(at(kind), { installed: [{ ...STRIPE, connections }], connected });
+  };
+  const leads = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+
+  await reach("stripe", eu, tax);
+  expect(await screen.findByText("Stripe is connected under another name")).toBeTruthy();
+  expect(screen.getByText("It is here as stripe_eu.")).toBeTruthy();
+  expect(leads("Open Stripe")).toBe(at("stripe_eu"));
+
+  await reach("stripe", eu, us);
+  expect(await screen.findByText("It is here as stripe_eu and stripe_us.")).toBeTruthy();
+  expect(leads("See all integrations")).toBe("#/company/integrations");
+
+  await reach("stripe_tax", eu, tax);
+  expect(await screen.findByText("Stripe Tax is connected under another name")).toBeTruthy();
+  expect(leads("Open Stripe Tax")).toBe(at("a_tax"));
+
+  await reach("stripe_tax", eu);
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  expect(leads("Open Stripe")).toBe(at("stripe_eu?tab=products"));
+
+  await reach("stripe_tax", eu, us);
+  expect(await screen.findByText(/which is connected more than once/)).toBeTruthy();
+  expect(leads("See all integrations")).toBe("#/company/integrations");
+});
+
 // THE PEEK KNOWS A MODULE'S CONNECTION, as the page does. Mutation: look among the
 // engine's own integrations alone.
 test("a peek at an integration shows a module's connection, or where to get one", async () => {
@@ -939,6 +1049,12 @@ test("a peek at an integration shows a module's connection, or where to get one"
   cleanup();
   await open("#/atlas", {}, <IntegrationPeek kind="stripe" />);
   expect(await screen.findByText("Stripe isn't installed")).toBeTruthy();
+  cleanup();
+  await open("#/atlas", { installed: [STRIPE] }, <IntegrationPeek kind="stripe" />);
+  expect(await screen.findByText("Stripe isn't connected")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Stripe" }).getAttribute("href")).toBe(
+    "#/company/integrations/stripe",
+  );
 });
 
 // ANOTHER ADDRESS IS ANOTHER PACKAGE: what was found goes with the address it
