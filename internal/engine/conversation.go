@@ -262,8 +262,8 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh,
 				"this node has no estate router to read the turn's conversation through")}
 	}
-	seen := e.goesOnWith(ctx, turn)
-	if startsElsewhere(req.Events) {
+	seen, elsewhere := e.goesOnWith(ctx, turn), startsElsewhere(req.Events)
+	if elsewhere {
 		seen = goesOnElsewhere(seen, asRun(turn, turn.Handle()))
 	}
 	head, err := e.executorHeads.SeenHead(ctx, req.Handle, req.ConversationKey, seen,
@@ -278,9 +278,11 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh, why)}
 	}
 	endings, told := conversationEndings(head, req.Handle, notify.Scheduled(req.ConversationKey), boundary)
-	lost := conversationLoss(head)
-	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told, lost),
-		base: sandbox.NewConversationBase(head.Kept(), told), lost: lost}
+	lost, base := conversationLoss(head), sandbox.NewConversationBase(head.Kept(), told)
+	if base != nil {
+		base.Elsewhere = elsewhere // for its relaunches, which no wake tells ([Engine.goesOnWithRun])
+	}
+	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told, lost), base: base, lost: lost}
 }
 
 // goesOnFromNothing is why the turn of req may not start, nil where it may. ONE THAT A MEET STARTS IN ANOTHER

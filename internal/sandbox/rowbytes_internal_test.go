@@ -1126,7 +1126,7 @@ func worstRow(t *testing.T) PendingRun {
 	// its share: internal/engine's TestAFrozenReadFitsItsBound holds the
 	// largest read the executor log admits, frozen as a turn's first launch
 	// freezes it, under the bound.
-	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64,
+	base := paddedTo(t, ConversationBaseMaxBytes, ConversationBase{ReadThrough: math.MaxInt64, Elsewhere: true,
 		Absorbs: []string{plain(64)},
 		Siblings: []BaseSibling{{Turn: plain(64), Object: plain(256), ObjectHash: plain(64),
 			ObjectSize: math.MaxInt64}},

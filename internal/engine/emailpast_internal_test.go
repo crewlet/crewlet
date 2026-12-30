@@ -307,6 +307,61 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 	}
 }
 
+// A RUN THAT A MEET STARTED IN ANOTHER CONVERSATION THAN ITS OWN IS TOLD, WHENEVER IT GOES ON, OF NO TURN THAT ITS START WOULD
+// NOT HAVE READ: of none but those whose work came with the same words from outside the company as its own, whether the
+// log has their end or a run's row still owes it. Its row says that it was started so, as no wake does by then. One that
+// its own conversation woke is told of them all.
+//
+// Mutations, each red: leave out of its row where it was started; or go by what it may see of emails alone as it goes on.
+func TestARunStartedElsewhereIsToldOfNoOtherWordsAsItGoesOn(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t).charted(t)
+	launch := func(turn string, w *types.WorkingFor, base *sandbox.ConversationBase) {
+		r.begin(t, sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE", Harness: "claude-code",
+			WorkingFor: w, TaskDescription: "the words of " + turn, ConversationKey: "chat:a", TraceID: "tr-1", Base: base,
+			CreatedAt: time.Now().UTC(), Steer: sandbox.RunSteer{Seat: r.steers.anchor(turn, sweAgent, "swe")}})
+	}
+	hers := types.WithWords(asSeat("qa"), "swe", hersThread)
+	launch("owed", asSeat("qa"), nil)
+	launch("owed-hers", hers, nil)
+	for _, ends := range []string{"owed", "owed-hers"} {
+		if _, wrote, err := r.store.OweEnd(t.Context(), ends, []byte(`{"outcome":"completed","completed_work":"done"}`),
+			sandbox.EndFacts{}); err != nil || !wrote {
+			t.Fatalf("OweEnd of %s = %v, %v", ends, wrote, err)
+		}
+	}
+	r.desk.ended = func(_ context.Context, ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		var out executordomain.EndedSince
+		for _, s := range []executordomain.Session{keptOf("logged", "chat:a", "", forLead, ""), keptOf("logged-hers", "chat:a", "", forLeadWithHers, "")} {
+			if ask.Seen.Shows(s.Turn, s.Emails, s.WorkedFor) {
+				out.Turns = append(out.Turns, s)
+			}
+		}
+		out.Total = len(out.Turns)
+		return out, nil
+	}
+	launch("elsewhere", asSeat("pm"), &sandbox.ConversationBase{ReadThrough: 1, Elsewhere: true})
+	launch("elsewhere-hers", types.WithWords(asSeat("pm"), "swe", hersThread), &sandbox.ConversationBase{ReadThrough: 1, Elsewhere: true})
+	launch("woken", asSeat("pm"), &sandbox.ConversationBase{ReadThrough: 1})
+	for turn, want := range map[string][]string{
+		"elsewhere":      {"logged", "owed"},
+		"elsewhere-hers": {"logged-hers", "owed-hers"},
+		"woken":          {"logged", "logged-hers", "owed", "owed-hers"},
+	} {
+		got, err := r.desk.Meanwhile(t.Context(), turn, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var turns []string
+		for _, s := range got.Turns {
+			turns = append(turns, s.Turn)
+		}
+		if slices.Sort(turns); !slices.Equal(turns, want) {
+			t.Errorf("%s is told of %q as it goes on, want %q", turn, turns, want)
+		}
+	}
+}
+
 // unheld is a store whose rows can't say what a run holds of emails.
 type unheld struct{ sandbox.PendingStore }
 

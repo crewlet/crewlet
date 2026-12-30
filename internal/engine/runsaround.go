@@ -423,10 +423,11 @@ func (d *runsDesk) Around(ctx context.Context, turn *turnctx.Turn) ([]prompts.Ru
 // recorded it. BUT NONE THAT HOLDS AN EMAIL THIS RUN'S TURN MAY NOT SEE, but
 // for one that only wrote emails, for the same as this run
 // ([executordomain.HeadSight]), or that person would have it written twice; and
-// what the others hold is on the run's row before it is told. None for a run
-// with no row, nor where the company keeps no session, whose turns are told of
-// no other's end. A run whose first launch read no conversation asks from when
-// its work began ([takenUpAt]).
+// what the others hold is on the run's row before it is told. NOR, FOR A RUN THAT A
+// MEET STARTED ELSEWHERE ([sandbox.ConversationBase.Elsewhere]), one whose work came with
+// other words from outside the company. None for a run with no row, nor where the company
+// keeps no session, whose turns are told of no other's end. A run whose first launch read
+// no conversation asks from when its work began ([takenUpAt]).
 func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) (prompts.Meanwhile, error) {
 
 	rt := d.engine.sandbox.Load()

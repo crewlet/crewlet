@@ -42,9 +42,14 @@ func (e *Engine) emailSight(ctx context.Context, turn *turnctx.Turn) executorkee
 	return sight
 }
 
-// goesOnWithRun is [Engine.goesOnWith] for run's turn, off its row.
+// goesOnWithRun is [Engine.goesOnWith] for run's turn, off its row, as its first launch read its conversation: one that
+// a meet started in another than its own is held to the words of its work for as long as it goes on.
 func (e *Engine) goesOnWithRun(ctx context.Context, run sandbox.PendingRun) executordomain.HeadSight {
-	return headSight(e.emailSight(ctx, e.turnOfRow(run)), run)
+	seen := headSight(e.emailSight(ctx, e.turnOfRow(run)), run)
+	if run.Base != nil && run.Base.Elsewhere {
+		seen = goesOnElsewhere(seen, run)
+	}
+	return seen
 }
 
 // turnOfRow is run's turn off its row, as far as the decision who sees its agent's emails reads it.

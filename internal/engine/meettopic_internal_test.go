@@ -85,7 +85,7 @@ func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinc
 func (k keptSessions) SeenHead(_ context.Context, handle, conversation string, seen executordomain.HeadSight,
 	_ statelog.Freshness) (executordomain.Head, error) {
 
-	var out executordomain.Head
+	out := executordomain.Head{Position: statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: 1}}
 	for _, s := range k.kept {
 		switch {
 		case s.Handle != handle || s.ConversationKey != conversation || !seen.Shows(s.Turn, s.Emails, s.WorkedFor):

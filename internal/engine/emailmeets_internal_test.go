@@ -171,7 +171,8 @@ func TestATurnStartedElsewhereGoesOnWhereTwoRunsMayMeet(t *testing.T) {
 // what that conversation has.
 //
 // Mutations, each red: stop at the newest that doesn't fit; look in the meet's own conversation for any session at all;
-// have the message not say that its work is elsewhere; or let the started turn read that conversation as its own turns do.
+// have the message not say that its work is elsewhere, or the turn's row that it was started there; or let the started turn
+// read that conversation as its own turns do.
 func TestAMeetAndTheTurnItStartsGoOnInTheSameSession(t *testing.T) {
 	t.Parallel()
 	own := worklet.ItemConversation("1")
@@ -221,6 +222,9 @@ func TestAMeetAndTheTurnItStartsGoOnInTheSameSession(t *testing.T) {
 		read, err := r.startedRead(whomOf(m.WorkingFor), msg)
 		if err != nil || !slices.Equal(read.told, tc.from) {
 			t.Errorf("%s: the turn it starts goes on from %q (%v), want %q", name, read.told, err, tc.from)
+		}
+		if base := read.frozen(); base != nil && base.Elsewhere != msg.Elsewhere || base == nil && len(tc.from) > 0 {
+			t.Errorf("%s: its run's row has %+v, want it started elsewhere %v", name, base, msg.Elsewhere)
 		}
 		r.ends(t, lead.TurnID)
 	}
