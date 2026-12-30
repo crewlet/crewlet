@@ -10,10 +10,11 @@ import (
 // fleetFiles is where the company's files are, and how far they have come to where the whole fleet is told to keep them: ONE THING, which
 // several of its settings say together ([config.OfFiles]).
 type fleetFiles struct {
-	In    string   `json:"in"`
-	Also  []string `json:"also"`
-	Next  string   `json:"next"`
-	Count *struct {
+	In      string   `json:"in"`
+	Also    []string `json:"also"`
+	Next    string   `json:"next"`
+	GivenUp []string `json:"given_up"`
+	Count   *struct {
 		Files int   `json:"files"`
 		Bytes int64 `json:"bytes"`
 	} `json:"count"`
@@ -62,7 +63,7 @@ func (f *fleetFiles) on() string {
 	return says
 }
 
-// said is where they are, and what the last walk through them found missing, in lines, "" where nobody knows.
+// said is where they are, which stores they go on without, and what the last walk through them found missing, in lines, "" where nobody knows.
 func (f *fleetFiles) said() string {
 	if f == nil || f.In == "" {
 		return ""
@@ -72,6 +73,9 @@ func (f *fleetFiles) said() string {
 		out += fmt.Sprintf(": %s, %s", words.Count(f.Count.Files, "file", "files"), objstore.SizeAbout(f.Count.Bytes))
 	}
 	out += ".\n"
+	for _, store := range f.GivenUp {
+		out += "They go on without what " + backendName(store) + " doesn't give back, which somebody gave up.\n"
+	}
 	if f.Pass == nil || f.Pass.Lost.Count == 0 {
 		return out
 	}

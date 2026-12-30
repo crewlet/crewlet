@@ -400,7 +400,7 @@ func TestNobodyMovesFilesWithoutKnowingWhereTheyAre(t *testing.T) {
 // settings by what the store has that new files go into. What it wrote for settings that somebody has changed since says nothing of these; and files that
 // nobody says anything of are where they are to be, as soon as they are in one store.
 //
-// Mutations: leave out where some still are, where they go next, or what they count; take a word on earlier settings for one on these; call them there while
+// Mutations: leave out where some still are, where they go next, which of those was given up, or what they count; take a word on earlier settings for one on these; call them there while
 // one is on its way, or not there although nobody says where; have a setting that nobody gave wait; say null for an empty list.
 func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 	t.Parallel()
@@ -437,7 +437,7 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 			t.Fatalf("SetFilesMove = (%v, %v)", ok, err)
 		}
 	}
-	says("before there is a record", `{"in":"","also":[],"next":"","count":null,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("before there is a record", `{"in":"","also":[],"next":"","given_up":[],"count":null,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
 		map[string]string{"backend": "null  true "})
 
 	recordFiles(t, f.records, inStores(t, onBroker))
@@ -445,17 +445,17 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 		t.Fatal(err)
 	}
 	const count = `"count":{"files":3,"bytes":10,"at":"2030-01-07T12:00:00Z"}`
-	says("with nobody saying where", `{"in":"nats","also":[],"next":"",`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("with nobody saying where", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
 		map[string]string{"backend": `null "nats" true `, "s3.bucket": "null  true "})
 
 	of := f.wants(t, &bucket)
-	says("told, and nobody has looked", `{"in":"nats","also":[],"next":"",`+count+`,"met":false,"since":null,"waits":"`+nobody+`","goes_by":false,"pass":null}`,
+	says("told, and nobody has looked", `{"in":"nats","also":[],"next":"","given_up":[],`+count+`,"met":false,"since":null,"waits":"`+nobody+`","goes_by":false,"pass":null}`,
 		map[string]string{"backend": `"s3" "nats" false ` + nobody, "s3.bucket": `"acme"  false ` + nobody, "s3.prefix": "null  true "})
 
 	next := toldEntry(t, bucket)
 	version := recordFiles(t, f.records, coord.ObjectBackends{In: toldEntry(t, onBroker), Next: &next})
 	moved(coord.FilesMove{Of: of, Record: version, Since: noon.Add(-time.Hour), Waits: away})
-	says("with a node away", `{"in":"nats","also":[],"next":"s3:http://127.0.0.1:1/acme/",`+count+`,"met":false,"since":"2030-01-07T11:00:00Z","waits":"`+away+
+	says("with a node away", `{"in":"nats","also":[],"next":"s3:http://127.0.0.1:1/acme/","given_up":[],`+count+`,"met":false,"since":"2030-01-07T11:00:00Z","waits":"`+away+
 		`","goes_by":false,"pass":null}`, map[string]string{"backend": `"s3" "nats" false ` + away})
 
 	version = recordFiles(t, f.records, coord.ObjectBackends{In: next, Also: []coord.ObjectBackend{toldEntry(t, onBroker)}})
@@ -463,21 +463,27 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 		Pass: &coord.FilesPass{Record: version, Held: coord.FilesAmount{Files: 1, Bytes: 4}, Copied: coord.FilesAmount{Files: 1, Bytes: 3},
 			Lost: coord.FilesFound{Count: 1, First: []string{"ENG/plan.md"}}, Ended: noon}})
 	const none = `{"count":0,"first":[]}`
-	onTheWay := `{"in":"s3:http://127.0.0.1:1/acme/","also":["nats"],"next":"",` + count + `,"met":%v,"since":%s,"waits":"%s","goes_by":%v,` +
+	onTheWay := `{"in":"s3:http://127.0.0.1:1/acme/","also":["nats"],"next":"","given_up":%s,` + count + `,"met":%v,"since":%s,"waits":"%s","goes_by":%v,` +
 		`"pass":{"held":{"files":1,"bytes":4},"copied":{"files":1,"bytes":3},"damaged":` + none + `,"failed":` + none +
 		`,"lost":{"count":1,"first":["ENG/plan.md"]},"ended":"2030-01-07T12:00:00Z"}}`
-	says("on their way", fmt.Sprintf(onTheWay, false, `"2030-01-07T12:00:00Z"`, "2 uploads are still going where the files were", true),
+	says("on their way", fmt.Sprintf(onTheWay, "[]", false, `"2030-01-07T12:00:00Z"`, "2 uploads are still going where the files were", true),
 		map[string]string{"backend": `"s3" "s3" false 2 uploads are still going where the files were`, "s3.bucket": `"acme" "acme" false 2 uploads are still ` +
 			`going where the files were`, "s3.path_style": `true true false 2 uploads are still going where the files were`})
 
+	gone := toldEntry(t, onBroker)
+	gone.GivenUp = true
+	recordFiles(t, f.records, coord.ObjectBackends{In: next, Also: []coord.ObjectBackend{gone}})
+	says("on their way, and without what the one they come from doesn't give back",
+		fmt.Sprintf(onTheWay, `["nats"]`, false, `"2030-01-07T12:00:00Z"`, "2 uploads are still going where the files were", true), nil)
+
 	f.wants(t, nil)
-	says("on their way, and nobody says any more where to", fmt.Sprintf(onTheWay, false, "null", nobody, false),
+	says("on their way, and nobody says any more where to", fmt.Sprintf(onTheWay, `["nats"]`, false, "null", nobody, false),
 		map[string]string{"backend": `null "s3" true `})
 
 	version = recordFiles(t, f.records, coord.ObjectBackends{In: next})
-	says("where they are, and nobody says any more", strings.Replace(fmt.Sprintf(onTheWay, true, "null", "", false), `["nats"]`, "[]", 1), nil)
+	says("where they are, and nobody says any more", strings.Replace(fmt.Sprintf(onTheWay, "[]", true, "null", "", false), `["nats"]`, "[]", 1), nil)
 	moved(coord.FilesMove{Of: f.wants(t, &bucket), Record: version, Done: true})
-	says("there", `{"in":"s3:http://127.0.0.1:1/acme/","also":[],"next":"",`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
+	says("there", `{"in":"s3:http://127.0.0.1:1/acme/","also":[],"next":"","given_up":[],`+count+`,"met":true,"since":null,"waits":"","goes_by":false,"pass":null}`,
 		map[string]string{"backend": `"s3" "s3" true `, "s3.bucket": `"acme" "acme" true `})
 }
 

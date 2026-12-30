@@ -45,6 +45,7 @@ var RuntimeAuditTypes = []string{
 	CodeRepairRequested{}.EventType(),
 	NodeOrdered{}.EventType(),
 	FleetSettingsChanged{}.EventType(),
+	ObjectStoreGivenUp{}.EventType(),
 	ModelActed{}.EventType(),
 	MCPServerActed{}.EventType(),
 	AssistantConversationRead{}.EventType(),

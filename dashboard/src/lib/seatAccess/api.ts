@@ -12,7 +12,7 @@
  * whether an account was disabled.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type {
   AccessAnswer,
@@ -24,6 +24,7 @@ import type {
   AccessRefusalField,
   AccessSeatAction,
 } from "~/contract/access.ts";
+import type { IntegrationRow } from "~/contract/integrations.ts";
 import { pathSegment, rest, RestError } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
@@ -177,8 +178,17 @@ export interface AccessRead extends RestResult<AccessAnswer> {
  * One integration's access, read on mount and again every [SYNC_POLL_MS] while
  * a sync is running, so a row's Syncing settles on its own. Off (`kind` null)
  * for a tool that is not connected, which has no access to read.
+ *
+ * THE INTEGRATION'S ROW KNOWS FIRST that it is being disconnected, or no longer is:
+ * a change of that holds at once, over the answer it was seen beside, and has
+ * that answer read again.
  */
-export function useAccess(kind: string | null): AccessRead {
+export function useAccess(
+  kind: string | null,
+  integration: IntegrationRow | undefined,
+): AccessRead {
+  const status = integration?.reconcile;
+  const leaving = status ? (status.disconnecting ?? false) : undefined;
   const [syncing, setSyncing] = useState(false);
   const read = useRest(
     kind === null ? null : `/setup/integrations/${pathSegment(kind)}/access`,
@@ -193,7 +203,26 @@ export function useAccess(kind: string | null): AccessRead {
   } | null>(null);
   // AN UNCHANGED RE-READ IS THE SAME ANSWER, so the table is not drawn again for it.
   const fresh = useStableValue(read.data);
-  const data = adopted && adopted.over === fresh ? adopted.answer : fresh;
+  const standing = adopted && adopted.over === fresh ? adopted.answer : fresh;
+  const [row, setRow] = useState<{ leaving: boolean; over: AccessAnswer | null } | null>(null);
+  const { reload } = read;
+  const said = useRef(leaving);
+  useEffect(() => {
+    const before = said.current;
+    said.current = leaving;
+    // A ROW FIRST READ that is not leaving says nothing the answer does not.
+    if (before === leaving || (before === undefined && !leaving)) return;
+    setRow(leaving === undefined ? null : { leaving, over: fresh });
+    void reload({ quiet: true });
+  }, [leaving, fresh, reload]);
+  const told = row && row.over === fresh ? row.leaving : undefined;
+  const data = useMemo(
+    () =>
+      standing && told !== undefined && told !== standing.disconnecting
+        ? { ...standing, disconnecting: told }
+        : standing,
+    [standing, told],
+  );
   const running = data?.syncing ?? false;
   useEffect(() => setSyncing(running), [running]);
   const adopt = useCallback((answer: AccessAnswer) => setAdopted({ answer, over: fresh }), [fresh]);

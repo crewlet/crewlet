@@ -1,14 +1,12 @@
 /**
  * Taking an integration away, and deciding how far that goes.
  *
- * TWO DIFFERENT ACTS BEHIND ONE BUTTON, which is why this asks rather than
- * just confirming. Removing what the engine registered for ITSELF — the
- * webhooks — is never in question: nothing else uses them, and one left
- * behind delivers a company's events to an engine with no block to route
- * them. Removing the ACCOUNTS it created is a different thing: each is a
- * colleague at that third-party app with commits, comments and history
+ * THE QUESTION IS WHAT THE KIND OF CONNECTION MAKES IT. A module's may have
+ * made each agent an ACCOUNT, a colleague at that app with work and history
  * attached, and deleting one because somebody pressed Disconnect is not a
- * decision a button gets to make. So the checkbox is off until it is ticked.
+ * decision a button gets to make, so its checkbox is off until it is ticked.
+ * SSH (no `module`) makes nothing at a server for an agent: what goes is the
+ * list of servers, and what stays is the authority each of them trusts.
  *
  * The disconnect is ASKED FOR, not done here. The engine keeps the block
  * until the third-party app teardown succeeds, because that block carries the
@@ -42,6 +40,7 @@ import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
 import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { integrationDocHref } from "./integrations/docs.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
 import { asSentence } from "~/lib/format.ts";
@@ -154,6 +153,7 @@ export function DisconnectDialog({
   keys = false,
   jobs: jobsRead = [],
   module,
+  servers,
   accounts: accountsRead,
   onClose,
   onDone,
@@ -197,6 +197,8 @@ export function DisconnectDialog({
    */
   module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
   accounts?: AccountsThere | "reading" | undefined;
+  /** How many servers SSH lists, once read. */
+  servers?: number | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -288,9 +290,9 @@ export function DisconnectDialog({
       }
       setWaitingOn(null);
       onDone();
-      if (left.size === 0) {
-        // NOTHING TO WARN ABOUT. There is no credential to revoke early, so
-        // an owed teardown is the card's business rather than this dialog's.
+      if (left.size === 0 || !module) {
+        // NOTHING TO DO NEXT. There is no credential to revoke: what SSH leaves
+        // sealed is its own authority, which the question said stays.
         onClose();
         return;
       }
@@ -494,15 +496,33 @@ export function DisconnectDialog({
         ]
       : []),
   ];
-  const consequences: ConsequenceItem[] = [
-    removal("Deletes each agent’s account."),
-    { kind: "fact", key: "wrote", tone: "kept", text: "What they wrote stays." },
-    ...keysKept,
+  const listed =
+    servers === 1
+      ? "The list of 1 server and what it allows is removed."
+      : `The list of ${servers ?? ""}${servers ? " " : ""}servers and what each allows is removed.`;
+  const sshConsequences: ConsequenceItem[] = [
+    ...(servers === 0
+      ? []
+      : [{ kind: "fact" as const, key: "servers", tone: "warning" as const, text: listed }]),
     {
       kind: "fact",
-      key: "given",
+      key: "authority",
       tone: "kept",
-      text: "Each agent is turned off there and keeps what it was given, so connecting again and turning it on restores it.",
+      text: "The certificate authority stays under Secrets, so a server that is set up already needs no new setup when you add it again under the same ID.",
+    },
+    {
+      kind: "fact",
+      key: "trust",
+      tone: "warning",
+      text: (
+        <>
+          A server goes on trusting it. To end that for good,{" "}
+          <Link href={integrationDocHref("ssh", "disconnecting-ssh")} external>
+            take Crewlet’s line off the server
+          </Link>
+          .
+        </>
+      ),
     },
   ];
 
@@ -521,13 +541,9 @@ export function DisconnectDialog({
       submitting={busy}
       confirmDisabled={reading}
       confirmDisabledReason={`Looking at what goes with ${name} first.`}
-      message={
-        module
-          ? `Agents stop working in ${name}.`
-          : `Agents stop working in ${name}, and its webhooks are removed.`
-      }
+      message={module ? `Agents stop working in ${name}.` : "Agents stop reaching your servers."}
       consequencesHeading="When you disconnect"
-      consequences={module ? moduleConsequences : consequences}
+      consequences={module ? moduleConsequences : sshConsequences}
       confirmLabel="Disconnect"
       // ONE OF THESE AT A TIME: a press clears what the last one came to.
       outcome={

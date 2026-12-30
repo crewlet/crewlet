@@ -48,7 +48,14 @@ test("the accounts are kept unless the box is ticked", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
   render(
-    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
@@ -63,7 +70,14 @@ test("ticking the box asks for the accounts too", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
   render(
-    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
   );
 
   fireEvent.click(screen.getByRole("checkbox"));
@@ -76,14 +90,21 @@ test("ticking the box asks for the accounts too", async () => {
 // stays whichever way it is answered.
 test("the accounts choice and what stays are said under When you disconnect", () => {
   render(
-    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={() => {}} onDone={() => {}} />,
+    <DisconnectDialog
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{ made: true }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
   );
   const group = screen.getByRole("group", { name: "When you disconnect" });
   const box = screen.getByRole("checkbox", { name: "Also remove the accounts Crewlet created" });
   expect(group.contains(box)).toBe(true);
   expect((box as HTMLInputElement).checked).toBe(false);
-  expect(group.textContent).toContain("What they wrote stays.");
-  expect(group.textContent).toContain("keeps what it was given");
+  expect(group.textContent).toContain("What agents wrote there stays.");
+  expect(group.textContent).toContain("turned off or deleted.");
 });
 
 // FORCE IS NOT OFFERED UP FRONT. It leaves the third-party app holding things
@@ -232,6 +253,7 @@ test("the credentials left in the store are named on screen", async () => {
   const closed = vi.fn();
   render(
     <DisconnectDialog
+      module={{ address: false }}
       name="Acme"
       kinds={["acme_crm", "acme"]}
       onClose={closed}
@@ -269,7 +291,15 @@ test("the credentials left in the store are named on screen", async () => {
 test("a queued disconnect says to wait before revoking anything", async () => {
   const sent: Sent[] = [];
   stubFetchWithOrphans(sent, { acme: ["ORG_KEY"] });
-  render(<DisconnectDialog name="Acme" kinds={["acme"]} onClose={() => {}} onDone={() => {}} />);
+  render(
+    <DisconnectDialog
+      module={{ address: false }}
+      name="Acme"
+      kinds={["acme"]}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
@@ -299,6 +329,7 @@ test("a forced disconnect says to revoke now", async () => {
   stubFetchWithOrphans(sent, { acme: ["ORG_KEY"] }, false);
   render(
     <DisconnectDialog
+      module={{ address: false }}
       name="Acme"
       kinds={["acme"]}
       stuck="the teardown keeps failing"
@@ -322,7 +353,13 @@ test("a disconnect that leaves nothing behind closes", async () => {
   stubFetchWithOrphans(sent, {});
   const closed = vi.fn();
   render(
-    <DisconnectDialog name="Acme CRM" kinds={["acme_crm"]} onClose={closed} onDone={() => {}} />,
+    <DisconnectDialog
+      module={{ address: false }}
+      name="Acme CRM"
+      kinds={["acme_crm"]}
+      onClose={closed}
+      onDone={() => {}}
+    />,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
@@ -818,23 +855,20 @@ test("a refusal that is not a race stops and offers the force", async () => {
 // after it came as a surprise beside "what Crewlet made is deleted". Mutation:
 // say it whatever the form holds, or never.
 test("the question says that a key that was entered stays", () => {
-  const { rerender } = render(
-    <DisconnectDialog name="Acme" kinds={["acme"]} keys onClose={() => {}} onDone={() => {}} />,
-  );
-  const kept = "The key you entered stays under Secrets until you remove it there.";
-  expect(screen.getByText(kept)).toBeTruthy();
-  rerender(
+  const ask = (keys: boolean) => (
     <DisconnectDialog
       name="Acme"
       kinds={["acme"]}
-      keys
+      keys={keys}
       module={{ address: false }}
       onClose={() => {}}
       onDone={() => {}}
-    />,
+    />
   );
+  const kept = "The key you entered stays under Secrets until you remove it there.";
+  const { rerender } = render(ask(true));
   expect(screen.getByText(kept)).toBeTruthy();
-  rerender(<DisconnectDialog name="Acme" kinds={["acme"]} onClose={() => {}} onDone={() => {}} />);
+  rerender(ask(false));
   expect(screen.queryByText(kept)).toBeNull();
 });
 
@@ -999,4 +1033,49 @@ test("a disconnect that something else has to come before offers no force", asyn
   expect(await screen.findByText(says)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /anyway/ })).toBeNull();
   expect(screen.queryByText(/Disconnecting anyway/)).toBeNull();
+});
+
+// WHAT SSH'S DISCONNECT TAKES AND LEAVES, and nothing of an app that makes
+// accounts or registers webhooks. Mutation: say a module's question of it.
+test("SSH's question says what goes, what stays and how to end a server's trust", () => {
+  const ask = (servers?: number) => (
+    <DisconnectDialog
+      name="SSH"
+      kinds={["ssh"]}
+      keys
+      servers={servers}
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const { rerender } = render(ask(3));
+  const said = () => screen.getByRole("alertdialog").textContent;
+  expect(said()).toContain("Agents stop reaching your servers.");
+  expect(said()).toContain("The list of 3 servers and what each allows is removed.");
+  expect(said()).toContain("The certificate authority stays under Secrets");
+  expect(said()).toContain("needs no new setup when you add it again under the same ID.");
+  expect(said()).not.toMatch(/webhook|account|key you entered|revoke/i);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: /take Crewlet’s line off the server/ }).getAttribute("href"),
+  ).toContain("/integrations/ssh/#disconnecting-ssh");
+  rerender(ask(1));
+  expect(said()).toContain("The list of 1 server and what it allows is removed.");
+  rerender(ask());
+  expect(said()).toContain("The list of servers and what each allows is removed.");
+  rerender(ask(0));
+  expect(said()).not.toContain("The list of");
+});
+
+// NOTHING IS LEFT TO REVOKE once SSH is gone: the question said the authority
+// stays, so the dialog closes. Mutation: list what is left sealed, as of a
+// module.
+test("SSH's disconnect asks nothing more once it is asked for", async () => {
+  const sent: Sent[] = [];
+  stubFetchWithOrphans(sent, { ssh: ["SSH_CERTIFICATE_AUTHORITY"] });
+  const closed = vi.fn();
+  render(<DisconnectDialog name="SSH" kinds={["ssh"]} onClose={closed} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(closed).toHaveBeenCalled());
+  expect(screen.queryByText("SSH_CERTIFICATE_AUTHORITY")).toBeNull();
 });

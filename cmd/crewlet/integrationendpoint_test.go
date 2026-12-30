@@ -55,8 +55,12 @@ func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 		{"registered where vendors reach this deployment", vendors, true},
 		{"registered on the person's address, which answers webhooks 404", boot.API.ExternalBase(), false},
 	} {
+		held, _, err := statuses.LoadIntegration(t.Context(), "desk")
+		if err != nil {
+			t.Fatalf("%s: read the status to write over: %v", tc.name, err)
+		}
 		if err := statuses.SaveIntegration(t.Context(), integration.State{
-			Kind: "desk", Endpoint: tc.endpoint,
+			Kind: "desk", Endpoint: tc.endpoint, Version: held.Version,
 		}); err != nil {
 			t.Fatalf("%s: record the endpoint: %v", tc.name, err)
 		}

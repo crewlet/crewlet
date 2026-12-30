@@ -487,8 +487,8 @@ var neverCrosses = map[string]string{
 	"estate.remoteError": "the wire's own rebuilt error, which is what every " +
 		"other value here crosses AS: it never crosses itself",
 	"statelog.nodeFault": "a join's mark on a failure of its node's own, read " +
-		"by Adopter.Join alone to end the join rather than try the next " +
-		"offer: a join runs on the node joining and answers nobody over the wire",
+		"by the Adopter alone, which answers it as ErrJoinerFault: a join runs " +
+		"on the node joining and answers nobody over the wire",
 	"statelog.NoOffer": "what the donors answered a join that found no snapshot, " +
 		"read by the engine that asked: a join runs on the node joining and " +
 		"answers nobody over the wire, and its message is every refusal's own",

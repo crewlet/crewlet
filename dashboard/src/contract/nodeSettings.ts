@@ -210,6 +210,8 @@ export interface FilesSaid {
   also: string[];
   /** The one that they are to go into once every node that runs has it open, "" for none. */
   next: string;
+  /** Those of the others that somebody said are gone for good: what they don't give back is lost. */
+  given_up: string[];
   /** How many there are, as a node last counted them, null before the first time. */
   count: FilesCounted | null;
   /** Each of them is where it is to be. */

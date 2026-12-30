@@ -232,7 +232,7 @@ type NoOffer struct {
 	Busy bool
 
 	// Unfit is whether an artefact its manifest allowed did not survive the logs
-	// it is held against, the transfer or its inspection.
+	// it is held against, by this node or by its donor, the transfer or its inspection.
 	Unfit bool
 
 	// NotHeld is the logs of which some donor's rows were not shown to hold what this
@@ -319,7 +319,8 @@ var ErrEstateNotRestored = errors.New("statelog: the live replicated database " 
 // nodeFault marks a join failure that is THIS NODE'S rather than the offer's
 // (its disk, its store, its trim-hold register), before anything was
 // installed. Unexported: a caller branches on the join's answer, which
-// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal.
+// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal,
+// and [Adopter.AdoptOwn] as that too.
 type nodeFault struct{ err error }
 
 func (f *nodeFault) Error() string { return f.err.Error() }
@@ -380,9 +381,24 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 	if err != nil {
 		return Adoption{}, fmt.Errorf("statelog: read this binary's schema: %w", err)
 	}
-	none := &NoOffer{Unready: declined}
-	for _, donor := range declined {
-		none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", donor))
+	none := &NoOffer{}
+	for _, answer := range declined {
+		none.Unready = append(none.Unready, answer.Donor)
+		if len(answer.Left) == 0 {
+			none.refusals = append(none.refusals, fmt.Errorf("%s: it holds no snapshot", answer.Donor))
+			continue
+		}
+		// AS IF THIS NODE HAD REFUSED IT, which it would have: there is a snapshot, of a
+		// history that the logs left, and that isn't a fleet with none.
+		none.Unfit = true
+		left := fmt.Errorf("%s: it offers no snapshot, since %s no longer goes on from the one it holds",
+			answer.Donor, words.And(answer.Left))
+		none.refusals = append(none.refusals, left)
+		a.log.WarnContext(ctx, "statelog_adoption_refused",
+			"node", a.deps.NodeID, "donor", answer.Donor,
+			"error", left.Error(), "stage", "declined",
+			"detail", "the donor held its snapshot against the logs itself, and takes another "+
+				"as soon as its own rows can be copied")
 	}
 	weighed := a.weigh(ctx, offers, req, known)
 	for i, offer := range offers {

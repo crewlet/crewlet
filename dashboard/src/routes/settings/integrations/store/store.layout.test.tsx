@@ -132,10 +132,11 @@ function Routed() {
   return <Integrations kind={path[2]} module={path[3]} />;
 }
 
-function open(hash: string) {
+function open(hash: string, looked?: Response) {
   stubEngine((call) => {
     const [path] = call.path.split("?");
     const m = SHELF[0]!;
+    if (path === "/modules/look" && looked) return looked.clone();
     if (path === "/modules/look") {
       const offered = { ...m, ...m.newest!, connections: [] };
       return engineAnswer(
@@ -199,6 +200,22 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   expect(overflowing(document.body)).toEqual([]);
+});
+
+// A REFUSAL REPEATS THE ADDRESS, which is one long word. Mutation: let it run on as it
+// stands and it leaves the dialog on the right.
+test.each([1440, 390])("at %ipx a refused address breaks inside the dialog", async (width) => {
+  await page.viewport(width, 1000);
+  const address = `registry.example.com/a-publisher/crewlet-payments:2.1.0@sha256:${"a".repeat(63)}`;
+  const detail = `"${address}" must have sha256: and 64 hex digits after the @, or end before it`;
+  open("#/company/integrations/store", engineAnswer({ error: "module_unusable", detail }, 422));
+  fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: address } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look it up" }));
+  const refusal = await within(dialog).findByText(/64 hex digits/);
+  expect(refusal.scrollWidth).toBeLessThanOrEqual(refusal.clientWidth + 1);
+  expect(refusal.getBoundingClientRect().right).toBeLessThan(dialog.getBoundingClientRect().right);
 });
 
 // WHAT IS AGREED TO IS SEEN AT ONCE, whatever a module asks for: this one has every kind
