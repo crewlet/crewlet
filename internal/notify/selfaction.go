@@ -54,8 +54,8 @@ func ActorOf(metadata map[string]string) string { return metadata[ActorField] }
 // CausedBy is the one external id that whoever caused a notice is looked up by: the actor its parser stamped
 // ([ActorField]), else its sender, which is all that a notice without an actor has.
 //
-// NEVER THE SENDER BESIDE AN ACTOR, one nobody in the company holds least of all: an app's sender may be the
-// name somebody gave themselves there, and whoever took an agent's account id for a name would be that agent.
+// NEVER THE SENDER BESIDE AN ACTOR, one nobody in the company holds least of all: where a parser gave a display
+// name as the sender, whoever goes by an agent's account id would be that agent.
 func CausedBy(sender string, metadata map[string]string) string {
 	if actor := strings.TrimSpace(ActorOf(metadata)); actor != "" {
 		return actor

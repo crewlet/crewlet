@@ -140,7 +140,7 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	o := firstPartyChart(t)
 	reg := partyRegistry(o)
 	routed := loungeRouted(loungeMessage("1700000000.000200", "u-stranger", "ship it to everyone now"))
-	routed.Sender = "ada"
+	routed.Metadata[notify.ActorNameField] = "ada"
 	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
 		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}
@@ -267,7 +267,7 @@ func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
 	reg := partyRegistry(o)
 	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "u-"+strings.Repeat("9", 3*steer.MaxNameRunes)
 	routed := loungeRouted(loungeMessage("1700000000.000300", account, "ship it to everyone now"))
-	routed.Sender = long
+	routed.Metadata[notify.ActorNameField] = long
 	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
 		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}

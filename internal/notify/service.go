@@ -815,12 +815,6 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		meta = map[string]string{}
 	}
 	meta[RecipientField] = party.Handle
-	// THE WAKE'S SENDER IS THE ACCOUNT THAT ACTED ([CausedBy]), and a name that
-	// the parser gave in its place is kept as the label it is.
-	by := CausedBy(r.Sender, meta)
-	if name := strings.TrimSpace(r.Sender); name != "" && name != by && meta[ActorNameField] == "" {
-		meta[ActorNameField] = name
-	}
 	r.Metadata = meta
 	// THE WAKE'S OWN FENCE TOKEN, minted here because this is where the
 	// trigger is built and no turn exists yet to lend one: the body is
@@ -833,7 +827,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		NotificationSource: r.Source,
 		SourceEventType:    r.EventType,
 		Agent:              party.AgentID.String(),
-		Sender:             by,
+		Sender:             CausedBy(r.Sender, meta),
 		SenderName:         senderName(reg, r.Inbound),
 		Writer:             r.Writer,
 		SentFor:            r.SentFor,
@@ -1165,9 +1159,9 @@ func (s *Service) skip(ctx context.Context, source, handle string, reason SkipRe
 // senderName is the name on the chart of whoever caused a wake, and "" for anybody the company doesn't know. It
 // titles the turn the wake starts ([types.ExternalNotification.PhraseFor]).
 //
-// BY THE SEAT A FIRST-PARTY NOTICE'S WRITER HOLDS, which a credential and the engine have none of, AND ELSE BY
-// [CausedBy], as [writerOf] tells writers apart. The sender alone says neither: it may be a name its owner chose,
-// or a node's that is spelled like a seat's handle.
+// BY THE SEAT A FIRST-PARTY NOTICE'S WRITER HOLDS, which a credential and the engine have none of, never by the
+// sender of one, which may be a node's name that is spelled like a seat's handle. ELSE BY [CausedBy], as [writerOf]
+// tells writers apart.
 func senderName(reg *Registry, in Inbound) string {
 	if reg == nil {
 		return ""
