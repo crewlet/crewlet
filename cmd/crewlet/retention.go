@@ -606,19 +606,21 @@ func retentionReplica(w io.Writer, report retentionReport) {
 // nothing where it has nothing to say. NONE IS AN ALARM: the old blocks, and those of the last whole copies, are
 // kept in case somebody misses what only they hold, and a copy nobody could compare isn't known to lack anything.
 func retentionCopies(w io.Writer, report retentionReport) {
+	until := func(at *time.Time) string {
+		if at == nil {
+			return "-"
+		}
+		return at.UTC().Format(time.RFC3339)
+	}
 	if len(report.SetAside) > 0 {
 		fmt.Fprintf(w, "\nOLD BLOCKS (%s)\tDIRECTORY\tKEPT AT LEAST UNTIL\n", report.NodeID)
 		for _, s := range report.SetAside {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, s.KeptUntil.UTC().Format(time.RFC3339))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, until(s.KeptUntil))
 		}
 	}
 	if last := report.LastWhole; last != nil {
-		until := "-"
-		if last.KeptUntil != nil {
-			until = last.KeptUntil.UTC().Format(time.RFC3339)
-		}
 		fmt.Fprintf(w, "\nLAST WHOLE (%s)\tSIZE\tGIVEN UP\tDIRECTORY\tKEPT AT LEAST UNTIL\n%d stream(s)\t%s\t%d\t%s\t%s\n",
-			report.NodeID, last.Streams, humanBytes(last.Bytes), last.GivenUp, cmp.Or(strings.Join(last.Dirs, ", "), "-"), until)
+			report.NodeID, last.Streams, humanBytes(last.Bytes), last.GivenUp, cmp.Or(strings.Join(last.Dirs, ", "), "-"), until(last.KeptUntil))
 	}
 	if len(report.Uncompared) > 0 {
 		fmt.Fprintf(w, "\nNOT COMPARED (%s)\tBESIDE\tSINCE\tWHY\n", report.NodeID)

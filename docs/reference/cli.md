@@ -2585,7 +2585,8 @@ CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopp
 ```
 
 `OLD BLOCKS` is what a [refill of a short
-copy](../guides/deployment.md#the-old-blocks) set aside. `LAST WHOLE` is one
+copy](../guides/deployment.md#the-old-blocks) set aside. On a node that runs alone
+the date is `-`, and they stay until you remove them. `LAST WHOLE` is one
 line for all that the node keeps of [the last whole
 copies](../guides/deployment.md#the-last-whole-copies) beside the broker's own
 files: of how many streams, its size and where it is. `GIVEN UP` is of how many

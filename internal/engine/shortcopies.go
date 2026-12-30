@@ -53,18 +53,20 @@ func (e *Engine) brokerCopiesReport() (says statelog.BrokerCopies) {
 	if !ok {
 		return says
 	}
+	until := func(goes time.Time) *time.Time {
+		if goes = goes.UTC(); goes.IsZero() {
+			return nil
+		}
+		return &goes
+	}
 	for _, s := range b.CopiesSetAside() {
-		says.SetAside = append(says.SetAside, statelog.SetAsideReport{Stream: s.Stream, Dir: s.Dir, KeptUntil: s.Goes.UTC()})
+		says.SetAside = append(says.SetAside, statelog.SetAsideReport{Stream: s.Stream, Dir: s.Dir, KeptUntil: until(s.Goes)})
 	}
 	for _, u := range b.UncomparedCopies() {
 		says.Uncompared = append(says.Uncompared, statelog.UncomparedReport{Stream: u.Stream, Beside: u.Beside, Since: u.Since.UTC(), Why: u.Why})
 	}
 	if of := b.LastWholeCopies(); of.Streams > 0 || of.GivenUp > 0 {
-		says.LastWhole = &statelog.LastWholeReport{Streams: of.Streams, Bytes: of.Bytes, Dirs: of.Dirs, GivenUp: of.GivenUp}
-		if !of.Goes.IsZero() {
-			goes := of.Goes.UTC()
-			says.LastWhole.KeptUntil = &goes
-		}
+		says.LastWhole = &statelog.LastWholeReport{Streams: of.Streams, Bytes: of.Bytes, Dirs: of.Dirs, KeptUntil: until(of.Goes), GivenUp: of.GivenUp}
 	}
 	return says
 }

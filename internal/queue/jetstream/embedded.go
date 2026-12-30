@@ -428,10 +428,13 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 }
 
 // CopiesSetAside is the old blocks that this node's embedded broker keeps of copies it took anew
-// ([shortcopy.Watch.SetAside]). Nothing where [Queue.ShortCopies] has none.
+// ([shortcopy.Watch.SetAside]), one that runs alone what is left of that from its fleet. None on a leaf and an external cluster.
 func (q *Queue) CopiesSetAside() []shortcopy.SetAside {
 	if q.embedded == nil {
 		return nil
+	}
+	if e := q.embedded; !e.metaGroup && e.storeDir != "" {
+		return shortcopy.OldBlocks(e.storeDir)
 	}
 	return q.embedded.copies.SetAside()
 }

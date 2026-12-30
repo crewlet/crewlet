@@ -248,14 +248,16 @@ func TestANodeStartedAloneKeepsWhatItsFleetDropped(t *testing.T) {
 	}
 }
 
-// WHAT A NODE ALONE KEEPS GIVES WAY TO WHAT ITS ENGINE SAYS THAT OTHERS NEED, at once, not at its next look a minute later.
+// WHAT A NODE ALONE KEEPS GIVES WAY TO WHAT ITS ENGINE SAYS THAT OTHERS NEED, at once, not at its next look a minute later. The old
+// blocks of a copy that it took anew don't, and are named with nothing left to look after.
 //
-// Mutation: tell nobody on a node alone what others need; or wait for the next look.
+// Mutation: tell nobody on a node alone what others need; wait for the next look; or ask what compares copies for the old blocks.
 func TestWhatANodeAloneKeepsGivesWayToOthers(t *testing.T) {
 	t.Parallel()
 	store := brokertest.TempDir(t)
 	msgs := filepath.Join(store, lastwhole.Dir, "MAIL", lastwhole.BlocksDir)
-	if err := errors.Join(os.MkdirAll(msgs, 0o700), os.WriteFile(filepath.Join(msgs, "1.blk"), []byte("letters"), 0o600)); err != nil {
+	old := filepath.Join(store, shortcopy.AsideDir, "MAIL", "20261230T000000.000Z")
+	if err := errors.Join(os.MkdirAll(msgs, 0o700), os.WriteFile(filepath.Join(msgs, "1.blk"), []byte("letters"), 0o600), os.MkdirAll(old, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	alone, err := js.StartServer(t.Context(), js.Config{ServerName: "alone", StoreDir: store, StoreMaxBytes: brokertest.StoreMaxBytes, SyncAlways: true})
@@ -273,6 +275,9 @@ func TestWhatANodeAloneKeepsGivesWayToOthers(t *testing.T) {
 	eventually(t, 30*time.Second, "that to give way", func() bool { return q.LastWholeCopies().GivenUp == 1 })
 	if left := blocksUnder(t, filepath.Dir(msgs)); len(left) > 0 {
 		t.Errorf("it says that nothing is kept, and has %d files still", len(left))
+	}
+	if named := q.CopiesSetAside(); len(named) != 1 || named[0].Dir != old {
+		t.Errorf("of the old blocks of a copy it took anew it names %+v, want %s", named, old)
 	}
 }
 

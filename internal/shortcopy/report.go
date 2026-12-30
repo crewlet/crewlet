@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"cmp"
 	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 )
@@ -15,8 +16,24 @@ const unclearFor = 5 * settledFor
 // SetAside is the old blocks of a copy that this member took anew.
 type SetAside struct {
 	Stream, Dir string
-	// Goes is the earliest they are removed ([keepFor]).
+	// Goes is the earliest they are removed ([keepFor]). Zero where nobody does but a person ([OldBlocks]).
 	Goes time.Time
+}
+
+// OldBlocks is [Watch.SetAside] of a node that runs alone, by its files: all that is set aside but what whole copies held.
+//
+// WITHOUT A DATE. No look there finds a stream's copies whole, and where the fleet was lost during a refill the new copy holds less
+// than the old blocks do. So they stay, one that was never finished or can't be read too, until a person removes them.
+func OldBlocks(storeDir string) []SetAside {
+	dirs, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
+	untold, _ := untoldIn(storeDir)
+	var out []SetAside
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(untold, func(a *aside) bool { return a.dir == dir }) {
+			out = append(out, SetAside{Stream: filepath.Base(filepath.Dir(dir)), Dir: dir})
+		}
+	}
+	return out
 }
 
 // Uncompared is this member's own copy of a stream where nobody could tell for [unclearFor] whether it is whole.

@@ -150,6 +150,45 @@ func TestWhatANodeAloneKeepsGivesWay(t *testing.T) {
 	}
 }
 
+// THE OLD BLOCKS OF A COPY TAKEN ANEW ARE A PERSON'S TO REMOVE on a node that runs alone, which names each: no look there finds that
+// the new copy is whole, and it may hold less than they do. That is so without a set, and of one that nobody finished or can read.
+//
+// Mutation: name those alone that have a note; name what whole copies held too; or let them go with that.
+func TestANodeAloneNamesItsOldBlocks(t *testing.T) {
+	t.Parallel()
+	_, _, storeDir := startedAlone(t)
+	refilled := map[string]string{"1.blk": "old"}
+	asideAs(t, storeDir, "REFILLED", outcomeOpen, refilled)
+	asideAs(t, storeDir, "WHOLE", outcomeWhole, refilled)
+	asideAs(t, storeDir, "TORN", outcomeOpen, refilled)
+	named := func() (streams []string) {
+		for _, old := range OldBlocks(storeDir) {
+			if _, err := os.Stat(old.Dir); err != nil || !old.Goes.IsZero() {
+				t.Errorf("it names %+v (%v), want a directory that is there, and no date", old, err)
+			}
+			streams = append(streams, old.Stream)
+		}
+		return streams
+	}
+	torn, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "TORN", "*", noteFile))
+	if err != nil || len(torn) != 1 {
+		t.Fatalf("premise: there are the notes %q (%v), want one", torn, err)
+	}
+	if err = os.Remove(torn[0]); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"REFILLED", "TORN", "WHOLE"}
+	if got := named(); !slices.Equal(got, want) {
+		t.Errorf("beside a set it names the old blocks of %q, want %q", got, want)
+	}
+	if err = forgetWholes(storeDir); err != nil {
+		t.Fatal(err)
+	}
+	if got, left := named(), keptOf(t, storeDir); !slices.Equal(got, want) || len(left) > 0 {
+		t.Errorf("once what whole copies held is gone (%q is left) it names those of %q, want %q", left, got, want)
+	}
+}
+
 // BACK IN ITS FLEET A NODE GOES ON WITH IT as after any start: what nobody can account for is set aside once all are whole. The three
 // days alone are over with that, and begin anew at the next start alone.
 //

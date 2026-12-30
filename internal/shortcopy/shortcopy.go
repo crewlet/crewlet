@@ -251,10 +251,10 @@
 //
 // # The old blocks
 //
-// They stay until every copy has been whole for three days in a row ([keepFor]), the
-// time in a note beside them. NOBODY COMPARES THE NEW COPY WITH THEM, since a stream
-// that expires or drops acknowledged messages always holds less than its old blocks:
-// the three days are for a person to notice what no copy holds. They don't go back into
+// They stay until every copy has been whole for three days in a row ([keepFor]), and on a
+// node alone until a person removes them ([OldBlocks]). NOBODY COMPARES THE NEW COPY WITH
+// THEM, since a stream that expires or drops acknowledged messages always holds less than
+// its old blocks: the days are for a person to notice what no copy holds. They don't go back into
 // the group, since they lack what the copy was refilled for. Measured: a member started
 // with them and its raft log dropped what the leader lacked in two runs of three. In the
 // third, and in all five without that log, it took the lead by its count, and a block

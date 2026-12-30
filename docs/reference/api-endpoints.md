@@ -6163,7 +6163,8 @@ lists: `[]` when empty, never `null` (`"alarms": []`).
 node's embedded broker keeps, and each is absent when there is nothing to say.
 `set_aside` lists the old blocks of copies that were [made
 anew](../guides/deployment.md#the-old-blocks): `stream`, `dir` and `kept_until`,
-the earliest they are removed. `last_whole` is one sum of what the node keeps of
+the earliest they are removed, absent on a node that runs alone, where they stay
+until somebody removes them. `last_whole` is one sum of what the node keeps of
 [the last whole copies](../guides/deployment.md#the-last-whole-copies) beside the
 broker's own files: of how many `streams`, how many `bytes`, in which `dirs`, how
 many streams' files were `given_up` for want of room, and, where some was set

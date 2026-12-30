@@ -99,11 +99,12 @@ type LastWholeReport struct {
 }
 
 // SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
-// removed, which is later where a copy of the stream is found short until then.
+// removed, which is later where a copy of the stream is found short until then. Nil is on a node
+// that runs alone, where they stay until a person removes them.
 type SetAsideReport struct {
-	Stream    string    `json:"stream"`
-	Dir       string    `json:"dir"`
-	KeptUntil time.Time `json:"kept_until"`
+	Stream    string     `json:"stream"`
+	Dir       string     `json:"dir"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
 }
 
 // UncomparedReport is a stream of which nobody could hold this node's copy against Beside's since

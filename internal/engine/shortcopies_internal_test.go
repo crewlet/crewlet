@@ -90,7 +90,7 @@ type saysOfCopies struct {
 func (saysOfCopies) ShortCopies() []shortcopy.Short    { return nil }
 func (saysOfCopies) RefillShortCopies(context.Context) {}
 func (s saysOfCopies) CopiesSetAside() []shortcopy.SetAside {
-	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}}
+	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}, {Stream: "S", Dir: "/z"}}
 }
 func (saysOfCopies) LeaveFree(func() (int64, error)) {}
 func (s saysOfCopies) LastWholeCopies() shortcopy.Kept {
@@ -107,7 +107,7 @@ func TestTheReportSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	want := statelog.BrokerCopies{
-		SetAside:   []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: at}},
+		SetAside:   []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: &at}, {Stream: "S", Dir: "/z"}},
 		Uncompared: []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}},
 		LastWhole:  &statelog.LastWholeReport{Streams: 2, Bytes: 7, Dirs: []string{"/y"}, KeptUntil: &at, GivenUp: 1},
 	}

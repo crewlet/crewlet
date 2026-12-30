@@ -38,6 +38,10 @@
 // is so for ([Sets.Gone]) and judges why, or keeps them elsewhere first (internal/shortcopy). A message
 // can go while its block stays, which the counts alone tell ([Copy.Dropped]).
 //
+// On a node that started alone no look finds that, and all goes after three days from the first such start
+// (internal/shortcopy), or sooner for want of room. The days begin anew once the node was down for more than an
+// hour, as those of a refilled copy's old blocks do: one that is off every night keeps all until the room is needed.
+//
 // # What it costs
 //
 // A NAME COSTS THE SIZE OF ITS BLOCK FROM THE MOMENT IT IS MADE: the server may drop the block at any
