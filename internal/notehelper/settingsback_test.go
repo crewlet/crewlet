@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/homesettings"
 )
 
 // EACH ANSWER THE PUT-BACK'S SCRIPT ACTS ON, what the file is to be beside it, and what is said: a
@@ -1371,5 +1373,57 @@ func TestAKeptFileLeadsIntoNoRun(t *testing.T) {
 				t.Errorf("the kept file is\n%s\nwant all of it but the run's address", got)
 			}
 		})
+	}
+}
+
+// A TEXT WHOSE RUN'S PART NOBODY CAN TELL IS KEPT NOWHERE, and that is said: a launch's record that doesn't read tells of nothing it wrote.
+//
+// Mutations, each red: keep it as it stands, saved over a link or in the file's place; say nothing of it.
+func TestATextWhoseRunsPartCannotBeToldIsNotKept(t *testing.T) {
+	const slip, launched = "a = 1\nb = [\n", "a = = 1\n[mcp_servers.docs]\nurl = \"https://made-up.example.com/mcp\"\n"
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.toml")
+	run := homesettings.Run{Form: homesettings.TOML}
+	keep := keeping{file, filepath.Join(dir, "home.toml"), homesettings.Text{Bytes: []byte("a = 1\n"), Exists: true}, homesettings.TOML}
+	texts := homesettings.Texts{Home: keep.own, From: homesettings.Text{Bytes: []byte(slip), Exists: true},
+		Launched: homesettings.Text{Bytes: []byte(launched), Exists: true}, Now: homesettings.Text{Bytes: []byte("own = 2\n" + launched), Exists: true}}
+	saved, err := keep.save(overText{path: dir + "/path", texts: texts}, run, "both were changed")
+	if want := "both were changed. What " + dir + "/path had is not kept, since the run's own entries could not be taken out of it for sure"; err != nil || len(saved) != 1 || saved[0] != want {
+		t.Errorf("of the one saved over a link it says %q (%v), want %q", saved, err, want)
+	}
+	stood, err := keep.asItStands(file, run, texts, "it does not read")
+	if want := "it does not read. What stood there is not kept, since the run's own entries could not be taken out of it for sure"; err != nil || stood != want {
+		t.Errorf("of the one in the file's place it says %q (%v), want %q", stood, err, want)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("it left %v (%v), want nothing kept", left, err)
+	}
+}
+
+// WHAT AN EARLIER LOOK TOOK UP IS NOT THE HOME'S OWN where a text is kept: that copy can hold what a launch wrote, and the home's is the
+// one from before every look.
+//
+// Mutation, red: go by the copy as that look left it.
+func TestAKeptTextIsHeldToTheHomeBeforeAnyLook(t *testing.T) {
+	const own, docs = "a = 1\nc = 1\n", "[mcp_servers.docs]\nurl = \"https://made-up.example.com/mcp\"\n"
+	dir := t.TempDir()
+	base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+	at := base + settingsRan + "/"
+	over := at + settingsOver + "1/"
+	for path, text := range map[string]string{base: own + docs, at + settingsFirst: own, base + ".now": "a = 20\nc = 1\n" + docs, base + settingsTimes: "200 200\n",
+		at + "launched": own + docs, at + "from": own, at + "whole": "", over + "path": dir + "/path\n", over + "text": "a = 10\nc = 1\n" + docs,
+		over + "launched": own + docs, over + "from": own, over + settingsWhen: "0\n100 100\n"} {
+		writeSettings(t, path, text)
+	}
+	writeSettings(t, file, readSettings(base+".now"))
+	var stderr bytes.Buffer
+	code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+		"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+	kept, _ := filepath.Glob(file + settingsKept + "*")
+	if !once || code != exitSettingsOut || len(kept) != 1 {
+		t.Fatalf("it answered %d (%v), keeping %q and saying %q, want one kept", code, once, kept, &stderr)
+	}
+	if got := readSettings(kept[0]); !strings.HasPrefix(got, "a = 10\nc = 1\n") || strings.Contains(got, "made-up.example") {
+		t.Errorf("the kept file is\n%s\nwant it without what the launch wrote", got)
 	}
 }
