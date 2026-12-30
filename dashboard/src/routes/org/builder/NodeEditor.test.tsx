@@ -1248,6 +1248,26 @@ describe("who holds a person's seat", () => {
     expect(within(person).getByRole("button", { name: "Add person" })).toBeDefined();
   });
 
+  // THE LINK IS SHOWN ONCE, in the dialog the press was made in: sent, the invitation neither
+  // applies this editor nor closes it. Mutation: draw the dialog inside the editor's form.
+  test("an invitation sent from the editor leaves it open, with the link", async () => {
+    const link = "https://engine.example.com/dashboard#/invite/made-up";
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? Promise.resolve(engineAnswer({ url: link, expires_at: "2027-01-02T00:00:00Z" }, 201))
+        : seats(input),
+    );
+    const view = edit(keyedState(humanDev()), "seat:dev", { viewer: reader(["admin"]) });
+    fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone as Dev" });
+    fireEvent.change(within(dialog).getByLabelText("Email address"), {
+      target: { value: "dev@example.com" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Invite" }));
+    expect(await within(dialog).findByText(link)).toBeDefined();
+    expect(view.onClose).not.toHaveBeenCalled();
+  });
+
   test("a reader without Admin reads the holding and is offered no gesture", async () => {
     vi.stubGlobal("fetch", seats);
     edit(keyedState(humanDev()), "seat:dev", { viewer: reader(["worklet", "doclet"]) });
