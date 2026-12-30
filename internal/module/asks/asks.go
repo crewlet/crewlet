@@ -78,6 +78,11 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// AccountsChosen is whether an agent gets one only once somebody gives it one, and works
+	// with the company's until then ([module.CompanyDefault]). BY ITSELF, IN AN UPDATE, it is
+	// that alone: each agent that nobody chose for moves from its own account to the company's.
+	AccountsChosen bool `json:"accounts_chosen"`
+
 	// Permissions are the ones each agent is given there, one by one, as somebody
 	// chooses for it.
 	Permissions []Permission `json:"permissions"`
@@ -86,8 +91,8 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
-	// Runs are the texts of the program's that a person runs at the vendor, with all the
-	// rights they have there ([module.Run]).
+	// Runs are the texts of the program's that a person runs or pastes at the vendor, with
+	// all the rights they have there ([module.Run]).
 	Runs []Run `json:"runs"`
 
 	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
@@ -160,6 +165,8 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+	// Optional is one that can be left out, by itself or with another answer of the form.
+	Optional bool `json:"optional"`
 }
 
 // SignIn is a person's sign-in at the vendor for the company: what goes out with it is done
@@ -172,25 +179,34 @@ type SignIn struct {
 	// Scopes are what the vendor asks them to allow, by its own names, with what every
 	// level needs that an agent can be given.
 	Scopes []string `json:"scopes"`
+
+	// Optional says that it does some of its work where nobody signed in.
+	Optional bool `json:"optional"`
 }
 
-// beyond is s for a version before that had known, nil where that asked for as much.
+// beyond is s for a version before that had known, nil where that asked for as much. One that
+// a company could leave out, and can't now, is more.
 func (s *SignIn) beyond(known *SignIn) *SignIn {
 	if s == nil || known == nil {
 		return s
 	}
 	more := *s
-	if more.Scopes = without(s.Scopes, known.Scopes, itself); len(more.Scopes) == 0 {
+	more.Scopes = without(s.Scopes, known.Scopes, itself)
+	if len(more.Scopes) == 0 && (s.Optional || !known.Optional) {
 		return nil
 	}
 	return &more
 }
 
-// Run is a text that the program writes and a person runs at the vendor, by the setting it
-// answers.
+// Run is a text that the program writes and a person runs or pastes at the vendor, by the
+// setting it answers.
 type Run struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
+
+	// Text is one to paste, such as a public key. A LIST THAT DOESN'T SAY means a script,
+	// which is the more to agree to.
+	Text bool `json:"text"`
 }
 
 // Trip is one way a person is sent to the vendor and back, by what its button says.
@@ -345,13 +361,14 @@ func Of(d *module.Definition) Asks {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
+		a.AccountsChosen = d.CompanyOr() == module.CompanyDefault
 		a.Ends = d.Revokes()
 	}
 	for _, p := range d.Permissions() {
 		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
 	}
 	for _, s := range d.Runs() {
-		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label})
+		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label, Text: !s.Run.Language.Prints()})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
@@ -361,7 +378,8 @@ func Of(d *module.Definition) Asks {
 		for _, l := range d.Levels() {
 			levels = append(levels, l.Value)
 		}
-		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...)}
+		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...),
+			Optional: k.SignIn.Optional}
 	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
@@ -439,7 +457,7 @@ func eventOf(e module.Event) Event {
 		when = append(when, t.Path.String(), t.Is, t.Not, t.Has, t.Present)
 	}
 	for _, f := range e.For {
-		if f.Because != "" {
+		if f.Because != "" && !slices.Contains(out.Told, f.Because) { // Two ways may say the same.
 			out.Told = append(out.Told, f.Because)
 		}
 		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
@@ -485,21 +503,28 @@ func (a Asks) Beyond(before Asks) Asks {
 		Owns:    without(a.Owns, before.Owns, itself),
 		Servers: without(a.Servers, before.Servers, itself),
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
-		Program:  a.Program && !before.Program,
-		Accounts: a.Accounts && !before.Accounts,
-		Ends:     a.Ends && !before.Ends,
+		Program: a.Program && !before.Program,
+		Ends:    a.Ends && !before.Ends,
+
+		// WHOSE ACCOUNT AN AGENT WORKS WITH that nobody chose for: its own is more than none,
+		// and the company's may reach more than its own did.
+		Accounts:       a.Accounts && (!before.Accounts || before.AccountsChosen && !a.AccountsChosen),
+		AccountsChosen: a.AccountsChosen && !before.AccountsChosen,
 
 		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
-		Runs:        without(a.Runs, before.Runs, func(r Run) string { return r.Name }),
-		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
-		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
-		Products:    newProducts(a.Products, before.Products),
+		// ONE THAT WAS PASTED AND IS RUN NOW is new, and not the reverse.
+		Runs: slices.DeleteFunc(append([]Run{}, a.Runs...), func(r Run) bool {
+			return slices.ContainsFunc(before.Runs, func(b Run) bool { return b.Name == r.Name && (r.Text || !b.Text) })
+		}),
+		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
+		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+		Products: newProducts(a.Products, before.Products),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.AccountsChosen && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
@@ -617,7 +642,7 @@ func secrets(p module.Party, agents bool) []Secret {
 	var out []Secret
 	for _, s := range p.Settings {
 		if s.Kind == module.SettingSecret {
-			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents})
+			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents, Optional: s.Optional || s.Only != nil})
 		}
 	}
 	return out

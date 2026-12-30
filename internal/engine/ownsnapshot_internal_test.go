@@ -227,6 +227,8 @@ func TestATrimBeforeTheSnapshotsHoldStopsIt(t *testing.T) {
 }
 
 // ANOTHER DATA NODE THAT READ AS FAR IS THE BETTER WAY ON, and the refusal names it before the reanchor that gives up.
+//
+// Mutations: read the register whole or not at all; go by the rows that read alone; say nothing of a row that was never read.
 func TestARefusedSnapshotNamesANodeThatReadAsFar(t *testing.T) {
 	t.Parallel()
 	ctx, n := t.Context(), readsPastACopy(t)
@@ -264,6 +266,23 @@ func TestARefusedSnapshotNamesANodeThatReadAsFar(t *testing.T) {
 	}
 	if why := refusal(); !strings.Contains(why, `"node-further"`) || strings.Contains(why, "node-shorter") {
 		t.Fatalf("beside a node that read as far, it says %q", why)
+	}
+
+	// ONCE ITS ROW CAN'T BE READ it is named by what that last said, and a node that this one never read is one that may have.
+	if _, err := s.readRegister(ctx); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, back, "node-further", false)
+	if why := refusal(); !strings.Contains(why, `"node-further"`) || strings.Contains(why, "node-shorter") {
+		t.Errorf("beside the row of a node that had read as far, gone bad since, it says %q", why)
+	}
+	if err := back.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: "node-further", At: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, back, "node-unknown", false)
+	if why := refusal(); strings.Contains(why, "Another data node") || !strings.Contains(why, "Whether another data node read as far can't be told: "+
+		"node-unknown's row in the positions register can't be read. Start node-unknown") || !strings.Contains(why, "If none did: Go on from the log") {
+		t.Errorf("beside a row that this node never read, it says %q", why)
 	}
 }
 

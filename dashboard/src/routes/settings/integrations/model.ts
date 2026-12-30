@@ -168,6 +168,8 @@ export interface Issue extends About {
   keyAt?: string;
   /** What the app or its module said, word for word, where `problem` says it in a person's. */
   said?: string;
+  /** The connection it is put right at, for what is wrong with the one that this rests on. */
+  at?: { key: string; name: string };
   /** Where it is fixed at the vendor, when nothing here can. */
   external?: string;
   surface: string;
@@ -389,6 +391,7 @@ function issuesOf(
   state: EntryState,
   seatOf: SeatOf,
   asked: readonly SetupRequirement[],
+  base: Issue["at"],
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
@@ -398,8 +401,10 @@ function issuesOf(
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
       // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
       const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
+      const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
       let fix: Issue["fix"];
-      if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
+      if (at) fix = undefined;
+      else if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
         fix = { label: "Add the key", intent: "continue" };
       out.push({
@@ -420,6 +425,7 @@ function issuesOf(
         owner,
         fix,
         ...(key ? { keyAt: key.config_path } : {}),
+        ...(at ? { at } : {}),
         external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
         surface: p.surface.name,
@@ -718,6 +724,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
+  const restsOn = entry.module?.base;
   const issues = configured
     ? issuesOf(
         entry,
@@ -725,6 +732,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
         state,
         what.seatOf,
         setupTools.flatMap((t) => t.requirements),
+        restsOn ? { key: restsOn, name: what.rows.get(restsOn)?.title ?? restsOn } : undefined,
       )
     : [];
   const roster = rosterOf(setupTools);

@@ -404,7 +404,7 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 	gone := kept
 	gone.Seq, gone.CheckpointStoredAt = seq+2, time.Now()
 	b.reads("node-b", gone)
-	rows, err := b.fleet.Positions(t.Context())
+	rows, _, err := b.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,7 +685,7 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 	// THE LOG ITSELF CAN'T BE READ, and nothing is left of what the look before had said.
 	b.loses()
 	b.replaced()
-	rows, err := b.fleet.Positions(t.Context())
+	rows, _, err := b.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -375,6 +375,9 @@ func fieldStep(in Input, r setup.Requirement) step {
 	switch {
 	case r.Kind == setup.KindConsent:
 		s.Kind, s.live = wire.PlanCrewlet, r.Resolved != nil
+		if r.Before != "" {
+			s.Text = r.Before + "."
+		}
 	case r.Kind == setup.KindRedirect:
 		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
 		s.Kind, s.live = wire.PlanCrewlet, false

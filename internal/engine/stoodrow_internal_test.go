@@ -33,7 +33,7 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 	s := e.core.Load().log
 	row := func() coord.NodePositions {
 		t.Helper()
-		rows, err := register.fleetRegister.Positions(t.Context())
+		rows, _, err := register.fleetRegister.ReadablePositions(t.Context())
 		i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == d.a.Node.ID })
 		if err != nil || i < 0 {
 			t.Fatalf("A has no row in %+v (%v)", rows, err)
@@ -93,7 +93,7 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 }
 
 // A NODE WRITES OVER A LAST ROW OF ITS OWN THAT DOESN'T DECODE, and says so once: it would stay for good, and while
-// it stands no node can list the register, so no log is trimmed and no verb that asks it answers. What the row said
+// it stands no log is trimmed. What the row said
 // is lost with it, so the node says where its rows stand.
 //
 // Mutation: take a row that doesn't decode for a register that doesn't answer, and it is never written again.
@@ -109,7 +109,7 @@ func TestANodeWritesOverARowOfItsOwnThatDoesNotDecode(t *testing.T) {
 	}
 	s.publishing.Lock() // the heartbeat's own beat waits
 	_, err = bucket.Put(ctx, coord.PositionKey(s.nodeID), []byte(`{"domains": 7}`))
-	_, unread := s.fleet.Positions(ctx)
+	_, _, unread := s.fleet.PositionsOf(ctx, s.nodeID)
 	s.stood = nil // as if it had just started
 	s.publishing.Unlock()
 	if err != nil || !errors.Is(unread, coord.ErrPositionsUnreadable) || errors.Is(unread, coord.ErrUnavailable) {

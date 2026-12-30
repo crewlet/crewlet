@@ -36,7 +36,7 @@ type jsonScan struct {
 	text     string
 	at       int
 	loose    bool
-	comments []string
+	comments []comment
 	depth    int
 }
 
@@ -75,7 +75,7 @@ func jsonValues(text []byte, loose bool) (map[string]any, error) {
 	return root.value.(map[string]any), nil
 }
 
-func jsonComments(text []byte) []string {
+func jsonComments(text []byte) []comment {
 	_, s, _ := scanJSON(text, true)
 	return s.comments
 }
@@ -94,15 +94,15 @@ func (s *jsonScan) space() error {
 		case strings.IndexByte(" \t\r\n", rest[0]) >= 0:
 			s.at++
 		case s.loose && strings.HasPrefix(rest, "//"):
-			comment, _, _ := strings.Cut(rest, "\n")
-			s.comments = append(s.comments, strings.TrimSpace(comment))
-			s.at += len(comment)
+			line, _, _ := strings.Cut(rest, "\n")
+			s.comments = append(s.comments, comment{s.at, strings.TrimSpace(line)})
+			s.at += len(line)
 		case s.loose && strings.HasPrefix(rest, "/*"):
 			i := strings.Index(rest[2:], "*/")
 			if i < 0 {
 				return s.fault("a comment that does not end")
 			}
-			s.comments = append(s.comments, rest[:i+4])
+			s.comments = append(s.comments, comment{s.at, rest[:i+4]})
 			s.at += i + 4
 		default:
 			return nil

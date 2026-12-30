@@ -96,7 +96,7 @@ func (moduleGrants) usable(e *Engine, name string, g coord.OAuthGrant) *signInNe
 	switch {
 	case err != nil:
 		needed.unconfigured = "the setup of " + c.Module.Title + " is not finished"
-		needed.what = cmp.Or(c.BeforeSignIn(err), "Finish it") + ", then sign in"
+		needed.what = cmp.Or(c.BeforeSignIn(e.LookupSecret, err), "Finish it") + ", then sign in"
 		return needed
 	case in == nil:
 		needed.unconfigured, needed.what = c.Module.Title+" has nobody sign in any more", "Nothing to do"
@@ -173,7 +173,7 @@ func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Ki
 		return SignInStarted{}, err
 	}
 	in, err := c.SignIn(e.LookupSecret)
-	if before := c.BeforeSignIn(err); before != "" {
+	if before := c.BeforeSignIn(e.LookupSecret, err); before != "" {
 		return SignInStarted{}, &SignInRefusal{Status: http.StatusConflict,
 			Reason: "the setup of " + c.Module.Title + " is not finished", Remedy: before + ", then sign in"}
 	}

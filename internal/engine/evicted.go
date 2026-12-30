@@ -179,7 +179,7 @@ func (s *stateLog) gatedOn(ctx context.Context, running *runningLog) ([]string, 
 func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
 	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
-			statelog.Register{Passing: true, Over: over, Unread: true}, below)
+			statelog.Register{Passing: true, Over: over}, below)
 		return out[node], err
 	}
 }
@@ -197,7 +197,7 @@ func (d *runningLog) evictionsOf(s *stateLog) func(context.Context) ([]statelog.
 }
 
 // readersOf is what every other node that counts on running's log says it reads there: each the
-// register holds or that is live, but for those evicted from it. Not the trim's counted set,
+// register holds, by a row that can't be read too, or that is live, but for those evicted from it. Not the trim's counted set,
 // which goes on counting an evicted node for its fence window.
 func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.LogReaders, error) {
 	name := running.domain.Name()
@@ -205,13 +205,13 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true})
+	rows, unread, err := readRegister(ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the position register: %w", err)
 	}
 	c := e.core.Load()
 	ids := map[string]bool{}
-	for _, row := range nodes.Positions {
+	for _, row := range withUnread(rows, unread) {
 		if _, runs := row.Domains[name]; runs {
 			ids[row.NodeID] = true
 		}

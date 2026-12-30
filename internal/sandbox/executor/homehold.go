@@ -137,7 +137,7 @@ const homeWhere = `hwhere() { dirup "$1"; while [ ! -e "$dru" ] && [ ! -L "$dru"
 //   - `hplace` records the place of "$l", held at "$h" ([heldPlace]), setting hwa, hwk and
 //     hwt to its lines, and hwd where it is a link leading nowhere. A path no line can hold is
 //     refused first (`hone`). A link another run takes away as it is read is looked at again.
-const homePlaces = dirUp + homeWhere + `hstill() { if [ -n "$1" ]; then hwhere "$1"; [ "$hwp" != "$1" ] || return 0; fi; ` +
+const homePlaces = dirUp + homeWhere + homeVia + `hstill() { if [ -n "$1" ]; then hwhere "$1"; [ "$hwp" != "$1" ] || return 0; fi; ` +
 	`[ -n "$hwp" ] || [ ! -d "$hnd" ] || return 2; return 1; }; ` +
 	`hhas() { [ -e "$1" ] || [ -L "$1" ]; }; hkept() { hqk=$1` + heldAside + ` hqn=0; ` +
 	`while hhas "$hqk" || { ! ( set -C; printf '' > "$hqk" ) 2> /dev/null && hhas "$hqk"; }; do hqn=$((hqn+1)); hqk=$1` + heldAside + `.$hqn; done; }; ` +
@@ -147,8 +147,15 @@ const homePlaces = dirUp + homeWhere + `hstill() { if [ -n "$1" ]; then hwhere "
 	`if [ -L "$l" ]; then hwk=$(readlink "$l" || :; echo .); hone "$hwk"; hwk=${hwk%.}; hwk=${hwk%"$hnl"}; ` +
 	`[ -n "$hwk" ] || { hwi=$((${hwi:-0}+1)); [ "$hwi" -lt 5 ] || { echo "crewlet: $l was not held: where it leads kept changing" >&2; exit 1; }; hplace; return 0; }; ` +
 	`if [ -e "$l" ]; then hwt=$(readlink -f -- "$l" 2> /dev/null || :; echo .); hone "$hwt"; hwt=${hwt%.}; hwt=${hwt%"$hnl"}; else hwd=1; fi; fi; ` +
-	`{ printf '%s\n%s\n%s\n' "$hwa" "$hwk" "$hwt" > "$h` + heldPlace + `"; } 2> /dev/null || ` +
+	`{ { printf '%s\n%s\n%s\n' "$hwa" "$hwk" "$hwt"; [ -z "$hwk" ] || [ -n "$hwd" ] || ( hvia "$hwa" "$hwk" ); } > "$h` + heldPlace + `"; } 2> /dev/null || ` +
 	`{ echo "crewlet: $l was not held: $h` + heldPlace + ` could not be written" >&2; exit 1; }; }; `
+
+// homeVia is the shell function `hvia LINK TO` printing each further link on the way from the link at LINK, which
+// reads TO: its path and what it reads, a line each. The last run's end makes one that a save made a file the link
+// again too (`hzmid`). It stops at a ring, and at a name no line can hold.
+const homeVia = `hvia() { hve=$1 hvt=$2 hvj=0 hnl=$(printf '\n.'); hnl=${hnl%.}; while [ "$hvj" -lt 40 ]; do hvj=$((hvj+1)); ` +
+	`case $hvt in /*) hwhere "$hvt";; *) dirup "$hve"; hwhere "${dru%/}/$hvt";; esac; hve=$hwp; [ -n "$hve" ] && [ "$hve" != "$1" ] && [ -L "$hve" ] || return 0; ` +
+	`hvt=$(readlink "$hve" && echo .) || return 0; hvt=${hvt%??}; case $hve$hvt in *"$hnl"*) return 0;; esac; printf '%s\n%s\n' "$hve" "$hvt"; done; }; `
 
 // homeEnds is the shell function `hends LINK TO` setting hwt to the path the link at LINK, which
 // reads TO, ends at, each link counted from its own directory. FOR A LINK WHOSE END IS MISSING:
@@ -277,7 +284,7 @@ func homePut() string {
 			`hown "stays as it stands"; return "$?"; fi; ` +
 			`if [ -e "$hwt" ] && [ ! -L "$hwt" ]; then haside "$crl was no longer held by the run" || return 1; fi; ` +
 			`hput "$crh" "$crn"; return "$?"; }; ` +
-			`hheld() { for hqf in "$1SHARED.d"/*; do [ ! -e "$hqf" ] && [ ! -L "$hqf" ] || return 0; done; return 1; }; ` +
+			heldByAny +
 			`hpriv() { ( b= m= hll=; if [ -z "$hqt" ] && hlcan "$hwt"; then hlock "$hwt" "was not put back"; hll=1; ! hheld "$hwt" || b=-; fi; ` +
 			`hly=0; ( if [ -n "$b" ]; then hmine; else hed=; [ ! -e "$hwt" ] || hcut "$hwt" || hlived "$hwt" || hed=1; hput "$crh" "$crn" && hznet; fi ) || hly=$?; ` +
 			`[ -z "$hll" ] || { [ "$hly" != 0 ] || hours || hly=1; hlfree; }; exit "$hly" ); }; ` +
@@ -286,20 +293,23 @@ func homePut() string {
 			// finds there goes only where it reads as the person's own, else it is set aside. With the
 			// place alone recorded, a hold that never held, nothing is made; nor for a link that led
 			// nowhere (hwt is hwa), which went back as the file it was held as ([heldBack]).
-			`hrelink() { [ -z "$hqu" ] || return 0; hwhere "$crl"; [ -n "$hqa" ] || [ "$hwp" = "$hwa" ] || { [ -z "$hwp" ] && [ -d "$hnd" ]; } || ` +
+			// One that has the path further on its way (its entry's lines past the fifth) makes the link again only
+			// over a plain file there (`hzmid`): anything else, or nothing, is this end's to see to.
+			`hqwaits() { { [ -f "$hwa" ] && [ ! -L "$hwa" ]; } || { hqe=; { IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; } < "$1" || :; [ "$hqe" = "$hwa" ]; }; }; ` +
+			`hrelink() { [ -z "$hqu" ] || return 0; hwhere "$crl"; [ -n "$hqa" ] || [ "$hwp" = "$hwa" ] || { [ -z "$hwp" ] && [ -d "$hnd" ]; } || { hqe=$(readlink -f -- "$crl" 2> /dev/null) && { [ "$hqe" = "$hwa" ] || [ "$hqe" = "$hwt" ]; }; } || ` +
 			`echo "crewlet: $crl no longer leads to $hwa, as it did before the run, and is left so" >&2; ` +
 			`[ -n "$hwk" ] && [ "$hwt" != "$hwa" ] || return 0; OWN || [ -e "$crn" ] || [ -e "$crt" ] || [ -n "$hzlate" ] || return 0; [ -z "$hqa" ] || { echo "crewlet: $crl was not made the link to $hwk again that it was: its directory leads elsewhere by now" >&2; return 0; }; ` +
 			`{ [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ]; } || return 0; hlm="was not made the link to $hwk again that it was"; ` +
 			`{ dirup "$hwa" && mkdir -p "$dru"; } 2> /dev/null && hlcan "$hwa" || { echo "crewlet: $crl $hlm" >&2; return 0; }; ( hlock "$hwa" "$hlm"; hly=0; ( ` +
 			`if [ -L "$hwa" ] && [ "$(readlink "$hwa")" = "$hwk" ]; then exit 0; fi; ` +
 			`[ -n "$hqt" ] || for hqf in "$hwtSHARED.d"/*; do [ -f "$hqf" ] && [ ! -L "$hqf" ] || continue; hqe=; ` +
-			`{ IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; } < "$hqf" || hqe=; [ "$hqe" != "$hwa" ] || { [ -n "${hzst-}" ] && { IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hql; } < "$hqf" && [ "$hqe" = "$crh" ] && [ "$hql" = "$crb" ]; } || { ` +
-			`echo "crewlet: $crl $hlm yet: another run still uses it, and makes it the link as it ends" >&2; exit 0; }; done; ` +
+			`! grep -qxF -e "$hwa" -- "$hqf" 2> /dev/null || ! hqwaits "$hqf" || { [ -n "${hzst-}" ] && { IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hql; } < "$hqf" && [ "$hqe" = "$crh" ] && [ "$hql" = "$crb" ]; } || { ` +
+			`echo "crewlet: $crl $hlm yet: another run still uses it, and makes it the link as it ends if a plain file is there then" >&2; exit 0; }; done; ` +
 			`hqk= hql= hqg= hqe=" Your own is $hwt"; hhas "$hwa" || [ "$hwo" = "$hwa" ] || hqg=1; if [ -L "$hwa" ]; then hql=$(readlink "$hwa"); hled "$hwa"; else for hqf in "$k.d"/*; do [ -e "$hqf" ] || continue; ` +
-			`if [ ! -f "$k` + heldNone + `" ] || [ -L "$k` + heldNone + `" ]; then echo "crewlet: $crl $hlm: another run holds it as a file.$hqe" >&2; hzhand; exit 0; fi; ` +
+			`if [ ! -f "$k` + heldNone + `" ] || [ -L "$k` + heldNone + `" ]; then hzhand; if hztell; then echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends if a plain file is there then" >&2; else echo "crewlet: $crl $hlm: another run holds it as a file.$hqe" >&2; fi; exit 0; fi; ` +
 			// Its mark of none then says the link, for the last of them to make ([heldBack]).
 			`{ printf '%s' "$hwk" > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k` + heldNone + `"; } 2> /dev/null || { echo "crewlet: $crl $hlm" >&2; exit 1; }; ` +
-			`echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends" >&2; exit 0; done; fi; ` +
+			`echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends if a plain file is there then" >&2; exit 0; done; fi; ` +
 			`[ -n "${hzst-}" ] || ! hzled "$hwa" || exit 0; ` +
 			// Saved since the look the hold's end has just had, it is for one more ([sharedRelease]).
 			`! hzstays "$hwa" || exit 0; [ -z "${hzst-}" ] || ! hzplain || hzseen "$hwa" || exit 8; set --; if [ -e "$hwa" ] && [ ! -L "$hwa" ] && ! hzseen "$hwa"; then ` +
@@ -314,6 +324,9 @@ func homePut() string {
 			`if hours; then [ -z "$hqk" ] || hgive "$hwa"; else [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ] || rm -f "$hwa"; ` +
 			`[ -z "$hqk" ] || [ "$#" != 0 ] || hname "$hwa"; fi; hno 1 ) || hly=$?; hlfree; exit "$hly" ) || { [ "$?" != 8 ] || return 8; return 1; }; return 0; }; `)
 }
+
+// heldByAny is the shell function `hheld FILE`: some run holds FILE.
+const heldByAny = `hheld() { for hqf in "$1` + heldShared + `.d"/*; do [ ! -e "$hqf" ] && [ ! -L "$hqf" ] || return 0; done; return 1; }; `
 
 // sharedStands is the shell test for a shared hold standing beside the file
 // the shell word target names, lost parts included ([heldShared]).
@@ -740,7 +753,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && ` +
 			// THE ENTRY COMES WITH THE LOCK'S TIME, older than this hold's look at the file: with its
 			// own, a save made since would pass for the run's were the hold killed here ([homePut]'s hlived).
-			`{ { mkdir -p "$k.d" && { ENTRY && printf '%s\n' "$hwa"; } > "$k.lockn.$o" && touch -c -r "$k.lock" "$k.lockn.$o" && mv -f "$k.lockn.$o" "$k.d/$o"; } 2> /dev/null || ` +
+			`{ { mkdir -p "$k.d" && { ENTRY && printf '%s\n' "$hwa" && { [ -z "$hwk" ] || [ -n "$hwd" ] || ( hvia "$hwa" "$hwk" ); }; } > "$k.lockn.$o" && touch -c -r "$k.lock" "$k.lockn.$o" && mv -f "$k.lockn.$o" "$k.d/$o"; } 2> /dev/null || ` +
 			`{ rm -f "$k.lockn.$o"; OURS; echo "crewlet: $l was not held: $k.d/$o could not be written" >&2; false; }; } && ` +
 			// ITS ENTRY COUNTS ONLY UNDER A LOCK STILL ITS OWN: before it, another take may have
 			// dropped the copy for a killed hold's, which "none" here would then pass for. Past it, one
@@ -995,7 +1008,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 	records := h + " " + none + ` "$crt" "$cro" "$hbk" "$crm" "$haw" "$crh` + heldPlace + `"`
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
-		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`)+"; "+removeAny(`"$crh`+heldLinked+`"`)+"; "+removeAny(`"$crh`+heldLed+`"`)+"; "+removeAny(`"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
+		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`, `"$crh`+heldAlong+`"`, `"$crh`+heldAlong+`.new"`, `"$crh`+heldTurned+`"`, `"$crh`+heldTurned+`.new"`, `"$crh`+heldLinked+`"`, `"$crh`+heldLed+`"`, `"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
 		"SHAREDBACK", sharedRelease(true, reap, look), "CLEARRELEASE", `{ [ -z "${chl-}" ] || [ -z "$crs" ] || `+sharedRelease(false, reap, "")+`; }`,
 		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || [ -e "$crm" ] || { [ -z "$hqt" ] && `+sharedStands(`"$hwt"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
@@ -1036,10 +1049,12 @@ func sharedRelease(restore bool, reap, look string) string {
 		stands, relink = `{ STANDS || hlcan "$t"; }`, `[ "$hzgo" = 1 ] || hrelink || exit "$?"; `
 		// WHILE THE PATH IS A FILE THE RUN'S ENTRY STAYS (`hzkeeps`), and with it what every launch wrote: the
 		// file is given back, the lock let go, the link made again, and then the hold looked at once more, since
-		// another run may have come by then. Killed at any of it, the next look finds the hold as it was.
+		// another run may have come by then. Killed at any of it, the next look finds the hold as it was. One whose
+		// path another run had as a link becomes a hold of that link then (`hzturn`), and ends as one. A path
+		// another run holds is that one's to make the link: this end goes on to the next on the way.
 		first = `hzgo= hzst= hzn3=0; while :; do `
 		again = `if hzkeeps && [ -n "$mo" ]; then exit 7; fi; `
-		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif hzplain; then hzgo=1; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
+		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; if ! hzowes && hzmid; then hzn3=0; hznext || hzgo=1; elif ! hzowes && hzword; then hzst=; hzturn || hzgo=1; else hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif [ -n "$hwk" ] && hzplain; then { hheld "$hwa" && hzmid && hznext && hzn3=0; } || hzgo=1; fi; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
 		done = `break; done; hzst=; `
 		net = `[ -n "$b" ] || hznet || exit 1; `
 		back = `if [ -n "$hzst" ] && ! hzwants && { hsame "$k" "$t" || { [ -e "$kNONE" ] && ! hhas "$t"; }; }; then hqb=1; elif { [ -n "$m" ] || [ -n "$r" ]; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then hcut "$t" || :; ` +
@@ -1134,11 +1149,15 @@ func lostFile(at string) string {
 	return `{ [ -L ` + at + ` ] || { [ -e ` + at + ` ] && [ ! -f ` + at + ` ]; }; }`
 }
 
-// removeAny is the shell removing whatever stands at the shell word at, a
+// removeAny is the shell removing whatever stands at the shell words paths, a
 // link and never its target, a directory whole once it is opened (the run's
-// files being the box user's).
-func removeAny(at string) string {
-	return `{ [ -L ` + at + ` ] || [ ! -d ` + at + ` ] || chmod -R u+rwx -- ` + at + ` 2> /dev/null; rm -rf -- ` + at + `; }`
+// files being the box user's): by one program, however many they are.
+func removeAny(paths ...string) string {
+	var opens strings.Builder
+	for _, at := range paths {
+		opens.WriteString(`[ -L ` + at + ` ] || [ ! -d ` + at + ` ] || chmod -R u+rwx -- ` + at + ` 2> /dev/null; `)
+	}
+	return `{ ` + opens.String() + `rm -rf -- ` + strings.Join(paths, " ") + `; }`
 }
 
 // everyStep is the shell running each of steps whatever came of the ones

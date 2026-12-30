@@ -316,7 +316,7 @@ describe("outside the chart", () => {
                   ...DESK,
                   asks: {
                     ...DESK.asks,
-                    secrets: [{ name: "token", label: "Token", agents: true }],
+                    secrets: [{ name: "token", label: "Token", agents: true, optional: false }],
                   },
                 },
                 { ...DESK, name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },

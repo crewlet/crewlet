@@ -259,7 +259,7 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, runner *statelog.Runner,
 	on *jetstream.DomainLog, stats jetstream.LogStats) ([]string, error) {
 
-	rows, err := s.fleet.Positions(ctx)
+	rows, _, err := s.fleet.ReadablePositions(ctx) // who serves it now, no other row says
 	if err != nil {
 		return nil, err
 	}

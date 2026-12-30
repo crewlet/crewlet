@@ -62,7 +62,7 @@ func evictsThePeerThatTrimmed(t *testing.T, takesBack bool) {
 	d, offered, e, back, running := leftBehindOneThatTrimmed(t, func(*Backends) {})
 	rowOfA := func(by *Engine) coord.NodePositions {
 		t.Helper()
-		rows, err := by.backends.Fleet.Positions(t.Context())
+		rows, _, err := by.backends.Fleet.ReadablePositions(t.Context())
 		i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == d.a.Node.ID })
 		if err != nil || i < 0 {
 			t.Fatalf("A has no row in %+v (%v)", rows, err)

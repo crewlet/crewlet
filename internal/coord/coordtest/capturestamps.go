@@ -87,7 +87,7 @@ var captureStampCases = []fleetCase{
 				h.t.Errorf("a reading of %+v alone answered %+v, %v, want %+v", read, got, some, want)
 			}
 		}
-		rows, err := peer.Positions(h.ctx)
+		rows, _, err := peer.ReadablePositions(h.ctx)
 		if err != nil || len(rows) != 1 || rows[0].NodeID != "node-1" {
 			h.t.Errorf("the positions read %+v, %v, want node-1's row alone", rows, err)
 		}

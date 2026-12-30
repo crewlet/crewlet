@@ -231,7 +231,7 @@ func (d *divergedBroker) writePast(t *testing.T) {
 		return running.runner.Committed().Seq >= d.end
 	})
 	eb.core.Load().log.publishPositions(t.Context())
-	rows, err := eb.backends.Fleet.Positions(t.Context())
+	rows, _, err := eb.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestANodeWhoseRestoredLogWasWrittenPastItRefusesAndAppliesNothing(t *testin
 
 	// THE FLEET IS TOLD, on this node's own row.
 	e.core.Load().log.publishPositions(t.Context())
-	rows, err := e.backends.Fleet.Positions(t.Context())
+	rows, _, err := e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -394,7 +394,7 @@ func TestADivergedNodeKeepsItsVerdictAfterTheRecordItWasFoundByIsGone(t *testing
 		t.Fatalf("a write on the restarted node returned %v, want the divergence", err)
 	}
 	e2.core.Load().log.publishPositions(t.Context())
-	rows, err := e2.backends.Fleet.Positions(t.Context())
+	rows, _, err := e2.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}

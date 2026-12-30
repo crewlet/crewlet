@@ -302,13 +302,6 @@ type refusingPositions struct {
 // can tell the refusal it staged from a failure the fixture made by accident.
 var errPositionsRefused = errors.New("the coordination store refused the positions read")
 
-func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if r.armed.Load() {
-		return nil, errPositionsRefused
-	}
-	return r.fleetRegister.Positions(ctx)
-}
-
 func (r *refusingPositions) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if r.armed.Load() {
 		return nil, nil, errPositionsRefused

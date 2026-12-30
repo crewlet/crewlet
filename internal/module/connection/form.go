@@ -58,7 +58,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	for i := range party.Settings {
 		s := &party.Settings[i]
 		if s.Run != nil {
-			out = append(out, c.toRun(s.Run, wording, read))
+			out = append(out, c.toRun(s, provedWith(s, checked, tests), wording, read))
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
@@ -148,10 +148,16 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	if k := c.Module.SignIn(); agent == "" && k != nil {
 		// THE ENGINE HOLDS IT, and no form does: whether somebody signed in is what a
 		// look finds, so it keeps nothing else here waiting ([setup.Kind.AtVendor]).
-		out = append(out, setup.Requirement{
+		r := setup.Requirement{
 			Field: k.Name, Label: k.Label, Kind: setup.KindConsent, Connect: !k.SignIn.Optional,
 			Required: !k.SignIn.Optional, Hint: wording(k.SignIn.Hint),
-		})
+		}
+		if read != nil {
+			if first, _ := c.beforeSignIn(read); first != "" {
+				r.Before = first + " first"
+			}
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -183,14 +189,16 @@ var keyShapes = map[module.Make]setup.Shape{
 // toRun is the row of a text that a person runs: that of the key it carries. THE KEY IS
 // MADE AS THE FORM OPENS, before anything is saved, since the text can't be written
 // without. It is sealed under the name a pass keeps it by ([Connection.make]), which then
-// makes no other. The form has the text drawn ([Connection.Draw]), so none is here.
-func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+// makes no other. The form has the text drawn ([Connection.Draw]), so none is here. proved
+// is what the form says of its proof ([provedWith]).
+func (c *Connection) toRun(of *module.Setting, proved string, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+	run := of.Run
 	_, keep := c.Module.Find("company." + run.Key)
 	r := setup.Requirement{
 		Field: run.Key, Label: run.Label, Kind: setup.KindSecret, ConfigPath: c.path("settings", run.Key),
 		SecretName: c.SecretName(run.Key, ""), SealedOnly: true, Mintable: true, MintFirst: true, Shape: keyShapes[keep.Make],
 		Connect: true, Required: true, Hint: wording(run.Hint), More: wording(run.More),
-		CheckNote: "It is tested with what the text prints.", Blocks: integration.FindingCredentialMissing,
+		CheckNote: proved, Blocks: integration.FindingCredentialMissing,
 	}
 	if read == nil {
 		return r
@@ -200,6 +208,29 @@ func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendor
 		r.Public = &setup.PublicView{Language: string(run.Language), DrawnFrom: run.From, Live: true}
 	}
 	return r
+}
+
+// provedWith says what shows that the text which answers s did its work: the last line that a
+// script printed, and for a text that is only pasted whatever a Test is told that the text
+// was not itself written from.
+func provedWith(s *module.Setting, checked []*module.Setting, tests []trial) string {
+	switch {
+	case !slices.ContainsFunc(checked, func(o *module.Setting) bool { return o.Name == s.Name }):
+		return "Nothing proves it before it is used."
+	case len(tests) == 0:
+		return "Crewlet tries it when you save."
+	case s.Run.Language.Prints():
+		return "It is tested with the last line that the script prints."
+	}
+	var with []words.Said
+	for _, o := range checked {
+		told := !o.Optional && o.Kind != module.SettingToggle && !slices.Contains(s.Run.From, o.Name) &&
+			slices.ContainsFunc(tests, func(t trial) bool { return t.takes(o) })
+		if told || o.Name == s.Name {
+			with = append(with, words.Said("the "+(setup.Requirement{Field: o.Name, Label: o.Label}).Noun()))
+		}
+	}
+	return "It is tested with " + words.And(with) + "."
 }
 
 // hidden is what a save of the form writes without asking: what the connection is to,
