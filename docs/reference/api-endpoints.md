@@ -3270,7 +3270,7 @@ Each seat lane's `status` is the lane as one word, computed by the engine so the
 - `syncing`: steps to take while a sync of the integration runs.
 - `refused`: the vendor refused the last sync.
 - `trying_again`: the last sync failed on a fault that nobody has to put right; the next one tries again.
-- `changed_at_vendor`: somebody changed the account at the vendor; the next sync restores it.
+- `changed_at_vendor`: somebody changed the account at the vendor, which the next sync restores, or turned it off there, which stays off until a person decides (`restore` or `keep`).
 - `needs_you`: a step only a person takes, or a sync that ended waiting on one.
 - `next_sync`: steps the next sync takes.
 - `in_sync`, `off_account_kept` and `off`.

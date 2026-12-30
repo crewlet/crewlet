@@ -200,7 +200,12 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 		return DisconnectingWords(view.Integration)
 	case StatusTryingAgain:
 		return "The last sync did not finish, and Crewlet tries again by itself."
-	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
+	case StatusChangedAtVendor:
+		if offByHand(la.Desired, la.Observed) {
+			return "Somebody turned its account off at " + view.Integration +
+				", and Crewlet leaves it off until a person decides."
+		}
+	case StatusRefused, StatusNeedsYou:
 	default:
 		return ""
 	}

@@ -14,6 +14,7 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 	on := seataccess.Desired{Enabled: true, Level: "a"}
 	step := seataccess.Step{Op: seataccess.OpLevel, By: seataccess.ByCrewlet}
 	yours := seataccess.Step{Op: seataccess.OpLevel, By: seataccess.ByYou}
+	turnedOff := seataccess.Observed{Exists: true, DisabledBy: seataccess.DisabledByHand}
 	failed := &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed}
 	ours := &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed, Error: &seataccess.Failure{Actor: seataccess.ByCrewlet}}
 	waiting := &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting}
@@ -51,6 +52,12 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 		{"changed and restored already", seataccess.LaneAnswer{Desired: on,
 			Observed: seataccess.Observed{ChangedByHandAt: time.Unix(1, 0)}}, false, false,
 			seataccess.StatusInSync, false, false},
+		{"turned off at the vendor", seataccess.LaneAnswer{Desired: on, Observed: turnedOff}, false, false,
+			seataccess.StatusChangedAtVendor, false, false},
+		{"turned off at the vendor, a sync since", seataccess.LaneAnswer{Desired: on, Sync: waiting,
+			Observed: turnedOff}, false, false, seataccess.StatusChangedAtVendor, false, false},
+		{"turned off at the vendor and here", seataccess.LaneAnswer{Observed: turnedOff}, false, false,
+			seataccess.StatusOffAccountKept, false, false},
 		{"a step only a person takes", seataccess.LaneAnswer{Desired: on, Plan: []seataccess.Step{step, yours}},
 			false, false, seataccess.StatusNeedsYou, false, false},
 		{"a sync waiting on a person", seataccess.LaneAnswer{Desired: on, Sync: waiting}, false, false,
