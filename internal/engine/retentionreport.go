@@ -180,7 +180,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				Detail: healthErr.Error(),
 			}
 		} else {
-			d.NotReady = health.NotReady(now, d.Stream)
+			d.NotReady = health.NotReady(now, d.Stream, !running.domain.ClaimsIdentity())
 		}
 		d.WritesRefused = r.state.writesRefused(running)
 		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,10 +14,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -261,6 +265,211 @@ roles: [{name: Ada}]
 		t.Errorf("an ended read left the answer of %q, want rev-13's", got)
 	}
 	tab("rev-14", false, "gamma")
+}
+
+// asAgents is a module that looks as the agents whose accounts can be used, with Ada and Ben on
+// there, at whose accounts nothing is known yet. Each sees a project of their own.
+func asAgents(t *testing.T, answered func(ctx context.Context) error) *Engine {
+	t.Helper()
+	e := connectedEngine(t, "")
+	t.Cleanup(e.offers.stop)
+	start := time.Now()
+	e.offers.now = func() time.Time { return start } // nothing grows old by itself
+	(&standInHost{Program: asktest.Program{"options": func(ctx context.Context, q asktest.Question) (any, error) {
+		var as ask.OptionsQuestion
+		if err := q.Into(&as); err != nil {
+			return nil, err
+		}
+		var sees []any
+		for _, a := range as.Agents {
+			sees = append(sees, map[string]any{"value": "of-" + a.Handle})
+		}
+		if err := answered(ctx); err != nil {
+			return nil, err
+		}
+		return map[string]any{"scope": map[string]any{"entries": sees}}, nil
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles:
+  - {name: Ada, integrations: {desk: {enabled: true, level: view}}}
+  - {name: Ben, integrations: {desk: {enabled: true, level: view}}}
+`, strings.Replace(moduletest.Robots, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1))
+	e.refreshParties(t.Context(), e.Company())
+	return e
+}
+
+// accountRecord is what a sync writes of an agent that it finds at desk by id, on there or not.
+func accountRecord(handle, id string, on bool) seataccess.Record {
+	return seataccess.Record{Kind: integration.Kind(desk), Handle: handle, Account: &seataccess.Account{ID: id, Name: handle},
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{desk: {Observed: seataccess.Observed{Exists: true, Enabled: on}}}}
+}
+
+// WHAT A MODULE LISTS AS THE AGENTS IS JUDGED ONLY WHILE THEIR ACCOUNTS ARE THOSE IT LOOKED AS,
+// though the revision stays: once an agent's is known, comes on or goes, it is asked again. Not
+// where a sync says the same or another connection's account changes, nor while the connection is
+// leaving. An answer that was on its way when an account changed is not kept, nor put in place of
+// one read since.
+//
+// Mutation: judge by the last offer whoever the agents are; make every connection's old; note
+// the accounts as the read ends; or ask one that is leaving.
+func TestAnOfferIsJudgedByOnlyWhileTheAgentsAccountsStand(t *testing.T) {
+	t.Parallel()
+	var asked int
+	var meanwhile func()
+	e := asAgents(t, func(context.Context) error {
+		asked++
+		if now := meanwhile; now != nil {
+			meanwhile = nil
+			now()
+		}
+		return nil
+	})
+	e.notify.accounts = notify.Accounts{} // read, and nobody has one
+	e.refreshParties(t.Context(), e.Company())
+	finds := func(kind, handle, id string, on bool) {
+		t.Helper()
+		u := coord.SeatAccessUpdate{Kind: kind, Handle: handle}
+		if id != "" {
+			value, err := json.Marshal(accountRecord(handle, id, on))
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.Value = value
+		}
+		account, held, err := signedInAs(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.accountChanged(t.Context(), u, account, held)
+	}
+	look := func(leaving bool) seataccess.Options {
+		t.Helper()
+		offers := e.seatOffers(t.Context(), integration.Kind(desk), e.Company().Config, e.Company().Org, "rev-1", leaving)
+		if len(offers) != 1 {
+			t.Fatalf("the robots offer %+v", offers)
+		}
+		return offers[0]
+	}
+	for _, step := range []struct {
+		name              string
+		change, meanwhile func()
+		leaving           bool
+		want              []string
+		asked             int
+	}{
+		{name: "nobody is known"},
+		{name: "Ada's account waits for a person", change: func() { finds("desk", "ada", "R-1", false) }},
+		{name: "hers comes on", change: func() { finds("desk", "ada", "R-1", true) }, want: []string{"of-ada"}, asked: 1},
+		{name: "a sync says the same", change: func() { finds("desk", "ada", "R-1", true) }, want: []string{"of-ada"}, asked: 1},
+		{name: "another connection's changes", change: func() { finds("desk_eu", "ben", "R-9", true) }, want: []string{"of-ada"}, asked: 1},
+		{name: "it is leaving as Ben's comes on", change: func() { finds("desk", "ben", "R-2", true) }, leaving: true, want: []string{"of-ada"}, asked: 1},
+		{name: "it stays after all", want: []string{"of-ada", "of-ben"}, asked: 2},
+		{name: "Ada has another, and Ben's goes while the module answers, which somebody sees first",
+			change:    func() { finds("desk", "ada", "R-3", true) },
+			meanwhile: func() { finds("desk", "ben", "", false); look(false) }, want: []string{"of-ada", "of-ben"}, asked: 4},
+		{name: "what was read since stands", want: []string{"of-ada"}, asked: 4},
+		{name: "Ben's is back while the module answers", change: func() { finds("desk", "ada", "R-4", true) },
+			meanwhile: func() { finds("desk", "ben", "R-2", true) }, want: []string{"of-ada"}, asked: 5},
+		{name: "after that", want: []string{"of-ada", "of-ben"}, asked: 6},
+	} {
+		if step.change != nil {
+			step.change()
+		}
+		meanwhile = step.meanwhile
+		if got := look(step.leaving); !slices.Equal(got.Scope, step.want) || asked != step.asked || (got.ScopeUnlisted == "") != (step.want != nil) {
+			t.Errorf("%s: it lists %q (%q) and the module was asked %d times, want %q and %d", step.name,
+				got.Scope, got.ScopeUnlisted, asked, step.want, step.asked)
+		}
+	}
+}
+
+// THE AGENTS TAB ASKS AGAIN AT ONCE when a sync's record of an agent reaches this node, on the
+// revision it was saved at, and shows the last offer until the app has answered: the second agent's
+// projects are there to pick once the first is on. A read under way is ended, for it looks as who
+// the agents were. What a node reads of the ledger as it starts counts as a change too.
+//
+// Mutation: tell the offers of no change, or not of the watch's first answer; let the read under
+// way go on; or show nothing while the next one runs.
+func TestTheAgentsTabAsksAgainOnceAnAccountChanges(t *testing.T) {
+	t.Parallel()
+	var asked, ended atomic.Int64
+	var gate atomic.Pointer[chan struct{}]
+	hold := func() chan struct{} {
+		c := make(chan struct{})
+		gate.Store(&c)
+		return c
+	}
+	close(hold())
+	e := asAgents(t, func(ctx context.Context) error {
+		held := *gate.Load()
+		asked.Add(1)
+		select {
+		case <-held:
+			return nil
+		case <-ctx.Done():
+			ended.Add(1)
+			return ctx.Err()
+		}
+	})
+	ledger, err := e.SeatAccessLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	finds := func(handle, id string) {
+		t.Helper()
+		if err := ledger.Put(t.Context(), accountRecord(handle, id, true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	known := func(handle, id string) {
+		t.Helper()
+		waitFor(t, handle+" to be known here as "+id, func() bool {
+			e.notify.rebuilding.Lock() // held until the offers were told
+			defer e.notify.rebuilding.Unlock()
+			return slices.Equal(e.notify.accounts["desk"][handle].IDs, []string{id})
+		})
+	}
+	api := e.SeatAccessAPI(nil)
+	tab := func(pending bool, projects ...string) {
+		t.Helper()
+		answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: integration.Kind(desk), Company: e.Company().Config,
+			Roster: e.Company().Org, Revision: "rev-1", Shown: true})
+		if err != nil || len(answer.Options) != 1 {
+			t.Fatalf("the tab reads %+v (%v)", answer, err)
+		}
+		if got := answer.Options[0].Scope; answer.OptionsPending != pending || !slices.Equal(got, projects) {
+			t.Errorf("the tab reads pending %t with %v, want %t with %v", answer.OptionsPending, got, pending, projects)
+		}
+	}
+
+	// BEFORE THE LEDGER IS READ here, nobody can be looked as.
+	finds("ada", "R-1")
+	tab(true)
+	e.offers.reads.Wait()
+	tab(false)
+	e.startModuleAccounts(t.Context())
+	t.Cleanup(e.stopModuleAccounts)
+	known("ada", "R-1")
+	tab(true)
+	e.offers.reads.Wait()
+	tab(false, "of-ada")
+
+	// THE NEXT AGENT, and one more change while the app is asked as the two.
+	hold()
+	finds("ben", "R-2")
+	known("ben", "R-2")
+	tab(true, "of-ada")
+	waitFor(t, "the app to be asked as both", func() bool { return asked.Load() == 2 })
+	finds("ada", "R-3")
+	known("ada", "R-3")
+	waitFor(t, "that read to end", func() bool { return ended.Load() == 1 })
+	close(hold())
+	tab(true, "of-ada")
+	e.offers.reads.Wait()
+	tab(false, "of-ada", "of-ben")
+	if got := asked.Load(); got != 3 {
+		t.Errorf("the app was asked %d times, want 3", got)
+	}
 }
 
 // AN APP THAT DOES NOT ANSWER LEAVES NO ID TO READ: its agents' levels and what they work in

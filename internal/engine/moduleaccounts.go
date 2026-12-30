@@ -63,7 +63,7 @@ func (e *Engine) watchModuleAccounts(ctx context.Context) {
 				e.notify.rebuilding.Lock()
 				defer e.notify.rebuilding.Unlock()
 				e.notify.accounts, whole = whole, nil
-				e.tellAccountsLocked()
+				e.tellAccountsLocked("")
 			}
 			return u.Current
 		},
@@ -96,16 +96,19 @@ func (e *Engine) accountChanged(ctx context.Context, u coord.SeatAccessUpdate, a
 		return
 	}
 	putAccount(e.notify.accounts, u, account, held)
-	e.tellAccountsLocked()
+	e.tellAccountsLocked(integration.Kind(u.Kind))
 	log.InfoContext(ctx, "module_account_changed", "source", u.Kind, "handle", u.Handle, "known", held)
 }
 
-// tellAccountsLocked tells the live registry who the agents are. The caller
-// holds [notifications.rebuilding], so no rebuild beside it brings back others.
-func (e *Engine) tellAccountsLocked() {
+// tellAccountsLocked tells the live registry who the agents are, and only then has what
+// the connection changed offers read again, which a module may do as them; "" is every
+// connection. The caller holds [notifications.rebuilding], so no rebuild beside it
+// brings back others.
+func (e *Engine) tellAccountsLocked(changed integration.Kind) {
 	if reg := e.Registry(); reg != nil {
 		reg.SetAccounts(e.notify.accounts)
 	}
+	e.offers.accountsChanged(changed)
 }
 
 // signedInAs is who a record says its agent is, false where nobody has said.

@@ -70,15 +70,21 @@ type offerCache struct {
 	asking map[integration.Kind]*offerAsk
 	now    func() time.Time // nil is time.Now
 
+	// changes counts how often who the agents are changed, by connection and, under
+	// "", at all of them at once. A MODULE MAY LOOK AS THEM, and no revision tells: the
+	// page asks at the save, and the sync after it finds the account or turns it on.
+	changes map[integration.Kind]int
+
 	// The reads under way, which [offerCache.stop] ends and waits for.
 	reads  sync.WaitGroup
 	closed bool
 }
 
-// offerRead is one read's offer, of one revision. whole is that everything
-// asked of the app was answered.
+// offerRead is one read's offer, of one revision and of the agents' accounts as they
+// were ([offerCache.accounts]). whole is that everything asked of the app was answered.
 type offerRead struct {
 	revision string
+	accounts int
 	at       time.Time
 	options  []seataccess.Options
 	whole    bool
@@ -98,12 +104,39 @@ func (c *offerCache) clock() time.Time {
 	return time.Now()
 }
 
-// keep replaces what was last read of kind; the caller holds mu.
-func (c *offerCache) keep(kind integration.Kind, revision string, options []seataccess.Options, whole bool) {
+// accounts is which accounts kind's agents have, as the count of their changes; the
+// caller holds mu.
+func (c *offerCache) accounts(kind integration.Kind) int { return c.changes[""] + c.changes[kind] }
+
+// accountsChanged makes what was read of kind's offer old, or with "" of every
+// connection's: it is shown until it is read again, and nothing is judged by it. A read
+// under way asks as those the agents were, so it ends.
+func (c *offerCache) accountsChanged(kind integration.Kind) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.changes == nil {
+		c.changes = map[integration.Kind]int{}
+	}
+	c.changes[kind]++
+	for of, ask := range c.asking {
+		if kind == "" || kind == of {
+			ask.end()
+			delete(c.asking, of)
+		}
+	}
+}
+
+// keep replaces what was last read of kind, unless an account changed since that read
+// began; the caller holds mu.
+func (c *offerCache) keep(kind integration.Kind, read offerRead) {
+	if read.accounts != c.accounts(kind) {
+		return
+	}
 	if c.read == nil {
 		c.read = map[integration.Kind]offerRead{}
 	}
-	c.read[kind] = offerRead{revision: revision, at: c.clock(), options: options, whole: whole}
+	read.at = c.clock()
+	c.read[kind] = read
 }
 
 // stop ends every read under way, and starts none from then on.
@@ -378,7 +411,8 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 //
 // ONE READ OF A CONNECTION AT A TIME, started by whoever looks once the last of
 // this revision is old: after [optionsTTL] if it was whole, else after
-// [optionsDeadline], so that a silent app is not asked back to back.
+// [optionsDeadline], so that a silent app is not asked back to back, and at once
+// where an agent's account changed.
 func (e *Engine) shownOffers(ctx context.Context, kind integration.Kind, company *config.Company,
 	roster *org.Organization, revision string) (options []seataccess.Options, pending bool) {
 
@@ -398,7 +432,7 @@ func (e *Engine) shownOffers(ctx context.Context, kind integration.Kind, company
 	if last.whole {
 		stands = optionsTTL
 	}
-	old := !held || last.revision != revision || c.clock().Sub(last.at) >= stands
+	old := !held || last.revision != revision || last.accounts != c.accounts(kind) || c.clock().Sub(last.at) >= stands
 	if c.asking[kind] == nil && old && !c.closed {
 		c.ask(ctx, kind, revision, func(reading context.Context) ([]seataccess.Options, bool) {
 			return e.readOffers(reading, kind, company, roster, false)
@@ -422,7 +456,7 @@ func (c *offerCache) ask(ctx context.Context, kind integration.Kind, revision st
 	}
 	// ITS OWN END, NOT THE ASKER'S: the answer is back before the app is.
 	reading, end := context.WithCancel(context.WithoutCancel(ctx))
-	ask := &offerAsk{revision: revision, end: end}
+	ask, accounts := &offerAsk{revision: revision, end: end}, c.accounts(kind)
 	c.asking[kind] = ask
 	c.reads.Go(func() {
 		defer end()
@@ -435,15 +469,15 @@ func (c *offerCache) ask(ctx context.Context, kind integration.Kind, revision st
 		// ONE THAT WAS ENDED STORES NOTHING, or an old revision's answer
 		// would replace a newer one.
 		if reading.Err() == nil {
-			c.keep(kind, revision, options, whole)
+			c.keep(kind, offerRead{revision: revision, accounts: accounts, options: options, whole: whole})
 		}
 	})
 }
 
 // seatOffers is what each of kind's lanes offers now on company, read live and
-// reused for [optionsTTL] per revision: the Agents tab's pickers and every
-// write's raise ([seataccess.AsksStepUp]) judge by it. A lane the engine does
-// not provision is marked external and offers no rotation.
+// reused for [optionsTTL] per revision while the agents' accounts stay as they were:
+// the Agents tab's pickers and every write's raise ([seataccess.AsksStepUp]) judge by
+// it. A lane the engine does not provision is marked external and offers no rotation.
 //
 // FAIL CLOSED, NEVER CACHED WHEN IT FAILED: an unanswered vendor's level lane
 // offers no levels, so a turn-on or level change asks a step-up
@@ -455,20 +489,19 @@ func (c *offerCache) ask(ctx context.Context, kind integration.Kind, revision st
 func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	company *config.Company, roster *org.Organization, revision string, leaving bool) []seataccess.Options {
 
-	if revision != "" {
-		e.offers.mu.Lock()
-		last, held := e.offers.read[kind]
-		stands := held && last.revision == revision &&
-			(leaving || last.whole && e.offers.clock().Sub(last.at) < optionsTTL)
-		e.offers.mu.Unlock()
-		if stands {
-			return last.options
-		}
+	e.offers.mu.Lock()
+	last, held := e.offers.read[kind]
+	accounts := e.offers.accounts(kind)
+	stands := held && last.revision == revision &&
+		(leaving || last.whole && last.accounts == accounts && e.offers.clock().Sub(last.at) < optionsTTL)
+	e.offers.mu.Unlock()
+	if stands {
+		return last.options
 	}
 	out, whole := e.readOffers(ctx, kind, company, roster, leaving)
 	if whole && revision != "" {
 		e.offers.mu.Lock()
-		e.offers.keep(kind, revision, out, true)
+		e.offers.keep(kind, offerRead{revision: revision, accounts: accounts, options: out, whole: true})
 		e.offers.mu.Unlock()
 	}
 	return out
