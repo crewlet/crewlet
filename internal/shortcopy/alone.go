@@ -27,8 +27,9 @@ type alone struct {
 // knew of its short copies goes.
 //
 // WHAT IT KEPT OF WHOLE COPIES STAYS, as at any start, and for [keepFor] from the first one alone: whoever starts one node alone may do
-// so since the others are lost, or by a slip in its settings, and then this is all that is left of what they had it drop. NO FILE GOES
-// FOR BEING THE SERVER'S TOO: that can have dropped messages and have the file still ([wholes.mayLack]).
+// so since the others are lost, or by a slip in its settings, and then this is all that is left of what they had it drop. It can't take
+// that back into its cluster (internal/queue/jetstream, ErrStoreRanAlone): with a new store directory it leaves the files in the old one.
+// NO FILE GOES FOR BEING THE SERVER'S TOO: that can have dropped messages and have the file still ([wholes.mayLack]).
 func BeforeStartAlone(storeDir string, now time.Time) error {
 	streams, err := wholesIn(storeDir)
 	err = errors.Join(err, removeState(storeDir, listFile), removeState(storeDir, knownFile))
@@ -50,7 +51,8 @@ func BeforeStartAlone(storeDir string, now time.Time) error {
 		})
 		logging.Get("shortcopy").Info("whole_copies_stay", "streams", streams, "bytes", bytes, "dirs", dirs, "until", is.Since.Add(keepFor),
 			"detail", "this node runs alone now, and keeps the files of the copies that were whole in its fleet until then: what the others "+
-				"had its broker drop is in them alone. They go sooner only where the volume runs out of room")
+				"had its broker drop is in them alone. They go sooner only where the volume runs out of room, and stay in a store directory "+
+				"that no node runs on any more")
 	}
 	return err
 }

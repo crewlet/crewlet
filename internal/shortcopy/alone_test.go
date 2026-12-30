@@ -189,17 +189,18 @@ func TestANodeAloneNamesItsOldBlocks(t *testing.T) {
 	}
 }
 
-// BACK IN ITS FLEET A NODE GOES ON WITH IT as after any start: what nobody can account for is set aside once all are whole. The three
-// days alone are over with that, and begin anew at the next start alone.
+// A NODE THAT STARTS IN A FLEET AFTER ONE ALONE GOES ON WITH IT as after any start: what nobody can account for is set aside once all are
+// whole. The three days alone are over with that, and begin anew at the next start alone. Its broker starts there only with no stream
+// left (internal/queue/jetstream, ErrStoreRanAlone), and takes the others' copies.
 //
 // Mutation: remove the sets as the fleet's server starts; or leave since when it was alone.
-func TestANodeBackInItsFleetGoesOnWithItsSets(t *testing.T) {
+func TestANodeInAFleetAfterOneAloneGoesOnWithItsSets(t *testing.T) {
 	t.Parallel()
 	m, own, storeDir := startedAlone(t)
 	looksFrom(t, storeDir, noon)
 	BeforeStart(t.Context(), storeDir, "a", func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("no route") })
 	if got := inside(t, filepath.Join(storeDir, lastwhole.Dir, "S", blocksDir)); !slices.Equal(got, []string{"1.blk", "2.blk"}) {
-		t.Fatalf("back in its fleet it starts with %q of the set, want both blocks", got)
+		t.Fatalf("in a fleet it starts with %q of the set, want both blocks", got)
 	}
 	m.w.record.runs[m.w.record.self] = run{server: "a3"} // After the one alone, of which no list tells.
 	back := menderOf(m.w.record, storeDir)

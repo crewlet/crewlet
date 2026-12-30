@@ -200,8 +200,8 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 	}
 }
 
-// A NODE STARTED ALONE KEEPS WHAT ITS FLEET HAD ITS BROKER DROP, says so and until when, and starts in its fleet with it again:
-// its settings may have lost the cluster by a slip, or the others are gone, and then those files are the last that hold it.
+// A NODE STARTED ALONE KEEPS WHAT ITS FLEET HAD ITS BROKER DROP, and says so and until when: its settings may have lost the cluster by a
+// slip, or the others are gone, and then those files are the last that hold it. Its fleet refuses it with that store, and leaves them.
 //
 // NOT PARALLEL, as the cases above.
 //
@@ -242,9 +242,15 @@ func TestANodeStartedAloneKeepsWhatItsFleetDropped(t *testing.T) {
 	if got := sequencesIn(t, mail, dir); len(got) != letters {
 		t.Errorf("after a start alone %d letters are read from what was kept, want %d", len(got), letters)
 	}
-	c.restartServer(t, whole)
+	member, err := js.StartServer(t.Context(), c.Configs[whole])
+	if err == nil {
+		member.Shutdown()
+	}
+	if !errors.Is(err, js.ErrStoreRanAlone) {
+		t.Fatalf("its start in its fleet with that store says %v, want ErrStoreRanAlone", err)
+	}
 	if got := sequencesIn(t, mail, dir); len(got) != letters {
-		t.Errorf("back in its fleet %d letters are read from what was kept, want %d", len(got), letters)
+		t.Errorf("once its fleet refused it %d letters are read from what was kept, want %d", len(got), letters)
 	}
 }
 
