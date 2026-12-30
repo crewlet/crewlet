@@ -512,21 +512,34 @@ func (keptPackages) Keep(context.Context, map[string]config.Module) error { retu
 func TestAConnectionReplacedOfflineStartsWithNoStatus(t *testing.T) {
 	t.Parallel()
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	connected := func(to string) string {
-		return companyYAML + "\nmodules:\n  desk: {version: 2.1.0, digest: \"" + digest + "\"}\n  wiki: {version: 2.1.0, digest: \"" +
-			digest[:7] + strings.Repeat("b", 64) + "\"}\nintegrations:\n  helpdesk: {module: " + to + "}\n  pages: {module: wiki}\n"
+	connected := func(to string) *config.Company {
+		t.Helper()
+		// AS THE STORE HOLDS IT: this process has no module's package to judge it by.
+		company, err := config.ParseCompanyDocument([]byte(companyYAML + "\nmodules:\n  desk: {version: 2.1.0, digest: \"" + digest + "\"}\n  wiki: {version: 2.1.0, digest: \"" +
+			digest[:7] + strings.Repeat("b", 64) + "\"}\nintegrations:\n  helpdesk: {module: " + to + "}\n  pages: {module: wiki}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return company
 	}
 	db, fleet, ctx := seedStore(t), coordmemory.NewFleet(), t.Context()
 	plane := bootPlane{Plane: fleet, modules: keptPackages{}, statuses: fleet, cipher: fixtureCipher}
-	if err := bootSeed(t, db, plane, seedOf(parse(t, connected("desk"))), fixtureCipher); err != nil {
+	if err := bootSeed(t, db, plane, seedOf(connected("desk")), fixtureCipher); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	for _, kind := range []string{"helpdesk", "pages"} {
-		if wrote, err := fleet.PutIntegrationStatus(ctx, kind, []byte(`{"disconnecting":true}`), 0); err != nil || !wrote {
+		_, version, err := fleet.IntegrationStatus(ctx, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wrote, err := fleet.PutIntegrationStatus(ctx, kind, []byte(`{"disconnecting":true}`), version); err != nil || !wrote {
 			t.Fatalf("%t, %v", wrote, err)
 		}
 	}
-	offlineImport(t, db, connected("wiki"))
+	cs := &configStore{configs: db.Configs(), cipher: fixtureCipher, boot: &config.Bootstrap{}}
+	if err := importConfig(ctx, cs, "company.yaml", connected("wiki"), "another app", io.Discard); err != nil {
+		t.Fatalf("offline import: %v", err)
+	}
 	if err := bootOnly(t, db, plane, quiet()); err != nil {
 		t.Fatalf("boot: %v", err)
 	}
