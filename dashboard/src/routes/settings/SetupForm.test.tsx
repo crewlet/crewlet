@@ -1727,6 +1727,54 @@ test("typing after the dots submits only what was typed", async () => {
   expect(values.webhook_token).toBe("brand-new-token");
 });
 
+// THE TIP STANDS BY THE CREDENTIAL IT IS ABOUT: in the fold where the form's only one
+// is, and nowhere where nobody types one to keep there. Mutation: ask what the app has
+// rather than what is drawn.
+test("the secrets recommendation is where the credential is", () => {
+  const more = { field: "atlas_token", label: "Token for the map", kind: "secret" as const };
+  const form = (token: Partial<SetupRequirement>, ...others: SetupRequirement[]) => (
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [
+              req({ field: "team", label: "Team", connect: true }),
+              req({ ...more, required: false, ...token }),
+              ...others,
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const tip = () => screen.queryByText(/keep credentials in/);
+  const { unmount } = render(form({}));
+  expect(tip()?.closest("details")?.textContent).toContain("Token for the map");
+  unmount();
+
+  // Once, over the button, where there is one up front and one in the fold.
+  const second = req({ field: "key", label: "Second key", kind: "secret", required: false });
+  const upFront = render(form({ connect: true }, second));
+  expect(tip()).toBeTruthy();
+  expect(tip()?.closest("details")).toBeNull();
+  upFront.unmount();
+
+  for (const unseen of [
+    { asked_when: { field: "team", in: ["core"] } },
+    { connect: true, sealed_only: true },
+    { connect: true, mintable: true, public: { text: "ssh-ed25519 AAAA", language: "text" } },
+  ]) {
+    const { unmount: off } = render(form(unseen));
+    expect(tip()).toBeNull();
+    off();
+  }
+});
+
 // The recommendation is an alternative to what the form asked for, so it is
 // shown only where there is a credential to keep somewhere.
 test("the secrets recommendation appears only on a form with a credential", () => {

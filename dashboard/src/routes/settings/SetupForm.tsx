@@ -286,6 +286,29 @@ export function publicView(r: SetupRequirement): SetupRequirement["public"] {
   return r.kind === "secret" && r.mintable ? r.public : undefined;
 }
 
+/** Whether a requirement is a credential a person types, and may keep in Secrets instead. */
+function keepable(r: SetupRequirement): boolean {
+  return r.kind === "secret" && !r.sealed_only && !publicView(r);
+}
+
+/**
+ * Where a credential may be kept instead. ONE LINE: a paragraph at a form's foot is
+ * read once, and competes with the fields for the same attention.
+ */
+function KeptInSecrets() {
+  return (
+    <p className="int-form-note">
+      <span>
+        Tip: keep credentials in{" "}
+        <a className="prose-link" href={href(["settings", "secrets"])}>
+          Secrets
+        </a>{" "}
+        and reference them here as {"${NAME}"}.
+      </span>
+    </p>
+  );
+}
+
 /** What another field currently holds on this form. See [gateOpen]. */
 export type Answered = (field: string) => string;
 
@@ -599,8 +622,6 @@ export function SetupForm({
     return out;
   }, [sections]);
 
-  const shown = useMemo(() => [...ownBy.values()].flat(), [ownBy]);
-
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
   const intros = useMemo(() => {
@@ -712,6 +733,7 @@ export function SetupForm({
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
     [grouped],
   );
+  const keptUpFront = grouped.some(({ connect }) => connect.some(keepable));
 
   /**
    * Whether this field still holds exactly what the engine reports.
@@ -1404,30 +1426,15 @@ export function SetupForm({
                   {folded.map(({ section, r }) => (
                     <Fragment key={valueKey(section, r)}>{renderField(section, r)}</Fragment>
                   ))}
+                  {!keptUpFront && folded.some(({ r }) => keepable(r)) && <KeptInSecrets />}
                 </div>
               </details>
             )}
 
             {/* LAST, because it is an alternative to what the form just asked
-            for rather than an instruction for filling it in. It is shown
-            only where there is a credential to keep somewhere: a form with
-            no secret on it has nothing this offers.
-
-            ONE LINE. A paragraph at the foot of a form is read once and then
-            never again, and it competes with the fields for the same
-            attention; the sentence that says what to do is short enough to
-            skim past. */}
-            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
-              <p className="int-form-note">
-                <span>
-                  Tip: keep credentials in{" "}
-                  <a className="prose-link" href={href(["settings", "secrets"])}>
-                    Secrets
-                  </a>{" "}
-                  and reference them here as {"${NAME}"}.
-                </span>
-              </p>
-            )}
+            for rather than an instruction for filling it in. IN THE FOLD where
+            the only credential is: outside it, it is about a box nobody sees. */}
+            {keptUpFront && <KeptInSecrets />}
           </div>
 
           {mintFailed && (
