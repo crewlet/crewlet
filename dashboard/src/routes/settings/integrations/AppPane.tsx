@@ -30,7 +30,7 @@ import { QueryState } from "~/components/common.tsx";
 import { SetupForm } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { andList } from "~/lib/words.ts";
-import { useNavigator, useRoute } from "~/app/router.tsx";
+import { useNavigator, useRoute, type Route } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import {
   agentArrivalOf,
@@ -178,6 +178,14 @@ export function AppPane({
     },
     [nav, routePath, routeQuery],
   );
+  // A MOVE THAT STAYS ON AGENTS, such as a link to another row of it, loses nothing chosen there.
+  const staysOnAgents = useCallback(
+    (to: Route) =>
+      to.path.join("/") === routePath.join("/") &&
+      (tabOf(to.query.get("tab"), products.length > 0) ?? "agents") === "agents" &&
+      !to.query.has("edit"),
+    [routePath, products.length],
+  );
   const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
@@ -197,8 +205,12 @@ export function AppPane({
     if (defaultForm) nav.replace(route.path, { edit: "settings" });
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
+  // A FORM OPENED FROM ANOTHER TAB IS A MOVE TO SETTINGS, which Back undoes and a tab with
+  // something unsaved may hold: a replace is put to no guard.
   const setOpen = (intent: Intent) =>
-    intent === "agents" ? setTab("agents") : nav.replace(route.path, { edit: formFor(intent) });
+    intent === "agents"
+      ? setTab("agents")
+      : (tab === "settings" ? nav.replace : nav.to)(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -562,6 +574,7 @@ export function AppPane({
                       setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}
+                      stays={staysOnAgents}
                     />
                   )}
                 </QueryState>
