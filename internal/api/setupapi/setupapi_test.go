@@ -2140,6 +2140,8 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	}{
 		"out of reach": {&integration.Plain{Says: away, Err: errors.New("dial tcp"), Unreached: true}, http.StatusBadGateway,
 			httpjson.CodeVendorUnreached, away + " Try again."},
+		"in trouble": {&integration.Plain{Says: "Desk answered with an error of its own (503).", Err: errors.New("503"), Failing: true},
+			http.StatusBadGateway, httpjson.CodeVendorUnreached, "Desk answered with an error of its own (503). Try again."},
 		"not ready": {&integration.Plain{Says: "Desk is still getting ready.", Err: &host.RunError{Reason: host.NotReady}}, http.StatusServiceUnavailable,
 			httpjson.CodeModuleNotReady, nil},
 		"the engine's own": {errors.New("the ledger is closed"), http.StatusInternalServerError, httpjson.CodePassFailed, nil},

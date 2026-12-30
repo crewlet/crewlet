@@ -60,6 +60,8 @@ type works struct {
 	deleted []string // each token that was, and the one it was asked with
 	cut     bool     // the line breaks once a request is on it
 	busy    bool     // no token can be ended now
+	away    error    // the line breaks before a request is on it
+	bad     int      // it answers this to everything
 
 	hooks  map[string]hook // each robot's own webhook, by the agent it is for
 	seenTo []string        // whose webhook the program was asked about, and where it is to lead
@@ -250,6 +252,12 @@ func (w *works) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 // RoundTrip is the line to the vendor. One that is cut has carried the request.
 func (w *works) RoundTrip(r *http.Request) (*http.Response, error) {
+	if w.away != nil {
+		return nil, w.away
+	}
+	if w.bad != 0 {
+		return httpxtest.InProcess(w.t, answers(w.bad, `{"message": "It is not well."}`)).Transport.RoundTrip(r)
+	}
 	got, err := httpxtest.InProcess(w.t, w).Transport.RoundTrip(r)
 	if w.cut && err == nil {
 		_ = got.Body.Close()
@@ -980,6 +988,70 @@ func TestAChangeKeepsTheCompanysApartFromTheAgents(t *testing.T) {
 	}
 	if got, there := w.sealed.Held(robotToken); there {
 		t.Errorf("the agent's is sealed as %q", got)
+	}
+}
+
+// AN APP THAT IS AWAY FOR THE AGENTS IS SAID ONCE, IN A PERSON'S WORDS, whatever the program
+// says of each, and leaves each agent's row as it was. So it is where it fails of itself.
+//
+// Mutation: make a plain error of what the program says, and each agent has a finding.
+func TestAnAppAwayForTheAgentsIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		breaks          func(*works)
+		says            string
+		silent, failing bool
+		whole           bool // the program gives the whole question up
+	}{
+		"no answer":           {func(w *works) { w.away = errors.New("connection refused") }, "Acme Robots could not be reached", true, false, false},
+		"it never answers":    {func(w *works) { w.away = context.DeadlineExceeded }, "Acme Robots did not answer in time.", true, false, false},
+		"nor any of its time": {func(w *works) { w.away = context.DeadlineExceeded }, "Acme Robots did not answer in time.", true, false, true},
+		"an error of its own": {func(w *works) { w.bad = http.StatusServiceUnavailable },
+			"Acme Robots answered with an error of its own (503).", false, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorks(t)
+			w.sync(robotAda, robotBob)
+			ada, _ := w.ledger.Record("desk", "ada")
+			accounts := w.program["accounts"]
+			w.program["accounts"] = func(ctx context.Context, q asktest.Question) (any, error) {
+				failed := "reading its details"
+				if got, err := q.Get(ctx, "https://api.robots.example.com/v1/robots/me", "company"); err != nil {
+					failed += ": " + err.Error()
+				} else {
+					failed += fmt.Sprintf(": Acme answered with the status %d (down)", got.Status)
+				}
+				if c.whole {
+					return nil, errors.New(failed)
+				}
+				return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": {Failed: failed}, "bob": {Failed: failed}}}, nil
+			}
+			c.breaks(w)
+			report, err := seataccess.Sync(t.Context(), w.input(w.company(robotAda, robotBob)))
+			away := report.Away
+			if c.whole {
+				away = err // the pass ends on it there and then
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			plain, ok := errors.AsType[*integration.Plain](away)
+			if !ok || !strings.HasPrefix(plain.Says, c.says) || plain.Unreached != c.silent || plain.Failing != c.failing {
+				t.Fatalf("the vendor is said to be away: %+v", away)
+			}
+			if !strings.Contains(plain.Error(), "reading its details") {
+				t.Errorf("the program's words are lost: %v", plain)
+			}
+			if len(report.Findings) != 0 {
+				t.Errorf("somebody is sent to it: %+v", report.Findings)
+			}
+			if now, _ := w.ledger.Record("desk", "ada"); !reflect.DeepEqual(now, ada) {
+				t.Errorf("ada's record was  %+v\nand is now %+v", ada, now)
+			}
+			w.program["accounts"], w.away, w.bad = accounts, nil, 0
+			w.sync(robotAda, robotBob)
+			w.did("bob", "ok")
+		})
 	}
 }
 

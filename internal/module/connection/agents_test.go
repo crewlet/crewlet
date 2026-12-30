@@ -415,6 +415,30 @@ func TestARefusedCredentialIsAPersonsToReplace(t *testing.T) {
 	s.want("ada", "ok as U1 ")
 }
 
+// AN APP IN TROUBLE SAYS NOTHING OF THE AGENT it is asked about, and the others are read.
+// Mutation: say it of that agent as well, and it is no longer the app's.
+func TestAnAppInTroubleSaysNothingOfAnAgent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newStaff(t)
+		s.users["pat-1"] = answers(http.StatusBadGateway, ``)
+		s.user("pat-2", "U2", "")
+		s.seal(adasToken, "pat-1")
+		s.seal(bobsToken, "pat-2")
+		report, err := seataccess.Sync(t.Context(), s.input(s.company(ada, bob)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := integration.Problem(report.Away); got != "Acme Desk answered with an error of its own (502)." || len(report.Findings) != 0 {
+			t.Errorf("a person is told %q beside %+v", got, report.Findings)
+		}
+		if got := s.is("ada"); got != "nobody" {
+			t.Errorf("ada is %q", got)
+		}
+		s.want("bob", "ok as U2 ")
+	})
+}
+
 // WHAT THE DESK ANSWERS IS A PERSON'S TO REPAIR ONLY WHERE IT SAID NO, and one
 // agent's answer is never another's.
 func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
@@ -427,7 +451,6 @@ func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
 		"forbidden": {answers(http.StatusForbidden, `{"error": "Read only."}`),
 			"failed: Acme Desk knows its account, and does not let it do what is needed. It said: Read only", seataccess.ByYou},
 		"unknown": {answers(http.StatusNotFound, `{}`), "failed: Acme Desk does not know what its setup names", seataccess.ByYou},
-		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: Acme Desk could not answer", seataccess.ByCrewlet},
 		"nobody": {answers(http.StatusOK, `{"mailbox": "a@example.com"}`),
 			"failed: Acme Desk answered nothing at id, where the account's id should be", seataccess.ByCrewlet},
 		"no id": {answers(http.StatusOK, `{"mailbox": "a@example.com", "id": "`+strings.Repeat("x", 300)+`"}`),

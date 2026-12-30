@@ -509,6 +509,7 @@ const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   turning_off: () => ({ label: "Turning off", tone: "info" }),
   syncing: () => ({ label: "Syncing", tone: "info", busy: true }),
   refused: () => ({ label: "Refused", tone: "danger" }),
+  trying_again: () => ({ label: "Trying again", tone: "info" }),
   changed_at_vendor: (lane) => ({ label: `Changed at ${lane.name}`, tone: "warning" }),
   needs_you: () => ({ label: "Needs you", tone: "warning" }),
   next_sync: () => ({ label: "Next sync", tone: "info" }),
@@ -579,7 +580,7 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
   const applied = !s
     ? "never applied"
     : s.outcome === "failed"
-      ? `refused ${ago(s.at, now)}`
+      ? `${s.error?.actor === "crewlet" ? "not finished" : "refused"} ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;
