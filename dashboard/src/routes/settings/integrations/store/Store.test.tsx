@@ -27,6 +27,7 @@ import { eventually } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { IntegrationPeek } from "../catalogue.tsx";
 import { Integrations } from "../Directory.tsx";
+import { deskSetup } from "../moduleFixtures.ts";
 import { Asks } from "./Asks.tsx";
 import { newer } from "./modules.ts";
 import { found } from "./StorePage.tsx";
@@ -212,6 +213,8 @@ interface Engine {
   viewer?: Record<string, unknown>;
   /** The connections the company has, as the integrations answer rows them. */
   connected?: { key: string; module: string; title: string }[];
+  /** The modules whose own page can be drawn, connected or not. */
+  drawn?: string[];
   /** The company's settings as they are read before a change. */
   document?: Record<string, unknown>;
 }
@@ -232,7 +235,13 @@ async function open(
       return say({ modules: typeof installed === "function" ? installed() : installed });
     }
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
-    if (path === "/setup/integrations") return say({ tools: [], external_url: null });
+    if (path === "/setup/integrations") {
+      const tools = (engine.drawn ?? []).map((name) => {
+        const state = deskSetup(name, false);
+        return { ...state, module: { ...state.module, name, title: "Stripe" } };
+      });
+      return say({ tools, external_url: null });
+    }
     if (path === "/config" && call.method === "GET") {
       return engineAnswer(engine.document ?? { name: "Acme" }, 200, { ETag: '"r1"' });
     }
@@ -936,6 +945,40 @@ test("an integration that isn't installed leads to its page in the store", async
   expect(await screen.findByText(/the store's list can't be read right now/)).toBeTruthy();
 });
 
+// WHAT THE COMPANY HAS DECIDES, NOT THE STORE'S LIST: a product of an installed module was
+// said not to be installed, and to come with the module that was there. Mutation: look the
+// name up in the list alone, or among the installed modules' own names alone.
+test("a product of an installed module leads to where it is connected", async () => {
+  const at = "#/company/integrations/stripe_tax";
+  const lead = () => screen.getByRole("link", { name: "Open Stripe" }).getAttribute("href");
+  await open(at, { installed: [STRIPE], drawn: ["stripe"] });
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  expect(
+    screen.getByText("It comes with Stripe, which is installed. Connect that first."),
+  ).toBeTruthy();
+  expect(lead()).toBe("#/company/integrations/stripe");
+  cleanup();
+  // BY ITS ADDRESS, and the store's list unread.
+  await open(at, {
+    installed: [{ ...STRIPE, source: "ghcr.io/example/stripe" }],
+    drawn: ["stripe"],
+    shelf: engineAnswer({ error: "unavailable" }, 503),
+  });
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  cleanup();
+  await open(at, { installed: [STRIPE] });
+  expect(await screen.findByText("Stripe Tax is getting ready")).toBeTruthy();
+  cleanup();
+  await open(at, {
+    installed: [{ ...STRIPE, connections: ["stripe"] }],
+    connected: [{ key: "stripe", module: "stripe", title: "Stripe" }],
+  });
+  expect(
+    await screen.findByText("It comes with Stripe, which is connected. Connect it there."),
+  ).toBeTruthy();
+  expect(lead()).toBe("#/company/integrations/stripe?tab=products");
+});
+
 // THE PEEK KNOWS A MODULE'S CONNECTION, as the page does. Mutation: look among the
 // engine's own integrations alone.
 test("a peek at an integration shows a module's connection, or where to get one", async () => {
@@ -946,6 +989,12 @@ test("a peek at an integration shows a module's connection, or where to get one"
   cleanup();
   await open("#/atlas", {}, <IntegrationPeek kind="stripe" />);
   expect(await screen.findByText("Stripe isn't installed")).toBeTruthy();
+  cleanup();
+  await open("#/atlas", { installed: [STRIPE] }, <IntegrationPeek kind="stripe" />);
+  expect(await screen.findByText("Stripe isn't connected")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Stripe" }).getAttribute("href")).toBe(
+    "#/company/integrations/stripe",
+  );
 });
 
 // ANOTHER ADDRESS IS ANOTHER PACKAGE: what was found goes with the address it
