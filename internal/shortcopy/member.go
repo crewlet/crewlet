@@ -99,13 +99,14 @@ func fullnessOf(v verdict, was fullness) fullness {
 // ONLY ONE THAT HOLDS THE STREAM WHOLE, and can come back as short as the others. Two things
 // rule that out: its copy was seen to lack messages, or another whole one covers it, holding
 // all that it does. One that stopped being written may be the only one that holds what came
-// before that.
-func copyFirst(member peerID, copies map[peerID]fullness, covers func(other peerID) bool) bool {
-	switch copies[member] {
-	case copyLacking:
+// before that. NOR DOES A FIND RULE IT OUT THAT MAY BE A MISTAKE, doubted: the copy held more since than the one it was
+// short beside, or is the fullest there is, beside which this member's own is short.
+func copyFirst(member peerID, copies map[peerID]fullness, doubted bool, covers func(other peerID) bool) bool {
+	is := copies[member]
+	if is == copyLacking && !doubted {
 		return false
-	case copyUnseen:
-	case copyWhole, copyStopped:
+	}
+	if is != copyUnseen {
 		for other, c := range copies {
 			if other != member && c == copyWhole && covers(other) {
 				return false
@@ -132,10 +133,16 @@ type lack struct {
 	Missing  uint64 `json:"missing"`
 	Messages uint64 `json:"messages"`
 	Last     uint64 `json:"last"`
+	// Own is the last one that the copy had itself.
+	Own uint64 `json:"own,omitempty"`
+	// Beside is whose copy the fullest one was.
+	Beside peerID `json:"beside,omitempty"`
+	// Unlikely is whether the copy held more than that one since, so that the find may be a mistake.
+	Unlikely bool `json:"unlikely,omitempty"`
 }
 
-func lackOf(v verdict, fullest streamCopy) lack {
-	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last}
+func lackOf(v verdict, c, fullest streamCopy) lack {
+	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last, Own: c.last, Beside: fullest.member}
 }
 
 // left is how many of them the copy is still missing at least, now that the fullest one is this,
