@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -440,6 +441,52 @@ func TestAlikeAfterAllEndsWhatOneLookSaid(t *testing.T) {
 				if got, want := short || r.told(b) == copyLacking, kind == "a mailbox" || crashed && !mine; got != want {
 					t.Errorf("%s, this one's is short %t, the other one crashed %t: it is short still %t, want %t", kind, mine, crashed, got, want)
 				}
+			}
+		}
+	}
+}
+
+// TWO COPIES THAT LACK THE SAME ARE ALIKE, AND BOTH SHORT, so the third one alone is told as whole, and its store has to be copied before
+// its member starts again: beside those two it can come back as short as they are.
+//
+// Mutation: take one for whole that is like this member's own, though that lacks something.
+func TestTwoCopiesThatLackTheSameAreNotWholeForBeingAlike(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"a log", "a bucket"} { // What is said of a mailbox's stands until it is proven whole.
+		for _, away := range []bool{false, true} {
+			m, own, _, _ := wholeSince(t, kindsOfStream[kind])
+			r, b, c := m.w.record, pair{"S", idOf("b")}, idOf("c")
+			less := func(by uint64) func(c *streamCopy) { return func(c *streamCopy) { c.msgs -= by } }
+			mine, whole, theirs := map[string]streamCopy{"S": with(own["S"], less(10))}, r.said[c].copies["S"], r.said[b.member].copies["S"]
+			answers := func(is streamCopy, at time.Time) {
+				said := r.said[is.member]
+				said.at, said.copies = at, copies(is, is.leads)
+				r.said[is.member], r.before = said, mine
+				r.look(mine, said.copies, at)
+			}
+			at := noon
+			for ; at.Before(noon.Add(4 * lookEvery)); at = at.Add(relookEvery) { //fixedwait:stated the looks' own times
+				if !away || at.Before(noon.Add(2*lookEvery)) { //fixedwait:stated the same
+					answers(whole, at)
+				}
+				answers(with(theirs, less(10)), at)
+			}
+			answers(with(theirs, less(11)), at) // The two differ for a moment, as copies in use do.
+			if !r.levelling(b, at) || r.told(b) != copyLacking || r.away(c, at) != away || !r.copyFirst("S", c, at) {
+				t.Fatalf("premise, %s, the whole one away %t: b's copy counts as %q, the look at it goes on %t, c is away %t, and its store is to be copied first %t", kind, away,
+					r.told(b), r.levelling(b, at), r.away(c, at), r.copyFirst("S", c, at))
+			}
+			if r.levels(b, true, false, at.Add(time.Second)); r.levelling(b, at.Add(time.Second)) {
+				t.Fatalf("premise, %s: the look at b's goes on though the two are alike", kind)
+			}
+			if got := r.short(at.Add(time.Second)); len(got) != 1 || !away && !slices.Equal(got[0].Whole, []string{"c"}) {
+				t.Errorf("%s, the whole one away %t: the alarm says %+v, want c's copy alone as whole", kind, away, got)
+			}
+			if got := r.told(b); got != copyLacking {
+				t.Errorf("%s, the whole one away %t: b's copy counts as %q, though it is only as full as this one", kind, away, got)
+			}
+			if !r.copyFirst("S", c, at.Add(time.Second)) {
+				t.Errorf("%s, the whole one away %t: its store isn't to be copied before it starts, though no other copy has everything", kind, away)
 			}
 		}
 	}

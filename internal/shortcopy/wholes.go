@@ -394,7 +394,7 @@ func (r *record) strays(p pair) {
 
 // levels ends it where the two were counted behind one entry: they are alike, or one lacks something, which is known at once unless it
 // may have been read ([readsApart]). WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a
-// mailbox's has to stand ([record.fullest]).
+// mailbox's has to stand ([record.fullest]). NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
 func (r *record) levels(p pair, alike, read bool, now time.Time) {
 	d, open := r.parted[p]
 	switch d.apart++; {
@@ -410,7 +410,7 @@ func (r *record) levels(p pair, alike, read bool, now time.Time) {
 	delete(r.parted, p)
 	if !r.own[p.stream].dropsOnAcks && r.mends(p, false, now) {
 		delete(r.differs, p)
-		if r.told(p) == copyLacking && !r.runs[p.member].crashed {
+		if r.told(p) == copyLacking && !r.runs[p.member].crashed && !r.lacks(p.stream, r.self) {
 			r.weighed(p, copyWhole, lack{})
 		}
 	}
