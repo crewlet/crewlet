@@ -25,6 +25,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/keylock"
 )
 
 // The kubernetes backend (ADR-0192): each box is a pod of the plain box
@@ -138,9 +139,10 @@ type KubeBoxes struct {
 	owner string // the label value naming opts.Owner
 	uses  KubeUses
 
+	// keeping is each seat's lock on its record ([KubeBoxes.appendUse]).
+	keeping keylock.Lock[uuid.UUID]
+
 	mu sync.Mutex
-	// keeping is each seat's lock on its record ([KubeBoxes.lockSeat]).
-	keeping map[uuid.UUID]chan struct{}
 	// ungranted is when each seat's learned size was last not granted
 	// ([KubeBoxes.noteUngranted]).
 	ungranted map[uuid.UUID]time.Time
