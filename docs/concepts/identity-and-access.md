@@ -484,7 +484,7 @@ access; [two locks](#some-gestures-ask-how-recently-you-proved-who-you-are)
 keep it off gestures needing a person present. Every write that can start a
 process (the company document, connecting an integration) asks for a [recent
 step-up](#some-gestures-ask-how-recently-you-proved-who-you-are), which keeps
-a stolen week-old cookie from reaching it, and every child the engine starts
+a stolen week-old cookie from reaching it, and a tool server the engine starts
 gets an [allowlisted
 environment](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is).
 That stops the engine *handing* its secrets to a tool server, not an

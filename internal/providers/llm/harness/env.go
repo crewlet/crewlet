@@ -47,11 +47,10 @@ type Auth struct {
 
 // buildEnv is the complete environment for one call, as KEY=VALUE.
 //
-// Rendered by [hostbox.Environ], the one renderer every child the engine
-// starts goes through: sorted, so a failing invocation is reproducible from a
-// log line and tests compare an environment rather than a map iteration
-// order, and NEVER nil, because os/exec reads a nil Cmd.Env as the engine's
-// own environment.
+// Rendered by [hostbox.Environ], the one renderer of a child's environment:
+// sorted, so a failing invocation is reproducible from a log line and tests
+// compare an environment rather than a map iteration order, and NEVER nil,
+// because os/exec reads a nil Cmd.Env as the engine's own environment.
 func buildEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, auth Auth) []string {
 	return hostbox.Environ(childEnv(p, c, extra, auth))
 }
@@ -69,8 +68,8 @@ func buildEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, au
 // a fact about this map after [applyAuth], and a second reading of the
 // configuration drifted from it.
 func childEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, auth Auth) map[string]string {
-	// THE HOST ALLOWLIST IS [hostbox]'s, the one every child the engine
-	// starts is handed, and not a copy kept here. An allowlist rather than
+	// THE HOST ALLOWLIST IS [hostbox]'s, the one for every child that needs the
+	// host's settings, and not a copy kept here. An allowlist rather than
 	// os.Environ() because the engine's environment holds its keyring, its
 	// Tier A tokens, the org's chat token, its collector credential and every
 	// provider key: a child that inherited it would hand each of those to a vendor's
