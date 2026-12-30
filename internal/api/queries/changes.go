@@ -34,7 +34,8 @@ const (
 	// ChangeOrder is a node a person told to restart, to drain, to stop, to start or to change its
 	// settings, or removed or had back ([types.NodeOrdered]).
 	ChangeOrder ChangeKind = "order"
-	// ChangeFleet is what the whole fleet has one value of, changed ([types.FleetSettingsChanged]).
+	// ChangeFleet is what the whole fleet has one value of, changed ([types.FleetSettingsChanged]), or a store that its files
+	// are to go on without ([types.ObjectStoreGivenUp]).
 	ChangeFleet ChangeKind = "fleet"
 )
 
@@ -113,6 +114,7 @@ func (s Sources) changes(ctx context.Context, p Params) (any, error) {
 		// WHAT WAS REFUSED CHANGED NOTHING.
 		{ChangeOrder, types.NodeOrdered{}.EventType(), &refused},
 		{ChangeFleet, types.FleetSettingsChanged{}.EventType(), &refused},
+		{ChangeFleet, types.ObjectStoreGivenUp{}.EventType(), &refused},
 	} {
 		// AT ONE INSTANT, the first page's: floors a moment apart are windows of their own.
 		listed, read, err := s.Events.List(ctx, store.ListQuery{Type: of.event, Since: since, Until: until,

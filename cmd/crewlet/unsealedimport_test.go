@@ -39,7 +39,7 @@ func TestAnImportThroughARunningNodeReplacesAnUnsealedRevision(t *testing.T) {
 	plane := coordmemory.NewFleet()
 	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: plane, Cipher: fixtureCipher, Node: "core-1",
-		Secrets: fleetsecrets.New(plane, fixtureCipher), Grants: noGrants{},
+		Secrets: fleetsecrets.New(plane, fixtureCipher), Grants: noGrants{}, Statuses: plane,
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 

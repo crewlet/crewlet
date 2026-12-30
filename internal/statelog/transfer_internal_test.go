@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -151,7 +152,8 @@ func TestEveryTransferWaitSaysWhoseEndItReached(t *testing.T) {
 // The join files a failure by whose it is ([nodeFault]): the offer's moves on
 // to the next donor; this node's ends the join, since every other artefact
 // would land on the same disk. The fetch draws the line: a destination this
-// node cannot create is its own, a donor that stops after one chunk the offer's.
+// node cannot create is its own, a donor that stops after one chunk the offer's. So it
+// is where the node copies its own snapshot, and one that is gone is no disk's fault.
 func TestACopyThisNodeCannotWriteIsItsOwnFault(t *testing.T) {
 	t.Parallel()
 	nc, _ := fakeBroker(t, true)
@@ -173,6 +175,27 @@ func TestACopyThisNodeCannotWriteIsItsOwnFault(t *testing.T) {
 	if fault := (*nodeFault)(nil); errors.As(err, &fault) {
 		t.Fatalf("a donor that stopped sending came back as this node's own "+
 			"fault (%v) — the join would end there rather than try the next offer", err)
+	}
+
+	own := filepath.Join(t.TempDir(), "own")
+	if err = os.WriteFile(own, []byte("rows"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	given, giveUp := context.WithCancel(t.Context())
+	giveUp()
+	for name, c := range map[string]struct {
+		ctx       context.Context
+		src, dest string
+		fault     bool
+	}{
+		"no place for the copy":   {t.Context(), own, filepath.Join(t.TempDir(), "no-such-directory", "part"), true},
+		"no snapshot":             {t.Context(), own + "-gone", filepath.Join(t.TempDir(), "part"), false},
+		"its caller has given up": {given, own, filepath.Join(t.TempDir(), "part"), false},
+	} {
+		_, err = copyArtefact(c.ctx, c.src, c.dest)
+		if fault := (*nodeFault)(nil); err == nil || errors.As(err, &fault) != c.fault {
+			t.Errorf("%s: copying its own snapshot ends as %v, want a fault of this node's own: %v", name, err, c.fault)
+		}
 	}
 }
 
