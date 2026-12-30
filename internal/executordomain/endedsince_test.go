@@ -21,8 +21,9 @@ var allTurns = executordomain.HeadSight{Emails: allEmails}
 // Not one that ended before the run's turn began, one of another conversation and
 // item, or another seat's; and each since the last brief is counted apart.
 //
-// Mutation: drop a way of the three, count a turn once per way, or read past the
-// position with >=, and a case goes red.
+// Mutation: drop a way of the three, count a turn once per way, read past the
+// position with >=, or leave whose words came with a turn off the row of one that
+// kept no session, and a case goes red.
 func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -36,7 +37,7 @@ func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 		}
 		return turn
 	}
-	bob := &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}
+	bob := &forBob
 	before := ended("ana", "chat:a", "", nil)
 	after := n.session("ana", before).EndedAtPosition.Packed()
 	inConversation := ended("ana", "chat:a", "", bob)
