@@ -133,9 +133,8 @@ type Relay struct {
 	// every later one to go after them. [Relay.take]'s alone.
 	begun chan struct{}
 
-	// renewing is full while a forgotten session is begun again. A channel, since
-	// whoever waits may be given up meanwhile.
-	renewing chan struct{}
+	// renewing is the beginning of a forgotten session under way, nil for none.
+	renewing *beginning
 
 	// under is what a message set going, which [Relay.Run] waits for, and
 	// notes the messages that want no answer, let out before the session ends.
@@ -145,6 +144,12 @@ type Relay struct {
 // session is what the server gave to state of one: its id and its revision, each
 // "" before there is one and for a server that keeps none.
 type session struct{ id, version string }
+
+// beginning is a session being begun again: err is how it went, once over is closed.
+type beginning struct {
+	over chan struct{}
+	err  error
+}
 
 // call is a request under way.
 type call struct {
@@ -165,7 +170,7 @@ func New(server Server, client *http.Client, told func(Outcome)) *Relay {
 	c := *client
 	c.CheckRedirect = redirected
 	r := &Relay{server: server, client: &c, told: told, renewed: make(chan struct{}), calls: map[string]*call{},
-		bound: map[string][]binding{}, begun: make(chan struct{}), renewing: make(chan struct{}, 1)}
+		bound: map[string][]binding{}, begun: make(chan struct{})}
 	close(r.begun)
 	return r
 }
@@ -547,20 +552,40 @@ func (r *Relay) give(text []byte) {
 // and begins again, where a server may refuse all in a session half begun.
 //
 // IT ENDS WITH ctx, the request it is for, and within [handshake] where nobody
-// gives that up, since the others wait behind it.
+// gives that up. THE REQUESTS THAT WAITED FOR IT SHARE HOW IT WENT, so that a server which answers none keeps
+// them no longer than one; only where it was given up does the next of them begin its own.
 func (r *Relay) renew(ctx context.Context, was string) error {
-	select {
-	case r.renewing <- struct{}{}:
-		defer func() { <-r.renewing }()
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		r.mu.Lock()
+		if r.at.id != was || r.first == nil {
+			r.mu.Unlock()
+			return nil
+		}
+		under := r.renewing
+		if under == nil {
+			under = &beginning{over: make(chan struct{})}
+			r.renewing = under
+			first, second := r.first, r.second
+			r.mu.Unlock()
+			err := r.beginAgain(ctx, was, first, second)
+			r.mu.Lock()
+			under.err, r.renewing = err, nil
+			r.mu.Unlock()
+			close(under.over)
+			return err
+		}
+		r.mu.Unlock()
+		if !came(ctx, under.over) {
+			return ctx.Err()
+		}
+		if !errors.Is(under.err, context.Canceled) {
+			return under.err
+		}
 	}
-	r.mu.Lock()
-	first, second, renewed := r.first, r.second, r.at.id != was
-	r.mu.Unlock()
-	if renewed || first == nil {
-		return nil
-	}
+}
+
+// beginAgain is [Relay.renew]'s one beginning, with the messages first and second.
+func (r *Relay) beginAgain(ctx context.Context, was string, first, second []byte) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, handshake, errUnbegun)
 	defer cancel()
 	var next session

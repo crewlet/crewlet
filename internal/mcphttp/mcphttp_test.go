@@ -362,13 +362,15 @@ func TestACallGivenUpIsOver(t *testing.T) {
 
 // A SESSION WHOSE NEW BEGINNING THE SERVER LEAVES UNANSWERED HOLDS NO LATER CALL:
 // it ends with the request it was for, given up or at its limit, and after half a
-// minute where nobody gives that one up. A call that waited behind it begins a session whole.
+// minute where nobody gives that one up. A call that waited behind it begins a session whole where it was
+// given up, and shares its end where the server let the time pass.
 // Nothing is said in one half begun, which a server may refuse, and a message
 // nobody waits for begins none.
 //
 // Mutations, each red: begin it again under the relay's own context, or until the
 // call's cancel is out; count the new session from its id on; begin one for a
-// notification or a cancel too; give the beginning no limit.
+// notification or a cancel too; give the beginning no limit; have whoever waited begin its own whatever became
+// of it, or share a beginning given up.
 func TestABeginningLeftUnansweredHoldsNoLaterCall(t *testing.T) {
 	for _, stuck := range []string{"initialize", "notifications/initialized"} {
 		for name, c := range map[string]struct {
@@ -460,8 +462,12 @@ func TestABeginningLeftUnansweredHoldsNoLaterCall(t *testing.T) {
 					}
 					time.Sleep(c.within)
 					synctest.Wait()
-					if !strings.Contains(heard.String(), `"id":8,"result"`) {
-						t.Errorf("the call that waited has no answer: heard\n%s", heard.String())
+					waited := `"id":8,"result"`
+					if name == "a list nobody gives up" {
+						waited = `"id":8,"error":{"code":-32603,"message":"the MCP server gave no answer: it ended the session and did not begin another in time"}`
+					}
+					if !strings.Contains(heard.String(), waited) {
+						t.Errorf("the call that waited has no answer: heard\n%s\nwant %s", heard.String(), waited)
 					}
 					say(`{"jsonrpc":"2.0","id":9,"method":"tools/call"}`)
 					_ = out.Close()
