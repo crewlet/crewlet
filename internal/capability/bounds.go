@@ -116,6 +116,17 @@ var (
 	digestCaps  = caps{}
 )
 
+// capsAt is the list caps of a compaction level.
+func capsAt(level int) caps {
+	switch level {
+	case 0:
+		return fullCaps
+	case 1:
+		return compactCaps
+	}
+	return digestCaps
+}
+
 // bound is s within its bounds: every name shortened, every list folded, and
 // shortened further while it encodes past MaxSnapshotBytes. Each level is
 // taken from the one before, as a stored snapshot is taken to a coarser level
@@ -190,13 +201,7 @@ func shortenAll(in []string) []string {
 func (s Snapshot) at(level int) Snapshot {
 	s = s.normal()
 	level = max(level, s.Compact)
-	c := fullCaps
-	switch level {
-	case 1:
-		c = compactCaps
-	case 2:
-		c = digestCaps
-	}
+	c := capsAt(level)
 	s.Compact = level
 	if level >= 1 {
 		s.Names = nil

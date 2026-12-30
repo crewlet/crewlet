@@ -253,8 +253,8 @@ func TestAGrantPastTheFoldIsTold(t *testing.T) {
 		}
 		return out
 	}
-	const folded = "what your Crewlet grant adds beside your level changed, and not all of it is told by " +
-		"name; you now hold %s there."
+	const folded = "what your Crewlet grant adds beside your level changed, and some of that might be " +
+		"missing here; you now hold %s there."
 	some := func(n int) string { return fmt.Sprintf(folded, count(n, "permission")) }
 	long := strings.Repeat("logs ", 60)
 	for name, tc := range map[string]struct {
