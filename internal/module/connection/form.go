@@ -139,7 +139,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			if id {
 				out = append(out, setup.Requirement{
 					Field: RedirectField, Label: "Redirect URI", Kind: setup.KindRedirect, Connect: r.Connect,
-					Hint: vendortext.Plain("Add it to the app that you register at " + c.Module.Title + "."),
+					Hint: vendortext.Plain("Add it to the OAuth client that you make at " + c.Module.Title + "."),
 				})
 			}
 			if secret && !r.Checkable {
