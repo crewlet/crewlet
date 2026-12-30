@@ -608,6 +608,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 		{"the listing", false, Paths.memoryListing, dir},
 		{"the owners' read", true, Paths.memoryOwnerRead, dir},
 		{"the setup's read", true, Paths.memorySetupRead, dir},
+		{"the settings' read", false, Paths.memorySettingsRead, dir},
 		{"the announcement", false, Paths.memoryAnnounced, dir},
 		{"an artefact", false, Paths.Brief, dir},
 		{"an unreadable stream", false, Paths.Stream, unreadable},

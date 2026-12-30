@@ -2640,22 +2640,26 @@ test("a push naming the next launch before the stream ends closes it and says th
 
 /**
  * WHAT A RUN'S MEMORY TAKE LEFT OUT IS NAMED ON ITS RAIL, file by file in
- * words, and a take that left nothing out draws nothing.
+ * words, a setting by its name, and a take that left nothing out draws nothing.
  *
  * Mutation: render nothing for a named file, and an apply no data node took
  * is read only in a node's log; drop the size, and a store lost whole reads
- * like a note.
+ * like a note; drop the setting's name, and one setting reads as the whole file.
  */
 test("a run's rail names what the take of its memory left out", () => {
   const files = [
     { path: "notes.md", why: "unapplied", size: null },
     { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
+    { path: ".claude/settings.json", entry: "env.HOME", why: "overrules_launch", size: null },
+    { path: ".claude/settings.json", entry: "model", why: "overrules_launch", size: null },
   ];
   const { container } = render(
     <MemoryLeftOutSummary run={run({ memory_left_out: { files, more: 2 } })} />,
   );
   expect(container.textContent).toContain("state.sqlite: 38 MiB, a database that could not be");
   expect(container.textContent).toContain("notes.md: it could not be applied");
+  expect(container.textContent).toContain("env.HOME in .claude/settings.json: it would decide how");
+  expect(container.textContent).toContain("model in .claude/settings.json: it would decide how");
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   cleanup();
   render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);

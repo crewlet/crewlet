@@ -199,6 +199,14 @@ type memoryLaunch struct {
 	// there is taken and its stored copy stands ([executorkeep.LeftNotRestored]).
 	NotRestored map[string]int64 `json:"not_restored,omitempty"`
 
+	// Under is the setup's part of each layered file ([memoryStore.Layered]), by its stored
+	// path; Base is the seat's own there. Withheld is each entry of the seat's in one that the
+	// launch did not give its run, as the take names it, and Own what that was judged by, and
+	// what the take judges the run's entries by.
+	Under    map[string]executorkeep.FileBase `json:"under,omitempty"`
+	Withheld []executorkeep.LeftOut           `json:"withheld,omitempty"`
+	Own      launchOwn                        `json:"own,omitzero"`
+
 	// Skipped is each stored file of a skill the launch did not restore, its
 	// own standing at that path or the file not restored, by the stored copy's
 	// digest: a take names it beside its skill's changes, so the apply does
@@ -1742,8 +1750,8 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
-		p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
-		p.codexRememberedControl()}
+		p.memorySettingsRead(), p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(),
+		p.codexRememberedAnswer(), p.codexRememberedControl()}
 }
 
 // setAsideRecord moves the box's record of its last launch's memory aside, for the revert
@@ -2259,8 +2267,14 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		rec.AlsoRefused = placing.alsoRefused
 	}
 	loads := allHomeLoads(paths)
+	if len(row.Layered) > 0 {
+		rec.Own = r.launchOwn(ctx, req, paths, placing)
+	}
+	r.parted(ctx, row, delivered, &rec)
 	for p, content := range delivered.files {
-		rec.Delivered[p] = executorkeep.FileDigest(content)
+		if _, parted := rec.Under[p]; !parted {
+			rec.Delivered[p] = executorkeep.FileDigest(content)
+		}
 	}
 	for _, p := range slices.Concat(delivered.tooLarge, delivered.unread, row.trees(paths, delivered)) {
 		rec.Delivered[p] = ""
@@ -2280,6 +2294,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
+	laid := map[string]string{} // each layered file as the box gets it, by its stored path
 	dirs := map[string]bool{}
 	var boxPaths []string
 	closed := slices.Concat(slices.Collect(maps.Keys(passed)), delivered.inCheckout, delivered.unlisted)
@@ -2299,6 +2314,13 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		if !in || !placed || blocked[f.Path] || runs || row.toStored(at, placing.places) != f.Path ||
 			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
+		}
+		if _, layered := row.Layered[f.Path]; layered {
+			var whole string
+			if f, whole = r.lay(ctx, paths, row, &rec, f, delivered.files, mem.Files); whole == "" {
+				continue
+			}
+			laid[f.Path] = whole
 		}
 		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
 		dirs[path.Dir(path.Join(root, at))] = true
@@ -2341,6 +2363,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			continue
 		}
 		content := f.Content
+		if whole, layered := laid[f.Path]; layered {
+			content = whole
+		}
 		if more, ok := row.moreFor(f.Path); ok && !rec.delivers(more) {
 			var rest string
 			if content, rest = executorkeep.CutClaudeIndex(f.Content); rest != "" {
@@ -3052,6 +3077,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if was, ok := rec.Delivered[p]; ok {
 			return true, not(was)
 		}
+		if _, layered := row.Layered[p]; layered {
+			return false, false // which entries the setup left, [Runner.part] says
+		}
 		if throughDelivered(rec.Delivered, p) {
 			return true, true
 		}
@@ -3109,8 +3137,30 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		})
 	}
 	shadowing := row.shadowing(paths, read, launched)
+	var overruling []string
+	if row.Overruling != nil {
+		overruling = row.Overruling(read.files, func(p string) bool { left, _ := theirs(p); return !left }, rec.Own)
+	}
+	for _, dir := range overruling {
+		name(dir, executorkeep.LeftOverrules)
+	}
+	// overrules reports whether p is of a skill left out whole for that.
+	overrules := func(p string) bool {
+		return slices.ContainsFunc(overruling, func(dir string) bool { return within(p, dir) })
+	}
+	// nameEntry names an entry of a layered file once for each reason: a list's go by one name.
+	entries := map[executorkeep.LeftOut]bool{}
+	nameEntry := func(left executorkeep.LeftOut) {
+		if !entries[left] {
+			entries[left] = true
+			take.LeftOut.Name(left)
+		}
+	}
+	for _, left := range rec.Withheld {
+		nameEntry(left)
+	}
 	formats := executorkeep.BuiltinFormats()
-	scrubber := newScrubber(scrub)
+	secrets := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
 		if left, changed := theirs(p); left {
@@ -3119,7 +3169,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			}
 			continue
 		}
-		if own.files[p] || held.holds(p) {
+		if own.files[p] || held.holds(p) || overrules(p) {
 			continue
 		}
 		if shadowing[p] {
@@ -3134,6 +3184,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			leave(p, executorkeep.LeftNotText)
 			continue
 		}
+		if _, layered := row.Layered[p]; layered {
+			if change := r.part(ctx, box, paths, row, rec, read.files, p, secrets, nameEntry); change != nil {
+				take.Changes = append(take.Changes, *change)
+			}
+			continue
+		}
 		scope, _ := row.scopeOf(paths, p)
 		st, at := atAlso[scope.Dir]
 		if at && !row.alsoCarries(paths, scope, st.place, p, read.executable[p], loads) {
@@ -3144,7 +3200,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			continue // the box's before the run: never the seat's
 		}
 		kind := scope.kindOf(p)
-		scrubbed := scrubber.written(p, content)
+		scrubbed := secrets.written(p, content)
 		if kind == executorkeep.FileConfig && scrubbed != content && !onlyProse(p, content, scrubbed) {
 			leave(p, executorkeep.LeftHoldsSecret)
 			continue
@@ -3192,12 +3248,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if changed {
 			name(p, executorkeep.LeftDelivered)
 		}
-		return left || own.files[p] || held.holds(p)
+		return left || own.files[p] || held.holds(p) || overrules(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
-	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room,
+	stores := storeTake{harness: r.harness.Name(), box: box, scrub: secrets, room: room,
 		releases: row.Releases}
 	for _, p := range read.tooLarge {
 		_, lost := rec.NotRestored[p]
@@ -3238,7 +3294,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	seats := func(p string) bool {
 		_, delivered := rec.Delivered[p]
-		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p]
+		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p] && !overrules(p)
 	}
 	// The trees the launch found standing are the setup's, whatever is in them now.
 	never := slices.Concat(row.neverInEntries(paths, read, seats),
@@ -3253,7 +3309,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		name(p, executorkeep.LeftNeverCarried)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		if !gone(p) {
+		if !gone(p) || overrules(p) {
 			continue
 		}
 		if inHeld(own.fetched, p) { // what the harness fetched there has none: the run deleted nothing

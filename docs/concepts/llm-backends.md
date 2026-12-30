@@ -703,7 +703,9 @@ A rule of the company's goes where its seats read it, in `policies` or
 `behavioral_guidelines`. Claude Code's
 [own rules for its reviewer](https://code.claude.com/docs/en/auto-mode-config) are read
 beside Crewlet's from the box home's `~/.claude/settings.json`, which a
-[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes.
+[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes. A run that adds to
+them adds for [every later run of its seat](code-sandbox.md#what-a-claude-code-run-writes-for-itself),
+and the reviewer judges that write first.
 
 ---
 

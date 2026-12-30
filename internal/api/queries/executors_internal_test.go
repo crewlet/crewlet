@@ -250,21 +250,24 @@ func answerSealOf(t *testing.T, material string) *sandbox.AnswerSeal {
 	return seal
 }
 
-// A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file by
-// why, so an apply no data node took is read on the board rather than in a
-// node's log alone, null for the size of one nobody sized; a run whose take left
-// nothing out says null.
+// A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file, or
+// entry of one, by why, so an apply no data node took is read on the board rather
+// than in a node's log alone, null for the size of one nobody sized; a run whose
+// take left nothing out says null.
 //
-// Mutations, each red: leave the key off the row; send 0 for a size not read.
+// Mutations, each red: leave the key off the row; send 0 for a size not read; name
+// the file alone for an entry of it.
 func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	t.Parallel()
 	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied},
-		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}}
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20},
+		{Path: "settings.json", Why: executorkeep.LeftInvalid, Config: true, Entry: "model"}}}
 	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: sandbox.NewRunLeftOut("op-1", left)}
 	sources := Sources{FleetTime: fleettime.New(nil, nil)}
 	got, err := json.Marshal(runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"])
 	if want := `{"files":[{"path":"a.md","why":"unapplied","size":null},` +
-		`{"path":"state.sqlite","why":"store_refused","size":39845888}],"more":0}`; err != nil || string(got) != want {
+		`{"path":"state.sqlite","why":"store_refused","size":39845888},` +
+		`{"path":"settings.json","entry":"model","why":"invalid","size":null}],"more":0}`; err != nil || string(got) != want {
 		t.Errorf("memory_left_out = %s (%v), want %s", got, err, want)
 	}
 	run.MemoryLeftOut = nil

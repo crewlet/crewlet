@@ -89,7 +89,7 @@ func TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox(t *testing.T) {
 	for rel := range seats {
 		put(t, dir, rel, "of "+rel+"\n")
 	}
-	for _, rel := range slices.Concat(readClaudeSeeded(t).LeftOut, []string{"settings.json", "settings.local.json",
+	for _, rel := range slices.Concat(readClaudeSeeded(t).LeftOut, []string{"settings.local.json",
 		"plugins/cache/m/p/1/plugin.json", "rm-guard/0a1b2c/rm", "hooks/__pycache__/format.pyc", "skills/mine/__pycache__/x.pyc",
 		"skills/repo:lint/SKILL.md", "skills" + heldShared + ".d/0a1b", "skills" + heldShared + ".lock"}) {
 		put(t, dir, rel, "{}\n")
@@ -145,9 +145,9 @@ func TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox(t *testing.T) {
 }
 
 // THE FOLDER'S OWN NAMES ARE THE CLOUD RUNNER'S: everything its session is seeded with is
-// the seat's here, but the settings and plugins, which are no files kept whole, the guard
-// each session writes anew, and what a program fetches or makes again; and nothing it leaves
-// out is.
+// the seat's here, but the local settings Claude Code reads in no home, the plugins its
+// settings have it fetch, the guard each session writes anew, and what a program fetches or
+// makes again; and nothing it leaves out is.
 //
 // Mutations, each red: drop a name from the scope's own; add one the runner copies; give the
 // folder what is its skills' own; let a `*` stand inside one, which find reads past a directory.
@@ -156,8 +156,8 @@ func TestTheFoldersOwnNamesAreTheCloudRunners(t *testing.T) {
 	seeded := readClaudeSeeded(t)
 	row, _ := memoryOf(ClaudeCodeName)
 	paths := Paths{Home: "/home/crewlet"}
-	apart := []string{"settings.json", "settings.local.json", "plugins", "rm-guard", "node_modules",
-		"notes/venv", "hooks/.git", "hooks/__pycache__"}
+	apart := []string{"settings.local.json", "plugins", "rm-guard", "node_modules", "notes/venv", "hooks/.git",
+		"hooks/__pycache__"}
 	seats := func(rel string) bool {
 		s, in := row.scopeOf(paths, inFolder(rel))
 		return in && s.Folder != nil // a memory below the folder is one by its own scope
@@ -233,8 +233,8 @@ func TestAMemoryInsideTheFolderIsTheMemorysAlone(t *testing.T) {
 	}
 	put(t, dir, "settings.json", `{}`)
 	launchMemory(t, r, box, folderOf(map[string]string{"agents/next.md": "next\n"}), sandbox.MemorySetup{Made: true, Reverted: reverted})
-	if setup := readLaunchRecord(t, box).Setup[claudeFolder]; setup.Files == nil || len(setup.Files) != 0 {
-		t.Errorf("the notes of the last launch's place are the box's setup's: %v", keysOf(setup.Files))
+	if setup := readLaunchRecord(t, box).Setup[claudeFolder]; !slices.Equal(keysOf(setup.Files), []string{inFolder("settings.json")}) {
+		t.Errorf("the box's setup left %v, want its settings alone and none of the notes of the last launch's place", keysOf(setup.Files))
 	}
 	if got := readBoxFile(dir, at+"/a.md"); got != "" {
 		t.Errorf("the last launch's place still holds %q", got)
@@ -346,7 +346,7 @@ func TestAConfigurationFileWithASecretIsLeftOutWhole(t *testing.T) {
 func TestAClearLeavesTheFolderAsItsHarnessWorksInIt(t *testing.T) {
 	t.Parallel()
 	for name, setups := range map[string]map[string]string{"nothing of the setup's": {}, "files of the setup's": {
-		"CLAUDE.md": "the setup's\n", "agents/team.md": "the setup's agent\n",
+		"CLAUDE.md": "the setup's\n", "agents/team.md": "the setup's agent\n", "settings.json": `{"model":"opus"}`,
 		"assets/large.txt": strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1)}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -365,7 +365,7 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 	}
 	last := launchMemory(t, r, box, folderOf(map[string]string{"agents/mine.md": "mine\n"}), sandbox.MemorySetup{Made: true})
 	theirs := map[string]string{".credentials.json": "{}", "projects/" + claudeProjectDir + "/s.jsonl": "{}",
-		"sessions/1.json": "{}", "settings.json": "{}", "skills/.trash/x/SKILL.md": "x", "plugins/store/p.json": "{}",
+		"sessions/1.json": "{}", "skills/.trash/x/SKILL.md": "x", "plugins/store/p.json": "{}",
 		"skills" + copyLists + "/repo:s": copyListOf("f SKILL.md", "x"), "skills" + heldShared + ".d/another-run": "a host\n",
 		"skills/repo:s/SKILL.md": "x"}
 	for rel, content := range theirs {
@@ -377,6 +377,7 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 	put(t, dir, "SKILL.md", hermesSkill("loose"))
 	put(t, dir, "deep/er/left.txt", "left\n")
 	put(t, dir, "agents/left.md", "left\n")
+	put(t, dir, "settings.json", `{"env":{"LEFT":"1"}}`)
 	put(t, dir, "skills/left/SKILL.md", "left\n")
 	put(t, dir, "skills/left/node_modules/x/index.js", "left\n")
 	launchMemory(t, r, box, folderOf(map[string]string{"agents/next.md": "next\n"}), sandbox.MemorySetup{From: last})
@@ -390,8 +391,8 @@ func clearLeavesTheFolder(t *testing.T, setups map[string]string) {
 			t.Errorf("the setup's %s holds %d bytes after the launch, want its %d", rel, len(got), len(content))
 		}
 	}
-	for _, rel := range []string{"SKILL.md", "deep", "agents/left.md", "agents/mine.md", "skills/left"} {
-		if _, err := os.Lstat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
+	for _, rel := range []string{"SKILL.md", "deep", "agents/left.md", "agents/mine.md", "skills/left", "settings.json"} {
+		if _, err := os.Lstat(filepath.Join(dir, rel)); !os.IsNotExist(err) && setups[rel] == "" {
 			t.Errorf("the launch left the last run's %s (%v)", rel, err)
 		}
 	}

@@ -145,6 +145,10 @@ type memoryStore struct {
 	// Root; every other file is kept whole ([executorkeep.WholeFile]).
 	Formats map[string]string
 
+	// Layered are the files the box's setup and the seat each hold entries of, by their
+	// stored path ([layeredFile]): each lies in a shared scope and has a format of entries.
+	Layered map[string]layeredFile
+
 	// Never are globs over a path under the box's home that are never carried,
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
@@ -206,6 +210,12 @@ type memoryStore struct {
 	// directory outside every scope: a seat's skill of such a name would hide
 	// the launch's, and is never the seat's ([memoryStore.shadowing]).
 	Reserved func(name string) bool
+
+	// Overruling, where set, is each skill of the seat's in files, by its directory, that
+	// would overrule every launch it is in ([launchOwn]), the harness taking settings from
+	// it too: left out whole ([executorkeep.LeftOverrules]).
+	Overruling func(files map[string]string, seats func(p string) bool, own launchOwn) []string
+
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -639,7 +649,9 @@ var harnessMemory = map[string]memoryStore{
 		Formats: map[string]string{claudeAutoMemoryStored + "/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
 			claudeUserAgentStored + "/*/" + claudeMemoryIndex:    executorkeep.ClaudeMemoryIndex.Name(),
 			claudeProjectAgentStored + "/*/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
-			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name()},
+			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name(),
+			claudeSettingsStored: executorkeep.ClaudeSettings.Name()},
+		Layered:     map[string]layeredFile{claudeSettingsStored: {Refuses: claudeSettingRefused, Faults: claudeFaults}},
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
@@ -649,6 +661,7 @@ var harnessMemory = map[string]memoryStore{
 		SavedAsItWorks: true,
 		SkillName:      claudeSkillName,
 		Reserved:       claudeReserved,
+		Overruling:     claudeOverrulingSkills,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},
@@ -658,9 +671,11 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one " +
-			"linked there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/` and text files of " +
-			"any other name, to 1 MiB each. Not `settings.json` or `plugins/`, a secret, whose file may go with it, " +
-			"or what a program fetched there, such as `node_modules`.",
+			"linked there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a " +
+			"setting at a time, and text files of any other name, to 1 MiB each; a later run's home may lie elsewhere, " +
+			"so name a file in it by `~` or `$HOME`. Not `plugins/`, a secret, whose file may go with it, what a " +
+			"program fetched there, such as `node_modules`, or a setting that would decide how a run is started: its " +
+			"model, sign-in, permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -674,12 +689,14 @@ var harnessMemory = map[string]memoryStore{
 			"20,000 answered with a call to drop entries (measured, 2.1.357); topic files on demand; " +
 			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory); of " +
 			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, skills, subagents, " +
-			"commands, output styles and workflows (measured, 2.1.358, a home holding those files alone)",
+			"commands, output styles, workflows and settings.json (measured, 2.1.358, a home holding those files alone)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "the folder: what Claude Code's own cloud runner seeds a session with of a host's ~/.claude, and what " +
 			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Its skills: each directory of " +
 			"skills/ with a SKILL.md, or link to one, goes by its own name, whatever its header says, and one named " +
-			"as a plugin's skill hides that (measured, 2.1.358). The memories: " +
+			"as a plugin's skill hides that (measured, 2.1.358). Its settings: of a settings.json with one value of a " +
+			"wrong type it reads nothing, without a word in the stream, and `claude doctor` names every such value, " +
+			"running none of the file's hooks (measured, testdata/claude/2.1.358/settings). The memories: " +
 			"read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
 			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
 			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +

@@ -163,6 +163,11 @@
   - `internal/executordomain.TestASkillIsKeptWholeOrNotAtAll`
   - `internal/sandbox/executor.TestASkillARunLinkedInIsTakenAsItsFiles`
   - `internal/sandbox/executor.TestALinkedSkillIsReadOnlyWhereItCanBeTheSeats`
+  - `internal/executorkeep.TestTwoRunsSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatARunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsRunNoSettingDecides`
+  - `internal/sandbox/executor.TestASettingItsLaunchMakesIsWithheldAndStands`
+  - `internal/sandbox/executor.TestWhatClaudeCodeCannotReadIsNotKept`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -748,6 +753,22 @@ the skill as a directory.
 **A file with a secret in it is kept nowhere**, where a note is kept redacted. A
 script or a definition with a word missing fails in every later run.
 
+**The settings are kept one at a time.** One file holds what several runs set and,
+in a box, what its image brought. So a launch lays the seat's settings over the
+setup's and a take parts them again: two runs each land their own, a person deletes
+one hook alone, and what an image changes in its own reaches a seat that has some.
+
+**No setting decides what a launch gives its run**, as in a session of Claude
+Code's own cloud, where the launch's environment takes precedence over a settings
+file's. Kept, one would start every later run by another model or sign-in than its
+entry's, or without its tools. Each launch judges the stored ones again, since what
+a launch gives is its own to change: one it decides itself is withheld and stays.
+
+**A setting the harness can't read is not kept.** Claude Code drops the whole file
+for one, the image's settings with it, and tells the run nothing. Which those are
+only the release in the box knows, so the take asks it, about the seat's settings
+alone and in a home of their own.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -756,5 +777,9 @@ script or a definition with a word missing fails in every later run.
   than a set does, and the program fetches it again.
 - **Keeping an installer's directory and its links as they are.** A link is a path
   of one box, and the installer's directory is shared by every harness in it.
+- **The settings file whole.** The image's settings would become the seat's and
+  outlive the image, and a run would put back the hook another one took out.
+- **A list of the settings to keep.** Each release adds some, and a person's
+  machine keeps them all. What is named is what decides a launch.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.

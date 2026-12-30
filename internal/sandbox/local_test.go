@@ -267,6 +267,32 @@ func TestEveryTempRootOfAHostBoxIsItsOwnTmp(t *testing.T) {
 	}
 }
 
+// EVERY VARIABLE A HOST BOX SETS TO A PLACE OF ITS OWN IS ONE [PlaceEnv] NAMES, so what a run wrote
+// down of its box names none of them for the next box's run.
+//
+// Mutation: set one more place in [directBox.childEnv], and this goes red.
+func TestEveryPlaceAHostBoxSetsIsNamed(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	result, err := box.Exec(t.Context(), "env", ExecOptions{})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	places := 0
+	for line := range strings.Lines(result.Stdout) {
+		name, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		if !strings.HasPrefix(value, box.Home()) || name == "PWD" || name == "OLDPWD" { // the shell's own two
+			continue
+		}
+		if places++; !slices.Contains(PlaceEnv(), name) {
+			t.Errorf("%s=%s is a place of the box that PlaceEnv does not name", name, value)
+		}
+	}
+	if places < len(PlaceEnv()) {
+		t.Errorf("the box sets %d places, and PlaceEnv names %d: %v", places, len(PlaceEnv()), PlaceEnv())
+	}
+}
+
 func TestThePerCommandEnvOverridesTheRunEnv(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)

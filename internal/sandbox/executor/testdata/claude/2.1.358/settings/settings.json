@@ -1,0 +1,84 @@
+{
+  "model": 5,
+  "outputStyle": "short",
+  "statusLine": {
+    "type": "command"
+  },
+  "nosuchkey": {
+    "a": 1
+  },
+  "env": {
+    "MINE": "1",
+    "A.B": "2"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ls)",
+      "Bash(ls) x"
+    ],
+    "deny": [
+      "Bash(rm *)"
+    ],
+    "defaultMode": "sometimes"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "good"
+          },
+          {
+            "type": "nope",
+            "command": "of no known type"
+          }
+        ]
+      },
+      {
+        "matcher": 5,
+        "hooks": [
+          {
+            "type": "command",
+            "command": "one of a bad group"
+          },
+          {
+            "type": "command",
+            "command": "the other of it"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "slow",
+            "timeout": "x"
+          },
+          {
+            "type": "command",
+            "command": "good"
+          }
+        ]
+      }
+    ],
+    "Nope": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "of an unknown event"
+          }
+        ]
+      }
+    ]
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": "example.com"
+    }
+  }
+}
