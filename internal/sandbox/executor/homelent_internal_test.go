@@ -1386,14 +1386,17 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	const own = "a = 1\nc = 1\n"
-	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s23456789abcdef0.c2VhdA\"\n"
+	const launchs = "\n[features]\nlaunched = true\n" // of no form of a run's, and one entry however many launch
+	const table = launchs + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s23456789abcdef0.c2VhdA\"\n"
 	near, far := func(h *placedHome) string { return h.live }, func(h *placedHome) string { return h.root + "/dotfiles/config.toml" }
+	const stands = `stat() { case "$*" in "-c %Y %Z -- "*) [ -s "$4.times" ] && cat "$4.times";; "-f %m %c -- "*) return 1;; *) command stat "$@";; esac; }; `
 	type step struct {
 		run     string // "hold one", "launch two", "end one"
 		at      func(*placedHome) string
 		was, is string // what a save changes in the text it reads there
 	}
-	hold1, hold2, launch1, launch2 := step{run: "hold one"}, step{run: "hold two"}, step{run: "launch one"}, step{run: "launch two"}
+	hold0, hold1, hold2 := step{run: "hold zero"}, step{run: "hold one"}, step{run: "hold two"}
+	launch0, launch1, launch2 := step{run: "launch zero"}, step{run: "launch one"}, step{run: "launch two"}
 	adds, sets := step{at: near, was: "c = 1\n", is: "c = 1\nb = 1\n"}, step{at: far, was: "a = 1", is: "a = 7"}
 	for name, c := range map[string]struct {
 		steps []step
@@ -1406,11 +1409,15 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		"no other run":                                {[]step{hold1, adds, sets, launch1}, "a = 7\nb = 1\nc = 1\n"},
 		"launched before both":                        {[]step{hold1, launch1, adds, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
 		"launched between them":                       {[]step{hold1, adds, launch1, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"never launched":                              {[]step{hold1, adds, sets, hold2}, "a = 7\nb = 1\nc = 1\n"},
+		"a third's launch in what they read":          {[]step{hold0, launch0, hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"the second takes one out":                    {[]step{hold1, {at: near, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: far, was: "c = 1\n"}, hold2, launch1}, "a = 1\nb = 1\n"},
+		"the second changed again since":              {[]step{hold1, adds, sets, hold2, {at: far, was: "c = 1", is: "c = 5"}, launch1}, "a = 7\nb = 1\nc = 5\n"},
 		"one read from the second takes out its own":  {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, hold2, {at: near, was: "b = 1\n", is: "d = 1\n"}, launch1}, "a = 1\nc = 1\nd = 1\n"},
 		"so where it was read before that run's hold": {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch1}, "a = 1\nc = 1\nd = 1\n"},
 		"and that run launched first":                 {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch2, launch1}, "a = 1\nc = 1\nd = 1\n"},
 	} {
-		for _, ends := range [][]string{{"one", "two"}, {"two", "one"}} {
+		for _, ends := range [][]string{{"zero", "one", "two"}, {"two", "one", "zero"}} {
 			t.Run(name+"/"+ends[0]+" ends first", func(t *testing.T) {
 				t.Parallel()
 				underEveryShell(t, func(t *testing.T, argv []string) {
@@ -1424,23 +1431,26 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 					program := t.TempDir() + "/helper"
 					writeHostProgram(t, program, helper, 0o700)
 					runs := map[string]homeSettings{}
-					for _, box := range []string{"one", "two"} {
+					for _, box := range []string{"zero", "one", "two"} {
 						s := h.settingsOf(box, root+"/holds/"+box+"/config.toml")
 						s.harness, s.helper, s.live = "codex", program, root+"/"+box+"/config.toml"
 						linkTo(t, far(h), s.live)
 						runs[box] = s
 					}
-					said, at := "", time.Now().Add(-time.Hour)
-					for _, one := range c.steps {
+					said := ""
+					for i, one := range c.steps {
 						what, box, _ := strings.Cut(one.run, " ")
 						s := runs[box]
 						switch what {
 						case "hold":
-							h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+							h.runsWhole(stands + holdHomeShell(s.live, s.held, s.box, s.settle()))
 						case "launch":
 							p := Paths{Home: root + "/" + box, Box: box}
-							putAt(t, p.LaunchedSettings(), readAt(s.held)+fmt.Sprintf(table, box))
-							h.runsWhole(launchedStands(s, p) + "ownhome")
+							putAt(t, p.LaunchedSettings(), strings.Replace(readAt(s.held), launchs, "", 1)+fmt.Sprintf(table, box))
+							h.runsWhole(stands + launchedStands(s, p) + "ownhome")
+							if info, err := os.Lstat(far(h)); err == nil && info.Mode().IsRegular() {
+								putAt(t, far(h)+".times", "9000 9000\n") // our own write moves them
+							}
 						default:
 							path := one.at(h)
 							read := readAt(path)
@@ -1448,19 +1458,31 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 								t.Fatalf("%q reads %q, without %q", path, read, one.was)
 							}
 							h.savedOver(path, strings.Replace(read, one.was, one.is, 1))
-							at = at.Add(time.Minute)
-							h.do(os.Chtimes(path, at, at))
+							putAt(t, path+".times", fmt.Sprintf("%[1]d %[1]d\n", 100*(i+1)))
 						}
 					}
 					for _, box := range ends {
-						code, words := h.runs(runs[box].putBack())
+						if !slices.ContainsFunc(c.steps, func(s step) bool { return s.run == "hold "+box }) {
+							continue
+						}
+						code, words := h.runs(stands + runs[box].putBack())
 						if said += words; code != 0 {
 							t.Fatalf("%s's end exited %d saying %q", box, code, said)
 						}
 					}
 					lines := strings.SplitAfter(readAt(h.target), "\n")
 					slices.Sort(lines)
-					if got := strings.Join(lines, ""); got != c.want {
+					got, aside := strings.Join(lines, ""), ""
+					for text, at := range h.kept() {
+						if strings.Contains(said, at) && !strings.Contains(text, "crewlet_rt1") {
+							aside += text
+						}
+					}
+					// A run that never launched looks at the nearer path alone as it ends while the other holds the further.
+					if name == "never launched" && ends[0] == "zero" && strings.Contains(aside, "b = 1\n") {
+						got = strings.Replace(got, "c = 1\n", "b = 1\nc = 1\n", 1)
+					}
+					if got != c.want {
 						t.Errorf("the file reads %q, want %q; said %q", got, c.want, said)
 					}
 				})

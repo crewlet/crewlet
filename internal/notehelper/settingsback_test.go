@@ -1427,3 +1427,53 @@ func TestAKeptTextIsHeldToTheHomeBeforeAnyLook(t *testing.T) {
 		t.Errorf("the kept file is\n%s\nwant it without what the launch wrote", got)
 	}
 }
+
+// A SAVE OLDER THAN THE FILE ITS PATH NOW LEADS TO SAYS NOTHING OF THAT FILE: it is held to what the path led to till then. One saved
+// since was made from the file, as is one whose time can't be told, and one a launch has written the text of is held to that launch.
+func TestASaveOlderThanTheFileIsHeldToWhatItsPathLedTo(t *testing.T) {
+	t.Parallel()
+	const first, file, saved = "a = 1\nc = 1\n", "a = 7\nc = 1\n", "a = 1\nb = 1\nc = 1\n"
+	for name, tc := range map[string]struct {
+		over, file, seen string // the times of the save and of the file, and what a launch wrote since
+		none             bool   // the path led to nothing till then
+		want             []string
+	}{
+		"before the file":                    {"100 100\n", "200 200\n", "", false, []string{"a = 7", "b = 1", "c = 1"}},
+		"after it":                           {"300 300\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
+		"in one second":                      {"200 200\n", "200 200\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
+		"where no time is told":              {"\n", "\n", "", false, []string{"a = 1", "b = 1", "c = 1"}},
+		"before it, a launch having it":      {"100 100\n", "200 200\n", saved, false, []string{"a = 7", "c = 1"}},
+		"before it, from a link to nothing":  {"100 100\n", "200 200\n", "", true, []string{"a = 1", "b = 1", "c = 1"}},
+		"before it, by a file with no times": {"100 100\n", "", "", false, []string{"a = 1", "b = 1", "c = 1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			base := filepath.Join(dir, "base")
+			over := base + settingsRan + "/" + settingsOver + "1/"
+			records := map[string]string{base: file, over + "path": dir + "/path\n", over + "text": saved, over + settingsWhen: "1\n" + tc.over,
+				over + settingsBefore + "/when": tc.file}
+			if !tc.none {
+				records[over+settingsBefore+"/launched"], records[over+settingsBefore+"/from"] = first, first
+			}
+			if tc.seen != "" {
+				records[over+"launched"], records[over+"from"], records[over+settingsSeen] = tc.seen, tc.seen, tc.seen
+			}
+			for path, text := range records {
+				writeSettings(t, path, text)
+			}
+			var stderr bytes.Buffer
+			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+				"-base", base, "-kept", base, "-none", base + ".none", "-now", "", "-file", filepath.Join(dir, "config.toml"), "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+			out := readSettings(base + ".out")
+			if code == exitDone {
+				out = file
+			}
+			lines := strings.Fields(strings.ReplaceAll(out, " = ", "="))
+			slices.Sort(lines)
+			if got := strings.ReplaceAll(strings.Join(lines, ","), "=", " = "); got != strings.Join(tc.want, ",") {
+				t.Errorf("it answered %d, giving %q, want %q; it said %q", code, got, tc.want, stderr.String())
+			}
+		})
+	}
+}

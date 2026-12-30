@@ -60,6 +60,7 @@ const (
 	settingsTimes   = ".when" // of the file itself: its times
 	settingsRuns    = ".runs"
 	settingsHalf    = "half"
+	settingsBefore  = "before" // where that path led until the file was a file, as launched, from and when: the file's times
 	settingsTold    = ".told"
 )
 
@@ -872,9 +873,35 @@ func readOvers(dir string) ([]overText, error) {
 			o.way, _ = strconv.Atoi(way)
 			o.times = timesIn(times)
 		}
+		if o, err = madeBefore(o); err != nil {
+			return nil, &recordUnread{at, err}
+		}
 		overs = append(overs, o)
 	}
 	return overs, nil
+}
+
+// madeBefore is o held to what its path led to before the file was one, where it was saved before that: THE FILE HAD NOTHING OF
+// IT TO SAY YET, so what the file has otherwise is no change of o's. One a launch has since written the text of is held to that.
+func madeBefore(o overText) (overText, error) {
+	if o.texts.Seen {
+		return o, nil
+	}
+	at := filepath.Join(o.at, settingsBefore)
+	since, err := os.ReadFile(filepath.Join(at, settingsWhen)) //nolint:gosec // the run's own script names it
+	if errors.Is(err, os.ErrNotExist) || err == nil && !o.earlier(overText{times: timesIn(string(since))}) {
+		return o, nil
+	}
+	if err != nil {
+		return o, err
+	}
+	launched, launchedErr := settingsText(filepath.Join(at, "launched"))
+	from, fromErr := settingsText(filepath.Join(at, "from"))
+	if err = errors.Join(launchedErr, fromErr); err != nil {
+		return o, err
+	}
+	o.texts.Launched, o.texts.From = launched, from
+	return o, nil
 }
 
 // heldToReadable is overs, each that was saved where one stood that doesn't read held to what that one was: SOMEBODY'S SLIP TELLS NOTHING
