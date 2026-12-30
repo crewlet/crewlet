@@ -67,18 +67,21 @@ func (r *claudeRig) team(t *testing.T, settings string, files map[string]string)
 // as they were trusted, and goes on doing so whatever else in the checkout changes.
 //
 // Mutation, red: walk the fixed roots alone; or take the checkout whole for a marketplace
-// at its root; or a plugin's folder there out of the roots.
+// at its root; or a plugin's folder there out of the roots; or read the setting by one name.
 func TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		at             string // HERE standing for the checkout
+		by             string // the setting's name, "" for the one Claude Code writes itself
 		files          map[string]string
 		link           [2]string // a link and its target
 		covered, other string
 	}{
 		"a folder":             {at: "./tools", files: teamFiles("tools"), covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
 		"a folder with no dot": {at: "tools", files: teamFiles("tools"), covered: "tools/README.md", other: "README.md"},
-		"a folder deep down":   {at: "./a/b/tools", files: teamFiles("a/b/tools"), covered: "a/b/tools/lint/h.sh", other: "a/b/x"},
+		"a folder by the setting's other name": {at: "./tools", by: "additionalMarketplaces", files: teamFiles("tools"),
+			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
+		"a folder deep down": {at: "./a/b/tools", files: teamFiles("a/b/tools"), covered: "a/b/tools/lint/h.sh", other: "a/b/x"},
 		"a folder by its full path": {at: "HERE/tools", files: teamFiles("tools"),
 			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
 		"a folder through a link": {at: "./link", files: teamFiles("tools"), link: [2]string{"link", "tools"},
@@ -104,7 +107,11 @@ func TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newClaudeRig(t, "api")
-			r.team(t, teamMarket(strings.ReplaceAll(tc.at, "HERE", filepath.Join(r.work, "api"))), tc.files)
+			settings := teamMarket(strings.ReplaceAll(tc.at, "HERE", filepath.Join(r.work, "api")))
+			if tc.by != "" {
+				settings = strings.Replace(settings, "extraKnownMarketplaces", tc.by, 1)
+			}
+			r.team(t, settings, tc.files)
 			if tc.link[0] != "" {
 				if err := os.Symlink(tc.link[1], filepath.Join(r.work, "api", tc.link[0])); err != nil {
 					t.Fatal(err)

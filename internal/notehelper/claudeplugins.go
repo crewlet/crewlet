@@ -73,7 +73,7 @@ func claudePlugins(dir string) ownPlugins {
 		if err != nil {
 			continue
 		}
-		added := claudesettings.Members(settings["extraKnownMarketplaces"])
+		added := claudesettings.Marketplaces(settings)
 		for _, name := range slices.Sorted(maps.Keys(added)) {
 			delete(own.markets, name) // the later file's counts
 			if remoteMarket(added[name]) {

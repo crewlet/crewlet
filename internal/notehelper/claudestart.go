@@ -290,7 +290,7 @@ func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 // both variables, [launchSignIn]). A folder by a relative path is no list read.
 func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMarkets {
 	dir, settings, value := claudeHome(getenv)
-	known := &homeMarkets{lists: []map[string]json.RawMessage{claudesettings.Members(settings["extraKnownMarketplaces"])}}
+	known := &homeMarkets{lists: []map[string]json.RawMessage{claudesettings.Marketplaces(settings)}}
 	home, seeds := value("CLAUDE_CODE_PLUGIN_CACHE_DIR"), value("CLAUDE_CODE_PLUGIN_SEED_DIR")
 	if home == "" {
 		home = filepath.Join(dir, "plugins")
@@ -298,7 +298,7 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 	known.seeds, known.seeded = filepath.SplitList(seeds), seeds != ""
 	for _, file := range rc.SignIn.managedFiles() {
 		machine, env := looseSettings(file)
-		added := claudesettings.Members(machine["extraKnownMarketplaces"])
+		added := claudesettings.Marketplaces(machine)
 		known.lists, known.managed = append(known.lists, added), slices.AppendSeq(known.managed, maps.Keys(added))
 		if folder := claudesettings.Text(env["CLAUDE_CODE_PLUGIN_CACHE_DIR"]); folder != "" {
 			known.folders = append(known.folders, folder)
