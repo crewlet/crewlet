@@ -265,8 +265,10 @@ last ran alone, and has streams in its `stream.store_dir`, doesn't start with
 and it goes on as before.
 
 **A member that ran alone meanwhile doesn't start in its cluster either**: what it
-did alone would stand in its copies where the others have something else. To have it
-back:
+did alone would stand in its copies where the others have something else. **Where it
+is all that is left of that cluster**, it has the only copy of the company, and new
+servers beside it hold nothing to copy: it goes the way of a company on one node,
+below. To have it back while its cluster still runs:
 
 1. While it still runs alone, copy out by hand what somebody needs of what it did
    alone: nothing brings that into the others' logs.
@@ -281,7 +283,8 @@ back:
    what was written to this log on it alone**: on the tracker's the tasks, on the
    chat's the messages, on the code log the pushes.
 
-A company on one node moves to several over an external NATS server:
+A company on one node, or on the last one of a cluster, moves to several over an
+external NATS server:
 
 1. Set up [the server or cluster](deployment.md#an-external-nats-server).
 2. [Back the node up](backup.md) and stop it right after: what the company does

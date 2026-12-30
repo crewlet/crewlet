@@ -67,18 +67,22 @@ func startsInCluster(dir string) error {
 	return nil
 }
 
-// ranAlone is [ErrStoreRanAlone] for dir, with what to do: a server that was a member before has its cluster to go back
-// to, and any other has the only copy of its company.
+// ranAlone is [ErrStoreRanAlone] for dir, with what to do. A server that was never a member has the only copy of its
+// company. One that was may have its cluster to go back to, or be ALL THAT IS LEFT OF IT, where new servers beside it hold
+// nothing to copy: its directory looks the same, so it is told both, and when which of them holds.
 func ranAlone(dir string, streams []string) error {
 	names := make([]string, 0, len(streams))
 	for _, stream := range streams {
 		names = append(names, filepath.Base(stream))
 	}
 	slices.Sort(names)
-	way := "To run on several nodes, start it like that, back it up, and restore the backup onto an external NATS server"
+	const several = "back it up, and restore the backup onto an external NATS server"
+	way := "To run on several nodes, start it like that, " + several
 	if _, err := os.Stat(shortcopy.GroupDir(dir, shortcopy.ListGroup)); err == nil {
-		way = "To have it back in the cluster it was in, give it a new stream.store_dir and a new store.replicated_path, " +
-			"and leave store.path as it is: it copies what the others hold. Keep the old ones, which alone have what it did alone"
+		way = "If the cluster it was in still runs, give it a new stream.store_dir and a new store.replicated_path, and leave " +
+			"store.path as it is: it copies what the others hold. Keep the old ones, which alone have what it did alone. If this " +
+			"server is all that is left of that cluster, it has the only copy of the company: start it alone, " + several +
+			" to run on several nodes"
 	}
 	return fmt.Errorf("stream.store_dir %s %w (%s), and a cluster would lose or mix up what is in them. This node doesn't "+
 		"start on it as a member, and has changed nothing there. To go on alone, take stream.cluster and stream.replicas "+
