@@ -101,8 +101,8 @@ func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsCon
 	name := cfg.BucketPrefix + epochsSuffix
 	bucket, facts, err := openBucket(ctx, js, cfg.Clustered, jetstream.KeyValueConfig{
 		Bucket: name,
-		Description: "Crewlet fencing epochs and placement hints; NO TTL, this must survive " +
-			"the lease key's expiry or the counter resets",
+		Description: "Crewlet fencing epochs and placement hints; NO TTL, the next epoch has to be " +
+			"above the last one here, long after the lease key expired",
 		Replicas: cfg.Replicas,
 	})
 	if err != nil {
@@ -142,8 +142,8 @@ func (e *Epochs) Next(ctx context.Context, resource string) (int64, error) {
 // mints is above it, and reports whether it moved. It never lowers one.
 //
 // FOR A TOKEN THE COUNTER MINTED AND LOST, as where a bucket is deleted while the
-// fleet is down (the remedy every retention mismatch names), out of a clock that
-// ran ahead: the time alone gives none above it until that time has come
+// fleet is down (the remedy every retention mismatch names), and a clock that reads
+// earlier than it: the time alone gives none above it until that time has come
 // ([Epochs.advance]), so the seat's next holder would be older than its own rows.
 func (e *Epochs) Floor(ctx context.Context, resource string, floor int64) (bool, error) {
 	key := encodeResource(resource)
@@ -196,10 +196,10 @@ func (e *Epochs) Floor(ctx context.Context, resource string, floor int64) (bool,
 // a claiming record that lapsed while a peer took over.
 //
 // A TOKEN IS THE TIME IN MILLISECONDS, or one above the last where that isn't later, so a lost
-// record doesn't reset it. Where the clocks had run ahead as well, the next is below the last until
-// that time has come, and [Epochs.Floor] is what raises it for a seat's runs. stamped is the
-// broker's instant on the claim this is for, which holds a clock that nobody measured yet
-// ([fleettime.Clock.NumberPast]).
+// record doesn't reset it. Where the record is lost and the clock reads earlier than the last
+// number (the clocks had run ahead, or one is behind now), the next number can be below the last
+// until that time has come, and [Epochs.Floor] is what raises it for a seat's runs. stamped is the
+// broker's instant on this claim, which holds a clock nobody measured yet ([fleettime.Clock.NumberPast]).
 //
 // A claim that names no node leaves the hint alone: it records the last DELIBERATE placement, not
 // the holder, and outlives the lease key it was set through because this record has no TTL.
@@ -253,8 +253,9 @@ func (e *Epochs) advance(ctx context.Context, resource, preferred string, stampe
 	return 0, "", contended("advance", resource)
 }
 
-// past is the token after last ([Epochs.advance]). NO CLAIM WAITS FOR A CLOCK THAT IS MEASURED: each has the broker's instant,
-// which holds one that isn't, and without a lease no seat runs.
+// past is the token after last ([Epochs.advance]), whether the clock is measured or not. Beside a
+// record it is above the last whatever the clock says, and without one there is nothing better to
+// give: waiting for a measure would hold up every claim at a start.
 func (e *Epochs) past(last int64, stamped time.Time) int64 {
 	next, _ := e.clock.NumberPast(uint64(max(last, 0)), stamped)
 	return int64(next)

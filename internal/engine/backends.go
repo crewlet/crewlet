@@ -1208,8 +1208,8 @@ func harnessPendingReserved(ctx context.Context, host domainHost) int64 {
 // executors' rows carry, BEFORE this node claims a seat.
 //
 // The counter is the only source of tokens, so no row should carry one above
-// it. Where its record was lost and the clock that made it had run ahead, rows
-// are stamped above the time too, and the seat's next holder would be refused
+// it. Where its record was lost and the clock reads earlier than what it held,
+// rows are stamped above the time too, and the seat's next holder would be refused
 // as older than its previous self on each: a parked run's answer never
 // recorded, its resume and reap refused. Raising the counter is the whole
 // repair: the next claim mints above the rows and recovery fences them.

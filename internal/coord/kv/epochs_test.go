@@ -72,14 +72,15 @@ func TestAnInProcessLeaseTableMintsFromTheCounterThatOutlivesIt(t *testing.T) {
 	}
 }
 
-// A LEASE'S NUMBER NEVER GOES BACK, EVEN WHERE ITS RECORD WAS LOST, in the store and for the leases a
-// single node keeps in its process. It is about now by the broker's clock, also on a node whose own runs a
-// year ahead and is measured by nobody yet, so none is years out of the next one's reach. And it is above
-// what stands in the record, whether an older build counted that or a clock was ahead.
+// A LOST RECORD DOESN'T RESET A LEASE'S NUMBER, in the store and for the leases a single node keeps in
+// its process: by a clock that reads no earlier than the last, the next is above it. It is about now by
+// the broker's clock, also on a node whose own runs a year ahead and is measured by nobody yet, so none is
+// years out of the next one's reach. And it is above what stands in the record, whether an older build
+// counted that or a clock was ahead.
 //
 // Mutations: count on from the record alone; go by the node's own clock while nobody has measured it; by
 // neither while nobody has; by the time alone.
-func TestALeasesNumberNeverGoesBack(t *testing.T) {
+func TestALostRecordDoesntResetALeasesNumber(t *testing.T) {
 	t.Parallel()
 	const seat, year = "seat:a", 365 * 24 * time.Hour
 	nc := embeddedNATS(t)

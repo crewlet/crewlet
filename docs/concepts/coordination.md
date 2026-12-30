@@ -1009,7 +1009,7 @@ The twin is held to the **same certified suite** as the real backends (`internal
 
 **The fencing counter is not a lease.** Its tokens are written into records that outlive the process (above all an executor record's owner and epoch) and compared later, so the counter must outlive it too. A single node's in-process lease table therefore mints every token from the same `epochs` bucket a fleet's lease store does, which also keeps tokens monotone across a move from `local` to `embedded-kv`.
 
-**A token is the time in milliseconds, or one above the last where that is not later.** So a lost record does not reset a lease's number. Where the clocks had run ahead as well, the next number can be below the last until that time has come. For a seat's runs the start raises it above them: at every boot, before claiming a seat, a node raises each seat's counter to the highest epoch any of its executor records carries.
+**A token is the time in milliseconds, or one above the last where that is not later.** So a lost record does not reset a lease's number. Where the record is lost and the clock reads earlier than the last number (the clocks had run ahead, or one is behind now), the next number can be below the last until that time has come. For a seat's runs the start raises it above them: at every boot, before claiming a seat, a node raises each seat's counter to the highest epoch any of its executor records carries.
 
 The time is the fleet's once the node has measured it, from its third heartbeat on. Until then it is the earlier of the node's own clock and the coordination store's, because the token of a clock that is years ahead would stay in the records it was written into. A renewal keeps the token; only a new hold gets a new one.
 
