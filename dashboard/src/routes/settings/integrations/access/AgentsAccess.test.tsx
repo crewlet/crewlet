@@ -734,6 +734,37 @@ test("the permissions pencil is held for an agent that is gone and on a held tab
   expect(held("QA")).toBe(true);
 });
 
+// NO AGENT'S ACCESS CHANGES WHILE THE INTEGRATION IS BEING DISCONNECTED, a draft made before it
+// included, and the tab says so. What an agent that left has there can still be removed.
+// Mutation: drop `leaving` from `locked`, or from the review's reason, and a control works.
+test("an integration being disconnected holds every control but an account's removal", () => {
+  const shown = harborAnswer();
+  shown.seats.push(seat("pm", "PM", { harbor: shown.seats[0]!.lanes.harbor! }), {
+    ...seat("ops", "Ops", {
+      harbor: { ...offLane(), observed: { exists: true, enabled: false }, status: "departed" },
+    }),
+    departed: true,
+  });
+  const { redraw } = draw(shown);
+  details("QA", "Harbor");
+  const pencil = () => screen.getByRole("button", { name: "Edit QA's Harbor permissions" });
+  const toggle = () => screen.getByRole("switch", { name: "QA on Harbor" });
+  const review = () => screen.getByRole("button", { name: "Review changes" });
+  expect(pencil()).toHaveProperty("disabled", false);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Harbor" }));
+  expect(review()).toBeTruthy();
+
+  redraw({ ...shown, disconnecting: true });
+  const why = "Crewlet is disconnecting Harbor.";
+  expect(screen.getByText(why, { selector: "p" })).toBeTruthy();
+  expect(pencil()).toHaveProperty("disabled", true);
+  for (const s of screen.getAllByRole("switch")) expect(s).toHaveProperty("disabled", true);
+  expect(toggle().closest("[title]")?.getAttribute("title")).toBe(why);
+  fireEvent.click(review());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove account" })).toBeTruthy();
+});
+
 test("on an agent's own page, the table is that agent's alone", () => {
   draw(pagerAnswer(), { only: "sre" });
   expect(screen.getByRole("table", { name: "Access on Pager" })).toBeTruthy();

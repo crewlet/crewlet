@@ -970,7 +970,7 @@ exemption list and nothing ever will be.
 | `GET /iam/credentials[?person=]` | the person themselves, or `admin` |
 | `POST /iam/credentials[?person=]` | the person themselves, from their own session; `admin` for a **service account** only; never a request presenting a machine token |
 | `DELETE /iam/credentials/{id}[?person=]` | the person themselves, or `admin`; revoking a password, a second factor or the recovery codes needs a person present, so a machine token revokes machine tokens only (`403 token_refused`, nothing written, whether or not the node had listed the credential before). Revoking a person's **last** authenticator app revokes their recovery codes in the same record, each announced, because codes alone are a second factor every sign-in would ask for with only those single-use answers |
-| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token** |
+| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. A node that hasn't measured its clock yet waits for that first, up to 30 seconds, and makes the end also if the caller is gone by then. If it still can't, the answer carries `clock_unmeasured: true` and a `detail`: after a restore, send it once more later, under a new key. Where an earlier try under the same key may have made it, the answer carries `clock_unknown: true` instead: whether that one was measured isn't known ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
 | `GET /iam/seats[?unheld=true]` | **everybody**: each holder's name and kind to every reader, their person id, login and stage to an administrator and the holder themselves, and the open invitations and `?unheld=true` to an administrator alone (`403` naming `["admin"]` otherwise) |
 | `GET /iam/check` | `admin` |
 | `GET /iam/node-tokens` | `admin` |
@@ -3026,6 +3026,14 @@ block (some other rule the removal breaks, which `last_error` names by path).
 Forcing writes the same revision, so a disconnect the settings hold is moved by
 changing the setting, then disconnecting again.
 
+**An agent's access there can't be changed meanwhile**, since the disconnect
+turns every agent off. A save of the Agents tab (its dry run too), `keep`,
+`rotate`, `restore`, `retry` and `done`, a trip, an agent's own form and a
+requested grant are refused with `409 conflict`, "Crewlet is disconnecting
+Jira.", writing nothing. Reading, `/access/plan`, `remove`, every action on an
+agent that left the company, `check`, the company's own form and `/config` stay
+open, and somebody already at the vendor on a trip still comes back from it.
+
 **A connection that a module's [products](../getting-started/configuration.md#connecting-a-modules-products)
 rest on is not disconnected**, forced or not: `409 conflict`, its `detail`
 naming them, before anything is recorded or taken away.
@@ -3199,6 +3207,7 @@ The agent's credential is never in the document or a request. The engine seals i
   "name": "Acme Tracker",
   "revision": "01J9...",
   "unconnected": false,
+  "disconnecting": false,
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
   "options": [{"lane": "acme_tracker", "live": true, "levels": [
@@ -3220,6 +3229,7 @@ Where a lane gives permissions one by one, its option has `permissions` in place
 Each seat lane's `status` is the lane as one word, computed by the engine so the tab and Ask Crewlet read a lane alike. It is the first of these that holds:
 
 - `departed`: the seat left the document.
+- `turning_off`: the agent is on, or has steps to take, and the integration is [being disconnected](#disconnecting), which the answer's own `disconnecting` says too.
 - `unconnected`: the agent is on, and SSH is absent, off or without its certificate authority, which the answer's own `unconnected` says too. The agent has no access until it is connected.
 - `syncing`: steps to take while a sync of the integration runs.
 - `refused`: the last sync failed.

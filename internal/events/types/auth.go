@@ -800,11 +800,8 @@ func (IAMSessionGenerationBumped) EventType() string { return "iam_session_gener
 // Actor is who bumped it.
 func (e IAMSessionGenerationBumped) Actor() string { return e.By }
 
-// Summary states the consequence rather than the number.
-func (e IAMSessionGenerationBumped) Summary() string {
-	return fmt.Sprintf("Everyone in the company was signed out (generation %d)",
-		e.Generation)
-}
+// Summary states the consequence; the number is an instant, which counts nothing.
+func (IAMSessionGenerationBumped) Summary() string { return "Everyone in the company was signed out" }
 
 // RecordUnverifiable is a record on a state log signed under a key this node's
 // keyring does not hold. It is RETAINED and reprocessed once the key arrives
