@@ -192,11 +192,12 @@ func (Domain) OpsTable() string { return "iam_ops" }
 func (Domain) GatesSeatAdmission() bool { return false }
 
 // GivesBack is what an operator reads before records of this log are given up: a
-// removal or a permission taken away is a record like any other, and without it
-// the rows say what they said before.
+// removal, a permission taken away or an end of sessions is a record like any
+// other, and without it the rows say what they said before.
 func (Domain) GivesBack() string {
-	return "What is given up may hold the removal or the suspension of a person, a token's withdrawal, or a " +
-		"permission taken away. Each is then as it was before. Go through who lost access lately, and take it away again"
+	return "What is given up may hold the removal or the suspension of a person, a token's withdrawal, a permission " +
+		"taken away, or an end of sessions. Each is then as it was before. Go through who lost access lately and take it " +
+		"away again, and end every session again with `crewlet iam invalidate-all`"
 }
 
 // ClaimsIdentity reports that every data node's Replicated tables must be

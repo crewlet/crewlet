@@ -40,8 +40,17 @@ func (g *gate) Put(ctx context.Context, name string, r io.Reader, m objstore.Put
 	return g.Backend.Put(ctx, name, r, m)
 }
 
-// nobodys is rows that name nothing but what a reader goes on without, which is everything, and how often they were asked what a store lacks.
-type nobodys struct{ asked atomic.Int32 }
+// mute is a store that lists what it holds and gives nothing back.
+type mute struct{ *memobj.Backend }
+
+func (*mute) Get(context.Context, string, int64, int64) (io.ReadCloser, error) { return nil, errDenied }
+
+// nobodys is rows that name nothing but what a reader goes on without, which is everything, and how often they were asked what a store lacks. The time
+// that is unread, counted from 1, they can't be.
+type nobodys struct {
+	asked  atomic.Int32
+	unread int32
+}
 
 func (*nobodys) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
 	return nil, true, nil
@@ -55,8 +64,10 @@ func (*nobodys) Expendable(_ context.Context, among []objstore.Key) (map[objstor
 	return all, nil
 }
 
-func (n *nobodys) Lacking(context.Context, objstore.Backend, func(objstore.Reference) error) (string, error) {
-	n.asked.Add(1)
+func (n *nobodys) Lacking(context.Context, objstore.Backend, func(objstore.Reference, bool) error) (string, error) {
+	if n.asked.Add(1) == n.unread {
+		return "", errors.New("the database is closed")
+	}
 	return "", nil
 }
 
@@ -285,21 +296,29 @@ func TestTheRowsAreAskedByTheLastPass(t *testing.T) {
 // NO PASS BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come only minutes later. The look says which one it is and
 // why, and the first after it opens begins one.
 //
-// Mutations: begin it all the same; look at the one that the files go into alone; say nothing of it.
+// Mutations: begin it all the same; look at the one that the files go into alone; say nothing of it; name another, or one that is only being opened, to be
+// given up.
 func TestNoPassBeginsWithAStoreOutOfReach(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m, mover := newMoving(t, "b, a (closed)", 1)
 		reached := m.kept
-		out := objstore.Place{Name: "it", Backend: m.from, Shut: errors.New("access denied")}
-		for at, kept := range map[string]objstore.Kept{
-			"where they go":        {In: out, Also: reached.Also, Version: reached.Version},
-			"where they come from": {In: reached.In, Also: []objstore.Place{out}, Version: reached.Version},
+		out := objstore.Place{Name: "it", Backend: m.from, Shut: errDenied}
+		untried := objstore.Place{Name: "it", Backend: m.from, Shut: whereabouts.ErrNotYet}
+		for at, tc := range map[string]struct {
+			kept   objstore.Kept
+			why    error
+			silent string // the store that somebody may give up for it
+		}{
+			"where they go":        {kept: objstore.Kept{In: out, Also: reached.Also}, why: errDenied},
+			"where they come from": {kept: objstore.Kept{In: reached.In, Also: []objstore.Place{out}}, why: errDenied, silent: "it"},
+			"that is being opened": {kept: objstore.Kept{In: reached.In, Also: []objstore.Place{untried}}, why: whereabouts.ErrNotYet},
 		} {
-			m.kept = kept
+			m.kept = tc.kept
+			m.kept.Version = reached.Version
 			is, err := mover.Look(t.Context(), toB)
 			synctest.Wait()
-			if err != nil || !strings.Contains(is.Waits, "(it): access denied") || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
+			if err != nil || !strings.HasSuffix(is.Waits, "(it): "+tc.why.Error()) || is.Silent != tc.silent || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
 				t.Errorf("without the store %s: %+v, %v, and %d copies are under way", at, is, err, m.to.waits.Load())
 			}
 		}
@@ -310,6 +329,122 @@ func TestNoPassBeginsWithAStoreOutOfReach(t *testing.T) {
 		}
 		mover.End()
 	})
+}
+
+// A STORE THAT WAS GIVEN UP KEEPS NO PASS FROM BEGINNING once this node has tried to open it, and is let go by the first that it leaves nothing open to, or by
+// the third that asks for everything: what it gives back to any of them is copied.
+//
+// Mutations: wait for it; begin before it was tried; let it go after the first, or never; count a pass that ended early, or one that went ahead of them.
+func TestAStoreThatWasGivenUpIsAskedSoManyTimes(t *testing.T) {
+	t.Parallel()
+	const twice, once = "is asked 2 more times for what it hasn't given back: access denied", "is asked 1 more time for what it hasn't given back: access denied"
+	for name, tc := range map[string]struct {
+		shut   []error  // why this node can't use it as each pass is to begin, and from the last of them on
+		ahead  bool     // whether one went ahead of them, before it was closed
+		unread int32    // which of them can't read the rows, counted from 1, 0 for none
+		says   []string // what each look after that says, until it is let go
+		passes int
+		copied bool
+	}{
+		"it works":                       {shut: []error{nil}, passes: 1, copied: true},
+		"it is out of reach":             {shut: []error{errDenied}, says: []string{twice, once}, passes: 3},
+		"it comes back":                  {shut: []error{errDenied, nil}, says: []string{twice}, passes: 2, copied: true},
+		"it comes back for the last one": {shut: []error{errDenied, errDenied, nil}, says: []string{twice, once}, passes: 3, copied: true},
+		"it is being opened":             {shut: []error{whereabouts.ErrNotYet, nil}, says: []string{whereabouts.ErrNotYet.Error()}, passes: 1, copied: true},
+		"a pass ends early":              {shut: []error{errDenied}, unread: 2, says: []string{twice, "the database is closed", once}, passes: 4},
+		"a pass went ahead":              {shut: []error{errDenied}, ahead: true, says: []string{twice, once}, passes: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, mover := newMoving(t, "b, a! (closed)", 1)
+				close(m.to.open)
+				m.rows.unread = tc.unread
+				if tc.ahead {
+					m.writes("b, a!")
+					m.says.Puts, m.kept.Also[0].Shut = 1, tc.shut[0]
+					if at, err := mover.Look(t.Context(), toB); err != nil || !at.Pass || at.Last {
+						t.Fatalf("while one may still put there: %+v, %v", at, err)
+					}
+					synctest.Wait()
+					m.says.Puts = 0
+					m.writes("b, a! (closed)")
+				}
+				var says []string
+				for look := 0; ; look++ {
+					m.kept.Also[0].Shut = tc.shut[min(look, len(tc.shut)-1)]
+					if _, err := mover.Look(t.Context(), toB); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					at, err := mover.Look(t.Context(), toB)
+					if err != nil || at.Silent != "" {
+						t.Fatalf("look %d answers %+v, %v", look, at, err)
+					}
+					if m.is() == "b" {
+						break
+					}
+					if says = append(says, at.Waits); len(says) > len(tc.says) {
+						t.Fatalf("they wait for %q, want it let go by then", says)
+					}
+					time.Sleep(move.Again)
+				}
+				for i, want := range tc.says {
+					if i >= len(says) || !strings.Contains(says[i], want) {
+						t.Fatalf("they waited for %q, want %q", says, tc.says)
+					}
+				}
+				copied := false
+				if err := m.to.List(t.Context(), func(objstore.Info) error { copied = true; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				if m.changed != tc.passes || copied != tc.copied {
+					t.Errorf("it was let go after %d passes, and what it held is copied: %v; want %d, %v", m.changed, copied, tc.passes, tc.copied)
+				}
+			})
+		})
+	}
+}
+
+// WHICH STORE THE FILES WAIT FOR IS SAID BY ITS NAME, wherever the record has it: somebody may give that one up. One that was isn't waited for.
+//
+// Mutations: name another; name the one that was given up; name none.
+func TestTheStoreThatTheFilesWaitForIsNamed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ is, mute, waits, silent string }{
+		{"b, a, z (closed)", "a", "couldn't be copied: ", "a"},
+		{"b, a, z (closed)", "z", "couldn't be copied: ", "z"},
+		{"b, a!, z (closed)", "z", "couldn't be copied: ", "z"},
+		{"b, a, z! (closed)", "a", "couldn't be copied: ", "a"},
+		{"b, a!, z (closed)", "a", "a, which was given up, is asked", ""},
+		{"b, a, z! (closed)", "z", "z, which was given up, is asked", ""},
+	} {
+		t.Run(tc.is+" without "+tc.mute, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, mover := newMoving(t, tc.is, 1)
+				close(m.to.open)
+				z := memobj.New()
+				if err := z.Put(t.Context(), objstore.KeyAt(time.Now().Add(time.Second)).Name(), strings.NewReader("z"), objstore.PutMeta{}); err != nil {
+					t.Fatal(err)
+				}
+				m.kept.Also = append(m.kept.Also, objstore.Place{Name: "z", Backend: z})
+				for i, p := range m.kept.Also {
+					if p.Name == tc.mute {
+						m.kept.Also[i].Backend = &mute{p.Backend.(*memobj.Backend)}
+					}
+				}
+				if _, err := mover.Look(t.Context(), toB); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				at, err := mover.Look(t.Context(), toB)
+				if err != nil || !strings.Contains(at.Waits, tc.waits) || at.Silent != tc.silent || at.Report == nil || at.Report.Copied.Objects != 1 {
+					t.Errorf("the look after the pass answers %+v (%+v), %v; want it to wait for %q", at, at.Report, err, tc.silent)
+				}
+			})
+		})
+	}
 }
 
 // ONLY A STORE THAT EVERY NODE HAS OPEN IS ASKED WHETHER IT HAS THE ROOM, once for the turn and never for what isn't one: nobody knows how large

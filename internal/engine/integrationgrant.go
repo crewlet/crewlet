@@ -186,7 +186,7 @@ func (e *Engine) GiveUpIntegrationGrant(ctx context.Context, before *config.Comp
 	if integration.Kind(kind).Valid() {
 		return "", "", false, nil
 	}
-	left := e.dropRenewed(ctx, kind)
+	left := e.dropRenewed(ctx, kind, nil)
 	if left != nil {
 		left = fmt.Errorf("deleting the tokens it renews: %w", left)
 	}
