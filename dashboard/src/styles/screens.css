@@ -6492,6 +6492,19 @@ ul.md-tasks > li > input[type="checkbox"] {
 .modal-outcome:not(:has(> .refusal-place > *, > .ceiling-status > *)) {
   display: none;
 }
+/* A BODY WITH NOTHING IN IT IS NO BAND: the place for an answer is there before there is one,
+   so the kit draws the body, and between two rules it stood empty. */
+.crewlet-modal__body:has(> .modal-outcome--alone, > .int-dialog:empty):not(
+    :has(> .modal-outcome > .refusal-place > *, > .modal-outcome > .ceiling-status > *)
+  ) {
+  display: none;
+}
+.crewlet-modal__body:has(> .modal-outcome--alone, > .int-dialog:empty):not(
+    :has(> .modal-outcome > .refusal-place > *, > .modal-outcome > .ceiling-status > *)
+  )
+  + .crewlet-modal__footer {
+  border-top: none;
+}
 /* WHY A LIST OR A BOARD TAKES NO CHANGE FROM THIS READER, said once above it —
    quiet, because it is a standing fact about the reader rather than an answer
    to something they just did. */
