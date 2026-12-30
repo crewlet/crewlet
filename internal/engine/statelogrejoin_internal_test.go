@@ -1239,6 +1239,53 @@ func TestTheRejoinAHeartbeatAskedForIsTheOneThatRuns(t *testing.T) {
 	<-asked
 }
 
+// A REJOIN THAT NOBODY WAS ASKED FOR IS SAID ONCE for the log it is over, and again after five minutes, though every
+// heartbeat tries it: a log can say nothing for days. Another log, or one that says nothing again after an ask, is news.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: say it at each heartbeat; never again; or not for another log.
+func TestARejoinNobodyWasAskedForIsSaidOnce(t *testing.T) {
+	logs := captureLogs(t)
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, estateLogs())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	var says error
+	s := &stateLog{nodeID: "node-0", db: db, run: ctx, stop: cancel, rejoin: func(context.Context) error { return says }}
+	t.Cleanup(s.Stop)
+	over := func(domain string) error { return &fleetUnasked{domain: domain, err: errors.New("no leader")} }
+	for i, beat := range []struct {
+		says  error
+		later bool // The last line is five minutes old by then.
+		want  int  // How many lines there are after it.
+	}{
+		{over("tracker"), false, 1}, {over("tracker"), false, 1}, {over("tracker"), false, 1},
+		{over("pages"), false, 2}, {over("pages"), false, 2}, {over("pages"), true, 3}, {over("pages"), false, 3},
+		{errNoDonor, false, 4}, {over("pages"), false, 5}, {over("pages"), false, 5},
+	} {
+		s.rejoinMu.Lock()
+		if says, s.rejoinAfter = beat.says, (time.Time{}); beat.later {
+			s.unaskedSaid = s.unaskedSaid.Add(-RejoinRetryCeiling)
+		}
+		s.rejoinMu.Unlock()
+		s.requestRejoin(time.Now())
+		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
+			s.rejoinMu.Lock()
+			defer s.rejoinMu.Unlock()
+			return !s.rejoining
+		})
+		said := 0
+		for _, record := range logs.records(t) {
+			if record["msg"] == "statelog_rejoin_deferred" {
+				said++
+			}
+		}
+		if said != beat.want {
+			t.Errorf("after heartbeat %d, over %v, it was said %d times, want %d", i+1, beat.says, said, beat.want)
+		}
+	}
+}
+
 // A LOST ESTATE IS REOPENED ON THE NEXT HEARTBEAT; THE FLEET IS ASKED ON ITS
 // OWN INTERVAL.
 //
@@ -1313,6 +1360,21 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 		if request(t, h) || h.asks.Load() != 1 {
 			t.Fatalf("the next heartbeat asked the fleet again (%d asks) inside "+
 				"the pause", h.asks.Load())
+		}
+	})
+
+	// Mutation: widen the pause for it as for any other, and a node comes back minutes after its logs.
+	t.Run("a log that gave no answer, so nobody was asked", func(t *testing.T) {
+		t.Parallel()
+		h := boot(t, func(*harness) error { return &fleetUnasked{domain: "tracker", err: errors.New("no leader")} })
+		h.s.rejoinPause = RejoinRetryCeiling // Of asks before.
+		for asks := range int64(3) {
+			if !request(t, h) || h.asks.Load() != asks+1 {
+				t.Fatalf("heartbeat %d tried nothing (%d so far), want a try at each", asks+1, h.asks.Load())
+			}
+		}
+		if p, after := pause(h); p != RejoinRetryCeiling || !after.IsZero() {
+			t.Errorf("three tries that asked nobody leave a pause of %s until %s, want it as it was", p, after)
 		}
 	})
 

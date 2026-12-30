@@ -1,6 +1,7 @@
 package module
 
 import (
+	"net/url"
 	"slices"
 	"time"
 )
@@ -14,6 +15,30 @@ type Chat struct {
 	// Thread is that the program hands over what was said in a thread, which an agent is
 	// shown beside the message that woke it.
 	Thread bool
+
+	// Messages is the address of a message's page, by its `{message}` as the address has it
+	// and the `{channel}` that it is in. Only links are drawn by it.
+	Messages Template
+}
+
+// The places of a message's address.
+const (
+	placeRoom    = "channel"
+	placeMessage = "message"
+)
+
+// Forms are how links to the messages are drawn, and base is what all their addresses begin
+// with, as an agent's own values have it. None for a file without their address, or before
+// the values that it names are there. NOBODY WRITES A MESSAGE BY A NAME, so one is called by
+// where it is.
+func (c *Chat) Forms(values Values) (base string, forms []Form) {
+	base, forms = pageForms(c.Messages, values, "")
+	u, err := url.Parse(base)
+	if len(forms) == 0 || err != nil {
+		return "", nil
+	}
+	forms[0].Shown = "Message in " + u.Host
+	return base, forms
 }
 
 // ChatStatus is what the app shows while an agent works on an answer: requests of the
@@ -79,6 +104,9 @@ func (a at) chat() *Chat {
 	c := &Chat{}
 	a.object(keys{
 		"status": func(v at) { c.Status = v.chatStatus() },
+		"messages": func(v at) {
+			c.Messages = v.ownPage("message", spot{half: agentHalf, brought: true}, placeMessage, placeRoom)
+		},
 		"thread": func(v at) {
 			v.object(keys{"by": func(v at) { oneOf(v, Bys) }}, "by")
 			v.asks()

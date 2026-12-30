@@ -76,7 +76,7 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 	a, asked, audit := changesNodes(t, func() (engine.SettingsChanged, error) { return out, nil })
 	moves := []config.SettingMove{{Path: "node.max_concurrent", SettingRule: config.SettingRule{Class: config.SettingOpen}, Before: 2, After: 4}}
 	warnings := []config.CheckedWarning{{Warning: config.Warning{Path: "store.path", Message: "it is on a small disk"}, Introduced: true}}
-	saidMoves := []any{map[string]any{"path": "node.max_concurrent", "class": "open", "before": 2.0, "after": 4.0}}
+	saidMoves := []any{map[string]any{"path": "node.max_concurrent", "class": "open", "person": false, "before": 2.0, "after": 4.0}}
 	away := &engine.AwayNode{Node: "node-b", Reason: coord.AwayRestart, State: coord.AwayDraining, Since: clock}
 	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
 	// The last is no setting, and may be anything.

@@ -148,12 +148,13 @@ func TestAGrantChangeIsAnnouncedWithWhatItAddedAndRemoved(t *testing.T) {
 }
 
 // ENDING EVERY SESSION IN THE COMPANY IS ANNOUNCED WITH THE GENERATION IT MOVED
-// TO: the one the decide incremented in the record's snapshot, which the
+// TO: the one the decide stated in the record's snapshot, which the
 // applier writes and every bearer is checked against. Mutation: announce the
 // generation read, not written, and the first row says 0.
 func TestInvalidatingEverySessionIsAnnouncedWithItsGeneration(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
+	var before uint64
 	for i, op := range []string{"op-invalidate-1", "op-invalidate-2"} {
 		if _, err := rig.writer.InvalidateAll(rig.t.Context(), op,
 			"restored from a backup"); err != nil {
@@ -165,11 +166,16 @@ func TestInvalidatingEverySessionIsAnnouncedWithItsGeneration(t *testing.T) {
 			t.Fatalf("invalidation %d announced %d events, want 1", i+1, len(seen))
 		}
 		row, ok := seen[0].(types.IAMSessionGenerationBumped)
-		if !ok || row.Generation != uint64(i+1) || row.By != "ana.admin" ||
-			row.Reason != "restored from a backup" {
-			t.Errorf("invalidation %d announced %#v, want generation %d",
-				i+1, seen[0], i+1)
+		held, err := rig.reader(t).Resolve(t.Context(), "", "ana.admin")
+		if err != nil {
+			t.Fatalf("read the generation: %v", err)
 		}
+		if !ok || row.Generation <= before || row.Generation != held.Generation ||
+			row.By != "ana.admin" || row.Reason != "restored from a backup" {
+			t.Errorf("invalidation %d announced %#v after generation %d, want the later one these rows hold, %d",
+				i+1, seen[0], before, held.Generation)
+		}
+		before = row.Generation
 	}
 }
 

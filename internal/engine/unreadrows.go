@@ -478,8 +478,7 @@ func stoodAs(stats jetstream.LogStats) logStood {
 // be read. ASKED OF THE LOG FOR THOSE ALONE: a register that reads costs a start nothing here.
 //
 // AND AGAIN ONLY ONCE THE LOG CHANGED, by stats: such a row may stay unreadable for good, and each heartbeat goes by it, on
-// every node. The beat reads that state once more for its verdicts, since a log's end counts there only as read after the
-// node's checkpoint: before it, a record landing between the two looks like one that the log lost.
+// every node.
 func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on statelog.StandingLog, stats jetstream.LogStats, above uint32,
 	nodes []string) ([]standsAt, error) {
 

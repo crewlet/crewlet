@@ -18,7 +18,7 @@ type Records interface {
 	SetObjectBackends(ctx context.Context, b coord.ObjectBackends) (coord.ObjectBackends, bool, error)
 }
 
-// Config is what a mover works with. Every field but Changed is needed.
+// Config is what a mover works with. Every field but Hinders and Changed is needed.
 type Config struct {
 	Records Records
 	Rows    Rows
@@ -30,9 +30,17 @@ type Config struct {
 	// ([whereabouts.Whereabouts.Kept]).
 	Kept func() objstore.Kept
 
-	// Nodes is each node that runs, this one among them, and what it last said of itself. One that runs and is left out
-	// has its files put again, or can't reach where they went.
-	Nodes func(context.Context) ([]Node, error)
+	// Nodes is each node that runs, this one among them, and what it last said of itself, the stores named as record has
+	// them. One that runs and is left out has its files put again, or can't reach where they went.
+	Nodes func(ctx context.Context, record coord.ObjectBackends) ([]Node, error)
+
+	// Hinders is what keeps new files from going into a store besides the nodes ([Look.Hinders]), or nil for nothing. anew is
+	// whether none went there yet, as far as the record tells. It is asked only once every node has the store open.
+	Hinders func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error)
+
+	// Spares is whether the store that an entry is has no place for what a reader goes on without ([Options.Spares]), or nil
+	// where each has.
+	Spares func(coord.ObjectBackend) bool
 
 	Now func() time.Time
 
@@ -66,7 +74,9 @@ type Progress struct {
 	Record coord.ObjectBackends
 
 	// Report is what the pass that is under way has found so far, or the last one that ended, nil for none at this record.
+	// Ended is when it was over, zero while it is under way.
 	Report *Report
+	Ended  time.Time
 }
 
 // NewMover has cfg move the files.
@@ -77,13 +87,13 @@ func NewMover(cfg Config) (*Mover, error) {
 	return &Mover{cfg: cfg}, nil
 }
 
-// Look does what comes next for the files to be in wish, and says how far they are. Without names the stores that somebody
-// gave up ([Look.Without]).
+// Look does what comes next for the files to be in wish, or with nil for all of them to be where new ones go, and says how
+// far they are. Without names the stores that somebody gave up ([Look.Without]). Beside an error it says where they are, if it could read that.
 //
 // A PASS GOES ON WHEN THIS RETURNS, until it is over, ctx ends, or a later look finds that the record is another one by then.
 // No step waits for it: what it copied stays, and the next one goes on from there. One goroutine looks, and ends it with
 // [Mover.End] once it looks no more.
-func (m *Mover) Look(ctx context.Context, wish coord.ObjectBackend, without ...string) (Progress, error) {
+func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend, without ...string) (Progress, error) {
 	record, found, err := m.cfg.Records.ObjectBackends(ctx)
 	switch {
 	case err != nil:
@@ -92,18 +102,31 @@ func (m *Mover) Look(ctx context.Context, wish coord.ObjectBackend, without ...s
 		return Progress{}, errors.New("objstore/move: the fleet has no record of where the company's files are")
 	}
 	m.leave(record.Version)
-	nodes, err := m.cfg.Nodes(ctx)
+	at := Progress{Record: record}
+	nodes, err := m.cfg.Nodes(ctx, record)
 	if err != nil {
-		return Progress{}, fmt.Errorf("objstore/move: read which nodes run: %w", err)
+		return at, fmt.Errorf("objstore/move: read which nodes run: %w", err)
+	}
+	if wish == nil {
+		wish = &record.In
 	}
 	m.mu.Lock()
 	passed := m.passed
 	m.mu.Unlock()
-	step, err := Next(Look{Record: record, Wish: wish, Without: without, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()})
-	if err != nil {
-		return Progress{}, err
+	look := Look{Record: record, Wish: *wish, Without: without, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()}
+	step, err := Next(look)
+	if err == nil && m.cfg.Hinders != nil && step.turns(look) {
+		anew := record.Next != nil && look.called(*record.Next) == look.called(look.Wish)
+		if look.Hinders, err = m.cfg.Hinders(ctx, look.Wish, anew); err != nil {
+			return at, fmt.Errorf("objstore/move: learn whether the files can go into another store: %w", err)
+		}
+		step, err = Next(look)
 	}
-	at := Progress{Step: step, Record: record, Report: m.report(record.Version)}
+	if err != nil {
+		return at, err
+	}
+	at.Step = step
+	at.Report, at.Ended = m.report(record.Version)
 	if step.Write != nil {
 		// ANOTHER'S WRITE THAT CAME FIRST is no failure: the next look goes by it.
 		if _, _, err = m.cfg.Records.SetObjectBackends(ctx, *step.Write); err != nil {
@@ -112,24 +135,24 @@ func (m *Mover) Look(ctx context.Context, wish coord.ObjectBackend, without ...s
 		return at, nil
 	}
 	if step.Pass {
-		at.Waits = cmp.Or(at.Waits, m.begin(ctx, record.Version))
+		at.Waits = cmp.Or(at.Waits, m.begin(ctx, record))
 	}
 	return at, nil
 }
 
-// begin has a pass under way at version, unless there is one, or this node doesn't go by that record yet. It says what this
-// node lacks for one, "" for nothing.
+// begin has a pass under way as record stands, unless there is one, or this node doesn't go by that record yet. It says what
+// this node lacks for one, "" for nothing.
 //
 // NONE BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come [Again] later, where the store
 // may be open in a second.
-func (m *Mover) begin(ctx context.Context, version uint64) (lacks string) {
-	kept := m.cfg.Kept()
+func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends) (lacks string) {
+	kept, version := m.cfg.Kept(), record.Version
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.passes != nil || kept.Version != version {
 		return ""
 	}
-	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows}
+	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows, Proves: record.Closed, Spares: m.cfg.Spares != nil && m.cfg.Spares(record.In)}
 	for _, p := range append([]objstore.Place{kept.In}, kept.Also...) {
 		if p.Shut != nil {
 			return fmt.Sprintf("the files can't be copied yet (%s): %v", p.Name, p.Shut)
@@ -163,18 +186,18 @@ func (m *Mover) begin(ctx context.Context, version uint64) (lacks string) {
 	return ""
 }
 
-// report is what the pass at version found.
-func (m *Mover) report(version uint64) *Report {
+// report is what the pass at version found, and when it was over ([Progress]).
+func (m *Mover) report(version uint64) (*Report, time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
 	case m.passes != nil && m.passes.version == version:
 		r := m.passes.report
-		return &r
+		return &r, time.Time{}
 	case m.passed != nil && m.passed.Version == version:
-		return &m.passed.Report
+		return &m.passed.Report, m.passed.Ended
 	}
-	return nil
+	return nil, time.Time{}
 }
 
 // leave ends a pass that began at another version than the record's.

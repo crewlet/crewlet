@@ -201,6 +201,7 @@ function mount(
               kind: access[1],
               revision: "rev-1",
               unconnected: false,
+              disconnecting: false,
               syncing: false,
               options: [],
               seats: [],
@@ -711,6 +712,92 @@ test.each([
   expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
+// A REFUSAL FOR A PASS AT WORK IS OVER WITH THAT PASS: it stood on beside what
+// the pass had found. Mutation: keep the words until the next press.
+test.each([
+  [
+    "another pass",
+    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    /a pass is running/,
+  ],
+  [
+    "its own, no longer waited for",
+    () => new Response(JSON.stringify({ message: "Gateway Timeout" }), { status: 504 }),
+    /answered 504/,
+  ],
+])("what Check now says of %s goes once a later check stands", async (_whose, check, said) => {
+  const checkedAt = (at: string): IntegrationsAnswer => ({
+    ...answer,
+    integrations: answer.integrations.map((row) =>
+      row.key === "acme_ads"
+        ? { ...row, reconcile: { phase: "ready", findings: [], last_attempt_at: at } }
+        : row,
+    ),
+  });
+  const read = checkedAt("2026-06-01T10:00:00Z");
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    check,
+    integrations: read,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
+  await waitFor(() => expect(screen.queryByText(said)).toBeNull());
+});
+
+// THE COMPANY'S OWN CHAT IS NOT DISCONNECTED: the page reads the engine's row of
+// the job as the dialog opens. Mutation: open the question without the jobs.
+test("disconnecting the app the company keeps its tasks in says to choose another first", async () => {
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    settings: {
+      settings: [
+        {
+          key: "tracker.backend",
+          group: "tracker",
+          kind: "choice",
+          value: "acme_ads",
+          default: "worklet",
+          set: true,
+          off: false,
+          has_off: false,
+          choices: [
+            { value: "worklet", title: "Worklet" },
+            { value: "acme_ads", title: "Acme Ads" },
+          ],
+        },
+      ],
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(
+    await screen.findByText(/Acme Ads is your company’s work tracker, so it can’t be disconnected/),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Choose another" })).toBeTruthy();
+});
+
+// AN APP THAT IS LEAVING offers no second disconnect, until the first is held. Mutation:
+// draw the button from the connection alone.
+test("an app being disconnected offers no Disconnect until something holds it", async () => {
+  const seen = structuredClone(answer);
+  seen.integrations[0]!.reconcile = { phase: "disconnecting", disconnecting: true };
+  const at = () => mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { integrations: seen });
+  at();
+  // In the list and on the page.
+  expect(await screen.findAllByText("Disconnecting")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "" })).toBeNull();
+  cleanup();
+  seen.integrations[0]!.reconcile = {
+    phase: "disconnecting",
+    disconnecting: true,
+    last_error: "dial tcp: connection refused",
+    teardown_held_by: "vendor",
+  };
+  at();
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect anyway" }));
+  expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
+});
+
 // A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
 // what the check before it had found. Mutation: read the page again only after a success,
 // and the earlier check's finding stands below this one's answer.
@@ -750,11 +837,62 @@ test("the Agents tab counts the agents that are on", async () => {
   expect(within(tab).queryByText("3")).toBeNull();
 });
 
-// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: Acme Ads has an issue, so its
-// tab carries the dot, and still counts the one agent that is on, before it.
+/** The answer in which an agent has a step of its own left at `kind`. */
+const seatWaiting = (kind: string): IntegrationsAnswer => ({
+  ...answer,
+  integrations: answer.integrations.map((row) =>
+    row.key === kind
+      ? {
+          ...row,
+          reconcile: {
+            phase: "awaiting_admin",
+            actor: "admin",
+            findings: [
+              {
+                kind: "approval_required",
+                subject: "sre",
+                detail: "Ask an administrator to approve SRE's role",
+                phase: "awaiting_admin",
+                seat: true,
+              },
+            ],
+          },
+        }
+      : row,
+  ),
+});
+
+// THE REASON IS TRUE ON EVERY TAB, so it stands above them, once: a save lands on
+// Settings, which said "Needs attention" and left why to another tab. The dot on Agents
+// is for an agent's own step. The key's form says the reason itself.
+// Mutation: draw the issues inside the Agents tab again.
+test("what is wrong with a connection is said once above its tabs, on each of them", async () => {
+  location.hash = "#/company/integrations/acme_ads?tab=settings";
+  mount(ADMIN, ROUTED);
+  for (const name of ["Settings", /Activity/, /Agents/]) {
+    fireEvent.click(await screen.findByRole("tab", { name }));
+    const tab = await screen.findByRole("tab", { name, selected: true });
+    const said = screen.getAllByText(expiring);
+    expect(said).toHaveLength(1);
+    const above = said[0]!.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(above, String(name)).toBeTruthy();
+  }
+  const agents = screen.getByRole("tab", { name: /Agents/ });
+  expect(agents.querySelector(".crewlet-tabs__marker--warning")).toBeNull();
+  const issue = screen.getByText(expiring).closest(".int-issue") as HTMLElement;
+  fireEvent.click(within(issue).getByRole("button", { name: "Replace key" }));
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
+  expect(document.querySelector(".int-issue")).toBeNull();
+});
+
+// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: an agent at Acme Ads has a step left, so
+// the tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { access: () => sshAnswer() });
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: seatWaiting("acme_ads"),
+  });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -767,32 +905,9 @@ test("an Agents tab that needs attention still counts the agents that are on", a
 // tab still says something needs attention. Mutation: list every finding
 // above the table and the wait is drawn twice.
 test("an agent's own wait is left to its row, not listed above the agents", async () => {
-  const waiting: IntegrationsAnswer = {
-    ...answer,
-    integrations: answer.integrations.map((row) =>
-      row.key === "ssh"
-        ? {
-            ...row,
-            reconcile: {
-              phase: "awaiting_admin",
-              actor: "admin",
-              findings: [
-                {
-                  kind: "approval_required",
-                  subject: "sre",
-                  detail: "Ask an administrator to approve SRE's role",
-                  phase: "awaiting_admin",
-                  seat: true,
-                },
-              ],
-            },
-          }
-        : row,
-    ),
-  };
   mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
     access: () => sshAnswer(),
-    integrations: waiting,
+    integrations: seatWaiting("ssh"),
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   await waitFor(() => expect(tab.querySelector(".crewlet-tabs__marker--warning")).not.toBeNull());
@@ -940,7 +1055,7 @@ test("an app's page names it once, and keeps what to do apart from what to have"
 test("a loopback address apps are given is said to be unreachable from outside", async () => {
   mount(ADMIN);
   await waitFor(() => expect(document.querySelector(".int-landing-foot")).not.toBeNull());
-  expect(screen.queryByText("Only this machine can reach this address")).toBeNull();
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
   cleanup();
   const loopback = {
     ...listing,
@@ -951,7 +1066,7 @@ test("a loopback address apps are given is said to be unreachable from outside",
     },
   };
   mount(ADMIN, undefined, BUILT_IN, { status: 200, body: loopback });
-  expect(await screen.findByText("Only this machine can reach this address")).toBeTruthy();
+  expect(await screen.findByText("Only this machine can reach http://127.0.0.1:8080")).toBeTruthy();
 });
 
 // A MANAGED DOCUMENT HOLDS WHAT WRITES IT and keeps a key's rotation, which
@@ -1014,6 +1129,14 @@ test("a reader without Admin is told on an app's page who manages it, and offere
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
+// WHAT IS CONNECTED IS AN ADMIN'S TO KNOW, so nobody else is told that an app isn't there.
+// Mutation: say there is no such integration.
+test("a reader without Admin is told of no app whether it is connected", async () => {
+  mount(MEMBER, "acme_ads");
+  expect(await screen.findByText("Admins connect and manage apps")).toBeTruthy();
+  expect(screen.queryByText(/no integration called|isn't installed/)).toBeNull();
 });
 
 // THE DOOR FOR A READER WHO IS NOBODY, and none for a signed-in reader, whom

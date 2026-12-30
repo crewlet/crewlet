@@ -112,9 +112,8 @@ func TestAPasswordSetIsOneRecordThatEndsEveryTokenAndLink(t *testing.T) {
 		t.Errorf("a token minted before the password was set answered %q (%s)",
 			got.Answer, got.Detail)
 	}
-	if epoch := rig.column(`SELECT epoch FROM iam_revocation_epochs
-		WHERE person_id = ?`, owner); len(epoch) != 1 || epoch[0] != "1" {
-		t.Errorf("the person's epoch is %v, want 1", epoch)
+	if epoch := rig.counters(owner).Epoch; epoch == 0 {
+		t.Error("the set left the person's epoch at 0, want it moved")
 	}
 	passwords := rig.column(`SELECT CAST(verifier AS TEXT) FROM iam_credentials
 		WHERE person_id = ? AND method = 'password'`, owner)

@@ -191,10 +191,13 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 // own words: that the vendor refused the last sync, whose own words stay in
 // view.Refusal (a reader hands them to a model only fenced as the vendor's);
 // an entry its scope names that the company's connection does not list (an
-// account missing from the business); or that the seat's own account isn't
-// ready. "" for a lane in sync, off, or that a sync is still taking.
+// account missing from the business); that the seat's own account isn't ready;
+// or that the integration is being disconnected. "" for a lane in sync, off, or
+// that a sync is still taking.
 func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	switch view.Status {
+	case StatusTurningOff:
+		return DisconnectingWords(view.Integration)
 	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
 	default:
 		return ""

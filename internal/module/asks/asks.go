@@ -328,7 +328,7 @@ type AtlasPart struct {
 // Of is what d asks for. A product says nothing of the program: there is one, and the module
 // brings it.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false),
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, slices.Concat(d.PageHosts(), d.MessageHost())), Secrets: secrets(d.Company, false),
 		Program: d.Program != nil && d.Base == nil}.Beyond(Asks{})
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
@@ -706,6 +706,9 @@ var errNothing = errors.New("nothing stands here")
 // stands is what stands at a place of a host once given is answered: what
 // somebody types stands there by its label.
 func stands(d *module.Definition, place string, given map[string]string) (string, error) {
+	if _, kept := d.Find(place); kept != nil {
+		return "<" + cmp.Or(kept.Label, place) + ">", nil // Whatever part of it: nobody has it yet.
+	}
 	v, ok, err := d.Value(place, func(name string) (any, bool, error) {
 		if o, ok := given[name]; ok {
 			return o, true, nil

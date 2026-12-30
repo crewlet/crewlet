@@ -768,14 +768,14 @@ The company's [people, credentials and sessions](../concepts/identity-and-access
 | `grant ID` | Change permissions: `-grants`, the whole set: `admin` (which stores every app beside it), `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`, or `none` |
 | `suspend ID` / `activate ID` | Stop somebody acting, or let them again. The row stays; a suspension also ends every session, token and password reset link they hold, which activating does not bring back |
 | `remove ID` | Tombstone them (freeing their seat) and erase every sealed value of theirs (name, address, password, second factor) from every data node's rows, the invitation and trail rows that outlive them included. The identity log keeps the records that wrote those values, sealed under the keyring, until the retention trim passes them, and a backup keeps what it held until deleted; their login is not sealed and outlives removal in the clear. See [Removing somebody erases what is theirs from every data node's rows](../concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows) |
-| `revoke ID` | End every session, token and password reset link they hold, by raising their sign-out count |
+| `revoke ID` | End every session, token and password reset link they hold |
 | `sessions ID` | Their sessions, newest first, ended ones included, each with why and when it ended (a password change, a reset link, signing out everywhere, a suspension; a later gesture never rewrites it), or, for one ended with every session in the company, that |
 | `credentials` | List someone's credentials. `-person` names them; without it, yourself |
 | `token` | Mint a machine token for exactly one owner. **`-login L` mints your own**: a person's token is theirs alone, so the command signs in as `L` for the one request (password read from the terminal without echo or the first line piped in, then a second-factor code if the account holds one, asked or piped the same way; each piped line refused past 4 KiB without its line ending, the most a sign-in carries, so a pipe at the wrong file is refused, not read whole), mints from that session, and signs out, reading no `CREWLET_API_TOKEN`. **`-person ID` mints a service account's**, takes `admin`, and is refused for a person's id, whoever asks. The value is printed **once**, with where the mint stands (`applied` or `pending`, with its op id, as every write; a `pending` token works on every node that has applied its record, and one that has not answers it `503` rather than refusing it); the estate holds a hash. It acts as that owner with `-grants` (default: everything the owner holds that the minting session may confer, `admin` included, except on a node whose `api.auth.admin` is `refuse`, where it gets the owner's apps) cut to what they still hold on every request, for `-days` (90, at most 365). A token may carry `admin`; the authority table's presence rows and the identity domain's refusal of an administrative record written through a token keep it off gestures needing a person present. See [Machine tokens](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts) |
 | `revoke-credential ID` | Withdraw one credential, naming its owner with `-person`. With a machine token, machine tokens only |
 | `reset-mfa ID` | Clear the second factor **and** end every session (clearing alone leaves sessions opened with it live), and with them every token and reset link they hold; issue any link they need after this |
 | `reset-password ID\|LOGIN` | Issue a **one-time password reset link**, printed **once** with where the issue stands (`applied` or `pending`, with its op id), as `<api.external_url>/dashboard#/reset/<id>.<secret>`, good for a day; send it yourself. The person is named by id or login, resolved to the one row holding it exactly. Spending it sets a new password, ends every session and token they held, and signs nobody in: they sign in afterwards, where a second factor they hold still applies. Issuing another revokes the one before (a created person's first password link included, so this is also how somebody whose first link lapsed gets a new one; their screen then says it sets their first password); `suspend`, `revoke`, `reset-mfa` and `invalidate-all` each end it, so issue it after any of those it is needed beside. Refused: a machine, somebody suspended or retired, somebody holding a permission you do not (you are shown the link, so the rule is an invitation's). Takes no `-op-id`: a retry could not hand back a secret its first attempt never showed, so an unknown issue is issued again. A person changes their **own** password signed in, through `POST /auth/password`, which needs a person present (no token this command reads is one), so no command exists for it. See [A forgotten password is a one-time link from an administrator](../concepts/identity-and-access.md#a-forgotten-password-is-a-one-time-link-from-an-administrator) |
-| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. The restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
+| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. Waits up to 30 seconds for a node that hasn't measured its clock yet, and says so if it has to be run once more after a restore, or if a repeat under `-op-id` can't tell. The restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
 | `check` | Find problems with the company's access: no administrator, people with no way in, dangling bindings (a seat the running company no longer holds as a human seat), an administrator this node clamps because it refuses admin. A binding a node running no company yet cannot judge is counted and said first rather than reported either way. See [below](#crewlet-iam-check) |
 | `audit` | Show the identity audit trail. `-person`, `-event`, `-since POSITION`, `-at TIME`, `-before POSITION` (the next page, as the listing's last line spells it), `-limit`. The actor column names the credential beside them where recorded: `ana.admin (through pat:…)` for something their machine token did |
 
@@ -1619,7 +1619,7 @@ It prints the store the files are in (the fleet's NATS bucket `OBJ_crewlet_files
 or an S3 bucket with endpoint, bucket and prefix), the node that ran the last
 passes of the `object-collector` duty, and one line per pass:
 
-- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`), or that [kept some past the day](../concepts/object-store.md#unfinished-uploads), is a line of its own beneath.
+- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`), or that [kept some past the day](../concepts/object-store.md#unfinished-uploads), is a line of its own beneath, as is [another company's collector](../concepts/object-store.md#another-company-in-the-same-place) at the same store, for whose sake nothing is deleted: how many objects stay, and what ends it.
 - **Last audit**: from the last audit to run to its end: files the company's rows name, files the store does not hold (**missing**), files held at the wrong size or digest or as nothing readable (**damaged**), and files it failed twice to answer for while answering for the rest (**unanswered**). An audit that failed after it is said beneath, never in its place. When any file cannot be read it lists them (the file, which of the three was found, its object's key; the first hundred by name, and how many more) to restore from a [backup](../guides/backup.md) or upload again.
 
 Before the collector has finished a pass (on a new fleet, in the minute or so
@@ -1634,9 +1634,9 @@ is what pages for it.
 ### `crewlet objects migrate`
 
 Moves the company's files from the fleet's NATS bucket to an S3-compatible
-bucket ([Moving the files to a
-bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) is the whole
-procedure). It asks a **data node**
+bucket, with a pause of the whole company at the end. [`crewlet fleet
+set`](../concepts/object-store.md#moving-the-files-to-a-bucket) moves them
+without one. It asks a **data node**
 ([`POST /objects/migrate`](api-endpoints.md#post-objectsmigrate)), because only
 the engine reads the objects, the records naming them and the coordination
 record the move ends with.
@@ -2003,7 +2003,7 @@ purge of web requested (0192f6c1-…, at CREWLET_CODE_LOG@1:4821)
   until it is served and after, the purged objects are still held by:
     the caches of git-2, git-1, until each syncs past the purge
     every backup taken before the purge commits keeps the purged objects for as long as the backup is kept, and on the nats object store every backup taken before the store deletes them, since its snapshot of the bucket carries every byte the bucket holds. The repository's detail names the instant the purge committed.
-    the object store keeps them for 24 hours after the purge commits, until the retired packs' sweep and the store's next collection take them, and a versioned S3 bucket for as long as its own rules keep a deleted object's noncurrent version.
+    the object store keeps them for 24 hours after the purge commits, until the retired packs' sweep and the store's next collection take them. A bucket that another company may keep files in holds them until it is collected again, and a versioned S3 bucket for as long as its own rules keep a deleted object's noncurrent version.
   `crewlet gitlet status -repo web` shows the request until it is served
 ```
 
@@ -2111,7 +2111,7 @@ crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
-**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
 
 ## `crewlet fleet set`
 
@@ -2123,7 +2123,7 @@ crewlet fleet set <setting>=<value> … [-check] [-wait] [<config.yaml>] [-api U
 
 [Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
 
-A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text. A size in bytes may have a unit, as in `stream.tracker_log_max_bytes=16GiB`, and is printed with one. Every setting stands before the flags.
+A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text, and so is what a setting that is text gets, but for `null` and what is in quotes. A size in bytes may have a unit, as in `stream.tracker_log_max_bytes=16GiB`, and is printed with one. Every setting stands before the flags.
 
 It prints what each setting was and is, then whatever the change makes worth knowing.
 
@@ -2137,7 +2137,7 @@ It prints what each setting was and is, then whatever the change makes worth kno
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
 
-**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, printing each step. It fails where somebody sets another value meanwhile. It also ends once nothing has come nearer for 30 minutes, and at once where all that is left waits for a log to hold less, but the fleet goes on.
+**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, or all files are there, printing each step. It fails where somebody sets another value meanwhile. It also ends once nothing has come nearer for 30 minutes, and at once where all that is left waits for a log to hold less, but the fleet goes on.
 
 ## `crewlet fleet log`
 

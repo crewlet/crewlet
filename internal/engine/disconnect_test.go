@@ -345,7 +345,7 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	pass := &removingPass{}
 	d := vendorDisconnect{engine: e, kind: "suite", pass: pass}
 	_, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
-	if !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), `"suite_ads"`) || pass.ran {
+	if !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), "Acme Ads") || pass.ran {
 		t.Errorf("with a product on it: %v, and the teardown ran: %v", err, pass.ran)
 	}
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite, moduletest.Suite()))

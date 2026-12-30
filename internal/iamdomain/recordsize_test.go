@@ -287,9 +287,9 @@ func TestATokenACounterEndedGivesUpItsPlaceFirst(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	set := liveTokens(iamdomain.MaxHeldCredentials)
+	set, epoch := liveTokens(iamdomain.MaxHeldCredentials), rig.counters(owner).Epoch
 	for i := range set {
-		set[i].Epoch = 1
+		set[i].Epoch = epoch
 	}
 	ended, revoked := set[3], set[7]
 	set[3].Epoch = 0

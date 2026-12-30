@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -72,40 +74,29 @@ func TestARetriedCreateOnANodeBehindTakesAKeyOfItsOwn(t *testing.T) {
 	}
 }
 
-// A FRESH MINT WHOSE ANSWER IT CANNOT PROVE ITS OWN IS MINTED AGAIN, and the
-// create still files one task under a key nobody else holds: a lost
-// acknowledgement the ledger resolves is collapsed whoever's copy it names, so
-// the create's counter step and its fresh mint each come back as a number that
-// cannot be built on. Each is a gap; the create takes the next.
-func TestAFreshMintAnsweredFromTheLedgerIsMintedAgain(t *testing.T) {
+// A MINT WHOSE ANSWER IS LOST IS BUILT ON ALL THE SAME: the record on the log says the number this create took, so the
+// create files its task under it and leaves no gap.
+//
+// Mutation: call every record that a lost answer left an earlier try's.
+func TestAMintWhoseAnswerIsLostIsBuiltOn(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
 	r.applyWhileWriting()
 	filedTask(t, r, "t0")
 	lossy, lost := r.lossyWriter(t)
-
-	// THE CREATE'S OWN COUNTER STEP, AND THE FIRST FRESH MINT, each lose
-	// their acknowledgement.
-	lost.dropAcksFor(".counter.ENG", 2)
-	got, err := lossy.CreateTask(t.Context(), statelog.NewOpID(time.Now(), "create"),
-		newTask("x"), nil)
+	lost.dropAcksFor(".counter.ENG", 100)
+	got, err := lossy.CreateTask(t.Context(), statelog.NewOpID(time.Now(), "create"), newTask("x"), nil)
 	if err != nil {
-		t.Fatalf("a create whose mints lost their answers: %v", err)
+		t.Fatalf("a create whose mint lost its answer: %v", err)
 	}
 	r.drain()
-	filed := oneTask(t, r, "x")
-	if filed.Key == oneTask(t, r, "t0").Key || got.Key != filed.Key {
-		t.Fatalf("the create answered %q and filed %q beside t0's %q",
-			got.Key, filed.Key, oneTask(t, r, "t0").Key)
-	}
-	if filed.Key != "ENG-4" {
-		t.Errorf("x is %s, want ENG-4 — ENG-2 and ENG-3 are the two mints "+
-			"nobody could prove were this create's", filed.Key)
+	if filed := oneTask(t, r, "x"); filed.Key != "ENG-2" || got.Key != filed.Key {
+		t.Fatalf("the create answered %q and filed %q, want ENG-2 for both", got.Key, filed.Key)
 	}
 }
 
-// AND A BROKER DROPPING EVERY ANSWER ENDS THE CREATE rather than spending
-// numbers without limit.
+// AND A BROKER THAT ANSWERS NEITHER THE MINT NOR WHAT LANDED ENDS THE CREATE rather than spending
+// numbers without limit: nobody can say whose number is on the log.
 func TestFreshMintsStopAfterTheirBound(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
@@ -113,6 +104,7 @@ func TestFreshMintsStopAfterTheirBound(t *testing.T) {
 	lossy, lost := r.lossyWriter(t)
 	end := r.logEnd(t)
 	lost.dropAcksFor(".counter.ENG", 100)
+	lost.unreadable.Store(true)
 	if _, err := lossy.CreateTask(t.Context(), statelog.NewOpID(time.Now(), "create"),
 		newTask("x"), nil); err == nil {
 		t.Fatal("a create whose every mint lost its answer filed a task")
@@ -121,5 +113,36 @@ func TestFreshMintsStopAfterTheirBound(t *testing.T) {
 	if got := r.logEnd(t) - end; got != 4 {
 		t.Errorf("one create against a broker dropping every answer put %d "+
 			"counter record(s) on the log, want 4", got)
+	}
+}
+
+// A CREATE THAT ANOTHER TRY OF IT OVERTOOK SAYS THAT, and never that the task was deleted: that try's task landed
+// between this one's decision and its append, which a replicated broker calls a duplicate. The node hasn't applied it,
+// so the task's row says nothing yet.
+//
+// Mutation: read the task's row whatever the answer.
+func TestACreateOvertakenByAnotherTryIsNotCalledDeleted(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	broker := &statelogtest.BrokerAnswers{Appender: r.log}
+	broker.Replicated.Store(true)
+	log := &lossyLog{Appender: broker, records: r.log}
+	writer := r.writerOver(t, log)
+	op := statelog.NewOpID(time.Now(), "create")
+	log.afterAppendTo(".counter.ENG", r.drain)
+	overtaken := false
+	log.beforeAppendTo(".task.x", func() {
+		overtaken = true
+		other, err := writer.CreateTask(t.Context(), op, newTask("x"), nil)
+		if err != nil || other.Outcome != statelog.OutcomePending || other.Collapsed {
+			t.Errorf("the other try = %+v, %v, want its own task pending", other, err)
+		}
+	})
+	got, err := writer.CreateTask(t.Context(), op, newTask("x"), nil)
+	if err != nil || !overtaken || got.Outcome != statelog.OutcomePending || !got.Collapsed {
+		t.Fatalf("the create (overtaken %v) = %+v, %v, want it pending under the other try's record", overtaken, got, err)
+	}
+	if len(got.Caveats) != 1 || got.Caveats[0].Code() != caveat.CodeFiledEarlierUnread {
+		t.Errorf("it says %+v, want only that the item is filed and can't be read here yet", got.Caveats)
 	}
 }

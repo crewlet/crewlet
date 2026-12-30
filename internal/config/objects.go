@@ -17,11 +17,11 @@ import (
 // StoreObjects is where the company's files are kept: which backend every node
 // reads and writes their objects through (ADR-0026).
 //
-// It is Tier A on every node: an endpoint, a bucket and credentials are the
-// operator's, and a node needs them before it can serve an upload. The fleet
-// records the first node's choice in the coordination store, so a node
-// configured with another backend refuses to boot rather than split the files
-// between two stores (coord.ObjectStores).
+// A NODE'S FILE SAYS IT FOR A COMPANY'S FIRST START: that node's choice is what
+// the fleet records (coord.ObjectStores). From then on it is a setting of the
+// whole fleet ([FleetSettings.Files]), and the files move to where that says.
+// While nobody has set it and they are in a provider's bucket, a node whose file
+// names another store refuses to boot: the record has no credentials for theirs.
 //
 // The backend keeps its own copies: the NATS bucket is a stream replicated at
 // `stream.replicas`, and any other keeps what its provider promises. The engine
@@ -69,7 +69,7 @@ type S3Bucket struct {
 	// region. R2, MinIO, GCS's interoperability endpoint and Ceph's gateway
 	// each name theirs here. One no request can reach is refused naming
 	// what is wrong with it ([checkS3Endpoint]).
-	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty" js:"maxlen=2048" desc:"The S3 API's base URL: http or https, a host, and a port of 1..65535 if it has one; empty is Amazon S3's own for the region. At most 2048 characters."`
+	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty" js:"maxlen=2048" desc:"The S3 API's base URL: http or https, a host, a port of 1..65535 if it has one, and no user name or password; empty is Amazon S3's own for the region. At most 2048 characters."`
 	// Region is the bucket's region — required by the signature even where
 	// the provider ignores it (R2 takes auto, MinIO us-east-1).
 	Region string `yaml:"region,omitempty" json:"region,omitempty" desc:"The bucket's region; required (R2: auto, MinIO: us-east-1)."`
@@ -123,14 +123,32 @@ func (o StoreObjects) Recorded() (json.RawMessage, error) {
 // A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is. So what
 // one adds that doesn't goes into a field of [coord.ObjectBackend] beside these, which an older build keeps and passes over: among
 // them it would take the store from each node that isn't upgraded yet.
-func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
+func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) { return storeObjectsAt(nil, raw) }
+
+// storeObjectsAt reads raw as [RecordedStoreObjects] does, its faults under path.
+func storeObjectsAt(path Path, raw json.RawMessage) (StoreObjects, error) {
 	var o StoreObjects
 	read := json.NewDecoder(bytes.NewReader(raw))
 	read.DisallowUnknownFields()
 	if err := read.Decode(&o); err != nil {
-		return StoreObjects{}, err
+		return StoreObjects{}, fault(path, ErrUnknownField, "a later build wrote it, and this one can't read it: %v", err)
 	}
-	return o, o.validate(nil)
+	return o, o.validate(path)
+}
+
+// Told is which store o names, as the fleet's record has it for every node to go by, whatever its own file says
+// (coord.ObjectBackend.Told): with the names that the credentials are kept under ([StoreObjects.KeyNames]).
+func (o StoreObjects) Told() (json.RawMessage, error) {
+	if _, _, err := o.KeyNames(); err != nil {
+		return nil, err
+	}
+	o.Backend, o.NatsMaxBytes = o.BackendOrDefault(), 0
+	told, err := json.Marshal(o)
+	if err == nil && len(told) > MaxRecordedStoreBytes {
+		err = fault(field(filesBlock+".s3"), ErrOutOfRange, "takes %d bytes of the fleet's record of its object store; it can take "+
+			"at most %d, so shorten the endpoint, the prefix or the names of the credentials", len(told), MaxRecordedStoreBytes)
+	}
+	return told, err
 }
 
 // KeyNames is under which name each of the bucket's credentials is kept, for a store that every node is told of, both empty where it
@@ -145,7 +163,7 @@ func (o StoreObjects) KeyNames() (id, secret string, err error) {
 		}
 		name, is := envref.Whole(written)
 		if !is {
-			p.add(field("store.objects.s3."+of), ErrShape, "is read by every node, so it can only name a secret, as one ${NAME}: keep "+
+			p.add(field(filesBlock+".s3."+of), ErrShape, "is read by every node, so it can only name a secret, as one ${NAME}: keep "+
 				"the credential with `crewlet secrets set NAME`")
 		}
 		return name
@@ -249,6 +267,15 @@ func checkObjectIdentity(s3 Path, o S3Bucket) error {
 	return p.err()
 }
 
+// Nested reports whether the files of one of two stores lie among the other's: both are in one bucket, and the prefix of one begins where
+// the other has its files. COPIED INTO such a place, each would be found where it came from, under a longer name, and be copied again.
+// Copied out of it, they would stay among the others for good, by names that no collector judges. The broker's own store, which names no
+// bucket, lies in none.
+func (o StoreObjects) Nested(other StoreObjects) bool {
+	inside := func(a, b S3Bucket) bool { return strings.HasPrefix(a.Prefix, b.Prefix+filesUnder) }
+	return o.S3.server() == other.S3.server() && o.S3.Bucket == other.S3.Bucket && (inside(o.S3, other.S3) || inside(other.S3, o.S3))
+}
+
 // server is whose buckets b's endpoint leads to, the same for each way to write one address. AMAZON'S ENDPOINTS ARE ALL ONE:
 // a bucket's name is that bucket's whichever region is asked for it. China's, where names are apart, are taken for the others'
 // to be safe.
@@ -270,15 +297,15 @@ func (b S3Bucket) server() string {
 // checkS3Endpoint refuses an endpoint no request to the bucket can be sent to,
 // naming what is wrong. Empty is Amazon S3's own endpoint, and passes.
 //
-// Only what can never work refuses: not an http(s) URL with a host and no query
-// (the client refuses it at start; with no host a path-style request goes
-// nowhere); a port outside 1 to 65535; an IPv6 zone holding `]`, `%` or a space
-// (it splits the address where the dialer looks for a port). Each used to
-// surface 77 to 86 s into boot.
+// Only what can never work refuses: not an http(s) URL with a host and no query;
+// a port outside 1 to 65535; an IPv6 zone holding `]`, `%` or a space (it splits
+// the address where the dialer looks for a port). EVERY FORM THE CLIENT REACHES
+// PASSES: a scheme's own port, leading zeros or none after the colon, an
+// upper-case scheme, a base path, a non-ASCII host, a zone, `http://:9000`.
 //
-// EVERY FORM THE CLIENT REACHES PASSES: a scheme's own port, leading zeros or
-// none after the colon, an upper-case scheme, a base path, a non-ASCII host, a
-// bracketed IPv6 with a named or numbered zone, `http://:9000`.
+// BUT FOR A USER NAME OR PASSWORD, which no request uses, while the endpoint is
+// shown wherever the store is: in the fleet's record, alarms, checks and logs.
+// What may be one isn't quoted here either.
 func checkS3Endpoint(path Path, raw string) error {
 	var p problems
 	if raw == "" {
@@ -286,6 +313,13 @@ func checkS3Endpoint(path Path, raw string) error {
 	}
 	u, err := url.Parse(raw)
 	switch {
+	case err != nil && strings.Contains(raw, "@"):
+		p.add(path, ErrShape, "is not a URL the S3 client can parse: write the S3 API's base URL, "+
+			"e.g. https://minio.example:9000, with no user name or password in it")
+	case err == nil && u.User != nil:
+		p.add(path, ErrShape, "carries a user name or password, which no request to the bucket uses, and "+
+			"it is shown wherever the store is: leave it out, and give the credentials as "+
+			"access_key_id and secret_access_key")
 	case err != nil:
 		if parse, ok := errors.AsType[*url.Error](err); ok {
 			err = parse.Err

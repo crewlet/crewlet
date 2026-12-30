@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -387,6 +388,60 @@ func TestAReactivationAsksConfigWriteBeforeAnythingChanges(t *testing.T) {
 	if code, body := call(t, h, http.MethodPut, "/secrets",
 		`{"values": {"ANTHROPIC_API_KEY": "sk-deferred"}, "defer_reload": true}`); code != http.StatusOK {
 		t.Errorf("a deferred batch = %d %s, want it stored without config.write", code, body)
+	}
+}
+
+// WHAT THE WHOLE FLEET'S SETTINGS READ IS SAID OF A WRITE AND OF A REMOVAL, and has nothing re-activated: each node asks for the credentials of the
+// files' bucket anew by itself. So neither takes `config.write`, and where nobody can tell what they read nothing is stored or removed.
+//
+// Mutations, each red: leave them out of `read_by`; re-activate for them, or ask for `config.write`; take no answer for nothing.
+func TestWhatTheWholeFleetReadsIsSaidAndReactivatesNothing(t *testing.T) {
+	t.Parallel()
+	const secretKey, model = "store.objects.s3.secret_access_key", "providers.llm.default.auth.api_key"
+	c, unread, mayWrite := &company{reads: map[string][]string{"BOTH": {model}}}, error(nil), false
+	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Now: func() time.Time { return clock }, Config: c,
+		FleetReads: func(context.Context) ([]config.Reference, error) {
+			return []config.Reference{{Path: secretKey, Name: "FILES_KEY"}, {Path: secretKey, Name: "BOTH"}}, unread
+		},
+		Guard: func(r *http.Request, p authz.Policy) authz.Decision {
+			if p.Action == authz.ActionConfigWrite {
+				return authz.Decision{Allowed: mayWrite}
+			}
+			return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
+		}}, iam.AllGrants...)
+	for _, tc := range []struct {
+		method, path, body string
+		readBy             string
+		reloads            int
+	}{
+		{http.MethodPut, "/secrets/FILES_KEY", "example-secret", `["` + secretKey + `"]`, 0},
+		{http.MethodPut, "/secrets", `{"values": {"FILES_KEY": "example-secret", "OTHER": "x"}}`, `{"FILES_KEY":["` + secretKey + `"],"OTHER":[]}`, 0},
+		{http.MethodDelete, "/secrets/FILES_KEY", "", `["` + secretKey + `"]`, 0},
+		{http.MethodPut, "/secrets/BOTH", "example-secret", `["` + model + `","` + secretKey + `"]`, 1},
+	} {
+		mayWrite = tc.reloads > 0
+		code, body := call(t, h, tc.method, tc.path, tc.body)
+		if code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", tc.method, tc.path, code, body)
+		}
+		got := decoded(t, body)
+		readBy, err := json.Marshal(got["read_by"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(readBy) != tc.readBy || (got["reload"] != nil) != (tc.reloads > 0) || len(c.summaries()) != tc.reloads {
+			t.Errorf("%s %s is read by %s, want %s, with reload %v and %d of them", tc.method, tc.path, readBy, tc.readBy, got["reload"], len(c.summaries()))
+		}
+	}
+	unread = errors.New("no answer")
+	for method, body := range map[string]string{http.MethodPut: "another-secret", http.MethodDelete: ""} {
+		if code, said := call(t, h, method, "/secrets/BOTH", body); code != http.StatusInternalServerError {
+			t.Errorf("%s with no word on what the fleet reads = %d %s", method, code, said)
+		}
+	}
+	if code, body := call(t, h, http.MethodGet, "/secrets/BOTH?reveal=true", ""); code != http.StatusOK || decoded(t, body)["value"] != "example-secret" {
+		t.Errorf("after them the value is %d %s", code, body)
 	}
 }
 

@@ -196,6 +196,79 @@ func TestAnSSHServerIsWrittenAsARevisionAndRemovedOnlyOnceNoAgentNamesIt(t *test
 	}
 }
 
+// SSH IS DISCONNECTED WHILE AGENTS NAME ITS SERVERS, forced, and by the one writer the
+// engine's own teardown calls. Each agent keeps its level and its servers, on or off before,
+// and a server that only an agent that is off names is removed at once.
+//
+// Mutation: hold an agent that is off to the company's servers, and neither goes through.
+func TestSSHIsDisconnectedWhileAgentsNameItsServers(t *testing.T) {
+	t.Parallel()
+	by := iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman}
+	for name, disconnect := range map[string]func(*testing.T, *surface){
+		"forced": func(t *testing.T, s *surface) {
+			if res := s.do(t, http.MethodDelete, "/setup/integrations/ssh", `{"force": true}`, nil); res.Code != http.StatusOK {
+				t.Fatalf("disconnect = %d: %s", res.Code, res.Body)
+			}
+		},
+		"by the engine's teardown": func(t *testing.T, s *surface) {
+			if _, err := s.config.Disconnect(t.Context(), configapi.DisconnectRequest{
+				Kind: "ssh", Summary: "disconnect ssh", By: by,
+			}); err != nil {
+				t.Fatalf("disconnect: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seed(t)
+			s.connect(t, "ssh", `{"values": {"enabled": "true"}, "generate": ["certificate_authority"]}`)
+			for _, id := range []string{"api-1", "api-2", "api-3"} {
+				line, _ := sshHostKeyLine(t)
+				if res := s.do(t, http.MethodPut, "/setup/integrations/ssh/hosts/"+id, `{"address": "`+id+`.example.com",
+					"host_keys": ["`+line+`"], "users": {"read": "crewlet-read", "operate": "crewlet-ops"}}`, nil); res.Code != http.StatusOK {
+					t.Fatalf("add %s = %d: %s", id, res.Code, res.Body)
+				}
+			}
+			if _, err := s.config.Apply(t.Context(), configapi.ApplyRequest{
+				Patch: []byte(`{"roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
+					"integrations": {"ssh": {"enabled": true, "level": "operate", "hosts": ["api-1"]}}},
+					{"name": "CTO", "handle": "cto", "llm": "zulu",
+					"integrations": {"ssh": {"enabled": false, "level": "read", "hosts": ["api-2", "api-3"]}}}]}`),
+				Summary: "name the servers", By: by,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if res := s.do(t, http.MethodDelete, "/setup/integrations/ssh/hosts/api-3", "", nil); res.Code != http.StatusOK {
+				t.Errorf("remove a server only an agent that is off names = %d: %s", res.Code, res.Body)
+			}
+			disconnect(t, s)
+			company := s.activeCompany(t)
+			if company.Integrations.SSH != nil {
+				t.Error("SSH is still connected")
+			}
+			want := map[string]config.RoleSSH{
+				"sre-lead": {Level: config.SSHLevelOperate, Hosts: []string{"api-1"}},
+				"cto":      {Level: config.SSHLevelRead, Hosts: []string{"api-2", "api-3"}},
+			}
+			for role := range company.EachRole() {
+				w, named := want[role.Handle]
+				if !named {
+					continue
+				}
+				delete(want, role.Handle)
+				b := role.Integrations.SSH
+				if b == nil || config.SeatAccessOn(b.Enabled) || b.Level != w.Level || !slices.Equal(b.Hosts, w.Hosts) {
+					t.Errorf("%s = %+v, want it off with %+v kept", role.Handle, b, w)
+				}
+			}
+			if len(want) > 0 {
+				t.Errorf("no seat was read for %v", want)
+			}
+		})
+	}
+}
+
 // AN SSH SERVER IS EDITED WHOLE FROM ITS OWN ANSWER: the answer carries every
 // field a PUT replaces, its key lines and its allowlist beside the
 // fingerprints, and the revision it was read from. So an edit sent back from

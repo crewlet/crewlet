@@ -13,6 +13,8 @@ import { pinZoneForTest } from "~/lib/prefs.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store, type OrgProjection } from "~/protocol/index.ts";
+import { LinkHostsProvider } from "~/lib/linkHosts.ts";
+import { githubHost, markIn } from "~/test/codeHost.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
@@ -142,14 +144,20 @@ function mount(hash = "#/gitlet/repos/web") {
   store.setConnected(true);
   const socket = new LiveSocket(store);
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
-    what === "viewer" ? Promise.resolve(ADMIN_VIEWER) : new Promise(() => {});
+    what === "viewer"
+      ? Promise.resolve(ADMIN_VIEWER)
+      : what === "link_hosts"
+        ? Promise.resolve({ hosts: [githubHost(["nimbus"])], apps: {} })
+        : new Promise(() => {});
   render(
     <ClientContext.Provider value={{ store, socket }}>
       <SessionReading>
         <ViewerProvider>
-          <Router>
-            <RepositoryPage repo="web" />
-          </Router>
+          <LinkHostsProvider>
+            <Router>
+              <RepositoryPage repo="web" />
+            </Router>
+          </LinkHostsProvider>
         </ViewerProvider>
       </SessionReading>
     </ClientContext.Provider>,
@@ -624,8 +632,8 @@ test("the Mirror card links the push mirror with its host's mark and says what i
   const link = within(mirror).getByRole("link", { name: "github.com/nimbus/web" });
   expect(link.getAttribute("href")).toBe("https://github.com/nimbus/web");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-  expect(mirror.querySelector('[data-vendor="github"]')).toBeTruthy();
-  expect(document.querySelectorAll("[data-vendor]")).toHaveLength(1);
+  await waitFor(() => expect(markIn(mirror)).toBe("logo"));
+  expect(document.querySelectorAll("img.module-logo")).toHaveLength(1);
   expect(within(mirror).getByText(/^Publishes/).textContent).toBe(
     "Publishes main and every tag, as Site Reliability Engineer.",
   );
@@ -647,7 +655,7 @@ test("the Mirror card links the push mirror with its host's mark and says what i
   const ssh = await section("Mirror");
   expect(within(ssh).queryByRole("link")).toBeNull();
   expect(within(ssh).getByText("ssh://git@forge.example.com/acme/web.git")).toBeTruthy();
-  expect(ssh.querySelector("[data-vendor]")).toBeNull();
+  expect(markIn(ssh)).toBeNull();
   expect(within(ssh).getByText(/^Publishes/).textContent).toBe(
     "Publishes refs/heads/release/*, as Site Reliability Engineer.",
   );
@@ -667,7 +675,7 @@ test("the Mirror card links the push mirror with its host's mark and says what i
   expect(within(pull).getByText(/^Follows it/).textContent).toBe(
     "Follows it; last synced 3 hours ago.",
   );
-  expect(pull.querySelector('[data-vendor="github"]')).toBeTruthy();
+  expect(markIn(pull)).toBe("logo");
 
   cleanup();
   stubEngine();

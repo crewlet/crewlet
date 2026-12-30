@@ -1,0 +1,222 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/seat"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+)
+
+// engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
+// one it has read nothing there that a beat could verify, or that a peer could have gone past.
+func engineWithRecords(t *testing.T) (*Engine, *externaltest.Server) {
+	t.Helper()
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	rec, err := metrics.New() // A beat reads a log's lag for its gauge too.
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
+	b.Coordination.Type = config.CoordinationEmbeddedKV
+	SeedStore(t, &b)
+	back, err := OpenBackends(t.Context(), &b, nil)
+	if err != nil {
+		t.Fatalf("OpenBackends: %v", err)
+	}
+	t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
+	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back, Metrics: rec})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { e.Stop(context.WithoutCancel(t.Context())) })
+	if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "gone", OpID: statelog.NewOpID(time.Now(), "evict-gone"),
+		By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("evict a node from every log: %+v, %v", res, err)
+	}
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	return e, srv
+}
+
+// A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the
+// positions register is written within a beat or two, or the fleet takes it for silent, and its alarms are judged as
+// soon, by the report that a person's command waits for too. A log that has a leader is read beside those without. What
+// the node says of itself goes out in time, and so does a no to whoever asks whether it may claim seats, whom its logs
+// evicted, or for a join that could not begin. What only an unheard log can tell is left as it stands, or unread.
+//
+// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, whom it
+// evicted, the fleet's generation or who opened a later one; ask one after another whom they evicted; have the node say
+// nothing of itself where none is ready, or 0 where none was read, or give it the whole budget; wait for a leader to
+// answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard, or tell nobody that
+// it didn't; take the emails' log for one that lost records; have the report take a figure it couldn't read for read, or say nothing of it.
+func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
+	t.Parallel()
+	e, srv := engineWithRecords(t)
+	s := e.core.Load().log
+	logs := s.running()
+	last := len(logs) - 1
+	var held []*jsapitest.Held
+	unled := func(logs []*runningLog) {
+		for _, running := range logs {
+			held = append(held, jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token)))
+		}
+	}
+	unled(logs[:last])
+	look, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
+	defer cancel()
+	if looks := looksAt(look, logs, nil); look.Err() != nil || looks[last].err != nil || looks[0].err == nil {
+		t.Errorf("a look says %v of a log that has a leader, beside %d without one, the first of which says %v (%v); want the one with a leader read, within a beat",
+			looks[last].err, last, looks[0].err, look.Err())
+	}
+	budget, cancel := context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid != nil || status.AppliersReady == 0 || status.AppliersReady >= status.AppliersTotal {
+		t.Errorf("with %d of %d logs without a leader the node says of itself %+v, %v; want its other logs' state in time",
+			last, len(logs), status, unsaid)
+	}
+	pass, cancel := context.WithTimeout(t.Context(), 2*servingRead)
+	defer cancel()
+	if may, _ := s.Established(pass, true); may || pass.Err() != nil {
+		t.Errorf("with logs that have no leader, whether the node may claim seats is %v (%v), want a no within %v", may, pass.Err(), servingRead)
+	}
+	asker, cancel := context.WithTimeout(t.Context(), servingRead)
+	defer cancel()
+	if e.estateBackend(e.core.Load(), nil).Admits(asker) || asker.Err() != nil {
+		t.Errorf("a peer that asks for seats got no refusal in the time it has (%v)", asker.Err())
+	}
+	unled(logs[last:])
+	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid == nil {
+		t.Errorf("with no log that says how it stands the node says of itself %+v, want nothing: that none is ready would be made up", status)
+	}
+	// ONE LOG THAT A PEER STANDS PAST THIS NODE ON, and the others held as passed by somebody who is gone:
+	// a beat asks the log about both. BETWEEN TWO BEATS, or one that heard the last log asks it as well.
+	func() {
+		s.publishing.Lock()
+		defer s.publishing.Unlock()
+		at := logs[0].runner.Stance()
+		if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "peer", At: time.Now(), Domains: map[string]coord.DomainPosition{
+			logs[0].domain.Name(): {Seq: at.At.Seq, Generation: at.At.Generation + 1, StreamCreatedAt: at.KeyedTo}}}); err != nil {
+			t.Errorf("write a peer's row: %v", err)
+		}
+		for _, running := range logs[1:] {
+			running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1)
+		}
+	}()
+	// ONE AT A TIME IS WRITTEN, and the node's own may go first, twice where it is quick to ask again.
+	beats, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)
+	defer cancel()
+	s.publishPositions(beats)
+	if beats.Err() != nil {
+		t.Errorf("a beat with %d logs that have no leader took two beats' time", len(logs))
+	}
+	s.publishing.Lock()
+	unanswered := s.unanswered
+	s.publishing.Unlock()
+	if got := strings.Split(unanswered, ", "); len(got) != len(logs) {
+		t.Errorf("a beat with no log that says how it stands names %q as unanswered, want all %d", unanswered, len(logs))
+	}
+	// NOR IS THE EMAILS' LOG ONE THAT LOST RECORDS, which would stop the company's email.
+	s.lostEmail.looking.Lock()
+	lost, unread := len(s.lostEmail.found), s.lostEmail.unread
+	s.lostEmail.looking.Unlock()
+	if lost > 0 || !unread {
+		t.Errorf("of a log without a leader the node says that it lost %d records of emails, and that it couldn't ask: %v", lost, unread)
+	}
+	// SEVEN SECONDS, a look and one read of the queued checks, and the rest for a loaded box.
+	judged, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)
+	defer cancel()
+	rep := e.retention.Load().Report(judged)
+	if judged.Err() != nil {
+		t.Errorf("what the alarms are judged by took two beats' time with %d logs that have no leader", len(logs))
+	}
+	for _, kind := range []statelog.Kind{statelog.KindApplyLag, statelog.KindCodeChecksBacklog} {
+		if !slices.Contains(rep.Unjudged, statelog.AlarmRef{Kind: kind}) {
+			t.Errorf("%s is judged by logs that have no leader, want what stood to stand; left alone are %v", kind, rep.Unjudged)
+		}
+	}
+	for _, running := range logs {
+		if ref := (statelog.AlarmRef{Kind: statelog.KindLogHeadroom, Domain: running.domain.Name()}); !slices.Contains(rep.Unjudged, ref) {
+			t.Errorf("%s is judged for how full it is with nobody who leads it, want what stood to stand", running.domain.Name())
+		}
+	}
+	passed := map[string]bool{} // Of those that can evict.
+	for _, running := range logs[1:] {
+		passed[running.domain.Name()] = running.domain.ClaimsIdentity()
+	}
+	for _, d := range rep.Domains {
+		if d.EvictionsUnreadable != passed[d.Domain] {
+			t.Errorf("whom %s evicted is unread in the report: %v, want %v", d.Domain, d.EvictionsUnreadable, passed[d.Domain])
+		}
+	}
+	asks, cancel := context.WithTimeout(t.Context(), 2*lookTerm)
+	defer cancel()
+	evicted := e.readEvictions(asks)
+	for _, running := range logs {
+		name := running.domain.Name()
+		if _, read := evicted[name]; asks.Err() != nil || read == passed[name] {
+			t.Errorf("asked of all the logs, whom %s evicted is read: %v (%v), want %v within a look", name, read, asks.Err(), !passed[name])
+		}
+	}
+	peer, cancel := context.WithTimeout(t.Context(), estate.EvictedAttempt)
+	defer cancel()
+	if nodes, err := e.answersEvicted(peer); err == nil || peer.Err() != nil {
+		t.Errorf("a peer that asks whom the executor log evicted is told %v, %v (%v); want a refusal in the time it has", nodes, err, peer.Err())
+	}
+	// NO BEAT FROM HERE ON, and the first log is held as passed too: what it says is what the joins below leave.
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	logs[0].runner.ObserveFleetGeneration(logs[0].runner.Committed().Generation + 1)
+	for range 2 { // One that failed says nothing of the next.
+		join, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
+		if err := e.rejoin(join, s); !errors.As(err, new(*fleetUnasked)) || join.Err() != nil {
+			t.Errorf("a join with %d logs that have no leader says %v (%v), want a refusal while the appliers run", len(logs), err, join.Err())
+		}
+		cancel()
+	}
+	if halt, stands := logs[0].runner.Halted(time.Now().Add(2 * statelog.StallGrace)); !stands || halt.Cause != statelog.StopNotAsked {
+		t.Errorf("a log that a peer went past, and for which nobody could be asked twice, stands still over %q (%v) a minute later, want %q",
+			halt.Cause, stands, statelog.StopNotAsked)
+	}
+	// ALL ANSWER AGAIN BUT THE ONE THAT NOBODY CAN BE PASSED ON, and none is ready: the others are held as passed until a
+	// beat asks them about that.
+	unnamed := 0
+	for i, running := range logs {
+		if !running.domain.ClaimsIdentity() {
+			unnamed++
+			continue
+		}
+		running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1)
+		held[i].Release()
+	}
+	if unnamed != 1 {
+		t.Fatalf("premise: %d logs claim no identity, want one", unnamed)
+	}
+	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid != nil || status.AppliersReady != 0 || status.AppliersTotal != len(logs) {
+		t.Errorf("with no log ready and one of %d without a leader the node says of itself %+v, %v; want none ready, in time",
+			len(logs), status, unsaid)
+	}
+}
