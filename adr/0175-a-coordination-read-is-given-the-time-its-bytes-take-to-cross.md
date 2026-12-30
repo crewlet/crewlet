@@ -232,7 +232,7 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
 Every other family is a small value: a node's positions (`node`), a trim hold,
-floor and backup point, a node's admission to publish, a node's removal
+floor and backup point, a node's removal
 (`removed`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's

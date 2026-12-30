@@ -196,7 +196,7 @@
 // A consumer with a replica count of its own keeps one fewer afterwards where the stream
 // drops messages by its limits. The engine makes none.
 //
-// Only a node that runs publishers refills: it writes a stream's settings.
+// It writes a stream's settings, as the fleet's own do, which leave the copies alone then.
 //
 // # What a start does with a short copy
 //

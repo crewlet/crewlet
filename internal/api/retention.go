@@ -340,8 +340,8 @@ type stateLogs interface {
 	StreamGeneration(stream string) (uint32, error)
 }
 
-// mountStateLogs registers them, on every node and in every mode: a reanchor is
-// asked of the node whose rows it goes by.
+// mountStateLogs registers them, on every node: a reanchor is asked of the node
+// whose rows it goes by.
 func (a *App) mountStateLogs(mount func(string, authz.Effect, http.HandlerFunc)) {
 	mount("GET /worklet/retention/reanchor", "", a.serveReanchorStatus)
 	// A REANCHOR DECLARES EVERY POSITION BELOW ITS NEW GENERATION STALE, and

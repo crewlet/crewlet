@@ -80,10 +80,8 @@
 // statements FROM this list ([objstore.ReferenceTable.ObjectsAmong],
 // [objstore.ReferenceTable.ReferencesAfter]); none carries a query of its own.
 // Each reads the standing too: the collector's batch question is asked of
-// every table, and each walk is built for its pass ([objstore.Pass]) — the
-// audit's and a backup's read Required tables alone and refuse the other two,
-// `crewlet objects migrate`'s reads Required and Derived ones and refuses a
-// retired one. A domain supplies only what a declaration cannot — a barrier on
+// every table, and a walk, the audit's and a backup's, reads Required tables
+// alone and refuses every other. A domain supplies only what a declaration cannot — a barrier on
 // its log and a read of its rows (collect.Estate) — and the engine's own test
 // builds the passes from this list against the estates it hands them, so a
 // table declared in a domain the engine reads no estate of fails the build

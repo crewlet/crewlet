@@ -442,11 +442,10 @@ func TestAChangeIsKeptAtTheTerminal(t *testing.T) {
 
 // A NODE KEEPS WHAT IT GETS TO WORK WITH AND COMES BACK FROM WHAT IT DOESN'T, changed at the terminal, while the comments and
 // everything else in its file stay as somebody wrote them. A check of a change leaves the file alone, and so does one that a
-// procedure or a flag of the node stands in the way of, or that the installed program wouldn't start with. The mode that
-// somebody has it run in is another's to end.
+// procedure or a flag of the node stands in the way of, or that the installed program wouldn't start with.
 //
 // Mutations: change the file for a check; restart the node for what it has already; answer before the node is at work; check
-// the next start with the file as it is; have it start as its command line says.
+// the next start with the file as it is.
 func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 	// Which takes a node that nobody else reaches, and the program alone knows that.
 	node := runsNode(t, "-dev-principal", "ada")
@@ -492,9 +491,6 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 		t.Errorf("the same again = %v, said %q", err, said)
 	}
 
-	if said, err := node.told("restart", "-mode", "maintenance", "-wait"); err != nil || !strings.Contains(said, "cli-test is back.") {
-		t.Fatalf("a restart in maintenance = %v, said %q", err, said)
-	}
 	// Right in itself, and nothing that a start gets past: another program has that port.
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -507,10 +503,6 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 	}
 	if is, now := theChange(t, node.cfg); is.State != settingsfile.ChangePutBack || now != kept {
 		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
-	}
-	// The start it was told of, the one that failed at the change, and the one after that.
-	if asked := strings.Count(node.out.String(), `"msg":"start_mode_asked"`); asked != 3 {
-		t.Errorf("%d of its starts were asked to run in maintenance, want the three since somebody asked for it", asked)
 	}
 	node.ends("was changed at the terminal")
 }

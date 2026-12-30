@@ -211,16 +211,6 @@ One node with [`data` and `workers`](../guides/fleet.md#node-roles) that can use
 - **Nodes [seal boxes to move](code-sandbox.md#a-box-sealed-to-move) once the files are in a bucket**, and restore one at a time until their next start. On the way back to the fleet's own bucket the sealed ones stay behind.
 - **Delete a provider's bucket yourself**, after the first [backup](../guides/backup.md#moving-the-files-to-a-bucket) on the new store, and not where the two are one bucket by two addresses. `-check` says so once a [collection](#another-company-in-the-same-place) has left its mark there, within an hour.
 
-#### Maintenance mode
-
-A node started with `-mode maintenance` serves what it holds and publishes nothing, as the last pass of [`crewlet objects migrate`](../reference/cli.md#crewlet-objects-migrate) needs of all of them. The mode is for one start: the next [restart](../guides/fleet.md#restarting-or-draining-a-node) brings the node back into service. In it the node keeps its presence lease, claims no seat and hands no writer to any surface, whether it holds data or not:
-
-- **Served:** reads, a file's download among them, at every level but `linearizable`, which [adds a record](../guides/consistency.md#the-refusals); knowledge search and answers; what the coordination store alone keeps, such as pausing a seat, steering a running turn, answering a parked run, or how far a person has read in Chatlet; and a backup somebody asks for, while the node's [own schedule](../guides/backup.md#every-data-node-backs-itself-up) takes none.
-- **Not served:** whatever writes to the tracker, the knowledge base, chat or the agents' emails: the purges, an erase of emails and a project file's upload among it. A data node answers "not here" to a write that another node routes to it.
-- **Refused:** an [eviction and a readmission](../guides/retention.md#eviction) (`409 not_publishing`) and a [reanchor](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) (`409 reanchor_refused`), since each adds a record to a log.
-- **Left for its next start in service:** the chart's projects and containers, and the repositories that `code.repos` declares. A company revision activated meanwhile is applied, and its webhooks and schedules start then too.
-- **Not run:** this store's [collection and audit](#collection-and-audit), and the purge of a [deleted repository](gitlet.md#deletion-and-purge). Whatever came due runs once the node is back.
-
 ---
 
 ## Writing and reading
@@ -361,7 +351,7 @@ A collection reads the tables **its own build** declares, and another build can 
 - **The register's row of a data node the fleet counts can't be read** (it is damaged, or a newer build wrote it in another shape): which logs that node runs can't be told. Collection resumes once this node is upgraded to that build, or that node has started once, which writes its row again. One that is gone for good is evicted (`crewlet retention evict`).
 - **This node's own copy of the estate was migrated by a newer build**: the node was rolled back. The migration runner steps over a version this build does not carry, so the node boots but cannot read the tables that version made, and its own row names only the logs it runs now; on a one-data-node fleet its copy is the only witness. Collection resumes when a build carrying those versions runs on it again, or after you restore a [backup](../guides/backup.md) this build took.
 
-An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A final pass of [`crewlet objects migrate`](#moving-the-files-to-a-bucket) asks the same question and refuses on the same answer.
+An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A [move to another store](#moving-the-files-to-a-bucket) asks the same question before it lets go of the one that the files left, and waits on the same answers.
 
 ---
 

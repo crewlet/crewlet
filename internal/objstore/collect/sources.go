@@ -39,7 +39,7 @@ type Source interface {
 	// Required is a walk of each of the domain's REQUIRED tables — never a
 	// retired or derived one's, whose objects the company is not owed
 	// (ADR-0081) — read no earlier than at, each in KEY ORDER
-	// ([objstore.Key.Compare]): the audit's ([objstore.PassAudit]).
+	// ([objstore.Key.Compare]): the audit's.
 	//
 	// IN KEY ORDER because the audit merges every walk into one ordered
 	// stream of references, and a store that lists its names in order is
@@ -48,18 +48,6 @@ type Source interface {
 	// NAMED FOR WHAT IT LEAVES OUT, beside a Referenced that leaves out
 	// nothing: a reader seeing a bare Walks would take it for every table.
 	Required(at statelog.Position) []objstore.Walk
-
-	// Moved is a walk of each of the domain's tables a STORE MOVE copies
-	// (internal/objstore/migrate, [objstore.PassMove]) — its Required ones
-	// and its Derived ones, never a retired one's — read no earlier than at,
-	// every reference carrying its table's standing: the move owes the
-	// store it copies into every object a Required row names, and copies
-	// one a Derived row names where the source can give it back whole.
-	//
-	// NO MERGE, unlike the audit's: a move copies each object on its own, so
-	// it needs neither one order across the tables nor a key two rows name
-	// handed on once — a second copy finds the first already there.
-	Moved(at statelog.Position) []objstore.Walk
 
 	// Named answers what the domain's REQUIRED tables say of among: for each
 	// that one of them names, a row that does, read and judged complete as
@@ -112,9 +100,8 @@ type Estate interface {
 // deletes files; an estate no table names is a barrier every pass takes for
 // nothing; one named twice would be read twice under two positions.
 //
-// Collection reads every table of a source; the audit only its Required ones,
-// a store move its Required and Derived ones ([objstore.Pass.Reads] decides
-// both). A domain whose every table is retired or derived is accepted.
+// Collection reads every table of a source; the audit only its Required ones.
+// A domain whose every table is retired or derived is accepted.
 func Sources(tables []objstore.ReferenceTable, estates ...Estate) (References, error) {
 	if len(tables) == 0 {
 		return nil, errors.New("objstore/collect: no table is declared as naming objects — " +
@@ -144,16 +131,12 @@ func Sources(tables []objstore.ReferenceTable, estates ...Estate) (References, e
 				"as unreferenced", t.Table, t.Domain)
 		}
 		src.tables = append(src.tables, t)
-		// AFTER Validate, which has refused a standing that is none of the
-		// three: only a Required table's objects are the company's to audit,
-		// and a store move copies a Derived table's besides.
-		if objstore.PassAudit.Reads(t.Standing) {
+		// AFTER Validate, which has refused a standing that is none of them:
+		// only a Required table's objects are the company's to audit.
+		switch t.Standing {
+		case objstore.Required:
 			src.required = append(src.required, t)
-		}
-		if objstore.PassMove.Reads(t.Standing) {
-			src.moved = append(src.moved, t)
-		}
-		if t.Standing == objstore.Expendable {
+		case objstore.Expendable:
 			src.expendable = append(src.expendable, t)
 		}
 	}
@@ -170,15 +153,12 @@ func Sources(tables []objstore.ReferenceTable, estates ...Estate) (References, e
 
 // tableSource is one domain's declared tables, read through its estate:
 // tables is every one of them, each of whose rows keeps the object it names
-// from collection; required is those the audit walks ([objstore.PassAudit]:
-// the Required ones), and moved those a store move walks
-// ([objstore.PassMove]: the Required and the Derived ones). expendable is those
+// from collection; required is those the audit walks, and expendable those
 // whose objects a reader goes on without.
 type tableSource struct {
 	estate     Estate
 	tables     []objstore.ReferenceTable
 	required   []objstore.ReferenceTable
-	moved      []objstore.ReferenceTable
 	expendable []objstore.ReferenceTable
 }
 
@@ -227,7 +207,7 @@ func (s *tableSource) Named(ctx context.Context, among []objstore.Key,
 	complete, err := s.ask(ctx, s.required, objstore.ReferenceTable.ReferencesAmong, among, at,
 		func(t objstore.ReferenceTable, rows *sql.Rows) error {
 			return t.ScanReferences(rows, func(o objstore.Object, namedBy string) error {
-				out[o.Key] = objstore.Reference{Object: o, NamedBy: namedBy, Table: t.Table, Standing: t.Standing}
+				out[o.Key] = objstore.Reference{Object: o, NamedBy: namedBy, Table: t.Table}
 				return nil
 			})
 		})
@@ -271,19 +251,19 @@ func (s *tableSource) ask(ctx context.Context, tables []objstore.ReferenceTable,
 }
 
 // Required is a keyset walk of each REQUIRED table of the domain
-// ([objstore.ReferenceTable.WalkOf], for [objstore.PassAudit]), each page read
+// ([objstore.ReferenceTable.WalkOf]), each page read
 // through the estate no earlier than at, so a record the node could not apply
 // at any of them is seen — see [Source.Required]. With no required table it is
 // none, and the audit has nothing of this domain to ask about.
 func (s *tableSource) Required(at statelog.Position) []objstore.Walk {
-	return s.walks(s.required, objstore.PassAudit, at)
-}
-
-// Moved is a keyset walk of each table of the domain a store move copies
-// ([objstore.PassMove]), read as [tableSource.Required] reads — see
-// [Source.Moved].
-func (s *tableSource) Moved(at statelog.Position) []objstore.Walk {
-	return s.walks(s.moved, objstore.PassMove, at)
+	read := func(ctx context.Context, fn func(*sql.Tx) error) (bool, error) {
+		return s.estate.Read(ctx, at, fn)
+	}
+	out := make([]objstore.Walk, 0, len(s.required))
+	for _, t := range s.required {
+		out = append(out, t.WalkOf(read))
+	}
+	return out
 }
 
 // Stored counts what the domain's tables of these standings name in one read,
@@ -427,21 +407,6 @@ func (r References) Lacking(ctx context.Context, in objstore.Backend, found func
 	return report.Completed, err
 }
 
-// walks is a keyset walk of each of tables for pass, each page read through
-// the estate no earlier than at.
-func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass,
-	at statelog.Position) []objstore.Walk {
-
-	read := func(ctx context.Context, fn func(*sql.Tx) error) (bool, error) {
-		return s.estate.Read(ctx, at, fn)
-	}
-	out := make([]objstore.Walk, 0, len(tables))
-	for _, t := range tables {
-		out = append(out, t.WalkOf(read, pass))
-	}
-	return out
-}
-
 // Records is a source over the coordination records that name objects
 // (ADR-0206) and no replicated table does: a company export's parts, what a
 // waiting harness memory names. named lists every key the records name now,
@@ -450,8 +415,7 @@ func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass
 //
 // KEPT FROM THE COLLECTOR AND NOTHING ELSE: never audited, carried by a
 // backup or counted against the storage limit, since a record is short-lived.
-// A store move lists what waiting harness memory names for itself
-// (internal/objstore/migrate). ADR-0027's rule holds as for a row: a record names
+// ADR-0027's rule holds as for a row: a record names
 // only a key minted within [objstore.RecordWithin] of its write, so no record can
 // come to name a key the collector judges.
 func Records(name string, named func(ctx context.Context) ([]objstore.Key, error)) Source {
@@ -499,8 +463,6 @@ func (s recordSource) read(ctx context.Context) (readRecords, error) {
 }
 
 func (recordSource) Required(statelog.Position) []objstore.Walk { return nil }
-
-func (recordSource) Moved(statelog.Position) []objstore.Walk { return nil }
 
 // Named names none: a record is no row, and the company is owed no object by one.
 func (recordSource) Named(context.Context, []objstore.Key, statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {

@@ -36,18 +36,15 @@ func (e *Engine) BrokerLink() error {
 // and the estate's router asks it nothing.
 func (e *Engine) HoldsPresence() bool { return e.node.Host().HoldsPresence() }
 
-// SeatAdmission reports whether seat admission applies to this node, and
-// whether its latest placement pass was admitted to claim.
-//
-// IT APPLIES WHERE THIS NODE RUNS SEATS IN A MODE THAT PUBLISHES: a
-// maintenance mode withholds every claim by design ([Engine.seatsAdmitted]),
-// and calling that unready would stall the rollout the mode is for.
+// SeatAdmission reports whether seat admission applies to this node, which it
+// does where the node runs seats, and whether its latest placement pass was
+// admitted to claim.
 //
 // ADMITTED IS THE PASS'S OWN ANSWER ([seat.SweepResult.Withheld]), never a
 // second evaluation of the gate, which asks a data node over the broker.
 // Before the first pass it is not admitted.
 func (e *Engine) SeatAdmission() (applies, admitted bool) {
-	if !e.profile.RunsSeats() || !e.Mode().Publishes() {
+	if !e.profile.RunsSeats() {
 		return false, false
 	}
 	last, swept := e.node.Host().LastSweep()

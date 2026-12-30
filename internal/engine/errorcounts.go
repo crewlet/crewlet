@@ -6,11 +6,10 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
-// EVERY NODE COUNTS WHAT IT LOGS AT ERROR, by name (internal/errorcount), in every mode
-// and from the moment its boot can be taken back until its teardown ends: what fails as a
-// node starts or stops counts as what fails at work does. Its status record says the
-// counts to the fleet ([Engine.statusRecordRows]), where the Advisor finds what keeps
-// coming back.
+// EVERY NODE COUNTS WHAT IT LOGS AT ERROR, by name (internal/errorcount), from the moment
+// its boot can be taken back until its teardown ends: what fails as a node starts or stops
+// counts as what fails at work does. Its status record says the counts to the fleet
+// ([Engine.statusRecordRows]), where the Advisor finds what keeps coming back.
 
 // errorCounts is this node's count, and what ends its watch of the log.
 type errorCounts struct {

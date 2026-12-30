@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // restartLineCode is [nativeCleanupCompany] hosting its code: a revision that turns on
@@ -92,10 +91,6 @@ func TestOnlyGitletWaitsForARestart(t *testing.T) {
 // again), and at none once a revision agrees with the runtime. One that moves the
 // other three says nothing: the node serves it already.
 //
-// AND ON A NODE WITH NO INBOUND EDGE: the line is about the runtime, not the
-// edge, and a maintenance-mode node starts none, so the line must be said
-// ahead of the parsers' swap, whose return on a missing edge would swallow it.
-//
 // NOT PARALLEL: it swaps the process-wide logger, which this package otherwise
 // leaves at its boot default.
 func TestTheRestartLineIsSaidAtAnActivation(t *testing.T) {
@@ -166,22 +161,6 @@ func TestTheRestartLineIsSaidAtAnActivation(t *testing.T) {
 	if got := len(restartLines(t, logs)); got != 2 {
 		t.Errorf("a revision agreeing with the runtime said a restart line: %d in all, "+
 			"want still 2", got)
-	}
-
-	// A NODE WITH NO INBOUND EDGE, which a maintenance-mode node is
-	// ([Engine.startInbound]), met through APPLY so a stage order that skipped
-	// the line on such a node is caught too.
-	quiet, _ := aNodeInMode(t, statelog.ModeMaintenance)
-	if quiet.inboundStarted() {
-		t.Fatal("the premise: a maintenance-mode node started its inbound edge")
-	}
-	applyOK(t, quiet, restartLineCode)
-	if quiet.inboundStarted() {
-		t.Fatal("the premise: an apply in a maintenance mode started the inbound edge")
-	}
-	if got := len(restartLines(t, logs)); got != 3 {
-		t.Errorf("a node with no inbound edge said %d restart lines in all, want 3: "+
-			"the line belongs to the runtime, not to the edge", got)
 	}
 }
 

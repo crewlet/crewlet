@@ -149,9 +149,7 @@ type ArtifactsWriter interface {
 
 // ArtifactsHalf is the artifacts estate a data node serves: its reader and its
 // writer, which every data node runs. A nil half (one this node's core runtime
-// has not built) is answered like any half a node does not run; a nil writer
-// beside a reader is a node that publishes nothing (a maintenance mode), whose
-// writes move on to a node that publishes.
+// has not built) is answered like any half a node does not run.
 type ArtifactsHalf struct {
 	Reader ArtifactsReader
 	Writer ArtifactsWriter

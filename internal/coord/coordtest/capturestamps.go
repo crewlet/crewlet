@@ -53,25 +53,20 @@ var captureStampCases = []fleetCase{
 		if err := h.f.PutClock(h.ctx, coord.NodeClock{NodeID: "node-5"}); err != nil {
 			h.t.Fatal(err)
 		}
-		if err := h.f.PutAdmission(h.ctx, coord.Admission{NodeID: "node-6", Incarnation: "node-6:a"}); err != nil {
-			h.t.Fatal(err)
-		}
 		if err := h.f.PutRecordReads(h.ctx, coord.RecordReads{Log: "tracker", NodeID: "node-4",
 			Fields: []string{}}); err != nil {
 			h.t.Fatal(err)
 		}
 		peer := h.node()
 		nodes, err := peer.NodeRecords(h.ctx,
-			coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Removals: true})
+			coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Removals: true})
 		if err != nil || len(nodes.Positions) != 1 || len(nodes.CaptureStamps) != 1 || len(nodes.Removals) != 1 ||
 			nodes.Positions[0].NodeID != "node-1" || nodes.Removals[0].Node != "node-2" ||
-			nodes.CaptureStamps[0].NodeID != "node-3" || len(nodes.Clocks) != 1 || nodes.Clocks[0].NodeID != "node-5" ||
-			len(nodes.Admissions) != 1 || nodes.Admissions[0].Incarnation != "node-6:a" {
+			nodes.CaptureStamps[0].NodeID != "node-3" || len(nodes.Clocks) != 1 || nodes.Clocks[0].NodeID != "node-5" {
 			h.t.Fatalf("the nodes' records read %+v, %v, want node-1's row, node-2's removal, node-3's "+
-				"record, node-5's clock row and node-6's admission", nodes, err)
+				"record and node-5's clock row", nodes, err)
 		}
-		if nodes.Positions[0].StoredAt.IsZero() || nodes.Clocks[0].StoredAt.IsZero() || nodes.Removals[0].StoredAt.IsZero() ||
-			nodes.Admissions[0].StoredAt.IsZero() {
+		if nodes.Positions[0].StoredAt.IsZero() || nodes.Clocks[0].StoredAt.IsZero() || nodes.Removals[0].StoredAt.IsZero() {
 			h.t.Errorf("a record came without the instant the store took it: %+v", nodes)
 		}
 		// NO OTHER IS SENT, since whoever reads a few has only the time that these take.
@@ -80,7 +75,6 @@ var captureStampCases = []fleetCase{
 			{Positions: true}:     {Positions: nodes.Positions},
 			{Clocks: true}:        {Clocks: nodes.Clocks},
 			{CaptureStamps: true}: {CaptureStamps: nodes.CaptureStamps},
-			{Admissions: true}:    {Admissions: nodes.Admissions},
 			{Removals: true}:      {Removals: nodes.Removals},
 		} {
 			if got, some := peer.NodeRecords(h.ctx, read); some != nil || !reflect.DeepEqual(got, want) {

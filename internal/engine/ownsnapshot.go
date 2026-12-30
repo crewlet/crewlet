@@ -59,9 +59,6 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 		return OwnSnapshot{}, err
 	}
 	s := e.core.Load().log
-	if err = s.appends("going back to a snapshot, which a reanchor follows,"); err != nil {
-		return OwnSnapshot{}, err
-	}
 	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
 	if !ok || conn.Conn() == nil {
 		return OwnSnapshot{}, refused("this node's broker keeps nothing, so no snapshot of its rows can be gone back to")

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -215,17 +214,14 @@ func TestADeclarationStatesItsStanding(t *testing.T) {
 	}
 }
 
-// A WALK READS ONLY THE STANDINGS ITS PASS IS OWED (ADR-0081). A retired,
-// derived or expendable row keeps its object from the collector exactly as a
-// live one does (so the collector's batch question is one statement whatever
-// the standing) and names nothing the company is owed. So the audit's walk and
-// a backup's, and a backup's question about given keys, are REFUSED for each; a
-// store move's walk also reads a derived table, and still refuses a retired or
-// an expendable one.
-// Each refusal comes on the first page, before anything is read, so a pass
-// that forgot to leave such a table out fails at once rather than paging
-// somebody about an object nobody repairs or copying it into every backup.
-func TestAWalkReadsOnlyTheStandingsItsPassIsOwed(t *testing.T) {
+// A WALK READS REQUIRED TABLES ALONE (ADR-0081). A retired, derived or expendable
+// row keeps its object from the collector exactly as a live one does (so the
+// collector's batch question is one statement whatever the standing) and names
+// nothing the company is owed. So a walk, and a question about given keys, are
+// REFUSED for each: on the first page, before anything is read, so a pass that
+// forgot to leave such a table out fails at once rather than paging somebody about
+// an object nobody repairs or copying it into every backup.
+func TestAWalkReadsRequiredTablesAlone(t *testing.T) {
 	t.Parallel()
 	live := ReferenceTable{Domain: "tracker", Table: "replaced_packs", Key: "object", Hash: "hash",
 		Size: "size", Owner: []string{"path"}, Standing: Required}
@@ -250,101 +246,49 @@ func TestAWalkReadsOnlyTheStandingsItsPassIsOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, c := range []struct {
-		standing Standing
-		// walkedBy is every pass whose walk reads a table of the standing,
-		// and carried whether a backup asks which references one holds.
-		walkedBy []Pass
-		carried  bool
-	}{
-		{Required, []Pass{PassAudit, PassBackup, PassMove}, true},
-		{Retired, nil, false},
-		{Derived, []Pass{PassMove}, false},
-		{Expendable, nil, false},
-	} {
-		t.Run(string(c.standing), func(t *testing.T) {
+	for _, standing := range Standings {
+		t.Run(string(standing), func(t *testing.T) {
 			t.Parallel()
-			table := live
-			table.Standing = c.standing
-
-			// THE STATEMENT is built for a standing some pass walks, and
-			// refused, naming the table and its standing, for one none does.
-			page, err := table.ReferencesAfter(500)
-			switch {
-			case len(c.walkedBy) > 0 && err != nil:
-				t.Fatalf("a %s table, which a pass walks, has no walk statement: %v", c.standing, err)
-			case len(c.walkedBy) > 0 && page != walked:
-				t.Errorf("a %s table's walk statement is %q, a required one's %q", c.standing, page, walked)
-			case len(c.walkedBy) == 0 && err == nil:
-				t.Fatalf("a %s table, which no pass walks, has a walk statement: %q", c.standing, page)
-			case len(c.walkedBy) == 0:
-				for _, named := range []string{"replaced_packs", string(c.standing)} {
-					if !strings.Contains(err.Error(), named) {
+			table, owed := live, standing == Required
+			table.Standing = standing
+			refuses := func(what string, err error) {
+				t.Helper()
+				if (err == nil) != owed {
+					t.Errorf("%s a %s table answers %v; want it refused: %v", what, standing, err, !owed)
+				}
+				for _, named := range []string{"replaced_packs", string(standing)} {
+					if err != nil && !strings.Contains(err.Error(), named) {
 						t.Errorf("the refusal %q does not name %q", err, named)
 					}
 				}
 			}
 
-			// EACH PASS'S WALK reads the table where the pass is owed its
-			// objects, and anywhere else refuses it from its first page,
-			// before anything is read, naming the table, its standing and
-			// the pass.
-			for _, p := range []Pass{PassAudit, PassBackup, PassMove} {
-				owed := slices.Contains(c.walkedBy, p)
-				if p.Reads(c.standing) != owed {
-					t.Errorf("the %s pass reads a %s table: %v, want %v", p, c.standing, !owed, owed)
-				}
-				read := func(context.Context, func(*sql.Tx) error) (bool, error) {
-					if !owed {
-						t.Errorf("the %s pass's walk of a %s table read the estate", p, c.standing)
-					}
-					return true, nil
-				}
-				refs, _, werr := table.WalkOf(read, p).Next(t.Context())
-				switch {
-				case owed && werr != nil:
-					t.Errorf("the %s pass cannot walk a %s table: %v", p, c.standing, werr)
-				case !owed && werr == nil:
-					t.Errorf("the %s pass walked a %s table: %d references", p, c.standing, len(refs))
-				case !owed:
-					for _, named := range []string{"replaced_packs", string(c.standing), string(p)} {
-						if !strings.Contains(werr.Error(), named) {
-							t.Errorf("the refusal %q does not name %q", werr, named)
-						}
-					}
-				}
+			page, err := table.ReferencesAfter(500)
+			refuses("the walk's statement over", err)
+			if owed && page != walked {
+				t.Errorf("a walk's statement is %q, and then %q", walked, page)
 			}
+			_, _, err = table.WalkOf(func(context.Context, func(*sql.Tx) error) (bool, error) {
+				if !owed {
+					t.Errorf("a walk of a %s table read the estate", standing)
+				}
+				return true, nil
+			}).Next(t.Context())
+			refuses("a walk of", err)
 
-			// THE QUESTION ABOUT GIVEN KEYS is a backup's alone, and answers a
-			// walk's own columns so one decoder reads both.
-			if among, err := table.ReferencesAmong(3); (err == nil) != c.carried {
-				t.Errorf("a %s table asked which references it holds = %q, %v; want it built: %v",
-					c.standing, among, err, c.carried)
-			}
+			// THE QUESTION ABOUT GIVEN KEYS answers a walk's own columns, so one decoder reads both.
+			_, err = table.ReferencesAmong(3)
+			refuses("the question which references are in", err)
 
 			shields, err := table.ObjectsAmong(3)
 			if err != nil {
-				t.Fatalf("a %s table cannot be asked which objects it names: %v", c.standing, err)
+				t.Fatalf("a %s table cannot be asked which objects it names: %v", standing, err)
 			}
 			if shields != keeps {
 				t.Errorf("a %s table is asked %q and a required one %q — a row keeps its "+
-					"object from collection the same way whatever its standing", c.standing, shields, keeps)
+					"object from collection the same way whatever its standing", standing, shields, keeps)
 			}
 		})
-	}
-
-	// A WALK FOR NO PASS reads nothing either: a pass is never a default.
-	for _, p := range []Pass{"", "Audit", "migrate"} {
-		if p.Valid() {
-			t.Errorf("Pass(%q).Valid() = true", p)
-		}
-		read := func(context.Context, func(*sql.Tx) error) (bool, error) {
-			t.Errorf("a walk for the pass %q read the estate", p)
-			return true, nil
-		}
-		if _, _, err := live.WalkOf(read, p).Next(t.Context()); err == nil {
-			t.Errorf("a walk for the pass %q was read", p)
-		}
 	}
 }
 

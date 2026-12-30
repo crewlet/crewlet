@@ -14,12 +14,11 @@ const (
 )
 
 // PushClaim claims or renews that lease for this node, and gives it back while
-// the node is not fit to hold it: in a mode that writes nothing, and while its
-// copy of the company's rows is behind ([Engine.seatsAdmitted]), where what
-// somebody answered an hour ago waits on them still. A [Engine.liveDuty], since
-// it reads what this node's API serves. One caller's to call: it remembers
+// its copy of the company's rows is behind ([Engine.StateLogHydrated]), where
+// what somebody answered an hour ago waits on them still. A [Engine.liveDuty],
+// since it reads what this node's API serves. One caller's to call: it remembers
 // whether it holds the lease.
 func (e *Engine) PushClaim() func(context.Context) (bool, error) {
 	lease := e.liveDuty(pushDutyName, pushDutyTTL)
-	return func(ctx context.Context) (bool, error) { return lease.holds(ctx, e.seatsAdmitted(ctx)) }
+	return func(ctx context.Context) (bool, error) { return lease.holds(ctx, e.StateLogHydrated(ctx)) }
 }

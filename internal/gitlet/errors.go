@@ -83,9 +83,9 @@ var (
 	ErrInvalidLayer = errors.New("gitlet: a published layer is malformed")
 
 	// ErrNotServing is a node's code half that RAN NOTHING: a committer that
-	// decided and appended nothing (stopping, its node in a maintenance mode
-	// ([Served]), or the code log refusing this NODE: an eviction, an
-	// undecodable record, a floor it is below), or a half holding no reader.
+	// decided and appended nothing (stopping, or the code log refusing this NODE:
+	// an eviction, an undecodable record, a floor it is below), or a half that
+	// isn't there ([Served]).
 	// The estate router asks another data node, which can commit the same push
 	// under the same push id (collapsing a repeat) or answer the same read.
 	ErrNotServing = errors.New("gitlet: this node is not serving Gitlet")

@@ -244,8 +244,8 @@ func (r *codeReconciler) next(life context.Context) bool {
 // stop ends the reconcile in flight with [errCodeReconcileStopped] as its
 // cause, drops a waiting retry without waiting it out and every request after,
 // and returns once the loop has. A reconcile publishes on the code log, so
-// this runs with every other state-log publisher, before [Engine.withdraw]
-// ([Engine.teardown]); the next boot reconciles.
+// this runs with every other state-log publisher ([Engine.teardown]); the next
+// boot reconciles.
 func (r *codeReconciler) stop() {
 	r.mu.Lock()
 	r.stopped = true

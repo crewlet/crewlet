@@ -2750,8 +2750,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 
 	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
-		Mode: "maintenance", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
-		Waits: "node-c isn't running"}
+		By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned, Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
 		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}
 	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,

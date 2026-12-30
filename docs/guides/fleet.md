@@ -764,9 +764,7 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in
-  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
-  start alone.
+  systemd).
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -936,8 +934,7 @@ as [one that should run](#a-node-that-should-run-and-doesnt).
 
 **Start it** on its page or through any other node. With no other to ask, open the node's
 [own address](../reference/api-endpoints.md#while-a-node-is-stopped) and give the page one of
-its own tokens that holds `admin`. It starts as its command line says, unless you name a
-`-mode`.
+its own tokens that holds `admin`.
 
 **A stop lasts as long as `crewlet run` does.** Whoever starts the node's service again, or
 its machine, starts the node: to keep it down through a reboot, disable the service too.
@@ -966,9 +963,8 @@ crewlet fleet start node-b -wait
 ```
 
 The node is down already, so nothing holds the start up or is checked first: it says
-itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
-the node comes back in the mode it was last asked for. To have it tried no more, [stop
-it](#stopping-a-node-and-starting-it-again).
+itself what is still wrong. A node that is back by then is left as it is. To have it tried
+no more, [stop it](#stopping-a-node-and-starting-it-again).
 
 **With no other node to ask, open the node's own address in a browser.** Give the page a
 token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
@@ -1013,8 +1009,7 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in
-[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+**Neither is raised** for a node somebody drained or stopped, for one that starts for the
 first time, or for one evicted from every log.
 
 ### Removing a node

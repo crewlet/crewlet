@@ -555,13 +555,12 @@ func parseExpiryItem(id string) (handle, turn, conversationKey string, ok bool) 
 }
 
 // executorSource is the executor sessions' source for the trash reaper on this
-// node, false where this node writes nothing: a mode that publishes nothing, a
-// core runtime without the executor's sides, or a node with no fleet store to
-// read the live runs from.
+// node, false on a core runtime without the executor's sides, or a node with no
+// fleet store to read the live runs from.
 func (e *Engine) executorSource() (executorTrash, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.executorReader == nil ||
-		c.executorWriter == nil || e.backends == nil || e.backends.Fleet == nil {
+	if c == nil || c.executorReader == nil || c.executorWriter == nil ||
+		e.backends == nil || e.backends.Fleet == nil {
 		return executorTrash{}, false
 	}
 	return executorTrash{reader: c.executorReader, writer: c.executorWriter,

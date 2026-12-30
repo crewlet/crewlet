@@ -300,7 +300,7 @@ func (d *DataNode) start(t testing.TB, q *js.Queue) *dataIncarnation {
 		t.Fatalf("gitlettest: %s: build the read index: %v", d.o.ID, err)
 	}
 	authority, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: gitlet.Domain{}, Spec: spec, Mode: statelog.ModeNormal, DB: p.estate.Reader(),
+		Domain: gitlet.Domain{}, Spec: spec, DB: p.estate.Reader(),
 		Index: index, Waiter: p.runner, Drain: p.runner.Drain,
 		Health: func() (statelog.Health, error) { return p.health(ctx) },
 	})

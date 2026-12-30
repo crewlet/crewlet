@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/memory"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // withForge is a revision of e's company that has the made-up forge installed, its package
@@ -169,7 +168,7 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	e.backends.Queue, e.mode = q, statelog.ModeNormal
+	e.backends.Queue = q
 	if err := e.startInbound(t.Context(), e.Company()); err != nil {
 		t.Fatal(err)
 	}

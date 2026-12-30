@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // ANY NODE PASSES AN ORDER TO THE ONE IT IS FOR, which answers what it does from then
@@ -33,17 +32,14 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
-		for _, order := range []NodeOrder{drain,
-			{Op: NodeRestart, Mode: statelog.ModeNormal, By: ada}, stop,
-			{Op: NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: ada}} {
+		for _, order := range []NodeOrder{drain, restart, stop, {Op: NodeRestart, Now: true, By: ada}} {
 			entry, err := b.FleetNodes().Order(t.Context(), "node-a", order)
 			if err != nil {
 				t.Fatalf("%+v: %v", order, err)
 			}
 			synctest.Wait()
 			on, _ := f.says(t, "node-a")
-			if entry.Node != "node-a" || entry.By != "ada" || entry.Mode != string(order.Mode) ||
-				entry.Reason != on.Reason || entry.Overdue {
+			if entry.Node != "node-a" || entry.By != "ada" || entry.Reason != on.Reason || entry.Overdue {
 				t.Errorf("%+v was answered %+v, and the record says %+v", order, entry, on)
 			}
 			if stays, _ := f.goes("node-a"); (stays != nil) != (order.Op == NodeStop) {
@@ -62,7 +58,7 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 // Mutation: leave one out as it is sent, or as it is read.
 func TestAnOrderCrossesWhole(t *testing.T) {
 	t.Parallel()
-	for _, order := range []NodeOrder{{Op: NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: ada},
+	for _, order := range []NodeOrder{{Op: NodeRestart, Now: true, By: ada},
 		{Op: NodeStop, Force: true, By: ada}, {Op: NodeStop, Now: true, Removes: true, By: grace}} {
 		sent, err := json.Marshal(orderRequest(order))
 		if err != nil {
@@ -145,13 +141,12 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 			t.Fatal(landed, err)
 		}
 		b := f.started(t, "node-b", nil)
-		inAMode := NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}
 		for _, tc := range []struct {
 			node string
 			NodeOrder
 			says string
 		}{
-			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inAMode, "node-a restarts, and is down now"},
+			{"node-a", restart, "node-a restarts, and is down now"},
 			{"node-c", restart, "the engine of node-c failed"}, {"node-c", start, "the engine of node-c failed"},
 			{"node-z", restart, "isn't running: node-z"}, {"node-z", start, "isn't running: node-z"},
 			{"node-z", stop, "isn't running: node-z"}, {"node-a", stop, "node-a restarts, and is down now"},

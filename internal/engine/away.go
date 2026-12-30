@@ -145,7 +145,7 @@ func asStopped(n *coord.NodeAway) *coord.NodeAway {
 	case n == nil || n.State == coord.AwayStarting || n.State == coord.AwayJoining:
 		return nil
 	case n.Reason == coord.AwayRestart:
-		n.Reason, n.Mode, n.Waits = coord.AwayStop, "", ""
+		n.Reason, n.Waits = coord.AwayStop, ""
 		n.By, n.ByKind, n.OperatorID = "", "", ""
 	}
 	return n
@@ -564,12 +564,8 @@ func (e *Engine) isAtWork() {
 }
 
 // takeOrders has a node that has started take orders of its own. In this order, or an
-// order taken here would lose its mode or its entry to the start it followed.
+// order taken here would lose its entry to the start it followed.
 func (e *Engine) takeOrders(ctx context.Context) {
-	if err := e.starts.AskMode(""); err != nil {
-		log.WarnContext(ctx, "start_mode_not_forgotten", "error", err.Error(),
-			"detail", "the mode this start was asked to run in is kept, so the next start runs in it too")
-	}
 	if err := e.starts.Started(); err != nil {
 		log.WarnContext(ctx, "start_not_recorded", "error", err.Error(),
 			"detail", "that this node has run isn't kept, so it ends where its engine can't start again, "+

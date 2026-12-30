@@ -314,8 +314,8 @@ func TestANodeThatCantReadWhereTheFilesAreDoesntStart(t *testing.T) {
 	}
 }
 
-// A RUNNING NODE FOLLOWS THE RECORD, as the final pass of a move writes it: it stores nothing more where the files were, which
-// nobody looks through again, and its log says what it would need to store them where they are. Until then it serves what the
+// A RUNNING NODE FOLLOWS THE RECORD, whoever writes it: it stores nothing more where the files were, which nobody looks
+// through again, and its log says what it would need to store them where they are. Until then it serves what the
 // store before has, and it goes on once they are back.
 //
 // Mutations: read the record as the node starts alone; open what the node's own file names, whatever the record does.

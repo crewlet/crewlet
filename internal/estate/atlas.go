@@ -49,8 +49,8 @@ var (
 	_ AtlasWriter = (*atlasdomain.Writer)(nil)
 )
 
-// AtlasHalf is the atlas log a data node serves; a nil writer beside a reader
-// is a node that publishes nothing, whose writes move on to one that does.
+// AtlasHalf is the atlas log a data node serves: both sides, or neither until its
+// core runtime is up.
 type AtlasHalf struct {
 	Reader AtlasReader
 	Writer AtlasWriter
