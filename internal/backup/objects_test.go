@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -649,7 +651,11 @@ func restoresWhole(t *testing.T, dir string, held []stored) {
 // A RESTORE WRITES THE BACKUP'S OBJECTS INTO A STORE, CHECKED AGAINST THEIR
 // INDEX: each object the directory carries lands under its own name, one the
 // store already holds is left, and a file damaged since the backup (same size,
-// so only its digest tells) fails its put and leaves the store nothing of it.
+// so only its digest tells) fails its put and leaves the store nothing of it. A
+// store that nobody serves yet, as a bucket just made, gets every file whole
+// once somebody does.
+//
+// Mutation: put each file once.
 func TestARestoreWritesTheObjectsItsIndexListsAndRefusesADamagedOne(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -693,6 +699,17 @@ func TestARestoreWritesTheObjectsItsIndexListsAndRefusesADamagedOne(t *testing.T
 		}
 	}
 
+	late := &servedLate{Backend: memobj.New()}
+	late.nobody.Store(3)
+	if got, err = backup.Unverified(dir, manifest).RestoreObjects(ctx, late, nil); err != nil || got.Put != len(held) {
+		t.Fatalf("restore into a store that is served late = %+v, %v; want %d written", got, err, len(held))
+	}
+	for _, o := range held {
+		if info, err := late.Stat(ctx, o.object.Key.Name()); err != nil || info.Size != o.object.Size {
+			t.Fatalf("the store that was served late holds %s as %+v, %v", o.object.Key, info, err)
+		}
+	}
+
 	path := filepath.Join(dir, manifest.Objects.Dir, filepath.FromSlash(held[1].object.Key.Name()))
 	damaged := append([]byte(nil), held[1].data...)
 	damaged[0] ^= 0xff
@@ -706,6 +723,20 @@ func TestARestoreWritesTheObjectsItsIndexListsAndRefusesADamagedOne(t *testing.T
 	if _, err := empty.Stat(ctx, held[1].object.Key.Name()); !errors.Is(err, objstore.ErrNotFound) {
 		t.Fatalf("the store kept the damaged object: %v", err)
 	}
+}
+
+// servedLate is a store whose first puts nobody takes, though each has read of its file by then.
+type servedLate struct {
+	objstore.Backend
+	nobody atomic.Int64 // puts left that nobody takes
+}
+
+func (s *servedLate) Put(ctx context.Context, name string, r io.Reader, m objstore.PutMeta) error {
+	if s.nobody.Add(-1) < 0 {
+		return s.Backend.Put(ctx, name, r, m)
+	}
+	_, _ = r.Read(make([]byte, 4))
+	return fmt.Errorf("put %s: %w", name, jetstream.ErrNoStreamResponse)
 }
 
 // VERIFY REFUSES A BACKUP WHOSE OBJECTS ARE NOT THE ONES IT CARRIED: an index
