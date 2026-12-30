@@ -3,6 +3,8 @@ package moduletest
 import (
 	"context"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/keylock"
 )
 
 // Keeper keeps in memory what the fleet's store keeps of values that are fetched with one
@@ -12,9 +14,10 @@ type Keeper struct {
 	// what either says is why the step failed.
 	Fails, Loses func(step string) error
 
-	mu    sync.Mutex
-	rows  map[string]keptRow
-	turns map[string]chan struct{}
+	turns keylock.Lock[string]
+
+	mu   sync.Mutex
+	rows map[string]keptRow
 }
 
 type keptRow struct {
@@ -27,21 +30,7 @@ func (k *Keeper) Turn(ctx context.Context, name string) (done func(), err error)
 	if err := said(k.Fails, "turn"); err != nil {
 		return nil, err
 	}
-	k.mu.Lock()
-	if k.turns == nil {
-		k.turns = map[string]chan struct{}{}
-	}
-	if k.turns[name] == nil {
-		k.turns[name] = make(chan struct{}, 1)
-	}
-	turn := k.turns[name]
-	k.mu.Unlock()
-	select {
-	case turn <- struct{}{}:
-		return func() { <-turn }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return k.turns.Take(ctx, name)
 }
 
 // Held is what was put last under name.

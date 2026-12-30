@@ -232,8 +232,8 @@ func TestTheLongestEmailComesWhole(t *testing.T) {
 	}
 }
 
-// Whoever has left waits for no answer, and a door that still works on his email hears so. That
-// one has ended for him is nothing to anybody else.
+// Whoever has left waits for no answer, and a door that still works on his email hears so: its
+// context ends. That one has ended for him is nothing to anybody else.
 func TestADoorHearsThatItsClientHasLeft(t *testing.T) {
 	s := opened(t, Options{Folder: t.TempDir()})
 	there := make(chan struct{})
@@ -250,9 +250,6 @@ func TestADoorHearsThatItsClientHasLeft(t *testing.T) {
 	d.leaves()
 	if err := <-over; err != nil {
 		t.Errorf("the talk is %v", err)
-	}
-	if was := door.was(); was[len(was)-1] != "unheard" {
-		t.Errorf("the door is asked %q", was)
 	}
 }
 
@@ -276,7 +273,7 @@ func TestATalkThatIsGivenUpIsOver(t *testing.T) {
 	if err := <-over; err == nil || !strings.Contains(err.Error(), "cannot be sent") {
 		t.Errorf("the talk is %v", err)
 	}
-	if heard := d.hears(); heard != "421 4.3.2 This server is stopping, try again later" {
+	if heard := d.hears(); heard != "421 4.3.2 This server has to end the connection, try again later" {
 		t.Errorf("behind that it hears %q", heard)
 	}
 	if left := processes(); len(left) != 1 {

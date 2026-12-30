@@ -12,6 +12,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { fillTemplate, savedPlaces, vendorLink } from "../places.ts";
 import { StepsBox } from "../SetupSteps.tsx";
 import type { Tool } from "./model.ts";
+import "~/styles/integrations.css";
 
 export function AtTheApp({ tool }: { tool: Tool }) {
   const state = tool.sections.find((s) => s.tool.module && s.tool.configured)?.tool;

@@ -389,6 +389,8 @@ var classified = map[string]struct {
 	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
 		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
 		"moment before the revision, would have been too"},
+	"emaildomain.Options.Room": {seamNone, "how large the file store is and the operator's limit on " +
+		"it, which the store and the coordination store say"},
 
 	"search.ChatIndexer.db":          {seamNone, "the node's own file the index is kept in"},
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},

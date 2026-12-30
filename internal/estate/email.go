@@ -2,6 +2,7 @@ package estate
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -33,6 +34,7 @@ type EmailReader interface {
 	File(ctx context.Context, id uuid.UUID) (objstore.Object, error)
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Used(ctx context.Context) ([]email.Used, error)
+	WayIn(ctx context.Context) (last time.Time, err error)
 }
 
 // EmailWriter is every decision that changes something.
@@ -168,6 +170,17 @@ var opEmailUsed = define("email.used", opRead, emailDomain, false,
 		}
 		return r.Used(ctx)
 	}).rowsTo(statelog.AnswerBytes)
+
+type emailWayInArgs struct{}
+
+var opEmailWayIn = define("email.way_in", opRead, emailDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, _ emailWayInArgs) (time.Time, error) {
+		r, err := b.emailReader()
+		if err != nil {
+			return time.Time{}, err
+		}
+		return r.WayIn(ctx)
+	}).oneAnswer()
 
 // ---- the writes --------------------------------------------------------- //
 
@@ -322,6 +335,11 @@ func (x Emails) List(ctx context.Context, f email.Filter) ([]email.Message, bool
 // Used answers how much of each limit is used up.
 func (x Emails) Used(ctx context.Context) ([]email.Used, error) {
 	return call(ctx, x.r, opEmailUsed, nil, emailUsedArgs{})
+}
+
+// WayIn answers when the last email came that a mail server outside is seen to have brought.
+func (x Emails) WayIn(ctx context.Context) (time.Time, error) {
+	return call(ctx, x.r, opEmailWayIn, nil, emailWayInArgs{})
 }
 
 // Take decides what becomes of an email that came in.

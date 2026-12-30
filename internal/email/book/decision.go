@@ -29,13 +29,19 @@ type decision struct {
 	gone  []uuid.UUID
 }
 
+// decide begins a decision, once l says all that it needs. AN END NEEDS THE CLOCK ALONE, whatever is
+// wrong with the settings by then: one that was refused would have an email that arrived sent a second
+// time. What the fixed sentence needs besides, [decision.sentence] asks for.
 func decide(v View, l Limits, by Verb) (*decision, error) {
-	if err := l.Validate(); err != nil {
+	err := l.Validate()
+	switch {
+	case by == VerbEnd && !l.Now.IsZero():
+	case err != nil:
 		return nil, err
-	}
-	if l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim, VerbEnd}, by) {
-		// Each of them can write or try an email of ours, which has it in its addresses.
-		return nil, errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	case l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim}, by):
+		return nil, l.hasDomain()
+	case l.Space <= 0:
+		return nil, errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
 	}
 	return begin(v, l, by), nil
 }
@@ -136,6 +142,12 @@ func (l Limits) fresh(t time.Time, within time.Duration) bool {
 // today is whether t is in the company's day.
 func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) && !l.ahead(t) }
 
+// isOfToday is whether r, which came in, is an email of the company's day: a model was asked about it, or it was
+// taken or refused.
+func (l Limits) isOfToday(r Row) bool {
+	return l.today(r.Counted) || r.State != email.StateChecked && l.today(r.At)
+}
+
 // longest is how long an email in a state waits for its next step at most.
 func longest(s email.State) time.Duration {
 	switch s {
@@ -188,12 +200,21 @@ func (d *decision) messageKey(p email.Party, id string) string {
 	return d.key(ColumnMessage, writer(p)+"\x00"+id)
 }
 
-// untagged is an address in lower case and without its plus tag, behind which its owner
-// may write anything.
-func untagged(a mailtext.Address) string { return iam.NormalizeEmail(a.Key()) }
+// untagged is what every spelling of one mailbox has in common: the address in lower case and
+// without its plus tag, behind which its owner may write anything. AT GMAIL ITS DOTS SAY AS LITTLE,
+// and googlemail.com is the same as gmail.com (support.google.com/mail/answer/7436150 and /10313): so
+// one mailbox there is one writer however it is spelled. The first page says that dots do count at a
+// company's own domain that Google keeps. It is for counting and comparing, never for writing to.
+func untagged(a mailtext.Address) string {
+	address := iam.NormalizeEmail(a.Key())
+	if name, domain, _ := strings.Cut(address, "@"); domain == "gmail.com" || domain == "googlemail.com" {
+		return strings.ReplaceAll(name, ".", "") + "@gmail.com"
+	}
+	return address
+}
 
 // writer names p as the limits count: one of the company's people by their seat, a system
-// by its name, and an outsider by the address without its plus tag.
+// by its name, and an outsider by his mailbox ([untagged]).
 func writer(p email.Party) string {
 	if p.Who != email.WhoOutsider && p.Seat != "" {
 		return string(p.Who) + ":" + p.Seat

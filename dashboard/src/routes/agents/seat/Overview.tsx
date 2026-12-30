@@ -30,6 +30,7 @@
  * each part a reader may not read is drawn locked, saying what opens it.
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
 import { useServicesRun, useServicesAsk } from "~/lib/services.ts";
 import { EDITOR_OPEN, STRUCTURE_PATH } from "~/app/routes.ts";
 import { useId, useMemo, useRef, useState } from "react";
@@ -537,11 +538,17 @@ function CurrentTurn({
       {asking && (
         <p className="prof-turn-ask">
           Its executor is waiting on a question:{" "}
-          <RunQuestionNotice question={sandbox?.question} empty="(no question recorded)" />
+          <RunQuestionNotice
+            question={sandbox?.question}
+            empty="(no question recorded)"
+            emails={sandbox?.emails}
+          />
         </p>
       )}
       {rows.length > 0 ? (
-        <CallFeed rows={rows} label={`Calls this phase${round ? `, ${round}` : ""}`} now={now} />
+        <div {...emailWords(call?.emails)}>
+          <CallFeed rows={rows} label={`Calls this phase${round ? `, ${round}` : ""}`} now={now} />
+        </div>
       ) : call?.body_withheld ? (
         // WITHHELD, NOT EMPTY: the engine sent this reader the call's status
         // and none of its calls, so "no tool called" would be a claim.

@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -237,10 +238,10 @@ type Engine struct {
 	// can give each back. See [Engine.releaseDuties].
 	duties claimedDuties
 
-	// keyMint keeps two goroutines from minting one company key at once, and
-	// personBlinds is the identity estate's blinder once resolved. See
+	// keyMint keeps two goroutines from minting one company key at once, by its
+	// name, and personBlinds is the identity estate's blinder once resolved. See
 	// companykeys.go.
-	keyMint      ctxGate
+	keyMint      keylock.Lock[string]
 	personBlinds personBlinds
 
 	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
@@ -1148,7 +1149,7 @@ type Engine struct {
 
 	// harnessFiling is held while a take files harness memory to wait
 	// ([harnessPending.file]).
-	harnessFiling ctxGate
+	harnessFiling keylock.Lock[struct{}]
 
 	// harnessSwept is when a sweep last came to each set of what waits
 	// ([harnessPending.sweep]).
@@ -1561,6 +1562,11 @@ type Options struct {
 	// A test binary is not crewlet, so a suite that pushes for real names one
 	// (gitlettest.HookCommand).
 	GitHook []string
+
+	// Mail is an internet for the agents' email, in place of the one that this machine is on: the DNS,
+	// the other mail servers, and the way to this node. Nil (production) is the real one, and in a test
+	// binary nobody, so a suite whose fleet takes and sends email names one.
+	Mail *MailWorld
 
 	// Environment is what a company's `${VAR}` references fall back to behind
 	// the secret store, and what the per-run endpoints' settings are read from
@@ -2052,6 +2058,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.questionPods = newQuestionPods(e)
+	e.boxOwner.admit = e.admitEmailPod
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.nodeLog = opts.SettingsFile, opts.Log
@@ -2656,6 +2663,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
 	// What this node does of the company's email, which is nothing while it has none.
+	if opts.Mail != nil {
+		e.email.world = opts.Mail.asked(e)
+	}
 	if opts.email != nil {
 		opts.email(e)
 	}
@@ -3917,7 +3927,7 @@ func turnInputFor(req Request, reply turn.Reply) turn.Input {
 }
 
 // runTurn is the default turn: build the seat's runner and drive the loop.
-func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err error) {
+func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err error) {
 	defer origin.Stamp(&err)
 	// This execution's own identity, settled first so the span, events and tools
 	// name the same run. Not the work key (ADR-0017): a trigger that fails
@@ -3982,12 +3992,26 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// back rather than recording a turn that never ran.
 		return turn.Result{}, err
 	}
+	// What it came to hold of its seat's emails, which its dispatcher records of
+	// its end too, on every path out of this frame.
+	defer func() { out.Emails = tel.emailsHeld() }()
 	// The turn is on the record before anything slow, the prefetch being the
 	// first: it reads a chat thread, and until a phase opened nothing said this
 	// run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
 	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
 	defer abandon()
+	// unrun ends a turn that fails before its first phase, for why. Closed because
+	// opened: a start with no end reads as a turn still running or whose process
+	// died. The retry loses nothing: the redelivery is a NEW run with its own start
+	// and end (ADR-0017). Charged like any ending: a task's turn count is its
+	// attempts and its context cost is on the stream ([Engine.endSegment]).
+	unrun := func(why error) (turn.Result, error) {
+		tel.goesBack = goesBack(ctx, req, turn.Result{}, why)
+		e.endSegment(ctx, tel, runner.Spend{}, turn.Result{}, why,
+			tel.chargeFor(runner.Spend{}, turn.Result{}, why, time.Now().UTC()))
+		return turn.Result{}, why
+	}
 	// The turn's meter, before its first model call, so a window already full
 	// is held before the executor's first round rather than learned from its
 	// refusal once the vendor has billed it. Off the pinned epoch, so a
@@ -4004,12 +4028,16 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// read once and frozen on the turn like the endings below (capability.go).
 	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
 		types.AsksNobody(req.ConversationKey, tel.workingFor))
-	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
+	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary, tel.requester,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,
 		task, reply, e.WithheldContacts())
+	// Who asked, for the check of an email, made here alone and parked with the
+	// turn: it needs the thread as it stood when the turn began.
+	tel.asked = e.askedOf(req, turnIdentity.Context, blocks.Heard)
+	turnIdentity.Context.Asked = tel.asked
 	// The meets whose message started it, which name it as the seat's turn in
 	// them from here (meetroute.go).
 	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)
@@ -4017,7 +4045,14 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// (conversation.go): how its earlier turns ended, told in every brief as the
 	// runner freezes it, and the head the first launch continues and freezes for
 	// its relaunches. No launch reads it again.
-	conversation := e.readConversation(ctx, company, req, tel.boundary)
+	conversation := e.readConversation(ctx, company, req, turnIdentity.Context, tel.boundary)
+	if err = conversation.goesOnFromNothing(req); err != nil {
+		return unrun(err)
+	}
+	conversation.emails = conversation.emails.With(tel.emails)
+	// AND WHAT IT BRINGS THE TURN IS IN EVERY PROMPT FROM HERE, so each of its records says so.
+	tel.emails = conversation.emails
+	turnIdentity.Emails = tel.emailsHeld()
 	// The executor's launcher over the pinned company ([Engine.agentRunFor]) and
 	// the box a person's note reaches the turn through until it launches its
 	// executor, which hands what the box holds to the executor's record
@@ -4064,16 +4099,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		OnPhase: func(ph phase.Phase) { status.Phase(ph.String()) },
 	})
 	if err != nil {
-		// Closed because opened: a start with no end reads as a turn still running
-		// or whose process died, so it ends as a run that failed before its first
-		// phase, the build's error as the reason. The retry loses nothing: the
-		// redelivery is a NEW run with its own start and end (ADR-0017). Charged
-		// like any ending: a task's turn count is its attempts and its context
-		// cost is on the stream ([Engine.endSegment]).
-		tel.goesBack = goesBack(ctx, req, turn.Result{}, err)
-		e.endSegment(ctx, tel, runner.Spend{}, turn.Result{}, err,
-			tel.chargeFor(runner.Spend{}, turn.Result{}, err, time.Now().UTC()))
-		return turn.Result{}, err
+		return unrun(err)
 	}
 
 	// A person may now steer it. The box closes as soon as the turn returns,

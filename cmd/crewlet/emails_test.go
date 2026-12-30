@@ -12,17 +12,21 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -30,6 +34,7 @@ import (
 var (
 	tom = booktest.Outsider("tom@customer.example", "Tom")
 	eve = booktest.Outsider("eve@stranger.example", "Your\nbank\x1b[2J")
+	tim = booktest.Outsider("tim@customer.example", "Tim")
 )
 
 // A LIST SAYS WHO WROTE, WHOM CREWLET TOOK THEM FOR, HOW FAR EACH EMAIL GOT AND WHY, and goes on where
@@ -95,6 +100,42 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 		!strings.Contains(carls, "eve@stranger.example, the system billing\n") || !strings.Contains(carls, "promised by 2026-12-08T09:01:00Z, which has passed\n") {
 		t.Errorf("a colleague's email and a system's, a day later, are listed as\n%s(%v)", carls, err)
 	}
+	// WHY A COLLEAGUE'S ADDRESS IS AN OUTSIDER'S stands below whom Crewlet took them for.
+	theirs := n.shelf.Bring(booktest.Letter{From: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: email.DoubtReturn}, To: []string{"carl"},
+		Subject: "Hi again", Text: "Hi."})
+	for _, args := range [][]string{{"list", "-agent", "carl"}, {"show", theirs.ID.String()}} {
+		out, err := n.run(t, "", args...)
+		if _, why, found := strings.Cut(out, "from     tom@customer.example, an outsider\n"); err != nil || !found || !strings.HasPrefix(why, "           This is the address of one of your people.") ||
+			!strings.Contains(strings.Join(strings.Fields(why), " "), "since its return address isn't theirs. subject Hi again") {
+			t.Errorf("why a colleague counts as an outsider is told by %v as\n%s(%v)", args, out, err)
+		}
+	}
+	// OF AN AUTOMATIC REPLY NOTHING IS KEPT but that it came, so nobody is told whose it was, nor
+	// that this couldn't be read. And an email that waits says until when.
+	away := n.shelf.Bring(booktest.Letter{Kind: email.KindAutomatic, From: tom, To: []string{"ben"}, Subject: "I am away", Text: "Until Monday."})
+	for _, args := range [][]string{{"list", "-agent", "ben"}, {"show", away.ID.String()}} {
+		if out, err := n.run(t, "", args...); err != nil || strings.Contains(out, "from ") || strings.Count(out, "othing is kept") != 1 {
+			t.Errorf("an automatic reply is told by %v as\n%s(%v)", args, out, err)
+		}
+	}
+	slow := n.shelf.Checked(n.shelf.Reply(n.shelf.Bring(booktest.Letter{From: tom, To: []string{"ben"}, Subject: "Hi", Text: "Hi."}), "Hello."), email.WordSend)
+	if strings.Contains(show(t, n, slow.ID), "next ") {
+		t.Error("an email that nobody has tried yet, and that may leave at once, says when that is")
+	}
+	slow = n.shelf.Tried(slow, email.Outcome{State: email.StateWaiting, Reason: "451 4.7.1 come again later"})
+	if out := show(t, n, slow.ID); slow.Due.Equal(n.shelf.Now()) || !strings.Contains(out, "next     a try, not before "+slow.Due.Format(time.RFC3339)) {
+		t.Errorf("an email that is tried again at %s is shown as\n%s", slow.Due, out)
+	}
+	// ALSO ONE THAT NOBODY HAS TRIED, where a used up budget holds it back until midnight.
+	held, err := json.Marshal(queries.EmailsAnswer{Emails: []queries.EmailRow{queries.NewEmailRow(email.Message{ID: slow.ID, Agent: "ben",
+		Out: true, Kind: email.KindAnswer, State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := answersWith(t, http.StatusOK, true, string(held)).run(t, "", "list"); err != nil ||
+		!strings.Contains(out, "next     a try, not before 2026-12-09T00:00:00Z") || !strings.Contains(out, "why      A budget or ") {
+		t.Errorf("an email that has no room before midnight is listed as\n%s(%v)", out, err)
+	}
 	if _, err := n.run(t, "", "list", "-older-than", "last week"); err == nil || !strings.Contains(err.Error(), "isn't a day") {
 		t.Errorf("a day that is none ends with %v", err)
 	}
@@ -107,6 +148,16 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 			t.Errorf("%v that is refused ends with %v", tc.args, err)
 		}
 	}
+}
+
+// show is what the command says of one email.
+func show(t *testing.T, n *emailNode, id uuid.UUID) string {
+	t.Helper()
+	out, err := n.run(t, "", "show", id.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // answersWith is a node, or what stands before it, that gives everybody this answer.
@@ -146,9 +197,10 @@ func terminal(out string) (rows []string) {
 // ONE EMAIL IS PLAIN TEXT, and no line of it passes for one of the command's: each stands behind a bar,
 // folded where the terminal would, and without what moves a cursor or turns the order of signs
 // around. Of a refused one there is nothing but why, and of one that is held though nobody could
-// read it the original.
+// read it the original. What was taken out of an agent's words is told, since the check read it.
 //
-// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't.
+// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't,
+// or nothing of the signs that nobody sees.
 func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -170,8 +222,17 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 		t.Errorf("the email prints what moves a cursor:\n%q", out)
 	}
 	if out, err := n.run(t, "", "show", sent.ID.String()); err != nil || !strings.Contains(out, "to       tom@customer.example") ||
-		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") {
+		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") || strings.Contains(out, "taken out") {
 		t.Errorf("an email of ours is shown as\n%s(%v)", out, err)
+	}
+	for unseen, want := range map[string]string{
+		"\u200b":                               "\n1 sign that nobody sees was taken out of it.\n",
+		"\u200b\U000e0045\U000e0076\U000e0065": "\n4 signs that nobody sees were taken out of it. They say:\n  | Eve\n",
+	} {
+		stopped := n.shelf.Checked(n.shelf.Reply(came, "It left"+unseen+" on Monday."), email.WordStop)
+		if out, err := n.run(t, "", "show", stopped.ID.String()); err != nil || !strings.Contains(out, "  | It left on Monday.\n"+want) {
+			t.Errorf("an email that was written with %+q is shown as\n%s(%v)", unseen, out, err)
+		}
 	}
 	if out, err := n.run(t, "", "show", refused.ID.String()); err != nil || !strings.Contains(out, "why      It carries an Office file with macros.") ||
 		!strings.Contains(out, "Nothing is kept of what it says.") || strings.Contains(out, "-original") {
@@ -344,6 +405,22 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 		t.Errorf("an erase of nothing printed %q (%v)", out, err)
 	}
 
+	// One conversation, and one email that belongs to none.
+	order := n.shelf.Bring(booktest.Letter{From: tim, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+	n.shelf.Reply(order, "It left on Monday.")
+	spam := n.shelf.Bring(booktest.Letter{From: tim, To: []string{"maya"}, Subject: "Hello", Text: "Hello.", Word: email.WordSpam})
+	for _, tc := range []struct{ flag, id, goes string }{
+		{"-thread", order.Thread.String(), "This erases 2 emails of conversation "},
+		{"-id", spam.ID.String(), "This erases 1 email with the id "},
+	} {
+		if out, err := n.run(t, "", "erase", tc.flag, tc.id, "-yes"); err != nil || !strings.Contains(out, tc.goes+tc.id+", from ") {
+			t.Errorf("an erase by %s printed %q (%v)", tc.flag, out, err)
+		}
+	}
+	if n.left(t) != 1 {
+		t.Errorf("%d emails are left, want Eve's", n.left(t))
+	}
+
 	for _, args := range [][]string{{"-all"}, {"-waiting"}} {
 		if _, err := n.run(t, "", append(args, "-yes")...); err == nil {
 			t.Errorf("%v is a command", args)
@@ -441,7 +518,7 @@ func TestEmailEraseSaysOfWhatIsGoneThatItIs(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 			if r.URL.Query().Get("dry_run") == "true" {
-				_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: 3, More: true, Agents: []string{"maya"}})
+				_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: 3, More: true, Unanswered: counted, Agents: []string{"maya"}})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(emailapi.EraseAnswer{Erased: counted, Stays: emailapi.Stays})
@@ -450,6 +527,11 @@ func TestEmailEraseSaysOfWhatIsGoneThatItIs(t *testing.T) {
 		server.Close()
 		if err != nil || !strings.Contains(out, "This erases more than 3 emails to and from") || !strings.Contains(out, says) || !strings.Contains(out, "\n  - ") {
 			t.Errorf("where the node counted %d of 3 the command printed %q (%v)", counted, out, err)
+		}
+		// WHO STILL WAITS IS SAID BEFORE ANYTHING GOES, and where nobody does nothing is.
+		waits := "Somebody still waits for an answer to " + strconv.Itoa(counted) + " of them"
+		if asks, _, _ := strings.Cut(out, "[y/N]"); strings.Contains(asks, waits) != (counted > 0) {
+			t.Errorf("before an erase of 3 emails, %d of them unanswered, the command says %q", counted, asks)
 		}
 	}
 }

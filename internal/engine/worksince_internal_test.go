@@ -41,7 +41,7 @@ func TestWhenTheWorkBeganTravelsWithTheWorkKey(t *testing.T) {
 	}
 
 	// ONTO THE ROW a detached run is resumed from.
-	l := &agentLauncher{seat: seat, turn: &turnctx.Turn{
+	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{
 		RunID: "run-1", WorkKey: "wk-1", WorkSince: began, Seat: seat,
 	}}
 	ref := l.runTurnRef(context.Background())

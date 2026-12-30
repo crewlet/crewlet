@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/cron"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -49,6 +50,11 @@ const (
 	// cron (five fields, ranges and lists) and its IANA zone name.
 	FollowUpCronMaxBytes = 128
 	FollowUpZoneMaxBytes = 64
+
+	// FollowUpAskedMaxBytes bounds the order that a follow-up takes along: the
+	// two texts of it that the check of an email reads, four kibibytes of each
+	// (internal/email/mailcheck's Order), and room for the marks in them.
+	FollowUpAskedMaxBytes = 9 << 10
 
 	// FollowUpOnceLabel is a one-shot's fire label, beside a recurrence's
 	// minute (internal/schedule's FireLabel).
@@ -89,7 +95,9 @@ func FollowUpFiredOpID(minted time.Time, handle string, id uuid.UUID, label stri
 // scheduling turn's bound ceiling, never from the seat's arguments
 // (ADR-0109): always set, the nobody kind where that turn worked for nobody
 // but its seat, and a seat requester with the grants that turn held for them.
-// WorkItem is the one that turn was on, nil for none.
+// WorkItem is the one that turn was on, nil for none. Asked is who asked for that
+// turn's work and for what, as the engine wrote it down, never the seat: Task is
+// the seat's word, and the check of an email that a fire writes needs the order.
 type NewFollowUp struct {
 	ID              uuid.UUID
 	Handle          string
@@ -102,6 +110,9 @@ type NewFollowUp struct {
 	Until           time.Time
 	WorkingFor      *types.WorkingFor
 	WorkItem        *types.WorkItem
+	Asked           types.Asked
+	// Emails is what that turn held of its agent's emails, which Task may say.
+	Emails executorkeep.EmailHeld
 }
 
 // plan is n checked at now: every fault at once (ADR-0059), or the record's
@@ -125,9 +136,12 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	if n.WorkItem != nil && (n.WorkItem.Backend == "" || n.WorkItem.ID == "") {
 		fault("a follow-up's work item names its backend and its id")
 	}
+	if size := len(n.Asked.Order) + len(n.Asked.Proposed); size > FollowUpAskedMaxBytes {
+		fault("a follow-up takes along %d bytes of who asked for it, and the most is %d", size, FollowUpAskedMaxBytes)
+	}
 	p := FollowUpSet{Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
 		ConversationKey: n.ConversationKey, Task: redact.Secrets(n.Task), Cron: n.Cron, Timezone: n.Timezone,
-		WorkingFor: n.WorkingFor, WorkItem: n.WorkItem}
+		WorkingFor: n.WorkingFor, WorkItem: n.WorkItem, Asked: n.Asked, Emails: holding(n.ConversationKey, n.Emails)}
 	horizon := now.Add(MaxFollowUpHorizon)
 	switch {
 	case n.At.IsZero() && n.Cron == "":

@@ -119,7 +119,7 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{
 		"id": id, "url": link, "expires_at": issued.ExpiresAt, "seat": seat,
 		"detail": "This link is shown only once. Send it to the person " +
-			"yourself (Crewlet doesn't send email).",
+			"yourself (Crewlet doesn't email this link).",
 	}
 	s.mailInvitation(r.Context(), body, platformmail.Invitation{ID: id, To: address, Link: link,
 		ExpiresAt: issued.ExpiresAt, Role: invitedAs(*in.Grants)})

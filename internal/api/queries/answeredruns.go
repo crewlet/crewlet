@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -47,6 +48,9 @@ type RunAsked struct {
 	Questions       []decision.Question `json:"questions,omitempty"`
 	AskedAt         time.Time           `json:"asked_at"`
 	WorkItem        *types.WorkItem     `json:"work_item,omitempty"`
+
+	// Emails is what the run held of its agent's emails, which its question can repeat.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 }
 
 // answeredRuns is the run questions handle answered within the window, shown
@@ -92,7 +96,8 @@ func (s Sources) answeredRuns(ctx context.Context, handle string, since time.Tim
 			if !ok {
 				continue
 			}
-			if r := reach(item.run); !r.Body && r.Record != handle {
+			held := item.run.EmailsHeld()
+			if r := reach(item.run); !r.Reads(held) && !r.IsAsked([]string{handle}, held) {
 				continue
 			}
 			if len(out) == worklet.MaxAnswered {
@@ -139,13 +144,14 @@ func answeredRunOf(rec store.EventRecord) (answeredRunItem, bool) {
 			At: rec.Time.UTC(),
 			Run: RunAsked{TurnID: e.TurnID, LaunchID: e.LaunchID, AgentHandle: e.AgentHandle,
 				Question: e.Question, QuestionContext: e.QuestionContext, Decision: e.Decision,
-				Questions: e.Questions, AskedAt: e.AskedAt.UTC(), WorkItem: e.WorkItem},
+				Questions: e.Questions, AskedAt: e.AskedAt.UTC(), WorkItem: e.WorkItem,
+				Emails: rec.EmailsHeld()},
 			Answer: worklet.AskAnswer{By: e.AnsweredBy, ByKind: worklet.AuthorKind(e.AnsweredByKind),
 				At: rec.Time.UTC(), Choice: e.Choice, Body: body},
 			Answers: e.Answers,
 		},
-		// THE SEAT THE RUN WAS, which is all [Sources.runReach] decides
-		// a run's reach by.
-		run: sandbox.PendingRun{AgentHandle: e.AgentHandle},
+		// THE SEAT THE RUN WAS AND THE EMAILS IT HELD, which is all that a
+		// run's words are shown by.
+		run: sandbox.PendingRun{AgentHandle: e.AgentHandle, Emails: rec.EmailsHeld()},
 	}, true
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -102,11 +103,12 @@ func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
 
 // can is whether r is a result that there can be by now.
 func (v *visiting) can(r *smtptalk.Result) bool {
+	begins := r != nil && slices.Contains([]smtptalk.Step{smtptalk.StepGreeting, smtptalk.StepHello, smtptalk.StepEncrypt}, r.Step)
 	switch {
-	case r == nil || !r.Valid(), (v.to.Plain || v.to.Greet) && (r.Encrypted || r.EncryptionFailed):
+	case r == nil || !r.Valid(), (v.to.Plain || v.to.Greet || v.to.Ready) && (r.Encrypted || r.EncryptionFailed), v.to.Ready && begins:
 		return false
 	case v.to.Greet:
-		return r.Step == smtptalk.StepGreeting || r.Step == smtptalk.StepHello
+		return begins && r.Step != smtptalk.StepEncrypt
 	case r.Step != smtptalk.StepMessage:
 		return !v.wanted && r.Outcome != smtptalk.Greeted
 	}
@@ -125,7 +127,7 @@ func deliver(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, to visi
 		r, err = smtptalk.Greet(ctx, conn, to.Name)
 	} else {
 		from, into := io.Pipe()
-		r, err = smtptalk.Deliver(ctx, conn, smtptalk.Delivery{Name: to.Name, From: to.From, To: to.To, Plain: to.Plain,
+		r, err = smtptalk.Deliver(ctx, conn, smtptalk.Delivery{Name: to.Name, From: to.From, To: to.To, Plain: to.Plain, Ready: to.Ready,
 			Message: wanted{from, sync.OnceFunc(func() {
 				go func() {
 					bad := ch.Send(ctx, delivering{Wants: true})

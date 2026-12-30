@@ -50,7 +50,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrgWriteAccess } from "~/lib/useWriteAccess.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { BudgetWindow } from "~/protocol/types.ts";
-import { remedyOffer, scopeRemedy } from "~/lib/remedy.ts";
+import { remedyOffer, scopeRemedy, type SeatedScope } from "~/lib/remedy.ts";
 
 /**
  * When a window's allowance comes back, as the company's calendar says it:
@@ -95,7 +95,9 @@ export function RaiseBudgetDialog({
       ? budgets.data?.org?.windows
       : scope.kind === "assistant"
         ? budgets.data?.assistant?.windows
-        : budgets.data?.seats?.find((s) => s.handle === scope.handle)?.windows;
+        : scope.kind === "email_checks"
+          ? budgets.data?.email_checks?.windows
+          : budgets.data?.seats?.find((s) => s.handle === scope.handle)?.windows;
 
   // PREFILLED ONCE, from the first answer: a poll landing while somebody types
   // would otherwise put the old ceiling back under their cursor.
@@ -186,6 +188,16 @@ export function RaiseBudgetDialog({
           </Button>
         </>
       }
+      outcome={
+        <CeilingWriteStatus
+          write={write}
+          onReload={() => {
+            budgets.refetch();
+            setTyped(null);
+            write.reset();
+          }}
+        />
+      }
     >
       <div className="col gap-3">
         <p className="t-caption">Leave a field empty for no limit.</p>
@@ -230,14 +242,6 @@ export function RaiseBudgetDialog({
             </FormField>
           );
         })}
-        <CeilingWriteStatus
-          write={write}
-          onReload={() => {
-            budgets.refetch();
-            setTyped(null);
-            write.reset();
-          }}
-        />
       </div>
     </Modal>
   );
@@ -270,7 +274,7 @@ export function RaiseBudgetButton({
   // DRAWN WHERE THE SCREEN PRESENTS IT, outside a table's layer host (`dialogPresenter.tsx`).
   const [dialog, show] = usePresentedDialog();
   const company = own ? undefined : waitedOn(org?.org.windows, "refusing");
-  const scope: CeilingScope = company ? { kind: "company" } : { kind: "seat", handle, name };
+  const scope: SeatedScope = company ? { kind: "company" } : { kind: "seat", handle, name };
   const access = useOrgWriteAccess(targetOf(scope));
   const focus = (own ?? company)?.period;
   // WHO MAY RAISE IT, by the rule every remedy is offered by: a reader the

@@ -35,14 +35,22 @@ import (
 type ExecutorReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
 		fresh statelog.Freshness) (executordomain.Head, error)
-	Searched(ctx context.Context, handle, conversationKey, harness string,
-		kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string, kept executorkeep.SearchedKept,
+		sight executorkeep.EmailSight, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+	SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+		fresh statelog.Freshness) (executordomain.Head, error)
 	EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
 		fresh statelog.Freshness) (executordomain.EndedSince, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
+	SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
 		fresh statelog.Freshness) (executordomain.Page, error)
+	SeenSessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
+		fresh statelog.Freshness) (executordomain.Page, error)
+	SessionsFor(ctx context.Context, ask executordomain.SessionsForAsk,
+		fresh statelog.Freshness) ([]executordomain.Session, error)
 	Search(ctx context.Context, handle string, ask executordomain.SessionSearch,
 		fresh statelog.Freshness) (executordomain.SearchPage, error)
 	Expired(ctx context.Context, cutoff time.Time, limit int) ([]executordomain.Expiry, error)
@@ -152,9 +160,12 @@ func (b Backend) executorWriter() (ExecutorWriter, error) {
 
 // ---- the reads ------------------------------------------------------------ //
 
+// Seen is a next turn's bound ([executordomain.Reader.SeenHead]), left off as [executorSessionArgs]' is
+// where the engine weighs the line itself.
 type executorHeadArgs struct {
 	Handle          string
 	ConversationKey string
+	Seen            executordomain.HeadSight `json:",omitzero"`
 	Fresh           statelog.Freshness
 }
 
@@ -166,6 +177,9 @@ var opExecutorHead = define("executor.head", opRead, executorDomain, false,
 		if err != nil {
 			return executordomain.Head{}, err
 		}
+		if a.Seen != (executordomain.HeadSight{}) {
+			return r.SeenHead(ctx, a.Handle, a.ConversationKey, a.Seen, a.Fresh)
+		}
 		return r.Head(ctx, a.Handle, a.ConversationKey, a.Fresh)
 	}).oneAnswer()
 
@@ -174,6 +188,7 @@ type executorSearchedArgs struct {
 	ConversationKey string
 	Harness         string
 	Kept            executorkeep.SearchedKept
+	Sight           executorkeep.EmailSight
 	Fresh           statelog.Freshness
 }
 
@@ -189,7 +204,7 @@ var opExecutorSearched = define("executor.searched", opRead, executorDomain, fal
 		if err != nil {
 			return executordomain.SearchedHeads{}, err
 		}
-		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Kept, a.Fresh)
+		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Kept, a.Sight, a.Fresh)
 	}).cappedAt(executorkeep.SearchedMaxSessions, executordomain.SessionRowMaxBytes)
 
 type executorEndedSinceArgs struct {
@@ -210,9 +225,13 @@ var opExecutorEndedSince = define("executor.ended_since", opRead, executorDomain
 		return r.EndedSince(ctx, a.Ask, a.Fresh)
 	}).cappedAt(executordomain.MaxEndedSince, executordomain.SessionRowMaxBytes)
 
+// Sight is a seat's bound ([executordomain.Reader.SeenSession]), and stays off the wire where a person
+// or the engine reads: an older data node knows no such key and refuses the read, so it never answers
+// a turn's read whole, and still answers theirs.
 type executorSessionArgs struct {
 	Handle string
 	Turn   string
+	Sight  executorkeep.EmailSight `json:",omitzero"`
 	Fresh  statelog.Freshness
 }
 
@@ -224,6 +243,9 @@ var opExecutorSession = define("executor.session", opRead, executorDomain, false
 		if err != nil {
 			return executordomain.SessionRead{}, err
 		}
+		if !a.Sight.IsZero() {
+			return r.SeenSession(ctx, a.Handle, a.Turn, a.Sight, a.Fresh)
+		}
 		return r.Session(ctx, a.Handle, a.Turn, a.Fresh)
 	}).oneAnswer()
 
@@ -231,6 +253,7 @@ type executorPageArgs struct {
 	Handle string
 	Cursor string
 	Limit  int
+	Sight  executorkeep.EmailSight `json:",omitzero"` // as [executorSessionArgs]' is
 	Fresh  statelog.Freshness
 }
 
@@ -240,7 +263,26 @@ var opExecutorSessions = define("executor.sessions", opRead, executorDomain, fal
 		if err != nil {
 			return executordomain.Page{}, err
 		}
+		if !a.Sight.IsZero() {
+			return r.SeenSessions(ctx, a.Handle, a.Cursor, a.Limit, a.Sight, a.Fresh)
+		}
 		return r.Sessions(ctx, a.Handle, a.Cursor, a.Limit, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
+
+type executorSessionsForArgs struct {
+	Ask   executordomain.SessionsForAsk
+	Fresh statelog.Freshness
+}
+
+// The sessions that a meet may be about, of a seat whose rows the asking node may not hold. An older data node
+// answers it unknown, unserved, and the router asks the next.
+var opExecutorSessionsFor = define("executor.sessions_for", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorSessionsForArgs) ([]executordomain.Session, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.SessionsFor(ctx, a.Ask, a.Fresh)
 	}).rowsTo(statelog.AnswerBytes)
 
 type executorSearchArgs struct {
@@ -919,21 +961,33 @@ func (r *Router) ExecutorEvicted(ctx context.Context) ([]string, error) {
 var _ ExecutorReader = ExecutorReads{}
 
 // Head answers a conversation's head, its other ended turns and its siblings,
-// at the level fresh asks for: a launch's is `linearizable`, because the end
-// it must include may be another node's write.
+// whole, at the level fresh asks for.
 func (x ExecutorReads) Head(ctx context.Context, handle, conversationKey string,
 	fresh statelog.Freshness) (executordomain.Head, error) {
 	return call(ctx, x.r, opExecutorHead, nil,
 		executorHeadArgs{Handle: handle, ConversationKey: conversationKey, Fresh: fresh})
 }
 
+// SeenHead answers what of it the conversation's next turn goes on with and is told of, and is refused
+// without a bound as [ExecutorReads.SeenSession] is. A launch's is `linearizable`, because the end it
+// must include may be another node's write.
+func (x ExecutorReads) SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+	fresh statelog.Freshness) (executordomain.Head, error) {
+	if !seen.Emails.Valid() {
+		return executordomain.Head{}, errNoSight
+	}
+	return call(ctx, x.r, opExecutorHead, nil,
+		executorHeadArgs{Handle: handle, ConversationKey: conversationKey, Seen: seen, Fresh: fresh})
+}
+
 // Searched answers the seat's other sessions a harness searching its own
-// store is handed beside conversationKey's, those kept within kept, at the level
-// fresh asks for.
+// store is handed beside conversationKey's, those kept within kept that sight shows,
+// at the level fresh asks for.
 func (x ExecutorReads) Searched(ctx context.Context, handle, conversationKey, harness string,
-	kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	kept executorkeep.SearchedKept, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	return call(ctx, x.r, opExecutorSearched, nil, executorSearchedArgs{Handle: handle,
-		ConversationKey: conversationKey, Harness: harness, Kept: kept, Fresh: fresh})
+		ConversationKey: conversationKey, Harness: harness, Kept: kept, Sight: sight, Fresh: fresh})
 }
 
 // Session answers one turn's row, at the level fresh asks for, and where it
@@ -942,6 +996,20 @@ func (x ExecutorReads) Session(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	return call(ctx, x.r, opExecutorSession, nil, executorSessionArgs{Handle: handle, Turn: turn, Fresh: fresh})
 }
+
+// SeenSession answers one turn's row as sight shows it ([executordomain.Reader.SeenSession]). A read
+// that names no bound is refused here: on the wire it would be a person's, which has none.
+func (x ExecutorReads) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (executordomain.SessionRead, error) {
+	if !sight.Valid() {
+		return executordomain.SessionRead{}, errNoSight
+	}
+	return call(ctx, x.r, opExecutorSession, nil, executorSessionArgs{Handle: handle, Turn: turn, Sight: sight, Fresh: fresh})
+}
+
+// errNoSight is a turn's read of its seat's past that doesn't say which emails the turn may see.
+var errNoSight = fmt.Errorf("%w: a turn's read of its seat's sessions names no bound for the emails in them",
+	executordomain.ErrInvalid)
 
 // EndedSince answers the turns of a seat that ended while one of its runs
 // waited, at the level fresh asks for ([executordomain.Reader.EndedSince]).
@@ -955,6 +1023,23 @@ func (x ExecutorReads) Sessions(ctx context.Context, handle, cursor string, limi
 	fresh statelog.Freshness) (executordomain.Page, error) {
 	return call(ctx, x.r, opExecutorSessions, nil,
 		executorPageArgs{Handle: handle, Cursor: cursor, Limit: limit, Fresh: fresh})
+}
+
+// SeenSessions answers one page of those rows that sight shows ([executordomain.Reader.SeenSessions]),
+// and is refused without a bound as [ExecutorReads.SeenSession] is.
+func (x ExecutorReads) SeenSessions(ctx context.Context, handle, cursor string, limit int,
+	sight executorkeep.EmailSight, fresh statelog.Freshness) (executordomain.Page, error) {
+	if !sight.Valid() {
+		return executordomain.Page{}, errNoSight
+	}
+	return call(ctx, x.r, opExecutorSessions, nil,
+		executorPageArgs{Handle: handle, Cursor: cursor, Limit: limit, Sight: sight, Fresh: fresh})
+}
+
+// SessionsFor answers a seat's sessions that a meet may be about ([executordomain.Reader.SessionsFor]).
+func (x ExecutorReads) SessionsFor(ctx context.Context, ask executordomain.SessionsForAsk,
+	fresh statelog.Freshness) ([]executordomain.Session, error) {
+	return call(ctx, x.r, opExecutorSessionsFor, nil, executorSessionsForArgs{Ask: ask, Fresh: fresh})
 }
 
 // Search answers one page of a seat's sessions whose words hold every term of

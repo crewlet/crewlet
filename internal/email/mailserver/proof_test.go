@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
@@ -143,7 +145,8 @@ func TestAnAnswerThatIsTooLong(t *testing.T) {
 // waits, and one that is silent leaves time for the others.
 func TestSilentServersHaveTheirTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := asking(aSlowOne{time.Hour})
+		silent := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, false })
+		q := asking(oneAfterTheOther(silent, silent))
 		began := time.Now()
 		for n, want := range []time.Duration{5 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second} {
 			a, err := q.answer(t.Context(), asks1(kindTXT, "example.com."))
@@ -174,11 +177,11 @@ func strictly(text []byte, v any) error {
 func FuzzWhatAProofSays(f *testing.F) {
 	f.Add([]byte(`{"ask":{"kind":"txt","name":"example.com."}}` + "\n" + `{"ask":{"kind":"ip4","name":"db.internal."}}` + "\n" + `{"result":{"proven":"no","both":"no","reason":"no_from"},"received":3}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"93.184.215.14"}}` + "\n" + `{"ask":{"kind":"mx","name":"example.com."},"received":1}`))
-	f.Add([]byte(`{"result":{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}},"received":101}`))
+	f.Add([]byte(`{"result":{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}},"received":101}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"10.0.0.1"}}`))
 	f.Fuzz(func(t *testing.T, text []byte) {
 		n := &noted{}
-		q := asking(names{n})
+		q := asking(n.dns())
 		for line := range bytes.Lines(text) {
 			var said proving
 			if strictly(line, &said) != nil {
@@ -197,7 +200,7 @@ func FuzzWhatAProofSays(f *testing.F) {
 			}
 			for _, asked := range n.asked {
 				kind, name, _ := strings.Cut(asked, " ")
-				if whole, is := absolute(name); kind == "ptr" && name != client || kind != "ptr" && (!is || whole != name || name != strings.ToLower(name)) {
+				if whole, is := absolute(name); !is || whole != name || name != strings.ToLower(name) || kind == "PTR" && name != reverseName(q.client) {
 					t.Fatalf("%s has the DNS asked %q", line, asked)
 				}
 			}
@@ -277,7 +280,7 @@ func FuzzAProofThroughTheEngine(f *testing.F) {
 		e := mailproof.Envelope{Client: at, Helo: helo}
 		e.From, _ = mailtext.ParseAddress(from)
 		c := crowded{record, at}
-		want, err := mailproof.Check(t.Context(), names{c}, e, []byte(letter))
+		want, err := mailproof.Check(t.Context(), c, e, []byte(letter))
 		if err != nil {
 			t.Fatal(err)
 		}

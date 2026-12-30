@@ -289,8 +289,8 @@ func TestAStatusRecordCarriesItsPartInEmailEvenWhereThatIsNothing(t *testing.T) 
 	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
 	for name, m := range map[string]*coord.MailStatus{
 		"a node without email": {State: coord.MailOff},
-		"a mail server": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
-			{Name: "port", Answer: coord.MailYes}, {Name: "builds", Answer: coord.MailCantTell, Said: "Node b says nothing yet."},
+		"a mail server": {Carries: 1, State: coord.MailOpen, Since: at, Works: true, Sends: true, Address: "203.0.113.7", Tests: []coord.MailTest{
+			{Name: "port", Answer: coord.MailYes, Asked: at}, {Name: "builds", Answer: coord.MailCantTell, Said: "Node b says nothing yet."},
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}}},
 		"a build that knows no email": nil,
 	} {

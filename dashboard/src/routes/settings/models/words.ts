@@ -167,6 +167,12 @@ export const ADVISOR_USE = {
   tip: "Sets advisor.model. The Advisor is the company's, so no seats are picked; its checks run without a model too, but nothing then explains a finding or looks into its cause.",
 } as const;
 
+/** The checks of agents' email: the company's, chosen on Email's own page. */
+export const EMAIL_USE = {
+  label: "Email",
+  tip: "Set in Company › Integrations › Email, where the two models that check emails are chosen.",
+} as const;
+
 /** Every seat job at once. */
 export const EVERYTHING = {
   label: "Everything",

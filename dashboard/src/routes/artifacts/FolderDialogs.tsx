@@ -22,6 +22,8 @@
 import { useState } from "react";
 import { ArtifactAccessGlyph, Button, ChoiceList, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useNavigator } from "~/app/router.tsx";
 import { artifactFolderPath } from "~/app/routes.ts";
@@ -227,7 +229,6 @@ export function NewFolderFields({
         </p>
       ) : null}
       <p className="artifacts-folder-note">{FOLDER_GRANTS_NOTHING}</p>
-      {form.refusal && <p className="artifact-refusal">{form.refusal}</p>}
     </form>
   );
 }
@@ -279,6 +280,7 @@ export function NewFolderDialog({
           </Button>
         </>
       }
+      outcome={<Refused>{form.refusal}</Refused>}
     >
       <NewFolderFields form={form} parent={parent} onSubmit={() => void create()} />
     </Modal>
@@ -335,11 +337,9 @@ export function RemoveFolderDialog({
           </Button>
         </>
       }
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>Everything in it moves up to {where}. Nothing is deleted, and nobody loses access.</p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }

@@ -33,10 +33,24 @@ type WorkingFor struct {
 	// none. A follow-up always pins them. Omitted only when nil (omitzero):
 	// an empty pin encodes as [], never as unpinned.
 	Grants *[]iam.Grant `json:"grants,omitzero"`
+	// WordsOf is, beside whom the work is for, the email thread of the outsider
+	// whose words it came with ([OutsiderOf]), or [WordsUntold], and "" for none. EMPTY
+	// FOR THE OUTSIDER'S OWN WORK, so whether an outsider's words came with any is
+	// [WorkingFor.OutsidersWords]' to answer.
+	WordsOf string `json:"words_of,omitempty"`
 }
 
-// said is whom w names, as a follow-up's brief tells the woken turn.
+// said is whom w names, and whose words the work came with, as a follow-up's
+// brief tells the woken turn.
 func (w *WorkingFor) said() string {
+	if of, came := w.OutsidersWords(); came && w.Kind != WorkingForOutsider {
+		return w.whom() + " " + wordsSaid(of)
+	}
+	return w.whom()
+}
+
+// whom is whom w names, as [WorkingFor.said] tells it.
+func (w *WorkingFor) whom() string {
 	switch {
 	case w != nil && w.Kind == WorkingForNobody:
 		return "That turn worked for nobody but this seat, so this one works for nobody either."

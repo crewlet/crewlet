@@ -192,6 +192,8 @@ type listParams struct {
 	Failed     *bool  `json:"failed,omitempty"`
 	Marked     bool   `json:"marked,omitempty"`
 
+	HideEmailActors bool `json:"hide_email_actors,omitempty"`
+
 	// FeedOnly is [store.ListQuery.FeedOnly]: the rows the activity feed
 	// carries, which every view merged with the live ring asks for.
 	FeedOnly bool `json:"feed_only,omitempty"`
@@ -208,6 +210,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
 		MeetID: q.MeetID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
 		Suspended: q.Suspended, Failed: q.Failed, Marked: q.Marked, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
+		HideEmailActors: q.HideEmailActors,
 	}
 }
 
@@ -219,6 +222,7 @@ func (p listParams) query() store.ListQuery {
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
 		MeetID: p.MeetID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
 		Suspended: p.Suspended, Failed: p.Failed, Marked: p.Marked, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
+		HideEmailActors: p.HideEmailActors,
 	}
 }
 

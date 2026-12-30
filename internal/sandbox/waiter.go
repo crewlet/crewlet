@@ -1460,10 +1460,8 @@ func announcementOf(run PendingRun, at time.Time, unreached bool) (types.Executo
 	}
 	// Carry the original trace so the completion turn nests under the turn
 	// that started the job rather than opening a root of its own.
-	announcement := events.New(completion, events.TraceContext{
-		TraceID: run.TraceID, ParentSpanID: run.SpanID,
-	})
-	announcement.Source, announcement.Timestamp = run.Role, at
+	announcement := run.event(completion)
+	announcement.Timestamp = at
 	return completion, announcement
 }
 

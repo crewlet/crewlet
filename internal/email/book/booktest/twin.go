@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -51,7 +52,7 @@ func (v view) Rows(p book.Pick) ([]book.Row, error) {
 	in := column(p)
 	for _, r := range v.rows {
 		//fixedwait:stated the clock of the book, which its caller sets
-		if in(r) && (p.Since.IsZero() || !r.At.Before(p.Since)) &&
+		if in(r) && (p.Since.IsZero() || !r.At.Before(p.Since)) && (len(p.Kinds) == 0 || slices.Contains(p.Kinds, r.Kind)) &&
 			(len(p.States) == 0 || slices.Contains(p.States, r.State)) && (len(p.Whos) == 0 || slices.Contains(p.Whos, r.Party.Who)) {
 			rows = append(rows, r)
 		}
@@ -103,22 +104,18 @@ func (v view) Due(s book.Span) ([]book.Row, error) {
 	return rows[:min(s.Most, len(rows))], nil
 }
 
-func (v view) Held(agent string) (company, its book.Places, err error) {
+func (v view) Held() (held []book.Places, err error) {
+	alike := map[book.Places]int{}
 	for _, r := range v.rows {
-		if !r.Holds() {
-			continue
-		}
-		places := []*book.Places{&company}
-		if r.Keys.Agent == agent {
-			places = append(places, &its)
-		}
-		for _, p := range places {
-			if p.All++; r.New {
-				p.New++
-			}
+		if r.Holds() {
+			alike[book.Places{Agent: r.Keys.Agent, New: r.New, Who: r.Party.Who}]++
 		}
 	}
-	return company, its, nil
+	for p, n := range alike {
+		p.Count = n
+		held = append(held, p)
+	}
+	return held, nil
 }
 
 func (v view) Counts(scope, name string) ([]book.Count, error) {
@@ -293,6 +290,18 @@ func (b *twin) Used(context.Context) ([]email.Used, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return book.Used(view{b}, b.limits())
+}
+
+func (b *twin) WayIn(context.Context) (last time.Time, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.rows {
+		//fixedwait:stated the clock of the book, which its caller sets
+		if r.SPF && r.At.After(last) {
+			last = r.At
+		}
+	}
+	return last, nil
 }
 
 func (b *twin) Delete(_ context.Context, f email.Filter) (int, error) {

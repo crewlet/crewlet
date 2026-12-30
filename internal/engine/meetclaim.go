@@ -281,6 +281,9 @@ func (h meetHolder) standing(ctx context.Context, seat, given string) (topic mee
 		topic, answer = h.joinedIn(ctx, seat, topic, run)
 		return topic, answer, true
 	}
+	if why := h.keptApart(ctx, seat, topic); why != "" {
+		return no(why)
+	}
 	topic = h.resumed(ctx, seat, topic, runs)
 	if why := h.e.meetMayStart(ctx, topic.conversation, seat); why != "" {
 		return no(why)
@@ -420,7 +423,7 @@ func sayRoomUnasked(ctx context.Context, seat string, err error) {
 
 // joined is the run of runs, the called seat's own, that the meet on topic is met in, by
 // what the engine finds ([meetHolder.near]) or by the seat's own word, given the turn it
-// named: the nearest that takes a message of the caller's now ([mayJoinFor]), which starts
+// named: the nearest that takes a message of the caller's now ([mayMeet]), which starts
 // nothing, else the nearest that goes on in the meet from a wait ([goesOnInMeet]). The
 // zero run is a seat busy on the work, its run there able to do neither: a second run of
 // the seat on the same work would duplicate it. found is false where no run is on it.
@@ -434,10 +437,10 @@ func (h meetHolder) joined(ctx context.Context, topic meetTopic, runs []sandbox.
 		near := h.near(ctx, topic, run)
 		// WHOMEVER IT WORKS FOR, AND UNDER WHICH PERMISSIONS, as a comment on
 		// that work joins it (ADR-3065): the message's header says both, and
-		// the run keeps its own. But an outsider's is met only for them, and
-		// keeps the seat busy for anybody else only on what it works on
-		// ([heldApart]).
-		mayJoin := mayJoinFor(runsFor(h.caller), runsFor(run))
+		// the run keeps its own. But an outsider's, or one their words came
+		// to, is met only for the same, and keeps the seat busy for anybody
+		// else only on what it works on ([heldApart]).
+		mayJoin := mayMeet(runsFor(h.caller), runsFor(run))
 		if near == sandbox.NotOnIt && run.TurnID != given || !mayJoin && near < sandbox.OnItsItem {
 			continue
 		}

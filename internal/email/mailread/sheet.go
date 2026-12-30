@@ -23,8 +23,9 @@ const maxBlanks = 40
 
 // sheet is a text as it is gathered from a part of the message.
 type sheet struct {
-	r     *reader
-	lines []line
+	r      *reader
+	lines  []line
+	length int // of the texts of all lines
 
 	now    []byte    // the line that is being written
 	blank  bool      // whether a blank is due before what comes next on it
@@ -166,6 +167,7 @@ func (s *sheet) newline() {
 func (s *sheet) add(l line) {
 	l.quote, l.old, l.gap = min(s.quote, maxQuote), s.old, s.gap
 	s.lines, s.gap = append(s.lines, l), false
+	s.length += len(l.text)
 }
 
 // lineEnd is a line end that the writer wrote. On an empty line it leaves one empty.
@@ -222,6 +224,10 @@ func (k SignKind) how() string {
 		return "off the page"
 	case SignSameColor:
 		return "in the color behind it"
+	case SignCovered:
+		return "covered"
+	case SignDeleted:
+		return "deleted"
 	case SignTagLetters:
 		return "invisible tag letters"
 	default:

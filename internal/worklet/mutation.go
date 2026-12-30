@@ -62,6 +62,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "TaskPatch.Verified", Path: []string{"mutation", "verified"}},
 	{Name: "TurnSpend.Gapped", Path: []string{"mutation", "spend", "gapped"}},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "WorkingFor.WordsOf", Path: []string{"working_for", "words_of"}},
+	{Name: "Snapshot.TitleFromOutside", Path: []string{"notify", "snapshot", "title_from_outside"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }
@@ -1205,6 +1207,12 @@ type Snapshot struct {
 	// NEVER THE APPLIER: the inbox derives `subject_key_collision` from the
 	// directory at read, so no row depends on it.
 	KeyCollision bool `json:"key_collision,omitempty"`
+
+	// TitleFromOutside says an agent wrote [Snapshot.Title] last at work that came with
+	// an outsider's words, whoever makes this change: it is no order of theirs
+	// ([types.ExternalNotification.SubjectFromOutside]). DERIVED BY THE WRITER AND READ
+	// BY THE PARSER ALONE, as [Snapshot.KeyCollision] is ([Writer.titled]).
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // Address is the reference that opens the task this wake points at: its key,

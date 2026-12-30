@@ -21,11 +21,14 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -183,7 +186,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
-	got := notice.Read(nil, fleet, nil, nil, nil, since.Add(notice.AlarmAfter))
+	got := notice.Read(nil, fleet, nil, nil, nil, nil, since.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindApplyLag)
 	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm), Alarm: "apply_lag",
 		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"},
@@ -936,5 +939,57 @@ func TestTheAdvisorNoticesNameTheClientsAMovedAddressLeftBehind(t *testing.T) {
 	if m := moved(got); len(m) != 0 || !slices.Contains(got.Unread, UnreadOAuthGrants) {
 		t.Errorf("with the grants unread the notices are %+v (unread %v), want none and %q named",
 			m, got.Unread, UnreadOAuthGrants)
+	}
+}
+
+// emailBudgets is the budgets of a company's emails, or the failure to read them.
+type emailBudgets struct {
+	budgets []engine.EmailBudget
+	err     error
+}
+
+func (emailBudgets) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState{}, nil
+}
+func (b emailBudgets) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
+	return b.budgets, b.err
+}
+
+// A SPENT EMAIL BUDGET TELLS THE ADMINISTRATORS while its window lasts, whichever part of it is used
+// up, and the largest such part alone. One that has room left says nothing. Emails that cannot be read
+// are named `emails`, never answered as nothing spent.
+//
+// Mutation: tell one that is nearly used up, leave out a part, tell the smaller one of two, or swallow
+// the error.
+func TestASpentEmailBudgetTellsTheAdmins(t *testing.T) {
+	t.Parallel()
+	answer := func(b emailBudgets) (spent []notice.Notice, unread bool) {
+		t.Helper()
+		got, _ := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{}, Email: b}.platformNotices(t.Context())
+		return slices.DeleteFunc(got.Notices, func(n notice.Notice) bool { return n.Class != notice.ClassEmailBudgetSpent }),
+			slices.Contains(got.Unread, UnreadEmails)
+	}
+	room := func(left int, state types.BudgetState) engine.EmailRoom {
+		return engine.EmailRoom{Used: 10 - left, Limit: 10, Left: left, State: state}
+	}
+	ends := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	of := func(agent, counts string, all, outsiders, newWriters engine.EmailRoom) engine.EmailBudget {
+		return engine.EmailBudget{Agent: agent, Counts: counts, Period: period.Day, ResetsAt: ends, EmailRoom: all, Setting: "x",
+			Shares: []engine.EmailShare{{Of: "outsiders", EmailRoom: outsiders}, {Of: "new", EmailRoom: newWriters}}}
+	}
+	ok, near, none := room(9, types.BudgetOK), room(1, types.BudgetNear), room(0, types.BudgetRefusing)
+	spent, unread := answer(emailBudgets{budgets: []engine.EmailBudget{of("", "received", none, none, none), of("", "sent", near, near, ok),
+		of("ben", "received", near, none, none), of("maya", "sent", near, near, none), of("kim", "received", ok, ok, ok)}})
+	var said []string
+	for _, n := range spent {
+		said = append(said, n.Subject.Seat+"/"+n.Subject.Name+": "+n.Title)
+	}
+	if want := []string{"/received-day-2026-12-29: No more emails come in today",
+		"maya/new-sent-day-2026-12-29-maya: No more emails from new writers come in for maya today",
+		"ben/outsiders-received-day-2026-12-29-ben: No more emails from outsiders come in for ben today"}; !slices.Equal(said, want) || unread {
+		t.Errorf("the notices are %q (the emails unread: %t), want %q", said, unread, want)
+	}
+	if spent, unread := answer(emailBudgets{err: errors.New("the store blinked")}); len(spent) != 0 || !unread {
+		t.Errorf("with the emails unread the notices are %+v and %q is named: %t, want none and named", spent, UnreadEmails, unread)
 	}
 }

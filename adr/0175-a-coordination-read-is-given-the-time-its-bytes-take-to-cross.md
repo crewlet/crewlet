@@ -467,14 +467,14 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,698 bytes, its key ids at most 4 KiB of them |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,736 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
-| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 11,408 bytes |
+| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,090 bytes |
 | how far the node is with the record of where the company's files are, and why it can't use a store that this names, at most 3 | `files_status.<node>` | 1,800 bytes |
 
 The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
@@ -528,7 +528,7 @@ fit.
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
-| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (512), its widest naming two runs that left a message unanswered, 431 bytes, or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
+| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (512), its widest naming two runs that left a message unanswered, 431 bytes, a seen-through mark of `coord.MaxSeenMarkBytes` (128), or a seat's runs that are over, at most `coord.MaxRunsOver` (32) of them, each two instants beside whose words it had, `coord.MaxRunOverWordsBytes` (64), 5,237 bytes |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
 | claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |

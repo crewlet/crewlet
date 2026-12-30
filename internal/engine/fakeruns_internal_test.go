@@ -117,17 +117,7 @@ func rigRuns(t *testing.T, e *Engine, play fakePlayer) *runRig {
 // engine does with a store's answer.
 func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakePlayer) *runRig {
 	t.Helper()
-	server := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(server.Close)
-	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
-		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
-	})
-	// Every bridge route, as internal/api's mountBridge mounts them.
-	mux := http.NewServeMux()
-	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
-	mux.Handle(mcpbridge.ServerPattern, bridge.Handler())
-	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())
-	server.Config.Handler = mux
+	bridge := servedBridge(t)
 	e.bridge = bridge
 
 	providers := make(map[sandbox.Placement]sandbox.Provider, len(sandbox.Placements))
@@ -165,6 +155,23 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 		rig.runners[name] = r.(*sandbox.FakeRunner)
 	}
 	return rig
+}
+
+// servedBridge is a bridge on a listener of its own.
+func servedBridge(t *testing.T) *mcpbridge.Bridge {
+	t.Helper()
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
+	})
+	// Every bridge route, as internal/api's mountBridge mounts them.
+	mux := http.NewServeMux()
+	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
+	mux.Handle(mcpbridge.ServerPattern, bridge.Handler())
+	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())
+	server.Config.Handler = mux
+	return bridge
 }
 
 // withRunReadings gives a hand-built engine the readings of its runs every

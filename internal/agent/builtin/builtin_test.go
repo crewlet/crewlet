@@ -64,7 +64,7 @@ func turnFor(t *testing.T, handle string) *turnctx.Turn {
 	if seat == nil {
 		t.Fatalf("no seat %q", handle)
 	}
-	return &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: seat, Org: o}
+	return &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: seat, Org: o, OutsideWords: turnctx.NewOutsideWords()}
 }
 
 // registered builds one tool through the real registration path, under the
@@ -109,6 +109,10 @@ func gated(deps builtin.Deps) builtin.Deps {
 	// clock where it set one; a case about an unset one registers ungated.
 	if deps.Work.Fleet.IsZero() {
 		deps.Work.Fleet = fleettime.New(deps.Work.Now, nil)
+	}
+	// A RUN THAT HOLDS NO EMAIL, for a case that is about none.
+	if deps.Emails.Holds == nil {
+		deps.Emails.Holds = new(heldRows).holds
 	}
 	// THE COMPOSER A FAMILY'S CASE WIRED, handed to the registry as a seat's
 	// registry is handed one (internal/engine's equip), so the gate binds the
@@ -410,10 +414,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ScheduleFollowUpTool: false,
 		builtin.ListFollowUpsTool:    false,
 		builtin.CancelFollowUpTool:   false,
-		// AND ITS OWN EMAIL: an answer is read by whoever wrote, that none comes by
-		// nobody, and its address for a site by the agent alone.
+		// AND ITS OWN EMAIL: what it writes is read by whom it goes to, that no answer
+		// comes by nobody, and its address for a site by the agent alone.
 		builtin.SendEmailTool:   true,
 		builtin.ReadEmailTool:   false,
+		builtin.ListEmailsTool:  false,
 		builtin.CloseEmailTool:  false,
 		builtin.SignUpEmailTool: false,
 	}
@@ -666,8 +671,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 		Sessions: newKeptSessions(t).deps(),
 		// AND ITS OWN FOLLOW-UPS, the three tools over one book.
 		FollowUps: (&followUpLedger{}).deps(),
-		// AND ITS OWN EMAIL, over a book that holds none.
-		Email: emailDepsOver(&shelf{}),
+		// AND ITS OWN EMAIL, over a book that holds none, and where a run says that it holds some.
+		Email: emailDepsOver(&shelf{}), Emails: emailPastOver(&heldRows{}),
 	}
 }
 

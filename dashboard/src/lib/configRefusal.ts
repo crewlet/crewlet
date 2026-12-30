@@ -31,6 +31,8 @@ export interface RefusalWords {
   readonly message: string;
   /** Reading the document again is the way forward. */
   readonly reload: boolean;
+  /** The answer to a write was lost, so nobody can say that nothing was saved. */
+  readonly unconfirmed?: true;
   /** A feature the company's plan withholds: the plan page to ask for it on. */
   readonly planPage?: string;
 }
@@ -45,13 +47,21 @@ export function problemWords(problem: Pick<ConfigProblem, "path" | "message" | "
 }
 
 /**
- * What a refusal says. `reread` is the sentence a conflict ends with, in the
+ * What was asked of the engine: a `read` that opens a form, a `check` a save makes before it
+ * writes (its own read and its dry run), or the `write`. ONLY THE WRITE may have landed where
+ * its answer was lost: the others store nothing, whoever answered.
+ */
+export type Asked = "read" | "check" | "write";
+
+/**
+ * What a refusal of `asked` says. `reread` is the sentence a conflict ends with, in the
  * screen's own words for what it draws ("Reload to see the limits as they
  * are now.").
  */
 export function configRefusalWords(
   refusal: ConfigRefusal | { readonly kind: "none" },
   reread: string,
+  asked: Asked,
 ): RefusalWords {
   switch (refusal.kind) {
     case "guarded":
@@ -73,6 +83,15 @@ export function configRefusalWords(
       // stored, and that waiting clears it.
       return { message: refusal.detail, reload: false };
     case "unsettled":
+      if (asked === "read") {
+        return { message: `${unsettledSentence(refusal)} Reload to try again.`, reload: true };
+      }
+      if (asked === "check") {
+        return {
+          message: `${unsettledSentence(refusal)} Nothing was saved. Try again.`,
+          reload: false,
+        };
+      }
       // A WRITE THAT STORED ITS REVISION and lost the answer to its
       // activation names it: sending the change again would make a second
       // revision over it if it landed, so the sentence says how to look.
@@ -84,11 +103,13 @@ export function configRefusalWords(
             "Reload",
           ),
           reload: true,
+          unconfirmed: true,
         };
       }
       return {
         message: `${unsettledSentence(refusal)} The change may or may not have landed. Reload before trying again.`,
         reload: true,
+        unconfirmed: true,
       };
     case "none":
       return { message: "No company is configured yet.", reload: false };

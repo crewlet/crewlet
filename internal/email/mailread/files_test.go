@@ -536,7 +536,7 @@ func TestTheCopyHasTheTextOfFiles(t *testing.T) {
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\nhi"},
 		{"a text that ends in letters nobody sees", "a.txt", "one\n" + tags("x"), "\u27e6file 1, 8 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\none\n\n\u27e6hidden, invisible tag letters: x\u27e7"},
-		{"a document", "a.pdf", "%PDF-1.7", "\u27e6file 1, 8 bytes, a document, by its content application/pdf, not read\u27e7 a.pdf (application/octet-stream)" +
+		{"a document", "a.pdf", "%PDF-1.7", "\u27e6file 1, 8 bytes, a document, by its content application/pdf, not read because it is broken\u27e7 a.pdf (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file."},
 		{"an archive", "a.zip", string(zipOf(t, map[string]string{"b.exe": "x"})),
 			"\u27e6file 1, 132 bytes, an archive with a program in it, by its content application/zip, not read\u27e7 a.zip (application/octet-stream), in it b.exe" +
@@ -584,23 +584,25 @@ func TestEachKindOfFileIsSaid(t *testing.T) {
 		return string(zipOf(t, map[string]string{"word/document.xml": "", name: data}))
 	}
 	const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	for _, c := range []struct{ data, about string }{
-		{"\x89PNG\r\n\x1a\n", "a picture, by its content image/png"},
-		{"%PDF-1.7", "a document, by its content application/pdf"},
-		{"%PDF-1.7 /Encrypt", "an encrypted document, by its content application/pdf"},
-		{"\x7fELF\x02", "a program, by its content application/x-elf"},
-		{"#!/bin/sh", "a script, by its content text/x-shellscript"},
-		{"\x00\x01", "a file of an unknown kind"},
-		{oleOf("WordDocument", "_VBA_PROJECT"), "an office file with macros, by its content application/msword"},
-		{word("a.txt", "x"), "a document, by its content " + docx},
-		{word("word/vbaProject.bin", "x"), "an office file with macros, by its content " + docx},
-		{word("a.exe", "x"), "a file with a program in it, by its content " + docx},
-		{"\x1f\x8b\x08", "an archive, by its content application/gzip, which could not be looked through"},
-		{zipped("a.txt", "x"), "an archive, by its content application/zip"},
-		{zipped("a.js", "x"), "an archive with a script in it, by its content application/zip"},
-		{zipped("a.docm", word("word/vbaProject.bin", "x")), "an archive with an office file with macros in it, by its content application/zip"},
+	for _, c := range []struct{ data, about, because string }{
+		{"\x89PNG\r\n\x1a\n", "a picture, by its content image/png", ""},
+		{"%PDF-1.7", "a document, by its content application/pdf", " because it is broken"},
+		{"%PDF-1.7 /Encrypt", "an encrypted document, by its content application/pdf", " because it is broken"},
+		{"\x7fELF\x02", "a program, by its content application/x-elf", ""},
+		{"#!/bin/sh", "a script, by its content text/x-shellscript", ""},
+		{"\x00\x01", "a file of an unknown kind", ""},
+		{oleOf("WordDocument"), "a document, by its content application/msword", " because nothing here reads its format"},
+		{oleOf("EncryptedPackage"), "an encrypted document, by its content application/x-ole-storage", ""},
+		{oleOf("WordDocument", "_VBA_PROJECT"), "an office file with macros, by its content application/msword", ""},
+		{word("a.txt", "x"), "a document, by its content " + docx, " because it is broken"},
+		{word("word/vbaProject.bin", "x"), "an office file with macros, by its content " + docx, ""},
+		{word("a.exe", "x"), "a file with a program in it, by its content " + docx, ""},
+		{"\x1f\x8b\x08", "an archive, by its content application/gzip, which could not be looked through", ""},
+		{zipped("a.txt", "x"), "an archive, by its content application/zip", ""},
+		{zipped("a.js", "x"), "an archive with a script in it, by its content application/zip", ""},
+		{zipped("a.docm", word("word/vbaProject.bin", "x")), "an archive with an office file with macros in it, by its content application/zip", ""},
 	} {
-		if _, m := readFile(t, "a", c.data); !strings.Contains(m.Text, fmt.Sprintf("\u27e6file 1, %d bytes, %s, not read\u27e7 a (application/octet-stream)", len(c.data), c.about)) {
+		if _, m := readFile(t, "a", c.data); !strings.Contains(m.Text, fmt.Sprintf("\u27e6file 1, %d bytes, %s, not read%s\u27e7 a (application/octet-stream)", len(c.data), c.about, c.because)) {
 			t.Errorf("it is not said to be %s:\n%s", c.about, m.Text)
 		}
 	}

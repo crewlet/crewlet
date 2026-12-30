@@ -10,7 +10,9 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/named"
 )
 
@@ -48,6 +50,11 @@ type Envelope struct {
 	// listed a namesake's events as this seat's. Empty for an event about no
 	// seat.
 	AgentID string `json:"agent_id,omitempty"`
+
+	// Emails is what the event's turn held of its agent's emails
+	// ([events.Event.Emails]): whoever may not read those is shown the
+	// event without its words ([Envelope.WithoutEmailWords]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// MeetID is the meet the event belongs to: the store's promoted `meet_id`,
 	// read by the same rule as AgentID and for its reason, so a meet's page
@@ -90,8 +97,25 @@ type FeedRow struct {
 	Failed       bool        `json:"failed"`
 	// AgentID is [Envelope.AgentID], carried onto the payload-free row.
 	AgentID string `json:"agent_id,omitempty"`
+	// Emails is [Envelope.Emails], and what a reader without the right to them
+	// is shown is [FeedRow.WithoutEmailWords].
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 	// MeetID is the meet the event belongs to: see [Envelope.MeetID].
 	MeetID string `json:"meet_id,omitempty"`
+}
+
+// WithoutEmailWords is the event for a reader who may not read the emails its turn held: what happened, when
+// and at what cost, and none of its words ([types.WithoutEmailWords]).
+func (e Envelope) WithoutEmailWords() Envelope {
+	e.Summary, e.Refs, e.Actor = events.Title(e.Type), nil, e.Source
+	e.Payload = types.FieldsWithoutEmailWords(e.Payload)
+	return e
+}
+
+// WithoutEmailWords is [Envelope.WithoutEmailWords] of the row that a feed lists of the event.
+func (r FeedRow) WithoutEmailWords() FeedRow {
+	r.Summary, r.Refs, r.Actor = events.Title(r.Type), nil, r.Source
+	return r
 }
 
 // WebhookTopic is the topic a webhook delivery's envelope and feed row name.
@@ -120,11 +144,15 @@ type ErrorInfo struct {
 	// Detail is the failure in its own words, which [MaskCall],
 	// [Overlay.For] and [MaskRow] leave out for a reader without
 	// [Reach.Config].
-	Detail  string `json:"detail,omitempty"`
-	Phase   string `json:"phase"`
-	TurnID  string `json:"turn_id"`
-	At      string `json:"at"`
-	EventID string `json:"event_id"`
+	Detail string `json:"detail,omitempty"`
+	// Emails is what the turn that failed held of its agent's emails: what a
+	// harness wrote as it died can quote them, so without [Reach.Emails] its
+	// first line ([types.ReasonLine]) is all that is left of Detail.
+	Emails  executorkeep.EmailHeld `json:"emails,omitempty"`
+	Phase   string                 `json:"phase"`
+	TurnID  string                 `json:"turn_id"`
+	At      string                 `json:"at"`
+	EventID string                 `json:"event_id"`
 }
 
 // LiveCall is the in-flight LLM call: the latest progress round, or the
@@ -260,6 +288,11 @@ type LiveCall struct {
 	// the input, never an addition to it.
 	CacheReadTokens  int `json:"cache_read_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
+
+	// Emails is what the call's turn holds of its agent's emails, as its newest
+	// frame says it: the call's body is then shown by the right to those too
+	// ([Reach.Emails]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// WorkItem is the item the turn is charged to, when it is on one — the
 	// same `{backend, id, key, project}` the turn's start named.
@@ -568,6 +601,10 @@ type ExecutorEntry struct {
 	// from the durable run record; an entry built from the events alone
 	// holds none until the next reconcile reads it.
 	AudienceHandles []string `json:"-"`
+
+	// Emails is what the run holds of its agent's emails, which its body is
+	// then shown by the right to as well ([Reach.Emails]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// BodyWithheld is whether this entry reached its reader without what
 	// the run was asked, and the question it parked on, because neither is

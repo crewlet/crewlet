@@ -506,7 +506,15 @@ function RemoveRuleDialog({
         </>
       }
       outcome={
-        <SettingWriteStatus write={write} unchanged="Already removed." onReload={onReload} />
+        <SettingWriteStatus
+          write={write}
+          unchanged="Already removed."
+          // THE QUESTION IS ABOUT THE RULE AS IT WAS, so a reload leaves it for the page.
+          onReload={() => {
+            onReload();
+            onClose();
+          }}
+        />
       }
     >
       <p className="t-body" style={{ margin: 0 }}>

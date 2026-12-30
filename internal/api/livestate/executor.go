@@ -166,6 +166,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			Model:       str(payload, "model"),
 			SandboxID:   str(payload, "sandbox_id"),
 			Task:        str(payload, "task"),
+			Emails:      env.Emails,
 			Status:      ExecutorRunning,
 			StartedAt:   env.Timestamp,
 			WorkItem:    workItemOf(payload),
@@ -201,6 +202,8 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			s.executors[turnID] = held
 		}
 		held.seen = s.clock()
+		// WHAT THE RUN READ SINCE ITS LAUNCH, which its question can quote.
+		held.entry.Emails = held.entry.Emails.With(env.Emails)
 		// A QUESTION PUT WHILE THE RUN IS HELD OPEN leaves it running, its box
 		// working: a person is still asked, and nothing is paused (ADR-0213).
 		putHeld := flag(payload, "held")
@@ -230,8 +233,10 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 	return endUnheld
 }
 
-// keepQuestion puts on e the question before's run asked, as its person still has it.
+// keepQuestion puts on e the question before's run asked, as its person still has it, and what the
+// run held of its agent's emails as it asked, which the question can quote.
 func (e *ExecutorEntry) keepQuestion(before ExecutorEntry) {
+	e.Emails = e.Emails.With(before.Emails)
 	e.Question, e.QuestionContext, e.Decision = before.Question, before.QuestionContext, before.Decision
 	e.Questions, e.Audience, e.AudienceHandles = before.Questions, before.Audience, before.AudienceHandles
 	e.QuestionWaits, e.AskedIn = before.QuestionWaits, before.AskedIn

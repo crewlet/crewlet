@@ -114,6 +114,29 @@ func TestWhatTheEngineTellsOfAnItemIsForWhoeverTheItemIsFor(t *testing.T) {
 	}
 }
 
+// WHAT THE ENGINE TELLS OF AN ITEM THAT IS NOBODY'S STILL SAYS WHOSE WORDS ARE ON IT (ADR-0109): the engine
+// filed it, nobody holds it, and swe wrote on it at work for an outsider, or at its own with their words. Told
+// for nobody, whoever hears of it would work on those words as the company's own.
+//
+// Mutation: tell it for nobody where no seat holds it.
+func TestWhatTheEngineTellsOfNobodysItemSaysWhoseWordsAreOnIt(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	engine, title := r.writer.As("node-a", worklet.AuthorSystem, worklet.Provenance{}), "send the figures"
+	for id, whom := range map[string]*types.WorkingFor{"theirs": outsiderOne, "with-words": withWordsOf("swe", outsiderOne), "ours": nil} {
+		r.fileAs(engine, id, "")
+		r.move(r.writing("swe", whom), "op-title-"+id, id, worklet.TaskPatch{Title: &title}, worklet.ChangeFields)
+		if _, err := engine.RecordFlow(t.Context(), "op-quiet-"+id, worklet.FlowRecord{ID: "flow-" + id, Task: id,
+			State: worklet.FlowStuck, Since: &r.at, Notice: worklet.FlowToldLead, Told: "lin"}); err != nil {
+			t.Fatalf("tell of %s: %v", id, err)
+		}
+		r.drain()
+		if told := r.engineTold(id); !reflect.DeepEqual(told, whom) {
+			t.Errorf("%s: the engine tells of it for %+v, want %+v", id, told, whom)
+		}
+	}
+}
+
 // A REMOVED SEAT'S ITEM IS ITS LEAD'S FOR WHOEVER IT IS FOR, and one notice of several items
 // left unassigned, each for whomever, is for nobody: a turn worked for one of them would
 // hand the others' work on in that one's name.

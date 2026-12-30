@@ -10,6 +10,7 @@ import { ToastProvider } from "@crewlethq/ui";
 
 import type { DelegatedAct } from "~/contract/delegated.ts";
 import type { GrowthCard } from "~/contract/growth.ts";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { answerHeldCall, readHeldCall } from "~/lib/heldCall.ts";
 import { RestError } from "~/protocol/index.ts";
@@ -286,4 +287,24 @@ test("a call read again after a refused answer waits out a wait the engine named
   await afterMicrotasks();
   expect(readHeldCall).toHaveBeenCalledTimes(4);
   expect(screen.getAllByText(/moved since the agent asked/).length).toBeGreaterThan(0);
+});
+
+// ASK CREWLET READS NO EMAIL, and the card of a call that a run holding one
+// wants to make can repeat it. A decision row opens the card in a dialog, which
+// is drawn outside the row, so the dialog is marked itself.
+// Mutation: open the card from its buttons without the mark.
+test("the card of a call out of an email is told to its person and not to Ask Crewlet", async () => {
+  for (const emails of ["written", undefined]) {
+    render(
+      <ToastProvider>
+        <HeldCallButtons id="h1" seat="growth" act="spend" emails={emails} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Review and decide" }));
+    expect(await screen.findByText("Raise the daily budget")).toBeTruthy();
+    const told = JSON.stringify(buildPageView(document.body));
+    expect(told.includes("Raise the daily budget"), told).toBe(!emails);
+    expect(told).toContain("An agent asks");
+    cleanup();
+  }
 });

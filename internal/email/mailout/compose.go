@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -20,10 +18,6 @@ import (
 // MaxText is how long an agent's words may be, in bytes. The check reads all of them, and
 // this is as much as it reads of an email that came in (internal/email/mailread).
 const MaxText = 100 << 10
-
-// maxSubject is how much of a subject goes out, in bytes: a quarter of what a header line
-// may hold (RFC 5322 section 2.1.1), and more than a mail program shows.
-const maxSubject = 255
 
 // House is the company an email leaves, as far as the email says something of it.
 type House struct {
@@ -43,17 +37,18 @@ type House struct {
 
 // Compose makes the finished email of what an agent wrote, before it is signed: the same
 // bytes each time for the same email. Of m it takes the id ([email.MessageID] says which one
-// that is), the agent, the kind, the receiver, the date, the subject, which in a thread is the
-// other side's, and in Refers the messages of the thread before it, the one that it answers
-// last. An error says what of these is missing or can't be used, and repeats nothing that
-// anybody wrote.
+// that is), the agent, the kind, the receiver, the date, the subject, which in an answer is the
+// other side's and otherwise has the form that it leaves in ([mailtext.OneLine]), and in Refers the
+// messages of the thread before it, the one that it answers last. text has that form too
+// ([mailtext.PlainText]). Of a fixed sentence's subject it takes nothing. An error says what of these is
+// missing or can't be used, and repeats nothing that anybody wrote.
 func Compose(h House, m email.Message, text string) ([]byte, error) {
 	from, err := email.Address(m.Agent, h.Domain)
 	if err != nil {
 		return nil, fmt.Errorf("mailout: the address of the agent that writes: %w", err)
 	}
-	company, subject := oneLine(h.Company), subjectOf(m)
-	text = plainText(text)
+	company := mailtext.OneLine(h.Company)
+	subject := subjectOf(company, m)
 	switch {
 	case !slices.Contains([]email.Kind{email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague}, m.Kind):
 		return nil, errors.New("mailout: this is no kind of email that goes out")
@@ -63,14 +58,19 @@ func Compose(h House, m email.Message, text string) ([]byte, error) {
 		return nil, errors.New("mailout: the email has no receiver")
 	case company == "":
 		return nil, errors.New("mailout: House.Company is empty, and every email says whose agent wrote it")
-	case subject == "" || text == "":
+	case subject == "" || mailtext.PlainText(text) == "":
 		return nil, errors.New("mailout: the email has no subject or no text")
+	// ITS CHECK READS BOTH AS THEY ARE HANDED OVER, and has to read what leaves.
+	case m.Kind != email.KindAnswer && m.Kind != email.KindSentence && subject != m.Subject:
+		return nil, errors.New("mailout: the subject would leave in another form than it was given in")
+	case text != mailtext.PlainText(text):
+		return nil, errors.New("mailout: the text would leave in another form than it was given in")
 	case len(text) > MaxText:
 		return nil, fmt.Errorf("mailout: the text has %d bytes, and at most %d go out", len(text), MaxText)
 	}
 	name := m.Agent
 	if h.Agent != nil {
-		if called := oneLine(h.Agent(m.Agent)); called != "" {
+		if called := mailtext.OneLine(h.Agent(m.Agent)); called != "" {
 			name = called
 		}
 	}
@@ -95,7 +95,7 @@ func Compose(h House, m email.Message, text string) ([]byte, error) {
 	out.WriteString("\r\n")
 
 	text = "I am an AI agent of " + strings.TrimSuffix(company, ".") + ".\n\n" + text + "\n"
-	if footer := plainText(h.Footer); footer != "" {
+	if footer := mailtext.PlainText(h.Footer); footer != "" {
 		text += "\n-- \n" + footer + "\n"
 	}
 	quotedPrintable(&out, text)
@@ -129,15 +129,18 @@ func Envelope(server string, m email.Message) smtptalk.Delivery {
 	return d
 }
 
-// subjectOf is what the Subject line of m says. One in a thread begins as a mail program
-// begins an answer, since some keep a thread together by its subject too.
-func subjectOf(m email.Message) string {
-	subject := oneLine(m.Subject)
-	inThread := m.Kind == email.KindAnswer || m.Kind == email.KindSentence
-	if inThread && !strings.HasPrefix(strings.ToLower(subject), "re:") {
+// subjectOf is what the Subject line of m says. An answer's begins as a mail program begins one, since
+// some keep a thread together by its subject too. THE FIXED SENTENCE HAS THE ENGINE'S OWN: it leaves
+// without a check, so there is no word in it that somebody outside wrote.
+func subjectOf(company string, m email.Message) string {
+	subject := mailtext.OneLine(m.Subject)
+	switch {
+	case m.Kind == email.KindSentence:
+		subject = "Your email to " + company
+	case m.Kind == email.KindAnswer && !strings.HasPrefix(strings.ToLower(subject), "re:"):
 		subject = strings.TrimSpace("Re: " + subject)
 	}
-	return textcut.Within(subject, maxSubject)
+	return textcut.Within(subject, mailtext.MaxSubject)
 }
 
 // maxThread is how long a header line that names the thread may be, once it is unfolded (RFC
@@ -174,38 +177,4 @@ func thread(ids []string) []string {
 // isID is whether id can stand between the brackets of a message id. A stranger wrote it.
 func isID(id string) bool {
 	return id != "" && isPlain(id) && !strings.ContainsAny(id, " <>")
-}
-
-// oneLine is text on one line, with one blank for each line end, control character and
-// run of blanks in it.
-func oneLine(text string) string {
-	return strings.Join(strings.FieldsFunc(legible(text), func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}), " ")
-}
-
-// plainText is text as an email has it: a line ends in an LF, no blank line stands before
-// the first or behind the last, and control characters are left out.
-func plainText(text string) string {
-	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return -1
-		}
-		return r
-	}, strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(legible(text)))
-	return strings.TrimRightFunc(strings.TrimLeft(text, "\n"), unicode.IsSpace)
-}
-
-// legible is text with a sign that says so for what is no character in it, and without the
-// signs that nobody sees and nothing needs: they could carry past everybody's eyes what the
-// agent knows.
-func legible(text string) string {
-	var before rune
-	return strings.Map(func(r rune) rune {
-		needless := mailtext.IsUnseen(r) && !mailtext.IsNeeded(before, r)
-		if before = r; needless {
-			return -1
-		}
-		return r
-	}, strings.ToValidUTF8(text, string(utf8.RuneError)))
 }

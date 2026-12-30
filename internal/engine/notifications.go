@@ -254,7 +254,7 @@ func (e *Engine) connectedChats(ctx context.Context, c *Company) []*connection.C
 			continue
 		}
 		out = append(out, connection.NewChat(conn,
-			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)}))
+			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name), Email: c.Config.EmailOn()}))
 	}
 	return out
 }
@@ -466,6 +466,8 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		Parsers:   parsers,
 		Valve:     e.notifyValve(),
 		RateLimit: e.notificationRateLimit(c),
+		// Whose words an agent's work had as it wrote in a vendor's app (wordsbetween.go).
+		WordsBetween: e.wordsBetween,
 		// The config posture: a shedding node PARKS inbound deliveries rather
 		// than routing against a company it is unsure of. Nil admits everything
 		// (a single node, or no control plane yet).

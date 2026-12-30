@@ -21,15 +21,18 @@ import (
 // THE ENGINE OPENS NO EMAIL ITSELF, AND LISTENS TO NO MAIL SERVER (ADR-3915). What reads an
 // email, its header lines alone too, and what talks with another server is called by the
 // processes of this package, behind their walls, and nowhere else in the module. Whoever reads
-// an email that Crewlet wrote itself belongs on the list.
+// an email that Crewlet wrote itself belongs on the list, and so does whoever logs in at the
+// company's relay, since no such process may have the password.
 func TestNobodyElseOpensAnEmail(t *testing.T) {
 	opens := map[string][]string{"internal/email/mailproof": {"Check"}, "internal/email/mailread": {"Read"}, "internal/email/mailtext": {"ReadHeader", "SplitHeader"},
-		"internal/email/smtptalk": {"Server", "Deliver", "Greet"}}
+		"internal/email/smtptalk": {"Server", "Deliver", "Greet", "LogIn"}}
 	want := []string{
+		"internal/email/mailout/relay.go calls smtptalk.LogIn",      // at the server that the company's own settings name, up to the login
 		"internal/email/mailout/sign.go calls mailtext.SplitHeader", // of an email that Crewlet has composed
 		"internal/email/mailproof/mailproof.go calls mailtext.ReadHeader", "internal/email/mailproof/mailproof.go calls mailtext.SplitHeader",
 		"internal/email/mailread/mime.go calls mailtext.ReadHeader",
-		"internal/email/mailready/proof.go calls mailproof.Check", // of an email that Crewlet has written
+		"internal/email/mailread/notice.go calls mailtext.ReadHeader", // for [mailread.Read] alone, of the lines in a notice
+		"internal/email/mailready/proof.go calls mailproof.Check",     // of an email that Crewlet has written
 		"internal/email/mailserver/deliver.go calls smtptalk.Deliver", "internal/email/mailserver/deliver.go calls smtptalk.Greet",
 		"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/proof.go calls mailtext.ReadHeader",
 		"internal/email/mailserver/reading.go calls mailread.Read",

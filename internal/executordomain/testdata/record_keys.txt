@@ -181,6 +181,9 @@ executorkeep.BoxRelease setup_changed
 executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
+executorkeep.EmailHeld email
+executorkeep.EmailHeld site
+executorkeep.EmailHeld written
 executorkeep.Ending.blocked_on
 executorkeep.Ending.completed_work
 executorkeep.Ending.decision
@@ -385,6 +388,8 @@ statelog.RowStood.generation
 statelog.RowStood.seq
 statelog.RowStood.stored_at
 statelog.RowStood.stream_created_at
+types.Asked.order
+types.Asked.proposed
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id

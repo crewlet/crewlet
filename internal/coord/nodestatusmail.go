@@ -10,8 +10,7 @@ import (
 // tests stand and whether it takes email.
 //
 // EVERY NODE WRITES ONE, also in a company without email, so that a node whose record has
-// none is known for a build that knows nothing of email. It carries what is so and never
-// when it was last looked at: a row is written again whenever its bytes change.
+// none is known for a build that knows nothing of email.
 type MailStatus struct {
 	// Carries is what this node's build can do with the work an email starts, which may
 	// reach any node of the fleet: 0 is nothing. A mail server opens only while every live
@@ -25,7 +24,15 @@ type MailStatus struct {
 	//fleettime:local it says when to a person, and nobody judges by it
 	Since time.Time `json:"since,omitzero"`
 
-	// Address is what it sends from, empty where that isn't known.
+	// Works is whether it works on the emails that were taken, behind a shut door too: it hands them to
+	// their agents, and has what those write checked and sent. Sends is whether what they write leaves from
+	// here now. ONLY THE NODE ITSELF CAN SAY EITHER: a test that can't tell holds everything back until each
+	// has once said yes, and nothing after that, but where no DNS server answers.
+	Works bool `json:"works,omitempty"`
+	Sends bool `json:"sends,omitempty"`
+
+	// Address is its public IPv4 address, from which it sends where the company has no relay.
+	// Empty where that isn't known.
 	Address string `json:"address,omitempty"`
 
 	// Tests is what each of its tests found, in the order they are run, none while email is
@@ -42,7 +49,8 @@ const (
 	MailOff MailState = "off"
 	// MailShut: its tests haven't all said yes, or one that must hold said no since.
 	MailShut MailState = "shut"
-	// MailOpen: it takes email.
+	// MailOpen: its port is open. It takes email while the mail server's name leads to it, it can tell who
+	// wrote it, can check it and has room, as its tests say.
 	MailOpen MailState = "open"
 )
 
@@ -59,6 +67,11 @@ type MailTest struct {
 	// Said is what was found, and for a no what to do about it, in sentences for a
 	// person. The engine's own words: nothing a stranger wrote stands in it.
 	Said string `json:"said,omitempty"`
+	// Asked is when it was last asked, to the second. A test asked again that found the same is no
+	// reason to write the row, which is written again within [ReconcileInterval] anyway: so this
+	// is at most that much behind.
+	//fleettime:local it says when to a person, and nobody judges by it
+	Asked time.Time `json:"asked,omitzero"`
 }
 
 // MailAnswer is a test's answer.
@@ -78,7 +91,7 @@ var MailAnswers = []MailAnswer{MailYes, MailNo, MailCantTell}
 func (a MailAnswer) Valid() bool { return slices.Contains(MailAnswers, a) }
 
 // Bounds on a node's mail row. MaxMailTests of them, each with MaxMailSaidBytes, a few
-// sentences as [MaxMCPErrorBytes] gives a server's failure, are 11,408 bytes at their widest,
+// sentences as [MaxMCPErrorBytes] gives a server's failure, are 12,090 bytes at their widest,
 // within [MaxNodeStatusRowBytes]. MaxMailWordBytes holds every state and answer with room for
 // a test's name, and MaxMailAddressBytes an address of either kind.
 const (

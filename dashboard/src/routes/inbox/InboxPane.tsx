@@ -21,6 +21,7 @@
  * then opens the next row.
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
 import { GrowthDecision, isGrowthAct } from "~/components/growth/GrowthDecisionReview.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -155,6 +156,7 @@ import {
   noticeNote,
   noticeText,
   noticeTitle,
+  rowEmails,
   rowItem,
   rowKey,
   rowName,
@@ -257,7 +259,9 @@ export function InboxPane(props: PaneProps) {
   // on the page. What it holds is REMOUNTED PER ROW, so a draft, a pressed
   // option or an outcome drawn for one row never shows under the next.
   return (
-    <div className="inbox-pane">
+    // THE WHOLE PANE where its question can repeat an email: its title, what the
+    // question says beside it and the options it offers.
+    <div className="inbox-pane" {...emailWords(rowEmails(props.row))}>
       <ReadingPane contentKey={props.row.key}>
         <OpenPane key={props.row.key} {...props} row={props.row} />
       </ReadingPane>
@@ -1829,6 +1833,7 @@ function HeldRunPane({
               fixed={held.fixed}
               approvers={held.approvers}
               act={held.act}
+              emails={run.emails}
               onAnswered={(words, settled) => {
                 setSaid({ words, settled });
                 onSettled("Answered", undefined, !settled);

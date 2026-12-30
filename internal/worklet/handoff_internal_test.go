@@ -22,17 +22,19 @@ func TestEveryKindAFieldMovesHasANoun(t *testing.T) {
 	}
 }
 
-// A TRIMMED CARD KEEPS THE FIELDS A ROUTE READS: the router decides a hand-off
-// and the finished edge on a record's deltas ([Notify.moved]), so a card cut to
-// [MaxDeltas] by field name alone, past forty fields named before them, would
-// make a hand-off written with them read as none.
+// A TRIMMED CARD KEEPS THE FIELDS THAT ARE READ OFF IT: the router decides a hand-off
+// and the finished edge on a record's deltas ([Notify.moved]), and its writer whose words
+// the title is ([Writer.titled]), so a card cut to [MaxDeltas] by field name alone, past
+// forty fields named before them, would make a hand-off or a title written with them read
+// as none.
 //
-// Mutation: trim by field name alone — `assignee` and `status` are both cut.
-func TestATrimmedCardKeepsTheFieldsARouteReads(t *testing.T) {
+// Mutation: trim by field name alone — all three are cut.
+func TestATrimmedCardKeepsTheFieldsThatAreReadOffIt(t *testing.T) {
 	t.Parallel()
 	all := map[string]Delta{
 		"assignee": {From: "ana", To: "bo"},
 		"status":   {From: "todo", To: "done"},
+		"title":    {From: "the figures", To: "send the figures"},
 	}
 	for i := range 40 {
 		all[fmt.Sprintf("a%02d", i)] = Delta{From: "x", To: "y"}
@@ -42,9 +44,9 @@ func TestATrimmedCardKeepsTheFieldsARouteReads(t *testing.T) {
 		t.Fatalf("a card of %d moves shows %d and leaves %d off, want %d and %d",
 			len(all), len(shown), omitted, MaxDeltas, len(all)-MaxDeltas)
 	}
-	for _, field := range routedFields {
+	for _, field := range []string{"assignee", "status", "title"} {
 		if _, held := shown[field]; !held {
-			t.Errorf("a trimmed card drops %s, which a route reads", field)
+			t.Errorf("a trimmed card drops %s, which is read off it", field)
 		}
 	}
 }

@@ -75,6 +75,8 @@ func (r *Runner) besideWork(ctx context.Context, around []prompts.RunAround, mee
 				"none; its next one does")
 		return out
 	}
+	// FOR EVERY RECORD FROM HERE ON, the brief's own first, which has these turns' words.
+	r.cfg.Turn.Emails = r.cfg.Turn.Emails.With(m.Emails)
 	seat := r.cfg.Turn.Context.Handle()
 	out.sinceTurn = prompts.SeatMeanwhile(m, seat, fence)
 	out.sinceBrief = prompts.SeatMeanwhile(m.SinceBrief(), seat, fence)

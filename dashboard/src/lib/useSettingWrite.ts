@@ -31,7 +31,7 @@ import { introducedWarnings } from "~/protocol/configAnswer.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { ConfigRefusal } from "~/protocol/configAnswer.ts";
 import type { CompanyDocument, ConfigProblem, ConfigWarning } from "~/protocol/types.ts";
-import { configRefusalWords, type RefusalWords } from "./configRefusal.ts";
+import { configRefusalWords, type Asked, type RefusalWords } from "./configRefusal.ts";
 import { nodeStanding, type Standing } from "./nodeStanding.ts";
 import { useLastHealth } from "./useLastHealth.ts";
 import { useSavedToast, type SavedWords } from "./savedToast.ts";
@@ -73,15 +73,11 @@ export type SettingWriteState =
       readonly summary: string;
       readonly done?: string | undefined;
     }
-  | {
+  | ({
       readonly kind: "refused";
-      readonly message: string;
-      readonly reload: boolean;
       /** The engine's problems with the document, for a form that places each under its field. */
       readonly problems?: readonly ConfigProblem[];
-      /** A feature the company's plan withholds: the plan page to ask for it on. */
-      readonly planPage?: string;
-    };
+    } & RefusalWords);
 
 export interface SettingWrite {
   readonly state: SettingWriteState;
@@ -129,17 +125,18 @@ export function useSettingWrite({
   const refusalWords = useCallback(
     (
       refusal: ConfigRefusal | { readonly kind: "none" },
+      asked: Asked,
     ): RefusalWords & { readonly problems?: readonly ConfigProblem[] } => {
       const words = wordsRef.current;
       if (refusal.kind === "problems") {
         const said = words ? { message: words(refusal.problems), reload: false } : null;
         return {
-          ...(said ?? configRefusalWords(refusal, reread)),
+          ...(said ?? configRefusalWords(refusal, reread, asked)),
           problems: refusal.problems,
           ...(refusal.planPage ? { planPage: refusal.planPage } : {}),
         };
       }
-      return configRefusalWords(refusal, reread);
+      return configRefusalWords(refusal, reread, asked);
     },
     [reread],
   );
@@ -184,7 +181,7 @@ export function useSettingWrite({
         });
         return;
       }
-      setState({ kind: "refused", ...refusalWords(outcome) });
+      setState({ kind: "refused", ...refusalWords(outcome, "write") });
     },
     [refusalWords],
   );
@@ -198,7 +195,7 @@ export function useSettingWrite({
         try {
           const read = await getConfig(signal);
           if (read.kind !== "document") {
-            setState({ kind: "refused", ...refusalWords(read) });
+            setState({ kind: "refused", ...refusalWords(read, "check") });
             return;
           }
           const change = plan(read.document);
@@ -212,6 +209,7 @@ export function useSettingWrite({
               ...configRefusalWords(
                 { kind: "conflict", reason: "revision_advanced", currentRevisionId: null },
                 reread,
+                "check",
               ),
             });
             return;
@@ -238,7 +236,7 @@ export function useSettingWrite({
             return;
           }
           if (after.kind !== "valid") {
-            setState({ kind: "refused", ...refusalWords(after) });
+            setState({ kind: "refused", ...refusalWords(after, "check") });
             return;
           }
           const warnings = introducedWarnings(

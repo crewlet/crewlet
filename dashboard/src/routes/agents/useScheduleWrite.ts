@@ -17,6 +17,7 @@ import { dryRunEntity, getEntity, putEntity } from "~/protocol/configWrite.ts";
 import { introducedWarnings } from "~/protocol/configAnswer.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { ConfigWarning } from "~/protocol/types.ts";
+import type { RefusalWords } from "~/lib/configRefusal.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import {
   applyChange,
@@ -49,7 +50,7 @@ export type ScheduleWriteState =
       readonly revisionId: string;
       readonly epoch: number;
     }
-  | { readonly kind: "refused"; readonly message: string; readonly reload: boolean };
+  | ({ readonly kind: "refused" } & RefusalWords);
 
 interface Prepared {
   readonly etag: string;
@@ -128,7 +129,7 @@ export function useScheduleWrite(
         });
         return;
       }
-      setState({ kind: "refused", ...scheduleRefusalWords(outcome, owner) });
+      setState({ kind: "refused", ...scheduleRefusalWords(outcome, owner, "write") });
     },
     [owner],
   );
@@ -144,7 +145,7 @@ export function useScheduleWrite(
           const path = entityPath(owner);
           const read = await getEntity(path, owner.id, signal);
           if (read.kind !== "entity") {
-            setState({ kind: "refused", ...scheduleRefusalWords(read, owner) });
+            setState({ kind: "refused", ...scheduleRefusalWords(read, owner, "check") });
             return;
           }
           const applied = applyChange(read.entity, owner, change);
@@ -185,7 +186,7 @@ export function useScheduleWrite(
             return;
           }
           if (after.kind !== "valid") {
-            setState({ kind: "refused", ...scheduleRefusalWords(after, owner) });
+            setState({ kind: "refused", ...scheduleRefusalWords(after, owner, "check") });
             return;
           }
           const warnings = introducedWarnings(

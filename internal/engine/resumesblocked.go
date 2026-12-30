@@ -105,6 +105,20 @@ func (e *Engine) statusListings(ctx context.Context, read coord.NodeStatusRead) 
 	return leases, records, nil
 }
 
+// liveStatuses is the live nodes' presence leases and the status records
+// counted against them, by node ([coord.LiveNodeStatuses]), each with the parts
+// read names. A LIVE NODE WHOSE RECORD IS NOT COUNTED IS IN THE LEASES ALONE: a
+// node not saying, never one with nothing to report. Both are empty where this
+// engine has no store to list them from.
+func (e *Engine) liveStatuses(ctx context.Context, read coord.NodeStatusRead) ([]coord.Lease,
+	map[string]coord.NodeStatusRecord, error) {
+	leases, records, err := e.statusListings(ctx, read)
+	if err != nil {
+		return nil, nil, err
+	}
+	return leases, coord.LiveNodeStatuses(records, leases), nil
+}
+
 // resumesBlocked is what this node says of the runs of seats it holds whose
 // finished job's resume waits for an operator
 // ([sandbox.Coordinator.ResumesBlocked]): read from the PUBLISHED runtime each

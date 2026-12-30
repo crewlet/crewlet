@@ -388,6 +388,10 @@ func erasedEmail(s subject) string {
 	switch {
 	case cards.Text(s.body["address"]) != "":
 		return "every email to and from one address"
+	case cards.Text(s.body["thread"]) != "":
+		return "every email of one conversation"
+	case cards.Text(s.body["id"]) != "":
+		return "one email"
 	case cards.Text(s.body["older_than"]) != "":
 		return "every email from before " + instant(cards.Text(s.body["older_than"])) + " that nobody waits for any more"
 	case s.body["waiting"] == true:

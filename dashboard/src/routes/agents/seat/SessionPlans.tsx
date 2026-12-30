@@ -16,6 +16,8 @@
  * next launch, which the panel says before and after the press.
  */
 import { Callout, CodeBlock, Skeleton } from "@crewlethq/ui";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { QueryState } from "~/components/common.tsx";
 import { WriteButton } from "~/components/WriteButton.tsx";
 import type {
@@ -78,6 +80,7 @@ export function SessionPlansView({
   const { plans } = answer;
   return (
     <div className="col gap-2">
+      <EmailsWithheld said={[answer.emails_withheld]} />
       {answer.session.shed_note && (
         <Callout variant="info">
           <strong>Plan files left out of the session.</strong> {answer.session.shed_note}
@@ -88,7 +91,12 @@ export function SessionPlansView({
           <strong>Its plans could not be read.</strong> {answer.why}
         </Callout>
       ) : (
-        <PlanFiles plans={plans} />
+        // WITHHELD, said above, is no session that kept none.
+        !answer.emails_withheld && (
+          <div {...emailWords(answer.session.emails)}>
+            <PlanFiles plans={plans} />
+          </div>
+        )
       )}
       {answer.reset && <ResetRecorded reset={answer.reset} />}
       {plans.resettable ? (

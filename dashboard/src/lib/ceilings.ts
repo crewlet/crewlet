@@ -6,7 +6,7 @@
  * PURE, so every rule a screen's Save turns on is pinned by a test without a
  * network or a clock: `lib/useCeilingWrite.ts` is the half that sends it.
  *
- * # Three scopes, two writes
+ * # Four scopes, two writes
  *
  * The COMPANY's ceilings are a top-level key of the company document, so they
  * change by a merge patch naming only the windows that change
@@ -16,7 +16,8 @@
  * is held to is the same kind of key one level down
  * (`{assistant: {token_budget: {day: 200000}}}`), and a merge patch merges a
  * nested object key by key, so it changes the same way and leaves the rest of
- * the `assistant:` block as it was.
+ * the `assistant:` block as it was. So is the one that the checks of agents'
+ * email are held to (`email.checks.token_budget`).
  *
  * A SEAT's live inside that seat, which may sit in a unit at any depth — and a
  * merge patch cannot address a list element (RFC 7396 replaces an array
@@ -33,7 +34,7 @@ import type { TokenBudget } from "~/protocol/types.ts";
 import { PERIOD_ADJECTIVE, readCeiling } from "./budget.ts";
 import type { OrgTarget } from "./useWriteAccess.ts";
 import { fmtCount, possessive } from "./format.ts";
-import { configRefusalWords } from "./configRefusal.ts";
+import { configRefusalWords, type Asked, type RefusalWords } from "./configRefusal.ts";
 
 export type Period = (typeof BUDGET_WINDOWS)[number]["period"];
 
@@ -42,6 +43,8 @@ export type CeilingScope =
   | { readonly kind: "company" }
   /** The ceiling every person's Dashboard Assistant spend is held to (`assistant.token_budget`). */
   | { readonly kind: "assistant" }
+  /** The ceiling on what the checks of agents' email spend (`email.checks.token_budget`). */
+  | { readonly kind: "email_checks" }
   | {
       readonly kind: "seat";
       /** The seat's handle — the id `PUT /config/roles/{handle}` addresses. */
@@ -49,6 +52,16 @@ export type CeilingScope =
       /** How the chart names it, for the words a reader and the history see. */
       readonly name: string;
     };
+
+/** A scope whose ceilings are a key of the company document. */
+export type DocumentScope = Exclude<CeilingScope, { readonly kind: "seat" }>;
+
+/** The keys above each document-kept scope's `token_budget`. */
+const DOCUMENT_KEYS: Readonly<Record<DocumentScope["kind"], readonly string[]>> = {
+  company: [],
+  assistant: ["assistant"],
+  email_checks: ["email", "checks"],
+};
 
 /** The windows a write changes: a number of tokens, or `null` for NO CEILING. */
 export type CeilingChanges = Readonly<Partial<Record<Period, number | null>>>;
@@ -63,6 +76,8 @@ export function whoseCeiling(scope: CeilingScope): string {
       return "the company's";
     case "assistant":
       return "Ask Crewlet's per-person";
+    case "email_checks":
+      return "the email checks'";
     case "seat":
       return possessive(scope.name);
   }
@@ -75,6 +90,8 @@ export function scopeName(scope: CeilingScope): string {
       return "The company";
     case "assistant":
       return "Ask Crewlet, per person";
+    case "email_checks":
+      return "Checking emails";
     case "seat":
       return scope.name;
   }
@@ -93,32 +110,34 @@ export function periodTitle(period: Period): string {
 
 /**
  * The merge patch that changes a scope's ceilings in the company document, for
- * the two scopes kept there as a key: only the windows named, `null` removing
- * one.
+ * the scopes kept there as a key: only the windows named, `null` removing one.
  */
 export function documentPatch(
-  scope: { readonly kind: "company" | "assistant" },
+  scope: DocumentScope,
   changes: CeilingChanges,
 ): Record<string, unknown> {
   const budget: Record<string, number | null> = {};
   for (const period of PERIODS) {
     if (period in changes) budget[period] = changes[period] ?? null;
   }
-  return scope.kind === "company"
-    ? { token_budget: budget }
-    : { assistant: { token_budget: budget } };
+  return DOCUMENT_KEYS[scope.kind].reduceRight<Record<string, unknown>>(
+    (patch, key) => ({ [key]: patch }),
+    { token_budget: budget },
+  );
 }
 
 /** The ceilings a document-kept scope holds in the company document as read. */
 export function documentCeilings(
-  scope: { readonly kind: "company" | "assistant" },
+  scope: DocumentScope,
   document: Readonly<Record<string, unknown>>,
 ): unknown {
-  if (scope.kind === "company") return document.token_budget;
-  const assistant = document.assistant;
-  return assistant && typeof assistant === "object" && !Array.isArray(assistant)
-    ? (assistant as Record<string, unknown>).token_budget
-    : undefined;
+  let at: unknown = document;
+  for (const key of [...DOCUMENT_KEYS[scope.kind], "token_budget"])
+    at =
+      at && typeof at === "object" && !Array.isArray(at)
+        ? (at as Record<string, unknown>)[key]
+        : undefined;
+  return at;
 }
 
 /**
@@ -230,14 +249,15 @@ export function ceilingSummary(
 }
 
 /**
- * A refused write in one sentence a person can act on, and whether a fresh
+ * What refused `asked` in one sentence a person can act on, and whether a fresh
  * read is the remedy: `lib/configRefusal.ts`'s reading of a refusal, in a
  * ceiling's words where the answer is about the ceilings themselves.
  */
 export function refusalWords(
   refusal: ConfigRefusal | { readonly kind: "missing" } | { readonly kind: "none" },
   scope: CeilingScope,
-): { message: string; reload: boolean; planPage?: string } {
+  asked: Asked,
+): RefusalWords {
   if (refusal.kind === "missing") {
     return {
       message:
@@ -247,9 +267,5 @@ export function refusalWords(
       reload: true,
     };
   }
-  const { message, reload, planPage } = configRefusalWords(
-    refusal,
-    "Reload to see the ceilings as they are now.",
-  );
-  return { message, reload, ...(planPage ? { planPage } : {}) };
+  return configRefusalWords(refusal, "Reload to see the ceilings as they are now.", asked);
 }

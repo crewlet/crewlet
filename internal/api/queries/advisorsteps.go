@@ -70,6 +70,9 @@ type AdvisorSteps struct {
 	// stood before or after this read would count them wrong.
 	Turns    int               `json:"turns"`
 	Coverage eventfan.Coverage `json:"coverage"`
+	// EmailsWithheld says why a step is without what was tried and printed,
+	// absent where none is ([emailWords]).
+	EmailsWithheld string `json:"emails_withheld,omitempty"`
 }
 
 // advisorFindingSteps answers `advisor_finding_steps`: the steps the finding
@@ -98,9 +101,10 @@ func (s Sources) advisorFindingSteps(ctx context.Context, p Params) (any, error)
 	out.Turns = len(o.Finding.Records)
 	reads := make([]read, len(o.Finding.Records))
 	var asked sync.WaitGroup
+	words := s.emailWords()
 	for i, record := range o.Finding.Records {
 		asked.Go(func() {
-			reads[i].step, reads[i].coverage, reads[i].err = s.markedStepOf(ctx, record.ID, o.Finding.Focus)
+			reads[i].step, reads[i].coverage, reads[i].err = s.markedStepOf(ctx, words, record.ID, o.Finding.Focus)
 		})
 	}
 	asked.Wait()
@@ -114,13 +118,16 @@ func (s Sources) advisorFindingSteps(ctx context.Context, p Params) (any, error)
 		}
 	}
 	slices.SortStableFunc(out.Steps, func(a, b AdvisorStep) int { return b.At.Compare(a.At) })
+	out.EmailsWithheld = words.note()
 	return out, nil
 }
 
 // markedStepOf is the step of turn that its newest review marking problem
 // marked, the first where it marked several: the mark the turn was counted by.
 // Nil where no node holds one.
-func (s Sources) markedStepOf(ctx context.Context, turn, problem string) (*AdvisorStep, eventfan.Coverage, error) {
+func (s Sources) markedStepOf(ctx context.Context, words *emailWords, turn, problem string) (*AdvisorStep,
+	eventfan.Coverage, error) {
+
 	listing, coverage, err := s.Events.List(ctx, store.ListQuery{TurnID: turn,
 		Type: types.AgentPhaseCompleted{}.EventType(), Limit: stopPage})
 	if err != nil {
@@ -139,6 +146,7 @@ func (s Sources) markedStepOf(ctx context.Context, turn, problem string) (*Advis
 		if err != nil {
 			return nil, coverage, fmt.Errorf("queries: read phase %s: %w", rec.ID, err)
 		}
+		whole = words.row(ctx, whole)
 		var phase types.AgentPhaseCompleted
 		if err := json.Unmarshal(whole.Payload, &phase); err != nil {
 			return nil, coverage, fmt.Errorf("queries: decode phase %s: %w", rec.ID, err)

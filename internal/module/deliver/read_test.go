@@ -129,18 +129,18 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if failed := read(t, w, `{"type": "build", "build": {"result": "failed", "commit": "4a6357db"}}`); failed.Commit != "4a6357db" {
 		t.Errorf("a failed build is of the commit %q, want it as the delivery has it", failed.Commit)
 	}
-	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.ByName != "" || edit.Writer != "901" {
-		t.Errorf("an edit is by %q (%q), and its text by %q", edit.By, edit.ByName, edit.Writer)
+	if opened := read(t, w, `{"type": "issue", "action": "opened", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); opened.By != "900" || opened.ByName != "" || opened.Writer != "901" {
+		t.Errorf("an issue is opened by %q (%q), and its text is by %q", opened.By, opened.ByName, opened.Writer)
 	}
-	if named := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900, "name": "Zoe"}}`); named.By != "900" || named.ByName != "Zoe" {
-		t.Errorf("an edit is by %q, who goes by %q", named.By, named.ByName)
+	if named := read(t, w, `{"type": "issue", "action": "opened", "actor": {"id": 900, "name": "Zoe"}}`); named.By != "900" || named.ByName != "Zoe" {
+		t.Errorf("an issue is opened by %q, who goes by %q", named.By, named.ByName)
 	}
-	fetched := tracker(t, "\ncompany:\n", "\nprogram:\n  protocol: 1\n\ncompany:\n", "      title: issue.title\n", "      title: issue.title\n      fetch: {by: program}\n",
+	fetched := tracker(t, "\ncompany:\n", "\nprogram:\n  protocol: 1\n\ncompany:\n", "      did: An issue was opened\n", "      did: An issue was opened\n      fetch: {by: program}\n",
 		"{account: actor.id, name: actor.name}", "{account: actor.id, name: fetched.name}").Webhook
-	d := doc(t, fetched, `{"type": "issue", "action": "edited", "actor": {"id": 900}}`)
+	d := doc(t, fetched, `{"type": "issue", "action": "opened", "actor": {"id": 900}}`)
 	d.Fetched = map[string]any{"name": "Zoe"}
 	if late, ok := deliver.Read(fetched, d); !ok || late.By != "900" || late.ByName != "Zoe" {
-		t.Errorf("with the name looked up an edit is by %q, who goes by %q", late.By, late.ByName)
+		t.Errorf("with the name looked up an issue is opened by %q, who goes by %q", late.By, late.ByName)
 	}
 }
 
@@ -196,7 +196,7 @@ func TestAChatMessageBelongsToItsThread(t *testing.T) {
 }
 
 // TestADeliverySaysWhenAtAPlaceOfItsOwn holds that each kind of event may say it at
-// another place, and that one which says none, or something else, takes its arrival.
+// another place, and that one which says none, a day alone or something else says no instant.
 func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
 	t.Parallel()
 	w := tracker(t).Webhook
@@ -207,6 +207,7 @@ func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
 		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": null}`:                   sent,
 		`"comment": {"body": "hello"}`:                                                           {},
 		`"comment": {"edited_at": "soon"}`:                                                       {},
+		`"created_at": "2026-12-26"`:                                                             {},
 	} {
 		if got := read(t, w, `{"type": "comment", "action": "created", `+body+`}`).At; !got.Equal(want) {
 			t.Errorf("%s happened at %s, want %s", body, got, want)

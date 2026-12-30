@@ -73,7 +73,8 @@ func TestADetachedRunsRowKeepsThePartitionAndTheConversationApart(t *testing.T) 
 	t.Parallel()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	l := &agentLauncher{
-		seat: seat,
+		engine: &Engine{},
+		seat:   seat,
 		turn: &turnctx.Turn{
 			RunID: "run-1", WorkKey: "wk-1", Seat: seat,
 			ConversationKey: theDM, PartitionKey: theDMThread,

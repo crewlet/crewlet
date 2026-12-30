@@ -13,6 +13,7 @@ import type { ModelView } from "./data.ts";
 import { fleetLabel, fleetRef, fleetRoom } from "~/lib/fleets.ts";
 import { HarnessMark } from "./HarnessMark.tsx";
 import { HEALTH } from "./words.ts";
+import "~/styles/models.css";
 
 /** The kit's small icon step: a mark beside a picker's words, at their height. */
 const PICKER_MARK = 16;

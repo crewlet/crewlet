@@ -239,6 +239,15 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 // in one another. One of 18 MB, the longest that fits in base64, can hold a second of 13.
 const maxUnwrapped = 2 * MaxMessage
 
+// inCRLF is text with every line's end as SMTP has it. What was sent encoded has them as whoever wrote
+// it did.
+func inCRLF(text []byte) []byte {
+	if bytes.Count(text, crlf[1:]) == bytes.Count(text, crlf) {
+		return text
+	}
+	return bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
+}
+
 // unpackMessage reads the message that p holds encoded, or as a file whose name says that
 // it is one. Where it has no header lines it is none, and p stays the file that it is.
 func (r *reader) unpackMessage(p *part, levels int) {
@@ -248,9 +257,7 @@ func (r *reader) unpackMessage(p *part, levels int) {
 		r.fail(BrokenTooLong)
 		return
 	}
-	if bytes.Count(text, crlf[1:]) != bytes.Count(text, crlf) {
-		text = bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
-	}
+	text = inCRLF(text)
 	if h, _, err := mailtext.ReadHeader(text); err != nil || len(h) == 0 {
 		return
 	}

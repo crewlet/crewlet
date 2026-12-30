@@ -89,6 +89,11 @@ describe("usesOf", () => {
     expect(uses.advisor).toBe(false);
     expect(usesOf([{ advisor: "findings", position: 0 }]).advisor).toBe(true);
   });
+  it("knows a model that only a check of email runs on, which the page moves nowhere", () => {
+    const uses = usesOf([{ email: "second_check", position: 0 }]);
+    expect(uses.email).toBe(true);
+    expect(usesOf([{ email: "check", position: 1 }]).email).toBe(false);
+  });
   it("reads a seat on a fleet as no use of the fleet's member: the page edits pinned uses", () => {
     const uses = usesOf([{ seat: "lead", job: "executor", position: 0, fleet: "claude-opus" }]);
     expect(uses.jobs.executor).toEqual([]);

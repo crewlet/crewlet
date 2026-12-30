@@ -9,8 +9,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Callout, ChoiceList, Text } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
+import { ConfigRefused } from "./ConfigRefused.tsx";
 import { DiffView } from "~/components/DiffView.tsx";
 import { refusalWords } from "~/lib/ceilings.ts";
+import type { RefusalWords } from "~/lib/configRefusal.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { introducedWarnings } from "~/protocol/configAnswer.ts";
@@ -51,7 +53,7 @@ export function FixDialog({
   const option: AdvisorOption | undefined = chosen === "" ? undefined : options[Number(chosen)];
   const [check, setCheck] = useState<Check | null>(null);
   const [applying, setApplying] = useState(false);
-  const [refused, setRefused] = useState("");
+  const [refused, setRefused] = useState<RefusalWords | null>(null);
 
   useEffect(() => {
     if (!option) {
@@ -60,7 +62,7 @@ export function FixDialog({
     }
     const controller = new AbortController();
     setCheck({ kind: "checking" });
-    setRefused("");
+    setRefused(null);
     void preview(option, controller.signal).then(
       (next) => {
         if (!controller.signal.aborted) setCheck(next);
@@ -80,7 +82,7 @@ export function FixDialog({
   const apply = () => {
     if (!option || check?.kind !== "ready" || applying) return;
     setApplying(true);
-    setRefused("");
+    setRefused(null);
     const merged = changed(check.entity, option.change);
     void putEntity(
       option.change.entity,
@@ -100,13 +102,19 @@ export function FixDialog({
         }
         setRefused(
           outcome.kind === "valid"
-            ? "The engine checked the change but didn't save it. Please try again."
-            : refusalWords(outcome, COMPANY).message,
+            ? {
+                message: "The engine checked the change but didn't save it. Please try again.",
+                reload: false,
+              }
+            : refusalWords(outcome, COMPANY, "write"),
         );
       },
       (err: unknown) => {
         setApplying(false);
-        setRefused(err instanceof Error ? err.message : "Couldn't reach the engine.");
+        setRefused({
+          message: err instanceof Error ? err.message : "Couldn't reach the engine.",
+          reload: false,
+        });
       },
     );
   };
@@ -137,6 +145,7 @@ export function FixDialog({
           </Button>
         </>
       }
+      outcome={refused && <ConfigRefused words={refused} />}
     >
       <div className="col gap-3">
         {options.length > 1 && (
@@ -161,11 +170,6 @@ export function FixDialog({
         )}
         {finding.fix.unchanged && <Text as="p">{finding.fix.unchanged}</Text>}
         {blocked && <Callout variant="info">{blocked}</Callout>}
-        {refused && (
-          <Callout variant="danger" title="Couldn't save that">
-            {refused}
-          </Callout>
-        )}
       </div>
     </Modal>
   );
@@ -180,7 +184,7 @@ async function preview(option: AdvisorOption, signal: AbortSignal): Promise<Chec
   const { entity: kind, id } = option.change;
   const read = await readEntity(kind, id, signal);
   if (read.kind !== "entity") {
-    return { kind: "refused", message: refusalWords(read, COMPANY).message };
+    return { kind: "refused", message: refusalWords(read, COMPANY, "check").message };
   }
   const merged = changed(read.entity, option.change);
   const fields = [...Object.keys(option.change.merge ?? {}), ...Object.keys(option.change.set)];
@@ -194,7 +198,7 @@ async function preview(option: AdvisorOption, signal: AbortSignal): Promise<Chec
       message:
         after.kind === "saved"
           ? "The engine stored a check it should only have tried."
-          : refusalWords(after, COMPANY).message,
+          : refusalWords(after, COMPANY, "check").message,
     };
   }
   const had = before.kind === "valid" ? before.warnings : [];

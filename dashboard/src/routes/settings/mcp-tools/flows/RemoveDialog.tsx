@@ -26,6 +26,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { McpDependants, McpMemberServerStatus } from "~/contract/mcp.ts";
 import { listed, plural } from "~/lib/format.ts";
 import { removedSecretsWords, someFailed } from "~/lib/removedSecrets.ts";
@@ -114,6 +115,7 @@ export function RemoveDialog({
   const [clear, setClear] = useState(false);
   const [secrets, setSecrets] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
 
   useEffect(() => {
     // THE DRY RUN SAYS WHAT THE WRITE WOULD MEET, before anybody presses Remove.
@@ -148,6 +150,7 @@ export function RemoveDialog({
   const remove = async () => {
     if (load.kind !== "ready") return;
     setBusy(true);
+    setRefused("");
     const alive = lifetime();
     const answer = await removeServer(
       server.name,
@@ -166,11 +169,7 @@ export function RemoveDialog({
       onDone();
       return;
     }
-    toast.show({
-      variant: "danger",
-      title: "Nothing was removed",
-      message: writeRefusalWords(answer.outcome, server.name, "write"),
-    });
+    setRefused(writeRefusalWords(answer.outcome, server.name, "write"));
     setBusy(false);
   };
 
@@ -259,6 +258,7 @@ export function RemoveDialog({
               : "Clear its settings first."
       }
       submitting={busy}
+      outcome={<Refused>{refused}</Refused>}
     >
       {load.kind === "loading" ? (
         <div className="mcp-testing">

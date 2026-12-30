@@ -40,7 +40,7 @@ import {
 } from "./draft.ts";
 import { credentialExample, modelExample } from "./examples.ts";
 import { EXECUTORS } from "../fixtures.ts";
-import { droppedWords } from "./steps/Review.tsx";
+import { droppedWords, orphansOf } from "./steps/Review.tsx";
 import { fixable, hasSandbox } from "./draft.ts";
 
 const draft = (patch: Partial<Draft> = {}): Draft => ({
@@ -527,6 +527,15 @@ describe("the next document", () => {
       "QA's reviewing also named zeta as a fallback; this removes it.",
     );
   });
+});
+
+test("a model that a check of email runs on is not left without a use", () => {
+  const uses = { ...noUses(), jobs: { ...noUses().jobs, executor: ["qa"] } };
+  const models = [
+    view({ raw: {}, key: "seat-only", uses }),
+    view({ raw: {}, key: "email-too", uses: { ...uses, email: true } }),
+  ];
+  expect(orphansOf({ models }, draft({ uses }))).toEqual(["seat-only"]);
 });
 
 describe("problems", () => {

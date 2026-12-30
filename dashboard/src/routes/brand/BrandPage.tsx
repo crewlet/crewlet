@@ -63,6 +63,8 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   EllipsisGlyph,
   ExternalLinkGlyph,
@@ -752,6 +754,7 @@ function SaveDialog({
   };
 
   const answer = save.answer;
+  const unmade = answer?.kind === "refused" || answer?.kind === "unknown" ? answer : null;
   return (
     <AdoptDialog
       open
@@ -762,12 +765,7 @@ function SaveDialog({
       digests={{ before: logoDigests(base), after: logoDigests(draft) }}
       confirmLabel="Save and publish"
       busy={save.busy}
-      answer={
-        failed ??
-        (answer && (answer.kind === "refused" || answer.kind === "unknown")
-          ? answer.text
-          : undefined)
-      }
+      outcome={failed ? <Refused>{failed}</Refused> : <KeyedRefused answer={unmade} />}
       onConfirm={() => void confirm()}
     />
   );
@@ -798,15 +796,12 @@ function ClearDialog({
         }
       }}
       title={`Stop using the ${name} brand?`}
-      message={
-        gesture.answer && gesture.answer.kind !== "done"
-          ? gesture.answer.text
-          : "Docs and dashboards return to Crewlet's look now, and pages and designs when they are next published. Existing decks keep their look, and the brand kit stays in Artifacts to publish again."
-      }
+      message="Docs and dashboards return to Crewlet's look now, and pages and designs when they are next published. Existing decks keep their look, and the brand kit stays in Artifacts to publish again."
       confirmLabel="Stop using it"
       cancelLabel="Keep it"
       destructive
       submitting={gesture.busy}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     />
   );
 }
@@ -845,15 +840,12 @@ function DiscardDialog({
         }
       }}
       title="Discard this draft?"
-      message={
-        gesture.answer && gesture.answer.kind !== "done"
-          ? gesture.answer.text
-          : `This moves ${brand} to the trash in Artifacts. Nothing was published, so artifacts keep Crewlet's look. ${purgeSentence(new Date().toISOString())}`
-      }
+      message={`This moves ${brand} to the trash in Artifacts. Nothing was published, so artifacts keep Crewlet's look. ${purgeSentence(new Date().toISOString())}`}
       confirmLabel="Discard draft"
       cancelLabel="Keep draft"
       destructive
       submitting={gesture.busy}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     />
   );
 }

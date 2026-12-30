@@ -3,6 +3,8 @@ package smtptalk
 import (
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // replyLine makes one line of an answer. The text is words of ours and of the door's,
@@ -39,16 +41,9 @@ func printable(text string) bool {
 // cutEnhanced takes an enhanced code (RFC 3463) off the front of a text. One of
 // another class than the answer's own code is no code: RFC 2034 section 4 has the two agree.
 func cutEnhanced(code int, text string) (enhanced, rest string) {
-	word, rest, _ := strings.Cut(text, " ")
-	class, tail, _ := strings.Cut(word, ".")
-	subject, detail, _ := strings.Cut(tail, ".")
-	if class != strconv.Itoa(code/100) || !shortNumber(subject) || !shortNumber(detail) {
+	enhanced, rest = mailtext.CutStatus(text)
+	if !strings.HasPrefix(enhanced, strconv.Itoa(code/100)+".") {
 		return "", text
 	}
-	return word, rest
-}
-
-// shortNumber reports whether a text is one to three digits.
-func shortNumber(text string) bool {
-	return len(text) >= 1 && len(text) <= 3 && strings.Trim(text, "0123456789") == ""
+	return enhanced, rest
 }

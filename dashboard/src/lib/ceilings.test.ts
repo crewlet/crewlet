@@ -84,6 +84,15 @@ describe("what a change writes", () => {
     expect(documentCeilings({ kind: "company" }, { token_budget: { day: 1 } })).toEqual({ day: 1 });
   });
 
+  test("the email checks' ceiling is one two levels down, beside their models", () => {
+    expect(documentPatch({ kind: "email_checks" }, { day: 300_000 })).toEqual({
+      email: { checks: { token_budget: { day: 300_000 } } },
+    });
+    const document = { email: { checks: { model: "big", token_budget: { week: 9 } } } };
+    expect(documentCeilings({ kind: "email_checks" }, document)).toEqual({ week: 9 });
+    expect(documentCeilings({ kind: "email_checks" }, { email: { domain: "x" } })).toBeUndefined();
+  });
+
   test("the history names each person's assistant as whose ceiling changed", () => {
     expect(ceilingSummary({ kind: "assistant" }, { day: 200_000 }, { day: 100_000 })).toBe(
       "Raise Ask Crewlet's per-person daily token ceiling from 100k to 200k",
@@ -143,25 +152,29 @@ describe("what the engine's answer means", () => {
       refusalWords(
         { kind: "conflict", reason: "revision_advanced", currentRevisionId: null },
         scope,
+        "write",
       ).reload,
     ).toBe(true);
     expect(
-      refusalWords({ kind: "unsettled", answered: false, detail: "", status: 0 }, scope),
+      refusalWords({ kind: "unsettled", answered: false, detail: "", status: 0 }, scope, "write"),
     ).toEqual({
       message:
         "The engine did not answer. The change may or may not have landed. Reload before trying again.",
       reload: true,
+      unconfirmed: true,
     });
     // AN ENGINE THAT ANSWERED AND FAILED is said as one, with its own words.
     expect(
       refusalWords(
         { kind: "unsettled", answered: true, detail: "the store could not commit", status: 500 },
         scope,
+        "write",
       ),
     ).toEqual({
       message:
         "The engine failed: the store could not commit. The change may or may not have landed. Reload before trying again.",
       reload: true,
+      unconfirmed: true,
     });
     // A PROXY'S 403 OR 413 IS NO REFUSAL OF THE ENGINE'S, however it is
     // spelled: unmarked, it says nothing about the change, and never asks for
@@ -172,19 +185,20 @@ describe("what the engine's answer means", () => {
         body: { error: "unauthorized", detail: "blocked by policy" },
         fromEngine: false,
       });
-      expect(refusalWords(read, scope)).toEqual({
+      expect(refusalWords(read, scope, "write")).toEqual({
         message:
           "The engine did not answer. The change may or may not have landed. Reload before trying again.",
         reload: true,
+        unconfirmed: true,
       });
     }
     // A REFUSAL ON AUTHORITY names the grant, never a token this browser
     // does not hold.
-    expect(refusalWords({ kind: "guarded", code: "unauthorized" }, scope)).toEqual({
+    expect(refusalWords({ kind: "guarded", code: "unauthorized" }, scope, "write")).toEqual({
       message: CONFIG_WRITE_REASONS.no_grant,
       reload: false,
     });
-    expect(refusalWords({ kind: "missing" }, scope).message).toBe(
+    expect(refusalWords({ kind: "missing" }, scope, "write").message).toBe(
       "PM is no longer in the company's configuration.",
     );
     expect(
@@ -204,6 +218,7 @@ describe("what the engine's answer means", () => {
           hint: "",
         },
         scope,
+        "write",
       ),
     ).toEqual({ message: "must be at least 1", reload: false });
   });

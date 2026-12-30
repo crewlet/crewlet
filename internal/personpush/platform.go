@@ -9,14 +9,16 @@ import (
 
 // Platform is a platform notice as an administrator is told it; false for one
 // that asks nothing of them ([notice.ClassConversationHeld]: the engine holds
-// the conversation and somebody writing on it lets it go) and for one this
-// build has no words for, an alarm of a newer node's.
+// the conversation and somebody writing on it lets it go), for an email budget
+// ([notice.ClassEmailBudgetSpent]: a limit that somebody chose holds, nobody has
+// to act for it, and strangers who write a lot would ring a phone every day) and
+// for one this build has no words for, an alarm of a newer node's.
 //
 // UNDATED: a notice says since when its condition stands, and an administrator
 // is told of one later (an alarm after [notice.AlarmAfter], a version's
 // retirement from ninety days before it, whenever its product was turned on).
 func Platform(n notice.Notice) (Item, bool) {
-	if n.Class == notice.ClassConversationHeld {
+	if n.Class == notice.ClassConversationHeld || n.Class == notice.ClassEmailBudgetSpent {
 		return Item{}, false
 	}
 	item := Item{Source: SourcePlatform, ID: n.Class + "/" + subjectID(n.Subject), Group: GroupNeedsYou,

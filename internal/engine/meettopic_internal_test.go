@@ -26,7 +26,8 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// keptSessions is the sessions seats keep on the executor log, newest begun first.
+// keptSessions is the sessions seats keep on the executor log, newest begun first, for a meet's reads
+// and for those of the turns it starts.
 type keptSessions struct {
 	kept []executordomain.Session
 	// taken is, by a turn whose row a later one's end took, that later turn.
@@ -51,20 +52,27 @@ func (k keptSessions) Session(_ context.Context, handle, turn string, _ statelog
 	return executordomain.SessionRead{}, executordomain.ErrNotFound
 }
 
-func (k keptSessions) Sessions(_ context.Context, handle, _ string, _ int, _ statelog.Freshness) (
-	executordomain.Page, error) {
+// SessionsFor answers of each conversation the newest that ask's meet goes on with, as the log does
+// (internal/executordomain's TestAMeetIsOfferedTheSessionsThatItMayBeAbout).
+func (k keptSessions) SessionsFor(_ context.Context, ask executordomain.SessionsForAsk, _ statelog.Freshness) (
+	[]executordomain.Session, error) {
 
-	page := executordomain.Page{Heads: map[string]string{}}
+	var out []executordomain.Session
+	headed := map[string]bool{}
 	for _, s := range k.kept {
-		if s.Handle != handle {
+		if s.Handle != ask.Handle || !s.Ended() || !s.HasObject() || headed[s.ConversationKey] ||
+			!ask.Sight.GoesOn(s.ConversationKey, s.Turn, s.Emails, s.WorkedFor) {
 			continue
 		}
-		page.Sessions = append(page.Sessions, s)
-		if _, headed := page.Heads[s.ConversationKey]; !headed && s.ConversationKey != "" {
-			page.Heads[s.ConversationKey] = s.Turn
+		headed[s.ConversationKey] = true
+		theirs := s.WorkedFor != nil && (s.WorkedFor.Name != "" && s.WorkedFor.Name == ask.Works.Name && s.WorkedFor.Kind == ask.Works.Kind ||
+			s.WorkedFor.Kind == executorkeep.WorkedForOwn && ask.Works.Kind == executorkeep.WorkedForSeat && ask.Works.Name == s.Handle)
+		tells := s.WorkItem != "" || theirs && s.Emails == executorkeep.EmailNone && s.AskExcerpt != ""
+		if ask.Item != "" && s.WorkItem == ask.Item || ask.Item == "" && tells {
+			out = append(out, s)
 		}
 	}
-	return page, k.fails
+	return out[:min(len(out), ask.Limit)], k.fails
 }
 
 func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinceAsk, _ statelog.Freshness) (
@@ -72,11 +80,34 @@ func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinc
 
 	var out executordomain.EndedSince
 	for _, s := range slices.Backward(k.kept) {
-		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || s.WorkItem == ask.WorkItem) {
+		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || ask.WorkItem != "" && s.WorkItem == ask.WorkItem) &&
+			ask.Seen.Shows(s.Turn, s.Emails, s.WorkedFor) {
 			out.Turns = append(out.Turns, s)
 		}
 	}
+	out.Total = len(out.Turns)
 	return out, k.fails
+}
+
+// SeenHead answers the newest of the conversation that seen shows, and the others of it as told beside that.
+func (k keptSessions) SeenHead(_ context.Context, handle, conversation string, seen executordomain.HeadSight,
+	_ statelog.Freshness) (executordomain.Head, error) {
+
+	out := executordomain.Head{Position: statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: 1}}
+	for _, s := range k.kept {
+		switch {
+		case s.Handle != handle || s.ConversationKey != conversation || !seen.Shows(s.Turn, s.Emails, s.WorkedFor):
+		case out.Session == nil && s.HasObject():
+			out.Session = &s
+		default:
+			out.Endings = append([]executordomain.Session{s}, out.Endings...)
+		}
+	}
+	return out, k.fails
+}
+
+func (k keptSessions) Head(context.Context, string, string, statelog.Freshness) (executordomain.Head, error) {
+	return executordomain.Head{}, errors.New("a meet and its turns read what they may see alone")
 }
 
 // sessionOn is a session swe keeps, of a turn that ended in conversation on the Worklet task
@@ -321,10 +352,11 @@ func (r *meetRig) recount(t *testing.T, handle string) {
 	}
 }
 
-// answered is what caller's call of in is answered, nothing written and its claim held.
+// answered is what caller's call of in is answered, nothing written and its claim held. ASKED AS A TOOL'S
+// CALL IS, with the ceiling of whoever calls bound to it: the seat's own work, which nothing bounds.
 func (r *meetRig) answered(t *testing.T, caller sandbox.PendingRun, in meetInvite) meetSeatAnswer {
 	t.Helper()
-	c, _, err := r.e.claimedCall(t.Context(), uuid.New(), meetCalling{Turn: caller.TurnID, Summary: "the release plan",
+	c, _, err := r.e.claimedCall(builtin.OutsideAnyTurn(t.Context()), uuid.New(), meetCalling{Turn: caller.TurnID, Summary: "the release plan",
 		Message: "Can we ship on Friday?", Seats: []meetInvite{in}})
 	if err != nil {
 		t.Fatalf("%s's call of %+v: %v", caller.TurnID, in, err)
@@ -344,8 +376,8 @@ func TestAMeetAboutAColleaguesSessionGoesOnInIt(t *testing.T) {
 	t.Parallel()
 	theirs := worklet.ItemConversation("2")
 	r := newMeetRig(t)
-	r.e.executorSessions = keptSessions{kept: []executordomain.Session{
-		sessionOn("old", theirs, "2", executorkeep.WorkedForSeat)}}
+	kept := keptSessions{kept: []executordomain.Session{sessionOn("old", theirs, "2", executorkeep.WorkedForSeat)}}
+	r.e.executorSessions, r.e.executorHeads = kept, kept
 	turns := &heardTurns{}
 	r.e.backends.Queue.AddPublishListener(turns.hear(func() {}))
 	var mu sync.Mutex
@@ -397,8 +429,8 @@ func TestAMeetAboutAColleaguesSessionGoesOnInIt(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(said) != 1 || !onTheirs(said[0].Conversation, said[0].WorkItem) {
-		t.Errorf("the later message reaches swe as %+v, want one about its session's work", said)
+	if len(said) != 1 || !onTheirs(said[0].Conversation, said[0].WorkItem) || !said[0].Elsewhere {
+		t.Errorf("the later message reaches swe as %+v, want one about its session's work, elsewhere than the meet's", said)
 	}
 }
 

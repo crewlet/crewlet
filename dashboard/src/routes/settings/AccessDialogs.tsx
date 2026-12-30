@@ -30,14 +30,15 @@ import {
   Skeleton,
   Text,
 } from "@crewlethq/ui";
+import { FormRefused } from "~/components/FormRefused.tsx";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { PencilGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import {
   AccessPicker,
   AppReachNote,
-  IamOutcome,
   InviteDialog,
   MintTokenDialog,
   NO_SEAT,
@@ -157,6 +158,7 @@ export function ServiceAccountDialog({
           </>
         )
       }
+      outcome={loginField.stopped ? <FormRefused /> : <KeyedRefused answer={write.answer} />}
     >
       {created ? (
         <Text as="p" variant="body">
@@ -223,7 +225,6 @@ export function ServiceAccountDialog({
           <AccessPicker value={grants} onChange={setGrants} held={held} />
         </>
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -505,6 +506,7 @@ export function EditPersonDialog({
           </>
         )
       }
+      outcome={loginField.stopped ? <FormRefused /> : <KeyedRefused answer={write.answer} />}
     >
       <FormField
         label="Name"
@@ -577,7 +579,6 @@ export function EditPersonDialog({
       {you && removed.includes(ADMIN) && (
         <OnYourself alone={alone} what="You’ll lose admin access when you save." />
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -589,14 +590,18 @@ export function EditPersonDialog({
  */
 function useLoginField(problem: string | null) {
   const [shown, setShown] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   return {
     ref,
     error: shown ? (problem ?? undefined) : undefined,
+    /** The login stopped the form's press, which its dialog says on the foot. */
+    stopped: pressed && problem !== null,
     onBlur: () => setShown(true),
     /** Whether the login is refused; says so, and focuses the field, if it is. */
     refuse: () => {
       setShown(true);
+      setPressed(true);
       if (problem) ref.current?.focus();
       return problem !== null;
     },

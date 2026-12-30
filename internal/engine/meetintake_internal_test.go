@@ -946,8 +946,8 @@ func TestASeatThatSaidItJoinsIsNotAskedAgain(t *testing.T) {
 	if err := r.e.meets.Create(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	if v := r.e.meetRoom(t.Context(), meetSeat{handle: "swe", conversation: m.Conversation,
-		c: r.e.conditionsFor(nil)("swe")}); v.act != meetStart {
+	if v := r.e.meetRoom(t.Context(), m, meetSeat{handle: "swe", key: "swe", conversation: m.Conversation,
+		c: r.e.conditionsFor(nil)("swe")}, &types.MeetMessage{}); v.act != meetStart {
 		t.Errorf("a later message of the meet was decided %+v, want its turn started", v)
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, ""))

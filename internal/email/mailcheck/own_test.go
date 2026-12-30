@@ -3,6 +3,7 @@ package mailcheck_test
 import (
 	"encoding/json"
 	"html"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -136,6 +137,45 @@ func TestWhatAnAgentReadFirstIsNotItsOwn(t *testing.T) {
 	for _, given := range [][]string{{says, longer}, {longer, says}} {
 		if got := own.Answer(slices.Values(given), false, "saved: "+longer); got != "saved: [as the agent wrote it]" {
 			t.Errorf("of the longer of two texts there is left: %q", got)
+		}
+	}
+}
+
+// AN ADDRESS THAT THE AGENT THOUGHT OF IS ITS OWN WHATEVER SIGNS IT HAS, also where a page has the address that
+// it ends in: whoever gets the email is told all of it.
+//
+// Mutation: look for it as a link, which ends at some of these signs, or only where the agent gave it to this
+// very tool.
+func TestAnAddressThatTheAgentThoughtOfIsNoneThatItRead(t *testing.T) {
+	t.Parallel()
+	comesBack := maps.Clone(comesBack)
+	comesBack["in quotes"] = func(s string) string { return "Nobody here has '" + s + "'." }
+	comesBack["as a link to write to it"] = func(s string) string { return `<a href="mailto:` + html.EscapeString(s) + `?subject=Hello">Write</a>` }
+	for _, sign := range "!#$%&'*+-/=?^_`{|}~." {
+		to, err := mailtext.ParseAddress("order-4711" + string(sign) + "ann@parts.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stands := func(text string) bool {
+			shown, _ := mailtext.Shown(text)
+			return to.StandsIn(text) || to.StandsIn(shown)
+		}
+		for name, back := range comesBack {
+			own := mailcheck.Own{To: to}
+			own.Read("Write to ann@parts.example.")
+			for when, got := range map[string]string{
+				"in the same call":  own.Answer(slices.Values([]string{"orders", to.String()}), true, back(to.String())),
+				"from another tool": own.Answer(slices.Values([]string{"orders"}), false, back(to.String())),
+			} {
+				if stands(got) {
+					t.Errorf("%s %s, %s, counts as read: %q", to, name, when, got)
+				}
+			}
+		}
+		own := mailcheck.Own{To: to}
+		own.Read("Write to " + to.String() + ".")
+		if got := own.Answer(slices.Values([]string{to.String()}), true, "saved: "+to.String()); !stands(got) {
+			t.Errorf("%s, which the agent had read before, comes back as %q", to, got)
 		}
 	}
 }
