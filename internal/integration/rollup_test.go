@@ -63,6 +63,7 @@ func TestTheRollupTable(t *testing.T) {
 		label     string
 		surface   string
 		reasonHas string
+		unused    bool
 	}{{
 		// A tool nobody set up has nothing to report: a fault list of every
 		// tool a company does not use is not a catalogue.
@@ -93,6 +94,16 @@ func TestTheRollupTable(t *testing.T) {
 		name: "a ready surface is connected", tool: "ssh",
 		present: []SurfaceStatus{reported("ssh", ready)},
 		state:   ToolConnected, label: "Connected", surface: "ssh",
+	}, {
+		// A pass that had nothing to ask is ready, and says of no key that it
+		// works. Mutation: call it connected.
+		name: "a ready surface that nobody signs in at is unused", tool: "ssh",
+		present: []SurfaceStatus{func() SurfaceStatus { s := reported("ssh", ready); s.Unused = true; return s }()},
+		state:   ToolConnected, label: "No agent on it", surface: "ssh", reasonHas: "until an agent is turned on", unused: true,
+	}, {
+		name: "an unused surface that a person owes something still needs action", tool: "ssh",
+		present: []SurfaceStatus{func() SurfaceStatus { s := reported("ssh", degraded); s.Unused = true; return s }()},
+		state:   ToolAttention, surface: "ssh",
 	}, {
 		// The loop says nothing about deliveries, so ready and "every
 		// delivery is refused" answer different questions.
@@ -219,6 +230,9 @@ func TestTheRollupTable(t *testing.T) {
 			got := Rollup(toolNamed(t, c.tool), c.present)
 			if got.State != c.state {
 				t.Errorf("state = %q, want %q (%+v)", got.State, c.state, got)
+			}
+			if got.Unused != c.unused {
+				t.Errorf("unused = %v, want %v", got.Unused, c.unused)
 			}
 			if c.label != "" && got.Label != c.label {
 				t.Errorf("label = %q, want %q", got.Label, c.label)

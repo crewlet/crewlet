@@ -71,6 +71,7 @@ const answer: IntegrationsAnswer = {
     {
       key: "acme_ads",
       surfaces: ["acme_ads"],
+      unused: false,
       state: "attention",
       label: "Credential expiring",
       reason: expiring,
@@ -79,6 +80,7 @@ const answer: IntegrationsAnswer = {
     {
       key: "ssh",
       surfaces: ["ssh"],
+      unused: false,
       state: "connected",
       label: "Connected",
       reason: "",

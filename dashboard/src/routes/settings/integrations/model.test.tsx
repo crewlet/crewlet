@@ -54,7 +54,7 @@ function rolled(
   label: string,
   reason = "",
 ): IntegrationTool[] {
-  return [{ key, surfaces: [key], state, label, reason }];
+  return [{ key, surfaces: [key], state, label, reason, unused: false }];
 }
 
 function listing(key: string, over: Partial<SetupToolState> = {}): SetupToolState {
@@ -154,6 +154,12 @@ test("an app the engine says waits for a person says so without a reason too", (
   expect(as("attention").issues).toEqual([]);
   expect(as("attention").bucket).toBe("attention");
   expect(as("not_connected").bucket).toBe("working");
+  // NOR IS ONE THAT NOBODY SIGNS IN AT YET said to work. Mutation: call it connected.
+  const rollups = rolled("acme", "connected", "No agent on it").map((t) => ({
+    ...t,
+    unused: true,
+  }));
+  expect(deriveTool(acme, inputs({ rows, rollups })).bucket).toBe("unused");
 });
 
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
