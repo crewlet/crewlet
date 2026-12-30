@@ -406,6 +406,9 @@ func (a *Asker) heard(ctx context.Context, do Do, calls *calls, err error) error
 	if no != nil {
 		return &Unreached{Err: fault, No: no}
 	}
+	if no = calls.silence.failed(run.Why); no != nil && run.Reason == host.Failed {
+		return &Failing{Err: fault, No: no}
+	}
 	return fault
 }
 

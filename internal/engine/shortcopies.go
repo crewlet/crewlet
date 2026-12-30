@@ -69,7 +69,8 @@ func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) 
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalt = s.Whole, s.Refill, s.Halt
+		out.ShortCopyWhole, out.ShortCopyAlike = s.Whole, s.Alike
+		out.ShortCopyRefill, out.ShortCopyHalt = s.Refill, s.Halt
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

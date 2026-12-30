@@ -322,6 +322,54 @@ func TestWhatOneAgentsFailureComesOf(t *testing.T) {
 	}
 }
 
+// TestAnErrorOfTheVendorsIsKnownByWhatFailedForIt holds that what failed for an error of the
+// vendor's own says which, the run as well as one agent of it, in whatever words the program
+// tells it, and that nothing else does. Mutation: take any such error for the cause.
+func TestAnErrorOfTheVendorsIsKnownByWhatFailedForIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		statuses []int
+		why      string
+		of       int
+	}{
+		"by its status":           {[]int{200, 503}, "Acme answered with the status 503 (down)", 503},
+		"of several":              {[]int{502, 200, 503}, "reading its details: 503", 503},
+		"it answers nothing else": {[]int{500, 500}, "no details", 500},
+		"it did without":          {[]int{503, 200}, "there is no such month", 0},
+		"another number":          {[]int{503, 200}, "there are 5030 of them", 0},
+		"it said no":              {[]int{403}, "it may not", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asks := func(ctx context.Context, b *bench, q asktest.Question) {
+				for _, status := range c.statuses {
+					b.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status); fmt.Fprint(w, `{}`) }
+					_ = second(q.Get(ctx, api+"/v1/limits", "company"))
+				}
+			}
+			b := newBench(t)
+			_, err := b.company(t, nil, func(ctx context.Context, q asktest.Question) (any, error) {
+				asks(ctx, b, q)
+				return nil, errors.New(c.why)
+			})
+			bad, ok := errors.AsType[*Failing](err)
+			if ok != (c.of != 0) || ok && bad.No.Status != c.of || failed(t, err).Why == "" {
+				t.Errorf("the run comes of %#v", err)
+			}
+			b.program[string(DoAccounts)] = func(ctx context.Context, q asktest.Question) (any, error) {
+				asks(ctx, b, q)
+				return AccountsAnswer{Agents: map[string]*Seen{"ada": {Failed: c.why}}}, nil
+			}
+			seen, err := b.Account(t.Context(), ada())
+			if err != nil {
+				t.Fatal(err)
+			}
+			fault := seen.Heard.Fault(&host.RunError{Why: seen.Failed}, seen.Failed)
+			if bad, ok = errors.AsType[*Failing](fault); ok != (c.of != 0) || ok && bad.No.Status != c.of {
+				t.Errorf("the agent's comes of %#v", fault)
+			}
+		})
+	}
+}
+
 // TestAnAnswerInSpiteOfAVendorThatHangsSaysSo holds that a program which is content once the
 // vendor let its time run out has heard nothing, and that the engine knows of what it waited.
 // Mutation: count only what broke off.
