@@ -190,9 +190,7 @@ func (e *Engine) codeAgentID(handle string) (string, bool) { return seatAgentID(
 // BEFORE THE ESTATE SUBJECT STOPS ANSWERING ([Engine.stopServingEstate]), which
 // cancels answers in flight (queue.Queue.Serve's contract): a still-queued
 // proposal would answer `context canceled` to the git client, final, for a push
-// its batch may yet land. The order costs no wait. AND BEFORE THE ADMISSION IS
-// WITHDRAWN ([Engine.withdraw]): every batch is a code-log record, and one
-// appended after it is a write the capacity coordinator was told nobody makes.
+// its batch may yet land. The order costs no wait.
 func (e *Engine) stopCommitter(ctx context.Context) { e.native.Load().stopCommitter(ctx) }
 
 // stopCommitter is [Engine.stopCommitter] on this runtime, and the stop its
@@ -326,10 +324,7 @@ func (e *Engine) codeReposSides(c *Company, activatedAt time.Time) (*gitlet.Stor
 }
 
 // stopCodeRepos ends the reconcile of code.repos in flight and refuses every
-// request after ([codeReconciler.stop]). Nil-safe. BEFORE THE ADMISSION IS
-// WITHDRAWN ([Engine.withdraw]), with every loop that appends to a log: a
-// reconcile still publishing after it is a publisher a capacity coordinator
-// cannot see.
+// request after ([codeReconciler.stop]). Nil-safe.
 func (e *Engine) stopCodeRepos() {
 	if e.codeRepos != nil {
 		e.codeRepos.stop()
@@ -852,10 +847,8 @@ func (e *Engine) startCodeRetention(ctx context.Context, nodeID string, n *nativ
 }
 
 // stopCodeRetention ends the duty's loop, waiting out a pass in flight.
-// Nil-safe. BEFORE THE ADMISSION IS WITHDRAWN ([Engine.withdraw]), with every
-// loop that appends to a log (a pass publishes purge steps and
-// re-declarations), and so before [Engine.releaseDuties]: a loop running past
-// the release takes the duty back, and the node exits holding it a whole TTL.
+// Nil-safe. BEFORE [Engine.releaseDuties]: a loop running past the release takes
+// the duty back, and the node exits holding it a whole TTL.
 func (e *Engine) stopCodeRetention() {
 	d := e.codeRetention
 	if d == nil {

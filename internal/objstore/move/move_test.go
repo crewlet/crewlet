@@ -252,7 +252,7 @@ func (c *company) file(called, data string) string {
 }
 
 func (c *company) row(k objstore.Key, called, data string) {
-	c.rows.named[k] = objstore.Reference{NamedBy: called, Standing: objstore.Required,
+	c.rows.named[k] = objstore.Reference{NamedBy: called,
 		Object: objstore.Object{Key: k, Size: int64(len(data)), Hash: objstore.HashOf([]byte(data))}}
 }
 

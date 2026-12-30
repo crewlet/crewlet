@@ -115,9 +115,8 @@ func TestTheTrimCountsOnlyDataNodes(t *testing.T) {
 	}
 }
 
-// A DATA NODE IN MAINTENANCE MODE TAKES NO WRITE FOR ANYBODY: the mode is what
-// the files' move rests on (no publisher here), and a write
-// for a peer or its own seats would be the publish it rules out. Its reads are
+// A DATA NODE IN MAINTENANCE MODE TAKES NO WRITE FOR ANYBODY: one for a peer or
+// its own seats would be the publish that the mode rules out. Its reads are
 // still served. THE CORE'S HALVES AS MUCH AS THE NATIVE ONES: the core runs its
 // logs in every mode, so its readers are served, but not its writers. Each
 // writer is held to the mode on its own, so one offered among withheld ones is

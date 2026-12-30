@@ -18,9 +18,7 @@ type brokerCopies interface {
 }
 
 // startCopyRefills lets this node's embedded broker take a short copy anew. Past the
-// publish gate alone: a refill writes a stream's configuration, as a capacity
-// operation does, and a node that publishes runs only while none is open
-// ([Engine.admit]).
+// publish gate alone: a refill writes a stream's configuration.
 func (e *Engine) startCopyRefills(ctx context.Context) {
 	if b, ok := e.backends.Queue.(brokerCopies); ok {
 		b.RefillShortCopies(ctx)

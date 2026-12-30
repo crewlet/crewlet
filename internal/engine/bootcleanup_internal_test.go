@@ -26,8 +26,8 @@ import (
 //
 //   - every answerer the native start registered is WITHDRAWN, the first step
 //     of [native.shutdown], so the native half was stopped, not abandoned;
-//   - this node's ADMISSION is gone, so the unwind was the whole teardown: an
-//     admission left behind tells a coordinator this process may be publishing.
+//   - and so is each one armed BEFORE it (the estate's two and the history's),
+//     which only the whole teardown withdraws.
 
 // errRefusedAnswerer is what fails the boots here: [servedQueue] refuses the
 // first answerer a boot registers after the native start
@@ -157,17 +157,6 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 				"the donor, the indexer — still running against a store the "+
 				"caller is free to close", subject, n, withdrawn[subject])
 		}
-	}
-
-	admissions, err := back.Fleet.Admissions(context.Background())
-	if err != nil {
-		t.Fatalf("read the admissions: %v", err)
-	}
-	if len(admissions) != 0 {
-		t.Errorf("the boot failed and %d admission(s) are still recorded, want "+
-			"none: this node told the fleet it was about to publish and never "+
-			"took it back, so whoever moves the company's files has to take a process "+
-			"that is not running for a possible publisher", len(admissions))
 	}
 }
 

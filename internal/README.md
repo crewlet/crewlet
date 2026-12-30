@@ -42,7 +42,6 @@
 | `objstore/memobj`, `objstore/objstoretest` | The in-memory object-store backend for tests, and the one conformance suite every backend, the twin included, runs. |
 | `objstore/heldtest` | For tests: the most a load holds in a node's heap, measured in a child of the test binary, and the served load every backend's figure is held to. |
 | `objstore/collect` | The object store's one fleet duty (`object-collector`): an hourly lock-free collection of unreferenced objects and a daily audit that counts the objects the store has lost |
-| `objstore/migrate` | Copies every object the estate names (Required and Derived, never Retired) from the fleet's object store into another backend, verified, for `crewlet objects migrate --to s3`; resumable, moves no record. |
 | `objstore/move` | Takes a company's files to another object store while its nodes work: what comes next of that, and what copies all that some stores list into another, held to their rows. |
 | `objstore/whereabouts` | Where a company's files are as one node goes by it: it follows the fleet's record, holds each store that this names open, and has each put and each read ask whether the record still stands. |
 | `objstore/references` | The one list of replicated tables whose rows name object-store objects, read by the collector, audit, backup and store move, and held against the schema both ways by a gate |

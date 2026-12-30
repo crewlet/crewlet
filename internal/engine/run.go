@@ -219,14 +219,9 @@ type Engine struct {
 	searching atomic.Int64
 
 	// mode is what this node started for, and incarnation is this PROCESS's
-	// identity: what its admission is written by (maintenance_mode.go).
+	// identity: what its leases are held by.
 	mode        statelog.MaintenanceMode
 	incarnation string
-
-	// leftAdmission is whether this node's boot may have left the admission of a
-	// process before it, and superseding what looks for one again ([Engine.supersede]).
-	leftAdmission bool
-	superseding   *loop
 
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
@@ -560,8 +555,8 @@ type Engine struct {
 	giveBacks tornDownGiveBacks
 
 	// stopOnce makes the teardown [Engine.Stop] runs after the drain run once:
-	// every step runs against what the first closed, so a repeat warned that
-	// the admission could not be withdrawn and announced `engine_stopped` twice.
+	// every step runs against what the first closed, so a repeat warned of what
+	// it could not give back any more and announced `engine_stopped` twice.
 	stopOnce sync.Once
 
 	// sshRunner runs the SSH tools' commands, holding each turn's read
@@ -1891,10 +1886,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	// The mode and the incarnation, resolved once. An unset mode is normal. The
-	// incarnation is minted here, not at the lease, because the node's
-	// admission carries it and a second mint would be a second identity for one
-	// process; it owns every lease this process holds for itself (the seat
-	// host's presence, seats and duties). The node id is resolved once too, so
+	// incarnation is minted here, not at a lease: it owns every one that this
+	// process holds for itself (the seat host's presence, seats and duties), and
+	// a second mint would be a second identity for one process. The node id is resolved once too, so
 	// two copies cannot disagree about what this node is called.
 	mode := opts.Mode
 	if mode == "" {
@@ -1993,9 +1987,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		boot:      opts.Bootstrap,
 		environ:   environ,
 		refusals:  newRefusalLatch(),
-		// Set once, before anything reads it: the admission handshake asks it
-		// whether this node publishes and whether its broker is a member, and the
-		// node is handed this exact value. The bootstrap's accessor parses roles
+		// Set once, before anything reads it, and the node is handed this exact
+		// value. The bootstrap's accessor parses roles
 		// with the validator that refused unknown ones at load and is what the
 		// fleet view reads a peer's presence row back through.
 		profile:  opts.Bootstrap.Profile(nodeID),
@@ -2268,9 +2261,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		e.teardown(context.WithoutCancel(ctx))
 		log.InfoContext(ctx, "engine_boot_abandoned", "node", nodeID,
 			"detail", "this boot left nothing running: the state log, the "+
-				"shared MCP children, every duty loop and this node's "+
-				"admission are stopped, and any backends this engine opened "+
-				"itself are closed")
+				"shared MCP children and every duty loop are stopped, and any "+
+				"backends this engine opened itself are closed")
 	}()
 	// The sessions are the engine's from here: the failure path removes them.
 	sessionsHanded = true
@@ -2317,14 +2309,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 
-	// The node's admission, before any publisher; the earliest it can be
-	// written, needing only the coordination backend. A node in maintenance mode
-	// writes none and withdraws the one a previous process left (maintenance_mode.go).
-	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.handshake(ctx); err != nil {
-		return nil, err
-	}
-
 	// Serving before any seat, in every mode: a node restarted into
 	// maintenance mode still answers reads; its writers are what
 	// [Engine.estateBackend] withholds.
@@ -2349,9 +2333,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
-	// Which is as long as the handshake's look for an earlier process's admission can
-	// have found that one still present.
-	e.goOnSuperseding(ctx)
 	// And this node's entry among the nodes away, before anything of the boot that
 	// takes long: from here this process answers for the return the one before it owed,
 	// and takes orders of its own, in every mode.
@@ -2694,7 +2675,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 				"feed, no object repair or collection and no write routes")
 		// The engine is the caller's from here, so the guard stands down and
 		// [Engine.Stop] ends it. This return is a success: a maintenance node
-		// unwinding itself would take down what the files' move is made from.
+		// unwinding itself would take down the broker that it was started for.
 		booted = true
 		return e, nil
 	}
@@ -3300,18 +3281,16 @@ func (e *Engine) Stop(ctx context.Context) {
 // (presence, seats, the sandbox taker lease, duties, loop holds, MCP listings
 // and status record), built once by the drain or a failed boot's teardown,
 // whichever comes first ([seat.StopBudget] says why one allowance). Its size is
-// [seat.StopAllowance] of the lease TTL less the share reserved for withdrawing
-// the admission ([Engine.admissionShare]).
+// [seat.StopAllowance] of the lease TTL.
 //
 // Not the lifecycle events, custody flush, last auxiliary spend or usage flush:
 // they carry records on a stream, what they cannot publish is lost or waits for
 // the next start, and a stream that will not acknowledge must not spend the
 // time the coordination store is owed ([lifecyclePublishBudget]), so each keeps
-// its own bound. Nor the admission, which has no lapse.
+// its own bound.
 func (e *Engine) stopping() *seat.StopBudget {
 	e.stopBudgetOnce.Do(func() {
-		e.stopBudget = seat.NewStopBudget(
-			seat.StopAllowance(e.LeaseTTL()) - e.admissionShare())
+		e.stopBudget = seat.NewStopBudget(seat.StopAllowance(e.LeaseTTL()))
 	})
 	return e.stopBudget
 }
@@ -3481,9 +3460,8 @@ func (e *Engine) LeaseTTL() time.Duration {
 // teardown stops everything a node started, in the one order that is correct.
 // One implementation for [Engine.Stop] and [New]'s failure path, for
 // [core.shutdown]'s reason: a half-built engine leaks what a built one does
-// (apply loops, MCP process trees holding the company's credentials, an
-// admission saying "this process may be publishing"). Not here is what only a
-// running engine does: disarm the watchdog, announce the stop, drain. Nil-safe
+// (apply loops, MCP process trees holding the company's credentials). Not here
+// is what only a running engine does: disarm the watchdog, announce the stop, drain. Nil-safe
 // and never-started-safe: the boot path reaches it with any suffix of this
 // list undone, and with no node where the failure preceded [node.New].
 func (e *Engine) teardown(ctx context.Context) {
@@ -3586,10 +3564,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopCompanyHold()
 	e.leaveEmailStop()
 	// The code-retention duty, whose every pass publishes purge steps and
-	// re-declarations on the code log: a pass running past the withdrawal below
-	// would append to a log a capacity coordinator may be sealing. Before
-	// [Engine.releaseDuties] too: its loop claims the duty afresh every turn, so
-	// one running past the release takes it straight back.
+	// re-declarations on the code log. Before [Engine.releaseDuties]: its loop
+	// claims the duty afresh every turn, so one running past the release takes it
+	// straight back.
 	e.stopCodeRetention()
 	// The reconcile of code.repos, which runs beside the applies that ask for it
 	// and publishes a record for every changed repository ([codeReconciler]):
@@ -3597,10 +3574,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopCodeRepos()
 	// The object store's collector, whose every pass pins the estate with a
 	// barrier on the log of each domain a declared table names
-	// ([Engine.startNativeCollector]), for the code-retention duty's two
-	// reasons (an append once the admission is gone; a loop taking its duty
-	// straight back past the release). Before the native runtime below, whose
-	// tracker reader it reads the references through.
+	// ([Engine.startNativeCollector]), for the code-retention duty's reason (a
+	// loop taking its duty straight back past the release). Before the native
+	// runtime below, whose tracker reader it reads the references through.
 	e.stopObjectCollector()
 	// The trash reaper, for the collector's reasons: its passes purge through the
 	// domains' own publishers and its loop claims its duty afresh every turn.
@@ -3638,21 +3614,6 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopDeviceSignIns()
 	// A check this node runs ends saying the node stopped, likewise.
 	e.stopModelChecks()
-	// After the drain and every loop that publishes, which is what the admission
-	// says: the key means "this process may be publishing" and keeps the files'
-	// move from its last pass while this node runs
-	// ([Engine.stillStoring]). Every loop above that appends to a log
-	// (usage, trim, identity duties, code retention, the code.repos reconcile,
-	// the collector's barriers, the trash reaper, Gitlet's syncs and proposals,
-	// the committer, routed writes) stops before it is withdrawn;
-	// withdrawing while a seat finished a turn or a duty published would tell the
-	// move the opposite of the truth.
-	e.stopSuperseding()
-	if err := e.withdraw(ctx); err != nil {
-		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
-			"detail", "until a process of this node starts again, moving the company's files to another "+
-				"store takes it for one that may still write, and doesn't finish")
-	}
 	e.stopIntegrations()
 	e.mintFindings.stop()
 	e.stopAtlasCollect()

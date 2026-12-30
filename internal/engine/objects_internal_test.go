@@ -260,12 +260,11 @@ func TestANodeMissingADeclaredTablesEstateBuildsNoReferences(t *testing.T) {
 // tracker's log is the core's, applied on every data node whatever
 // `tracker.backend` says, so its rows still name project files, and the
 // collector starts only with every declared table's estate. Without the
-// tracker's, nothing is collected or audited and `crewlet objects migrate`
-// refuses.
+// tracker's, nothing is collected or audited, and nobody moves the files.
 //
 // Mutation: build the tracker's file reader only where the company runs
 // Worklet (inside `runTracker` in [Engine.startNative]), and the first case
-// starts no collector and builds no references.
+// starts no collector and nothing that moves files.
 func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 	t.Parallel()
 	for name, doc := range map[string]string{
@@ -284,9 +283,8 @@ func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 					"artifacts' and Ask Crewlet's objects, and the files its " +
 					"tracker once held, are never collected or audited")
 			}
-			if _, err := e.migrationReferences(); err != nil {
-				t.Errorf("an object migration cannot read this company's "+
-					"references: %v", err)
+			if e.objects.mover == nil {
+				t.Error("nothing moves this company's files to another store once somebody asks for it")
 			}
 		})
 	}
@@ -318,8 +316,6 @@ func (*namedNothing) Expendable(context.Context, []objstore.Key) (map[objstore.K
 }
 
 func (*namedNothing) Required(statelog.Position) []objstore.Walk { return nil }
-
-func (*namedNothing) Moved(statelog.Position) []objstore.Walk { return nil }
 
 func (*namedNothing) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
 	return objstore.Amount{}, true, nil

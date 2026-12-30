@@ -607,7 +607,7 @@ func TestTheUnitRoomReconcileWritesOnlyForAnActivatedChatletCompany(t *testing.T
 // A NODE IN MAINTENANCE MODE OPENS NO UNIT ROOM — at boot or on an apply.
 //
 // The reconcile writes through [Engine.ChatStore], [Engine.writeSide]'s, nil in
-// that mode: nothing is added to the logs while the company's files are moved.
+// that mode, which adds nothing to the logs.
 // [TestANodeInMaintenanceModeAppendsNothingToItsLogs] boots unactivated with no
 // units and never reaches a writer, so this boots an activated company with a
 // unit and asks again through an apply.
