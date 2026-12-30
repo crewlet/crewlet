@@ -166,7 +166,7 @@ func (wholeFile) Join(entries []Entry) string {
 // memory table names which file of which runner is in which).
 func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
-		ClaudeSettings.Name():      ClaudeSettings,
+		ClaudeServers.Name(): ClaudeServers, ClaudeSettings.Name(): ClaudeSettings,
 		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
 		MuseMemoryIndex.Name(): MuseMemoryIndex,
 		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta}
