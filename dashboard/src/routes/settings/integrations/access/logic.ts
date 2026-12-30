@@ -68,10 +68,17 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
   }));
 }
 
+/** What is said of a list the app has not given: it is being read, or it could not be. */
+function unreadWords(lane: Lane): string {
+  return lane.reading
+    ? `Reading what ${lane.name} offers`
+    : `Crewlet could not read what ${lane.name} offers`;
+}
+
 /** Why a lane that has levels offers none to choose from, or null where it offers some. */
 export function levelsUnread(lane: Lane): string | null {
   if (!hasLevels(lane) || lane.levels.length > 0) return null;
-  return lane.reading ? "Reading the roles" : `Crewlet could not read what ${lane.name} offers`;
+  return unreadWords(lane);
 }
 
 /** The menu heading over a lane's levels: where the list was read from. */
@@ -495,10 +502,7 @@ export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeU
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
   const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
-  if (!lane.scope_live)
-    return {
-      words: lane.reading ? `Reading your ${noun}` : `Crewlet could not read your ${noun}`,
-    };
+  if (!lane.scope_live) return { words: unreadWords(lane) };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
   const link = words?.noneLink;
   return link
