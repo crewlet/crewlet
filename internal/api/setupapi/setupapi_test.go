@@ -999,6 +999,11 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	if got := body["error"]; got != "validation_error" {
 		t.Errorf("error = %v: %s", got, res.Body)
 	}
+	// ITS WORDS ARE THE DOCUMENT'S, so the document is spoken of beside them. Mutation: leave
+	// the hint out always.
+	if hint, _ := body["hint"].(string); !strings.Contains(hint, "whole company document") {
+		t.Errorf("hint = %q: %s", hint, res.Body)
+	}
 	// LOCATED, in the config surface's own shape, so the screen that sent
 	// it can put the refusal beside the field rather than above the form.
 	problems, _ := body["problems"].([]any)

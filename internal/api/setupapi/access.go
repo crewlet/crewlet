@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -558,7 +559,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	seat, found := seatOf(current, handle)
 	if !found {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-			"detail": "no agent seat " + handle + " on " + string(kind),
+			"detail": noAgent(q.Company, kind, handle),
 		})
 		return
 	}
@@ -643,7 +644,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	}
 	if seat.Departed || !held.Observed.Exists {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": "the vendor shows no account for " + seat.Handle + " on " + string(lane) +
+			"detail": seataccess.LaneNameIn(q.Company, lane) + " shows no account of " + cmp.Or(seat.Name, seat.Handle) +
 				", so there is no setting of its to keep",
 		})
 		return
@@ -785,7 +786,7 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 		seat, found := seatOf(current, handle)
 		if !found || seat.Departed {
 			httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-				"detail": "no agent seat " + handle + " to set " + string(kind) + " access for",
+				"detail": noAgent(company, kind, handle),
 				"hint":   "a person's seat holds no agent account, and a seat that left the company is only removed",
 			})
 			return false
@@ -823,6 +824,11 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 		}
 	}
 	return true
+}
+
+// noAgent is that the company has no agent of this handle at an integration.
+func noAgent(company *config.Company, kind integration.Kind, handle string) string {
+	return "the company has no agent " + handle + " at " + seataccess.KindNameIn(company, kind)
 }
 
 // notOffered is why want is not something o offers on company's lane, called

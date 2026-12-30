@@ -68,15 +68,29 @@ test("each refusal the access routes answer reads in the reader's words", async 
   }
 });
 
-test("a refusal says the vendor's reason, then its remedy", async () => {
+// THE REASON FOR THIS ONE REFUSAL, not the sentence its code always has, which says that
+// something is wrong and never what. Mutation: read `err.sentence` first.
+test("a refusal says its own reason, then its remedy", async () => {
+  const save = () => accessApi.save("pager", {}, "rev-7").catch((e: unknown) => e);
+  stub(400, {
+    error: "validation_error",
+    message: "This change is not valid. The detail names what to fix.",
+    detail: '"shop" is no project at Pager: it has to be a whole path.',
+  });
+  expect(refusalWords(await save())).toBe(
+    '"shop" is no project at Pager: it has to be a whole path.',
+  );
   stub(409, {
     error: "vendor_refused",
-    message: "Pager refused the page",
+    message: "The app refused this.",
     detail: "Pager refused the page",
     hint: "allow Crewlet in Pager's admin settings",
   });
-  const err = await accessApi.trip("pager", "pm", "pager", "create").catch((e: unknown) => e);
-  expect(refusalWords(err)).toMatch(/\. Allow Crewlet in Pager's admin settings\.$/);
+  expect(refusalWords(await save())).toBe(
+    "Pager refused the page. Allow Crewlet in Pager's admin settings.",
+  );
+  stub(503, { error: "unavailable", message: "This could not be answered right now" });
+  expect(refusalWords(await save())).toBe("This could not be answered right now.");
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {

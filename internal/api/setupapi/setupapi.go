@@ -1460,10 +1460,14 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		// The config surface's structure (located problems, derived hierarchy),
 		// so a screen reads one shape whichever surface refused.
 		fields := with(configapi.RefusalFields(err))
-		fields["detail"] = inPlain(invalid.Err)
-		fields["hint"] = "the values are checked as the whole company document they " +
-			"produce, so a field that is fine on its own is still refused " +
-			"when it leaves the company invalid"
+		said, plain := inPlain(invalid.Err)
+		fields["detail"] = said
+		if !plain {
+			// ONLY WHERE THE DOCUMENT IS SPOKEN OF, which whoever sent the values never saw.
+			fields["hint"] = "the values are checked as the whole company document they " +
+				"produce, so a field that is fine on its own is still refused " +
+				"when it leaves the company invalid"
+		}
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, fields)
 	case errors.As(err, &patchErr):
 		// validation_error, not invalid_patch: the caller submitted values and
@@ -1549,15 +1553,18 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 // inPlain is what is wrong with a refused document, a line for each problem: in a
 // person's words where its rule has some ([config.Problem.Said]), since whoever sent
 // the values wrote no document, and as `crewlet validate` says it where it has none.
-func inPlain(refused error) string {
+// plain is whether each had some.
+func inPlain(refused error) (said string, plain bool) {
 	var lines []string
+	plain = true
 	for _, p := range config.Problems(refused) {
+		plain = plain && p.Said != ""
 		// SEVERAL PROBLEMS CAN BE ONE LINE that names each of them.
 		if line := cmp.Or(p.Said, p.Message); !slices.Contains(lines, line) {
 			lines = append(lines, line)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), plain && len(lines) > 0
 }
 
 // attributionOf is who a write on this request is attributed to (author, kind,

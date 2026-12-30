@@ -122,7 +122,7 @@ function refusalParts(err: unknown): RefusalParts {
     if (err.unanswered) return { said: refusalText(err) };
     const words = REFUSALS[err.code];
     if (words) return { said: words };
-    const said = asSentence(err.sentence || err.detail) || engineWords(err);
+    const said = asSentence(engineWords(err));
     return err.hint ? { said, action: asSentence(err.hint) } : { said };
   }
   return { said: err instanceof Error ? err.message : "Something went wrong." };
