@@ -150,7 +150,7 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 	}
 	g := &Gate{
 		secret: hex.EncodeToString(raw), only: cfg.Closed, metadata: slices.Clone(cfg.Metadata),
-		upstream: httpx.ProxyIn(cfg.Env), roots: httpx.RootsIn(cfg.Env),
+		upstream: httpx.ProxyIn(cfg.Env), roots: httpx.RootsIn(cfg.Env, nil),
 		plain:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive},
 		entry:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive, Control: pastMetadata},
 		public: httpx.DialOffHost, metadataAt: metadataAddress, conns: map[net.Conn]struct{}{}, told: map[outcome]bool{},

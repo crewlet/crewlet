@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -33,30 +34,55 @@ func ProxyIn(env map[string]string) func(*url.URL) (*url.URL, error) {
 	}).ProxyFunc()
 }
 
-// authorities are the variables a program finds more certificate authorities by.
-var authorities = []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}
-
 // RootsIn is what a server's or a proxy's certificate is verified by: this
 // machine's authorities and those env's files hold, nil for the machine's alone.
 // A file [certificatesIn] refuses adds none, and the handshake then says why.
-func RootsIn(env map[string]string) *x509.CertPool {
-	var pool *x509.CertPool
-	for _, name := range authorities {
-		if env[name] == "" {
-			continue
-		}
-		held, err := certificatesIn(env[name])
-		if err != nil {
-			continue
-		}
-		if pool == nil {
-			if pool, err = x509.SystemCertPool(); err != nil {
-				pool = x509.NewCertPool()
-			}
-		}
-		pool.AppendCertsFromPEM(held)
+// builtin, nil for none, adds what a machine without authorities of its own trusts.
+func RootsIn(env map[string]string, builtin func(*x509.CertPool)) *x509.CertPool {
+	held := authoritiesIn(env)
+	if len(held) == 0 && builtin == nil {
+		return nil
 	}
-	return pool
+	machine, err := x509.SystemCertPool()
+	if err != nil {
+		machine = x509.NewCertPool()
+	}
+	return rootsOf(machine, held, builtin)
+}
+
+// rootsOf adds held to machine's, and builtin's where machine has none but held:
+// Go reads SSL_CERT_FILE and SSL_CERT_DIR as the machine's own.
+func rootsOf(machine *x509.CertPool, held [][]byte, builtin func(*x509.CertPool)) *x509.CertPool {
+	named := x509.NewCertPool()
+	for _, certificates := range held {
+		machine.AppendCertsFromPEM(certificates)
+		named.AppendCertsFromPEM(certificates)
+	}
+	if builtin != nil && machine.Equal(named) {
+		builtin(machine)
+	}
+	return machine
+}
+
+// authoritiesIn is the files env names more certificate authorities by, read.
+func authoritiesIn(env map[string]string) [][]byte {
+	files := []string{env["NODE_EXTRA_CA_CERTS"], env["SSL_CERT_FILE"]}
+	for _, dir := range filepath.SplitList(env["SSL_CERT_DIR"]) {
+		entries, _ := os.ReadDir(dir) // none for one that can't be read
+		for _, entry := range entries {
+			files = append(files, filepath.Join(dir, entry.Name()))
+		}
+	}
+	var held [][]byte
+	for _, file := range files {
+		if file == "" {
+			continue
+		}
+		if certificates, err := certificatesIn(file); err == nil {
+			held = append(held, certificates)
+		}
+	}
+	return held
 }
 
 // maxCertificates bounds a file of authorities: several times a system's whole
