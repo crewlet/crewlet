@@ -73,7 +73,7 @@ func TestASessionOpensOnlyWhileWhatWasProvedForItHolds(t *testing.T) {
 		}
 	}
 	// PAST EVERY COUNTER, so only what a row is about can end it.
-	later := &iamdomain.Counters{Epoch: 99, Generation: 99}
+	later := &iamdomain.Counters{Epoch: 1 << 62, Generation: 1 << 62}
 	continued := func(string) iamdomain.SessionProof {
 		return iamdomain.SessionProof{Continues: &iamdomain.Counters{}, Factor: app}
 	}

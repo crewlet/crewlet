@@ -739,7 +739,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	if err != nil {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
-	if err := e.WaitReached(ctx, written.Position); err != nil {
+	if err := e.WaitReached(ctx, written.Result.Position); err != nil {
 		t.Fatalf("apply the identity record: %v", err)
 	}
 	dir, manifest := backUp(t, e)
