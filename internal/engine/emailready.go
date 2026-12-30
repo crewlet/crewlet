@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailready"
@@ -418,7 +419,39 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 		e.greetWitnesses(ctx, c)
 		own = e.emailAddresses()
 	}
-	return mailready.Here(ctx, emailHere(c, own), e.emailOutside().names)
+	return e.email.server.leads(c.Config.Email.ServerName, mailready.Here(ctx, emailHere(c, own), e.emailOutside().names))
+}
+
+// emailLed is where the mail server's name leads, as a DNS server answered this node last, and which name that is.
+type emailLed struct {
+	mailready.Led
+	name config.DomainName
+}
+
+// leads keeps what was heard now of where name leads, and is what the test `address` says then. WHERE NO DNS SERVER
+// ANSWERED A NO STANDS until one says otherwise. It is asked every minute, and a question that gets lost must not have
+// a server that the name has left send agents' emails again, count as one that takes email, or be asked what only the
+// mail server is. After a yes nobody can tell, which ends nothing.
+func (s *emailServer) leads(name config.DomainName, now mailready.Led) coord.MailTest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !now.Unheard:
+		s.led = emailLed{now, name}
+	case s.led.name == name && s.led.Answer == coord.MailNo:
+		return s.led.MailTest
+	}
+	return now.MailTest
+}
+
+// ledTo is where name leads as a DNS server answered this node last, nothing where none has yet.
+func (s *emailServer) ledTo(name config.DomainName) []netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.led.name != name {
+		return nil
+	}
+	return s.led.At
 }
 
 // emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.

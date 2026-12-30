@@ -58,8 +58,10 @@ type emailServer struct {
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
 	// silent is since when no DNS server has answered this one, zero while one does, and answered when one did
-	// last ([emailServer.heard]).
+	// last ([emailServer.heard]). led is where the mail server's name leads by the last one that said so
+	// ([emailServer.leads]).
 	silent, answered time.Time
+	led              emailLed
 }
 
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
@@ -107,7 +109,8 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// WHERE NO PROCESS CAN BE LOCKED IN there is no email, whatever else is so: only that is said there.
-	if t.where == emailWhereChosen && (!s.chosen(e.emailTests(), e.Company()) || t.name != emailLockTest && e.emailOutside().locks() != nil) {
+	if t.where == emailWhereChosen && !e.emailTriesOn(t) &&
+		(!s.chosen(e.emailTests(), e.Company()) || t.name != emailLockTest && e.emailOutside().locks() != nil) {
 		return false
 	}
 	last, every := s.found[t.name], emailEvery
@@ -118,6 +121,12 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	}
 	// LESS HALF A MINUTE, since the ticks that ask come a minute apart but never exactly.
 	return last.of != e.Company() || time.Since(last.asked) > every-emailEvery/2
+}
+
+// emailTriesOn is whether t is the lock's while something got past that, which stands until a trial shows that it
+// holds. So it is tried wherever the name leads.
+func (e *Engine) emailTriesOn(t emailTest) bool {
+	return t.name == emailLockTest && e.email.told.pastLock() != ""
 }
 
 // askEmailTest asks t and has the door follow its answer.
@@ -172,7 +181,7 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	s.found[t.name] = got
 	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
 	tests, c := e.emailTests(), e.Company()
-	s.leaveOut(tests, c)
+	s.leaveOut(tests, c, e.emailTriesOn)
 	if way := leavesBy(c); s.allYes(tests, c, func(t emailTest) bool { return t.holds(way) }) {
 		s.proven = way
 	}
@@ -203,15 +212,15 @@ func (s *emailServer) chosen(tests []emailTest, c *Company) bool {
 	return asked && address.of == c && address.Answer != coord.MailNo
 }
 
-// leaveOut drops the answers to tests that are asked here no more, and what went by them. Nobody keeps
-// them true, and they would count again once the name leads here.
-func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
+// leaveOut drops the answers to tests that are asked here no more, and what went by them, but for those that go
+// on. Nobody keeps them true, and they would count again once the name leads here.
+func (s *emailServer) leaveOut(tests []emailTest, c *Company, on func(emailTest) bool) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
 	s.proven, s.works, s.silent = emailLeavesBy{}, false, time.Time{}
 	for _, t := range tests {
-		if t.where == emailWhereChosen {
+		if t.where == emailWhereChosen && !on(t) {
 			delete(s.found, t.name)
 		}
 	}
@@ -232,7 +241,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		clear(s.found)
-		s.proven, s.works, s.silent = emailLeavesBy{}, false, time.Time{}
+		s.proven, s.works, s.silent, s.led = emailLeavesBy{}, false, time.Time{}, emailLed{}
 		return coord.MailOff
 	})
 	e.kickEmail() // for a test that was asked already since email is on again

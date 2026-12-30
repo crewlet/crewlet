@@ -97,8 +97,8 @@ type emailTest struct {
 	safe bool
 	// sends is one whose no holds back sending, also where it shuts nothing
 	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door
-	// shut. A server whose address outwards has changed goes on taking email, and sends again once
-	// the entries fit.
+	// shut. A server whose address outwards has changed goes on taking email behind a load balancer,
+	// and sends again once the entries fit.
 	sends, out bool
 	// straight is, among those that send, the one about what each try needs on the way straight to a
 	// receiver's own mail server. ANYTHING BUT ITS YES HOLDS BACK SENDING there, since a try without it comes
@@ -116,7 +116,8 @@ type emailWhere string
 const (
 	// emailWhereChosen: a mail server that `email.server_name` points to, as the test
 	// `address` says, or may point to. The others wait for that test alone while their door is
-	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble.
+	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble but
+	// a lock that didn't hold ([Engine.emailTriesOn]).
 	emailWhereChosen emailWhere = ""
 	// emailWhereServer: every node that can be a mail server.
 	emailWhereServer emailWhere = "server"
@@ -158,7 +159,8 @@ func (e *Engine) emailTests() []emailTest {
 		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		// EVERY MINUTE for the same reason, and in front of the three that can't tell while nobody answers it.
 		{name: emailNamesTest, always: true, sends: true, straight: true, run: e.testEmailNames},
-		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
+		// EVERY MINUTE as well: every email goes where the name leads. It is a question or two to the DNS.
+		{name: emailAddressTest, where: emailWhereServer, always: true, sends: true, run: e.testEmailAddress},
 		{name: "dns", sends: true, out: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, out: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed

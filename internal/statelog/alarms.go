@@ -131,6 +131,12 @@ const (
 	// that came meanwhile come again within half an hour.
 	EmailNotTakenAlarm = 5 * time.Minute
 
+	// EmailMovingAlarm is the same while the company's mail servers hear different
+	// things of where the mail server's name leads. AN HOUR: a DNS server goes on
+	// saying an entry that was changed for as long as that allowed, which is no
+	// longer at most providers, and nobody can hurry it. Nobody has measured it.
+	EmailMovingAlarm = time.Hour
+
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
 	// restart or a model's short limit is over within. Whoever wrote is promised
@@ -674,11 +680,13 @@ type Reading struct {
 	// EmailShutFor is for how long none of the company's servers has taken email, or
 	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
 	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// A server that the mail server's name has left takes none, whatever its door does.
 	// EmailHiddenFor is for how long this server has turned away whoever came, since
 	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
 	// what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
-	// a mail server that nobody meant to be one while a live one was meant.
+	// a mail server that the name doesn't lead to while it leads to another live one,
+	// unless that one has heard otherwise itself for [EmailMovingAlarm].
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
@@ -686,7 +694,8 @@ type Reading struct {
 	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it works on them, in whole sentences, and empty where it sends.
+	// though it works on them, in whole sentences, and empty where it sends or
+	// the mail server's name leads to another live one, which is to send them.
 	// EmailLateStep is the step that an email has waited longest for of those
 	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and
@@ -2094,20 +2103,21 @@ var table = []rule{
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Emails to your agents are turned away",
-		person: "People who write to your agents get no answer for now, because their emails are turned away. " +
+		title: "Emails to your agents don't arrive",
+		person: "People who write to your agents get no answer for now, because their emails don't arrive. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("emails to the agents have been turned away for %s, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have not come in for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
 			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
 				r.EmailHidden, spoken(r.EmailHiddenFor), r.EmailHiddenWhy), r.EmailHiddenFor > EmailNotTakenAlarm
 		},
-		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
-			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
+		remedy: "An email that your servers didn't take isn't lost yet: other mail servers keep it and come again, for a " +
+			"day or more, before they tell its writer that it didn't arrive. Where the mail server's name leads to a " +
+			"server that isn't yours, that one decides what becomes of it. `crewlet email status` says what each " +
+			"test of each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
 			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
 			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
 			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +

@@ -182,21 +182,18 @@ func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
 
 // lead is where name points to. Where that says nothing of who is there, it is settled by the
 // answer to [TestA].
-func (j judge) lead(ctx context.Context, name string) (at []netip.Addr, settled *coord.MailTest) {
+func (j judge) lead(ctx context.Context, name string) (at []netip.Addr, settled *Led) {
 	at, err := j.points(ctx, name)
 	inside := slices.IndexFunc(at, func(a netip.Addr) bool { return !httpx.Public(a) })
-	var said coord.MailTest
 	switch {
 	case err != nil:
-		said = silent(TestA, "the address of "+name)
+		return nil, &Led{MailTest: silent(TestA, "the address of "+name), Unheard: true}
 	case inside >= 0:
-		said = cantTell(TestA, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
-			"nobody outside finds it. If the entry says so, enter the public address in its place. If only a DNS server of "+
-			"your own does, have it say what the world is told.", name, at[inside])
-	default:
-		return at, nil
+		return nil, &Led{At: at, MailTest: cantTell(TestA, "The DNS servers that this server asks say that %s points to %s, an address "+
+			"inside a network, where nobody outside finds it. If the entry says so, enter the public address in its place. If only a DNS "+
+			"server of your own does, have it say what the world is told.", name, at[inside])}
 	}
-	return nil, &said
+	return at, nil
 }
 
 // behindAProxy is for whoever has made the very entry that is asked for. Some providers of DNS
@@ -218,7 +215,7 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 	others := slices.DeleteFunc(slices.Clone(at), func(a netip.Addr) bool { return slices.Contains(ours, a) })
 	switch {
 	case settled != nil:
-		return *settled
+		return settled.MailTest
 	case len(at) == 0 && len(j.Addresses) == 0:
 		return no(TestA, "%s has no A entry, so nobody finds your mail server. Enter one with this server's public IPv4 "+
 			"address, which its host shows you: `A %s ADDRESS`", j.Server, j.Server)
@@ -248,7 +245,7 @@ func (j judge) bothNames(ctx context.Context) coord.MailTest {
 	at, settled := j.lead(ctx, j.Server)
 	switch {
 	case settled != nil:
-		return *settled
+		return settled.MailTest
 	case len(at) == 0:
 		return no(TestA, noLoadBalancer, j.Server, j.Server)
 	case j.Relay != "":
@@ -259,7 +256,7 @@ func (j judge) bothNames(ctx context.Context) coord.MailTest {
 	missing := slices.DeleteFunc(slices.Clone(from), func(a netip.Addr) bool { return slices.Contains(back, a) })
 	switch {
 	case settled != nil:
-		return *settled
+		return settled.MailTest
 	case len(from) == 0:
 		return cantTell(TestA, "%s points to %s. Whether %s points to where your agents' email leaves from can be said once Crewlet "+
 			"knows that address.", j.Server, said(at), j.Outgoing)
@@ -275,16 +272,31 @@ func (j judge) bothNames(ctx context.Context) coord.MailTest {
 const noLoadBalancer = "%s has no A entry, so nobody finds your mail server. Enter one with the public IPv4 address that email comes " +
 	"in at, which your load balancer or the host of it shows you: `A %s ADDRESS`"
 
+// Led is whether Server points to the server that asks, and what a DNS server said of that.
+type Led struct {
+	coord.MailTest
+	// At is where it points to, none where it points nowhere or no DNS server answered, which
+	// is Unheard.
+	At      []netip.Addr
+	Unheard bool
+}
+
 // Here is whether Server points to the server that asks, which is at the Addresses of w. Of
 // several servers each asks it for itself, and most of them may be no mail server. Where email
 // leaves by another name nobody here knows the address that it comes in at, and then it is
 // whether Server points anywhere on the internet. It takes no Key.
-func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
+func Here(ctx context.Context, w Want, dns mailproof.Resolver) Led {
 	j := judge{Want: w.whole(), dns: dns, entries: leads(w.whole())}
 	at, settled := j.lead(ctx, j.Server)
-	switch ours := both(j.Addresses, at); {
-	case settled != nil:
+	if settled != nil {
 		return *settled
+	}
+	return Led{MailTest: j.here(at), At: at}
+}
+
+// here is that answer where Server points to at.
+func (j judge) here(at []netip.Addr) coord.MailTest {
+	switch ours := both(j.Addresses, at); {
 	case j.apart() && len(at) == 0:
 		return no(TestA, noLoadBalancer, j.Server, j.Server)
 	case j.apart():

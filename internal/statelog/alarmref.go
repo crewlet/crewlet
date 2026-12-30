@@ -241,12 +241,15 @@ var alarmMeaning = map[Kind]string{
 		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
 		"that holds the object collector's duty, while the settings list a system or a site.",
 	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
-		" none of its servers could take or check one, or had room for a stranger's, or this mail server has " +
+		" none of its servers could take or check one, or had room for a stranger's, or the mail server's name " +
+		"has led to none of them, or this mail server has " +
 		"turned others away because it can't tell who they are, as behind a load balancer that hides who comes. " +
 		"The detail says which tests say no, which networks have the room, or what hides who comes. " +
-		"Raised by the mail servers that are meant to take email, " +
-		"by every one where none is, and by every data node where no live node has the role `mail`. A " +
-		"server whose lock is open raises `email_lock_open` instead.",
+		"Raised by the mail servers that the name leads to, whatever another one's door does, " +
+		"by every one where it leads to none, and by every data node where no live node has the role `mail`. While " +
+		"the servers hear different things of where it leads, as DNS servers say it for a while after a change, " +
+		"each of them raises it after " + spoken(EmailMovingAlarm) + ". A server whose lock is open raises " +
+		"`email_lock_open` instead.",
 	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
 		"tried before it was given one: it could read a file, start a program or reach the network. " +
 		"The detail says which, the Linux it runs on, and in a cluster whose node that is. The server " +
@@ -260,7 +263,9 @@ var alarmMeaning = map[Kind]string{
 		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
 		"behind another email to the same domain or for a receiver whose mail server is slow does " +
 		"not count, and neither does the time in which email was off. Raised by the mail server " +
-		"that it is about, and where none works on emails by each that is meant to.",
+		"that it is about, and where none works on emails by each that is meant to. A server for which " +
+		"no DNS server says that the mail server's name leads to it says what its tests lack only while " +
+		"that leads to no other one that runs, and no server has taken email for " + spoken(EmailNotTakenAlarm) + ".",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -46,6 +47,8 @@ type emailTold struct {
 	// shut is since when this node has found no server that takes the company's email, though it
 	// is on, zero while one does.
 	shut time.Time
+	// others is how the other servers stood when they could be read last.
+	others mailPeers
 	// hidden are those of whom nobody could tell who they are, by what became of them, and met is when
 	// the last one came from the internet who began to bring an email.
 	hidden map[door.Outcome]emailHidden
@@ -137,6 +140,13 @@ func (t *emailTold) gotPast(what string) {
 	t.past = what
 }
 
+// pastLock is what got past the lock and no trial has shown since that it holds, "" for nothing.
+func (t *emailTold) pastLock() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.past
+}
+
 // notTaken notes whether a server takes the company's email, and is for how long none does.
 func (t *emailTold) notTaken(taken bool) time.Duration {
 	t.mu.Lock()
@@ -160,39 +170,32 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		return
 	}
 	own, full := e.mailTested(), e.emailFull()
-	if own.State == coord.MailOpen {
+	var since time.Duration
+	var others mailPeers
+	takes := TakesEmail(own) && full == nil
+	if takes {
+		told.notTaken(true)
+	} else {
+		since, others = e.emailNotTaken(ctx)
+	}
+	// WHO CAN'T BE TOLD APART AT A SERVER THAT NOBODY MEANS keeps no email out: that comes to the one that is meant.
+	if own.State == coord.MailOpen && !others.sayFor(own) {
 		if hidden := told.hides(); hidden.clients > 0 {
 			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
 		}
 	}
-	if TakesEmail(own) && full == nil {
-		told.notTaken(true)
+	if takes {
 		return
 	}
-	// A SERVER THAT THE NAME DOESN'T LEAD TO opens no email and is asked nothing of its lock, so no trial
-	// would ever end what stood there.
-	if emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo {
-		told.gotPast("")
-	}
-	told.mu.Lock()
-	out.EmailLockOpen = told.past
-	told.mu.Unlock()
-	others, err := e.mailPeers(ctx)
-	taken := others.take
-	switch {
-	case err != nil: // Nothing is known that wasn't, so what stood goes on.
-		told.mu.Lock()
-		taken = told.shut.IsZero()
-		told.mu.Unlock()
-	case !e.mailServer(): // Whatever keeps the mail servers from it they say themselves.
-		taken = others.there
-	}
-	since := told.notTaken(taken)
+	out.EmailLockOpen = told.pastLock()
 	switch {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
-	case others.sayFor(own): // Nobody meant this one to take email.
+	case others.sayFor(own): // Nobody meant this one to take email. Of two that hear different things each says so in the end.
+		if others.split && since > statelog.EmailMovingAlarm {
+			out.EmailShutFor, out.EmailShutWhy = since, others.hearOtherwise()
+		}
 	case TakesEmail(own): // Who has the room keeps email out, and only the time counts in which strangers found none.
 		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
@@ -200,15 +203,50 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	}
 }
 
+// emailNotTaken is for how long this node has found no server that takes the company's email, and how the others
+// stand, or did when they could be read last.
+func (e *Engine) emailNotTaken(ctx context.Context) (since time.Duration, others mailPeers) {
+	told := &e.email.told
+	others, err := e.mailPeers(ctx)
+	taken := others.take
+	if !e.mailServer() { // Whatever keeps the mail servers from it they say themselves.
+		taken = others.there
+	}
+	told.mu.Lock()
+	if err != nil { // NOTHING IS KNOWN THAT WASN'T, so what stood goes on and nothing begins.
+		others, taken = told.others, told.shut.IsZero()
+	}
+	told.others = others
+	told.mu.Unlock()
+	return told.notTaken(taken), others
+}
+
 // mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
-// server, whether one takes email, whether one works on what was taken, and whether one is there that the
-// name leads to, which says itself what keeps it from either.
-type mailPeers struct{ there, take, work, meant bool }
+// server, whether one takes email, whether one works on what was taken, which ones the name leads to, and
+// whether one of these works on it.
+type mailPeers struct {
+	there, take, work bool
+	// meant are those that hear so themselves, and those whose address the name leads to by what this node
+	// hears. EACH ASKS A DNS SERVER OF ITS OWN, and one that says the old entry on for an hour, or loses a
+	// question, says nothing of where email goes. split is that each of them hears itself that it leads elsewhere.
+	meant             []string
+	meantWorks, split bool
+}
 
 // sayFor is whether what keeps the company's email is theirs to say, and not that of this server, which
-// stands as own says: the name leads to one of them and not here.
+// stands as own says: the name leads to one of them and not here. ALL THAT THIS ONE COULD SAY IS TO CHANGE THE
+// DNS BACK, whichever of its tests says no: the SPF entry too is right without its address.
 func (p mailPeers) sayFor(own *coord.MailStatus) bool {
-	return p.meant && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+	return len(p.meant) > 0 && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+}
+
+// hearOtherwise is what a server says that waits for them while they hear themselves that the name leads elsewhere.
+// NOBODY IS TOLD TO CHANGE THE DNS: that is what somebody has just done.
+func (p mailPeers) hearOtherwise() string {
+	they := words.And(p.meant)
+	return fmt.Sprintf("The mail server's name leads to %s by what the DNS says to this server, and elsewhere by what it says to %s. A DNS "+
+		"server goes on saying an entry that was changed for as long as that allowed, an hour as a rule and seldom more than a day, so "+
+		"leave the entries as they are. If it lasts longer, see which DNS servers /etc/resolv.conf names on each of these servers.", they, they)
 }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
@@ -220,18 +258,25 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		n, ok := placement.FromLease(lease)
 		is.there = is.there || ok && n.RunsMail()
 	}
+	leads, sure := e.email.server.ledTo(e.emailSettings().ServerName), false
 	for node, r := range coord.LiveNodeStatuses(records, leases) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
 		is.take, is.work = is.take || TakesEmail(r.Mail), is.work || r.Mail.Works
-		is.meant = is.meant || r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
+		hears := emailAnswer(r.Mail.Tests, emailAddressTest).Answer
+		its, unknown := netip.ParseAddr(r.Mail.Address)
+		if r.Mail.State != coord.MailOff && (hears == coord.MailYes || unknown == nil && slices.Contains(leads, its)) {
+			is.meant, is.meantWorks, sure = append(is.meant, node), is.meantWorks || r.Mail.Works, sure || hears != coord.MailNo
+		}
 	}
+	is.split = len(is.meant) > 0 && !sure
+	slices.Sort(is.meant)
 	return is, nil
 }
 
-// TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
-// everybody to come again, nor every stranger.
+// TakesEmail reports whether a mail server that stands so takes email at this moment: its door is open, the
+// name leads to it, and it doesn't tell everybody to come again, nor every stranger.
 func TakesEmail(m *coord.MailStatus) bool {
 	return m.State == coord.MailOpen && len(emailKeptOutBy(m)) == 0
 }
@@ -249,16 +294,17 @@ func EmailLeaves(servers []*coord.MailStatus) bool {
 // emailKeptOutBy is the tests of m that can keep email from coming in while the door is shut, which is every
 // one, and those that do behind an open one: THAT STAYS OPEN for what was checked already, and without both
 // models ([emailChecker.Ready]) or without a place no email that comes gets a yes, and no stranger's where
-// others have all that strangers may have ([filledBy]). WHERE NO DNS SERVER ANSWERS none does from the first
-// question on, so that counts before it is a no: of two servers that ask the same ones neither may believe
-// for five minutes that the other takes email.
+// others have all that strangers may have ([filledBy]). NONE COMES TO A SERVER THAT THE NAME HAS LEFT, so its
+// open door is nobody's way in. WHERE NO DNS SERVER ANSWERS none does from the first question on, so that
+// counts before it is a no: of two servers that ask the same ones neither may believe for five minutes that
+// the other takes email.
 func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	if m.State != coord.MailOpen {
 		return m.Tests
 	}
 	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
 		switch t.Name {
-		case emailModelTest, emailSecondModelTest, emailRoomTest:
+		case emailModelTest, emailSecondModelTest, emailRoomTest, emailAddressTest:
 			return t.Answer != coord.MailNo
 		case emailNamesTest:
 			return t.Answer == coord.MailYes
