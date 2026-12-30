@@ -588,6 +588,7 @@ test("only a row with something waiting draws a row under it", () => {
           said: "Pager refused the role change.",
           remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
+          unasked: false,
           step: "rerole",
         },
       },
@@ -607,6 +608,7 @@ test("a vendor's refusal is said under the row with a retry", () => {
           said: "Pager refused the role change with 403 Forbidden.",
           remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
+          unasked: false,
           step: "rerole",
           action_url: "https://pager.example.com/organization-settings/users",
         },
@@ -636,6 +638,7 @@ test("a sync that Crewlet makes again is not called refused", () => {
           said: "Pager could not be reached.",
           remedy: "Crewlet tries again by itself",
           actor: "crewlet",
+          unasked: false,
           step: "observe",
         },
       },
@@ -645,6 +648,32 @@ test("a sync that Crewlet makes again is not called refused", () => {
   expect(screen.getByText("Trying again")).toBeTruthy();
   expect(screen.getByText("The last sync did not finish")).toBeTruthy();
   expect(screen.queryByText(/refused/i)).toBeNull();
+});
+
+// NOBODY AT THE APP WAS ASKED, so nothing there refused and a retry would end the same: the row
+// says what to choose. Mutation: title it as the app's refusal, or offer the retry.
+test("a sync held by what was chosen says to choose it, with no retry", () => {
+  draw(
+    pagerAnswer({
+      sync: {
+        at: new Date().toISOString(),
+        outcome: "failed",
+        steps: [],
+        error: {
+          said: "no Pager access is set for this agent",
+          remedy: "Choose its access on the integration's Agents tab",
+          actor: "you",
+          unasked: true,
+          step: "grant",
+        },
+      },
+      status: "needs_you",
+    }),
+  );
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.getByText("Choose SRE's access at Pager")).toBeTruthy();
+  expect(screen.queryByText(/refused/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("a role changed by hand offers restore or keep", () => {
@@ -805,7 +834,13 @@ test("where the operator writes the document, only what writes a revision is hid
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Pager refused.", remedy: "Retry.", actor: "crewlet" },
+        error: {
+          step: "rerole",
+          said: "Pager refused.",
+          remedy: "Retry.",
+          actor: "crewlet",
+          unasked: false,
+        },
       },
     }),
     { readOnly: OPERATOR_MANAGED },
@@ -907,6 +942,7 @@ test("a wait says the one thing to do, and links where the engine says", () => {
           said: "The app is waiting for an owner to approve its install.",
           remedy: "An organization owner approves it under Installed apps.",
           actor: "you",
+          unasked: false,
           action_url: "https://example.invalid/approve",
         },
       },
@@ -948,7 +984,13 @@ test("a seat action draws the answer it returns rather than reading again", asyn
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Refused.", remedy: "Retry.", actor: "crewlet" },
+        error: {
+          step: "rerole",
+          said: "Refused.",
+          remedy: "Retry.",
+          actor: "crewlet",
+          unasked: false,
+        },
       },
     }),
   );
@@ -983,6 +1025,7 @@ const waitsFor = (name: string, label: string) =>
         said: "SRE has no app yet",
         remedy: "",
         actor: "you",
+        unasked: false,
         trip: { name, label },
       },
     },
@@ -1077,6 +1120,7 @@ test("a credential to delete at the vendor is a wait with its page and a check",
       said: "Delete crewlet-acme-pm-… in the control panel",
       remedy: "",
       actor: "you",
+      unasked: false,
       action_url: page,
     },
   };

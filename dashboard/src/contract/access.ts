@@ -358,6 +358,8 @@ interface AccessFailure {
   action_url?: string;
   /** The way a person sets out on for it, in place of `action_url`. */
   trip?: AccessTrip;
+  /** Nobody at the app was asked: what was chosen for the agent can't be applied as it is. */
+  unasked: boolean;
 }
 
 /** A way to the vendor and back, whose address is made for whoever presses its button. */

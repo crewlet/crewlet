@@ -602,7 +602,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 	if spec.ScopeRequired && len(d.Scope) == 0 {
 		// NOTHING TO REACH, judged before the vendor is asked anything.
 		return &Failure{
-			Step: VerbScope, Actor: ByYou,
+			Step: VerbScope, Actor: ByYou, Unasked: true,
 			Said:   fmt.Sprintf("no %s scope is chosen for this agent, so it can reach nothing", LaneNameIn(s.in.Open.Config, lane)),
 			Remedy: "Choose at least one on the integration's Agents tab",
 		}, nil
@@ -621,13 +621,13 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		switch {
 		case d.Level == "":
 			return &Failure{
-				Step: VerbGrant, Actor: ByYou,
+				Step: VerbGrant, Actor: ByYou, Unasked: true,
 				Said:   fmt.Sprintf("no %s access is set for this agent", LaneNameIn(s.in.Open.Config, lane)),
 				Remedy: "Choose its access on the integration's Agents tab",
 			}, nil
 		case !offered:
 			return &Failure{
-				Step: VerbGrant, Actor: ByYou,
+				Step: VerbGrant, Actor: ByYou, Unasked: true,
 				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), opts.LevelName(d.Level)),
 				Remedy: "Choose one it offers on the integration's Agents tab",
 			}, nil
@@ -637,7 +637,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		for _, entry := range d.Scope {
 			if !opts.Reaches(entry) {
 				return &Failure{
-					Step: VerbScope, Actor: ByYou,
+					Step: VerbScope, Actor: ByYou, Unasked: true,
 					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", opts.ScopeName(entry), LaneNameIn(s.in.Open.Config, lane)),
 					Remedy: "Add it to the company's connection, or remove it from this agent",
 				}, nil
