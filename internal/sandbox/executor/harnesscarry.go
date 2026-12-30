@@ -3312,9 +3312,9 @@ func (r *Runner) MemoryPlaces() []string {
 // past it left out ([executorkeep.LeftOverSet]): no set could keep more of one
 // turn, so nothing past it is sealed or sent. What given, the files its box was
 // given by digest, holds beside its changes ([sandbox.MemoryTake]'s Beside) is
-// named AFTER: a file past the bound is no change, so its copy given counts.
+// named AFTER: of a skill past the bound the take says nothing.
 func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryTake {
-	kept, over := withinSet(take.Changes, take.Together)
+	kept, over := withinSet(take.Changes, given, take.Together)
 	take.Changes = kept
 	for _, c := range over {
 		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet, take.Together)
@@ -3329,15 +3329,17 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 // are of, then the files their harness loads, its configuration and those it
 // writes again as together says last of them, then those it only keeps, each in
 // path order, as the log's writer ranks them, up to a set's bounds
-// ([executorkeep.SetRoom]). A removal frees room, so every one is kept and none
-// counted; a store's bytes are bounded as it is rebuilt ([storeTake.keep]).
-func withinSet(changes []executorkeep.FileChange, together []executorkeep.Together) (kept,
+// ([executorkeep.SetRoom]), A SKILL WHOLE OR NOT AT ALL ([executorkeep.KeptAsOne]).
+// A removal frees room, so every one is kept and none counted; a store's bytes
+// are bounded as it is rebuilt ([storeTake.keep]).
+func withinSet(changes []executorkeep.FileChange, given map[string]string, together []executorkeep.Together) (kept,
 	over []executorkeep.FileChange) {
 
 	written := make([]executorkeep.FileChange, 0, len(changes))
+	changed := map[string]bool{}
 	for _, c := range changes {
 		if c.Digest != "" {
-			written = append(written, c)
+			written, changed[c.Path] = append(written, c), true
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
@@ -3347,16 +3349,28 @@ func withinSet(changes []executorkeep.FileChange, together []executorkeep.Togeth
 	})
 	past := map[string]bool{}
 	var set executorkeep.SetRoom
-	for _, c := range written {
-		of := executorkeep.Room{Files: 1, Bytes: c.Size}
-		if c.Binary {
-			of.Bytes = 0
-		}
-		if !set.Fits(c.Kind, of) {
-			past[c.Path], over = true, append(over, c)
+	for _, one := range executorkeep.KeptAsOne(written, func(c executorkeep.FileChange) (string, executorkeep.FileKind) {
+		return c.Path, c.Kind
+	}, func(p string) bool { _, had := given[p]; return had || changed[p] }) {
+		room := set
+		fits := !slices.ContainsFunc(one, func(c executorkeep.FileChange) bool {
+			of := executorkeep.Room{Files: 1, Bytes: c.Size}
+			if c.Binary {
+				of.Bytes = 0
+			}
+			if !room.Fits(c.Kind, of) {
+				return true
+			}
+			room.Add(c.Kind, of, 1)
+			return false
+		})
+		if fits {
+			set = room
 			continue
 		}
-		set.Add(c.Kind, of, 1)
+		for _, c := range one {
+			past[c.Path], over = true, append(over, c)
+		}
 	}
 	for _, c := range changes {
 		if !past[c.Path] {

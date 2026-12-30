@@ -81,6 +81,28 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// KeptAsOne parts files, in the order a set is filled in, into what the set has room for or not
+// as one: each skill's among them, where the first of them stands, and every other alone. HALF
+// OF A SKILL IS NONE: its text names a script that is not there. Of is a file's path and kind,
+// and holds whether there is a file at a path, a skill's own being one the turn may have left
+// as it was ([SkillDir]).
+func KeptAsOne[F any](files []F, of func(F) (string, FileKind), holds func(p string) bool) [][]F {
+	out, at := make([][]F, 0, len(files)), map[string]int{} // each skill's place in out, by its directory
+	for i, f := range files {
+		if p, kind := of(f); kind == FileSkill {
+			if dir, ok := SkillDir(p, holds); ok {
+				if n, seen := at[dir]; seen {
+					out[n] = append(out[n], f)
+					continue
+				}
+				at[dir] = len(out)
+			}
+		}
+		out = append(out, files[i:i+1:i+1])
+	}
+	return out
+}
+
 // Together is a store files of a turn's memory mean nothing without: its path,
 // the digest of it as the turn left it, "" for none there, and With, those
 // files, each a file's path or a directory's for all under it. They name what
@@ -503,7 +525,7 @@ const (
 
 	// LeftOverSet is a file the set's bytes ([HarnessSetMaxBytes]), files
 	// ([HarnessSetMaxFiles]) or entries ([HarnessSetMaxEntries]) had no room
-	// left for.
+	// left for, or one of a skill they had none for whole ([KeptAsOne]).
 	LeftOverSet LeftOutReason = "over_set"
 
 	// LeftNoRoom is a change the record had no room for with every file's

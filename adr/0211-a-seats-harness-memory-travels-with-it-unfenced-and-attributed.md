@@ -160,6 +160,7 @@
   - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
   - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
   - `internal/executorkeep.TestASeatsNotesKeepRoomInItsSet`
+  - `internal/executordomain.TestASkillIsKeptWholeOrNotAtAll`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -438,7 +439,8 @@ those are judged together:
   keeps the line it was stored with, never the turn's.
 - **A skill is one entry.** Where another change met any file of it, one the
   turn left alone included, all of it stands as stored: one run's `SKILL.md`
-  beside another's script is a skill neither wrote.
+  beside another's script is a skill neither wrote. So it does where the set has
+  room for some of its files alone.
 
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the
