@@ -672,7 +672,7 @@ A runner that writes into a file of the box home (Copilot's `settings.json`, Cod
 - **The path is a link to a link**, and the save made the second one a plain file: that one is made the link again in the same way.
 - **A run starts after such a save**: it takes the save up too, before its launch writes the file.
 
-**Don't save the file in the very moment a run starts or ends.** Such a save can be lost, or leave out part of what the file held, whether you save the file itself or a link to it. If it happened, look at the file again.
+**Don't save the file while a run is starting or ending.** A start lasts from when the run gets ready until its harness runs. With Codex that can be minutes: the launch first asks Codex which settings it loads, which alone may take nearly two. Such a save can be lost, or leave out part of what the file held, whether you save the file itself or a link to it. If it happened, look at the file again.
 
 Six things don't stay:
 
@@ -689,7 +689,7 @@ The first three are said too, naming the file and the entry, never its value: on
 
 - **The last lines taken out again while a run ends**, or after one that was killed: you may find them back, and your own text beside the file.
 - **The file left empty**: it is given back too, and only said, though the log may lack it where the launch or the end was killed. To have no settings, delete the file, or leave `{}` or a comment in it.
-- **The file saved, there or over a link to it, as a launch cut short was writing it**, or after a put-back was cut short as it wrote the file: it is given back too, with what you took out of it then, since that can't be told from what was not written yet. But where another run started on such a file saved over a link before that was found, it counts as it was saved, and the linked file as it was is kept beside it and named.
+- **The file saved, there or over a link to it, as a launch cut short was writing it**, or after a put-back was cut short as it wrote the file: it is given back too, with what you took out of it then, since that can't be told from what was not written yet. But where another run started on such a file saved over a link before that was found, it counts as it was saved, and the linked file as it was is kept beside it and named. If that other run ends first, the file may be given back instead, and what was saved is kept and named.
 - **The file saved where the home's own path was a link leading nowhere**: it is kept beside the path and named, and the link is made again. Where it was a link further on that led nowhere, the file saved there stays in that link's place.
 - **The file didn't read as settings even before the run**, and is changed during it: it stays as it is, with the run's entries in it, and the log names the record to move away.
 
