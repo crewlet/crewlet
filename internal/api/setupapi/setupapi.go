@@ -237,6 +237,10 @@ type Options struct {
 	// reconcile loop writes, so the two cannot disagree.
 	Status Status
 
+	// NextLook is when the reconcile loop looks again at an integration that a pass
+	// left as it is given, now: the company in force sets the interval.
+	NextLook func(state integration.State, now time.Time) time.Time
+
 	// Consents starts, reads and gives up an integration's consent grant
 	// (consent.go). Nil answers those routes 501.
 	Consents ConsentSignIns
@@ -311,6 +315,8 @@ type Service struct {
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	sink    sinkFactory
 	status  Status
+	// nextLook is [Options.NextLook].
+	nextLook func(integration.State, time.Time) time.Time
 	// sshTests is [Options.SSHTests].
 	sshTests SSHTests
 	// ssh is [Options.SSH].
@@ -341,6 +347,7 @@ func New(opts Options) (*Service, error) {
 		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
+		{"NextLook", opts.NextLook == nil},
 		{"StateCipher", opts.StateCipher == nil},
 		{"StateClaims", opts.StateClaims == nil},
 		{"Access", opts.Access == nil},
@@ -378,6 +385,7 @@ func New(opts Options) (*Service, error) {
 		onAtlas:        opts.OnAtlas,
 		sink:           opts.Sink,
 		status:         opts.Status,
+		nextLook:       opts.NextLook,
 		consents:       opts.Consents,
 		clock:          now,
 		fleet:          opts.FleetTime,

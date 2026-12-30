@@ -409,6 +409,9 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Status == nil {
 		opts.Status = &statusStore{}
 	}
+	if opts.NextLook == nil {
+		opts.NextLook = nextLook
+	}
 	if opts.SSHTests == nil {
 		opts.SSHTests = coordmemory.NewFleet()
 	}
@@ -437,6 +440,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	return svc
 }
 
+// nextLook is the loop's next look in a company that sets no interval of its own.
+func nextLook(state integration.State, now time.Time) time.Time {
+	return now.Add(integration.DefaultSchedule.Next(state.Report, state.Attempts))
+}
+
 // EVERY DEPENDENCY THE ENGINE SUPPLIES IS REQUIRED, and a missing one is refused
 // by name.
 //
@@ -456,6 +464,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			Passes:         setup.NewRunner(nil, nil, nil),
 			Sink:           func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 			Status:         &statusStore{},
+			NextLook:       nextLook,
 			StateCipher:    testCipher(t),
 			StateClaims:    coordmemory.NewFleet(),
 			WebhookBaseKey: oneListener,
@@ -476,6 +485,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Passes":         func(o *setupapi.Options) { o.Passes = nil },
 		"Sink":           func(o *setupapi.Options) { o.Sink = nil },
 		"Status":         func(o *setupapi.Options) { o.Status = nil },
+		"NextLook":       func(o *setupapi.Options) { o.NextLook = nil },
 		"StateCipher":    func(o *setupapi.Options) { o.StateCipher = nil },
 		"StateClaims":    func(o *setupapi.Options) { o.StateClaims = nil },
 		"WebhookBaseKey": func(o *setupapi.Options) { o.WebhookBaseKey = "" },

@@ -85,19 +85,26 @@ type Paced interface {
 	DueBy(now time.Time) time.Time
 }
 
-// nextAttempt is when a surface is due again: its cadence's wait, or sooner
-// where its reconciler names a lapse before that ([Paced]), never in the past.
+// nextAttempt is when a surface is due again, sooner where its reconciler names a
+// lapse before its cadence's wait is over ([Paced]).
 func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
-	next := now.Add(wait)
 	if paced, ok := r.(Paced); ok {
-		if due := paced.DueBy(now); !due.IsZero() && due.Before(next) {
-			next = due
-			if next.Before(now) {
-				next = now
-			}
-		}
+		return DueAt(now, wait, paced.DueBy(now))
 	}
-	return next
+	return now.Add(wait)
+}
+
+// DueAt is when a surface is due again: after wait, or at lapse where that is sooner,
+// never in the past. The zero lapse is nothing that lapses.
+func DueAt(now time.Time, wait time.Duration, lapse time.Time) time.Time {
+	next := now.Add(wait)
+	switch {
+	case lapse.IsZero() || lapse.After(next):
+		return next
+	case lapse.Before(now):
+		return now
+	}
+	return lapse
 }
 
 // ErrNotConfigured reports a surface whose block has left the company.
