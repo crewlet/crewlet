@@ -313,6 +313,10 @@ type Requirement struct {
 	// One that is stored was given for the address beside it, so another takes it again ([Moved]).
 	SentTo []string `json:"sent_to,omitempty"`
 
+	// KeysOf are the agents, by name, that have a secret of their own stored which is sent to the
+	// address in this field: they follow it wherever it goes ([TakesKeys]).
+	KeysOf []string `json:"keys_of,omitempty"`
+
 	// Checkable reports that this value, a credential or not, can be checked
 	// at the vendor before it is stored, with a read-only call, so a form
 	// offers a Test control for it. See [Probe].

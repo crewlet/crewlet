@@ -23,9 +23,8 @@ func Moved(against []Requirement, typed map[string]string, was, now func(field s
 			continue
 		}
 		for _, field := range r.SentTo {
-			old, address := was(field), now(field)
-			before, given := givenFor(against, field, old)
-			if !given || old == address || before != "" && before == Origin(address) {
+			before, elsewhere := leaves(against, field, was, now)
+			if !elsewhere {
 				continue
 			}
 			place := "another address"
@@ -37,6 +36,32 @@ func Moved(against []Requirement, typed map[string]string, was, now func(field s
 		}
 	}
 	return nil
+}
+
+// TakesKeys is the first address of against that this submission changes to another origin
+// while agents have secrets of their own that go there ([Requirement.KeysOf]), or nil. was and
+// now are [Moved]'s.
+//
+// THE AGENTS' OWN FOLLOW THE COMPANY'S ADDRESS and are not entered again, so whoever changes
+// it decides where they go: it takes the right to write a credential, as a typed one does.
+func TakesKeys(against []Requirement, was, now func(field string) string) *Requirement {
+	for i, r := range against {
+		if len(r.KeysOf) == 0 {
+			continue
+		}
+		if _, elsewhere := leaves(against, r.Field, was, now); elsewhere {
+			return &against[i]
+		}
+	}
+	return nil
+}
+
+// leaves reports whether field's address leads elsewhere than it did, and before is the origin
+// that it had, "" for one that can't be read.
+func leaves(against []Requirement, field string, was, now func(field string) string) (before string, elsewhere bool) {
+	old, address := was(field), now(field)
+	before, given := givenFor(against, field, old)
+	return before, given && old != address && (before == "" || before != Origin(address))
 }
 
 // givenFor is the origin of address, which field had when what is stored was given, "" for one

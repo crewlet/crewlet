@@ -76,7 +76,7 @@ import { useAfterPress } from "~/lib/afterPress.ts";
 import { useLeaveGuard } from "~/app/router.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
 import { isWholeReference } from "~/lib/references.ts";
-import { movedFrom } from "./moved.ts";
+import { alongTo, movedFrom } from "./moved.ts";
 import { wrongForm } from "./wrongForm.ts";
 import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
@@ -1720,6 +1720,7 @@ export function SetupForm({
     const key = valueKey(section, r);
     const own = ownBy.get(sectionKey(section)) ?? [];
     const again = againIn(section, own, r);
+    const along = alongTo(r, values[key] ?? "");
     const shown = publicView(r);
     const help = (
       <FieldHelp
@@ -1827,6 +1828,7 @@ export function SetupForm({
           (values[key] ?? "").trim() === "" && (
             <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
           )}
+        {along !== "" && <span className="t-caption">{along}</span>}
       </div>
     );
   }

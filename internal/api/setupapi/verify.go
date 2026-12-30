@@ -93,8 +93,12 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if refused := s.moved(with(req.Values, target.Field, req.Value), against); refused != nil {
+	typed := with(req.Values, target.Field, req.Value)
+	if refused := s.moved(typed, against); refused != nil {
 		refuseValue(w, refused)
+		return
+	}
+	if s.takesKeys(typed, against) != nil && !s.mayWriteCredentials(w, r) {
 		return
 	}
 
@@ -105,7 +109,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	typed := with(req.Values, target.Field, req.Value)
 	// EVERY TYPED REFERENCE IS RESOLVED HERE, and one naming nothing is the
 	// request's fault, named: checked as the literal text `${NAME}`, a
 	// vendor would refuse it and the person would rotate a key that may
@@ -171,15 +174,27 @@ func with(values map[string]string, field, value string) map[string]string {
 // that it would take to another address. A Test asks it as a save does, so
 // neither sends one there.
 func (s *Service) moved(typed map[string]string, against []setup.Requirement) *setup.ValueError {
-	now := make(map[string]string, len(typed))
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.Moved(against, typed, was, now)
+}
+
+// takesKeys is [setup.TakesKeys] over the same.
+func (s *Service) takesKeys(typed map[string]string, against []setup.Requirement) *setup.Requirement {
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.TakesKeys(against, was, now)
+}
+
+// beforeAndAfter is what each field holds now, and with what was typed.
+func (s *Service) beforeAndAfter(typed map[string]string, against []setup.Requirement) (was, now func(string) string) {
+	read := make(map[string]string, len(typed))
 	for field, value := range typed {
 		// A reference to nothing leads nowhere known, so it is another address.
-		now[field], _ = s.dereference(value)
-		if now[field] == "" {
-			now[field] = value
+		read[field], _ = s.dereference(value)
+		if read[field] == "" {
+			read[field] = value
 		}
 	}
-	return setup.Moved(against, typed, s.formValues(nil, against), s.formValues(now, against))
+	return s.formValues(nil, against), s.formValues(read, against)
 }
 
 // answerVerdict writes a verdict and logs that a check was made.

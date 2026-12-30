@@ -170,12 +170,50 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 func (c *Connection) addresses() []string {
 	var out []string
 	for _, s := range c.Module.Company.Settings {
-		if s.Kind == module.SettingURL && slices.ContainsFunc(c.Module.Hosts, func(h module.Host) bool {
-			return slices.Contains(h.Places(), "company."+s.Name)
-		}) {
+		if s.Kind == module.SettingURL && c.goesTo("company."+s.Name) {
 			out = append(out, s.Name)
 		}
 	}
+	return out
+}
+
+// goesTo reports whether the module's requests go to a host that place names.
+func (c *Connection) goesTo(place string) bool {
+	return slices.ContainsFunc(c.Module.Hosts, func(h module.Host) bool { return slices.Contains(h.Places(), place) })
+}
+
+// KeysAt is the handle of each agent with a secret of its own stored here that goes to the
+// address in a setting of at's, sorted. at is c itself or the connection that c rests on. One
+// that is turned off is among them, since what it had is ended at that address.
+func (c *Connection) KeysAt(at *Connection, setting string, read Lookup) []string {
+	place := "company." + setting
+	if at.Name != c.Name {
+		place = "base." + setting
+	}
+	if !c.goesTo(place) {
+		return nil
+	}
+	var secrets []string
+	for _, s := range (vendor{c}).forAgents().Settings {
+		if s.Kind == module.SettingSecret {
+			secrets = append(secrets, s.Name)
+		}
+	}
+	for _, k := range (vendor{c}).forAgents().Keeps {
+		if k.Secret && k.Stored() {
+			secrets = append(secrets, k.Name)
+		}
+	}
+	var out []string
+	for handle := range c.agents() {
+		if slices.ContainsFunc(secrets, func(name string) bool {
+			held, _ := read(c.SecretName(name, handle))
+			return held != ""
+		}) {
+			out = append(out, handle)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

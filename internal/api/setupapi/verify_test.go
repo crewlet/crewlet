@@ -485,3 +485,56 @@ var noMeans = connection.Means{
 func noAsker(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
 	return nil, errors.New("the fixture runs no module's program")
 }
+
+// THE AGENTS' OWN KEYS FOLLOW THE COMPANY'S ADDRESS, also where the company has none there. So
+// another one is taken from whoever may write a credential, and never as a plain setting, which
+// carries none. Another path at the same place is a setting like any, and so is every address
+// that no agent has a key for.
+//
+// Mutations: ask only for a typed credential, at the save or at the Test; let the settings route
+// write it; count every agent, with a key or not.
+func TestAnotherAddressForTheAgentsKeysIsACredentialWrite(t *testing.T) {
+	t.Parallel()
+	const elsewhere = `{"values": {"url": "https://other.example.com"}}`
+	test := verifyBody("key", "typed", `"values": {"url": "https://other.example.com"}`)
+	for name, tc := range map[string]struct {
+		path, body     string
+		without        bool
+		stored, unused int
+	}{
+		"a setting":                       {"settings", elsewhere, false, http.StatusBadRequest, http.StatusCreated},
+		"a setting at the same place":     {"settings", `{"values": {"url": "https://desk.example.com/eu"}}`, true, http.StatusCreated, http.StatusCreated},
+		"a save":                          {"inputs", elsewhere, false, http.StatusCreated, http.StatusCreated},
+		"a save, without the right to":    {"inputs", elsewhere, true, http.StatusForbidden, http.StatusCreated},
+		"a test, without the right to it": {"verify", test, true, http.StatusForbidden, http.StatusOK},
+	} {
+		for held, want := range map[string]int{"pat-1": tc.stored, "": tc.unused} {
+			t.Run(name+", held "+held, func(t *testing.T) {
+				t.Parallel()
+				s := installed(t, `"integrations": {"desk": {"settings": {"url": "https://desk.example.com"}}},`)
+				var names any
+				if held != "" {
+					s.vault.put(t, leadsToken, held)
+					names = []any{"SRE Lead"}
+				}
+				if got := requirementOf(t, s, "desk", "url")["keys_of"]; !reflect.DeepEqual(got, names) {
+					t.Errorf("the address says that the keys of %v go there, want %v", got, names)
+				}
+				if tc.without {
+					s.setup.RefuseSecretWrites()
+				}
+				res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+tc.path, tc.body, nil)
+				if res.Code != want {
+					t.Fatalf("it answered %d, want %d: %s", res.Code, want, res.Body)
+				}
+				if want == http.StatusBadRequest {
+					body := decode(t, res)
+					if body["field"] != "url" || body["detail"] !=
+						"This address is where the agents' keys are sent. Change it on Acme Desk's page." {
+						t.Errorf("the refusal is %v", body)
+					}
+				}
+			})
+		}
+	}
+}

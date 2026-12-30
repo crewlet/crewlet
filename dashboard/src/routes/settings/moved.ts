@@ -1,4 +1,5 @@
 import type { SetupRequirement } from "~/contract/setup.ts";
+import { listed } from "~/lib/format.ts";
 import { isWholeReference } from "~/lib/references.ts";
 
 /**
@@ -16,14 +17,30 @@ export function movedFrom(
   if (r.kind !== "secret" || !r.present || (box !== "" && box !== r.value)) return "";
   for (const field of r.sent_to ?? []) {
     const at = reqs.find((other) => other.field === field);
-    const now = typed(field).trim() || at?.default || "";
-    const was = at?.resolved_value || at?.value || at?.default || "";
-    if (!at || now === at.value || isWholeReference(now)) continue;
-    const [from, to] = [originOf(was), originOf(now)];
-    if (from !== "" && to !== "" && from !== to)
+    const from = at ? leaves(at, typed(field)) : "";
+    if (from !== "")
       return `Enter the ${nounOf(r.label)} again: the stored one was given for ${from}.`;
   }
   return "";
+}
+
+/**
+ * Who goes along to another address than the stored one with a key of their own, in words, or
+ * "" while it leads to the same place or nobody has one there.
+ */
+export function alongTo(at: SetupRequirement, typed: string): string {
+  const who = at.keys_of ?? [];
+  if (who.length === 0 || leaves(at, typed) === "") return "";
+  if (who.length === 1) return `${who[0]} then signs in there too.`;
+  return `${who.length > 3 ? `${who.length} agents` : listed(who)} then sign in there too.`;
+}
+
+/** Where a field's stored address leads, if what is typed for it leads elsewhere, or "". */
+function leaves(at: SetupRequirement, typed: string): string {
+  const now = typed.trim() || at.default || "";
+  if (now === at.value || isWholeReference(now)) return "";
+  const [from, to] = [originOf(at.resolved_value || at.value || at.default || ""), originOf(now)];
+  return to !== "" && from !== to ? from : "";
 }
 
 /** A label inside a sentence, as the engine writes it (`setup.Requirement.Noun`). */

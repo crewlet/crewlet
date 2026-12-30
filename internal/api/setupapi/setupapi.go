@@ -835,6 +835,7 @@ func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *
 			reqs = append(reqs, workingStatus(company.Chat))
 		}
 		seats = s.moduleSeats(roster, c)
+		s.keysOf(company, roster, c, reqs)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Pasted("")
 		of = &ModuleState{
@@ -1177,7 +1178,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	}
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
-	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
+	// So is another address for what the agents sign in with.
+	if (carriesCredential(values, against) || s.takesKeys(values, against) != nil) && !s.mayWriteCredentials(w, r) {
 		return
 	}
 

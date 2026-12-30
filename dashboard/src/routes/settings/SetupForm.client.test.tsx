@@ -326,7 +326,13 @@ test("another address asks for the stored key again", async () => {
     ...tool,
     configured: true,
     requirements: [
-      req({ field: "url", label: "Address", kind: "url", value: "https://old.example.com" }),
+      req({
+        field: "url",
+        label: "Address",
+        kind: "url",
+        value: "https://old.example.com",
+        keys_of: ["Engineer"],
+      }),
       req({
         field: "key",
         label: "Access token",
@@ -346,11 +352,13 @@ test("another address asks for the stored key again", async () => {
   expect(said()).not.toContain(again);
   fireEvent.change(address, { target: { value: "https://new.example.com" } });
   expect(said()).toContain(again);
+  expect(screen.getByText("Engineer then signs in there too.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await Promise.resolve();
   expect(wrote).not.toHaveBeenCalled();
   fireEvent.change(address, { target: { value: "https://old.example.com" } });
   expect(said()).not.toContain(again);
+  expect(screen.queryByText("Engineer then signs in there too.")).toBeNull();
 });
 
 // A TAB CLOSED OVER WHAT WAS TYPED asks first, and what a save took is nobody's to lose.

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { SetupRequirement } from "~/contract/setup.ts";
-import { movedFrom } from "./moved.ts";
+import { alongTo, movedFrom } from "./moved.ts";
 
 const URL_ROW = {
   field: "url",
@@ -45,4 +45,22 @@ test("a stored reference is compared by what it reads as", () => {
   expect(said("${DESK_URL}")).toBe("");
   expect(said("https://old.example.com/")).toBe("");
   expect(said("https://desk.example.com")).toContain("given for https://old.example.com.");
+});
+
+// WHO GOES ALONG is said while the address leads elsewhere, and of agents with a key alone.
+// Mutation: say it of every change.
+test.each([
+  ["one", ["Engineer"], "https://other.example.com", "Engineer then signs in there too."],
+  [
+    "two",
+    ["Engineer", "Reviewer"],
+    "https://other.example.com",
+    "Engineer and Reviewer then sign in there too.",
+  ],
+  ["many", ["A", "B", "C", "D"], "https://other.example.com", "4 agents then sign in there too."],
+  ["another path", ["Engineer"], "https://desk.example.com/eu", ""],
+  ["the default, emptied", ["Engineer"], "", ""],
+  ["nobody", undefined, "https://other.example.com", ""],
+])("%s of the agents' keys", (_what, keys_of, typed, want) => {
+  expect(alongTo({ ...URL_ROW, keys_of }, typed)).toBe(want);
 });
