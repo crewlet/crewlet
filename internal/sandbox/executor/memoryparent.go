@@ -84,7 +84,8 @@ func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[s
 
 // scopeSides is the [homeSide] of the directory each of row's scopes, stored, stands in
 // ([memoryStore.scopeParents]); a folder around others that is a link is [homeLinked], whoever
-// made it and wherever it leads: its harness's sign-in and sessions are behind it.
+// made it and wherever it leads: its harness's sign-in and sessions are behind it. One that is
+// a part of a file is where that file is ([filePart.At]).
 func (row memoryStore) scopeSides(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string) (map[string]homeSide, error) {
 	var stay []string
@@ -93,7 +94,17 @@ func (row memoryStore) scopeSides(ctx context.Context, box sandbox.Sandbox, path
 			stay = append(stay, s.stored())
 		}
 	}
-	return homeSides(ctx, box, paths.Home, row.scopeParents(paths, places), stay...)
+	sides, err := homeSides(ctx, box, paths.Home, row.scopeParents(paths, places), stay...)
+	for _, s := range row.partScopes(nil) {
+		if err != nil {
+			break
+		}
+		var side homeSide
+		if _, side, err = s.Part.At(ctx, box, paths); side != homeInside {
+			sides[s.stored()] = side
+		}
+	}
+	return sides, err
 }
 
 // scopesOutside is which of row's scopes, stored, stand in a directory not known

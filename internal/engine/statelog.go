@@ -209,14 +209,6 @@ func (d *runningLog) lagAt(now time.Time) time.Duration {
 
 // stateLog is this node's whole state-log runtime.
 type stateLog struct {
-	// mode is what this node started for. In a mode that publishes nothing
-	// the logs still apply, heartbeat and serve reads but append nothing: no
-	// reader gets a read index, so a linearizable read is refused
-	// `maintenance` ([statelog.ReaderDeps.Mode]), and the operator gestures
-	// that append ([NodeGate], [Engine.Reanchor]) are refused through
-	// [stateLog.appends].
-	mode statelog.MaintenanceMode
-
 	// logs is every log this node runs ([logSet]), written once after every
 	// log started and before any loop reading it is launched. Nothing starts
 	// or stops a log while the node runs (an adoption relaunches the appliers
@@ -340,7 +332,7 @@ type stateLog struct {
 
 	// ring is the Tier A keyring every record is signed under and verified
 	// against, read once: only a restart changes it.
-	ring recordseal.Keyring
+	ring recordseal.Source
 
 	// snapshot is what this node's snapshot loop last concluded, for the
 	// position heartbeat (the loop runs on the staleness interval, the
@@ -758,7 +750,6 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
-		mode:   e.Mode(),
 		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		starting: e.starting,
@@ -1453,7 +1444,6 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 	deps := statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   spec,
-		Mode:   s.mode,
 		DB:     s.estate().Reader(),
 		Waiter: runner,
 		// Assembled on every read: a captured value would freeze the
@@ -1472,9 +1462,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
 	}
-	// No read index in a mode that publishes nothing: it is an appender, and
-	// the reader refuses a linearizable read there (see the mode field).
-	if encode != nil && s.mode.Publishes() {
+	if encode != nil {
 		// Signed like every record, and admitted through the gate reserve: a
 		// barrier bypassing it would spend the room a node gate is promised.
 		var admission statelog.Admission

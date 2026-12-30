@@ -30,9 +30,8 @@ func (e *Engine) buildAtlasCodeScan(home *gitlethome.Loop) error {
 	}
 	scanner, err := codescan.New(codescan.Options{
 		Code: atlasCodeReads{rows: e.router.Code(), git: home}, Log: atlasCodeLog{engine: e}, Store: store,
-		// Records only where this node publishes, read per pass: the core
-		// runtime is built beside Gitlet, and a node restarted to write
-		// nothing must not.
+		// Records only where this node holds the log, read per pass: the core
+		// runtime is built beside Gitlet.
 		Admits: func() bool {
 			_, _, ok := e.atlasLogSides()
 			return ok
@@ -63,18 +62,18 @@ func (r atlasCodeReads) GitRead(ctx context.Context, q gitlet.GitQuery) (gitlet.
 	return r.git.GitRead(ctx, q)
 }
 
-// atlasLogSides is this node's atlas log, both sides, where it publishes.
+// atlasLogSides is this node's atlas log, both sides, where it holds one.
 func (e *Engine) atlasLogSides() (*atlasdomain.Reader, *atlasdomain.Writer, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.atlasReader == nil || c.atlasWriter == nil {
+	if c == nil || c.atlasReader == nil || c.atlasWriter == nil {
 		return nil, nil, false
 	}
 	return c.atlasReader, c.atlasWriter, true
 }
 
-// errNoAtlasLog is a call on a node holding no atlas log it publishes to,
-// which the scan's Admits gate rules out first.
-var errNoAtlasLog = errors.New("engine: this node holds no atlas log it publishes to")
+// errNoAtlasLog is a call on a node holding no atlas log, which the scan's
+// Admits gate rules out first.
+var errNoAtlasLog = errors.New("engine: this node holds no atlas log")
 
 // atlasCodeLog is the atlas log as the scan takes it, resolved at each call:
 // the runtime that holds it is published after Gitlet is built.

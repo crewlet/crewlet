@@ -48,7 +48,8 @@
 // What one harness alone does is its runner's suite's, but for eleven things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; that Claude Code's own folder, which is the seat's, holds nothing after a run
-// but what the run wrote there, that the next run loads that in another box, and that Claude Code
+// but what the run wrote there, that the next run loads that in another box, with an MCP server
+// `claude mcp add` gave the first, of whose file nothing else is taken, and that Claude Code
 // says itself which setting of it it can't read; what Claude Code
 // loads of a checkout it starts in, a plugin of the
 // checkout's own among it, before and after that changed; how it works in its auto mode, as

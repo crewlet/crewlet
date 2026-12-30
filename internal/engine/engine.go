@@ -83,7 +83,7 @@ type Company struct {
 	Tools *tools.Registry
 
 	// chatlet is that its agents write on the engine's own chat from this node
-	// ([Engine.agentHalves]), as their tools on Tools do.
+	// ([Engine.usedHalves]), as their tools on Tools do.
 	chatlet bool
 
 	// connections are the company's connections to its modules, by name, as

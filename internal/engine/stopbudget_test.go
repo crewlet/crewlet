@@ -24,13 +24,11 @@ import (
 
 // A STOP AGAINST A COORDINATION STORE THAT HAS GONE AWAY SPENDS ONE ALLOWANCE.
 //
-// Every give-back, duty read, status-record removal and admission withdrawal
-// stalls from the moment the stop begins ([engine.Engine.ShuttingDown]; a round
-// trip begun earlier ends on its client's bound), until its context's deadline
-// or else a whole TTL ([stalls.ownBound]). Leases fall back to their TTL; the
-// admission has none, so it runs on a share carved out of the allowance. A
-// reconcile pass is held in flight across the stop ([heldPass]), so its
-// give-back is a step too. The stream stays up: the native backends reach it
+// Every give-back, duty read and status-record removal stalls from the moment the
+// stop begins ([engine.Engine.ShuttingDown]; a round trip begun earlier ends on its
+// client's bound), until its context's deadline or else a whole TTL
+// ([stalls.ownBound]). A reconcile pass is held in flight across the stop
+// ([heldPass]), so its give-back is a step too. The stream stays up: the native backends reach it
 // through the broker's own client, which a stand-in cannot be. The verdict is
 // read off the deadlines handed out ([coveredByDeadlines]) and no round trip
 // ending on its own bound, never off the stop's clock, which load stretches.
@@ -99,7 +97,6 @@ func TestAStopAgainstAnUnreachableStoreSpendsOneAllowance(t *testing.T) {
 		{"a duty read before its release", func(c stalled) bool {
 			return c.op == "get" && coord.ClassWorker.Holds(c.resource)
 		}},
-		{"the admission withdrawn", func(c stalled) bool { return c.op == "forget_admission" }},
 		{"the node's status record removed", func(c stalled) bool { return c.op == "delete_node_status" }},
 		{"the held pass's hold given back and ended by the stop", func(c stalled) bool {
 			return c.op == "release" && c.ended == endedByCaller &&
@@ -227,9 +224,8 @@ func (s *stalls) all() []stalled {
 // coveredByDeadlines is the measure of the union of the spans from each round
 // trip's start to the deadline it ended on. A step is handed the rest of one
 // allowance ([seat.StopStep]), spent only while a step is in flight, so the
-// measure is at most the allowance, the admission's share included. A span
-// whose deadline is not after its start (a step begun with nothing left)
-// covers nothing.
+// measure is at most the allowance. A span whose deadline is not after its start
+// (a step begun with nothing left) covers nothing.
 func coveredByDeadlines(calls []stalled) time.Duration {
 	type span struct{ from, to time.Time }
 	spans := make([]span, 0, len(calls))
@@ -310,19 +306,16 @@ func (l stallingLeases) Get(ctx context.Context, resource string) (*coord.Lease,
 	return l.coordBackend.Get(ctx, resource)
 }
 
-// stallingFleet is a fleet store whose admission withdrawal and removals of
-// what a node published of itself stall once gone answers true.
+// fleet names [coord.Fleet] for embedding: embedded under its own name, the
+// field would collide with the interface's Fleet method.
+type fleet = coord.Fleet
+
+// stallingFleet is a fleet store whose removals of what a node published of itself
+// stall once gone answers true.
 type stallingFleet struct {
 	fleet
 	gone   func() bool
 	stalls *stalls
-}
-
-func (f stallingFleet) ForgetAdmission(ctx context.Context, nodeID, incarnation string) error {
-	if f.gone() {
-		return f.stalls.stall(ctx, "forget_admission", nodeID)
-	}
-	return f.fleet.ForgetAdmission(ctx, nodeID, incarnation)
 }
 
 func (f stallingFleet) DeleteNodeStatus(ctx context.Context, node string, through int64) error {
@@ -343,8 +336,8 @@ func (f stallingFleet) DeleteMCPListing(ctx context.Context, server, node string
 //
 // A stop's last events (`org_stopped`, each seat's `agent_terminated`) wait
 // out whatever deadline they get on a stream that lost quorum while the store
-// answers; charged to the allowance they left presence, seats, duties and the
-// TTL-less admission held. Here ([unacknowledgedLastRecords]) nothing of this
+// answers; charged to the allowance they left presence, seats and duties held.
+// Here ([unacknowledgedLastRecords]) nothing of this
 // node's is held after the stop ([startedLeaseTTL] keeps a missed lease held).
 // Read off the recorded waits, never the stop's clock: a seat's last event
 // ends before its lease is given back, or a peer's takeover shows in the live
@@ -378,7 +371,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	node := e.Node().ID()
 	ctx := context.Background()
 	// THE PREMISE: everything the stop must give back is held first. A case
 	// that stopped before a duty was claimed would find none held afterwards
@@ -390,9 +382,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 		duties, err := back.Coord.ListLive(ctx, coord.ClassWorker)
 		return err == nil && len(duties) > 0
 	})
-	if admissions, err := back.Fleet.Admissions(ctx); err != nil || len(admissions) == 0 {
-		t.Fatalf("the premise: the node is admitted, got %v (%v)", admissions, err)
-	}
 	e.Stop(ctx)
 
 	if live, err := back.Coord.ListLive(ctx, coord.ClassNode); err != nil || len(live) != 0 {
@@ -411,16 +400,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 		if lease != nil {
 			t.Errorf("after the stop seat %s is held by %s: the seat's last event "+
 				"spent the time its lease's give-back needed", handle, lease.Owner)
-		}
-	}
-	admissions, err := back.Fleet.Admissions(ctx)
-	if err != nil {
-		t.Fatalf("read the admissions: %v", err)
-	}
-	for _, a := range admissions {
-		if a.NodeID == node {
-			t.Errorf("after the stop the node's admission is still there — it has "+
-				"no TTL, so it stays until an operator excludes the node: %+v", a)
 		}
 	}
 	if duties, err := back.Coord.ListLive(ctx, coord.ClassWorker); err != nil || len(duties) != 0 {

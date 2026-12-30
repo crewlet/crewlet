@@ -270,7 +270,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		}, gen, nil)
 	must("NewReadIndex", err)
 	reader, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: d, Spec: spec, Mode: statelog.ModeNormal, DB: estate, Index: index, Waiter: runner,
+		Domain: d, Spec: spec, DB: estate, Index: index, Waiter: runner,
 		Health: func() (statelog.Health, error) {
 			at, behind, first, floor := runner.Reached(), n.lag.Load(), uint64(1), uint64(0)
 			h := statelog.Health{Position: at, AppliedThrough: at.Seq, Drained: true,

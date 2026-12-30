@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/shortcopy"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // reachable is a settings file of its own that has a node take requests, and holds more besides ([ownFile]).
@@ -285,13 +284,12 @@ type goingBack struct {
 	broken atomic.Bool
 }
 
-// A NODE GOES BACK BY ITSELF FROM A CHANGE THAT NOBODY HAD IT KEEP, to run as it was asked to, and waits for none of the work
-// it runs. The rest of the fleet holds it for so long and no longer, where nobody may get in to end that; a start that would
-// fail holds it for good. What somebody has it keep meanwhile it keeps, and what they wrote over the file stays.
+// A NODE GOES BACK BY ITSELF FROM A CHANGE THAT NOBODY HAD IT KEEP, and waits for none of the work it runs. The rest of the
+// fleet holds it for so long and no longer, where nobody may get in to end that; a start that would fail holds it for good.
+// What somebody has it keep meanwhile it keeps, and what they wrote over the file stays.
 //
 // Mutations: never go, or before the rest of the fleet is back; wait for that for good; have it go though its next start would
-// fail; go on once the change is kept or was written over; stay up for a drain; wait for what it runs; start again at work
-// where it was to seal; ask once.
+// fail; go on once the change is kept or was written over; stay up for a drain; wait for what it runs; ask once.
 func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 	t.Parallel()
 	const never, pause = -time.Second, 5 * time.Second
@@ -332,7 +330,7 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := &goingBack{toldFleet: newToldFleet()}
 				e, _ := f.working(t, "node-a")
-				f.e, e.askedMode, e.orders.pause = e, statelog.ModeMaintenance, func() time.Duration { return pause }
+				f.e, e.orders.pause = e, func() time.Duration { return pause }
 				s := onTrial(t, e, "api.port")
 				checkedBy(t, e, func(ctx context.Context, file string) error {
 					if f.broken.Load() {
@@ -367,7 +365,7 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 					says, on := f.says(t, "node-a")
 					stays, told := f.goes("node-a")
 					if !over.is() || !e.orders.down.is() || !on || says.Reason != coord.AwayRestart || says.By != "engine" ||
-						says.ByKind != iam.ActorSystem || says.Mode != string(statelog.ModeMaintenance) || !told || stays != nil {
+						says.ByKind != iam.ActorSystem || !told || stays != nil {
 						t.Errorf("it tries no more: %v, and says %+v; whoever runs it was told: %v, that it stays down for %+v",
 							over.is(), says, told, stays)
 					}
@@ -562,7 +560,7 @@ func TestANodeThatGoesBackSaysOnceWhatItWaitsFor(t *testing.T) {
 // Mutation: tell it to restart all the same.
 func TestANodeThatWasToldToGoIsLeftToThat(t *testing.T) {
 	t.Parallel()
-	for _, order := range []NodeOrder{{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}, stop} {
+	for _, order := range []NodeOrder{restart, stop} {
 		synctest.Test(t, func(t *testing.T) {
 			f := newToldFleet()
 			e, _ := f.working(t, "node-a")

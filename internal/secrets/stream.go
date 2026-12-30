@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/crewlet/crewlet/internal/keyring"
 )
 
 // THE SEALED STREAM: a value too large to hold whole, sealed and opened while
@@ -73,7 +75,7 @@ const (
 // seals, and any key the keyring still holds opens what it sealed, so a
 // rotation reads every stream sealed under a key it has not yet retired.
 type StreamSealer struct {
-	ring Keyring
+	keys *keyring.Derived[Keyring, Keyring]
 
 	// chunk is [StreamChunkBytes] in production. A field so this package's
 	// own tests can walk every chunk boundary of a stream a few bytes long,
@@ -87,26 +89,26 @@ type StreamSealer struct {
 // seal ([Keyring.Validate]) and one whose key ids do not fit a header
 // ([MaxStreamKeyIDBytes]): a key that sealed a stream it could never be named
 // in would be a stream nobody opens.
-func NewStreamSealer(ring Keyring) (*StreamSealer, error) {
-	if err := ring.Validate(); err != nil {
+func NewStreamSealer(keys keyring.Source[Keyring]) (*StreamSealer, error) {
+	held, err := keyring.Derive(keys, func(ring Keyring) (Keyring, error) {
+		for id := range ring.Keys {
+			if len(id) > MaxStreamKeyIDBytes {
+				return Keyring{}, fmt.Errorf("%w: key id %q is %d bytes and a sealed stream "+
+					"names its key in at most %d", ErrNoKey, id, len(id), MaxStreamKeyIDBytes)
+			}
+		}
+		return usable(ring)
+	})
+	if err != nil {
 		return nil, err
 	}
-	keys := make(map[string][]byte, len(ring.Keys))
-	for id, key := range ring.Keys {
-		if len(id) > MaxStreamKeyIDBytes {
-			return nil, fmt.Errorf("%w: key id %q is %d bytes and a sealed stream "+
-				"names its key in at most %d", ErrNoKey, id, len(id), MaxStreamKeyIDBytes)
-		}
-		keys[id] = append([]byte(nil), key...)
-	}
-	return &StreamSealer{ring: Keyring{ActiveID: ring.ActiveID, Keys: keys},
-		chunk: StreamChunkBytes}, nil
+	return &StreamSealer{keys: held, chunk: StreamChunkBytes}, nil
 }
 
 // ActiveKeyID is the keyring key a stream sealed now is sealed under: what a
 // row records beside the object, so a rotation counts what is left under a
 // retired key without opening anything.
-func (s *StreamSealer) ActiveKeyID() string { return s.ring.ActiveID }
+func (s *StreamSealer) ActiveKeyID() string { return s.keys.Get().ActiveID }
 
 // SealedStreamSize is how many bytes a stream of plain bytes takes once sealed
 // under a key named keyID: the header, the plaintext, and a tag per chunk —
@@ -133,12 +135,13 @@ func headerSize(keyID string) int {
 // The header is written before Seal returns, so a dst that refuses its first
 // write fails here rather than on the caller's first Write.
 func (s *StreamSealer) Seal(dst io.Writer, aad []byte) (io.WriteCloser, string, error) {
-	id := s.ring.ActiveID
+	ring := s.keys.Get()
+	id := ring.ActiveID
 	salt := make([]byte, streamSaltBytes)
 	if _, err := rand.Read(salt); err != nil {
 		return nil, "", fmt.Errorf("secrets: draw a sealed stream's salt: %w", err)
 	}
-	aead, err := streamAEAD(s.ring.Keys[id], salt, id)
+	aead, err := streamAEAD(ring.Keys[id], salt, id)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: active key unusable", ErrNoKey)
 	}
@@ -179,7 +182,7 @@ func (s *StreamSealer) Open(src io.Reader, aad []byte) (io.Reader, error) {
 		return nil, ioOrDecrypt(err)
 	}
 	id, salt := string(rest[:len(rest)-streamSaltBytes]), rest[len(rest)-streamSaltBytes:]
-	key, ok := s.ring.Keys[id]
+	key, ok := s.keys.Get().Keys[id]
 	if !ok {
 		return nil, ErrDecrypt
 	}

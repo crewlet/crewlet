@@ -647,16 +647,6 @@ func (s *Signer) served(v Validation, identity Identity, limits Limits) Validati
 	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out
 	}
-	fresh, err := s.issue(b, window)
-	if err != nil {
-		// A RE-ISSUE THAT CANNOT BE SIGNED DOES NOT REFUSE THE REQUEST.
-		// The bearer in hand has already verified and has not expired,
-		// so the session is valid; what is lost is the moved deadline,
-		// which costs this session an earlier idle expiry and nothing
-		// else.
-		out.Detail = "served without a re-issue: " + err.Error()
-		return out
-	}
-	out.Reissue = fresh
+	out.Reissue = s.issue(b, window)
 	return out
 }

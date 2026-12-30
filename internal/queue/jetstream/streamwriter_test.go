@@ -226,8 +226,7 @@ func streamConfigWrite(name string) bool {
 //     of (coord.FleetSettings), by the one node that holds the duty for it, and how much
 //     the files' bucket holds, by the one that moves them or a restore beside no node.
 //   - internal/objstore/natsobj/natsobj.go: a ceiling for a bucket that has none, as a node
-//     starts, and the bucket's seal, run only by `crewlet objects migrate -final`, which
-//     refuses while any node holds an admission.
+//     starts.
 //   - internal/shortcopy/refill.go: a stream's copies and the mark beside them, while the
 //     member it runs on takes its short copy anew.
 func allowedStreamWriter(site string) bool {

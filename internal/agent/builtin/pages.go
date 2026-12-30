@@ -334,8 +334,7 @@ func (t *getPage) Name() string { return GetPageTool }
 func (t *getPage) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the edit a version makes conditional named where the reader holds it, which
-// a surface serving the reads alone, as a node in maintenance does, does not
+// the edit a version makes conditional is named only where the reader holds it
 // (ADR-0214).
 func (t *getPage) DescriptionAmong(offered []string) string {
 	return "Read one page whole: its body, comments, revision history and place in the tree." +

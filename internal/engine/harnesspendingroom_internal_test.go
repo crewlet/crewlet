@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // embeddedRoom is a broker in this process that says what it has left.
@@ -73,28 +72,24 @@ func (f *keepingFleet) KeepHarnessPending(context.Context, func(context.Context)
 }
 
 // A BOOT GOES ON WITHOUT THE QUEUE WHERE THERE IS NO ROOM, and stops where the
-// broker did not answer, or a node would take "not asked" for "none". A node in
-// a maintenance mode reserves nothing.
+// broker did not answer, or a node would take "not asked" for "none".
 //
 // Mutations, each red: fail the boot for want of room; pass over an unanswered
-// keep; ask in maintenance.
+// keep.
 func TestABootKeepsTheHarnessQueueOrSaysWhyNot(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		mode  statelog.MaintenanceMode
 		err   error
-		asked int
 		fails bool
 	}{
-		"kept":           {statelog.ModeNormal, nil, 1, false},
-		"no room":        {statelog.ModeNormal, coord.ErrNoHarnessPendingRoom, 1, false},
-		"unanswered":     {statelog.ModeNormal, coord.ErrUnavailable, 1, true},
-		"in maintenance": {statelog.ModeMaintenance, coord.ErrUnavailable, 0, false},
+		"kept":       {nil, false},
+		"no room":    {coord.ErrNoHarnessPendingRoom, false},
+		"unanswered": {coord.ErrUnavailable, true},
 	} {
 		fleet := &keepingFleet{err: c.err}
-		e := &Engine{backends: &Backends{Fleet: fleet}, mode: c.mode}
-		if err := e.keepHarnessPending(t.Context()); (err != nil) != c.fails || fleet.asked != c.asked {
-			t.Errorf("%s: %v after %d asks, want a failure %t after %d", name, err, fleet.asked, c.fails, c.asked)
+		e := &Engine{backends: &Backends{Fleet: fleet}}
+		if err := e.keepHarnessPending(t.Context()); (err != nil) != c.fails || fleet.asked != 1 {
+			t.Errorf("%s: %v after %d asks, want a failure %t after 1", name, err, fleet.asked, c.fails)
 		}
 	}
 }

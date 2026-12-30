@@ -276,7 +276,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 
 	// A NODE WITHOUT `data`, its halves the company's: what equip registers
 	// is then the router's tools for what the company runs, and no other.
-	e.router, e.mode = sweptRouter(t), statelog.ModeNormal
+	e.router = sweptRouter(t)
 	e.backends.Fleet, e.backends.Coord = coordmemory.NewFleet(), coordmemory.New()
 	// AND TAKING UPLOADS, as every node with its stores does, so the
 	// artifact tools are among what it registers.

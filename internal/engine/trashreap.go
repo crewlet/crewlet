@@ -22,7 +22,7 @@ import (
 // restorable at any age (the Worklet guide), and only a purge somebody asks
 // for destroys one.
 //
-// It runs on a data node that publishes, beside the native half's other duty
+// It runs on a data node, beside the native half's other duty
 // ([Engine.startNativeDuties]), listing from this node's copy of the estate and
 // purging through each domain's publisher; the `worker:trash-reaper` lease,
 // claimed per turn, picks the node. A new trash appends its adapter to
@@ -111,18 +111,14 @@ func (e *Engine) stopTrashReaper() {
 var reaperActor = iam.Actor{Name: trashreap.Name, Kind: iam.ActorSystem}
 
 // trashSources is every trash this node can empty, in the order a pass visits
-// them. The knowledge base's comes from [Engine.writeSide], the one gate that
-// hands every publishing surface its writer, so a node in a maintenance mode
-// gets no source and arms no duty.
+// them.
 func (e *Engine) trashSources() []trashreap.Source {
 	var out []trashreap.Source
 	if kb := e.writeSide().pages; kb != nil {
 		out = append(out, pagesTrash{store: kb, used: e.fleetUsesDoclet})
 	}
-	// The artifacts', which every data node runs: gated on the node's mode
-	// alone, as [Engine.writeSide] gates the native half's writers.
-	if c := e.core.Load(); c != nil && e.mode.Publishes() &&
-		c.artifactsReader != nil && c.artifactsWriter != nil {
+	// The artifacts', which every data node runs.
+	if c := e.core.Load(); c != nil && c.artifactsReader != nil && c.artifactsWriter != nil {
 		out = append(out, artifactsTrash{reader: c.artifactsReader, writer: c.artifactsWriter})
 	}
 	// The assistant's conversations, on their own retention, erasing anybody

@@ -1065,28 +1065,26 @@ func TestAMoveGoesByWhatEveryNodeThatRunsSays(t *testing.T) {
 	})
 }
 
-// aBroker is one whose bucket takes most, is sealed, or isn't told of.
+// aBroker is one whose bucket takes most, or isn't told of.
 type aBroker struct {
 	queue.EventQueue
-	most   uint64
-	sealed bool
-	err    error
+	most uint64
+	err  error
 }
 
 func (b aBroker) FleetStream(_ context.Context, name string) (jetstream.FleetStream, error) {
 	if name != natsobj.Stream {
 		return jetstream.FleetStream{}, errors.New("no stream of the files")
 	}
-	return jetstream.FleetStream{Name: name, MaxBytes: b.most, Sealed: b.sealed}, b.err
+	return jetstream.FleetStream{Name: name, MaxBytes: b.most}, b.err
 }
 
 // THE FILES GO TO THE BROKER ONLY WHERE ITS BUCKET HAS ROOM FOR ALL THAT COMES ALONG, with a fifth of it left as its own alarm wants it, and whoever has
-// to give it more reads how. What nobody can say yet is waited for as well, never taken for room, and so is a bucket that takes nothing any more, or that is
-// gone. Beforehand there may be none yet: then it is the one that this node would make, and it has whatever is given with the files. A provider's has all
+// to give it more reads how. What nobody can say yet is waited for as well, never taken for room, and so is a bucket that is gone. Beforehand there may be none yet: then it is the one that this node would make, and it has whatever is given with the files. A provider's has all
 // that it needs.
 //
 // Mutations: go by their bytes alone; by what the company is owed alone; let them fill it to the brim; take an unread count, or a broker that doesn't
-// answer, for room; hold them to a limit that there is none of; hold a provider's bucket to the broker's; take one that is sealed for one with room; let them
+// answer, for room; hold them to a limit that there is none of; hold a provider's bucket to the broker's; let them
 // go where there is none; have none beforehand keep them; go by what it takes now where it is given more, or less, or where it rests: it is given
 // room before a file goes there, and is judged by that then.
 func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
@@ -1117,7 +1115,6 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 		"nobody counted them":       {to: onBroker, broker: aBroker{most: 100 * gib}, none: true, says: "isn't known yet"},
 		"no word of the count":      {to: onBroker, broker: aBroker{most: 100 * gib}, silent: true, says: "how much room the files need can't be told"},
 		"no word of the bucket":     {to: onBroker, broker: aBroker{err: errors.New("no such stream")}, says: "how much the broker's bucket may take can't be told"},
-		"it is sealed":              {to: onBroker, broker: aBroker{sealed: true}, says: "takes no file ever again"},
 		"it is gone":                {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: enough, says: "the broker has no bucket"},
 		"there is no bucket yet":    {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: enough},
 		"and it would be too small": {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: short, says: "`crewlet fleet set"},

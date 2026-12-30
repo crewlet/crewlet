@@ -110,10 +110,6 @@ type Watch struct {
 	refill      sync.Once
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
-	// judging is held for a judgement of what is set aside on a member that refills nothing,
-	// and mends whether this one does ([mender.tidies]).
-	judging sync.Mutex
-	mends   bool
 }
 
 // Start begins comparing the copies ns keeps under storeDir, stopped telling which of them it
@@ -224,18 +220,16 @@ func (w *Watch) remember() {
 	w.unnoted = err != nil
 }
 
-// tidy judges what is set aside where nothing else does ([mender.tidies]). And it drops what was
-// known of a copy that there is no more of, on every member, whether it refills its copies or
-// not: one that the group let go, or whose stream was deleted.
+// tidy drops what was known of a copy that there is no more of: one that the group let go, or
+// whose stream was deleted.
 func (w *Watch) tidy(ctx context.Context) {
-	tick, m := time.NewTicker(relookEvery), newMender(w)
+	tick := time.NewTicker(relookEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			m.tidies(ctx, time.Now())
 			w.forgetGone(ctx, time.Now())
 		}
 	}

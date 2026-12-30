@@ -170,17 +170,6 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutBackupPoint(ctx, past)
 		}})
 
-	admission := coord.Admission{NodeID: plain(coord.MaxNodeIDBytes),
-		Incarnation: plain(coord.MaxIncarnationBytes), At: widestAt}
-	add(PositionsWidest{Class: coord.AdmissionClass, Key: coord.AdmissionKey(admission.NodeID),
-		Bound: coord.SmallValueBytes, Record: admission,
-		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutAdmission(ctx, admission) },
-		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := admission
-			past.Incarnation += "a"
-			return f.PutAdmission(ctx, past)
-		}})
-
 	removal := coord.NodeRemoval{Node: plain(coord.MaxNodeIDBytes), By: actor, ByKind: iam.ActorOperator,
 		OperatorID: credential, At: widestAt, Now: true, WithoutRoles: plain(coord.MaxNodeRolesBytes), WithoutCopies: true, StaysOut: true,
 		OpID:  plain(coord.MaxRemovalOpIDBytes),
@@ -771,7 +760,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, Until: until}
 		if i < coord.MaxNodesAway {
-			n.Reason, n.State, n.Mode = coord.AwayRestart, coord.AwayStarting, plain(16)
+			n.Reason, n.State = coord.AwayRestart, coord.AwayStarting
 			n.InFlight, n.Failed, n.Trying, n.Roles = math.MaxInt64, failed, math.MaxInt64, plain(coord.MaxNodeRolesBytes)
 		}
 		away.Nodes[i] = n

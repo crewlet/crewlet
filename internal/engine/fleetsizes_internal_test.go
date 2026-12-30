@@ -30,11 +30,11 @@ func sizeAt(path string, bytes uint64) string {
 
 // A STREAM IS MADE SMALLER ONLY WHILE IT HOLDS LITTLE ENOUGH TO GO ON TAKING WRITES, and larger at once: a full one refuses
 // what is new, so one that holds too much stays as it is until it holds less, and nobody has to do anything about that. A size
-// is about its own stream alone, and the bucket has none once it is closed.
+// is about its own stream alone, and the bucket has none while it rests.
 //
 // Mutations: write what holds too much; hold it to all of the size, or to all but the reserve; let one that grows wait; write
-// another stream; have the files' closed bucket count, or the one that rests until they go there again; say of one that waits for something else
-// that it holds too much.
+// another stream; have the files' bucket count that rests until they go there again; say of one that waits for something else that it holds too
+// much.
 func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -44,27 +44,25 @@ func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 	for name, tc := range map[string]struct {
 		path, stream  string
 		is, holds, to uint64
-		sealed        bool
 		waits         string
 	}{
-		"a log that holds little":            {trackerSize, trackerLog, 4 * gib, 100, 2 * gib, false, ""},
-		"as much as leaves it room":          {trackerSize, trackerLog, 4 * gib, log - 10, 2 * gib, false, ""},
-		"more than that":                     {trackerSize, trackerLog, 4 * gib, log + 10, 2 * gib, false, "1728 MiB"},
-		"a log that never had a limit":       {trackerSize, trackerLog, 0, log + 10, 2 * gib, false, "1728 MiB"},
-		"one that grows, full as it is":      {trackerSize, trackerLog, 2*gib - 100, 2*gib - 200, 2 * gib, false, ""},
-		"the files' bucket, with room":       {bucketSize, natsobj.Stream, 4 * gib, bucket - 10, 2 * gib, false, ""},
-		"the files' bucket, holding more":    {bucketSize, natsobj.Stream, 4 * gib, bucket + 10, 2 * gib, false, "1.6 GiB"},
-		"the bucket of files that have gone": {bucketSize, natsobj.Stream, 4 * gib, 100, 2 * gib, true, ""},
-		"the bucket that waits for files":    {bucketSize, natsobj.Stream, natsobj.AtRest, 0, 2 * gib, false, ""},
+		"a log that holds little":         {trackerSize, trackerLog, 4 * gib, 100, 2 * gib, ""},
+		"as much as leaves it room":       {trackerSize, trackerLog, 4 * gib, log - 10, 2 * gib, ""},
+		"more than that":                  {trackerSize, trackerLog, 4 * gib, log + 10, 2 * gib, "1728 MiB"},
+		"a log that never had a limit":    {trackerSize, trackerLog, 0, log + 10, 2 * gib, "1728 MiB"},
+		"one that grows, full as it is":   {trackerSize, trackerLog, 2*gib - 100, 2*gib - 200, 2 * gib, ""},
+		"the files' bucket, with room":    {bucketSize, natsobj.Stream, 4 * gib, bucket - 10, 2 * gib, ""},
+		"the files' bucket, holding more": {bucketSize, natsobj.Stream, 4 * gib, bucket + 10, 2 * gib, "1.6 GiB"},
+		"the bucket that waits for files": {bucketSize, natsobj.Stream, natsobj.AtRest, 0, 2 * gib, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := streamsOf(t, map[string]uint64{tc.stream: tc.holds, "OTHER": 100})
-			w.streams[tc.stream].MaxBytes, w.streams[tc.stream].Sealed = tc.is, tc.sealed
+			w.streams[tc.stream].MaxBytes = tc.is
 			w.streams["OTHER"].MaxBytes = 8 * gib
 			f := w.holder("node-a")
 			w.wants(sizeAt(tc.path, tc.to))
-			written, none := fmt.Sprintf("%s=%d", tc.stream, tc.to), tc.sealed || tc.is == natsobj.AtRest
+			written, none := fmt.Sprintf("%s=%d", tc.stream, tc.to), tc.is == natsobj.AtRest
 			switch {
 			case none:
 				w.looks(f, tc.path, "0 of 0 have null")
@@ -204,8 +202,8 @@ func (q *oneStreamQueue) RoomOnce(string, int64) (int64, bool, error) {
 // that a log would fill up before its trim comes round.
 //
 // Mutations: say nothing of any of these, or say it of a size that fits; judge the room by all of the size rather than by what
-// it has more of, or for one copy where the stream has three; judge a stream that is made smaller by the room, or one that is
-// closed; leave the bucket out that has no room for files yet.
+// it has more of, or for one copy where the stream has three; judge a stream that is made smaller by the room; leave the bucket out that has no
+// room for files yet.
 func TestWhatASizeBringsIsSaidBeforehand(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -228,8 +226,6 @@ func TestWhatASizeBringsIsSaidBeforehand(t *testing.T) {
 			trackerLog + " can't be read, so whether the size fits it isn't known"},
 		"unlisted": {trackerSize, trackerLog, oneStreamQueue{err: errStoreDown}, 2 * gib,
 			"the broker's servers don't say what they hold: " + errStoreDown.Error()},
-		"closed for good": {bucketSize, natsobj.Stream, oneStreamQueue{stream: jetstream.FleetStream{Sealed: true, MaxBytes: 4 * gib}, budget: server(gib, gib)}, 8 * gib,
-			natsobj.Stream + " is closed for good, since the company's files have moved, and stays as it is"},
 		"larger, and the broker has just that": {trackerSize, trackerLog, oneStreamQueue{stream: jetstream.FleetStream{MaxBytes: 4 * gib, Copies: 3},
 			budget: server(20*gib, 16*gib), left: 2 * gib}, 8 * gib, ""},
 		"larger than there is room for": {trackerSize, trackerLog, oneStreamQueue{stream: jetstream.FleetStream{MaxBytes: 4 * gib, Copies: 3},

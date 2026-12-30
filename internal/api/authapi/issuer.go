@@ -277,7 +277,7 @@ func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
 	f.Stamped = s.begins(r.Context())
 	var where string
 	if handed != nil {
-		where, err = s.issuer.InvitationURL(r.Context(), minted, *handed, s.requests.active)
+		where, err = s.issuer.InvitationURL(r.Context(), minted, *handed, s.requests.Get().active)
 		f.Request = true
 	} else {
 		where, err = s.issuer.AuthorizationURL(r.Context(), minted, prompt)

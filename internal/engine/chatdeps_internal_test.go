@@ -7,7 +7,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The chat surface's own wiring guards: unless `equip` assigns `deps.Chat`,
@@ -15,11 +14,10 @@ import (
 // Chatlet company's seats are still woken about messages they have no tool to
 // answer with, and nothing else goes red.
 
-// roomsNode is a publishing data node running Chatlet, with a router.
+// roomsNode is a data node running Chatlet, with a router.
 func roomsNode(t *testing.T) *Engine {
 	t.Helper()
 	e, _ := statelessOver(t)
-	e.mode = statelog.ModeNormal
 	e.epoch.current.Store(onOurs(false, false, true))
 	e.native.Store(&native{chat: &chatlet.Store{}, chatReader: &chatlet.Reader{}})
 	return e
@@ -34,9 +32,6 @@ func TestChatDepsReachTheRoomsThroughTheRouter(t *testing.T) {
 	c := &Company{Config: &config.Company{}, Org: &org.Organization{}}
 
 	stateless, _ := statelessOver(t)
-	// PUBLISHING, as a node outside a maintenance mode is: a node in one
-	// hands out no chat writer, on every node ([Engine.writers]).
-	stateless.mode = statelog.ModeNormal
 	stateless.epoch.current.Store(onOurs(false, false, true))
 	stateless.remote.Store(&remoteNative{})
 	for name, e := range map[string]*Engine{
@@ -85,10 +80,6 @@ func TestChatDepsReachTheRoomsThroughTheRouter(t *testing.T) {
 // seat is never offered a tool its company cannot serve.
 func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 	t.Parallel()
-	// MAINTENANCE MODE PUBLISHES NOTHING, and a seat's chat tools are
-	// publishers ([Engine.writeSide]).
-	still := roomsNode(t)
-	still.mode = statelog.ModeMaintenance
 	vendors, _ := statelessOver(t)
 	vendors.epoch.current.Store(onOurs(true, true, false))
 	vendors.remote.Store(&remoteNative{})
@@ -96,7 +87,6 @@ func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 	bare.epoch.current.Store(onOurs(false, false, true))
 	for name, e := range map[string]*Engine{
 		"no native runtime":                     bare,
-		"a data node in maintenance mode":       still,
 		"a stateless node of a vendor-chat one": vendors,
 	} {
 		if got := e.chatDeps(e.Company()); got.Reader != nil || got.Writer != nil || got.Search != nil {
@@ -107,23 +97,17 @@ func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 
 // THE SEARCH FOLLOWS THE COMPANY'S CHAT, NOT THIS NODE'S INDEX: the index read
 // is the serving data node's, beside the rooms it resolves the viewer's set
-// from ([estate.ChatQuery]). So a node holding no data, and a data node in a
-// maintenance mode, still offer the operator surface the search: the facade is
-// a read, and whether a surface hands it out there is that surface's decision
-// (seats get no chat tools, [TestChatDepsAreEmptyWhereNoRoomsAreServed]; the
-// operator's catalogue serves the log on the wiki's terms). A company whose
-// chat is a vendor's has nothing to search.
+// from ([estate.ChatQuery]), so a node holding no data offers the operator
+// surface the search too. A company whose chat is a vendor's has nothing to
+// search.
 func TestChatSearchFollowsTheCompanysChat(t *testing.T) {
 	t.Parallel()
 	stateless, _ := statelessOver(t)
 	stateless.epoch.current.Store(onOurs(false, false, true))
 	stateless.remote.Store(&remoteNative{})
-	sealed := roomsNode(t)
-	sealed.mode = statelog.ModeMaintenance
 	for name, e := range map[string]*Engine{
-		"a data node running chat":          roomsNode(t),
-		"a node holding no data":            stateless,
-		"a data node in a maintenance mode": sealed,
+		"a data node running chat": roomsNode(t),
+		"a node holding no data":   stateless,
 	} {
 		if _, ok := OperatorChatSearch(e); !ok {
 			t.Errorf("%s offered its operator surface no chat search, though the "+

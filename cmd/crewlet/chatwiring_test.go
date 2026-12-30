@@ -227,63 +227,6 @@ func chatProbe(t *testing.T, surface *httpSurface, token string) func(
 	}
 }
 
-// A NODE IN A MAINTENANCE MODE STILL TAKES A PERSON'S READ STATE, AND NO CHAT
-// WRITE.
-//
-// The mode forbids publishing and every chat write is a log record, so the
-// write tools and destructions are not served there. A person's read state is
-// the fleet's coordination record, and since every dashboard chat gesture goes
-// through the act transport (ADR-0024), withholding `mark_chat_read` would
-// leave no way to clear a badge. The read TOOLS go with the writes, on the
-// knowledge base's terms; the questions still answer from the copy as it is.
-// Mutation: hand the operator surface no read state on a node that may not
-// publish, or its writer anyway, and this fails.
-func TestAMaintenanceModeNodeTakesAPersonsReadStateAndNoChatWrite(t *testing.T) {
-	t.Parallel()
-	e := testEngineWith(t, engine.Options{Mode: statelog.ModeMaintenance})
-	surface, err := serveNode(t, bootstrapFor(t, reservePort(t)), e)
-	if err != nil {
-		t.Fatalf("serveNode: %v", err)
-	}
-	if surface == nil || surface.app == nil {
-		t.Fatal("no HTTP surface")
-	}
-	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
-	answers := func(method, path string) string {
-		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(`{"args":{}}`))
-		req.Header.Set("Authorization", "Bearer "+cliFixtureToken)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(opkey.Header, statelog.NewOpID(time.Now(), "probe"))
-		rec := httptest.NewRecorder()
-		surface.app.ServeHTTP(rec, req)
-		var answer struct {
-			Error string `json:"error"`
-		}
-		_ = json.NewDecoder(rec.Result().Body).Decode(&answer)
-		return answer.Error
-	}
-	if code := answers(http.MethodPost, "/operator/act/"+chatlet.MarkChatReadTool); code ==
-		string(httpjson.CodeUnknownTool) {
-		t.Errorf("a maintenance-mode node does not serve %s", chatlet.MarkChatReadTool)
-	}
-	for _, write := range []string{chatlet.PostMessageTool, chatlet.CreateChannelTool,
-		chatlet.ReactToMessageTool, chatlet.ListChannelsTool, chatlet.SearchMessagesTool} {
-		if code := answers(http.MethodPost, "/operator/act/"+write); code !=
-			string(httpjson.CodeUnknownTool) {
-			t.Errorf("a maintenance-mode node serves %s (answered %q)", write, code)
-		}
-	}
-	if code := answers(http.MethodPost, "/chatlet/channels/c1/erase"); code !=
-		string(httpjson.CodeNoRoute) {
-		t.Errorf("a maintenance-mode node serves the erase (answered %q)", code)
-	}
-	if code := answers(http.MethodGet, "/chatlet/channels"); code ==
-		string(httpjson.CodeUnknownQuery) {
-		t.Error("a maintenance-mode node does not answer the room list")
-	}
-}
-
 // A NODE SERVING NO API STILL SHOWS ITS SEATS' WORKING INDICATORS.
 //
 // The node running a seat's turn is rarely the one a browser is attached to, so

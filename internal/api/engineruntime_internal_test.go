@@ -35,7 +35,7 @@ import (
 // leave the engine's reader or followers unbuilt; the API's stand-ins pass.
 func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
-	e := nodeEngine(t, "")
+	e := nodeEngine(t)
 	backends := e.Backends()
 	reconciler, err := e.NewReconciler(t.Context(), engine.ReconcilerOptions{Store: backends.Store,
 		Fleet: backends.Fleet, Queue: backends.Queue, NodeID: e.Node().ID()})

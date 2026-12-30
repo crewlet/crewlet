@@ -293,8 +293,7 @@ type Halves struct {
 
 	// ChatStore is chat's writer, for the three verbs no tool makes (see
 	// chat.go). Nil leaves chat's routes unserved: a company talking on a
-	// vendor's chat, or a data node in a maintenance mode, which may
-	// publish nothing.
+	// vendor's chat.
 	ChatStore ChatStore
 }
 

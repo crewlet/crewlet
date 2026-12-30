@@ -14,7 +14,7 @@ import (
 )
 
 // A FILE THE BOX'S SETUP AND THE SEAT EACH HOLD A PART OF ([memoryStore.Layered]) is its harness's
-// settings: an image brings its own, and a run adds to them where they stand. So it is kept AN
+// configuration: an image brings its own, and a run adds to it where it stands. So it is kept AN
 // ENTRY AT A TIME. A launch lays the seat's over the setup's, in the place of one of the same key,
 // and a take parts them again: what the launch laid, what the run added and what it changed of the
 // setup's are the seat's, and the rest is the setup's, there again at the next launch whatever the
@@ -31,7 +31,8 @@ type layeredFile struct {
 	Refuses func(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string)
 
 	// Faults is the key of every entry of content, the seat's part by itself, that the harness in
-	// box says it can't read, asked under switches ([unrequestedSwitches]).
+	// box says it can't read, asked under switches ([unrequestedSwitches]). Nil for a file it reads
+	// but for the entries it can't, which cost themselves alone.
 	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error)
 }
 
@@ -97,7 +98,7 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 			rec.Under[p] = base
 		} else if read || slices.Contains(slices.Concat(delivered.unread, delivered.tooLarge), p) {
 			log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", p, "detail", "the box's setup left it "+
-				"as no JSON object, a link or a file too large, so the seat's settings are not laid there and none a run makes is kept")
+				"as no JSON object, a link or a file too large, so nothing of the seat's is laid there and nothing a run writes there is kept")
 		}
 	}
 }
@@ -255,6 +256,9 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, paths Paths, file layeredFile,
 	content string) ([]string, error) {
 
+	if file.Faults == nil {
+		return nil, nil
+	}
 	switches, err := unrequestedSwitches(ctx, r.harness, paths)
 	if err != nil {
 		return nil, err

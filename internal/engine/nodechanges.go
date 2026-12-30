@@ -48,7 +48,7 @@ func (was ranOn) moved(is ranOn) bool {
 // two says it again rather than never. The first start has nothing to compare with, and
 // says nothing.
 func (e *Engine) sayWhatChanged(ctx context.Context) {
-	if !e.Mode().Publishes() || e.boot == nil || !e.remembersChanges() {
+	if e.boot == nil || !e.remembersChanges() {
 		return
 	}
 	settings, err := e.boot.Settings()

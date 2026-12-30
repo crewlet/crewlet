@@ -171,7 +171,7 @@ crewlet fleet set stream.replicas=3 -wait
 | `stream.event_retention_hours` | How long events are kept, 0.25 to 87,600 hours (ten years). Each node's [event log](../concepts/event-system.md) keeps its own 30 days whatever this says |
 | `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | How large [each log](retention.md#changing-a-logs-ceiling) may get |
 | `store.objects.nats_max_bytes` | How large [the files' bucket](../concepts/object-store.md#its-byte-reservation) may get, for a company whose files are in the fleet's own store |
-| `store.objects.backend`, and every setting under `store.objects.s3` | [Where the company's files are](../concepts/object-store.md#moving-the-files-to-a-bucket). They say it together, in one change and by command only, and it takes [a person who is there](#changing-a-setting) |
+| `store.objects.backend`, and every setting under `store.objects.s3` | [Where the company's files are](../concepts/object-store.md#moving-the-files-to-a-bucket). They say it together, in one change, and it takes [a person who is there](#changing-a-setting) |
 
 The fleet keeps the value, and a node with [`workers`](fleet.md#node-roles) brings the streams to it
 while the company works: the copies of one stream after another, the smallest first. A stream that

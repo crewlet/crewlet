@@ -26,7 +26,6 @@ subcommand below is served by it.
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
-| `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
 | `crewlet gitlet verify [config] [-repo NAME]… [-repair] [-json]` | Check **this node's** cache of every (or the named) repository against its rows; `-repair` fixes in place where only the copy's directory is out of place, else rebuilds. Each Gitlet node keeps its own cache, so verify each. **Exits non-zero when any copy is not clean**, after checking all (a per-node cron hook) |
@@ -310,7 +309,6 @@ publishes](../concepts/control-plane.md#what-a-booting-node-publishes).
 | `-debug` | Shorthand for `-log-level debug`; wins if both are given. It only *raises*: to quieten a file that sets `logging.level: debug`, pass `-log-level info`. It makes the **engine** verbose, not the embedded broker: nats-server's debug output is `stream.debug` in Tier A, off by default (it is per internal-client and the engine's coordination reads produce a constant stream). The broker's warnings and errors reach the log at either setting. |
 | `-api-host HOST` | Bind address, overriding `api.host` |
 | `-api-port PORT` | Bind port, overriding `api.port`. With the `ingress` role it carries the whole HTTP surface (less the routes `api.public.port` moves to its own listener); without it, only the [probes](api-endpoints.md#probes-on-a-node-without-ingress) `/health` and `/ready`, since an executor run's tool calls reach a seat on such a node through an `ingress` node's bridge. `0` serves **no HTTP at all** (no dashboard, REST, webhook endpoint or probe), so every integration goes deaf and no orchestrator can probe the node; leaving the flag off is not the same as `0`. Any other port is bound as the node starts, before it opens its store, so a port somebody holds fails the run at once; until the node serves, it answers what a [starting node](api-endpoints.md#while-a-node-is-starting) answers. Either flag is refused when it contradicts the file's other listeners: `0` beneath an `api.public.port`, or a port another listener binds on the same address. Also refused: a port on an ingress node whose file has no `api:` block (a node serving the API must state `api.external_url`, `api.auth.admin` and a token). |
-| `-mode MODE` | `maintenance`: start for [moving the company's files](../concepts/object-store.md#moving-the-files-to-a-bucket) rather than for service, with the broker and nothing that writes: [maintenance mode](../concepts/object-store.md#maintenance-mode) says what the node then serves. Leave it off for a node in service. A [restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) ordered with a mode overrides it for that one start. |
 | `-roles ROLE[,ROLE...]` | What this node runs, overriding `node.roles`: `data` (hold the company's durable state), `gitlet` (serve the company's git repositories where it sets `code.backend: gitlet`; needs `ingress`), `ingress` (serve the HTTP API and its webhooks), `mail` (take and send the agents' email where the company has it on; needs `data`), `seats` (claim seat leases and run agents), `workers` (the company-wide singleton duties). Default: all six, one process running a whole company. An unknown name is **rejected rather than dropped** (a typo would give a node that runs nothing and reports itself healthy). The flag applies after the file validates, so what the roles require of the file is checked again: dropping `data` from a node whose store is not `store.scratch` is refused, naming the setting. Roles decide what a node serves and which duties it holds; `data` alone decides which state logs it applies: every data node applies every state log (identity directory, chat and code log included), and a node without `data` applies none and reaches the estate through one that does; see [what a satellite holds](../guides/satellite-nodes.md#what-a-satellite-holds). See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data). |
 | `-check` | Start nothing, and say whether this start would be one: [Checking a start](#checking-a-start) |
 | `-dev-principal LOGIN` | **Development only.** Resolve every request that presents no credential to `dev:LOGIN`, carrying every app, and `admin` only where `api.auth.admin` is `serve`. It is what `api.auth.disabled` should have been, and it is **refused** unless *both* hold: `api.host` binds a loopback address, and the binary is a development build. See below. |
@@ -426,8 +424,8 @@ changes only on a restart, so once per start is the whole record.
 
 **After every Tier A refusal, and into the log file.** The lines are written
 once the document, with every flag folded in, has passed every Tier A rule (a
-refusal names the flags given) and once `-dev-principal` and `-mode` have been
-checked, so no warning is printed beside a refusal. They are written after the
+refusal names the flags given) and once `-dev-principal` has been checked, so
+no warning is printed beside a refusal. They are written after the
 log file named by `logging.file.path` or `-log-file` is open, so they are in
 it, unlike `config_reference_unresolved`, which comes out while the document is
 still being read, before any file exists (see
@@ -1607,7 +1605,6 @@ be stated; `crewlet retention status` names those nodes.
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
 crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
-crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
 Where the company's files are kept, and what the
@@ -1642,32 +1639,6 @@ Has the company's files go on without an object store that is gone for good, one
 The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in a provider's bucket. The fleet's own, should it come back after all, is [emptied a day later](../concepts/object-store.md#moving-the-files-to-a-bucket), once what the company still lacks is copied from it.
 
 Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
-
-### `crewlet objects migrate`
-
-Moves the company's files from the fleet's NATS bucket to an S3-compatible
-bucket, with a pause of the whole company at the end. [`crewlet fleet
-set`](../concepts/object-store.md#moving-the-files-to-a-bucket) moves them
-without one. It asks a **data node**
-([`POST /objects/migrate`](api-endpoints.md#post-objectsmigrate)), because only
-the engine reads the objects, the records naming them and the coordination
-record the move ends with.
-
-- `-to s3` names where the files go; an S3-compatible bucket is the one other store.
-- `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
-- Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)), and says what settles that.
-
-It prints what the pass found: objects the files name, how many the bucket
-already held and how many were copied, the same for derived objects and for what
-waiting harness memory names where there are any, whether the bucket offers direct uploads, any file the fleet's store
-could not give back (no copy can restore those), how many derived objects it
-could not give back (the engine rebuilds them, so nothing is lost), and what to
-do next. `-wait` (six hours) is how long it waits for the answer; the node
-finishes the pass either way, and running the command again reports where the
-copy stands. `-json` prints the report as JSON, as for `status`. The token takes
-`admin`.
 
 ## `crewlet gitlet`
 
@@ -2040,7 +2011,7 @@ The empty value comes first so the address has this helper alone: git hands a cr
 ## `crewlet fleet restart` and `crewlet fleet drain`
 
 ```
-crewlet fleet restart <node> [-mode MODE] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet restart <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ```
 
@@ -2048,7 +2019,6 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 
 | Flag | |
 |---|---|
-| `-mode MODE` | What the node's next start runs as, for that start alone: `normal` or `maintenance` ([maintenance mode](../concepts/object-store.md#maintenance-mode)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
 | `-force` | Go although another node is away, the broker needs this one, its copies of some streams [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), or it wouldn't start again. A forced restart starts such copies again at once, and what only they hold can be lost, so copy the node's `stream.store_dir` first. It counts for the copies that had stopped by then, and prints a warning |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
@@ -2072,12 +2042,12 @@ crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ## `crewlet fleet start`
 
 ```
-crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet start <node> [-wait] [<config.yaml>] [-api URL]
 ```
 
-Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for, or after a stop as its command line says.
+Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-wait` is [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s.
 
-**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
+**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where the node was told to drain: only a restart has it take work again.
 
 ## `crewlet fleet remove`
 
@@ -2382,7 +2352,7 @@ crewlet chatlet channels|read|post|search|erase|prune|retention
 
 The company's own chat from a shell: the
 [`chat.backend: chatlet`](../concepts/chatlet.md) axis. On a company whose chat is
-a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
+a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
 [`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.
@@ -2829,9 +2799,6 @@ floor or a log's first surviving sequence could not be read, or the fleet has
 re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
 again, on this node or through another (`-api <that node>`).
-Either gesture on a node in
-[maintenance mode](../concepts/object-store.md#maintenance-mode) is refused `409 not_publishing`
-before anything is judged: run it again once the node is back in normal mode.
 
 The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops
