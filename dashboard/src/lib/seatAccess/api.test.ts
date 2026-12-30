@@ -159,6 +159,70 @@ test("only the engine's revision_advanced is a save somebody else made in betwee
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
 });
 
+// WHAT A SAVE ANSWERED STANDS OVER EVERY READ BEGUN BEFORE IT, landed or on its way, though the
+// dialog took hold of `adopt` before either: such a read says what the save has changed.
+// Mutation: adopt over the answer that `adopt` was made with, or read nothing again.
+test("a save's answer stands until a read made after it lands", async () => {
+  const waiting: ((revision: string) => Promise<void>)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          waiting.push((revision) =>
+            act(async () => {
+              resolve(
+                new Response(JSON.stringify({ ...pagerAnswer(), revision }), {
+                  status: 200,
+                  headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+                }),
+              );
+            }),
+          );
+        }),
+    ),
+  );
+  const { result } = renderHook(() => useAccess("pager", undefined));
+  const shown = () => result.current.data?.revision;
+  await waiting[0]!("rev-7");
+  await waitFor(() => expect(shown()).toBe("rev-7"));
+
+  const { adopt } = result.current;
+  await act(async () => void result.current.reload({ quiet: true }));
+  await waiting[1]!("rev-7, read again");
+  await waitFor(() => expect(shown()).toBe("rev-7, read again"));
+  await act(async () => void result.current.reload({ quiet: true }));
+  act(() => adopt({ ...pagerAnswer(), revision: "rev-8" }));
+  expect(shown()).toBe("rev-8");
+  await waiting[2]!("rev-7, late");
+  expect(shown()).toBe("rev-8");
+  expect(waiting).toHaveLength(4);
+  await waiting[3]!("rev-9");
+  await waitFor(() => expect(shown()).toBe("rev-9"));
+});
+
+// A PASS THAT ENDED HAS THE ACCESS READ AGAIN, whoever ran it: a tab left open would say "Next
+// sync" for as long as nobody comes back to it, though the sync has been. The row's own first
+// arrival is no pass. Mutation: read it again only while a sync runs.
+test("a pass that ended has the access read again", async () => {
+  const calls = stub(200, pagerAnswer());
+  const row = (at?: string): IntegrationRow => ({
+    key: "pager",
+    configured: true,
+    reconcile: { phase: "ready", last_attempt_at: at },
+  });
+  const { result, rerender } = renderHook(({ at }) => useAccess("pager", at), {
+    initialProps: { at: undefined as IntegrationRow | undefined },
+  });
+  await waitFor(() => expect(result.current.data).not.toBeNull());
+  const read = calls.length;
+  rerender({ at: row("2026-03-01T12:00:00Z") });
+  rerender({ at: row("2026-03-01T12:00:00Z") });
+  expect(calls).toHaveLength(read);
+  await act(async () => rerender({ at: row("2026-03-01T12:01:30Z") }));
+  expect(calls).toHaveLength(read + 1);
+});
+
 // THE ROW'S WORD HOLDS UNTIL THE ANSWER IS READ AGAIN, both ways: a disconnect locks at once
 // though the app is slow to answer, and a connection made after it is free at once.
 // Mutation: take the row's word for good, and an answer read later no longer counts; read

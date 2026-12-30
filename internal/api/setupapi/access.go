@@ -462,15 +462,16 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.startSync(r.Context(), AccessSync{Kind: kind, Revision: applied.RevisionID, By: attributionOf(r),
 		Handles: changedHandles(changed), AfterSave: true})
-	s.writeSaved(w, r, current, changed, applied.RevisionID)
+	s.writeSaved(w, r, current, changed, plan, applied.RevisionID)
 }
 
 // writeSaved answers a save that landed: the tab read again at the revision it
 // wrote, or, where that read fails, the tab as it was read before the save with
-// the saved settings in place, marked as syncing. NEVER A FAILURE: the revision
-// is the company's now, and an error here would have the person save again.
+// the saved settings and their steps (plan's) in place, marked as syncing. NEVER
+// A FAILURE: the revision is the company's now, and an error here would have the
+// person save again.
 func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
-	before seataccess.Answer, changed []accessChange, revision string) {
+	before seataccess.Answer, changed []accessChange, plan seataccess.PlanAnswer, revision string) {
 
 	fc, err := s.readCompany(r.Context())
 	if err == nil {
@@ -497,6 +498,11 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 			}
 			la := lanes[c.lane]
 			la.Desired, la.Plan = c.after, []seataccess.Step{}
+			for _, p := range plan.Plans {
+				if p.Handle == c.handle && p.Lane == c.lane {
+					la.Plan = p.Steps // Nothing of it is at the app yet.
+				}
+			}
 			lanes[c.lane] = la
 		}
 		saved.Seats[i].Lanes = lanes
@@ -681,7 +687,8 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	// the tab and the integration's status read the kept setting.
 	s.startSync(r.Context(), AccessSync{Kind: q.Kind, Revision: applied.RevisionID, By: attributionOf(r),
 		Handles: []string{seat.Handle}, AfterSave: true})
-	s.writeSaved(w, r, current, []accessChange{change}, applied.RevisionID)
+	// WITH NO STEPS, since the vendor is at what was kept.
+	s.writeSaved(w, r, current, []accessChange{change}, seataccess.PlanAnswer{}, applied.RevisionID)
 }
 
 // offerOf is what lane offers on an access answer: an offer nobody read where

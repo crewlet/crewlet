@@ -168,8 +168,8 @@ export function placedRefusal(err: unknown): PlacedRefusal | null {
 
 export interface AccessRead extends RestResult<AccessAnswer> {
   /**
-   * Draw the answer a write returned until the next read arrives: every
-   * access write answers the whole tab as it now stands.
+   * Draw the answer a write returned until a read made after it arrives:
+   * every access write answers the whole tab as it now stands.
    */
   adopt: (answer: AccessAnswer) => void;
 }
@@ -181,7 +181,8 @@ export interface AccessRead extends RestResult<AccessAnswer> {
  *
  * THE INTEGRATION'S ROW KNOWS FIRST that it is being disconnected, or no longer is:
  * a change of that holds at once, over the answer it was seen beside, and has
- * that answer read again.
+ * that answer read again. So has a pass that ended, whoever ran it: it may have done
+ * what an agent's row waits for.
  */
 export function useAccess(
   kind: string | null,
@@ -195,8 +196,8 @@ export function useAccess(
     (signal) => accessApi.read(kind!, signal),
     { pollMs: syncing ? SYNC_POLL_MS : undefined, refetchOnFocus: true },
   );
-  // AN ADOPTED ANSWER IS NEWER than the read it was adopted over, and older
-  // than any read that lands after it.
+  // AN ADOPTED ANSWER IS NEWER than every read begun before it, and older than
+  // any that lands after it: one on its way is given up and made again.
   const [adopted, setAdopted] = useState<{
     answer: AccessAnswer;
     over: AccessAnswer | null;
@@ -215,6 +216,13 @@ export function useAccess(
     setRow(leaving === undefined ? null : { leaving, over: fresh });
     void reload({ quiet: true });
   }, [leaving, fresh, reload]);
+  const looked = status?.last_attempt_at;
+  const seen = useRef(looked);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = looked;
+    if (before && before !== looked) void reload({ quiet: true });
+  }, [looked, reload]);
   const told = row && row.over === fresh ? row.leaving : undefined;
   const data = useMemo(
     () =>
@@ -225,7 +233,17 @@ export function useAccess(
   );
   const running = data?.syncing ?? false;
   useEffect(() => setSyncing(running), [running]);
-  const adopt = useCallback((answer: AccessAnswer) => setAdopted({ answer, over: fresh }), [fresh]);
+  // WHAT IT IS ADOPTED OVER IS WHAT IS HERE BY THEN, which a read may have
+  // brought since the person pressed Save.
+  const here = useRef(fresh);
+  here.current = fresh;
+  const adopt = useCallback(
+    (answer: AccessAnswer) => {
+      setAdopted({ answer, over: here.current });
+      void reload({ quiet: true });
+    },
+    [reload],
+  );
   return { ...read, data, adopt };
 }
 
