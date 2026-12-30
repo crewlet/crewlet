@@ -325,7 +325,7 @@ A **scope**:
 |---|---|---|
 | `label`, `one` | *needed* | What they are, and a single one: `Projects`, `project` |
 | `empty` | or `required` | What an agent that names none reaches |
-| `required` | | `true` where every agent has to name one |
+| `required` | | `true` where every agent has to name one before it can be turned on |
 | `shape` | | What an entry looks like. Its pattern's named groups are places |
 
 **Grants** have the words around them:
