@@ -94,6 +94,8 @@ type try struct {
 // mender is what only the mending goroutine holds.
 type mender struct {
 	w *Watch
+	// refills is whether it takes short copies anew, too ([Watch.mends]).
+	refills bool
 	// tried is the last try to refill a stream that failed.
 	tried map[string]try
 	// lowered is when a stream led here was first seen lowered, short when a set
@@ -160,26 +162,41 @@ func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 			w.record.settled = settled
 			w.mu.Unlock()
 		}
-		running, stop := context.WithCancel(context.WithoutCancel(ctx))
-		w.stopMending = stop
-		w.mending.Go(func() {
-			m := newMender(w)
-			tick := time.NewTicker(relookEvery)
-			defer tick.Stop()
-			for {
-				select {
-				case <-running.Done():
-					return
-				case <-tick.C:
-					m.mend(running, time.Now())
-				}
-			}
-		})
+		w.mends(ctx, true)
 	})
 }
 
-// mend does what one tick finds to do: put a lowered stream's count back, judge
-// what is set aside, and take one short copy anew.
+// mends begins the one loop that judges what is set aside and sees to what whole copies hold ([mender.renews]), in the place of
+// the one before it. FROM THE WATCH'S START ON: the engine has it refill only once it has started, which can take as long as its
+// state logs take to be read, and until then the volume can fill up too. refills is whether it takes copies anew.
+func (w *Watch) mends(ctx context.Context, refills bool) {
+	if w.storeDir == "" {
+		return
+	}
+	if w.stopMending != nil {
+		w.stopMending()
+		w.mending.Wait()
+	}
+	running, stop := context.WithCancel(context.WithoutCancel(ctx))
+	w.stopMending = stop
+	w.mending.Go(func() {
+		m := newMender(w)
+		m.refills = refills
+		tick := time.NewTicker(relookEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-running.Done():
+				return
+			case <-tick.C:
+				m.mend(running, time.Now())
+			}
+		}
+	})
+}
+
+// mend does what one tick finds to do: judge what is set aside, renew the sets, and
+// where it refills put a lowered stream's count back and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
 	now = m.hears(ctx, len(m.w.Short()) > 0, now)
 	own, err := m.w.ownCopies()
@@ -192,11 +209,15 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 		return
 	}
 	m.ends.next()
-	m.raiseLeft(ctx, own, now)
+	if m.refills {
+		m.raiseLeft(ctx, own, now)
+	}
 	kept, err := m.keep(ctx, own, now)
 	m.renews(ctx, own, now)
 	m.halts(own, now)
-	m.takeNext(ctx, own, kept, err, now)
+	if m.refills {
+		m.takeNext(ctx, own, kept, err, now)
+	}
 }
 
 // hears asks everyone where it is time to ([mender.asks]), and answers what time it is then.

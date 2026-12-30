@@ -106,7 +106,7 @@ type Watch struct {
 	// stopped is what this member's broker no longer writes ([stoppedwrites.Watch.Look]).
 	stopped func() ([]stoppedwrites.Stop, error)
 
-	// refill starts the mending once ([Watch.Refill]), and stopMending ends it.
+	// refill has the mending refill too, once ([Watch.Refill]), and stopMending ends it ([Watch.mends]).
 	refill      sync.Once
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
@@ -151,6 +151,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	w.looking.Go(func() { w.run(running) })
 	w.looking.Go(func() { w.keepsLooking(running) })
 	w.looking.Go(func() { w.tidy(running) })
+	w.mends(ctx, false)
 	return w, nil
 }
 
@@ -161,7 +162,7 @@ func (w *Watch) Close() {
 	}
 	w.stop()
 	w.looking.Wait()
-	w.refill.Do(func() {}) // No mending begins from here on.
+	w.refill.Do(func() {}) // None takes its place from here on.
 	if w.stopMending != nil {
 		w.stopMending()
 	}

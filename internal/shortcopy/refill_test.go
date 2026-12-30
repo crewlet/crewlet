@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -18,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -475,6 +477,45 @@ func TestTheMemberToRestartIsOneThatMayStop(t *testing.T) {
 				t.Errorf("%s: %s is to be restarted, and %s lacks %d messages of its copy", name, nameOf(got), nameOf(other), v.missing)
 			}
 		}
+	}
+}
+
+// loweredCopy is an [ownCopy] of a stream that a member lowered to take its copy anew.
+type loweredCopy struct{ ownCopyNow }
+
+func (c loweredCopy) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
+	info, err := c.ownCopyNow.Jsz(opts)
+	if err == nil {
+		info.AccountDetails[0].Streams[0].Config.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+	}
+	return info, err
+}
+
+// NO COPY IS TAKEN ANEW, AND NO STREAM'S COUNT RAISED, BEFORE THE ENGINE HAS IT REFILL, though the loop that would do so runs from the
+// watch's start on: both change a stream's settings. The alarm stands from the first look on.
+//
+// Mutation: do either from the start on.
+func TestNothingIsRefilledBeforeTheEngineHasIt(t *testing.T) {
+	t.Parallel()
+	mine := with(leader(held("a", 197, 70, 266)), func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") })
+	whole := func(name string) map[string]streamCopy {
+		return copies(with(held(name, 266, 1, 266), func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") }), false)
+	}
+	for _, refills := range []bool{false, true} {
+		storeDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			w := answering(t, func(time.Duration) streamCopy { return mine }, func(time.Duration) map[string]report {
+				return map[string]report{"b": {copies: whole("b")}, "c": {copies: whole("c")}}
+			})
+			w.storeDir, w.ns = storeDir, loweredCopy{w.ns.(ownCopyNow)}
+			w.record.differs[pair{"S", idOf("b")}] = difference{since: time.Now().Add(-lookEvery), last: time.Now(), missing: 69}
+			m := newMender(w)
+			m.refills = refills
+			m.mend(t.Context(), time.Now())
+			if short := w.Short(); len(short) != 1 || (short[0].Refill != "") != refills || (len(m.lowered) == 1) != refills {
+				t.Errorf("a member that may refill %t reports %+v, and has seen %d streams to raise", refills, short, len(m.lowered))
+			}
+		})
 	}
 }
 
