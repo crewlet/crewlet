@@ -2853,6 +2853,8 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `format` is the one form a value has at the app, in words, and `pattern` the same as a regular expression for JavaScript's `u` flag that the whole value has to match, so a form can mark a wrong one as its field is left. The engine writes `pattern` from the module's own, so that a browser reads it alike, and leaves it out where a browser reads one otherwise or could take very long over a wrong value. The save judges every value either way.
 
+`sent_to`, on a `secret`, lists the fields whose address it is sent to. A save or a check that changes such an address to another origin has to carry the secret again, as a value or another reference, and is `400 invalid_input` at the secret's `field` without it.
+
 `printed_by` names the field whose `public` block, run at the vendor, prints this value. Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
 
 `before`, on a `consent` requirement alone, is what a person does before they can sign in, where the app they would sign in as is not there yet: every part that is missing, by its label, and the connection whose form takes it when that is another one. It is absent once they can sign in.

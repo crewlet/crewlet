@@ -800,7 +800,7 @@ func (s *surface) answersAt(t *testing.T, who func(token string) string) {
 		fmt.Fprint(w, `{"error": "No such token."}`)
 	}))
 	t.Cleanup(vendor.Close)
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 }
 
 // WHAT AN AGENT'S VENDOR REFUSES IS NEVER SAVED, since all that is saved goes into the
@@ -852,7 +852,7 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s := staffedBy(t, levelledDigest, "false")
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil)
 	if _, there := s.vault.get(sealed); res.Code != http.StatusBadGateway || there {
 		t.Errorf("with nobody to ask, the save answered %d: %s", res.Code, res.Body)
@@ -1052,7 +1052,7 @@ func TestAnAgentsTestAsksItsVendor(t *testing.T) {
 	}))
 	defer vendor.Close()
 	s := staffed(t, "true")
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"seat": "sre-lead", "field": "token", "value": "pat-typed"}`, nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
 		t.Fatalf("it answered %d: %s", res.Code, res.Body)

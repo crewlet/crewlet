@@ -311,3 +311,44 @@ test("a connected Acme Cloud is said beside the step and nowhere above the field
   expect(screen.getByText("Acme Cloud connected")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
 });
+
+// ANOTHER ADDRESS TAKES THE STORED KEY AGAIN: its field says so as soon as the address differs,
+// a save waits for it, and the old address takes both back.
+// Mutation: ask the engine first, or keep the mark of the save that was held.
+test("another address asks for the stored key again", async () => {
+  const wrote = vi.fn();
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") wrote(init.body);
+    return engineJson({}, 200);
+  });
+  const tool = acmeClub({ connected: true });
+  form({
+    ...tool,
+    configured: true,
+    requirements: [
+      req({ field: "url", label: "Address", kind: "url", value: "https://old.example.com" }),
+      req({
+        field: "key",
+        label: "Access token",
+        kind: "secret",
+        required: true,
+        present: true,
+        value: "${CLUB_KEY}",
+        sent_to: ["url"],
+      }),
+    ],
+  });
+  const again =
+    "Enter the access token again: the stored one was given for https://old.example.com.";
+  // Its address is marked up, so the sentence is read across the marks.
+  const said = () => screen.getByRole("form").textContent;
+  const address = screen.getByLabelText(/^Address/);
+  expect(said()).not.toContain(again);
+  fireEvent.change(address, { target: { value: "https://new.example.com" } });
+  expect(said()).toContain(again);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await Promise.resolve();
+  expect(wrote).not.toHaveBeenCalled();
+  fireEvent.change(address, { target: { value: "https://old.example.com" } });
+  expect(said()).not.toContain(again);
+});

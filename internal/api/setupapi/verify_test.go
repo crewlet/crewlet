@@ -197,6 +197,53 @@ func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 	}
 }
 
+// NOTHING STORED GOES TO ANOTHER ADDRESS UNASKED: a Test and a save that change it are refused at
+// the first key that didn't come with it, one that no answer asks for now too, and a save with
+// the keys goes through. The form knows from the list which keys these are.
+//
+// Mutation: judge it in one of the two handlers alone, or leave `sent_to` out of the list.
+func TestAnotherAddressTakesTheKeysAgain(t *testing.T) {
+	t.Parallel()
+	first, second := newDeskVendor(t, http.StatusOK, `{}`), newDeskVendor(t, http.StatusOK, `{}`)
+	s := deskAt(t, first)
+	moved := `"url": "` + second.URL + `"`
+	active := s.active(t).ID
+	for name, tc := range map[string]struct{ path, body, field string }{
+		"a test, without the other key": {"verify", verifyBody("key", "typed-key", `"values": {`+moved+`}`), "audit_key"},
+		"a save, with neither":          {"inputs", `{"values": {` + moved + `}}`, "key"},
+		"a save, with what the form shows of one": {"inputs",
+			`{"values": {` + moved + `, "key": "${MODULE_DESK__KEY}", "audit_key": "typed"}}`, "key"},
+		"a save that asks for one no more": {"inputs",
+			`{"values": {` + moved + `, "key": "typed", "plan": "team"}}`, "audit_key"},
+	} {
+		res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+tc.path, tc.body, nil)
+		body := decode(t, res)
+		said, _ := body["detail"].(string)
+		if res.Code != http.StatusBadRequest || body["field"] != tc.field ||
+			!strings.HasSuffix(said, " again: the stored one was given for "+first.URL+".") {
+			t.Errorf("%s: it answered %d: %s", name, res.Code, res.Body)
+		}
+	}
+	if got := second.keys(); len(got) != 0 {
+		t.Errorf("the new address was asked with %q before the keys were given for it", got)
+	}
+	if now := s.active(t).ID; now != active {
+		t.Errorf("a refused save moved the revision from %s to %s", active, now)
+	}
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+		`{"values": {`+moved+`, "key": "new-key", "audit_key": "new-audit"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Errorf("a save with both keys answered %d: %s", res.Code, res.Body)
+	}
+	for _, r := range s.state(t, "desk")["requirements"].([]any) {
+		row := r.(map[string]any)
+		_, sent := row["sent_to"]
+		if field := row["field"]; sent != (field == "key" || field == "audit_key") {
+			t.Errorf("%s says that it is sent to an address: %t", field, sent)
+		}
+	}
+}
+
 // A WHOLE `${NAME}` IS RESOLVED through this node's chain before it is
 // checked, and one naming nothing is the request's fault, named: checked as
 // its literal text, the vendor would refuse it and the person would rotate a
@@ -290,7 +337,7 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 			t.Parallel()
 			vendor := newDeskVendor(t, http.StatusOK, `{}`)
 			s := staffed(t, "false")
-			s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+			s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)

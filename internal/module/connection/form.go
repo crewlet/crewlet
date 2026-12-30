@@ -112,6 +112,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		answer := answers[s.Name]
 		if s.Kind == module.SettingSecret {
 			r.SecretName = c.SecretName(s.Name, agent)
+			if agent == "" {
+				r.SentTo = c.addresses()
+			}
 			if agent != "" {
 				// NOTHING IN THE DOCUMENT SAYS IT IS THERE, so the store does.
 				r.SealedOnly, answer = true, nil
@@ -158,6 +161,20 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			}
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// addresses are the company's settings that name a host the module's requests go to. A program
+// may send any of the company's credentials to each of them, so none is told apart here.
+func (c *Connection) addresses() []string {
+	var out []string
+	for _, s := range c.Module.Company.Settings {
+		if s.Kind == module.SettingURL && slices.ContainsFunc(c.Module.Hosts, func(h module.Host) bool {
+			return slices.Contains(h.Places(), "company."+s.Name)
+		}) {
+			out = append(out, s.Name)
+		}
 	}
 	return out
 }

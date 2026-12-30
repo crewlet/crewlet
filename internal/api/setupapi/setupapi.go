@@ -1163,6 +1163,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		})
 		return
 	}
+	if refused := s.moved(values, against); refused != nil {
+		refuseValue(w, refused)
+		return
+	}
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
 	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
