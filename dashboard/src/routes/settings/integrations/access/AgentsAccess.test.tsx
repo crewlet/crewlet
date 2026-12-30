@@ -286,6 +286,29 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
   );
 });
 
+// A SAVE THAT WENT THROUGH LEAVES NOTHING TO ASK ABOUT, nor does one that lands while the
+// question stands: it goes by itself, and the next move is free.
+// Mutations: keep the question open after the save; hold the guard for as long as the tab is.
+test("a save that went through ends the question before leaving", async () => {
+  location.hash = "#/company/integrations/pager";
+  draw(pagerAnswer());
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(asks()).toBe(false);
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  expect(asks()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const save = await screen.findByRole("button", { name: "Save and sync" });
+  await waitFor(() => expect(calls.plan).toHaveLength(1));
+  location.hash = "#/company/org";
+  expect(await screen.findByText("What you changed for Pager isn’t saved.")).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
+  expect(calls.save).toHaveLength(1);
+  expect(location.hash).toBe("#/company/integrations/pager");
+  expect(asks()).toBe(false);
+  location.hash = "";
+});
+
 // THE REVIEW IS ONE CARD PER AGENT: the change as labels and values in one
 // grid, its turning on said by the tag alone, then the next sync's
 // steps as a timeline whose rail keeps the order, each node a glyph rather

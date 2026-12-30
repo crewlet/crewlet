@@ -53,6 +53,8 @@ import type {
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { useAssistantDraft, useDraftState, writeTo } from "~/app/assistant/draft.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { useLeaveGuard, type Route } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { asSentence, fmtDate } from "~/lib/format.ts";
 import { reveal } from "~/lib/scroller.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -140,7 +142,7 @@ export interface AgentsAccessProps {
   /** Draw this agent alone, as its own page does. */
   only?: string | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
-  setupFor?: ((handle: string) => AgentSetup | null) | undefined;
+  setupFor?: ((handle: string, unsaved?: string) => AgentSetup | null) | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
   /**
@@ -150,6 +152,8 @@ export interface AgentsAccessProps {
    * asking for the same sheet again is a move the page hears.
    */
   settle?: ((drop: readonly ("seat" | "do")[]) => void) | undefined;
+  /** Whether a move stays on this tab, and so asks nothing; without it every move leaves. */
+  stays?: ((to: Route) => boolean) | undefined;
 }
 
 /** One agent's own setup, as its row draws it. */
@@ -222,6 +226,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   setupFor,
   arrive,
   settle,
+  stays,
 }: AgentsAccessProps) {
   const [draft, setDraft] = useDraftState<AccessDraft>({});
   // WHICH ROWS ARE OPEN, by row key: the grid's expansion is controlled.
@@ -295,6 +300,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const desiredOf = (seat: AccessSeat, lane: string): AccessDesired => wantOf(draft, seat, lane);
 
   let changes = 0;
+  const unsaved = new Set<string>();
   // A DRAFT THE ENGINE WOULD REFUSE is held at the review, with its reason.
   let refused: { seat: AccessSeat; lane: Lane; choice: OpenChoice } | undefined;
   for (const seat of data.seats)
@@ -303,11 +309,32 @@ export const AgentsAccess = memo(function AgentsAccess({
       const saved = seat.lanes[lane.key];
       if (d && saved && !sameDesired(lane, d, saved.desired)) {
         changes++;
+        unsaved.add(seat.handle);
         const choice = openChoice(lane, d, seat.name);
         if (choice) refused ??= { seat, lane, choice };
       }
     }
   const lead = refused;
+
+  // WHAT IS CHOSEN AND NOT SAVED is this tab's alone, so a move off it asks first. A save
+  // that lands while the question stands leaves nothing to ask about.
+  const [leavingTo, setLeavingTo] = useState<null | (() => void)>(null);
+  useLeaveGuard(
+    changes > 0
+      ? (to, go) => {
+          if (stays?.(to)) return false;
+          setLeavingTo(() => go);
+          return true;
+        }
+      : null,
+  );
+  if (leavingTo && changes === 0) setLeavingTo(null);
+  /** One agent's own setup, its form held while the agent has a change that would be lost to it. */
+  const setupOf = (seat: AccessSeat) =>
+    setupFor?.(
+      seat.handle,
+      unsaved.has(seat.handle) ? `Save ${seat.name}'s changes first.` : undefined,
+    ) ?? null;
 
   /**
    * One control's change to one seat's lane, made by the tab's update path
@@ -808,7 +835,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                     />
                   )
                 }
-                setup={row.seat.departed ? null : (setupFor?.(row.seat.handle) ?? null)}
+                setup={row.seat.departed ? null : setupOf(row.seat)}
                 actions={detailActions(row)}
                 pending={pending[row.key]}
                 onAction={(a) => onAction(row, a)}
@@ -830,7 +857,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                 // WHAT IS LEFT OF AN AGENT THAT LEFT can still be removed.
                 held: held ?? (row.seat.departed ? undefined : leaving),
                 readOnly: readOnly !== undefined,
-                setup: setupFor?.(row.seat.handle)?.open ?? null,
+                setup: setupOf(row.seat)?.open ?? null,
                 pending: pending[row.key],
                 kept: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
@@ -995,6 +1022,19 @@ export const AgentsAccess = memo(function AgentsAccess({
           }}
         />
       )}
+      <ConfirmModal
+        open={leavingTo !== null}
+        destructive
+        title="Leave without saving?"
+        message={`What you changed for ${name} isn’t saved.`}
+        cancelLabel="Keep editing"
+        confirmLabel="Leave"
+        onClose={() => setLeavingTo(null)}
+        onConfirm={() => {
+          setLeavingTo(null);
+          leavingTo?.();
+        }}
+      />
     </div>
   );
 });

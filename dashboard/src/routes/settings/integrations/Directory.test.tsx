@@ -692,6 +692,11 @@ test("an app's page offers Replace key, which opens its form in the Settings tab
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   expect(location.hash).toBe("#/company/integrations/acme_ads?edit=key");
   expect(await line(/Acme Ads/)).toBeTruthy();
+  // OPENED FROM AGENTS IT IS A MOVE, which Back undoes and that tab's guard is asked about.
+  // Mutation: open it by a replace.
+  history.back();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/acme_ads"));
+  expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
 });
 
 // CHECK NOW SITS AT THE FAR END OF THE TAB ROW, beside the tabs and never
