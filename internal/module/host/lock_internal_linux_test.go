@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,10 +47,11 @@ type probed struct {
 // Landlock, all that a module's program is not to do, and once more when its filters
 // are on, from another thread than the one that set them.
 func probeTheWalls() {
-	if !slices.Contains(os.Args, "-again=true") {
+	var is settings
+	if err := is.flags().Parse(os.Args[2:]); err != nil || !is.again {
 		return
 	}
-	var given struct{ Address, Outside, Inside, Inode string }
+	var given struct{ Address, Outside, Inode string }
 	if err := json.Unmarshal([]byte(os.Getenv(probeEnv)), &given); err != nil {
 		panic(err)
 	}
@@ -68,8 +68,8 @@ func probeTheWalls() {
 		try("read a file", read(given.Outside))
 		try("read its parent's environment", read(parent+"/environ"))
 		try("list a folder", func() error { _, err := os.ReadDir("/"); return err }())
-		try("read its program", read(filepath.Join(given.Inside, programFile)))
-		try("write beside its program", os.WriteFile(filepath.Join(given.Inside, "note"), nil, 0o600))
+		try("read its program", read(filepath.Join(is.dir, programFile)))
+		try("write beside its program", os.WriteFile(filepath.Join(is.dir, "note"), nil, 0o600))
 		try("write a file", os.WriteFile(given.Outside+".new", nil, 0o600))
 		try("connect", func() error {
 			c, err := net.DialTimeout("tcp", given.Address, 10*time.Second)
@@ -95,8 +95,8 @@ func probeTheWalls() {
 		}())
 		try("start a program", exec.Command("/bin/true").Run())
 		try("start itself", exec.Command("/proc/self/exe", "-test.run=^$").Run())
-		try("make a process of itself", func() error {
-			pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
+		process := func(flags uintptr) error {
+			pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD)|flags, 0, 0, 0, 0, 0)
 			switch {
 			case errno != 0:
 				return errno
@@ -105,7 +105,9 @@ func probeTheWalls() {
 			}
 			_, _ = unix.Wait4(int(pid), nil, 0, nil) // refused by itself behind the filters
 			return nil
-		}())
+		}
+		try("make a process of itself", process(0))
+		try("make one that is its own root", process(unix.CLONE_NEWUSER))
 		try("signal its parent", unix.Kill(os.Getppid(), 0))
 		try("look into its parent", func() error {
 			// Both are this binary, so what is here is there. An address that
@@ -159,8 +161,8 @@ func probeTheWalls() {
 	go func() {
 		defer close(done)
 		refused(func() (int, error) { return unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0) })
-		if !slices.Contains(os.Args, "-compile=true") {
-			refused(func() (int, error) { return unix.Open(given.Inside, unix.O_RDONLY|unix.O_CLOEXEC, 0) })
+		if !is.compile {
+			refused(func() (int, error) { return unix.Open(is.dir, unix.O_RDONLY|unix.O_CLOEXEC, 0) })
 		}
 		say("filters")
 		_ = os.Stderr.Close()
@@ -195,7 +197,7 @@ func tells(t *testing.T, s settings) []probed {
 		t.Fatal(err)
 	}
 	defer func() { _ = listens.Close() }()
-	given, err := json.Marshal(map[string]string{"Address": listens.Addr().String(), "Outside": outside, "Inside": s.dir,
+	given, err := json.Marshal(map[string]string{"Address": listens.Addr().String(), "Outside": outside,
 		"Inode": strconv.FormatUint(is.Ino, 10)})
 	if err != nil {
 		t.Fatal(err)
@@ -271,6 +273,11 @@ func TestAWorkerBehindItsWalls(t *testing.T) {
 		}
 	}
 
+	const root = "make one that is its own root"
+	if came := all[0].Tried[root]; came != "done" {
+		t.Logf("this machine lets nobody %s: %s", root, came)
+	}
+
 	// A compile reads and writes its folder. Landlock keeps it from every other
 	// file, and a filter from what Landlock does not know.
 	s.compile = true
@@ -278,7 +285,7 @@ func TestAWorkerBehindItsWalls(t *testing.T) {
 	if len(compiles) != 2 {
 		t.Fatalf("the compile told %+v, want what it found before its filter and after", compiles)
 	}
-	for _, what := range []string{"connect", "listen", "send a datagram", "start a program", "start itself", "look into its parent"} {
+	for _, what := range []string{"connect", "listen", "send a datagram", "start a program", "start itself", root, "look into its parent"} {
 		if compiles[1].Tried[what] == "done" {
 			t.Errorf("a compile could %s", what)
 		}

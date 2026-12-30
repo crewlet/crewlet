@@ -56,9 +56,9 @@ const numbers = 2000
 func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	const pid = 4321
 	answer := deciding(t, talking(pid))
-	free := slices.Concat(allowed, []uintptr{unix.SYS_GETSOCKNAME, unix.SYS_SHUTDOWN})
+	free := slices.Concat(often, seldom, []uintptr{unix.SYS_GETSOCKNAME, unix.SYS_SHUTDOWN})
 	// These are answered by their arguments, below.
-	asked := []uintptr{unix.SYS_MMAP, unix.SYS_MPROTECT, unix.SYS_CLONE, unix.SYS_TGKILL, unix.SYS_CLONE3,
+	asked := []uintptr{unix.SYS_MADVISE, unix.SYS_MMAP, unix.SYS_MPROTECT, unix.SYS_CLONE, unix.SYS_TGKILL, unix.SYS_CLONE3,
 		unix.SYS_RECVMSG, unix.SYS_FCNTL, unix.SYS_GETSOCKOPT}
 	for nr := range uint32(numbers) {
 		want := refuse
@@ -119,11 +119,47 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	}
 }
 
+// NO WALLED PROCESS TAKES MEMORY OUT OF THE MACHINE'S USE OR MAKES A NAMESPACE, whoever its
+// engine runs as, and not while it still loads what it runs either. Only the filters are asked
+// here. NOBODY GIVES THOSE TWO ADVICES TO TRY THEM: a kernel follows root's, and the page is gone
+// until the machine starts again.
+func TestWhatEveryFilterRefuses(t *testing.T) {
+	const pid, high = 4321, 1 << 32 // the kernel looks at the low half of both arguments
+	thread := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
+	for name, prog := range map[string][]unix.SockFilter{"loading": loading(), "computing": computing(pid), "talking": talking(pid)} {
+		answer := deciding(t, prog)
+		wants := func(want uint32, nr uint32, args ...uint64) {
+			t.Helper()
+			if got := answer(auditArch, nr, args...); got != want {
+				t.Errorf("%s: the call %d with %#x is answered %#x, want %#x", name, nr, args, got, want)
+			}
+		}
+		for _, advice := range []uint64{100, 101} { // MADV_HWPOISON and MADV_SOFT_OFFLINE
+			wants(refuse, unix.SYS_MADVISE, 0, 4096, advice)
+			wants(refuse, unix.SYS_MADVISE, 0, 4096, advice|high)
+		}
+		// Go's own (runtime/mem_linux.go), and what comes after the two.
+		for _, advice := range []uint64{unix.MADV_DONTNEED, unix.MADV_FREE, unix.MADV_HUGEPAGE, unix.MADV_NOHUGEPAGE,
+			unix.MADV_COLLAPSE, 99, 102} {
+			wants(allow, unix.SYS_MADVISE, 0, 4096, advice)
+		}
+		wants(allow, unix.SYS_CLONE, thread)
+		for _, namespace := range []uint64{unix.CLONE_NEWTIME, unix.CLONE_NEWNS, unix.CLONE_NEWCGROUP, unix.CLONE_NEWUTS,
+			unix.CLONE_NEWIPC, unix.CLONE_NEWUSER, unix.CLONE_NEWPID, unix.CLONE_NEWNET} {
+			wants(refuse, unix.SYS_CLONE, thread|namespace)
+			wants(refuse, unix.SYS_CLONE, uint64(unix.SIGCHLD)|namespace)
+		}
+		wants(refuse, unix.SYS_UNSHARE, unix.CLONE_NEWUSER)
+		wants(refuse, unix.SYS_SETNS, 3, unix.CLONE_NEWUSER)
+		wants(unknown, unix.SYS_CLONE3) // whose flags no filter can read
+	}
+}
+
 // NO FILTER READS ANOTHER ARCHITECTURE'S NUMBERS AS ITS OWN. On amd64 a call has a second
 // number, x32's, that comes under this architecture's name.
 func TestACallByAnotherNumber(t *testing.T) {
 	const pid = 4321
-	for name, prog := range map[string][]unix.SockFilter{"computing": computing(pid), "talking": talking(pid)} {
+	for name, prog := range map[string][]unix.SockFilter{"loading": loading(), "computing": computing(pid), "talking": talking(pid)} {
 		answer := deciding(t, prog)
 		for nr := range uint32(numbers) {
 			for _, arch := range []uint32{unix.AUDIT_ARCH_I386, unix.AUDIT_ARCH_ARM, 0} {
