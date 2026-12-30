@@ -659,6 +659,7 @@ func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	mustEvict(t, e, "one that these rows have read", "op-evict-x", "node-x")
+	mustEvict(t, e, "and one after it", "op-evict-z", "node-z")
 	if at := running.runner.Committed(); at.Seq < 2 {
 		t.Fatalf("the rows stand at %s, want them past the first record", at)
 	}

@@ -8,9 +8,9 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// lostRoom is a node that alone had read room 3, on a log restored to 2 that b has written past 3 since: the log
+// onlyOneReadRoom3 is a node that alone had read room 3, on a log restored to 2 that b has written past 3 since: the log
 // ends past a's checkpoint again and holds another record there, and a's next beat is still to come.
-func lostRoom(t *testing.T) (*fleetWorld, *fleetNode) {
+func onlyOneReadRoom3(t *testing.T) (*fleetWorld, *fleetNode) {
 	t.Helper()
 	w := newFleetWorld(t, "a", "b")
 	a, b := w.nodes[0], w.nodes[1]
@@ -57,7 +57,7 @@ func TestNothingIsWrittenFromRowsARestoredLogLost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w, a := lostRoom(t)
+			w, a := onlyOneReadRoom3(t)
 			err := write(w, a)
 			var refused *statelog.Unavailable
 			if !errors.As(err, &refused) || refused.Reason != statelog.ReasonWrongStream || !errors.Is(err, statelog.ErrLogDiverged) {
