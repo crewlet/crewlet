@@ -156,9 +156,9 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said("a copy of "+words.Count(b.Moving, "stream", "streams")+" is still being made"))
 	}
 	if len(b.Short) > 0 {
-		copies, lack, seems := "the copies of ", " lack messages", " seem to lack messages"
+		copies, lack, seems, filled := "the copies of ", " lack messages", " seem to lack messages", "the short ones"
 		if len(b.Short) == 1 && b.ShortStreams == 1 {
-			copies, lack, seems = "the copy of ", " lacks messages", " seems to lack messages"
+			copies, lack, seems, filled = "the copy of ", " lacks messages", " seems to lack messages", "the short one"
 		}
 		if b.ShortLikely {
 			lack = seems
@@ -171,7 +171,7 @@ func (b *BrokerNeedsNode) Why() string {
 				lack += " and"
 			}
 			lack += " that " + words.AndMore(b.Unproven, namesSaid) + oneOr(b.Unproven, " isn't known to hold until its copy was",
-				" aren't known to hold until their copies were") + " compared a second time"
+				" aren't known to hold until their copies were") + " compared a second time, which may need " + filled + " refilled first"
 		}
 		why = append(why, words.Said(copies+words.Count(b.ShortStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Short, namesSaid)+lack))

@@ -556,12 +556,12 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"one, of a mailbox that a third may hold whole and isn't proven to, and one no longer written here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}, "B": {"node-d"}},
 			stopped: stop(stoppedwrites.Stream, "OTHER")},
-			waits: `the copy of 1 stream on "node-c" seems to lack messages that "node-b" isn't known to hold until its copy was compared a second time`},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages that "node-b" isn't known to hold until its copy was compared a second time, which may need the short one refilled first`},
 		"one, of a mailbox that one doesn't say it holds and another isn't proven to, and one no longer written here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}}, unproven: map[string][]string{"A": {"node-d"}},
 			stopped: stop(stoppedwrites.Stream, "OTHER")},
 			waits: `the copy of 1 stream on "node-c" lacks messages that "node-b" doesn't say it holds and that "node-d" isn't known to hold ` +
-				"until its copy was compared a second time"},
+				"until its copy was compared a second time, which may need the short one refilled first"},
 		"one, of a mailbox that a third isn't proven to hold, and nothing to mend here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}}},
 			waits: `the copy of 1 stream on "node-c" seems to lack messages`},
