@@ -51,8 +51,8 @@ var pausedFailures = map[string]pausedFailure{
 	"models_refused": {
 		class: ClassModelsCredential, because: "no model accepted the credential",
 		fix: Fix{Kind: FixExternalStep, Setting: "providers.llm",
-			Sentence: "Replace the models' credentials under Settings, Models, then resume each " +
-				"paused agent from its page. Changing the models they run on resumes them as well."},
+			Sentence: "Replace the models' credentials under Settings › Models & Fleets, then resume " +
+				"each paused agent from its page. Changing the models they run on resumes them as well."},
 	},
 }
 
