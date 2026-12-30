@@ -175,8 +175,8 @@ func wholeNodeRemoval(at time.Time) engine.NodeRemovalView {
 // as [wholeReading] is of a machine.
 func wholeAwayNode(at time.Time) engine.AwayNode {
 	return engine.AwayNode{Node: "core-2", Peer: "k1Xq0RD8", Reason: coord.AwayRestart, State: coord.AwayWaiting,
-		Mode: "maintenance", By: "jane-founder", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: at,
-		InFlight: 1, Waits: "core-3 is still catching up on 2 streams", Overdue: true,
+		By: "jane-founder", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: at, InFlight: 1,
+		Waits: "core-3 is still catching up on 2 streams", Overdue: true,
 		Warning: "it no longer writes its copy of 1 stream, and it may be the last whole one",
 		Failed:  &engine.AwayFailure{Error: "address already in use", Version: "v0.2.0", Tries: 3, Since: at, NextTry: at}}
 }

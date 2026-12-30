@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/claudesettings"
+	"github.com/crewlet/crewlet/internal/jsonobject"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -417,22 +418,22 @@ func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]b
 	}
 	var put []addedMarket
 	for _, name := range slices.Sorted(maps.Keys(markets)) {
-		folder, at := markets[name].folder, lastMember(list, name)
-		if at >= 0 && namesFolder(list[at].value, folder) {
+		folder, at := markets[name].folder, jsonobject.Last(list, name)
+		if at >= 0 && namesFolder(list[at].Value, folder) {
 			continue
 		}
 		where, _ := json.Marshal(folder) // text always marshals
 		when, _ := json.Marshal(now.UTC().Format(claudeMarketTime))
-		entry := jsonMember{key: name, value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
+		entry := jsonobject.Member{Key: name, Value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
 		added := addedMarket{Name: name, Folder: folder}
 		if at < 0 {
 			list = append(list, entry)
 		} else {
-			added.Was, list[at] = list[at].value, entry
+			added.Was, list[at] = list[at].Value, entry
 		}
 		put = append(put, added)
 	}
-	return joinMembers(list), put, nil
+	return jsonobject.Join(list), put, nil
 }
 
 // marketUnlisted is the list raw with the entry before m's back in its place, or without
@@ -443,24 +444,24 @@ func marketUnlisted(raw []byte, m addedMarket) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	at := lastMember(list, m.Name)
-	if at < 0 || slices.ContainsFunc(entryFolders(list[at].value), func(in string) bool { return in != m.Folder }) {
+	at := jsonobject.Last(list, m.Name)
+	if at < 0 || slices.ContainsFunc(entryFolders(list[at].Value), func(in string) bool { return in != m.Folder }) {
 		return nil, nil
 	}
 	if m.Was == nil {
 		list = slices.Delete(list, at, at+1)
 	} else {
-		list[at].value = m.Was
+		list[at].Value = m.Was
 	}
-	return joinMembers(list), nil
+	return jsonobject.Join(list), nil
 }
 
 // marketMembers is the entries of a list of marketplaces, none of one that is blank.
-func marketMembers(raw []byte) ([]jsonMember, error) {
+func marketMembers(raw []byte) ([]jsonobject.Member, error) {
 	if raw = bomless(raw); len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
-	return objectMembers(raw)
+	return jsonobject.Members(raw)
 }
 
 // entryFolders is where a marketplace's entry says it lies: where it was put, and what it

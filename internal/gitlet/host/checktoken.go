@@ -61,7 +61,7 @@ type CheckTokens struct{ signer *runtoken.Signer }
 // ITS EXPIRY IS A BACKSTOP, taken [CheckTokenAllowance] past on the verifying
 // node's fleet time: every use is admitted by the attempt's row as well, and a
 // row ends for good, on fleet time where it ends by age (ADR-0203).
-func NewCheckTokens(m runtoken.Material, clock fleettime.Clock) (*CheckTokens, error) {
+func NewCheckTokens(m runtoken.Source, clock fleettime.Clock) (*CheckTokens, error) {
 	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: clock,
 		Allowance: CheckTokenAllowance})
 	if err != nil {

@@ -157,7 +157,7 @@ func TestAStreamsSizeChangesAlone(t *testing.T) {
 			t.Errorf("with %d bytes one record more ends with %v, want it taken: %t", to.bytes, err, to.takes)
 		}
 		s, err := q.FleetStream(t.Context(), name)
-		if err != nil || s.MaxBytes != to.bytes || s.Last != to.holds || s.Bytes < to.holds*uint64(len(body)) || s.Sealed {
+		if err != nil || s.MaxBytes != to.bytes || s.Last != to.holds || s.Bytes < to.holds*uint64(len(body)) {
 			t.Errorf("the stream is told as %+v (%v), want all %d records in at most %d bytes", s, err, to.holds, to.bytes)
 		}
 	}

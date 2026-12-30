@@ -3038,10 +3038,8 @@ func (e *Engine) startSandbox(ctx context.Context, manager *sandbox.Manager) (bo
 		// BOOT: the node, the poll and every seat come after this.
 		return true, nil
 	}
-	if e.mode.Publishes() {
-		if err := e.startSandboxWaiter(ctx); err != nil {
-			return true, err
-		}
+	if err := e.startSandboxWaiter(ctx); err != nil {
+		return true, err
 	}
 	e.startBoxMeter(ctx)
 	e.prepareHeldSeats(ctx, rt)

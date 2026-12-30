@@ -37,6 +37,8 @@ type fakeAccess struct {
 	mu sync.Mutex
 	// options are what each lane offers.
 	options []seataccess.Options
+	// shown is [setupapi.AccessQuery.Shown] of each answer asked for, in order.
+	shown []bool
 	// lastNamed is what the ledger has of a connection's names.
 	lastNamed seataccess.Options
 	// observed is what the vendor shows, by handle and lane.
@@ -111,6 +113,7 @@ func (f *fakeAccess) RecordGrants(_ context.Context, _ integration.Kind, _ iam.A
 func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seataccess.Answer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.shown = append(f.shown, q.Shown)
 	if f.unreadAfterSync && len(f.syncs) > 0 {
 		return seataccess.Answer{}, errors.New("the ledger did not answer")
 	}
@@ -264,6 +267,9 @@ func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET = %d: %s", res.Code, res.Body)
 	}
+	if !slices.Equal(s.access.shown, []bool{true}) {
+		t.Errorf("the tab's read asked for answers shown %v, want one that waits for no app", s.access.shown)
+	}
 	var answer seataccess.Answer
 	if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil {
 		t.Fatal(err)
@@ -319,6 +325,10 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 		if !got.Enabled || got.Level != "view" {
 			t.Errorf("the CTO's block = %+v, want on at view", got)
 		}
+	}
+	// What the save is judged against waits for the app; the answer that only shows it doesn't.
+	if !slices.Equal(s.access.shown, []bool{false, true}) {
+		t.Errorf("a save asked for answers shown %v, want the one it judges by waited for", s.access.shown)
 	}
 	sync := s.access.lastSync(t)
 	if sync.Kind != robotsKind || sync.Revision != after.ID || len(sync.Asks) != 0 {

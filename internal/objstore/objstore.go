@@ -159,8 +159,7 @@
 // objects their rows name from collection, and only a Required table's are
 // audited, and copied, counted or asked after by a backup — any other's
 // bytes ride a `nats` backup's stream snapshot uncounted, like anything else
-// the bucket holds — while a store move copies a Required table's objects and
-// a Derived one's. The first Derived objects are a repository's published
+// the bucket holds. The first Derived objects are a repository's published
 // layers, which one Gitlet node builds and every other installs only once it has
 // checked them, and which a restore leaves to be published again (ADR-0091).
 // The collector (internal/objstore/collect) deletes what
@@ -463,14 +462,12 @@ type ReferenceTable struct {
 
 	// Standing is whether the rows are references the company is owed
 	// ([Required]: kept from collection, audited, accounted for by every
-	// backup, copied by a store move), retired ones whose rows only keep
-	// their objects from collection for a grace ([Retired]), or derived ones
-	// naming objects the engine can build again, kept from collection while
-	// a row names them and copied by a store move, and nothing else
-	// ([Derived]), or expendable ones naming objects a reader goes on
-	// without, kept from collection while a row names them and nothing else
-	// ([Expendable]). Stated by every declaration — see [Standing] for why
-	// there is no default.
+	// backup), retired ones whose rows only keep their objects from collection
+	// for a grace ([Retired]), or derived ones naming objects the engine can
+	// build again ([Derived]) and expendable ones naming objects a reader goes
+	// on without ([Expendable]), both kept from collection while a row names
+	// them and nothing else. Stated by every declaration — see [Standing] for
+	// why there is no default.
 	Standing Standing
 
 	// Log is the stream of the state log whose applier writes the table —
@@ -717,9 +714,7 @@ func (t ReferenceTable) ObjectsAmong(n int) (string, error) {
 //
 // A KEYSET PAGE ON THE KEY COLUMN'S INDEX ([ReferenceTable.WalkOf]); NULL is
 // excluded by name, since a row naming no object is no reference. ONLY FOR A
-// TABLE SOME PASS WALKS (Required, or Derived for a store move: [Pass.Reads]);
-// refused for a retired one. Which pass may walk which table is the walk's to
-// refuse before this is built: the audit's and a backup's refuse a derived one.
+// REQUIRED TABLE, and refused for any other.
 func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a page of %d references", n)
@@ -727,11 +722,10 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 	if err := t.Validate(); err != nil {
 		return "", err
 	}
-	if !walked(t.Standing) {
+	if t.Standing != Required {
 		return "", fmt.Errorf("objstore: %s is declared %s: its rows keep objects from "+
-			"collection and name none any pass is owed, so nothing walks them as "+
-			"references — the audit and a backup read Required tables alone, a store "+
-			"move Required and Derived ones", t.Table, t.Standing)
+			"collection and name none that the company is owed, so nothing walks them as "+
+			"references: the audit and a backup read Required tables alone", t.Table, t.Standing)
 	}
 	return `SELECT ` + t.Key + `, ` + t.Hash + `, ` + t.Size + `, ` +
 		strings.Join(t.Owner, `, `) + ` FROM ` + t.Table +
@@ -747,9 +741,9 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 // index rather than a read of the bytes it carried; a move of the objects to
 // another backend, of what each one it copies has to be (internal/objstore/move).
 //
-// ONLY FOR A TABLE A BACKUP CARRIES ([PassBackup] — a Required one), since both
-// ask what the company is owed, and refused for any other: a consumer that
-// asked it of one has forgotten to leave the table out, and fails here.
+// ONLY FOR A REQUIRED TABLE, since both ask what the company is owed, and
+// refused for any other: a consumer that asked it of one has forgotten to leave
+// the table out, and fails here.
 func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a question about %d references", n)
@@ -757,7 +751,7 @@ func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if err := t.Validate(); err != nil {
 		return "", err
 	}
-	if !PassBackup.Reads(t.Standing) {
+	if t.Standing != Required {
 		return "", fmt.Errorf("objstore: %s is declared %s: its rows name no object a "+
 			"backup carries, so nothing asks which of them it names", t.Table, t.Standing)
 	}

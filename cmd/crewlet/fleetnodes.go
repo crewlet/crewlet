@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -28,10 +27,10 @@ import (
 // against is a slip on a list of nodes, and there is none here.
 
 // fleetNodesUsage is the four commands' usage.
-const fleetNodesUsage = "usage: crewlet fleet restart <node-id> [<config.yaml>] [-mode MODE] [-now] [-force] [-wait] [-api URL]\n" +
+const fleetNodesUsage = "usage: crewlet fleet restart <node-id> [<config.yaml>] [-now] [-force] [-wait] [-api URL]\n" +
 	"       crewlet fleet drain <node-id> [<config.yaml>] [-now] [-force] [-wait] [-api URL]\n" +
 	"       crewlet fleet stop <node-id> [<config.yaml>] [-now] [-force] [-wait] [-api URL]\n" +
-	"       crewlet fleet start <node-id> [<config.yaml>] [-mode MODE] [-wait] [-api URL]"
+	"       crewlet fleet start <node-id> [<config.yaml>] [-wait] [-api URL]"
 
 // awayNodeView is a node that takes no work, as `GET /fleet`, `GET /fleet/broker` and an
 // order answer it: a shape of this command's own, for [brokerView]'s reason.
@@ -125,11 +124,10 @@ func (a awayNodeView) warns(stdout io.Writer, before string) {
 }
 
 // orderFlags is what is said of the flags of each order, empty for one that the order doesn't
-// have: a mode is what a node starts in, and nothing holds a start up.
-var orderFlags = map[engine.NodeOp]struct{ noMode, now, force, wait string }{
+// have: nothing holds a start up.
+var orderFlags = map[engine.NodeOp]struct{ now, force, wait string }{
 	engine.NodeRestart: {
-		noMode: "what its own command line says",
-		now:    "each turn is ended where it is and run again by the seat's next holder",
+		now: "each turn is ended where it is and run again by the seat's next holder",
 		force: "another node is away, the fleet's broker needs this one, its copies of some streams may be the last " +
 			"whole ones, or it wouldn't start again",
 		wait: "it is back",
@@ -145,21 +143,15 @@ var orderFlags = map[engine.NodeOp]struct{ noMode, now, force, wait string }{
 		force: "another node is away, or the fleet's broker or the company needs this one",
 		wait:  "it is stopped",
 	},
-	engine.NodeStart: {noMode: "what it was last asked for, and after a stop what its own command line says",
-		wait: "it is back"},
+	engine.NodeStart: {wait: "it is back"},
 }
 
 // fleetOrder is `crewlet fleet` and op.
 func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, stderr io.Writer) error {
 	node, rest := splitSubject(args)
-	var mode string
 	var now, force, wait bool
 	client, err := nodeClientFor(environ, rest, "fleet "+string(op), stderr, func(fs *flag.FlagSet) {
 		says := orderFlags[op]
-		if says.noMode != "" {
-			fs.StringVar(&mode, "mode", "", "what the node's next start runs as, for that start "+
-				"alone: "+words.Or(statelog.MaintenanceModes)+" (default: "+says.noMode+")")
-		}
 		if says.now != "" {
 			fs.BoolVar(&now, "now", false, "don't wait for the work it runs: "+says.now)
 		}
@@ -176,9 +168,6 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 		return errUnnamedNode
 	}
 	query := url.Values{"confirm": {node}}
-	if mode != "" {
-		query.Set("mode", mode)
-	}
 	for name, set := range map[string]bool{"now": now, "force": force} {
 		if set {
 			query.Set(name, "true")
@@ -188,7 +177,7 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 	err = client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).post(context.Background(),
 		"/fleet/"+string(op)+"/"+url.PathEscape(node)+"?"+query.Encode(), &says)
 	if err != nil {
-		if refused, _ := errors.AsType[*nodeRefusal](err); refused != nil && mode == "" &&
+		if refused, _ := errors.AsType[*nodeRefusal](err); refused != nil &&
 			refused.Code == string(httpjson.CodeNodeRunning) {
 			fmt.Fprintf(stdout, "%s runs already.\n", node) // Which is all that was asked for.
 			return nil

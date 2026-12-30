@@ -2993,6 +2993,65 @@ test("a value the engine won't take is marked at its field once, whichever butto
   expect(screen.getAllByText(detail)).toHaveLength(1);
 });
 
+// WHAT A SAVE SAYS OF A KEY STANDS IN PLACE OF WHAT A TEST SAID OF IT, and the other way
+// round: a key put right at the app between the two would be refused and accepted at once.
+// Mutations: leave the Test's answer where a save refuses the key, and it stands twice;
+// leave the save's where a Test is pressed, and it stands beside the green one.
+test("a key refused by a save and by a Test is said once, by whichever was last", async () => {
+  const summary = "Its account has the level Developer, and this turns SRE on at Viewer.";
+  const action = "Give its account the level Viewer at Pager.";
+  let right = false;
+  stubFetch((path, init) => {
+    if (String(init?.method ?? "GET").toUpperCase() === "GET") {
+      return new Response("[]", { status: 200 });
+    }
+    if (path.endsWith("/verify")) {
+      return right
+        ? engineJson({ outcome: "works", summary: "Pager accepted the key." }, 200)
+        : engineJson({ outcome: "refused", summary, warnings: [{ action }] }, 200);
+    }
+    return engineJson(
+      {
+        error: "invalid_input",
+        detail: `${summary} ${action}`,
+        field: "api_key",
+        action_url: "https://pager.example.com/people",
+      },
+      400,
+    );
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const said = () => document.body.textContent!.split(summary).length - 1;
+  fireEvent.change(screen.getByLabelText("Pager site"), { target: { value: "us.example.com" } });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText(summary);
+
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)/ }));
+  await screen.findByRole("link", { name: /Fix on Pager/ });
+  expect(said()).toBe(1);
+  expect(document.querySelector(".int-setup-tested")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText(summary);
+  expect(said()).toBe(1);
+  expect(screen.queryByRole("link", { name: /Fix on Pager/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)/ }));
+  await screen.findByRole("link", { name: /Fix on Pager/ });
+  right = true;
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText("Pager accepted the key.");
+  expect(said()).toBe(0);
+});
+
 // A CHECK SOMETHING IN FRONT OF THE ENGINE ANSWERED did not run either, and
 // says who answered ([RestError.unanswered]), never the gateway's sentence as
 // the engine's or its hint as what to do. Mutation: word it from the body

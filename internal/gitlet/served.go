@@ -10,13 +10,10 @@ import (
 // suite both hand the router (ADR-0008). Store decides a tool's lifecycle
 // requests.
 //
-// Every writer (Committer, ChangeWriter, ChecksWriter, Marks, Store) is nil on
-// a node that does not publish: a maintenance mode may append nothing, and
-// handing peers its committer would be the publish the mode rules out. Each
-// write there is refused [ErrNotServing], which the router reads as a node that
-// ran nothing and asks the next data node (a repository's runner-up) with the
-// same operation id. With no Reader (the zero value) every operation is refused
-// so, rather than panicking on the estate's serving goroutine.
+// The zero value is a node that runs no code: every operation is refused
+// [ErrNotServing], rather than panicking on the estate's serving goroutine. The
+// router reads that as a node that ran nothing and asks the next data node (a
+// repository's runner-up) with the same operation id.
 type Served struct {
 	Committer *Committer
 	// ChangeWriter writes changes' conversations.
@@ -33,7 +30,7 @@ type Served struct {
 // Mark decides one gesture over a person's code notices — see [Marks.Mark].
 func (s Served) Mark(ctx context.Context, w MarkWrite) (MarkResult, error) {
 	if s.Marks == nil {
-		return MarkResult{}, fmt.Errorf("%w: this node publishes nothing, so it writes no person's marks",
+		return MarkResult{}, fmt.Errorf("%w: this node runs no code, so it writes no person's marks",
 			ErrNotServing)
 	}
 	return s.Marks.Mark(ctx, w)
@@ -42,7 +39,7 @@ func (s Served) Mark(ctx context.Context, w MarkWrite) (MarkResult, error) {
 // Lifecycle decides one lifecycle request — see [Store.Lifecycle].
 func (s Served) Lifecycle(ctx context.Context, req LifecycleRequest) (LifecycleResult, error) {
 	if s.Store == nil {
-		return LifecycleResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides no "+
+		return LifecycleResult{}, fmt.Errorf("%w: this node runs no code, so it decides no "+
 			"lifecycle request", ErrNotServing)
 	}
 	return s.Store.Lifecycle(ctx, req)
@@ -51,7 +48,7 @@ func (s Served) Lifecycle(ctx context.Context, req LifecycleRequest) (LifecycleR
 // Propose decides one push — see [Committer.Propose].
 func (s Served) Propose(ctx context.Context, p Proposal) (ProposeResult, error) {
 	if s.Committer == nil {
-		return ProposeResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return ProposeResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no push", ErrNotServing)
 	}
 	return s.Committer.Propose(ctx, p)
@@ -60,7 +57,7 @@ func (s Served) Propose(ctx context.Context, p Proposal) (ProposeResult, error) 
 // ProposeCompaction decides one compaction — see [Committer.ProposeCompaction].
 func (s Served) ProposeCompaction(ctx context.Context, p CompactionProposal) (CompactResult, error) {
 	if s.Committer == nil {
-		return CompactResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return CompactResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no compaction", ErrNotServing)
 	}
 	return s.Committer.ProposeCompaction(ctx, p)
@@ -70,7 +67,7 @@ func (s Served) ProposeCompaction(ctx context.Context, p CompactionProposal) (Co
 // [Committer.ProposeImport].
 func (s Served) ProposeImport(ctx context.Context, p ImportProposal) (SyncResult, error) {
 	if s.Committer == nil {
-		return SyncResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides no import", ErrNotServing)
+		return SyncResult{}, fmt.Errorf("%w: this node runs no code, so it decides no import", ErrNotServing)
 	}
 	return s.Committer.ProposeImport(ctx, p)
 }
@@ -79,7 +76,7 @@ func (s Served) ProposeImport(ctx context.Context, p ImportProposal) (SyncResult
 // [Committer.ProposeMirrorSync].
 func (s Served) ProposeMirrorSync(ctx context.Context, p MirrorSyncProposal) (SyncResult, error) {
 	if s.Committer == nil {
-		return SyncResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides no mirror sync",
+		return SyncResult{}, fmt.Errorf("%w: this node runs no code, so it decides no mirror sync",
 			ErrNotServing)
 	}
 	return s.Committer.ProposeMirrorSync(ctx, p)
@@ -89,7 +86,7 @@ func (s Served) ProposeMirrorSync(ctx context.Context, p MirrorSyncProposal) (Sy
 // maintainer's begin or commit — see [Committer.ProposeExpunge].
 func (s Served) ProposeExpunge(ctx context.Context, p ExpungeProposal) (ExpungeResult, error) {
 	if s.Committer == nil {
-		return ExpungeResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return ExpungeResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no expunge", ErrNotServing)
 	}
 	return s.Committer.ProposeExpunge(ctx, p)
@@ -99,7 +96,7 @@ func (s Served) ProposeExpunge(ctx context.Context, p ExpungeProposal) (ExpungeR
 // [Committer.ProposeChange].
 func (s Served) ProposeChange(ctx context.Context, p ChangeProposal) (ChangeResult, error) {
 	if s.Committer == nil {
-		return ChangeResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return ChangeResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no change", ErrNotServing)
 	}
 	return s.Committer.ProposeChange(ctx, p)
@@ -109,7 +106,7 @@ func (s Served) ProposeChange(ctx context.Context, p ChangeProposal) (ChangeResu
 // [Committer.ProposeQueue].
 func (s Served) ProposeQueue(ctx context.Context, p QueueProposal) (QueueResult, error) {
 	if s.Committer == nil {
-		return QueueResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return QueueResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no queue's write", ErrNotServing)
 	}
 	return s.Committer.ProposeQueue(ctx, p)
@@ -118,7 +115,7 @@ func (s Served) ProposeQueue(ctx context.Context, p QueueProposal) (QueueResult,
 // ProposeMerge decides one merge of a change — see [Committer.ProposeMerge].
 func (s Served) ProposeMerge(ctx context.Context, p MergeProposal) (MergeResult, error) {
 	if s.Committer == nil {
-		return MergeResult{}, fmt.Errorf("%w: this node publishes nothing, so it decides "+
+		return MergeResult{}, fmt.Errorf("%w: this node runs no code, so it decides "+
 			"no merge", ErrNotServing)
 	}
 	return s.Committer.ProposeMerge(ctx, p)
@@ -128,7 +125,7 @@ func (s Served) ProposeMerge(ctx context.Context, p MergeProposal) (MergeResult,
 // [ChangeWriter.Converse].
 func (s Served) Converse(ctx context.Context, w ConversationWrite) (ConversationResult, error) {
 	if s.ChangeWriter == nil {
-		return ConversationResult{}, fmt.Errorf("%w: this node publishes nothing, so it writes no change's "+
+		return ConversationResult{}, fmt.Errorf("%w: this node runs no code, so it writes no change's "+
 			"conversation", ErrNotServing)
 	}
 	return s.ChangeWriter.Converse(ctx, w)
@@ -138,7 +135,7 @@ func (s Served) Converse(ctx context.Context, w ConversationWrite) (Conversation
 // [ChecksWriter.Publish].
 func (s Served) PublishChecks(ctx context.Context, r ChecksRequest) (ChecksResult, error) {
 	if s.ChecksWriter == nil {
-		return ChecksResult{}, fmt.Errorf("%w: this node publishes nothing, so it writes no repository's "+
+		return ChecksResult{}, fmt.Errorf("%w: this node runs no code, so it writes no repository's "+
 			"checks", ErrNotServing)
 	}
 	return s.ChecksWriter.Publish(ctx, r)

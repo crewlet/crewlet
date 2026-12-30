@@ -216,9 +216,6 @@ var omittedInventory = map[string][]string{
 	"internal/integration": {
 		"Finding.seat",
 	},
-	"internal/objstore/migrate": {
-		"UnreadableFile.damaged",
-	},
 	"internal/presence": {
 		"Focus.version", "Member.queued", "Roster.truncated",
 	},

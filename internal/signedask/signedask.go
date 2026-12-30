@@ -313,10 +313,10 @@ type Reply interface {
 // requests it sends and the replies it answers with, and the opposite halves
 // of both.
 //
-// ONE VALUE FOR BOTH HALVES, built once from the node's keyring and handed to
+// ONE VALUE FOR BOTH HALVES, built once over the fleet's keyring and handed to
 // the asking and the serving side alike, because a node is usually both, and a
 // node that could sign a request it could not verify the answer to would
-// believe nothing it was told. Immutable and safe for concurrent use; the ids a
+// believe nothing it was told. Safe for concurrent use; the ids a
 // serving node has taken live in its [Guard], not here.
 type Channel[Q Request, R Reply] struct {
 	name           string
@@ -363,7 +363,7 @@ func allowed(apart time.Duration) string {
 // time, for ever. And it refuses a negative apart, which would refuse a
 // request before its own deadline and is a wiring fault in the channel that
 // states it.
-func New[Q Request, R Reply](name string, ring recordseal.Keyring, apart time.Duration) (*Channel[Q, R], error) {
+func New[Q Request, R Reply](name string, ring recordseal.Source, apart time.Duration) (*Channel[Q, R], error) {
 	if name == "" {
 		return nil, errors.New("signedask: a channel needs a name: it is the key domain " +
 			"its envelopes are signed under")

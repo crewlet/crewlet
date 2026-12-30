@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -112,7 +111,7 @@ func claimAFileUploadedToOneNodeDownloadsFromAnother(t *testing.T, c *cluster) {
 // A SEAT ON A NODE THAT HOLDS NO DATA WRITES A FILE THE FLEET KEEPS. Its row
 // is written through a data node and its bytes go across its leaf link into
 // the members' bucket, and the data node serves both — while the node that ran
-// the turn keeps neither.
+// the turn keeps neither, and reads it back the way it went.
 func TestASeatOnAStatelessNodeWritesAFileTheDataNodeServes(t *testing.T) {
 	t.Parallel()
 	p := startStatelessPair(t)
@@ -163,82 +162,22 @@ func TestASeatOnAStatelessNodeWritesAFileTheDataNodeServes(t *testing.T) {
 	if string(got) != body {
 		t.Errorf("the data node holds %q", got)
 	}
-}
 
-// A NODE THAT HOLDS NO DATA, IN A MAINTENANCE MODE, READS A FILE AND HANDS OUT
-// NO WRITER. The mode promises the node starts nothing that writes, and a
-// write it routes to a data node is one it starts, so it hands no tracker
-// writer to any surface while a read is served (the row through a data node,
-// the bytes from the shared store). A writer handed out would stream up to a
-// gibibyte into the object store before a data node refused the row.
-//
-// ASKED OF THE ENGINE, NOT OVER HTTP: a node without `data` serves no API, and
-// the mode decides what the engine hands every surface built per request.
-// Where those ARE built, on a data node in the mode, internal/api's
-// TestAMaintenanceNodeServesAFilesBytesAndWritesNone holds the halves handed
-// the human write surface.
-func TestAStatelessNodeInAMaintenanceModeServesAFileAndTakesNone(t *testing.T) {
-	t.Parallel()
-	logs.attribute(t)
-	model := newScriptedModel(t)
-	cfg, err := config.ParseCompany([]byte(goldenCompany(model)))
+	back, err := engine.OperatorNative(p.agent.engine).Work.File(t.Context(), "ENG", "plans/launch.md",
+		statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
-		t.Fatalf("company config: %v", err)
+		t.Fatalf("read the file's row on the node that holds no data: %v", err)
 	}
-	ring := fleetRing(t)
-	dataLn := bridgeListener(t)
-	data, dataBoot := bootDataMember(t, cfg, model, nil, dataLn, ring, nil)
-	data.app, data.server = serveAPI(t, data.engine, dataBoot, data.chat.Hub(), dataLn, nil)
-	waitFor(t, "the data node to serve its estate", hydrated(t, data.engine))
-
-	// A FILE THE FLEET HOLDS, uploaded through the data node's own byte
-	// route — the one `crewlet run` serves — so its row names an object the
-	// shared store holds.
-	const content = "region,quarter,revenue\nemea,q3,1200\n"
-	if status, answer := upload(t, data, "ENG", "reports/q3.csv", []byte(content)); status != http.StatusOK ||
-		answer["outcome"] != string(statelog.OutcomeApplied) {
-		t.Fatalf("the premise: the data node takes the upload; it answered %d %v", status, answer)
+	if object, named = back.File.Content(); !named {
+		t.Fatalf("the row names no object there: %+v", back.File)
 	}
-
-	agentBoot := statelessBootstrap(t.TempDir(), dataBoot, ring)
-	if agentBoot.ServesAPI() {
-		t.Fatal("the premise: a node without data serves no API, so the engine is what is asked")
+	across, err := p.agent.engine.Objects().Open(t.Context(), object)
+	if err != nil {
+		t.Fatalf("open the file's bytes on the node that holds no data: %v", err)
 	}
-	agent := bootNodeWith(t, engine.Options{
-		Bootstrap: &agentBoot, Company: cfg, ActivatedAt: harnessActivation,
-		Mode: statelog.ModeMaintenance, Environment: nodeEnvironment(nil),
-	}, model)
-
-	var read []byte
-	waitFor(t, "the stateless node to read the file", func() bool {
-		reads := engine.OperatorNative(agent.engine)
-		if !reads.Tracker {
-			return false
-		}
-		detail, err := reads.Work.File(t.Context(), "ENG", "reports/q3.csv",
-			statelog.Freshness{Level: statelog.ReadStale})
-		if err != nil {
-			return false
-		}
-		object, named := detail.File.Content()
-		if !named {
-			return false
-		}
-		rc, err := agent.engine.Objects().Open(t.Context(), object)
-		if err != nil {
-			return false
-		}
-		defer rc.Close()
-		if read, err = io.ReadAll(rc); err != nil {
-			return false
-		}
-		return true
-	})
-	if string(read) != content {
-		t.Errorf("the stateless node read %q, want %q", read, content)
-	}
-	if _, ok := engine.OperatorWorkWriter(agent.engine); ok {
-		t.Error("a stateless node in a maintenance mode hands out a tracker writer")
+	defer across.Close()
+	if got, err = io.ReadAll(across); err != nil || string(got) != body {
+		t.Errorf("the node that holds no data reads %q, %v", got, err)
 	}
 }
 

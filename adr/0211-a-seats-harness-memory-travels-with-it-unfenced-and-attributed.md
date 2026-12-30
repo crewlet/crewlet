@@ -168,6 +168,15 @@
   - `internal/sandbox/executor.TestWhatALaunchGivesItsRunNoSettingDecides`
   - `internal/sandbox/executor.TestASettingItsLaunchMakesIsWithheldAndStands`
   - `internal/sandbox/executor.TestWhatClaudeCodeCannotReadIsNotKept`
+  - `internal/executorkeep.TestAKeptTextNamesTheHomeOfItsBoxByNoPath`
+  - `internal/sandbox/executor.TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn`
+  - `internal/sandbox/executor.TestAHookARunSetByItsPathRunsInTheSeatsNextBox`
+  - `internal/sandbox/executor.TestASetupsFilesThatNameTheHomeStayTheSetups`
+  - `internal/sandbox.TestASavesAnswerNamesTheHomeOfItsBox`
+  - `internal/executorkeep.TestTwoRunsServersEachLand`
+  - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
+  - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -769,6 +778,12 @@ for one, the image's settings with it, and tells the run nothing. Which those ar
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own.
 
+**Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
+the MCP servers somebody added in its state, with an account, the machine's ids and
+what it has asked and shown. So those servers are taken out of it, one at a time as
+the settings are, and put into it as the box has it, and nothing else of it is stored.
+Its vendor's runner seeds a session with that member of the file and no other.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -781,5 +796,34 @@ alone and in a home of their own.
   outlive the image, and a run would put back the hook another one took out.
 - **A list of the settings to keep.** Each release adds some, and a person's
   machine keeps them all. What is named is what decides a launch.
+- **Handing the kept servers over with the run's own** (`--mcp-config`). A run could
+  neither list one nor take it out, and one it changed would stand twice.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
+
+## Amendment: a kept text names no box's home by its path
+
+A `direct` box's home is a directory made with the box, so a path below it is good
+for that box alone. Harnesses, installers and models write such paths everywhere:
+in a hook's command, a script, a file a CLAUDE.md imports, a note. Kept as they
+were, each named a home that was gone in the seat's next box, and nothing said so: a
+harness goes on without a hook whose program is missing.
+
+**So a kept text names its box's home `${BOX_HOME}`**, and each launch writes its own
+box's in that place: for every harness and in every cell, since the seat's next run
+may be in another. The harness reads a path of its own box, a person reads the name,
+and a text the run left alone is no change. One that says `${BOX_HOME}` itself is
+kept with a mark, so a box is given back exactly what was written.
+
+**Only the seat's texts are converted, as they leave a box and as they enter one.**
+What a launch records of the setup's files is of those files as they lie: a box made
+again at another home (ADR-0204) holds the same files and that record.
+
+**Refused:**
+
+- **One path for every home.** A `direct` box shares its host's file system with
+  others at work beside it, and a mount of its own needs rights the engine may lack.
+- **Telling the model to write `~` or `$HOME`.** Programs write these paths too, and a
+  harness starts some of what they name with no shell to expand either.
+- **Keeping each text's own home beside it, for the next launch to replace.** Two runs'
+  copies of one note would differ by it alone, and every merge would read a change.

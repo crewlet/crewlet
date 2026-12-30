@@ -16,7 +16,7 @@ import "sync"
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
 		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "alarmwake": true,
-		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "knowledgeapi": true, "publish": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
+		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "knowledgeapi": true, "publish": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "keyring": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
 		"artifactspike": true, "artifactupload": true,
@@ -41,7 +41,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
 		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,
-		"jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonscan": true, "jsonwhole": true,
+		"jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonobject": true, "jsonscan": true, "jsonwhole": true,
 		"jsprovision": true, "kept": true, "keyset": true,
 		"knowledge": true, "kubetest": true, "kubemsg": true, "kv": true, "kvtest": true, "lastwhole": true,
 		"ledger": true, "ledgerstore": true,
@@ -49,7 +49,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"lint": true, "linktest": true, "manifest": true, "mcprelay": true, "mediatype": true,
 		"llmapi": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcphttp": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true, "module": true, "move": true,
 		"ask": true, "asktest": true, "atlasread": true, "call": true, "connection": true, "moduletest": true,
-		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
+		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "mirror": true,
 		"named": true, "native": true, "nativelib": true, "natsobj": true, "node": true, "nodelog": true, "nodestart": true, "notify": true, "notifytest": true,
 		"oauth": true, "objstore": true,
 		"objstoretest": true, "observe": true, "oidc": true, "oidctest": true, "operator": true,

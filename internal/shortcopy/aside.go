@@ -341,7 +341,7 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 // halfway left: a directory without all its blocks, or after againAfter one whose
 // copy the server still uses, unless its stream is lowered. Until then what the
 // last try sent may still let that copy go. A directory without a note is somebody
-// else's. Only the one that sets aside may call it, or judges in its place ([mender.tidies]).
+// else's. Only the one that sets aside may call it.
 //
 // ONE OF BEFORE, by directory, that no copy is on its way for is answered as it was, since its note says no more from
 // then on: a look every few seconds took 0.3 s to read those of 300.

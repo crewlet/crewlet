@@ -203,7 +203,7 @@ func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switche
 	if err := execOK(ctx, box, room, "making room to ask Claude Code about the seat's settings"); err != nil {
 		return nil, err
 	}
-	if err := box.WriteFile(ctx, home+"/settings.json", []byte(content)); err != nil {
+	if err := box.WriteFile(ctx, home+"/settings.json", []byte(paths.laid(content))); err != nil {
 		return nil, fmt.Errorf("executor: writing the seat's settings to ask Claude Code about: %w", err)
 	}
 	const nowhere = "http://127.0.0.1:9"

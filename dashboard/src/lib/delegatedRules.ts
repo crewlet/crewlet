@@ -26,6 +26,7 @@
  */
 
 import type { DelegatedAct } from "~/contract/delegated.ts";
+import { problemWords } from "~/lib/configRefusal.ts";
 import type { CompanyDocument, ConfigProblem } from "~/protocol/types.ts";
 import { isReleaseAct, kindWords } from "./delegation.ts";
 import type { SettingChange, SettingPlan } from "./useSettingWrite.ts";
@@ -299,15 +300,6 @@ const FIELD_OF_KEY: Readonly<Record<string, RuleField>> = {
 
 /** `delegated_decisions.rules[2].escalate_to[0]`: the rule's index and its key. */
 const RULE_PATH = /^delegated_decisions\.rules\[(\d+)\](?:\.([a-z_]+))?/;
-
-/** A problem in a person's words: the engine's own, else its line without the path. */
-export function problemWords(problem: Pick<ConfigProblem, "path" | "message" | "said">): string {
-  if (problem.said) return problem.said;
-  const prefix = `${problem.path}: `;
-  return problem.message.startsWith(prefix)
-    ? problem.message.slice(prefix.length)
-    : problem.message;
-}
 
 /**
  * The engine's problems with rule `index` (0-based), each under the field it

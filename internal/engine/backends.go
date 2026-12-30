@@ -1147,10 +1147,10 @@ type coordinationRoomReader interface {
 // the broker has room for the ceiling: called on a data node once every log has
 // its reservation, since the queue takes what they leave. A company short of
 // room keeps none, which is said and never a failed boot; its next boot asks
-// again. In maintenance mode it does nothing, as whatever else writes.
+// again.
 func (e *Engine) keepHarnessPending(ctx context.Context) error {
 	fleet, ok := e.backends.Fleet.(harnessPendingKeeper)
-	if !ok || !e.Mode().Publishes() {
+	if !ok {
 		return nil
 	}
 	err := fleet.KeepHarnessPending(ctx, func(ctx context.Context) error {

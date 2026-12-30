@@ -581,7 +581,7 @@ func aProvisionedTrackerLog(t *testing.T) (*stateLog, *jetstream.Queue, *jetstre
 		t.Fatal(err)
 	}
 	s := &stateLog{
-		mode: statelog.ModeNormal, nodeID: "node-a", db: db,
+		nodeID: "node-a", db: db,
 		ceilings: ceilings, run: t.Context(), ring: ring,
 	}
 	// The replicated estate first, as the runtime's start opens it before

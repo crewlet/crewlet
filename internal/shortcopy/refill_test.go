@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -476,58 +475,6 @@ func TestTheMemberToRestartIsOneThatMayStop(t *testing.T) {
 				t.Errorf("%s: %s is to be restarted, and %s lacks %d messages of its copy", name, nameOf(got), nameOf(other), v.missing)
 			}
 		}
-	}
-}
-
-// A COPY THAT WAS ON ITS WAY ENDS ITS ALARM ONCE IT IS WHOLE, on a member that refills nothing too,
-// as in a maintenance mode, which lasts for as long as somebody works. Where the member refills,
-// that is the refiller's to judge, and nobody else's.
-//
-// Mutation: judge nothing where nobody refills, or judge beside the refiller.
-func TestACopyOnItsWayIsSeenWholeWhereNobodyRefills(t *testing.T) {
-	t.Parallel()
-	three := func(c *streamCopy) { c.copies = 3 }
-	whole := with(held("a", 266, 1, 266), three)
-	for name, c := range map[string]struct {
-		mine  streamCopy
-		mends bool
-		want  outcome
-	}{
-		"whole":                      {mine: whole, want: outcomeWhole},
-		"still being filled":         {mine: with(held("a", 40, 1, 40), three), want: outcomeOpen},
-		"whole, and it refills some": {mine: whole, mends: true, want: outcomeOpen},
-	} {
-		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-		_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Members: groupIs(nil)}, noon)
-		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Test(t, func(t *testing.T) {
-			w := answering(t, func(time.Duration) streamCopy { return c.mine }, func(time.Duration) map[string]report {
-				return map[string]report{"b": {copies: copies(with(held("b", 266, 1, 266), three), true)}, "c": {copies: copies(with(held("c", 266, 1, 266), three), false)}}
-			})
-			w.storeDir = storeDir
-			if c.mends { // And has stopped since, so that whatever is judged isn't by it.
-				w.Refill(t.Context(), 0)
-				w.stopMending()
-				w.mending.Wait()
-			}
-			if err := w.recall(); err != nil {
-				t.Fatal(err)
-			}
-			if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
-				t.Fatalf("%s: at the start it is reported as %+v", name, got)
-			}
-			go w.tidy(t.Context())
-			time.Sleep(3 * relookEvery)
-			synctest.Wait()
-			if got := w.Short(); (len(got) > 0) != (c.want == outcomeOpen) {
-				t.Errorf("%s: reported as %+v after three looks", name, got)
-			}
-			if kept, err := setAsideIn(storeDir, nil, never, noon); err != nil || len(kept) != 1 || kept[0].Outcome != c.want {
-				t.Errorf("%s: noted as %+v (%v), want %q", name, kept, err, c.want)
-			}
-		})
 	}
 }
 

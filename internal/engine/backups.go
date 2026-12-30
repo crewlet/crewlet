@@ -43,8 +43,8 @@ func (b NodeBackups) TakeNow(ctx context.Context) (string, backup.Manifest, erro
 	return b.schedule.TakeNow(ctx)
 }
 
-// buildBackups makes the service, in every mode: a backup appends to no log, so
-// somebody may ask a node in a maintenance mode for one.
+// buildBackups makes the service, on every node, so that somebody may ask any for
+// a backup.
 func (e *Engine) buildBackups() error {
 	opts, err := e.backupOptions()
 	if err != nil {
@@ -55,8 +55,7 @@ func (e *Engine) buildBackups() error {
 }
 
 // startBackupSchedule starts the schedule of a node that backs itself up
-// ([config.Bootstrap.BacksUp]). Never in a maintenance mode, whose window ends
-// with a stop that would wait for a copy the store cannot cut.
+// ([config.Bootstrap.BacksUp]).
 func (e *Engine) startBackupSchedule(ctx context.Context) error {
 	if !e.boot.BacksUp() {
 		return nil

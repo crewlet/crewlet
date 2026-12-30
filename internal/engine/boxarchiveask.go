@@ -54,7 +54,7 @@ type archiveAsks struct {
 
 // newArchiveAsks builds this process's half of the archive ask's channel over
 // the fleet keyring, its guard counting the ids it holds where held binds it.
-func newArchiveAsks(ring recordseal.Keyring, node, owner string, host func() askedSealer,
+func newArchiveAsks(ring recordseal.Source, node, owner string, host func() askedSealer,
 	holder func(ctx context.Context, handle string) (string, error), held signedask.Meter) (*archiveAsks, error) {
 
 	wire, err := signedask.New[sandbox.BoxArchiveRequest, sandbox.BoxArchiveReply](sandbox.BoxArchiveChannel,

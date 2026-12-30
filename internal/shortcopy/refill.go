@@ -147,11 +147,9 @@ func (e ends) ahead(c streamCopy, stream string) bool {
 }
 
 // Refill lets this member take a copy that stays short anew, and lets it finish
-// what another member began, until [Watch.Close]. It changes streams' replica
-// counts, so it is for a node that runs publishers: none does while a capacity
-// operation is open, which changes streams too. settled is how long the others have to have
-// been up, zero for [settledFor]. A nil watch has nothing to refill, and streams kept in
-// memory have no blocks to lose.
+// what another member began, until [Watch.Close]. settled is how long the others have
+// to have been up, zero for [settledFor]. A nil watch has nothing to refill, and
+// streams kept in memory have no blocks to lose.
 func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 	if w == nil || w.storeDir == "" {
 		return
@@ -166,9 +164,6 @@ func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 		w.stopMending = stop
 		w.mending.Go(func() {
 			m := newMender(w)
-			w.judging.Lock()
-			w.mends = true // What a member that refills nothing judges, [Watch.tidy] does.
-			w.judging.Unlock()
 			tick := time.NewTicker(relookEvery)
 			defer tick.Stop()
 			for {
@@ -215,29 +210,6 @@ func (m *mender) hears(ctx context.Context, short bool, now time.Time) time.Time
 	m.w.mu.Unlock()
 	m.heard = time.Now()
 	return m.heard
-}
-
-// tidies judges what is set aside on a member that refills nothing, as one does for as long as a
-// maintenance mode lasts: a copy that was on its way when it started gets whole all the same,
-// and nothing else ends its alarm.
-func (m *mender) tidies(ctx context.Context, now time.Time) {
-	m.w.judging.Lock()
-	defer m.w.judging.Unlock()
-	if m.w.mends || m.w.storeDir == "" {
-		return
-	}
-	now = m.hears(ctx, m.filling() != "", now)
-	own, err := m.w.ownCopies()
-	if ctx.Err() != nil {
-		return
-	}
-	if err != nil {
-		m.looksAtNone(now)
-		return
-	}
-	m.ends.next()
-	_, _ = m.keep(ctx, own, now) // It logs what it can't read, and tries again.
-	m.renews(ctx, own, now)
 }
 
 // halts notes which of the short streams take no writes now, and without whom.

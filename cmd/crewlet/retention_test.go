@@ -1016,11 +1016,10 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 // A REFUSAL'S `wait` SAYS WHAT THAT REFUSAL WAITS ON, NOT WHAT ITS VERB USUALLY
 // DOES.
 //
-// Three refusals carry `wait`, each for something different; rendered by the
-// verb, `not_publishing` was sent to a lease or position unrelated to the
-// mode it was waiting out. Each is rendered here by the route's own
-// renderer from the engine's own error, so the codes this command switches on are
-// the codes a node sends, and a refusal with no `wait` gets none of their lines.
+// Each refusal that carries `wait` waits for something else. Each is rendered
+// here by the route's own renderer from the engine's own error, so the codes this
+// command switches on are the codes a node sends, and a refusal with no `wait`
+// gets none of their lines.
 //
 // A 503 GATE REFUSAL IS THE NODE'S ANSWER, not "this node cannot serve that": a
 // readmission whose register nobody could read is the judgement's own answer, and
@@ -1034,7 +1033,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 	advice := map[string]string{
 		"eviction_refused":    "LIVE column in `crewlet retention status`",
 		"readmission_refused": "says when it has caught up",
-		"not_publishing":      "it is in maintenance mode",
 	}
 	for _, c := range []struct {
 		name, verb, code string
@@ -1051,13 +1049,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			fmt.Errorf("engine: readmit node node-4: %w", &engine.ReadmissionUnjudged{
 				Node: "node-4",
 				Err:  errors.New("read the positions register: coordination is unreachable")})},
-		// THE ENGINE'S OWN ERROR, whose told sentence is the detail this
-		// command prints: a hand-built ErrNotPublishing told nothing, so
-		// the line the operator reads was never exercised.
-		{"an eviction in maintenance mode", "evict", "not_publishing",
-			engine.NotPublishing("an eviction", statelog.ModeMaintenance)},
-		{"a readmission in maintenance mode", "readmit", "not_publishing",
-			engine.NotPublishing("a readmission", statelog.ModeMaintenance)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			node.mu.Lock()
@@ -1081,8 +1072,7 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			}
 			// The node capitalises the sentence, so it is matched from its
 			// second letter.
-			if told, ok := statelog.Tell(c.err); ok && c.code == "not_publishing" &&
-				!strings.Contains(said, told[1:]) {
+			if told, ok := statelog.Tell(c.err); ok && !strings.Contains(said, told[1:]) {
 				t.Errorf("the refusal never prints the engine's own sentence %q:\n%s",
 					told, said)
 			}

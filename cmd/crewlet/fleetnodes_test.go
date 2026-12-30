@@ -90,11 +90,10 @@ func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
 }
 
 // AN ORDER IS SENT AS IT WAS TYPED, the node named twice in the request and once at the
-// terminal, and what the node says of itself is what is printed. A drain and a stop have no mode
-// to start in, a start has nothing to hurry or to force, and an order that names nobody reaches
-// no node.
+// terminal, and what the node says of itself is what is printed. A start has nothing to hurry
+// or to force, and an order that names nobody reaches no node.
 //
-// Mutation: swap the verbs; drop -now or -force; send a drain or a stop a mode, or a start either.
+// Mutation: swap the verbs; drop -now or -force, or send a start either.
 func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	node := newFakeFleet(t)
@@ -104,10 +103,9 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 		want string
 	}{
 		{[]string{"restart", "node-b", conf}, "/fleet/restart/node-b?confirm=node-b"},
-		{[]string{"restart", "node-b", "-mode", "maintenance", "-now", conf},
-			"/fleet/restart/node-b?confirm=node-b&mode=maintenance&now=true"},
+		{[]string{"restart", "node-b", "-now", conf}, "/fleet/restart/node-b?confirm=node-b&now=true"},
 		{[]string{"drain", "node-b", conf, "-force"}, "/fleet/drain/node-b?confirm=node-b&force=true"},
-		{[]string{"start", "node-b", conf, "-mode", "normal"}, "/fleet/start/node-b?confirm=node-b&mode=normal"},
+		{[]string{"start", "node-b", conf}, "/fleet/start/node-b?confirm=node-b"},
 		{[]string{"stop", "node-b", conf}, "/fleet/stop/node-b?confirm=node-b"},
 		{[]string{"stop", "node-b", "-now", "-force", conf}, "/fleet/stop/node-b?confirm=node-b&force=true&now=true"},
 	} {
@@ -121,8 +119,6 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 	}
 	asked := len(node.asked)
 	for _, args := range [][]string{
-		{"drain", "node-b", conf, "-mode", "maintenance"},
-		{"stop", "node-b", conf, "-mode", "normal"},
 		{"start", "node-b", conf, "-now"},
 		{"start", "node-b", conf, "-force"},
 		{"restart", "-config", conf},
@@ -155,8 +151,7 @@ func TestARefusedFleetOrderSaysWhatToDo(t *testing.T) {
 }
 
 // A NODE THAT RUNS IS WHAT A START IS FOR, so finding it does is no failure: a script that starts
-// a node goes on. In the mode it named the node doesn't run, and one that was told to drain takes
-// no work: both are.
+// a node goes on. One that was told to drain takes no work, which is one.
 //
 // Mutation: fail in every case, or in none; wait for a node that was told nothing.
 func TestAStartOfANodeThatRunsIsDone(t *testing.T) {
@@ -166,10 +161,6 @@ func TestAStartOfANodeThatRunsIsDone(t *testing.T) {
 	conf := bootstrapForURL(t, node.server.URL)
 	if out, _, err := cli(t, "fleet", "start", "node-b", "-wait", conf); err != nil || out != "node-b runs already.\n" {
 		t.Errorf("a start of a node that runs = %v, printed %q", err, out)
-	}
-	if out, _, err := cli(t, "fleet", "start", "node-b", "-mode", "maintenance", conf); err == nil ||
-		!strings.Contains(err.Error(), "Restart the node") || out != "" {
-		t.Errorf("a start in maintenance of a node that runs = %v, printed %q, want that a restart does it", err, out)
 	}
 	node.refuse = engine.ErrNodeDrained
 	if out, _, err := cli(t, "fleet", "start", "node-b", conf); err == nil || !strings.Contains(err.Error(), "drain") || out != "" {

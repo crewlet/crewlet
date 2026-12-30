@@ -517,7 +517,7 @@ func (q *Queue) StreamCopies(ctx context.Context) ([]shortcopy.Stream, error) {
 }
 
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
-// anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
+// anew ([shortcopy.Watch.Refill]), until it stops.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
 		q.embedded.copies.Refill(ctx, q.cfg.RefillSettled)

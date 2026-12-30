@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // loungeCompany is a revision of e's company that has the made-up chat installed, its
@@ -78,7 +77,7 @@ func loungeEngine(t *testing.T, p asktest.Program) (*Engine, <-chan string) {
 	}
 	e.refreshSecrets(t.Context())
 	e.epoch.current.Store(loungeCompany(t, e, onLounge, moduletest.Lounge))
-	e.notify.accounts = notify.Accounts{"team_talk": {"ada": {IDs: []string{"u-ada"}}}} // Bo's is not read yet
+	e.notify.accounts = notify.Accounts{"team_talk": {"ada": {IDs: []string{"u-ada"}, On: true}}} // Bo's is not read yet
 	e.refreshParties(t.Context(), e.Company())
 	e.applyChatStatus(t.Context(), e.Company())
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
@@ -229,10 +228,10 @@ func TestTheConnectedChatFollowsTheAppliedRevision(t *testing.T) {
 	}
 }
 
-// AN AGENT CAN REPORT THERE ONCE ITS ACCOUNT IS KNOWN: before, or with none, it has nothing
-// to post with, and a promise to do so would be nobody's to keep.
+// AN AGENT CAN REPORT THERE ONCE ITS ACCOUNT IS ON: before, or with none, it has nothing to
+// post with, and a promise to do so would be nobody's to keep.
 //
-// Mutation: offer it to everybody of a company that is on the chat.
+// Mutation: offer it to everybody of a company that is on the chat; or to whoever is known there.
 func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	t.Parallel()
 	e, _ := loungeEngine(t, nil)
@@ -246,7 +245,11 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	if got, want := on(), []string{"team_talk", "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("ada, bo, cy and nobody can post on %q, want %q", got, want)
 	}
-	e.mode = statelog.ModeNormal
+	e.notify.accounts = notify.Accounts{"team_talk": {"ada": {IDs: []string{"u-ada"}, On: true}, "bo": {IDs: []string{"u-bo"}}}}
+	e.refreshParties(t.Context(), e.Company())
+	if got, want := on(), []string{"team_talk", "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("with Bo's app made and not let in, they can post on %q, want %q", got, want)
+	}
 	e.native.Store(&native{})
 	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != chatlet.Source {

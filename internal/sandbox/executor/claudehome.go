@@ -88,6 +88,7 @@ chlink() { ! [ -L "$cho/$1" ] || [ "$(readlink "$cho/$1")" != "$2" ] || return 0
 crinhome "$chd"; case $? in
 0)
   %STATELINK%  chs=$chd/.claude.json; [ ! -L "$chs" ] || chs=$chh
+  [ ! -f "$chd/.config.json" ] || chs=$chd/.config.json
   %OWNGONE%
   ;;
 1)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -110,32 +111,75 @@ func TestARotationDoesNotInvalidateAnOutstandingToken(t *testing.T) {
 	}
 }
 
+// A RENEWAL REACHES AN ISSUER THAT IS BUILT ALREADY, since a node builds each
+// once and the fleet's keys are renewed while it runs: what it mints next names
+// the new key, and what it minted before goes on working.
+func TestARenewalReachesAnIssuerThatIsBuiltAlready(t *testing.T) {
+	t.Parallel()
+	const domain = "crewlet.test.v1"
+	live := keyring.NewLive(ring("k1", k1))
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: live})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mint(t, s, "run-abc", time.Hour)
+	live.Replace(ring("k2", k1, k2))
+	if got := s.Validate(before); got != "run-abc" {
+		t.Errorf("the renewal invalidated a live token: %q", got)
+	}
+	after := mint(t, s, "run-def", time.Hour)
+	if got := signer(t, domain, ring("k2", k2)).Validate(after); got != "run-def" {
+		t.Errorf("after the renewal a token isn't signed under the new key: a node that holds it alone reads %q", got)
+	}
+}
+
 // A KEY DERIVED FOR A TOKEN OUTLIVES A ROTATION as the token does, and is no
 // signature: what it names for a box stays named so while the token works.
 func TestAKeyDerivedForATokenIsTheSameWhileItValidates(t *testing.T) {
 	t.Parallel()
-	const domain = "crewlet.test.v1"
-	before := signer(t, domain, ring("k1", k1))
-	token := mint(t, before, "run-abc", time.Hour)
-	key := before.DeriveFor(token, "ids|run-abc")
-	if len(key) != 32 {
-		t.Fatalf("derived %d bytes", len(key))
+	over := func(m runtoken.Material) *runtoken.Signer {
+		s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: "crewlet.test.v1", Material: m,
+			Lifelong: true})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return s
 	}
-	flipped := signer(t, domain, ring("k2", k1, k2))
-	if got := flipped.DeriveFor(token, "ids|run-abc"); !bytes.Equal(got, key) {
-		t.Error("flipping the active key changed the key derived for a token k1 signed")
-	}
-	if got := flipped.DeriveFor(mint(t, flipped, "run-abc", time.Hour), "ids|run-abc"); bytes.Equal(got, key) {
-		t.Error("a token k2 signed is given k1's")
-	}
-	if got := before.DeriveFor(token, "ids|run-def"); bytes.Equal(got, key) {
-		t.Error("two labels share a key")
-	}
-	if got := before.DeriveFor(token+"x", "ids|run-abc"); got != nil {
-		t.Error("a forged token is given a key")
-	}
-	if got := signer(t, domain, ring("k2", k2)).DeriveFor(token, "ids|run-abc"); got != nil {
-		t.Error("a token of a dropped key is given one")
+	before, flipped, dropped := over(ring("k1", k1)), over(ring("k2", k1, k2)), over(ring("k2", k2))
+	for kind, minted := range map[string]func(*runtoken.Signer) (string, error){
+		"a token that expires": func(s *runtoken.Signer) (string, error) { return s.Mint("run-abc", time.Hour) },
+		"a token for life":     func(s *runtoken.Signer) (string, error) { return s.MintLifelong("run-abc") },
+	} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			token, err := minted(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := before.DeriveFor(token, "ids|run-abc")
+			if len(key) != 32 {
+				t.Fatalf("derived %d bytes", len(key))
+			}
+			if got := flipped.DeriveFor(token, "ids|run-abc"); !bytes.Equal(got, key) {
+				t.Error("flipping the active key changed the key derived for a token k1 signed")
+			}
+			later, err := minted(flipped)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flipped.DeriveFor(later, "ids|run-abc"); bytes.Equal(got, key) {
+				t.Error("a token k2 signed is given k1's")
+			}
+			if got := before.DeriveFor(token, "ids|run-def"); bytes.Equal(got, key) {
+				t.Error("two labels share a key")
+			}
+			if got := before.DeriveFor(token+"x", "ids|run-abc"); got != nil {
+				t.Error("a forged token is given a key")
+			}
+			if got := dropped.DeriveFor(token, "ids|run-abc"); got != nil {
+				t.Error("a token of a dropped key is given one")
+			}
+		})
 	}
 }
 

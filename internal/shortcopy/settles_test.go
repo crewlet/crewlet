@@ -59,11 +59,6 @@ func TestASetThatIsRenewedNoLongerEndsAtItsLook(t *testing.T) {
 			m.heard = at // So it asks nobody, whose answers would have another time.
 			m.mend(t.Context(), at)
 		},
-		"so has that of one that refills nothing": func(m *mender, _ map[string]streamCopy, at time.Time) {
-			m.w.ns = ownCopy{switchedOff}
-			m.heard = at // So it asks nobody, whose answers would have another time.
-			m.tidies(t.Context(), at)
-		},
 	} {
 		m, own, _, msgs := wholeSince(t, nil)
 		last := filepath.Join(msgs, "2.blk")

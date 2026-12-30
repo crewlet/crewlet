@@ -55,7 +55,7 @@ type tomlScan struct {
 	text       string
 	at         int
 	statements []tomlStatement
-	comments   []comment
+	comments   []string
 }
 
 var errTOMLScan = fmt.Errorf("a form this scanner does not read")
@@ -127,7 +127,7 @@ func (s *tomlScan) lineOver() bool {
 	rest := s.text[s.at:]
 	if strings.HasPrefix(rest, "#") {
 		line, _, ended := strings.Cut(rest, "\n")
-		s.comments = append(s.comments, comment{s.at, strings.TrimSpace(line)})
+		s.comments = append(s.comments, strings.TrimSpace(line))
 		if s.at += len(line); ended {
 			s.at++
 		}
@@ -260,18 +260,16 @@ func (s *tomlScan) value() (tomlValue, error) {
 	return v, errTOMLScan
 }
 
-func tomlComments(text []byte) []comment {
+func tomlComments(text []byte) []string {
 	s, err := scanTOML(text)
 	if err == nil {
 		return s.comments
 	}
-	var all []comment
-	at := 0
+	var all []string
 	for line := range strings.Lines(string(text)) {
 		if i := strings.IndexByte(line, '#'); i >= 0 {
-			all = append(all, comment{at + i, strings.TrimSpace(line[i:])})
+			all = append(all, strings.TrimSpace(line[i:]))
 		}
-		at += len(line)
 	}
 	return all
 }

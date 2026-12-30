@@ -67,8 +67,6 @@ type FleetStream struct {
 	First, Last uint64
 	// Bytes is what one copy takes, and MaxBytes the most that one may, 0 for no such limit.
 	Bytes, MaxBytes uint64
-	// Sealed is whether it is closed for good: it takes nothing more, and gives nothing up.
-	Sealed bool
 }
 
 // Filling reports whether some of its copies are still being made.
@@ -139,7 +137,7 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 	s := FleetStream{Name: cfg.Name, Copies: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
 		Sure: jsprovision.Whole(cfg.Replicas, cfg.Metadata), Placed: 1, Has: votingCopies(info.Cluster), Full: 1,
 		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), First: info.State.FirstSeq, Last: info.State.LastSeq,
-		Bytes: info.State.Bytes, MaxBytes: uint64(max(cfg.MaxBytes, 0)), Sealed: cfg.Sealed}
+		Bytes: info.State.Bytes, MaxBytes: uint64(max(cfg.MaxBytes, 0))}
 	if info.State.Msgs == 0 {
 		s.First = s.Last + 1
 	}

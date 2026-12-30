@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // goesDownBy has n go by a settings file of its own that has a node take requests and holds more besides ([reachable]).
@@ -45,11 +44,11 @@ func (f *toldFleet) changesDown(t *testing.T, n *DownNode, through bool) func(Se
 }
 
 // A NODE WHOSE ENGINE CAN'T RUN IS PUT RIGHT FROM ANY OTHER, or at its own address: its file holds the change, and its engine is
-// started with that at once, as its last start was asked to run. Its next start is checked with what the file comes to
-// hold. The answer comes once the record says the same, and nothing of what the last engine failed at.
+// started with that at once. Its next start is checked with what the file comes to hold. The answer comes once the record
+// says the same, and nothing of what the last engine failed at.
 //
 // Mutations: change the file and leave the engine to its next try; start it and leave the file; check the file as it was;
-// answer before the last word is said; forget the mode; say that it restarts, or what it failed at.
+// answer before the last word is said; say that it restarts, or what it failed at.
 func TestAFailedNodeIsStartedWithTheChangeAtOnce(t *testing.T) {
 	t.Parallel()
 	for door, through := range map[string]bool{"through another node": true, "at its own address": false} {
@@ -67,9 +66,6 @@ func TestAFailedNodeIsStartedWithTheChangeAtOnce(t *testing.T) {
 						checked = append(checked, string(staged.Text()))
 					}
 					return err
-				}
-				if err := n.starts.AskMode(statelog.ModeMaintenance); err != nil {
-					t.Fatal(err)
 				}
 				ask, let := f.changesDown(t, n, through), w.holdsTheStart()
 				n.Start(t.Context())
@@ -96,8 +92,8 @@ func TestAFailedNodeIsStartedWithTheChangeAtOnce(t *testing.T) {
 					t.Errorf("the file holds:\n%s\nand the next start was checked with:\n%q", is.Holds, checked)
 				}
 				if !is.Stands || is.Says.State != coord.AwayGone || is.Says.Reason != coord.AwayRestart || is.Says.Failed != nil ||
-					is.Says.By != ada.Name || is.Mode != statelog.ModeMaintenance || is.Says.Mode != string(statelog.ModeMaintenance) || !is.Told || n.Stays() != nil {
-					t.Errorf("it leaves %+v, want the engine started for ada, in the mode it was asked to run in", is)
+					is.Says.By != ada.Name || !is.Told || n.Stays() != nil {
+					t.Errorf("it leaves %+v, want the engine started for ada", is)
 				}
 				if want := awayNode(is.Says, clockHere()); made.Away == nil || *made.Away != want || made.Node != "node-a" ||
 					made.TriedBy != TriedByStart || !reflect.DeepEqual(asJSON(t, made.Moves), asJSON(t, would.Moves)) || len(made.Moves) != 1 {

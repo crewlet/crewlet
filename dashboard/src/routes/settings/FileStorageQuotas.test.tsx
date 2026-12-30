@@ -2,7 +2,7 @@
  * Settings › File storage holds what the company keeps against its storage
  * quotas: each a figure over its ceiling with a bar, and the key that sets it.
  *
- * Its own file because it mocks the screen's query hook.
+ * Its own file because it mocks the screen's hooks.
  */
 
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -29,6 +29,10 @@ vi.mock("~/lib/useQuery.ts", () => ({
     }
     return ok(null);
   },
+}));
+
+vi.mock("./useFleetSettings.ts", () => ({
+  useFleetSettings: () => ({ last: null, unread: "", reload: () => Promise.resolve() }),
 }));
 
 afterEach(() => {

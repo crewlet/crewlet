@@ -67,7 +67,7 @@ func loungeRouted(delivery map[string]any) notify.Routed {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
 	o.Normalize()
 	parties := partyRegistry(o)
-	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}}}})
+	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}, On: true}}})
 	parser, _ := loungeInbound(o)
 	raw, err := json.Marshal(delivery)
 	if err != nil {
@@ -117,7 +117,7 @@ func loungeChat(t *testing.T, client *http.Client, p asktest.Program) *connectio
 	}
 	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker,
 		Agents: func() ([]deliver.Agent, bool) {
-			return []deliver.Agent{{Handle: "swe", IDs: []string{"u-swe"}}}, true
+			return []deliver.Agent{{Handle: "swe", IDs: []string{"u-swe"}, On: true}}, true
 		}})
 }
 

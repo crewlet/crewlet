@@ -44,6 +44,8 @@ export interface Lane extends AccessOptions {
   key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
+  /** The app is being asked what it offers now. */
+  reading?: boolean;
 }
 
 /** What the next sync does with what an agent that is off was signed in with ([AccessOptions.signed_in]). */
@@ -62,7 +64,21 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
     // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
     name: laneWords({ ...o, key: o.lane }).name || answer.name,
     levels: o.levels ?? [],
+    reading: answer.options_pending,
   }));
+}
+
+/** What is said of a list the app has not given: it is being read, or it could not be. */
+function unreadWords(lane: Lane): string {
+  return lane.reading
+    ? `Reading what ${lane.name} offers`
+    : `Crewlet could not read what ${lane.name} offers`;
+}
+
+/** Why a lane that has levels offers none to choose from, or null where it offers some. */
+export function levelsUnread(lane: Lane): string | null {
+  if (!hasLevels(lane) || lane.levels.length > 0) return null;
+  return unreadWords(lane);
 }
 
 /** The menu heading over a lane's levels: where the list was read from. */
@@ -486,7 +502,7 @@ export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeU
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
   const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
-  if (!lane.scope_live) return { words: `Crewlet could not read your ${noun}` };
+  if (!lane.scope_live) return { words: unreadWords(lane) };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
   const link = words?.noneLink;
   return link

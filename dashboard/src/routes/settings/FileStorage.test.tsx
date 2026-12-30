@@ -23,7 +23,10 @@ import { SessionReading } from "~/lib/frameSession.ts";
 import { engineFile } from "~/test/engineFiles.ts";
 import type { FleetObjects, ReportedObjects } from "~/protocol/types.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
-import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
+import { mountSettings } from "~/test/settingsScreen.tsx";
+import { allNodes, filesIn, fleetEngine } from "./fleetSettingsFixtures.ts";
+import type { Reply } from "./nodeSettingsFixtures.ts";
+import type { FleetSettings } from "~/contract/nodeSettings.ts";
 
 /**
  * THE CARD RENDERS THE ENGINE'S OWN ANSWERS: every block below is read from
@@ -61,6 +64,19 @@ describe("file storage", () => {
     );
   }
 
+  /** The whole page over what the fleet is told, with the collector's report. */
+  async function mountPage(says: FleetSettings | Reply) {
+    fleetEngine(() => says);
+    mountSettings(
+      <SessionReading>
+        <FileStoragePage />
+      </SessionReading>,
+      { fleet: { objects: block("reported") } },
+    );
+    await afterMicrotasks();
+    expect(screen.getByText("Collector passes")).toBeTruthy();
+  }
+
   test("every state the golden carries is one the contract names", () => {
     for (const b of Object.values(golden.fleet)) {
       expect(OBJECTS_STATES).toContain(b.state);
@@ -83,9 +99,8 @@ describe("file storage", () => {
     expect(screen.getByText("daily")).toBeTruthy();
   });
 
-  test("a report names the store, the node that ran it, and both passes", () => {
+  test("a report names the node that ran it, and both passes", () => {
     renderCard(block("reported"));
-    expect(screen.getByText("S3 bucket https://s3.example.com/files/acme/")).toBeTruthy();
     expect(screen.getByText("data-a")).toBeTruthy();
     expect(
       screen.getByText(
@@ -94,8 +109,7 @@ describe("file storage", () => {
     ).toBeTruthy();
     expect(screen.getByText("1,828 named, none missing")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    // NO REFUSAL BESIDE THE COLLECTION: the only status regions are the copy
-    // controls' of the setting keys, which say nothing until a key is copied.
+    // NO REFUSAL BESIDE THE COLLECTION.
     expect(screen.queryAllByRole("status").filter((s) => s.textContent)).toEqual([]);
   });
 
@@ -113,7 +127,6 @@ describe("file storage", () => {
     // ONE OF EACH FINDING, so each is drawn by what it is called.
     expect(new Set(files.map((m) => m.finding))).toEqual(new Set(OBJECT_FINDINGS));
     expect(screen.getByText("1,828 named, 1 missing, 1 damaged, 1 unanswered")).toBeTruthy();
-    expect(screen.getByText("Inside the fleet, copied like the rest of its data")).toBeTruthy();
   });
 
   test("an audit that failed keeps what the last whole one found, and says it failed", () => {
@@ -183,59 +196,58 @@ describe("file storage", () => {
     expect(screen.getByText("No collection yet")).toBeTruthy();
   });
 
-  // NO RECORD IS NOT AN EMPTY STORE: the page says the node keeps none,
-  // rather than drawing nothing under its own heading.
   // TWO CARDS, EACH NAMED BY ITS SUBJECT, and neither by the page's own
   // title: "File storage" over a page called File storage said it twice.
-  test("a report is two cards named by their subjects, not by the page", () => {
-    renderCard(block("reported"));
+  test("where the files are and the passes are two cards named by their subjects", async () => {
+    const files = filesIn({ in: "s3:https://s3.example.com/files/acme/" });
+    await mountPage(allNodes({ "store.objects.backend": { value: "s3" } }, { files }));
     expect(screen.getByText("Where files are kept")).toBeTruthy();
-    expect(screen.getByText("Collector passes")).toBeTruthy();
     expect(screen.queryByText("File storage")).toBeNull();
-    // THE STORE IS A SETTING, in the settings table every Settings page draws
-    // one in, named and sourced in the reader's words (its key is the table's
-    // to keep); the node that ran the passes heads their card.
+    // THE STORE IS A SETTING of all nodes, drawn as on the page of those (its
+    // key is the table's to keep); the node that ran the passes heads their card.
     const store = screen.getByRole("table", { name: "Where files are kept" });
     const row = within(store).getByRole("row", { name: /Store/ });
     expect(
       within(row).getByRole("button", { name: "Copy the setting's key, store.objects.backend" }),
     ).toBeTruthy();
-    expect(
-      within(row)
-        .getAllByRole("cell")
-        .map((c) => c.textContent),
-    ).toEqual(["S3 bucket https://s3.example.com/files/acme/", "Node configuration file", ""]);
+    const cells = within(row).getAllByRole("cell");
+    expect(cells.map((c) => c.textContent).slice(0, 2)).toEqual([
+      "S3 bucket https://s3.example.com/files/acme/",
+      "Set for all nodes",
+    ]);
     const passes = screen.getByText("Collector passes").closest(".crewlet-card") as HTMLElement;
     expect(within(passes).getByText("Last run by", { exact: false })).toBeTruthy();
     expect(within(passes).getByRole("link", { name: "data-a" })).toBeTruthy();
   });
 
+  // Mutation: draw nothing of it.
+  test("what is set can't be read, says why, and leaves the passes where they are", async () => {
+    const message = "The store that keeps what the whole fleet has set can't be read now.";
+    await mountPage([503, { error: "unavailable", message }]);
+    expect(screen.queryByRole("table", { name: "Where files are kept" })).toBeNull();
+    const card = screen.getByText("Where files are kept").closest(".crewlet-card") as HTMLElement;
+    expect(within(card).getByRole("status").textContent).toContain(message);
+  });
+
   // A BUCKET OF S3'S HAS NO SIZE HERE: what the setting is about is the fleet's own.
   // Mutation: lead to it whatever holds the files.
   test("the room for files leads to its setting where the fleet's own bucket holds them", async () => {
-    for (const [backend, to] of [
+    for (const [store, to] of [
       ["nats", ["#/settings/nodes?view=settings&at=store.objects.nats_max_bytes"]],
       ["s3:https://s3.example.com/files/acme/", []],
     ] as const) {
-      // THE READER IS THE VIEWER'S: the frame's own session is refused.
-      stubEngine(() => engineAnswer({ error: "not_found" }, 404));
-      mountSettings(
-        <SessionReading>
-          <FileStoragePage />
-        </SessionReading>,
-        { fleet: { objects: { ...reported("reported"), backend } } },
-      );
-      await afterMicrotasks();
-      expect(screen.getByText("Collector passes")).toBeTruthy();
+      await mountPage(allNodes({}, { files: filesIn({ in: store }) }));
       const links = screen.queryAllByRole("link", { name: /^Room for files/ });
       expect(
         links.map((link) => link.getAttribute("href")),
-        backend,
+        store,
       ).toEqual(to);
       cleanup();
     }
   });
 
+  // NO RECORD IS NOT AN EMPTY STORE: the page says the node keeps none,
+  // rather than drawing nothing under its own heading.
   test("a node that reads no record says it keeps none", () => {
     const { container } = renderCard(undefined);
     expect(container.textContent).toContain("No record of the company's files");

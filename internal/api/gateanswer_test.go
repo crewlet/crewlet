@@ -124,7 +124,6 @@ func gateRefusalScenarios() map[string]error {
 	return map[string]error{
 		"eviction_refused":      fmt.Errorf("engine: evict node node-4: %w", live),
 		"eviction_refused_away": fmt.Errorf("engine: evict node node-4: %w", away),
-		"not_publishing":        engine.NotPublishing("an eviction", statelog.ModeMaintenance),
 		"eviction_unjudged": &engine.GateUnjudged{Node: "node-4",
 			Err: errors.New("list the live nodes: coordination is unreachable")},
 		"readmission_unjudged": fmt.Errorf("engine: readmit node node-4: %w",
@@ -316,7 +315,6 @@ func TestEveryGateRefusalCarriesItsActions(t *testing.T) {
 		"eviction_refused_away": {statelog.GateWait, statelog.GateForce},
 		"eviction_unjudged":     {statelog.GateRetrySameOp, statelog.GateForce},
 		"readmission_refused":   {statelog.GateWait},
-		"not_publishing":        {statelog.GateWait},
 		// WHATEVER A JUDGEMENT COULD NOT READ — a log's bound or the
 		// fleet's register — is asked again, here or through another node.
 		"readmission_unjudged":          {statelog.GateRetrySameOp, statelog.GateOtherNode},

@@ -459,11 +459,18 @@ func (r *Reconciler) ReadPosture(ctx context.Context) (configplane.Posture, erro
 	// client's per-API timeout, so a wedged broker would hang the probe. A
 	// slow plane degrades to the error below, which Posture answers with
 	// fail-open serve.
-	ctx, cancel := context.WithTimeout(ctx, ProbeReadBudget)
+	bounded, cancel := context.WithTimeout(ctx, ProbeReadBudget)
 	defer cancel()
 
-	view, err := r.view(ctx)
+	view, err := r.view(bounded)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// WHOEVER ASKED HAS LEFT, which says nothing of the plane: what was last
+			// decided stands, or a page that somebody closes would have a node that shed
+			// its work take it again.
+			r.log.DebugContext(ctx, "posture_not_waited_for", "error", err)
+			return "", fmt.Errorf("read this node's posture: %w", err)
+		}
 		// FAILS TO SERVE, not to stuck: a node that cannot read the store
 		// cannot know whether it is behind, and serve keeps a working
 		// company working.
@@ -489,9 +496,9 @@ const ProbeReadBudget = configplane.ReconcileInterval / 8
 // decide records a posture for the admission gate and returns it.
 //
 // Every path out of [Reconciler.Posture] goes through here, fail-open
-// included: recording only successful reads would leave a node that shed once
-// and then lost the plane refusing work for the whole outage, on evidence it
-// can no longer check.
+// included, but a read that its caller gave up: recording only successful
+// reads would leave a node that shed once and then lost the plane refusing
+// work for the whole outage, on evidence it can no longer check.
 func (r *Reconciler) decide(p configplane.Posture) configplane.Posture {
 	r.decided.Store(&p)
 	return p

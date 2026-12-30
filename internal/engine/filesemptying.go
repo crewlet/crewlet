@@ -61,7 +61,7 @@ func (e *Engine) brokersOwn() *brokersBucket {
 // Name is what the fleet's record calls it.
 func (*brokersBucket) Name() string { return objectsOnBroker }
 
-// State is how the server has it that leads its stream. ONE THAT IS CLOSED FOR GOOD IS NONE: nothing can be taken out of it.
+// State is how the server has it that leads its stream.
 //
 // WHILE IT IS USED ALL OF ITS SERVERS ARE ASKED EACH TIME whether they keep room for files in their own copies of it, and nothing is
 // remembered of that: another node may have had it rest since, and given it room again that one of them refused.
@@ -69,7 +69,7 @@ func (b *brokersBucket) State(ctx context.Context, used bool) (move.OwnState, er
 	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
 	defer cancel()
 	is, there, err := bucketStream(ctx, b.broker)
-	if err != nil || !there || is.Sealed {
+	if err != nil || !there {
 		return move.OwnState{}, err
 	}
 	out := move.OwnState{Kept: true, Rests: atRest(is), First: is.First, Last: is.Last, Bytes: int64(is.Bytes)}

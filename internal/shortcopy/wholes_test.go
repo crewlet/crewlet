@@ -541,40 +541,33 @@ func TestASetGoesWithTheCopy(t *testing.T) {
 	}
 }
 
-// EVERY MEMBER KEEPS ITS SETS RENEWED, one that refills nothing too, as in a maintenance mode, which lasts for as long as
-// somebody works.
+// EVERY MEMBER KEEPS ITS SETS RENEWED beside what it refills.
 //
-// Mutation: renew them beside the refiller alone, or beside what stands in for it.
+// Mutation: renew them nowhere.
 func TestEveryMemberRenewsItsSets(t *testing.T) {
 	t.Parallel()
 	whole := with(held("a", 266, 1, 266), func(c *streamCopy) { c.copies = 3 })
-	for name, refills := range map[string]bool{"one that refills": true, "one that refills nothing": false} {
-		storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-		synctest.Test(t, func(t *testing.T) {
-			w := answering(t, func(time.Duration) streamCopy { return whole }, func(time.Duration) map[string]report {
-				return map[string]report{"b": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("b") }), true)},
-					"c": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("c") }), false)}}
-			})
-			w.storeDir = storeDir
-			if refills {
-				w.Refill(t.Context(), 0)
-				defer func() { w.stopMending(); w.mending.Wait() }()
-			} else {
-				go w.tidy(t.Context())
-			}
-			for range 3 * lookEvery / relookEvery {
-				w.askEveryone() // As the watch does by itself, which doesn't run here.
-				time.Sleep(relookEvery)
-			}
-			synctest.Wait()
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+	synctest.Test(t, func(t *testing.T) {
+		w := answering(t, func(time.Duration) streamCopy { return whole }, func(time.Duration) map[string]report {
+			return map[string]report{"b": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("b") }), true)},
+				"c": {copies: copies(with(whole, func(c *streamCopy) { c.member = idOf("c") }), false)}}
 		})
-		sets, err := lastwhole.Open(storeDir)
-		if err != nil {
-			t.Fatal(err)
+		w.storeDir = storeDir
+		w.Refill(t.Context(), 0)
+		defer func() { w.stopMending(); w.mending.Wait() }()
+		for range 3 * lookEvery / relookEvery {
+			w.askEveryone() // As the watch does by itself, which doesn't run here.
+			time.Sleep(relookEvery)
 		}
-		if got := inside(t, sets.Blocks("S")); !slices.Equal(got, []string{"1.blk", "2.blk"}) {
-			t.Errorf("%s: the set of its stream holds %q, want both blocks", name, got)
-		}
+		synctest.Wait()
+	})
+	sets, err := lastwhole.Open(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inside(t, sets.Blocks("S")); !slices.Equal(got, []string{"1.blk", "2.blk"}) {
+		t.Errorf("the set of its stream holds %q, want both blocks", got)
 	}
 }
 

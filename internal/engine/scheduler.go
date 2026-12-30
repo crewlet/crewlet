@@ -17,21 +17,17 @@ import (
 
 // schedulerRuns reports whether this company should have a tick loop.
 //
-// It does when scheduling is on, this node publishes, it reaches the FLEET's
-// claim store (the duty moves, so a node-local ledger would hand its successor
-// an empty one; the node's own store is no condition), the company declares a
-// schedule or holds an agent seat ([Engine.firesFollowUps]; else it claims a
-// duty every tick forever) and configures a model. Re-evaluated on every
-// apply, so a first schedule, seat or provider arms the loop, no restart.
-//
-// The publish check is here, not at the apply's call: a maintenance-mode node
-// never reaches [Engine.startScheduler], but it does run applies, and this
-// predicate is all that stands between one and an armed loop.
+// It does when scheduling is on, this node reaches the FLEET's claim store (the
+// duty moves, so a node-local ledger would hand its successor an empty one; the
+// node's own store is no condition), the company declares a schedule or holds an
+// agent seat ([Engine.firesFollowUps]; else it claims a duty every tick forever)
+// and configures a model. Re-evaluated on every apply, so a first schedule, seat
+// or provider arms the loop, no restart.
 func (e *Engine) schedulerRuns(c *Company) bool {
 	if e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil {
 		return false
 	}
-	return e.mode.Publishes() && e.firesSchedules(c)
+	return e.firesSchedules(c)
 }
 
 // firesSchedules is the company's half of [Engine.schedulerRuns]: whether it
@@ -198,7 +194,7 @@ const fireMarkDropBudget = 3 * time.Second
 // stopped firing them ON PURPOSE: kept, a node that starts after they were
 // switched on again would record every fire of the time between as missed.
 func (e *Engine) dropFireMark(ctx context.Context) {
-	if e.backends == nil || e.backends.Fleet == nil || !e.mode.Publishes() {
+	if e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
 	dropping, cancel := context.WithTimeout(context.WithoutCancel(ctx), fireMarkDropBudget)
@@ -271,8 +267,7 @@ func ScheduleRunToolDeps(e *Engine) builtin.ScheduleRunDeps {
 func (e *Engine) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]schedule.ManualRun, error) {
 	c := e.Company()
 	switch {
-	case c == nil || !e.mode.Publishes() || e.backends == nil || e.backends.Fleet == nil ||
-		e.backends.Queue == nil:
+	case c == nil || e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil:
 		return nil, schedule.ErrNotPublishing
 	case !c.Config.Scheduling.Runs():
 		return nil, schedule.ErrSchedulingOff
