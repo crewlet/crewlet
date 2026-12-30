@@ -33,6 +33,8 @@ interface ModuleSecret {
   label: string;
   /** One for each agent, and false for one of the company's. */
   agents: boolean;
+  /** One that can be left out, by itself or with another answer of the form. */
+  optional: boolean;
 }
 
 /** The account each person of the company has at the app, which their seat then says. */
@@ -109,10 +111,12 @@ interface ModulePermission {
   label: string;
 }
 
-/** A text the module writes for a person to run at the app, by the setting it answers. */
+/** A text the module writes for a person to run or paste at the app, by the setting it answers. */
 interface ModuleRun {
   name: string;
   label: string;
+  /** One to paste, such as a public key, and false for a script. */
+  text: boolean;
 }
 
 /** One way a person is sent to the app and back, by what its button says. */
@@ -127,6 +131,8 @@ interface ModuleSignIn {
   hint: VendorTextPart[];
   /** What the app asks them to allow, by its own names. */
   scopes: string[];
+  /** It does some of its work where nobody signed in. */
+  optional: boolean;
 }
 
 /** What a version of a module asks of the company that installs it. */
@@ -151,11 +157,16 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /**
+   * An agent gets one only once somebody gives it one, and works with the company's until then.
+   * Without `accounts`, in an update, each that nobody chose for moves to the company's.
+   */
+  accounts_chosen: boolean;
   /** What each agent can be given there, one by one. */
   permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
-  /** What a person runs there with their own rights, to set the app up. */
+  /** What a person runs or pastes there with their own rights, to set the app up. */
   runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];

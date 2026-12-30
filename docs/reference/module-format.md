@@ -206,7 +206,7 @@ A **run** sets the vendor up to trust a key of the company's own. The person see
 |---|---|---|
 | `by` | *needed* | `program`, which writes the text as the form is filled in |
 | `label` | *needed* | What the form calls it |
-| `language` | *needed* | `sh`, `json`, `yaml`, `sql`, or `text` for none |
+| `language` | *needed* | `sh`, `json`, `yaml`, `sql`, or `text` for none. The question before an install calls `sh` and `sql` a script to run, and the others a text to paste |
 | `from` | *needed* | What the program is told: open settings, and at most one key the engine makes, each as `company.<name>` |
 | `hint`, `more` | | *Words* on where to run it, and what else to know |
 
@@ -347,7 +347,7 @@ A **trip**, by its name, has `by: program` and the `label` of its button. Both a
 
 #### Working as the company
 
-With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent. The question before that update says so.
 
 - **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
 - **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.

@@ -32,6 +32,7 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    accounts_chosen: false,
     permissions: [],
     ends: false,
     runs: [],
@@ -95,6 +96,7 @@ export const SUITE: ModuleRow = {
         asks: {
           ...PEOPLED_DESK.asks,
           accounts: true,
+          accounts_chosen: false,
           tools: [{ name: "send", about: "Send a mail.", writes: true, asks: "each", from: "" }],
         },
       },
