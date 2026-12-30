@@ -48,6 +48,7 @@ function tab(answer: AccessAnswer, draft: AccessDraft = {}) {
     {
       kind: answer.kind,
       name: laneWords({ key: answer.options[0]!.lane }).name || answer.name,
+      disconnecting: answer.disconnecting,
       syncing: answer.syncing,
       lanes: lanesOf(answer),
       seats: answer.seats,
@@ -208,6 +209,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       name: "Acme Cloud",
       revision: "rev-7",
       unconnected: false,
+      disconnecting: false,
       syncing: false,
       options,
       seats,
@@ -488,6 +490,9 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   test("waits while a sync runs", () => {
     expect(tab({ ...pagerAnswer(), syncing: true }).spec.blocked?.()).toBe(
       "A sync with Pager is running. Access can be changed here once it ends.",
+    );
+    expect(tab({ ...pagerAnswer(), disconnecting: true }).spec.blocked?.()).toBe(
+      "Crewlet is disconnecting Pager. Access can be changed here once it is connected again.",
     );
     expect(tab(pagerAnswer()).spec.blocked?.()).toBeNull();
   });
