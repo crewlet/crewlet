@@ -308,8 +308,8 @@ func (t *arriving) targets() error {
 			if err != nil {
 				return err
 			}
-			if !found || r.Keys.Agent == "" {
-				continue // erased, or its agent has gone: nobody is left who could be told
+			if !found || r.Keys.Agent == "" && t.a.Kind != email.KindReturned {
+				continue // erased, or its agent has gone: only a notice still says something of it
 			}
 			agent = r.Keys.Agent
 			t.about[agent] = r
@@ -899,6 +899,10 @@ func (t *arriving) why(r Row) string {
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
+			continue
+		}
+		if agent == "" { // it has gone, so a line would be nobody's
+			t.known[agent] = Row{Message: email.Message{State: to, Reason: reason}}
 			continue
 		}
 		r := t.of(agent)

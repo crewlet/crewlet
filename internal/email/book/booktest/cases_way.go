@@ -1288,7 +1288,8 @@ func aNoticeEndsOnlyWhatMayHaveArrived(w *world) {
 // email waits to go once more. It has not arrived, so its agent is told why, and no second copy goes: not from a
 // server that is at it by then either, and what that one says of its try takes nothing back and tells the agent nothing.
 //
-// Mutation: leave one alone that waits, or take the end of a try for the word that its agent was told.
+// Mutation: leave one alone that waits, or whose agent has gone, or take the end of a try for the word that its
+// agent was told.
 func aNoticeEndsWhatWaitsToGoOnceMore(w *world) {
 	for _, why := range mailtext.Failures {
 		for at, atIt := range []bool{false, true} {
@@ -1321,6 +1322,33 @@ func aNoticeEndsWhatWaitsToGoOnceMore(w *world) {
 			}
 		}
 		w.newDayKeeping()
+	}
+
+	// The same where its agent has gone since, though nobody is left to be told: neither it nor a line stays.
+	to := outsider("r@left.example")
+	id := w.written(w.draft(w.taken(to, "ben")))
+	w.check(id, email.WordSend)
+	w.leaves(id, email.Outcome{Unsure: true})
+	w.must(errOf(w.book.Delete(w.Context(), email.Filter{Agent: "ben"})), "remove its agent")
+	other := w.mail(system("bills"))
+	other.To, other.Rule = []email.Target{{Returned: id}}, "bulk"
+	if s := w.take(other); s.State != email.StateClosed {
+		w.Errorf("what is no notice, and comes to the return address of one whose agent has gone, is %s", words(s))
+	}
+	notice := w.notice(id, email.Notice{Why: mailtext.NoSuchAddress, To: to.Address})
+	if s := w.look(notice); s.State != "" || s.Room.May != email.MayYes {
+		w.Errorf("the notice of one whose agent has gone is %s before it is taken", words(s))
+	}
+	for range 2 {
+		s := w.take(notice)
+		kept := slices.ContainsFunc(w.list(email.Filter{}), func(m email.Message) bool { return m.Agent == "" })
+		if _, goesOn := w.find(id); s.State != email.StateClosed || goesOn || kept {
+			w.Errorf("the notice of one whose agent has gone is %s, that one goes on: %v, and a line is kept: %v", words(s), goesOn, kept)
+		}
+		notice = again(notice)
+	}
+	if first := w.write(w.unasked("maya", to)); first.Reason != book.ReasonGone {
+		w.Errorf("an email to the address that the notice named is %s", words(first))
 	}
 }
 

@@ -119,6 +119,7 @@ var arrows = []Arrow{
 	{email.StateChecking, "", VerbClaim, "it came to rest, and its agent has gone"},
 	{email.StateWaiting, "", VerbEnd, "it came to rest, and its agent has gone"},
 	{email.StateWaiting, "", VerbClaim, "it came to rest, and its agent has gone"},
+	{email.StateWaiting, "", VerbTake, "the only copy that left was sent back, and its agent has gone"},
 
 	// Whatever is deleted.
 	{email.StateRefused, "", VerbDelete, deleted},
