@@ -401,13 +401,21 @@ func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
 	return nodes
 }
 
-// carriers is the nodes that run beside this one and may see to the removals, by id: whether one leaves them to another now only that one
-// knows ([Engine.declinesRemovals]).
-func (n *nodeSight) carriers(went map[string]bool) (nodes []string) {
-	for _, p := range n.besides(went) {
-		if p.RunsWorkers() && p.HoldsData() {
-			nodes = append(nodes, p.ID)
+// carriers is the nodes beside this one whose engine may see to the removals, by id: whether one leaves them to another now only that one
+// knows ([Engine.declinesRemovals]). ONE THAT TAKES NO WORK TOO, drained or to go itself, since it goes on with that until it is down; and
+// one that doesn't say what it does may be one.
+func (n *nodeSight) carriers() (nodes []string) {
+	carries := func(p placement.NodeProfile) bool { return p.RunsWorkers() && p.HoldsData() }
+	for id, at := range n.where.nodes {
+		if _, runs := at.engine(); !runs || id == n.id || id == n.self.ID {
+			continue
 		}
+		if profile, said := at.profile(id); !said || carries(profile) {
+			nodes = append(nodes, id)
+		}
+	}
+	if n.id != n.self.ID && carries(n.self) { // Whether or not its presence has landed.
+		nodes = append(nodes, n.self.ID)
 	}
 	slices.Sort(nodes)
 	return nodes
@@ -420,7 +428,7 @@ func (n *nodeSight) unseen(went map[string]bool) string {
 	if n.heard() {
 		return ""
 	}
-	asking, may := n.asking(went), n.carriers(went)
+	asking, may := n.asking(went), n.carriers()
 	asks := func(node string) bool { return slices.Contains(asking, words.Said(node)) }
 	open := slices.DeleteFunc(slices.Clone(may), asks)
 	here := slices.Contains(open, n.self.ID) && n.declines.key != ""

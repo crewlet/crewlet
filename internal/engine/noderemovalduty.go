@@ -549,7 +549,7 @@ func (h removalByEngine) carriers(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fleet.of("", nil).carriers(nil), nil
+	return fleet.of("", nil).carriers(), nil
 }
 
 func (h removalByEngine) move(ctx context.Context, stream, peer string) error {

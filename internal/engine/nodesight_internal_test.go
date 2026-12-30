@@ -582,7 +582,8 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 // forget one that was given up before; refuse one that is down, or can't run its engine, for what it did, or say that it runs; know a role only of
 // one that takes work; let one go by whose copies another goes, or keep one for its own sake; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
 // node's labels alone take; not know one that only a clock tells of; say nothing of what one had read whose row can't be read, or say that
-// nobody knows where the row was read before.
+// nobody knows where the row was read before; say that nobody sees to it where one may that was drained, is to go itself, or doesn't say what it
+// does, or keep that quiet for one whose engine doesn't run.
 func TestWhatRemovingANodeComesTo(t *testing.T) {
 	t.Parallel()
 	const goes = "node-c"
@@ -757,6 +758,21 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"the same, where of another one it isn't known": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut, asks: []string{"node-b"}},
 			down: true, warns: []string{"Whether anybody sees to it can't be told yet: " + outOfService + ". Unless another one takes it, `crewlet fleet " +
 				"removals` says so within a few minutes.", steps}},
+		"the same, where another one that was drained may": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut,
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}}, away: map[string]coord.NodeAway{"node-d": isAway("node-d", coord.AwayDrained)}},
+			down: true, warns: []string{"Whether anybody sees to it can't be told yet: " + outOfService + ". Unless another one takes it, `crewlet fleet " +
+				"removals` says so within a few minutes.", steps}},
+		"the same, where one that is to go itself may": {fleet: seenFleet{data: append(slices.Clone(four), "node-e"), silent: []string{goes}, leaves: copyOut,
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-e": {placement.RoleData}}},
+			all: []coord.NodeRemoval{record("node-d", coord.RemovalMoves)}, down: true, warns: []string{"Whether anybody sees to it can't be told yet: " +
+				outOfService + ". Unless another one takes it, `crewlet fleet removals` says so within a few minutes.", steps}},
+		"the same, where a drained one doesn't say what it does": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut, untold: []string{"node-d"},
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}}, away: map[string]coord.NodeAway{"node-d": isAway("node-d", coord.AwayDrained)}},
+			down: true, warns: []string{"Whether anybody sees to it can't be told yet: " + outOfService + ". Unless another one takes it, `crewlet fleet " +
+				"removals` says so within a few minutes.", steps}},
+		"the same, where the engine of another one can't run": {fleet: seenFleet{data: append(slices.Clone(four), "node-e"), silent: []string{goes}, leaves: copyOut,
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-e": {placement.RoleData}}, fails: []string{"node-d"}},
+			down: true, warns: []string{"Nobody sees to it yet: " + outOfService + ".", steps}},
 		"one that runs, while the one that is asked leaves it": {fleet: seenFleet{data: four, leaves: copyOut}, warns: []string{steps}},
 		"one that runs, while the others ask":                  {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
 		"one that is down, and last said what it had read in a row that can't be read any more": {fleet: seenFleet{data: four, silent: []string{goes},

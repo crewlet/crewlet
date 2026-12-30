@@ -126,7 +126,7 @@ func unansweredDeclineReason(ctx context.Context, of declinable,
 	return declineReason{
 		key: "unanswered:" + domain, attrs: []any{"reason", "unanswered", "domain", domain},
 		level: slog.LevelDebug, resumed: slog.LevelDebug,
-		since: fmt.Sprintf("its copy of the %s log has some of that still to apply", domain),
+		since: fmt.Sprintf("its copy of the %s log hasn't applied everything yet", domain),
 		ends:  "it goes on once that is done",
 		detail: fmt.Sprintf("this node's copy of %s has some of its log still to apply, so "+
 			"it does not hold %s — %s", domain, of.duty, of.hazard),
