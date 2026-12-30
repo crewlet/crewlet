@@ -438,29 +438,29 @@ func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T
 	t.Parallel()
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Lead", DeclaredHandle: "lead"}, {Name: "SWE", DeclaredHandle: "swe"}}}
 	o.Normalize()
-	wrote := time.Now().UTC() // before bob does
-	had := func(words string, ended time.Duration) coord.RunOver {
-		return coord.RunOver{WordsOf: words, Began: wrote.Add(-time.Hour), Ended: wrote.Add(ended)}
+	type had struct {
+		words string
+		ended time.Duration // since bob first wrote
 	}
-	crowd := func(ended time.Duration) []coord.RunOver {
-		over := []coord.RunOver{had(mia.Login, ended)}
+	crowd := func(ended time.Duration) []had {
+		over := []had{{mia.Login, ended}}
 		for i := range coord.MaxRunsOver {
-			over = append(over, had(mia.Login, time.Hour+time.Duration(i)*time.Second))
+			over = append(over, had{mia.Login, time.Hour + time.Duration(i)*time.Second})
 		}
 		return over
 	}
 	for name, tc := range map[string]struct {
-		over   []coord.RunOver
+		over   []had
 		more   bool
 		unread string
 		of     string // whose words it has
 	}{
 		"it has worked for nobody from outside":        {},
-		"it had bob's words":                           {over: []coord.RunOver{had(bob.Login, time.Minute)}, of: bob.Login},
-		"it had mia's":                                 {over: []coord.RunOver{had(mia.Login, time.Minute)}},
-		"it had somebody's, and nobody can tell whose": {over: []coord.RunOver{had(types.WordsUntold, time.Minute)}, of: bob.Login},
-		"it had those before bob wrote":                {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}},
-		"nobody can tell when bob first wrote":         {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}, more: true, of: bob.Login},
+		"it had bob's words":                           {over: []had{{bob.Login, time.Minute}}, of: bob.Login},
+		"it had mia's":                                 {over: []had{{mia.Login, time.Minute}}},
+		"it had somebody's, and nobody can tell whose": {over: []had{{types.WordsUntold, time.Minute}}, of: bob.Login},
+		"it had those before bob wrote":                {over: []had{{types.WordsUntold, -time.Minute}}},
+		"nobody can tell when bob first wrote":         {over: []had{{types.WordsUntold, -time.Minute}}, more: true, of: bob.Login},
 		"nor had it anybody's then":                    {more: true},
 		"it had so many that not all are known":        {over: crowd(time.Minute), of: bob.Login},
 		"those were over before bob wrote":             {over: crowd(-time.Minute)},
@@ -469,15 +469,16 @@ func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, book := coordmem.NewFleet(), &theirBook{more: tc.more}
+			book.bobAnswers("lead")
+			wrote := book.emails[0].At
 			for _, run := range tc.over {
-				if err := fleet.AddRunOver(t.Context(), "swe", run); err != nil {
+				if err := fleet.AddRunOver(t.Context(), "swe", coord.RunOver{WordsOf: run.words, Began: wrote.Add(-time.Hour), Ended: wrote.Add(run.ended)}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			e := &Engine{}
 			e.notify.registry, e.email.book = notify.NewRegistry(o), book
 			e.sandbox.Store(&sandboxRuntime{pending: &seatRuns{PendingStore: sandbox.NewCoordStore(fleet, unmeasuredFleet), unread: tc.unread}})
-			book.bobAnswers("lead")
 			said := types.MeetMessage{MeetID: uuid.New(), Seq: 1, From: "lead", For: "swe", WorkingFor: forSeat("lead")}
 			for wake, w := range map[string]struct {
 				ev   *events.Event
