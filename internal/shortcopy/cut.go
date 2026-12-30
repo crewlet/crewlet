@@ -13,6 +13,18 @@ type cut struct {
 	// looked at since, caught up, and showed fewer: no wait tells more then.
 	held streamCopy
 	told bool
+	// once is that no start and no leader may have cut it down, but that it was found whole at one look alone, as any copy is
+	// first. It vouches for none until it met one twice, for a short leader may have made it. A STOP GOES BY THE ONE LOOK
+	// ([record.seemsWhole]), since what it takes away comes back.
+	once bool
+}
+
+// puts has the copy p names in doubt, which held as much when it was last heard before that. What it met until then is void.
+func (r *record) puts(p pair, held streamCopy) {
+	if is, doubt := r.cut[p]; r.told(p) == copyWhole && (!doubt || is.once) {
+		r.cut[p] = cut{held: held}
+	}
+	r.disproves(p)
 }
 
 // startedAnew forgets what was seen of member's copies before its server started, where that was after
@@ -26,6 +38,11 @@ func (r *record) startedAnew(member peerID) {
 	delete(r.counted, member)
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
+	for _, l := range r.led {
+		if r.runs[member].crashed {
+			delete(l.by, member) // What it lost now it hands on too.
+		}
+	}
 	r.doubts(member, r.runs[member].crashed)
 }
 
@@ -40,18 +57,20 @@ func (r *record) doubts(member peerID, crashed bool) {
 	said, heard := r.said[member]
 	for stream, copies := range r.full {
 		p := pair{stream, member}
-		if copies[member] != copyWhole || heard && !crashed && r.noneShort(stream, member) {
+		clean := heard && !crashed
+		if copies[member] != copyWhole || clean && r.noneShort(stream, member, r.countsWhole) {
 			continue
 		}
-		if _, is := r.cut[p]; !is {
-			r.cut[p] = cut{held: said.copies[stream]}
+		seem := clean && r.noneShort(stream, member, r.seemsWhole)
+		if is, doubt := r.cut[p]; !doubt || is.once {
+			r.cut[p] = cut{held: said.copies[stream], once: seem}
 		}
 		if crashed {
 			copies[member] = copyUnseen
 		}
 		for other := range copies {
-			if o := (pair{stream, other}); heard && other != member && r.countsWhole(o) && r.said[other].came.After(said.at) {
-				r.cut[o] = cut{held: r.said[other].before[stream]}
+			if o := (pair{stream, other}); heard && !seem && other != member && r.told(o) == copyWhole && r.said[other].came.After(said.at) {
+				r.puts(o, r.said[other].before[stream])
 			}
 		}
 	}
@@ -63,16 +82,22 @@ func (r *record) countsWhole(p pair) bool {
 	return !doubt && r.told(p) == copyWhole
 }
 
-// noneShort is whether every copy of stream counts as whole that may lead it, but's aside. This member's own can't once it
+// seemsWhole is whether the copy p names was found whole at one look at least, and nothing since may have cut it down.
+func (r *record) seemsWhole(p pair) bool {
+	is, doubt := r.cut[p]
+	return (!doubt || is.once) && r.told(p) == copyWhole
+}
+
+// noneShort is whether every copy of stream is whole, as that word goes, that may lead it, but's aside. This member's own can't once it
 // stands still.
-func (r *record) noneShort(stream string, but peerID) bool {
+func (r *record) noneShort(stream string, but peerID, whole func(pair) bool) bool {
 	_, short := r.fullest(stream)
 	if _, stands := r.still[stream]; short && !stands {
 		return false
 	}
 	members := slices.Concat(r.groups[stream], r.said[but].copies[stream].members)
 	return len(members) > 0 && !slices.ContainsFunc(members, func(m peerID) bool {
-		return m != r.self && m != but && !r.countsWhole(pair{stream, m})
+		return m != r.self && m != but && !whole(pair{stream, m})
 	})
 }
 
@@ -99,7 +124,7 @@ func (r *record) remains(theirs map[string]streamCopy, now time.Time) {
 	for stream, c := range theirs {
 		p := pair{stream, c.member}
 		is, doubt := r.cut[p]
-		if _, stands := r.still[stream]; !stands || !doubt || c.writes != writingOn || !r.caughtUp(stream, c) {
+		if _, stands := r.still[stream]; !stands || !doubt || is.once || c.writes != writingOn || !r.caughtUp(stream, c) {
 			continue
 		}
 		v := verdict{compared: true, open: c.group != is.held.group || !c.holdsAll(is.held)}
@@ -153,9 +178,9 @@ func (r *record) asShort(stream string, c streamCopy) (lack, bool) {
 // it, as in any group of three. Measured there: 0 of 40 writes were taken while it was down.
 func (r *record) startTells(p pair, members int) bool {
 	doubt, is := r.cut[p]
-	if r.noneShort(p.stream, p.member) {
-		return is && !doubt.told || r.countsWhole(p)
+	if r.noneShort(p.stream, p.member, r.seemsWhole) {
+		return is && !doubt.told || r.seemsWhole(p)
 	}
 	since, stands := r.still[p.stream]
-	return r.countsWhole(p) && stands && r.said[p.member].at.After(since) && 2*(members-2) <= members
+	return r.seemsWhole(p) && stands && r.said[p.member].at.After(since) && 2*(members-2) <= members
 }

@@ -244,6 +244,7 @@ func TestACopyThatNoLookCanTellOfIsNotWaitedForLong(t *testing.T) {
 				}
 				for _, at := range []time.Duration{0, staysFor, settledFor - closeFor, settledFor, time.Hour} {
 					time.Sleep(at - time.Since(began))
+					goesOn(w.record, idOf("b"), time.Now())
 					for d := time.Duration(0); d <= closeFor; d += closeEvery {
 						theirs := untell
 						if d == 0 {

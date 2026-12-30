@@ -261,6 +261,7 @@ func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 		},
 	} {
 		r := recordOf("a")
+		r.weighed(pair{"S", idOf("b")}, copyWhole, lack{}) // It vouches for this one.
 		before(r)
 		for _, look := range []struct {
 			at   time.Duration

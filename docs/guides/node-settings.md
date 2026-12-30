@@ -192,11 +192,11 @@ streams and the files stay as they are.
 - **No copy is given up that may be the last whole one.** The broker keeps some without comparing
   them. So a stream keeps all of its copies until each one that could stay is known to hold
   everything, and no node with a copy finds it short. A node that is away holds this up only
-  where nobody had compared its copy before. A node that has started, or was cut off from another
-  one, vouches for no copy of a mailbox until
-  [its own was compared with every other one](deployment.md#a-member-whose-copy-is-short), which
-  takes half a minute at least. So a stream may keep its copies that much longer after a rolling
-  restart.
+  where nobody had compared its copy before. After its start, after two minutes cut off from another
+  one, or once a copy that may be short has led, a node vouches for no copy of a mailbox until
+  [its own was compared with the others](deployment.md#a-member-whose-copy-is-short), which takes
+  half a minute at least. So a stream may keep its copies that much longer after a rolling restart,
+  and for as long as one of a mailbox's copies is short.
 - **No stream changes while one of its servers may store less than its streams may take**, as one may
   that started on a fuller volume. It would refuse the change for its own copy, and not open that copy
   at its next start. `crewlet fleet settings` names it: give it a larger volume, or more

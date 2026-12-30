@@ -104,7 +104,7 @@ func (r *record) surely(stream string, member peerID) bool {
 	mine := r.own[stream]
 	_, short := r.fullest(stream)
 	switch {
-	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members) || r.meetsAll(stream):
+	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members) || r.meetsAll(stream) || r.leadOpen(stream):
 		return false
 	case slices.ContainsFunc(mine.members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] }):
 		return false

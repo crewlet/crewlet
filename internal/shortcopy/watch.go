@@ -493,11 +493,12 @@ func (w *Watch) announced(m *nats.Msg) {
 }
 
 // What a member's server says of the run it began with: the process it runs in ([RunBy]), when that
-// began it, and whether the store's last run had ended with a clean stop ([Begun]).
+// began it, and whether the store's last run had ended with a clean stop, and which of its copies were made anew, when ([Begun]).
 const (
 	processKey = "process"
 	beganKey   = "began"
 	cleanKey   = "after_clean_stop"
+	refillsKey = "refilled"
 )
 
 // RunBy is the metadata of a member's server that process runs, which nats-server sends
@@ -508,8 +509,12 @@ func RunBy(process string) map[string]string { return map[string]string{processK
 // RunnerOf is the process that metadata names ([RunBy]), empty where it names none.
 func RunnerOf(metadata map[string]string) string { return metadata[processKey] }
 
-// Begun adds to metadata that its server begins at now, and whether after a clean stop ([BeforeStart]).
-func Begun(metadata map[string]string, clean bool, now time.Time) {
+// Begun adds to metadata that its server begins at now on storeDir, whether after a clean stop ([BeforeStart]), and which
+// copies there were made anew ([refillsIn]).
+func Begun(metadata map[string]string, storeDir string, clean bool, now time.Time) {
+	if refills := refillsIn(storeDir, now); refills != "" {
+		metadata[refillsKey] = refills
+	}
 	metadata[beganKey], metadata[cleanKey] = now.UTC().Format(time.RFC3339Nano), strconv.FormatBool(clean)
 }
 
@@ -521,6 +526,8 @@ type run struct {
 	crashed bool
 	// began is when it started, zero where it doesn't say.
 	began time.Time
+	// refilled is when its copies were last made anew ([refillsIn]).
+	refilled map[string]time.Time
 }
 
 // runOf reads what a server told with an answer that came in at now. Its clock and this one's differ,
@@ -529,6 +536,14 @@ func runOf(metadata map[string]string, told, now time.Time) run {
 	is := run{process: RunnerOf(metadata), crashed: metadata[cleanKey] != strconv.FormatBool(true)}
 	if began, err := time.Parse(time.RFC3339Nano, metadata[beganKey]); err == nil && !told.Before(began) {
 		is.began = now.Add(-told.Sub(began))
+	}
+	if refills := metadata[refillsKey]; refills != "" {
+		if json.Unmarshal([]byte(refills), &is.refilled) != nil {
+			is.refilled = map[string]time.Time{"": told} // It names them in another way, so it may be any.
+		}
+		for stream, at := range is.refilled {
+			is.refilled[stream] = now.Add(-told.Sub(at))
+		}
 	}
 	return is
 }

@@ -114,7 +114,7 @@ func (r *record) metEnough(stream string, member peerID) bool {
 // or the short one was made anew since.
 func (r *record) metEvery(stream string, member peerID) (met bool) {
 	for _, m := range r.groups[stream] {
-		if m == member {
+		if m == member || r.needsNot(stream, member, m) {
 			continue
 		}
 		own, other := r.proofs[pair{stream, member}][m], r.proofs[pair{stream, m}][member]
@@ -152,7 +152,7 @@ func (r *record) vouches(of versus) bool {
 // OWN COPY A MEMBER CAN'T KNOW BETTER until that met every other one since the start, nor of another's while its own hasn't. From
 // then on it saw who started beside what.
 func (r *record) unmet(stream string, member peerID) bool {
-	if _, cut := r.cut[pair{stream, member}]; r.met[stream] && (member == r.self || !cut) {
+	if _, cut := r.cut[pair{stream, member}]; r.met[stream] && !r.leadOpen(stream) && (member == r.self || !cut) {
 		return false
 	}
 	return !r.metEnough(stream, member)
@@ -174,17 +174,39 @@ func (r *record) apart(member peerID) {
 // that vouches.
 func (r *record) meetsAll(stream string) bool { return r.own[stream].dropsOnAcks && !r.met[stream] }
 
+// meets notes that the copy of names, which may have been cut down ([record.mayBeCut]), was found alike beside the other one. WHAT
+// THE LOOKS SAY OF IT STAYS AS IT IS, for a stop goes by that: this alone lets it vouch again.
+func (r *record) meets(of versus, readers string, now time.Time) {
+	r.meetsAt(of, readers, !r.vouches(of), now)
+}
+
+// meetsCloser takes a closer look at c, the copy p names, beside mine for the same. Whatever else it shows says nothing: under
+// mail one count beside another tells neither that c is short nor that it isn't.
+func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) {
+	of := versus{p, r.self}
+	if v, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
+		r.meets(of, v.readers, now)
+		r.vouched(p.stream)
+	}
+}
+
 // vouched takes the copies of stream for whole that met one twice which is in no doubt any more. ONE THAT IS OUT OF DOUBT BY
 // THIS vouches for the next.
 func (r *record) vouched(stream string) {
 	if r.metEvery(stream, r.self) {
 		r.met[stream] = true
+		if l := r.led[stream]; l != nil {
+			l.but, l.by = "", nil
+		}
 	}
 	for again := true; again; {
 		again = false
 		for _, m := range r.groups[stream] {
 			for against, is := range r.proofs[pair{stream, m}] {
 				of := versus{pair{stream, m}, against}
+				if _, doubt := r.cut[pair{stream, against}]; !doubt && is.stands() {
+					delete(r.cut, of.pair)
+				}
 				if !is.open || !is.twice() || !r.vouches(of) {
 					continue
 				}

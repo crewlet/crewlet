@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -444,9 +445,9 @@ func TestAMembersAnswerTellsHowItsLastRunEnded(t *testing.T) {
 			at = told.Add(time.Second)
 		}
 		if tc.says {
-			Begun(metadata, tc.clean, at)
+			Begun(metadata, t.TempDir(), tc.clean, at)
 		}
-		if got := runOf(metadata, told, now); got != tc.want {
+		if got := runOf(metadata, told, now); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -459,7 +460,7 @@ func TestAMemberKnowsHowItsOwnLastRunEnded(t *testing.T) {
 	t.Parallel()
 	for _, clean := range []bool{true, false} {
 		metadata := RunBy("a:1")
-		Begun(metadata, clean, time.Now())
+		Begun(metadata, t.TempDir(), clean, time.Now())
 		ns, err := server.NewServer(&server.Options{ServerName: "a", DontListen: true, NoLog: true, NoSigs: true, Metadata: metadata})
 		if err != nil {
 			t.Fatal(err)
@@ -618,7 +619,7 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		if tc.alone {
 			mine.members, mine.leader = ids("a"), idOf("a")
 		}
-		w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: recordOf("a"), stopped: writesAll}
+		w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: startedRecord("a"), stopped: writesAll}
 		r := w.record
 		r.runs[r.self] = run{crashed: !tc.clean, began: began}
 		for i, l := range tc.looks {

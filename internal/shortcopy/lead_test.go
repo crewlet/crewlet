@@ -1,0 +1,379 @@
+package shortcopy
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+)
+
+// ledBy is c with what its own server's log says: its term, and who leads it.
+func ledBy(c streamCopy, term uint64, leader string) streamCopy {
+	c.term, c.ledBy = term, idOf(leader)
+	return c
+}
+
+// ledFleet is member a's record of a mailbox that a, b and c hold whole and a met them all of, as it was at noon. c leads its log.
+func ledFleet() *record {
+	r := recordOf("a")
+	r.groups["S"], r.own = ids("a", "b", "c"), copies(ledBy(mail("a", 990), 1, "c"), false)
+	for _, m := range ids("b", "c") {
+		p := pair{"S", m}
+		r.runs[m], r.judged[p] = run{began: noon.Add(-time.Hour)}, true
+		r.hears(m, "1", copies(mail(nameOf(m), 990), false), noon)
+		r.weighed(p, copyWhole, lack{})
+	}
+	r.newLeads(r.own, noon)
+	return r
+}
+
+// hearsFrom has r take member's answer, whose copy is alike, at a moment when its own log says what mine does.
+func hearsFrom(r *record, mine streamCopy, member, server string, at time.Time) {
+	theirs := copies(mail(member, mine.msgs), false)
+	r.before = copies(mine, false)
+	r.newLeads(copies(mine, false), at)
+	r.hears(idOf(member), server, theirs, at)
+	r.look(copies(mine, false), theirs, at)
+}
+
+// calledWhole is whose copies r calls whole.
+func calledWhole(r *record) string {
+	out := []string{}
+	for _, m := range []string{"a", "b", "c"} {
+		if r.surely("S", idOf(m)) {
+			out = append(out, m)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// WHOEVER LEADS CUTS THE OTHERS DOWN TO ITS OWN COPY, with no start and no silence. So nothing is called whole from the moment a new
+// leader is there until it has answered, and what was met before it ends where its copy doesn't count as whole. Where a leader
+// can't be named, each member may be it.
+//
+// Mutations: go on with what was met; call a copy whole before the leader has answered; go by the leader's name where a term went by
+// unseen, or where the name stays; wait for one that gives no answer; take one that may have been cut down for whole; or wait a
+// minute for the leader's answer.
+func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		crashed string // Who came back from a crash meanwhile.
+		silent  string
+		cut     string // Whose copy may have been cut down by its start.
+		term    uint64
+		leader  string
+		met     bool
+	}{
+		"it is whole":                              {term: 2, leader: "b", met: true},
+		"it came back from a crash":                {crashed: "b", term: 2, leader: "b"},
+		"it may have been cut down itself":         {cut: "b", term: 2, leader: "b"},
+		"another one did":                          {crashed: "b", term: 1, leader: "c", met: true},
+		"a term went by unseen":                    {crashed: "b", term: 3, leader: "c"},
+		"its name stays though the term moved":     {crashed: "b", term: 2, leader: "c"},
+		"this member itself leads":                 {crashed: "b", term: 2, leader: "a", met: true},
+		"a term went by unseen, and all are whole": {term: 7, leader: "c", met: true},
+		"it gives no answer":                       {silent: "b", term: 2, leader: "b"},
+	} {
+		r, at := ledFleet(), noon.Add(relookEvery)
+		if whole := calledWhole(r); whole != "a b c" {
+			t.Fatalf("%s: before that %q are called whole, want all three", name, whole)
+		}
+		if tc.cut != "" {
+			r.cut[pair{"S", idOf(tc.cut)}] = cut{}
+		}
+		mine := ledBy(mail("a", 990), tc.term, tc.leader)
+		r.newLeads(copies(mine, false), at)
+		r.heard = map[pair]bool{{"S", idOf("b")}: true, {"S", idOf("c")}: true}
+		if again := r.unheard("", at); again != (tc.term > 1 && tc.leader != "a") {
+			t.Errorf("%s: everyone is asked again at once: %t, want %t", name, again, !again)
+		}
+		if whole := calledWhole(r); tc.term > 1 && tc.leader != "a" && whole != "" {
+			t.Errorf("%s: %q are called whole before the new leader has answered", name, whole)
+		}
+		for _, after := range []time.Duration{time.Second, freshFor + 2*time.Second} {
+			for _, m := range []string{"b", "c"} {
+				server := "1"
+				if m == tc.crashed {
+					r.runs[idOf(m)], server = run{crashed: true, began: at}, "2"
+				}
+				if m != tc.silent {
+					hearsFrom(r, mine, m, server, at.Add(after))
+				}
+			}
+		}
+		if r.met["S"] != tc.met {
+			t.Errorf("%s: what this member's copy met before stands: %t, want %t", name, r.met["S"], tc.met)
+		}
+		if whole := calledWhole(r); (whole != "") != tc.met {
+			t.Errorf("%s: %q are called whole once all that answer have", name, whole)
+		}
+	}
+}
+
+// A NAME THAT COMES LATER IS JUDGED THEN. A member that votes knows the new term before it knows who won it, and one that has just
+// started knows no leader at first.
+//
+// Mutation: judge a term by the leader that was named before it; or take the first one that is named for one that was there.
+func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]streamCopy{"a vote": ledBy(mail("a", 990), 2, "c"), "a start": ledBy(mail("a", 990), 2, "c")} {
+		r, at := ledFleet(), noon.Add(relookEvery)
+		if first.ledBy = ""; name == "a start" {
+			delete(r.led, "S")
+		}
+		r.runs[idOf("b")] = run{crashed: true, began: noon}
+		hearsFrom(r, first, "b", "2", at)
+		hearsFrom(r, first, "c", "1", at)
+		if whole := calledWhole(r); whole != "" || !r.met["S"] {
+			t.Errorf("%s: with no leader named %q are called whole, and what was met stands: %t; want none, and it stands", name, whole, r.met["S"])
+		}
+		hearsFrom(r, ledBy(first, 2, "b"), "b", "2", at.Add(time.Second))
+		if r.met["S"] {
+			t.Errorf("%s: what was met before stands though the leader came back from a crash", name)
+		}
+	}
+}
+
+// ONE LOOK THAT FINDS A COPY ALIKE ENDS NO DOUBT. While a mailbox is read a short copy holds as many as a whole one now and then, so
+// one that its member's start or a leader may have cut down meets another twice, half a minute apart. What it met before that is void.
+// So does one that is made for the first time, by a leader that may be short, though its member's server never started anew.
+//
+// Mutations: call it whole after one look, or the new one alone; keep what it met before.
+func TestACopyThatMayBeCutIsWholeAfterTwoMeetings(t *testing.T) {
+	t.Parallel()
+	b, c := idOf("b"), pair{"S", idOf("c")}
+	for name, comes := range map[string]func(r *record){
+		"it may have come back beside a short one": func(r *record) {
+			r.notes(versus{c, r.self}, proof{since: noon.Add(-staysFor), last: noon})
+			r.said[b] = report{at: noon.Add(-lookEvery), copies: r.said[b].copies, server: "1"}
+			r.said[c.member] = report{at: noon, came: noon, copies: r.said[c.member].copies, before: r.said[c.member].copies, server: "1"}
+			r.doubts(b, true) // b crashed, and c started after it was last heard.
+		},
+		"it is made for the first time": func(r *record) {
+			delete(r.full["S"], c.member)
+			r.said[c.member] = report{at: noon, came: noon.Add(-time.Hour), server: "1"}
+		},
+	} {
+		r := ledFleet()
+		comes(r)
+		if r.countsWhole(c) || r.proofs[c][r.self].stands() {
+			t.Fatalf("%s: c's copy counts as whole: %t, or what it met before stands; want it in doubt", name, r.countsWhole(c))
+		}
+		for _, look := range []struct {
+			after time.Duration
+			whole bool
+		}{{relookEvery, false}, {2 * relookEvery, false}, {relookEvery + staysFor, true}} {
+			hearsFrom(r, ledBy(mail("a", 990), 1, "c"), "c", "1", noon.Add(look.after))
+			if r.countsWhole(c) != look.whole {
+				t.Errorf("%s: %s on, found alike at each look, c's copy counts as whole: %t, want %t", name, look.after, !look.whole, look.whole)
+			}
+		}
+	}
+}
+
+// UNDER MAIL THE CLOSER LOOKS AT SUCH A COPY ONLY WAIT UNTIL THE TWO MEET. A look in between shows fewer here or there, by what is on
+// its way, and a whole copy that is looked at for long enough would be called short by that.
+//
+// Mutations: judge it by the closer looks as one back from a crash; or look no closer at it.
+func TestACopyThatMayBeCutIsOnlyMetByTheCloserLooks(t *testing.T) {
+	t.Parallel()
+	r, c := ledFleet(), pair{"S", idOf("c")}
+	w := &Watch{record: r, closer: make(chan struct{}, 1)}
+	r.cut[c], r.met["S"] = cut{}, true
+	delete(r.proofs, c)
+	if theirs, _ := r.open("S", c.member, noon); !theirs {
+		t.Fatal("c's copy may have been cut down, and is looked at no closer")
+	}
+	asks := func(mine, theirs streamCopy, at time.Duration) {
+		r.closerAsked[c.member] = question{at: noon.Add(at), own: copies(mine, false)}
+		w.answeredCloser(c.member, copies(ledBy(mine, 1, "c"), false), copies(theirs, false), noon.Add(at))
+	}
+	at := time.Duration(0)
+	for ; at < 2*closeFor; at += closeEvery {
+		asks(atWork(mail("a", 990)), atWork(mail("c", 985)), at)
+	}
+	if r.told(c) != copyWhole || r.finds("S", c.member) {
+		t.Fatalf("under mail c's copy counts as %q, or is found short; want it as it was", r.told(c))
+	}
+	at += lookEvery
+	for _, whole := range []bool{false, true} {
+		asks(mail("a", 990), mail("c", 990), at)
+		if at += staysFor; r.countsWhole(c) != whole {
+			t.Errorf("met once more, c's copy counts as whole: %t, want %t", !whole, whole)
+		}
+	}
+}
+
+// A DEAD MEMBER'S LAST LEAD KEEPS NOBODY IN DOUBT. b comes back from a crash, leads and is gone for good: what the others may have
+// lost to it, it lacks itself, so they need only meet each other, however often it crashed before. A leader that was itself cut
+// down by it alone hands on nothing further. THAT ENDS ONCE b's COPY MAY HAVE BEEN FILLED: then it may be the only one that holds
+// what they lost, as may the first of two such leaders.
+//
+// Mutations: have it met as any other; never, whatever it says of a refill, or whatever this member missed or finds; take another
+// stream's refill for this one's; count a lead of one that it cut down for a second one, or that of one that lost more itself for
+// none; leave out one that this member's own copy hadn't met before.
+func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
+	t.Parallel()
+	const led = relookEvery // After noon.
+	says := func(stream string, after time.Duration) func(*record) {
+		return func(r *record) {
+			r.runs[idOf("b")] = run{crashed: true, began: noon.Add(led), refilled: map[string]time.Time{stream: noon.Add(after)}}
+		}
+	}
+	for name, tc := range map[string]struct {
+		before func(r *record)        // Before it leads.
+		then   func(r *record)        // Ten seconds after it did, when it answers once more.
+		mine   func(mine *streamCopy) // What this member's own copy shows from then on for ten seconds.
+		term   uint64                 // The term from then on.
+		leader string
+		deaf   bool // Whether this member hears nobody for half a minute after that.
+		whole  bool
+	}{
+		"it is gone":                            {whole: true},
+		"and all came back from a crash before": {before: func(r *record) { r.runs[r.self], r.runs[idOf("c")] = run{crashed: true}, run{crashed: true} }, whole: true},
+		"its copy was refilled since":           {then: says("S", led+time.Second)},
+		"some of its copies were":               {then: says("", led+time.Second)},
+		"it was refilled before it led":         {then: says("S", -time.Hour), whole: true},
+		"another stream's was since":            {then: says("T", led+time.Second), whole: true},
+		"the group had one copy fewer":          {mine: func(c *streamCopy) { c.lowered = true }},
+		"a member was on its way":               {mine: func(c *streamCopy) { c.moving = true }},
+		"it was out of the group":               {mine: func(c *streamCopy) { c.members = ids("a", "c") }},
+		"nobody was heard for a while":          {deaf: true},
+		"it holds what this copy lacks":         {then: func(r *record) { r.differs[pair{"S", idOf("b")}] = difference{known: noon} }},
+		"it led twice before it answered":       {before: func(r *record) { r.newLeads(copies(ledBy(mail("a", 990), 5, "b"), false), noon.Add(time.Second)) }, term: 9, leader: "b", whole: true},
+		"it crashed and led once more":          {then: func(r *record) { r.startedAnew(idOf("b")) }, term: 3, leader: "b", whole: true},
+		"c led after it":                        {term: 3, leader: "c", whole: true},
+		"c crashed too, and led after it": {then: func(r *record) {
+			r.runs[idOf("c")] = run{crashed: true, began: noon.Add(led)}
+			r.startedAnew(idOf("c"))
+		}, term: 3, leader: "c"},
+		"this copy hadn't met them all": {before: func(r *record) { delete(r.met, "S") }},
+	} {
+		r, at := ledFleet(), noon.Add(led)
+		if tc.before != nil {
+			tc.before(r)
+		}
+		r.runs[idOf("b")] = run{crashed: true, began: at}
+		mine := ledBy(mail("a", 990), 2, "b")
+		hearsFrom(r, mine, "b", "2", at)
+		hearsFrom(r, mine, "c", "1", at)
+		for after := relookEvery; after <= 3*lookEvery; after += relookEvery {
+			now := at.Add(after)
+			shows := mine
+			if after == 2*relookEvery {
+				if tc.then != nil {
+					tc.then(r)
+				}
+				if tc.term > 0 {
+					mine = ledBy(mine, tc.term, tc.leader)
+				}
+				hearsFrom(r, mine, "b", "2", now)
+				if tc.term > 0 && tc.leader == "c" {
+					hearsFrom(r, mine, "c", "1", now)
+				}
+			}
+			if tc.mine != nil && after >= 2*relookEvery && after <= 4*relookEvery {
+				tc.mine(&shows)
+			}
+			if tc.deaf && after >= 2*relookEvery && after < 8*relookEvery {
+				r.newLeads(copies(mine, false), now)
+				continue
+			}
+			hearsFrom(r, shows, "c", "1", now)
+			if spared := r.needsNot("S", r.self, idOf("b")); after == 8*relookEvery && !tc.whole && spared {
+				t.Errorf("%s: b's copy still needn't be met", name)
+			}
+		}
+		if whole := r.surely("S", r.self); whole != tc.whole {
+			t.Errorf("%s: three minutes on this member calls its own copy whole: %t, want %t", name, whole, tc.whole)
+		}
+	}
+}
+
+// A MEMBER SAYS WHICH COPIES IT HAD MADE ANEW, AND WHEN, at each start, however long before that: a start that nobody heard of is told
+// of by the next. By this member's clock, as its start is. Past a hundred it names the newest and speaks for the rest at once.
+//
+// Mutations: name none; take its clock for this one's; name them all, or say nothing of those that it leaves out; take a word that
+// can't be read for none.
+func TestAMemberSaysWhichCopiesWereMadeAnew(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	told, now := began.Add(time.Minute), began.Add(-3*time.Hour)
+	says := func(aside map[string]time.Duration) (run, string) {
+		storeDir, metadata := t.TempDir(), RunBy("b:1")
+		for stream, before := range aside {
+			a := known{Stream: stream, Group: "S-1"}.aside(storeDir, began.Add(-before))
+			if err := os.MkdirAll(a.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.note(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		Begun(metadata, storeDir, true, began)
+		return runOf(metadata, told, now), metadata[refillsKey]
+	}
+	if is, body := says(nil); body != "" || !is.refilledAt("S").IsZero() {
+		t.Errorf("with none made anew it says %q, and S's was at %s", body, is.refilledAt("S"))
+	}
+	if is, _ := says(map[string]time.Duration{"S": time.Hour}); !is.refilledAt("S").Equal(now.Add(-time.Hour-time.Minute)) || !is.refilledAt("T").IsZero() {
+		t.Errorf("S's was made anew at %s by this member's clock and T's at %s; want 61 minutes before the answer, and never", is.refilledAt("S"), is.refilledAt("T"))
+	}
+	many := map[string]time.Duration{}
+	for i := range refillsTold + 2 {
+		many[fmt.Sprintf("S%03d", i)] = time.Duration(i+1) * time.Minute
+	}
+	is, _ := says(many)
+	if got, rest := len(is.refilled), now.Add(-time.Duration(refillsTold+2)*time.Minute); got != refillsTold+1 || !is.refilledAt("other").Equal(rest) {
+		t.Errorf("of %d it names %d, and any other was made anew by %s; want %d, and %s", len(many), got-1, is.refilledAt("other"), refillsTold, rest)
+	}
+	metadata := RunBy("b:1")
+	metadata[refillsKey] = "S, a while ago"
+	if at := runOf(metadata, told, now).refilledAt("S"); !at.Equal(now) {
+		t.Errorf("where its word can't be read S's copy was made anew by %s, want until now", at)
+	}
+}
+
+// asksInOrder is a's server, which notes what it was asked.
+type asksInOrder struct {
+	ownCopy
+	asked *[]string
+}
+
+func (s asksInOrder) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
+	*s.asked = append(*s.asked, "counts")
+	return s.ownCopy.Jsz(opts)
+}
+
+func (s asksInOrder) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
+	*s.asked = append(*s.asked, "terms")
+	return s.ownCopy.Raftz(opts)
+}
+
+// EACH READING OF THE OWN COPIES TELLS OF A NEW LEADER, whoever asks for it, so no answer rests on what was met before one. The terms are
+// read after the counts: a leader that came between the two would be missed the other way round. No log but a mailbox's is asked for.
+//
+// Mutation: read the terms first; or leave them to the looks.
+func TestAReadingOfTheOwnCopiesTellsOfANewLeader(t *testing.T) {
+	t.Parallel()
+	for _, mailbox := range []bool{true, false} {
+		mine, asked := ledBy(mail("a", 990), 2, "b"), []string{}
+		mine.dropsOnAcks = mailbox
+		w := &Watch{ns: asksInOrder{ownCopy{&mine}, &asked}, stopped: writesAll, storeDir: t.TempDir(), record: ledFleet()}
+		own, err := w.ownCopies()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool][]string{true: {"counts", "terms"}, false: {"counts"}}[mailbox]
+		if !slices.Equal(asked, want) {
+			t.Errorf("of a mailbox (%t) its server is asked for %v, want %v", mailbox, asked, want)
+		}
+		if c := own["S"]; mailbox && (c.term != 2 || c.ledBy != idOf("b") || calledWhole(w.record) != "") {
+			t.Errorf("read in term %d, led by %q, %q are called whole; want term 2 led by b, and none", c.term, nameOf(c.ledBy), calledWhole(w.record))
+		}
+	}
+}

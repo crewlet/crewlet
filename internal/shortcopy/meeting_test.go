@@ -215,6 +215,9 @@ func TestACopyInDoubtProvesNoOther(t *testing.T) {
 			map[string]fullness{"b": copyLacking, "c": copyUnseen}, false},
 	} {
 		r, began := recordOf("a"), time.Now()
+		if slices.Contains(tc.crashed, "a") {
+			r = startedRecord("a")
+		}
 		for _, member := range tc.crashed {
 			r.runs[idOf(member)] = run{crashed: true, began: began}
 		}
@@ -382,7 +385,7 @@ func TestAGroupIsProvenOnceItsShortCopiesAreFilled(t *testing.T) {
 	} {
 		members := slices.Sorted(maps.Keys(tc.letters))
 		in := func(c *streamCopy) { c.members, c.copies = ids(members...), len(members) }
-		r, began := recordOf("a"), time.Now()
+		r, began := startedRecord("a"), time.Now()
 		for _, member := range members {
 			r.runs[idOf(member)] = run{crashed: true, began: began}
 		}
@@ -536,10 +539,10 @@ func TestACopyIsInDoubtBeforeItsGroupIsKnown(t *testing.T) {
 }
 
 // A LOOK AT ANOTHER COPY IS NO PROOF BESIDE IT. a came back from a crash, and b, which vouches for it, may lack the same letters
-// after a clean start. So a's own is proven only once it met c too, and not while c is short, or shows more, or is away. But no
-// row says that nobody can tell of it: it is in no doubt.
+// after a clean start. So a's own is proven only once it met c too, and not while c is short, or shows more, or is away. Until
+// then it is listed as not compared.
 //
-// Mutation: take a look for a proof; or a proof beside any one for enough; or keep the row.
+// Mutation: take a look for a proof; or a proof beside any one for enough; or drop the row.
 func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -551,7 +554,7 @@ func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 		"the third holds more":                       {mine: 982, third: 990},
 		"the third holds more, in a mailbox at work": {mine: 982, third: 990, drops: true},
 	} {
-		r, began, asked := recordOf("a"), time.Now(), 0
+		r, began, asked := startedRecord("a"), time.Now(), 0
 		r.runs[r.self] = run{crashed: true, began: began}
 		for d := time.Duration(0); d <= unclearFor; d += closeEvery {
 			for _, theirs := range []streamCopy{mail("b", tc.mine), mail("c", tc.third)} {
@@ -569,8 +572,9 @@ func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 			}
 		}
 		r.untold[versus{pair{"S", r.self}, idOf("c")}] = began
-		if r.untolds(began.Add(unclearFor + lookEvery)); tc.mine > tc.third && len(r.untold) != 0 {
-			t.Errorf("%s: with b vouching for it, nobody can tell of %v", name, r.untold)
+		r.untolds(began.Add(unclearFor + lookEvery))
+		if _, listed := r.untold[versus{pair{"S", r.self}, idOf("c")}]; tc.mine > tc.third && !listed {
+			t.Errorf("%s: it isn't listed as not compared with c", name)
 		}
 	}
 }
@@ -1193,6 +1197,7 @@ func TestAMailboxAlarmEndsWithTheProof(t *testing.T) {
 	}
 	for name, mailbox := range map[string]bool{"a mailbox": true, "a log": false} {
 		r := recordOf("a")
+		r.weighed(b, copyWhole, lack{}) // It vouches for this one.
 		if looks(r, mail("b", 998), mailbox, 0, lookEvery); !r.shortHere("S") {
 			t.Fatalf("%s: a copy that lacked eight messages for a minute raises no alarm", name)
 		}

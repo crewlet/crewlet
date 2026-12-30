@@ -1,0 +1,260 @@
+package shortcopy
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/logging"
+)
+
+// led is the newest lead of a mailbox's log that this member knows of. WHOEVER LEADS CUTS THE OTHERS DOWN to what it holds
+// itself, and no start and no silence need come with it. So a leader that doesn't count as whole ends what was met before it,
+// and what was called whole for that.
+type led struct {
+	term   uint64
+	leader peerID
+	// open is whether nobody knows yet if a leader since the last one judged was whole: until its answer is there NOTHING IS
+	// CALLED WHOLE. since is when that began, and any that one led, or may have, whom nobody can name, so every member may be it.
+	open, any bool
+	since     time.Time
+	// met is whether this member's own copy had met every other one when that began, and ended whether that was ended since.
+	met, ended bool
+	// but is the one leader in doubt since then, where there is one alone. What this copy may have lost to it, it lacks itself:
+	// SO IT NEEDN'T BE MET AGAIN, and all the others do. Else a member that crashes, leads for a moment and never comes back could
+	// not be removed, for nobody would call a copy whole without it. That ends once its copy may have been filled again
+	// ([record.filledSince]), for then it may hold what the others lost to it.
+	but peerID
+	// from is when another member was last heard before but led, and by whose copies counted as whole then. In doubt by but
+	// alone, those cut nobody down any further.
+	from time.Time
+	by   map[peerID]bool
+	// heard is when another member than but was last heard, and silence the longest that nobody was since open began.
+	heard   time.Time
+	silence time.Duration
+}
+
+// newLeads takes what own, this member's copies as they were just read, tell of who leads each mailbox's log.
+//
+// ITS OWN LOG'S TERM TELLS THAT, for a new leader's first entry moves it before it cuts anything. A name alone doesn't: a log
+// that catches up takes the new term on and still names the leader before. So where the name stays, any member may have led.
+func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
+	maps.DeleteFunc(r.led, func(stream string, _ *led) bool { return !own[stream].dropsOnAcks || len(own[stream].members) < 2 })
+	for stream, mine := range own {
+		if !mine.dropsOnAcks || len(mine.members) < 2 {
+			continue
+		}
+		l := r.led[stream]
+		if l == nil {
+			r.led[stream] = &led{term: mine.term, leader: mine.ledBy, open: mine.term > 0 && mine.ledBy == "", since: now, heard: now}
+			continue
+		}
+		before := l.heard
+		r.filledSince(stream, l, mine, now)
+		untold := mine.term == 0 && l.term != 0 // The log doesn't run, and whoever leads now can't be told.
+		if untold || mine.term != l.term || mine.ledBy != "" && l.leader != "" && mine.ledBy != l.leader {
+			if !l.open {
+				l.met = r.met[stream]
+				if l.but == "" {
+					l.from = before
+				}
+			}
+			if !untold {
+				l.any = l.any || mine.term != l.term && (mine.term != l.term+1 || l.leader == "" || mine.ledBy == l.leader)
+				l.term, l.leader = mine.term, mine.ledBy
+			}
+			l.open, l.since = true, now
+		}
+		if l.leader == "" {
+			l.leader = mine.ledBy
+		}
+		if l.open && l.leader != "" && !untold {
+			r.judgesLead(stream, l, mine.members, now)
+		}
+	}
+}
+
+// judgesLead ends what was found of stream's copies where one of its members that may have led since l began to be open doesn't
+// count as whole. One that nobody hears any more is such a one, for nobody can tell what it held.
+func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Time) {
+	may := members
+	if !l.any {
+		may = []peerID{l.leader}
+	}
+	told, bad := true, []peerID(nil)
+	for _, m := range may {
+		p := pair{stream, m}
+		switch answered := !r.said[m].at.Before(l.since); {
+		case m == r.self:
+		case !answered && now.Sub(l.since) <= freshFor:
+			told = false
+		case answered && (r.countsWhole(p) || (l.ended || l.but != "" && m != l.but) && l.by[m] && r.told(p) != copyLacking):
+		default:
+			bad = append(bad, m)
+		}
+	}
+	if len(bad) > 0 {
+		r.endsMet(stream, l, members)
+	}
+	if !told {
+		return
+	}
+	switch {
+	case len(bad) == 0, len(bad) == 1 && bad[0] == l.but:
+	case len(bad) == 1 && l.met && l.silence <= 2*lookEvery:
+		l.but = bad[0]
+	default:
+		l.but = ""
+	}
+	l.open, l.any, l.ended, l.silence = false, false, false, 0
+}
+
+// endsMet has every copy of stream meet the others anew, since any of them may have been cut down.
+func (r *record) endsMet(stream string, l *led, members []peerID) {
+	if r.met[stream] || l.by == nil {
+		l.by = map[peerID]bool{}
+	}
+	l.ended = true
+	delete(r.met, stream)
+	r.disproves(pair{stream, r.self})
+	for _, m := range members {
+		if m == r.self {
+			continue
+		}
+		p := pair{stream, m}
+		if r.countsWhole(p) {
+			l.by[m] = true
+		}
+		r.puts(p, r.said[m].copies[stream])
+	}
+}
+
+// filledSince ends that l's leader in doubt needn't be met once its copy of stream may have been filled again. ITS SERVER SAYS SO
+// at each start, with the time ([Begun]), and while it runs the group has one copy fewer meanwhile. That shows for longer than two
+// looks are apart, so only a member that heard nobody for as long can have missed it. A FALSE ONE COSTS A WAIT: that server is
+// running then, and can be met.
+func (r *record) filledSince(stream string, l *led, mine streamCopy, now time.Time) {
+	last := l.heard
+	for m, said := range r.said {
+		if m != l.but && said.at.After(last) {
+			last = said.at
+		}
+	}
+	gap := now.Sub(l.heard)
+	if last.After(l.heard) {
+		gap = last.Sub(l.heard)
+	}
+	if l.open {
+		gap = max(gap, l.silence)
+	}
+	l.silence = gap
+	l.heard = last
+	if l.but == "" {
+		return
+	}
+	_, holdsMore := r.differs[pair{stream, l.but}].told()
+	if holdsMore || mine.lowered || mine.moving || !slices.Contains(mine.members, l.but) || l.silence > raiseAfter ||
+		!r.runs[l.but].refilledAt(stream).Before(l.from) {
+		l.but = ""
+	}
+}
+
+// mayBeCut is whether the copy p names is a mailbox's that may have been cut down, by its member's start or by a new leader, or was
+// found whole at one look alone, and hasn't met one twice since. ONE LOOK THAT FINDS THE TWO ALIKE DOESN'T END THAT: while a mailbox
+// is read, a short copy holds as many as a whole one now and then. Beside one that stands still none is met, and [record.remains]
+// judges it.
+func (r *record) mayBeCut(p pair) bool {
+	_, cut := r.cut[p]
+	_, alone := r.still[p.stream]
+	return cut && !alone && r.mailbox(p)
+}
+
+// leadOpen is whether it isn't known yet that who leads stream's log now holds all.
+func (r *record) leadOpen(stream string) bool {
+	l := r.led[stream]
+	return l != nil && l.open
+}
+
+// needsNot is whether member's copy of stream needn't meet m's again: this member's own, beside [led.but]'s.
+func (r *record) needsNot(stream string, member, m peerID) bool {
+	l := r.led[stream]
+	return member == r.self && l != nil && l.but != "" && l.but == m
+}
+
+// leadsPend is whether the next look can't wait for lookEvery for what a leader may have cut.
+func (r *record) leadsPend() bool {
+	for _, l := range r.led {
+		if l.open || l.but != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ownTerms notes in own, this member's copies as they were just counted, the term of each mailbox's log and who leads it. AFTER THE
+// COUNTS: a leader that came in between is told of then, and one that comes later cuts nothing that was counted.
+func (w *Watch) ownTerms(own map[string]streamCopy) {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(own)), func(c streamCopy) bool { return c.dropsOnAcks }) {
+		return
+	}
+	said := w.ns.Raftz(&server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT})
+	if said == nil {
+		return
+	}
+	logs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT]
+	for stream, c := range own {
+		if log, runs := logs[c.group]; runs && c.dropsOnAcks {
+			c.term, c.ledBy = log.Term, peerID(log.Leader)
+			own[stream] = c
+		}
+	}
+}
+
+// refillsTold is how many streams a member names at its start among those whose copies it had made anew ([Begun]): each of its
+// answers carries them, and each takes some sixty bytes.
+const refillsTold = 100
+
+// refillsIn is when each copy in storeDir was last made anew, as far as its old blocks are kept, as a word for the other members.
+// Past refillsTold the oldest are left out, and the empty name stands for them all, with the newest time among those. Where that
+// can't be read, any may have been until now.
+func refillsIn(storeDir string, now time.Time) string {
+	at := map[string]time.Time{}
+	kept, err := setAsideIn(storeDir, func(string) bool { return true }, now)
+	if err != nil {
+		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
+			"detail", "which copies this member had refilled can't be read, so the others take any of them for one until they have compared it")
+		at[""] = now.UTC()
+	}
+	for _, a := range kept {
+		if !a.used && a.At.After(at[a.Stream]) {
+			at[a.Stream] = a.At.UTC()
+		}
+	}
+	if len(at) == 0 {
+		return ""
+	}
+	newest := slices.SortedFunc(maps.Keys(at), func(a, b string) int { return at[b].Compare(at[a]) })
+	for _, stream := range newest[min(len(newest), refillsTold):] {
+		if at[stream].After(at[""]) {
+			at[""] = at[stream]
+		}
+		delete(at, stream)
+	}
+	body, err := json.Marshal(at)
+	if err != nil {
+		return ""
+	}
+	return string(body)
+}
+
+// refilledAt is when is's member last had its copy of stream made anew, by this member's clock, zero where it told of none.
+func (is run) refilledAt(stream string) time.Time {
+	at, rest := is.refilled[stream], is.refilled[""]
+	if rest.After(at) {
+		return rest
+	}
+	return at
+}

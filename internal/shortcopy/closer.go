@@ -120,7 +120,7 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 		return goesOn || unproven && !r.rests(of, now)
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
-	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking)
+	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking || r.mayBeCut(p) && !r.proofs[p][r.self].twice())
 	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.meetsAll(stream)) && !r.proofs[own.pair][own.against].stands())
 }
 
@@ -164,6 +164,9 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 func (r *record) proven(stream string, members []peerID) bool {
 	if _, short := r.fullest(stream); short {
 		return false
+	}
+	if r.own[stream].dropsOnAcks && r.met[stream] {
+		return true // Beside each that has to be met ([led.but]).
 	}
 	return !slices.ContainsFunc(members, func(m peerID) bool {
 		return m != r.self && !r.proofs[pair{stream, r.self}][m].stands()
@@ -346,7 +349,13 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			}
 			r.counted[member][stream] = c
 		}
-		if other, mine := r.open(stream, member, now); other {
+		p := pair{stream, member}
+		other, mine := r.open(stream, member, now)
+		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {
+			r.meetsCloser(p, c, own[stream], before[stream], now)
+			other = false
+		}
+		if other {
 			looked[stream] = c
 		} else if mine {
 			r.itself(stream, own[stream], before[stream], c, now)
@@ -356,5 +365,6 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	r.own = own
 	r.weigh(looked, before, now)
 	r.own = regular
+	r.newLeads(own, now)
 	w.closely(now)
 }

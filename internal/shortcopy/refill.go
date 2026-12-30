@@ -423,9 +423,11 @@ func (w *Watch) ownCopiesBy(withReaders bool) (map[string]streamCopy, error) {
 		word.told, word.runs = false, w.runsHere(own)
 	}
 	word.mark(own)
+	w.ownTerms(own)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
+	w.record.newLeads(own, time.Now())
 	if withReaders {
 		w.record.readers[w.record.self] = readers{time.Now(), readersIn(info)}
 	}
