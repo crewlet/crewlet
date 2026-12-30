@@ -1381,6 +1381,56 @@ func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 	}
 }
 
+// ONLY A FILE SET ASIDE IS CLOSED TO OTHERS: one that goes back to its place has the mode it had there, where a
+// put-back could not set it aside after all, or stopped as it gave one back.
+//
+// Mutations, each red: close the held copy before it is moved; name the second name of a file given back.
+func TestAFileGivenBackKeepsItsMode(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(h *placedHome){
+		"not set aside after all": func(h *placedHome) {
+			dir, holds := filepath.Dir(h.live), filepath.Dir(h.held)
+			h.do(os.RemoveAll(dir))
+			putAt(h.t, dir, "a file in its place\n")
+			h.do(os.Chmod(holds, 0o500)) //nolint:gosec // the test's own directory
+			code, said := h.runs(h.putBack(false))
+			h.do(os.Chmod(holds, 0o700)) //nolint:gosec // the test's own directory
+			if code == 0 {
+				h.t.Fatalf("the put-back into a closed directory passed, saying %q", said)
+			}
+			h.do(os.Remove(dir))
+			h.do(os.MkdirAll(dir, 0o700))
+		},
+		"given back by a link": func(h *placedHome) {
+			h.do(os.Link(h.live, h.live+heldAside))
+			putAt(h.t, h.held+heldMoved, h.live+"\n"+h.live+heldAside+"\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: argv, root: root, own: placedOwn, live: root + "/home/.tool/settings.json", held: root + "/box/held.json"}
+				h.target, h.holds = h.live, h.live
+				putAt(t, h.live, placedOwn)
+				h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // the mode the case is about
+				h.runsWhole(holdHomeShell(h.live, h.held, "box", ""))
+				does(h)
+				said := h.over(true)
+				if is, err := os.Stat(h.live); err != nil || is.Mode().Perm() != 0o644 || readAt(h.live) != placedOwn {
+					t.Errorf("%s is %q with the mode %v (%v), want it as it was; said %q", h.live, readAt(h.live), is, err, said)
+				}
+				if kept := h.kept(); len(kept) != 0 {
+					t.Errorf("kept is %q beside the file given back; said %q", kept, said)
+				}
+			})
+		})
+	}
+}
+
 // A DIRECTORY THAT CANNOT BE LOOKED INTO IS NOT ONE THAT IS GONE: the person's copy stays
 // held, which is said and fails no launch, and goes back once it is open. So too where the
 // record of its place is lost, and with it, for a copy held as the run's own, every word of
