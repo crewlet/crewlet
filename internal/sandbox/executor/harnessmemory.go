@@ -419,11 +419,15 @@ type memoryScope struct {
 	// ([executorkeep.LeftInCheckout]).
 	WorkspaceRepo bool
 
-	// Around, on a shared scope, has it hold everything under Dir that no other scope of
-	// the row does, but for what Around names (memoryaround.go): a harness's own folder.
-	// The row's last, since a path is the first scope's that holds it
-	// ([memoryStore.scopeOf]). Never placed: the folder is where its harness is told.
-	Around *memoryAround
+	// Folder, on a shared scope, is a directory its harness works in whether or not the
+	// seat's files are there, and says what of it is not the seat's (memoryfolder.go).
+	// Never placed: the folder is where its harness is told.
+	Folder *memoryFolder
+
+	// Around has a Folder hold everything under Dir that no other scope of the row does: a
+	// harness's own folder. The row's last, since a path is the first scope's that holds it
+	// ([memoryStore.scopeOf]).
+	Around bool
 }
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
@@ -496,7 +500,7 @@ func (s memoryScope) holds(rel string) bool {
 	if s.File {
 		return rel == s.stored()
 	}
-	return within(rel, s.stored()) && (s.Around == nil || !s.Around.own(s.below(rel)))
+	return within(rel, s.stored()) && (s.Folder == nil || !s.Folder.own(s.below(rel)))
 }
 
 // inBox is where s's files lie in a box whose placed scopes places names, by

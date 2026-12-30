@@ -90,7 +90,7 @@ func linkedStores(t *testing.T) map[string]linkedStore {
 func storesButFolders(t *testing.T) map[string]linkedStore {
 	t.Helper()
 	stores := linkedStores(t)
-	maps.DeleteFunc(stores, func(_ string, s linkedStore) bool { return s.scope.Around != nil })
+	maps.DeleteFunc(stores, func(_ string, s linkedStore) bool { return s.scope.Around })
 	return stores
 }
 
@@ -475,7 +475,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 	const gone, aFile, fileItself = "gone above", "a file above", "a file in its place"
 	for name, s := range linkedStores(t) {
 		for _, lead := range []string{leadsNowhere, leadsClosed, gone, aFile, fileItself} {
-			if s.scope.Around != nil && lead != fileItself {
+			if s.scope.Around && lead != fileItself {
 				continue // above a harness's own folder is the home
 			}
 			t.Run(name+"/"+lead, func(t *testing.T) {

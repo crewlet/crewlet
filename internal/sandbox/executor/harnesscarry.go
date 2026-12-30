@@ -256,8 +256,8 @@ type setupState struct {
 	// can't be emptied, so no next turn takes the box ([Runner.RevertSetup]).
 	Unknown map[string]bool
 
-	// Unseen is each that lay outside the home, was hidden or, around others, held more
-	// than a launch lists, as the setup was listed or a kept box was brought back to it.
+	// Unseen is each that lay outside the home, was hidden or, one of its harness's folders,
+	// held more than a launch lists, as the setup was listed or a kept box was brought back to it.
 	// RECORDED BY NAME, never told from the listing: whose files stand there later is not
 	// known, so no launch while the box is kept lists or empties it.
 	Unseen map[string]bool
@@ -282,7 +282,7 @@ func (s setupState) passedOver(row memoryStore) map[string]bool {
 // unknown where rec holds no listing of it, or its own is past what a clear lists or
 // holds a name no record can, and the others are the setup's as listed. A
 // scope of outside ([memoryStore.scopesOutside]) is not listed: what lies there is
-// not the setup's to put back. It is unseen, as is a hidden one, one around others that
+// not the setup's to put back. It is unseen, as is a hidden one, a harness's folder that
 // is not listed whole, and one a revert or the record names so ([setupState.Unseen]),
 // never one the setup left nothing in.
 // One of linked, at a link of the setup's, is not listed either, and is not unseen: the
@@ -303,10 +303,10 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 			return setupState{}, err
 		}
 		unknown := map[string]bool{}
-		// A FOLDER AROUND OTHERS IS LEFT ALONE, never the reason no next turn takes the box
-		// (memoryaround.go).
+		// A HARNESS'S FOLDER IS LEFT ALONE, never the reason no next turn takes the box
+		// (memoryfolder.go).
 		unlisted := func(s string) {
-			if row.isAround(s) {
+			if row.isFolder(s) {
 				unseen[s] = true
 			} else {
 				unknown[s] = true
@@ -745,7 +745,7 @@ type memoryListScope struct {
 	// skills is a scope runs' own skills may stand in ([heldSkillsShell]).
 	skills bool
 
-	// walk is find's words for a scope around others ([memoryStore.walk]).
+	// walk is find's words for a harness's folder ([memoryStore.walk]).
 	walk string
 
 	// enter is a take's listing, which reads the files behind a link at the
@@ -930,7 +930,7 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
 			checkout: sc.inCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File,
 			skills: sc.Shared && sc.Kind == executorkeep.FileSkill}
-		if sc.Around != nil {
+		if sc.Folder != nil {
 			s.walk = row.walk(sc, places)
 		}
 		if sc.Key != nil {
@@ -1875,7 +1875,7 @@ func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, pat
 }
 
 // sharedCleared is what [Runner.clearShared] says of scopes, by stored path: those whose
-// setup was lost, those hidden from above, and those around others that hold more files
+// setup was lost, those hidden from above, and a harness's folders that hold more files
 // than a listing reads, each left as it stands.
 type sharedCleared struct {
 	lost        map[string]bool
@@ -1907,7 +1907,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if err != nil {
 		return sharedCleared{}, err
 	}
-	cut := slices.DeleteFunc(slices.Clone(read.unlisted), func(s string) bool { return !row.isAround(s) })
+	cut := slices.DeleteFunc(slices.Clone(read.unlisted), func(s string) bool { return !row.isFolder(s) })
 	if len(read.unlisted) > len(cut) {
 		return sharedCleared{}, fmt.Errorf("executor: the seat's shared memory scopes under %s could not be listed whole: nothing in "+
 			"them can be shown to be the harness's, the setup's or the seat's. Where they hold more than a clear lists "+
@@ -1982,8 +1982,8 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 			whole = append(whole, dir)
 		}
 	}
-	// WHAT A FOLDER AROUND OTHERS HELD goes with the directories it leaves empty, and no
-	// other of its empty ones, which are its harness's to make.
+	// WHAT A HARNESS'S FOLDER HELD goes with the directories it leaves empty, and no other of
+	// its empty ones, which are its harness's to make.
 	emptied := map[string]bool{}
 	var gone []string
 	for _, p := range slices.Sorted(maps.Keys(listed)) {
@@ -1991,7 +1991,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 			continue
 		}
 		gone = append(gone, "-f -- "+shellword.Quote(path.Join(root, p)))
-		if s, _ := row.scopeOf(paths, p); s.Around != nil {
+		if s, _ := row.scopeOf(paths, p); s.Folder != nil {
 			for dir := path.Dir(p); dir != s.at() && within(dir, s.at()); dir = path.Dir(dir) {
 				emptied[dir] = true
 			}
@@ -2277,7 +2277,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			rec.skip(f)
 		}
 		// A PATH THAT IS ANOTHER SCOPE'S IN THIS BOX is that one's: the memory placed inside
-		// the folder a scope around it holds.
+		// a folder around it.
 		if !in || !placed || blocked[f.Path] || runs || row.toStored(at, placing.places) != f.Path ||
 			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue

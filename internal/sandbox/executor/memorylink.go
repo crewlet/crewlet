@@ -55,13 +55,13 @@ func harnessOwnDirs(paths Paths) []string {
 // passLinkedAway adds to passed, and names in left, each scope of row a take
 // would enter through a link of its own that leads where a directory standing
 // there would be refused ([linkLeadsCommand]): nothing in it is read, so nothing
-// is taken or read as deleted. A scope around others is judged apart
+// is taken or read as deleted. A folder around others is judged apart
 // ([memoryStore.scopesElsewhere]), and a link into it leads to the scope's own.
 func (row memoryStore) passLinkedAway(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string, passed map[string]bool, left *executorkeep.LeftOuts) error {
 	at := map[string]string{} // each scope looked in, stored: its directory in the box
 	for _, s := range row.Scopes {
-		if dir, ok := s.inBox(places); ok && !s.File && s.Around == nil {
+		if dir, ok := s.inBox(places); ok && !s.File && !s.Around {
 			at[s.stored()] = path.Join(row.Root(paths), dir)
 		}
 	}

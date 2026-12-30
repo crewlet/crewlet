@@ -252,12 +252,12 @@ func (row memoryStore) recordedPlaces(recorded map[string]string,
 // ([memoryScope.refuses]), and each that holds or lies in another scope's
 // directory (executorkeep.LeftHoldsHarnessFiles): two scopes over one file
 // would restore and take it twice. An unplaced scope's directory is fixed,
-// so the placed one gives way; of two placed ones, the later in the row. A scope
+// so the placed one gives way; of two placed ones, the later in the row. A folder
 // around others goes around each wherever it lies.
 func (row memoryStore) settle(places map[string]string, left map[string]executorkeep.LeftOutReason) {
 	var taken []string
 	for _, s := range row.Scopes {
-		if !s.placed() && s.Around == nil {
+		if !s.placed() && !s.Around {
 			taken = append(taken, s.at())
 		}
 	}

@@ -149,7 +149,7 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 // or what the engine writes for a run or keeps apart (its settings, hooks and
 // configs, the instructions it holds, a profile's login). What a launch puts
 // into a scope is kept out by its manifest (harnesscarry.go), and a harness's own
-// instructions and hook scripts are in the scope around the others alone.
+// instructions and hook scripts are in the folder around the others alone.
 //
 // Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/, its settings.json
 // or, as a memory, its CLAUDE.md; drop sessions, tasks or settings.json from the folder's own.
@@ -217,7 +217,7 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 }
 
 // memoryScopePaths is every carried scope of every memoryOn row, as a path in
-// a box at paths, but for those around others ([folderHolding]).
+// a box at paths, but for a folder around others ([folderHolding]).
 func memoryScopePaths(paths Paths) []string {
 	var out []string
 	for _, row := range harnessMemory {
@@ -225,7 +225,7 @@ func memoryScopePaths(paths Paths) []string {
 			continue
 		}
 		for _, s := range row.Scopes {
-			if s.Around == nil {
+			if !s.Around {
 				out = append(out, path.Join(row.Root(paths), s.Dir))
 			}
 		}
@@ -233,7 +233,7 @@ func memoryScopePaths(paths Paths) []string {
 	return out
 }
 
-// folderHolding is the scope around others that would keep p, a path or a glob in a box at
+// folderHolding is the folder around others that would keep p, a path or a glob in a box at
 // paths, as the seat's; "" for none.
 func folderHolding(paths Paths, p string) string {
 	for _, row := range harnessMemory {
@@ -241,7 +241,7 @@ func folderHolding(paths Paths, p string) string {
 			continue
 		}
 		rel, below := strings.CutPrefix(p, row.Root(paths)+"/")
-		if s, in := row.scopeOf(paths, rel); below && in && s.Around != nil {
+		if s, in := row.scopeOf(paths, rel); below && in && s.Around {
 			return s.stored()
 		}
 	}

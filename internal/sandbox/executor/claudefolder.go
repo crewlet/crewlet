@@ -14,8 +14,8 @@ import "github.com/crewlet/crewlet/internal/executorkeep"
 const claudeFolder = ".claude"
 
 // claudeFolderScope holds what of the folder no other scope of Claude Code's does.
-var claudeFolderScope = memoryScope{Dir: claudeFolder, Kind: executorkeep.FileConfig, Shared: true,
-	Around: &memoryAround{
+var claudeFolderScope = memoryScope{Dir: claudeFolder, Kind: executorkeep.FileConfig, Shared: true, Around: true,
+	Folder: &memoryFolder{
 		Own: []string{
 			// Any name that begins with a dot: `.credentials.json`, `.claude.json`, a cache, a lock.
 			".*",

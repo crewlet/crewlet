@@ -146,7 +146,7 @@ func TestTheFoldersOwnNamesAreTheCloudRunners(t *testing.T) {
 		"notes/venv", "hooks/.git", "hooks/__pycache__"}
 	seats := func(rel string) bool {
 		s, in := row.scopeOf(paths, inFolder(rel))
-		return in && s.Around != nil
+		return in && s.Around
 	}
 	for _, rel := range seeded.LeftOut {
 		if seats(rel) {
@@ -158,7 +158,7 @@ func TestTheFoldersOwnNamesAreTheCloudRunners(t *testing.T) {
 			t.Errorf("%s is the seat's: %v; want %v, as Claude Code's own cloud runner seeds a session with it", rel, held, !held)
 		}
 	}
-	for _, own := range claudeFolderScope.Around.Own {
+	for _, own := range claudeFolderScope.Folder.Own {
 		if name, anywhere := strings.CutPrefix(own, "**/"); strings.Contains(strings.TrimSuffix(name, "*"), "*") ||
 			anywhere && strings.Contains(name, "/") {
 			t.Errorf("%s is no name find and the engine read alike", own)
@@ -534,8 +534,9 @@ func TestAStoredFileNoLaunchCanWriteFailsNone(t *testing.T) {
 	}
 }
 
-// A SCOPE AROUND OTHERS IS ITS ROW'S LAST, shared and placed nowhere else: a path is the
-// first scope's that holds it, so one before another would take the other's files.
+// A FOLDER AROUND OTHERS IS ITS ROW'S LAST: a path is the first scope's that holds it, so one
+// before another would take the other's files. And every folder is shared, a directory, and
+// placed nowhere else.
 //
 // Mutation: put it first in its row.
 func TestAScopeAroundOthersComesLast(t *testing.T) {
@@ -543,15 +544,24 @@ func TestAScopeAroundOthersComesLast(t *testing.T) {
 	around := 0
 	for name, row := range harnessMemory {
 		for i, s := range row.Scopes {
-			if s.Around == nil {
+			if s.Folder == nil {
+				if s.Around {
+					t.Errorf("%s's scope %s is around others and no folder", name, s.stored())
+				}
 				continue
 			}
-			if around++; i != len(row.Scopes)-1 || !s.Shared || s.placed() || s.File || s.WorkspaceRepo {
-				t.Errorf("%s's scope around others is number %d of %d: %+v", name, i+1, len(row.Scopes), s)
+			if !s.Shared || s.placed() || s.File || s.WorkspaceRepo {
+				t.Errorf("%s's folder %s is not a shared directory where its harness is told: %+v", name, s.stored(), s)
+			}
+			if !s.Around {
+				continue
+			}
+			if around++; i != len(row.Scopes)-1 {
+				t.Errorf("%s's folder around others is number %d of %d", name, i+1, len(row.Scopes))
 			}
 		}
 	}
 	if around == 0 {
-		t.Fatal("no row has a scope around others: the sweep reads nothing")
+		t.Fatal("no row has a folder around others: the sweep reads nothing")
 	}
 }
