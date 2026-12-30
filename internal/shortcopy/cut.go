@@ -19,9 +19,7 @@ type cut struct {
 // a crash: they come back whole or short, and are looked at from the beginning.
 func (r *record) startedAnew(member peerID) {
 	maps.DeleteFunc(r.proofs, func(p pair, by map[peerID]proof) bool {
-		if !by[member].stands() {
-			delete(by, member)
-		}
+		passes(by, member)
 		return p.member == member
 	})
 	delete(r.readers, member)

@@ -36,6 +36,12 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 			r.own, r.runs[of.against] = copies(mail("a", 990), false), run{crashed: true}
 			r.groups["S"] = ids("a", "b", "c")
 		}, want: "member c is stopped or can't be reached, and may hold"},
+		"a mailbox after a power cut, and a third is short": {after: unclearFor, has: func(r *record, _ time.Time) {
+			r.own, r.runs[of.against] = copies(mail("a", 990), false), run{crashed: true}
+			r.groups["S"] = ids("a", "b", "c")
+			r.said[idOf("c")] = r.said[of.against]
+			r.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 1})
+		}, want: "member c's copy was found short, and none is proven before that one is refilled"},
 		"a mailbox":                     {after: unclearFor, has: func(r *record, now time.Time) { r.own = copies(mail("a", 990), false) }, want: "not proven whole yet, which clears by itself once the mail lets up"},
 		"this one is no longer written": {after: unclearFor, has: func(r *record, _ time.Time) { r.own = copies(stopped(held("a", 990, 1, 1000)), false) }},
 		"known to be short": {after: unclearFor, has: func(r *record, now time.Time) {

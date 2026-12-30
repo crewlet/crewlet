@@ -437,6 +437,26 @@ func TestAMailboxCopyProvenWholeIsWaitedForNoMore(t *testing.T) {
 	}
 }
 
+// WHAT A STOP FINDS SHORT IS SHORT BESIDE THE COPY OF THE ONE THAT WANTS TO STOP, so a meeting with that one counts
+// ([record.shortBeside]).
+//
+// Mutation: note it beside nobody.
+func TestWhatAStopFindsShortIsShortBesideItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(time.Duration) map[string]report {
+			return map[string]report{"b": {copies: copies(mail("b", 990), false)}, "c": {copies: copies(mail("c", 940), false)}}
+		})
+		got, err := w.OthersLack(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if is := w.record.lacked[pair{"S", idOf("c")}]; !slices.Equal(got.Lacking["S"], []string{"c"}) || is.Beside != w.record.self {
+			t.Errorf("%+v, and c's copy lacks %+v; want it short beside this member's", got, is)
+		}
+	})
+}
+
 // ONE QUESTION AT A TIME IS ON ITS WAY TO A MEMBER, or an answer would be held against this member's copies as they were after
 // it was asked, which shows a whole copy short. One that is lost holds the next ones up for no longer than a look lasts
 // without an answer.

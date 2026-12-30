@@ -66,15 +66,15 @@
 // as many as a whole one. But a drop is an entry of the raft log, as a write is. So a copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
 // under the same consumers, and alike. TWICE, half a minute apart. The other may not be in
-// doubt. After a power cut all are, and one is whole that met every other not found short
+// doubt. After a power cut all are, and one is whole that met EVERY other
 // ([record.metEvery]): two that lost different letters can be alike. What was found short
 // stays so until such a proof, or until nobody holds a letter of that time
 // ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
 // FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
 // nobody waits for. A crash that costs exactly as many as it leaves of those goes unnoticed
 // until all before are read and the server drops them. Where a power cut costs one copy most,
-// two that lost other blocks of one size count as whole: the first one's old blocks may hold
-// what they lack.
+// two that lost other blocks of one size refill it and count as whole: its old blocks may
+// hold what they lack.
 //
 // # A copy that is no longer written
 //
@@ -515,6 +515,8 @@ type verdict struct {
 	// missing, and by the counts none was dropped between them ([streamCopy.holdsAll]): no proof, and no loss either.
 	hides, level bool
 	readers      string
+	// more is whether the copy held more than the other did, at most looks of a closer one ([record.looksCloser]).
+	more bool
 }
 
 // met is v of c beside other, counted earlier, with what that tells of a mailbox.
@@ -632,6 +634,9 @@ type Short struct {
 	Missing uint64
 	// Whole is Member and the others whose copy held as much when it was last seen.
 	Whole []string
+	// Alike is Member and the others whose copies were found equal to that one's twice, where none of them counts as whole:
+	// after a power cut none does before the last short one is refilled ([record.metEvery]).
+	Alike []string
 	// Since is the first look that found it.
 	Since time.Time
 	// Refill is where taking the copy anew stands ([Watch.Refill]), or why it hasn't
@@ -843,11 +848,13 @@ type versus struct {
 }
 
 // proof is the first and the last look that found a copy whole, with none between that found it short, and who read the
-// stream at both. open is that of a mailbox's copy beside one that is in doubt itself ([record.vouches]).
+// stream at both. open is that of a mailbox's copy beside one that is in doubt itself ([record.vouches]), and past one from
+// before that other copy's member came back from a crash or it was found short: it proves this copy, and says nothing of that
+// one now.
 type proof struct {
 	since, last time.Time
 	readers     string
-	open        bool
+	open, past  bool
 }
 
 // twice is whether they are far enough apart ([record.proves]), and stands whether they prove the copy whole too.
@@ -880,7 +887,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 	case v.sure():
 		is, seen := r.proofs[of.pair][of.against]
 		if is.last = now; !seen || is.readers != v.readers {
-			is.since, is.readers = now, v.readers // What a removed one left may still be there.
+			is = proof{since: now, last: now, readers: v.readers} // What a removed one left may still be there.
 		}
 		is.open = open
 		r.notes(of, is)
@@ -909,13 +916,21 @@ func (r *record) notes(of versus, is proof) {
 	r.proofs[of.pair][of.against] = is
 }
 
+// passes ends what one copy met of member's, which may hold less from now on. A proof stands, for that one copy.
+func passes(by map[peerID]proof, member peerID) {
+	if is, met := by[member]; is.stands() {
+		is.past = true
+		by[member] = is
+	} else if met {
+		delete(by, member)
+	}
+}
+
 // disproves ends every proof of the copy p names, and what others met of it as long as that proves nothing.
 func (r *record) disproves(p pair) {
 	delete(r.proofs, p)
 	for _, m := range r.groups[p.stream] {
-		if of := r.proofs[pair{p.stream, m}]; !of[p.member].stands() {
-			delete(of, p.member)
-		}
+		passes(r.proofs[pair{p.stream, m}], p.member)
 	}
 }
 
@@ -926,7 +941,8 @@ func (r *record) mailbox(p pair) bool {
 
 // settling is whether member's server started after a crash, and so short a while ago that its copies
 // are waited for. PAST settledFor NOBODY WAITS FOR ONE THAT NO LOOK COULD TELL OF: that can't be compared, as
-// any other. One that was found to lack messages does so until it is proven whole.
+// any other. The looks go on once a minute, and nothing holds it for more doubtful than before. One that was
+// found to lack messages does so until it is proven whole.
 func (r *record) settling(member peerID, now time.Time) bool {
 	since := r.said[member].came
 	if member == r.self {
@@ -1148,6 +1164,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	of := versus{p, fullest.member}
 	doubt := v.compared && r.inDoubt(of, c)
 	if doubt {
+		v.more = judge(fullest, c).missing > 0
 		var over bool
 		if v, over = r.looksCloser(of, v, now); !over {
 			return
@@ -1170,6 +1187,10 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 		}
 	}
 	r.weighed(p, is, lackOf(v, c, fullest))
+	if l, short := r.lacked[p]; short && v.more && l.Beside == fullest.member {
+		l.Unlikely = true
+		r.lacked[p] = l
+	}
 	if _, doubt := r.cut[pair{p.stream, fullest.member}]; is == copyLacking || is == copyWhole && looks.whole() && fullest.member != p.member && !doubt {
 		delete(r.cut, p)
 	}
@@ -1530,11 +1551,29 @@ func (r *record) short(now time.Time) []Short {
 			}
 		}
 		slices.Sort(s.Whole)
+		if len(s.Whole) == 0 {
+			s.Alike = r.alike(pair{s.Stream, s.member})
+		}
 		s.Halt = r.halt(s.Stream, now)
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Short) int { return strings.Compare(a.Stream, b.Stream) })
 	return out
+}
+
+// alike is whose copies met the one p names twice, and p's member before them, or nobody where there is none.
+func (r *record) alike(p pair) (members []string) {
+	for _, m := range r.groups[p.stream] {
+		of := pair{p.stream, m}
+		if m != r.self && m != p.member && !r.lacks(p.stream, m) && (r.proofs[of][p.member].twice() || r.proofs[p][m].twice()) {
+			members = append(members, r.names.of(m))
+		}
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	slices.Sort(members)
+	return append([]string{r.names.of(p.member)}, members...)
 }
 
 // halt is how the sentence goes on that says stream takes no writes: why, and what to do. The
@@ -1593,7 +1632,9 @@ func (r *record) halt(stream string, now time.Time) string {
 
 // copyFirst is whether member's store is to be copied before it starts again ([copyFirst]).
 func (r *record) copyFirst(stream string, member peerID, now time.Time) bool {
-	return copyFirst(member, r.full[stream], func(other peerID) bool { return r.covers(stream, other, member, now) })
+	fullest, short := r.fullest(stream)
+	doubted := r.lacked[pair{stream, member}].Unlikely || short && fullest == member
+	return copyFirst(member, r.full[stream], doubted, func(other peerID) bool { return r.covers(stream, other, member, now) })
 }
 
 // covers is whether other, whose copy is whole, holds what member's holds too ([record.goesAsFar]).

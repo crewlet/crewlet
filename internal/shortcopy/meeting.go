@@ -100,24 +100,23 @@ func (r *record) doubtOf(stream string, member peerID) doubt {
 	return doubtNone
 }
 
-// metEvery is whether member's copy of stream met that of every other member of the group twice. ONE FOUND SHORT ASIDE, but
-// some other at least. THAT EVERY OTHER IS THERE IS NOT ENOUGH: where two lost as many letters each and a third holds them,
-// the two are alike, and only that they never meet the third tells.
+// metEvery is whether member's copy of stream met that of every other member of the group twice, since either came back from a
+// crash. NONE IS SET ASIDE. Where two lost as many letters each and a third holds them, the two are alike, and only that they
+// never meet the third tells: neither that it is there does, nor that it was found short, for that can be a mistake. One that
+// is short is refilled first, and met then.
 //
 // A SHORT ONE THAT IS MET is as full again, or this one lacks as many. So that counts only where it was the fuller of the two,
 // or the short one was made anew since.
 func (r *record) metEvery(stream string, member peerID) (met bool) {
 	for _, m := range r.groups[stream] {
-		twice := m != member && (r.proofs[pair{stream, member}][m].twice() || r.proofs[pair{stream, m}][member].twice())
-		switch {
-		case m == member:
-		case r.lacks(stream, m):
-			met = met || twice && r.shortBeside(stream, m, member)
-		case !twice:
-			return false
-		default:
-			met = true
+		if m == member {
+			continue
 		}
+		own, other := r.proofs[pair{stream, member}][m], r.proofs[pair{stream, m}][member]
+		if !own.twice() && (!other.twice() || other.past) || r.lacks(stream, m) && !r.shortBeside(stream, m, member) {
+			return false
+		}
+		met = true
 	}
 	return met
 }
@@ -213,15 +212,17 @@ func (r *record) outlived(now time.Time) {
 }
 
 // witness is whose copy of stream member's is held against: the fullest there is. But where member's is a mailbox's in doubt,
-// another one that may vouch for it, or else one that isn't short, if there is any. SO ALL ARE HELD AGAINST THE FULLEST, which is
-// out of doubt once it met every other, and vouches for them.
+// another one that may vouch for it, or else one that isn't short, if there is any. ONE THAT IS SHORT, and nobody vouches for,
+// is held against the one beside which it was found so, for as long as that is there: no other meeting counts ([record.metEvery]).
 func (r *record) witness(stream string, member peerID, now time.Time) peerID {
 	fullest, _ := r.fullest(stream)
 	if !r.mailbox(pair{stream, member}) || r.doubtOf(stream, member) == doubtNone {
 		return fullest
 	}
-	others := append([]peerID{fullest}, slices.Sorted(slices.Values(r.groups[stream]))...)
-	others = slices.DeleteFunc(others, func(m peerID) bool { return m == member || !r.there(stream, m, now) })
+	others := append([]peerID{r.lacked[pair{stream, member}].Beside, fullest}, slices.Sorted(slices.Values(r.groups[stream]))...)
+	others = slices.DeleteFunc(others, func(m peerID) bool {
+		return m == member || !slices.Contains(r.groups[stream], m) || !r.there(stream, m, now)
+	})
 	for _, may := range []func(m peerID) bool{
 		func(m peerID) bool { return r.vouches(versus{pair{stream, member}, m}) },
 		func(m peerID) bool { return !r.lacks(stream, m) },

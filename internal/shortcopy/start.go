@@ -602,18 +602,18 @@ func (k known) judge(self peerID, before, now answers) found {
 // member's log has to go as far as the leader's did at the look before, head, its stream
 // as far as last, and nobody may hold what the leader lacks.
 func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog, now answers) string {
-	copies, full := now.of(k.Stream), map[peerID]fullness{}
+	copies, full, doubted := now.of(k.Stream), map[peerID]fullness{}, map[peerID]bool{}
 	for member, m := range k.Members {
-		full[member] = m.Copy
+		full[member], doubted[member] = m.Copy, m.Lack.Unlikely || member == k.Member
 		if c, v := copies[member], judge(copies[member], k.mine(self)); c.writes == writingStopped || v.missing > 0 {
-			full[member] = c.fullness(v, m.Copy) // It lacks what even this copy held, or stands still.
+			full[member], doubted[member] = c.fullness(v, m.Copy), false // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
 	for _, member := range others { // First what waits for a person ([record.holdsUp]).
 		c, answered := copies[member]
 		_, logged := now.logs[member][k.Group]
-		start, restart := again(copyFirst(member, full, func(other peerID) bool { return copies[other].group != "" }))
+		start, restart := again(copyFirst(member, full, doubted[member], func(other peerID) bool { return copies[other].group != "" }))
 		switch {
 		case now.off[member]:
 			return now.names.member(member) + "'s broker switched its streams off: " + restart

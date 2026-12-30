@@ -53,6 +53,11 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 	had990 := func(b fullness) known {
 		return known{Stream: "S", Group: "S-1", Held: &counts{Messages: 990, First: 11, Last: 1000}, Members: groupIs(map[string]fullness{"b": b, "c": copyLacking})}
 	}
+	// c was called short, and is the one that this copy is short beside, or held more since than the one it was short beside.
+	beside, unlikely := known1, known1
+	beside.Member, beside.Members = idOf("c"), groupIs(map[string]fullness{"c": copyLacking})
+	unlikely.Members = groupIs(map[string]fullness{"c": copyLacking})
+	unlikely.Members[idOf("c")] = noted{Name: "c", Copy: copyLacking, Lack: lack{Missing: 8, Beside: idOf("a"), Unlikely: true}}
 	noting := func(b, c fullness) known {
 		k := known1
 		k.Members = groupIs(map[string]fullness{"b": b, "c": c})
@@ -69,7 +74,13 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		why      string
 		gone     bool
 	}{
-		"both others whole":        {b: whole, c: third, logB: led, logC: follows},
+		"both others whole": {b: whole, c: third, logB: led, logC: follows},
+		"a member away that this copy was short beside, itself called short": {k: beside, b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"a member away whose find is unlikely": {k: unlikely, b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"a member whose find is unlikely lacks more than this one, and its log isn't told": {k: unlikely, b: whole, c: held("c", 150, 117, 266), logB: led,
+			why: "member c is stopped or can't be reached: start it"},
 		"the third as short":       {b: whole, c: short, logB: led, logC: follows},
 		"the third further by now": {b: whole, c: held("c", 270, 1, 270), logB: led, logC: log(follows, func(l *raftLog) { l.PIndex = 44 }), why: "can't be told"},
 		// Its stream ends where the leader's does: the write is in the leader's log alone.

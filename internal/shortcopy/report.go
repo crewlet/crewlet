@@ -133,6 +133,11 @@ func (r *record) whyUnclear(stream string, member peerID, now time.Time) string 
 				return why + ", and may hold what the copies that are there have lost"
 			}
 		}
+		for _, m := range slices.Sorted(slices.Values(r.groups[stream])) {
+			if m != r.self && r.lacks(stream, m) {
+				return r.names.member(m) + "'s copy was found short, and none is proven before that one is refilled"
+			}
+		}
 	}
 	return "it is not proven whole yet, which clears by itself once the mail lets up, or a disk or the network between the nodes is slow"
 }

@@ -28,10 +28,11 @@ const (
 	closeGap = 3 * time.Second
 )
 
-// closeLook is such a look: how many askings showed nothing missing, and how many the copy short.
+// closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
 type closeLook struct {
 	began, latest time.Time
-	level, short  int
+	asked, level  int
+	short, more   int
 	missing       uint64
 }
 
@@ -58,6 +59,10 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		l = closeLook{began: now}
 	}
 	l.latest = now
+	l.asked++
+	if v.more {
+		l.more++
+	}
 	switch {
 	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
@@ -77,7 +82,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	if l.level*levelIn < l.level+l.short {
 		return verdict{compared: true, missing: l.missing, settles: true}, true
 	}
-	return verdict{compared: true, open: true}, true
+	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, true
 }
 
 // restsFor is how long after a look that is over at now, and didn't find the copy whole, the next one at it begins: A
@@ -153,16 +158,14 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 // proven is whether the looks of this run proved this member's copy of stream whole beside that of each other
 // of members ([record.proves]). ONE THAT ISN'T THERE LEAVES IT OPEN, for its copy may be the only one that
 // shows what this one lacks. How long this server has run tells nothing: once it has played its log it cuts no
-// copy any more, and what it cut by then is gone. A MAILBOX'S COPY WAITS FOR NO MEETING WITH EACH, only for
-// one that vouches for it and a look at every other: it never meets one that stays short.
+// copy any more, and what it cut by then is gone. NOR DOES ONE THAT IS SHORT PROVE A MAILBOX'S: that
+// one is refilled first.
 func (r *record) proven(stream string, members []peerID) bool {
-	mailbox := r.own[stream].dropsOnAcks
-	if _, short := r.fullest(stream); short || mailbox && r.doubtOf(stream, r.self) != doubtNone {
+	if _, short := r.fullest(stream); short {
 		return false
 	}
 	return !slices.ContainsFunc(members, func(m peerID) bool {
-		looked := r.proofs[pair{stream, r.self}][m].stands() || mailbox && r.judged[pair{stream, m}]
-		return m != r.self && !looked
+		return m != r.self && !r.proofs[pair{stream, r.self}][m].stands()
 	})
 }
 

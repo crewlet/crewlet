@@ -199,30 +199,33 @@ func TestACopyThatStandsStillEndsNoFinding(t *testing.T) {
 // was seen to lack messages, or another whole one holds all that it does. One that stood still may
 // be the last that holds what the others lost before that, and rules it out for nobody.
 //
-// Mutation: take one that stands still for lacking, or for whole.
+// Mutation: take one that stands still for lacking, or for whole; or have a find that may be a mistake rule it out.
 func TestAStoreIsCopiedFirstUnlessItIsKnownNotToBeTheOnlyWholeOne(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		b, c   fullness
-		behind string
-		want   bool
+		b, c    fullness
+		doubted bool // The find that b is short.
+		behind  string
+		want    bool
 	}{
-		"never seen, another whole":   {copyUnseen, copyWhole, "", true},
-		"never seen, another lacking": {copyUnseen, copyLacking, "", true},
-		"whole, another unseen":       {copyWhole, copyUnseen, "", true},
-		"whole, another lacking":      {copyWhole, copyLacking, "", true},
-		"whole, as another is":        {copyWhole, copyWhole, "", false},
-		"whole, and another was":      {copyWhole, copyWhole, "c", true},
-		"lacking, another unseen":     {copyLacking, copyUnseen, "", false},
-		"stopped, another whole":      {copyStopped, copyWhole, "", false},
-		"stopped, and another was":    {copyStopped, copyWhole, "c", true},
-		"stopped, another lacking":    {copyStopped, copyLacking, "", true},
-		"stopped, as another is":      {copyStopped, copyStopped, "", true},
-		"whole, another stopped":      {copyWhole, copyStopped, "", true},
-		"never seen, another stopped": {copyUnseen, copyStopped, "", true},
+		"never seen, another whole":            {copyUnseen, copyWhole, false, "", true},
+		"never seen, another lacking":          {copyUnseen, copyLacking, false, "", true},
+		"whole, another unseen":                {copyWhole, copyUnseen, false, "", true},
+		"whole, another lacking":               {copyWhole, copyLacking, false, "", true},
+		"whole, as another is":                 {copyWhole, copyWhole, false, "", false},
+		"whole, and another was":               {copyWhole, copyWhole, false, "c", true},
+		"lacking, another unseen":              {copyLacking, copyUnseen, false, "", false},
+		"lacking by a doubted find":            {copyLacking, copyUnseen, true, "", true},
+		"lacking by such a one, another whole": {copyLacking, copyWhole, true, "", false},
+		"stopped, another whole":               {copyStopped, copyWhole, false, "", false},
+		"stopped, and another was":             {copyStopped, copyWhole, false, "c", true},
+		"stopped, another lacking":             {copyStopped, copyLacking, false, "", true},
+		"stopped, as another is":               {copyStopped, copyStopped, false, "", true},
+		"whole, another stopped":               {copyWhole, copyStopped, false, "", true},
+		"never seen, another stopped":          {copyUnseen, copyStopped, false, "", true},
 	} {
 		copies := map[peerID]fullness{idOf("b"): c.b, idOf("c"): c.c}
-		if got := copyFirst(idOf("b"), copies, func(other peerID) bool { return other != idOf(c.behind) }); got != c.want {
+		if got := copyFirst(idOf("b"), copies, c.doubted, func(other peerID) bool { return other != idOf(c.behind) }); got != c.want {
 			t.Errorf("%s: copied first %t, want %t", name, got, c.want)
 		}
 	}
