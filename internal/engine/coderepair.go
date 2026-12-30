@@ -107,7 +107,7 @@ type codeRepairWireT = signedask.Channel[codeRepairAsk, codeRepairReply]
 
 // newCodeRepairWire builds this node's envelopes over the fleet keyring every
 // state-log record is signed under.
-func newCodeRepairWire(ring recordseal.Keyring) (*codeRepairWireT, error) {
+func newCodeRepairWire(ring recordseal.Source) (*codeRepairWireT, error) {
 	wire, err := signedask.New[codeRepairAsk, codeRepairReply](codeRepairChannel, ring, codeRepairClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the code repair channel's envelopes: %w", err)

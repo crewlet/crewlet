@@ -103,7 +103,7 @@ func (e *Engine) askCodeSearch(ctx context.Context, request []byte, each func([]
 
 // newCodeSearchWire builds this node's scatter envelopes over the fleet
 // keyring every state-log record is signed under.
-func newCodeSearchWire(ring recordseal.Keyring) (*codesearch.Wire, error) {
+func newCodeSearchWire(ring recordseal.Source) (*codesearch.Wire, error) {
 	wire, err := codesearch.NewWire(ring)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the code search channel's envelopes: %w", err)

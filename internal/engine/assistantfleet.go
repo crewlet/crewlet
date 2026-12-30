@@ -63,7 +63,7 @@ type assistantWires struct {
 // where the gate that holds every signed channel's domains apart reads them.
 // The keyring is required on every node, so this fails only on a bootstrap
 // [config.Bootstrap.Validate] would already have refused.
-func newAssistantWires(ring recordseal.Keyring) (assistantWires, error) {
+func newAssistantWires(ring recordseal.Source) (assistantWires, error) {
 	var (
 		w   assistantWires
 		err error

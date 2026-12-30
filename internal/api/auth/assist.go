@@ -220,7 +220,7 @@ type liveGrant struct {
 // THE SESSION READ RATHER THAN A RESOLVER: a grant is re-composed through the
 // API's own guard, which is built inside the API, so the resolver is made when
 // the guard binds this ([Guard.BindDelegations]) and not handed in.
-func NewDelegations(m runtoken.Material, standings SessionStandings,
+func NewDelegations(m runtoken.Source, standings SessionStandings,
 	clock fleettime.Clock) (*Delegations, error) {
 
 	if standings == nil {

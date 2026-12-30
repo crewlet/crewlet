@@ -73,6 +73,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -345,7 +346,7 @@ var ErrNoKeyring = errors.New("session: no fleet keyring")
 type Options struct {
 	// Material is the fleet's Tier A keyring. One that cannot sign for the
 	// fleet is REFUSED — see the package doc.
-	Material runtoken.Material
+	Material runtoken.Source
 
 	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
 	// bearer carries was written on another node, so it is stamped at the
@@ -364,42 +365,39 @@ type Options struct {
 
 // Signer mints and validates bearers.
 //
-// SAFE FOR CONCURRENT USE and holding no mutable state: a bearer is a function
-// of the keyring, the session's own facts and the clock. There is nothing here
-// to invalidate, which is the same sentence as "there is no validation cache".
+// SAFE FOR CONCURRENT USE: a bearer is a function of the keyring as it stands,
+// the session's own facts and the clock. There is nothing here to invalidate,
+// which is the same sentence as "there is no validation cache".
 type Signer struct {
-	activeTag string
-	keys      map[string][]byte
-	clock     fleettime.Clock
-	limits    func() Limits
+	keys   *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
+	clock  fleettime.Clock
+	limits func() Limits
 }
 
 // New builds a signer, or refuses the deployment.
 func New(opts Options) (*Signer, error) {
-	if !opts.Material.Usable() {
-		return nil, fmt.Errorf("%w: `secrets.keys` has no usable key for "+
-			"session cookies. Add one and set "+
-			"`secrets.active_key_id` to it: %w",
-			ErrNoKeyring, errNoActiveKey(opts.Material))
+	keys, err := keyring.Derive(opts.Material, func(ring runtoken.Material) (runtoken.DomainKeys, error) {
+		if !ring.Usable() {
+			return runtoken.DomainKeys{}, fmt.Errorf("%w: `secrets.keys` has no usable key for "+
+				"session cookies. Add one and set "+
+				"`secrets.active_key_id` to it: %w",
+				ErrNoKeyring, errNoActiveKey(ring))
+		}
+		return runtoken.KeysIn(SigningDomain, ring), nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if opts.Clock.IsZero() {
 		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
 	}
 	// Every deadline a bearer carries is a session's end: its clock is held to
 	// the identity windows' measure (ADR-0203).
-	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr),
-		limits: opts.Limits}
+	s := &Signer{keys: keys, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr), limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()
 			return Limits{Lifetime: p.SessionLifetime, Idle: p.IdleTimeout}
-		}
-	}
-	for _, key := range opts.Material.Keys {
-		tag := runtoken.KeyTag(SigningDomain, key.ID)
-		s.keys[tag] = runtoken.DeriveKey(SigningDomain, key.ID, key.Material)
-		if key.ID == opts.Material.ActiveID {
-			s.activeTag = tag
 		}
 	}
 	return s, nil

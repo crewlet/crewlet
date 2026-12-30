@@ -66,7 +66,7 @@ type relayWire = signedask.Channel[relayAsk, relayAnswer]
 // newRelayWire builds this node's relay envelopes over the fleet keyring. The
 // keyring is required on every node, so this fails only on a bootstrap
 // [config.Bootstrap.Validate] already refuses.
-func newRelayWire(ring recordseal.Keyring) (*relayWire, error) {
+func newRelayWire(ring recordseal.Source) (*relayWire, error) {
 	wire, err := signedask.New[relayAsk, relayAnswer](liveRelayChannel, ring, liveRelayClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the live relay's envelopes: %w", err)

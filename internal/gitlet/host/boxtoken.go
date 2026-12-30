@@ -65,7 +65,7 @@ type BoxTokens struct{ signer *runtoken.Signer }
 // node that launched a run and the Gitlet node its box dials derive one key,
 // and a rotation in flight verifies by every key the ring still holds. clock
 // is the engine's FleetTime().
-func NewBoxTokens(m runtoken.Material, clock fleettime.Clock) (*BoxTokens, error) {
+func NewBoxTokens(m runtoken.Source, clock fleettime.Clock) (*BoxTokens, error) {
 	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, err
