@@ -2,7 +2,9 @@ package jetstreamtest
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,37 +86,40 @@ func TestAMemberThatCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 	})
 }
 
-// OF A MAILBOX IN USE A WHOLE COPY IS LET GO after a crash though single looks call it short now and then, AND A SHORT
-// ONE NEVER IS though some call it whole: not after a clean stop either, nor by another member, which has only just
-// started and saw nothing of the crash.
-//
-// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
-//
-// Mutation: look at it no closer; judge it by its count alone; or have any clean stop end a crash.
-func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
-	const stream, back, other = "MAIL", 1, 2
-	const lost = 2 // One between others, so the copy that lost it begins and ends as a whole one.
-	c := StartCluster(t, 3, js.Config{SyncAlways: true})
-	_, api := memberAPI(t, c, 0)
-	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3, Retention: jetstream.InterestPolicy})
+// usedMail is a mailbox of three copies with letters that wait for their reader, in blocks of their own, and others that come and
+// are read all the time. lost is one of those blocks between others, so a copy that lost it begins and ends as a whole one.
+type usedMail struct {
+	c             *Cluster
+	stream        string
+	waiting, lost int
+	heavy         atomic.Bool // Whether as many letters come as the members take.
+}
+
+func mailInUse(t *testing.T, cfg js.Config) *usedMail {
+	t.Helper()
+	m := &usedMail{c: StartCluster(t, 3, cfg), stream: "MAIL", waiting: 40, lost: 2}
+	_, api := memberAPI(t, m.c, 0)
+	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: m.stream, Subjects: []string{m.stream + ".>"}, Replicas: 3, Retention: jetstream.InterestPolicy})
 	if err != nil {
 		t.Fatal(err)
 	}
 	readers := map[string]jetstream.Consumer{}
 	for _, name := range []string{"waits", "busy"} {
-		if readers[name], err = made.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: name, FilterSubject: stream + "." + name, AckPolicy: jetstream.AckExplicitPolicy, Replicas: 3}); err != nil {
+		if readers[name], err = made.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: name, FilterSubject: m.stream + "." + name, AckPolicy: jetstream.AckExplicitPolicy, Replicas: 3}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for range 40 { // Two blocks that nobody reads.
-		if _, err := api.Publish(t.Context(), stream+".waits", make([]byte, 500_000), jetstream.WithRetryAttempts(50)); err != nil {
+	for range m.waiting { // Two blocks that nobody reads.
+		if _, err := api.Publish(t.Context(), m.stream+".waits", make([]byte, 500_000), jetstream.WithRetryAttempts(50)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	using, stop := context.WithCancel(t.Context())
 	var uses sync.WaitGroup
-	defer uses.Wait()
-	defer stop()
+	t.Cleanup(func() {
+		stop()
+		uses.Wait()
+	})
 	for range 4 {
 		uses.Go(func() {
 			for using.Err() == nil {
@@ -131,14 +136,13 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 	// The whole copy is looked at while some twenty letters a second come, for the more there are the seldomer two
 	// members rest at the same entry: how long the proof takes under more of them is not shown here. The short one is
 	// looked at while as many come as the members take.
-	var heavy atomic.Bool
 	for range 8 {
 		uses.Go(func() {
 			next := time.NewTicker(400 * time.Millisecond) //fixedwait:simulated the time between two letters of one writer
 			defer next.Stop()
 			for using.Err() == nil {
-				_, _ = api.Publish(using, stream+".busy", make([]byte, 100))
-				if heavy.Load() {
+				_, _ = api.Publish(using, m.stream+".busy", make([]byte, 100))
+				if m.heavy.Load() {
 					continue
 				}
 				select {
@@ -148,7 +152,85 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 			}
 		})
 	}
+	return m
+}
 
+// held is which members have the block that one lost: a member that starts beside a leader without it drops its own.
+func (m *usedMail) held(t *testing.T) string {
+	var out []string
+	for i, cfg := range m.c.Configs {
+		out = append(out, fmt.Sprintf("%s has the block: %v, leads: %v", cfg.ServerName, brokertest.KeepsBlock(t, cfg.StoreDir, m.stream, m.lost), m.c.Servers[i].LeadsStream(m.stream)))
+	}
+	return strings.Join(out, "; ")
+}
+
+// allWhole is whether the members together call each one's copy whole, and none short.
+func (m *usedMail) allWhole(t *testing.T) bool {
+	t.Helper()
+	whole := map[string]bool{}
+	for _, srv := range m.c.Servers {
+		stores, err := srv.Stores(t.Context())
+		if err != nil {
+			return false
+		}
+		for _, is := range stores {
+			switch copied := is.Copies[m.stream]; {
+			case copied.Short:
+				return false
+			case copied.Whole:
+				whole[is.Node] = true
+			}
+		}
+	}
+	return len(whole) == len(m.c.Servers)
+}
+
+// neverWhole asks member asker about the mailbox's copy on back, which lost a block, until it is found short. No answer up to then may
+// call it whole, nor may asker's word on who holds what, by which copies are moved ([js.Server.Stores]).
+//
+// WHERE THE SHORT ONE LED AS ASKER STARTED, asker's copy is as short and can't find it so. Then it is asked until back's logs are
+// proven, which takes the half minute in which two copies that are alike prove each other, and a few times more.
+func (m *usedMail) neverWhole(t *testing.T, asker, back int) {
+	t.Helper()
+	name, asks, after := m.c.Configs[back].ServerName, m.c.Client(t, asker), 0
+	eventually(t, 3*time.Minute, name+"'s copy to be found short, or its other ones whole", func() bool {
+		got, err := asks.OthersLack(t.Context())
+		if _, heard := got.Heard[raftpeer.IDOf(name)]; err != nil || !heard {
+			return false
+		}
+		lacks := slices.Contains(got.Lacking[m.stream], name)
+		if !lacks && !slices.Contains(got.Uncompared[m.stream], name) {
+			t.Fatalf("a mailbox that lost a block is taken for whole: %+v; %s", got, m.held(t))
+		}
+		alike := !brokertest.HasBlock(t, m.c.Configs[asker].StoreDir, m.stream, m.lost)
+		stores, err := m.c.Servers[asker].Stores(t.Context())
+		if err != nil {
+			return false
+		}
+		for _, is := range stores {
+			if (is.Node == name || alike && is.Node == m.c.Configs[asker].ServerName) && is.Copies[m.stream].Whole {
+				t.Fatalf("%s says that %s holds all of the mailbox: %s", m.c.Configs[asker].ServerName, is.Node, m.held(t))
+			}
+		}
+		delete(got.Uncompared, m.stream)
+		if alike && len(got.Uncompared) == 0 {
+			after++
+		}
+		return lacks || after > 5
+	})
+}
+
+// OF A MAILBOX IN USE A WHOLE COPY IS LET GO after a crash though single looks call it short now and then, AND A SHORT
+// ONE NEVER IS though some call it whole: not after a clean stop either, nor by another member, which has only just
+// started and saw nothing of the crash.
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
+//
+// Mutation: look at it no closer; judge it by its count alone; or have any clean stop end a crash.
+func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
+	const back, other = 1, 2
+	m := mailInUse(t, js.Config{SyncAlways: true})
+	c, stream := m.c, m.stream
 	name, dir := c.Configs[back].ServerName, c.Configs[back].StoreDir
 	crashes := func(costs func()) {
 		t.Helper()
@@ -174,22 +256,175 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 		return len(got.Settling)+len(got.Lacking) == 0 && !slices.Contains(got.Uncompared[stream], name)
 	})
 
-	heavy.Store(true)
-	short := func(got shortcopy.Others) bool {
-		lacks := slices.Contains(got.Lacking[stream], name)
-		if !lacks && !slices.Contains(got.Uncompared[stream], name) {
-			t.Fatalf("a mailbox that lost a block is taken for whole: %+v", got)
-		}
-		return lacks
-	}
-	crashes(func() { brokertest.LoseBlock(t, dir, stream, lost) })
-	asked(0, "a mailbox that lost a block to be found short", short)
+	m.heavy.Store(true)
+	crashes(func() { brokertest.LoseBlock(t, dir, stream, m.lost) })
+	m.neverWhole(t, 0, back)
 	c.StopMember(back)
 	c.StopMember(other)
 	c.restartServer(t, other)
+	// A WHOLE ONE LEADS FIRST. The short one would cut the other one down to its own copy, which is the case after this one.
+	eventually(t, time.Minute, "a whole copy to lead", func() bool {
+		return c.Servers[0].LeadsStream(stream) || c.Servers[other].LeadsStream(stream)
+	})
 	c.restartServer(t, back)
-	asked(other, "it to be found short after a clean stop", short)
-	if brokertest.HasBlock(t, dir, stream, lost) {
+	m.neverWhole(t, other, back)
+	if !brokertest.HasBlock(t, c.Configs[other].StoreDir, stream, m.lost) {
+		t.Error("the one that asks was cut down itself, so it can't tell what the short one lacks")
+	}
+	if brokertest.HasBlock(t, dir, stream, m.lost) {
 		t.Error("the block that was lost is back, so nothing here was short")
+	}
+}
+
+// twoShort is a mailbox in use of which the members back and other lack the same letters, and only the third has all. Back lost a block
+// and leads, and other started beside it: a member that starts beside a short leader drops what that one lacks. leads has a member lead.
+func twoShort(t *testing.T, back, other int) (m *usedMail, leads func(member int)) {
+	t.Helper()
+	m = mailInUse(t, js.Config{SyncAlways: true, RefillSettled: time.Second})
+	c, dir := m.c, m.c.Configs[back].StoreDir
+	conn, _ := memberAPI(t, c, 3-back-other)
+	m.heavy.Store(true)
+	// THE OTHER ONE IS AWAY UNTIL THE LOG NO LONGER HOLDS WHAT IT MISSED, so it takes on the leader's state, not single letters.
+	c.StopMember(other)
+	leads = func(member int) {
+		t.Helper()
+		asked := time.NewTicker(time.Second) //fixedwait:liveness how often an election that came to another one is asked for again
+		defer asked.Stop()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		for !c.Servers[member].LeadsStream(m.stream) {
+			askToLead(t, conn, m.stream, c.Configs[member].ServerName)
+			select {
+			case <-asked.C:
+			case <-ctx.Done():
+				t.Fatalf("%s doesn't come to lead: %s", c.Configs[member].ServerName, m.held(t))
+			}
+		}
+	}
+	// BACK GIVES THE LEAD AWAY where it finds a fuller one: just as it starts itself, which fills it again, or as the other one does,
+	// which then took on a whole copy. Either way it all goes once more.
+	for range 5 {
+		c.StopMember(back)
+		if brokertest.HasBlock(t, dir, m.stream, m.lost) {
+			if err := shortcopy.Forget(dir); err != nil {
+				t.Fatal(err)
+			}
+			brokertest.LoseBlock(t, dir, m.stream, m.lost)
+		}
+		c.restartServer(t, back)
+		leads(back)
+		c.StopMember(back) // Its log begins at its own state after that.
+		c.restartServer(t, back)
+		leads(back)
+		c.restartServer(t, other)
+		dropped := m.drops(t, other)
+		t.Logf("the other one started beside %s, and dropped what that lacks: %v", m.held(t), dropped)
+		if dropped {
+			return m, leads
+		}
+		c.StopMember(other)
+	}
+	t.Fatalf("the other one never drops what its leader lacks: %s", m.held(t))
+	return nil, nil
+}
+
+// drops waits for member's copy to drop the block that one lost, and is whether it did within half a minute of its start.
+func (m *usedMail) drops(t *testing.T, member int) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	looks := time.NewTicker(100 * time.Millisecond) //fixedwait:liveness how often the files are looked at
+	defer looks.Stop()
+	for brokertest.HasBlock(t, m.c.Configs[member].StoreDir, m.stream, m.lost) {
+		select {
+		case <-looks.C:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
+// TWO COPIES THAT ARE SHORT ALIKE VOUCH FOR NEITHER. A member that starts beside a short leader drops what that one lacks, however
+// cleanly it had stopped, so the two are alike from then on. For as long as the third alone has everything, neither may be told that
+// the other is whole. AND NOTHING IS LOST IN THE END: whoever restarts the one that both alarms name, until none is left, has every
+// letter in all three again. Here the other short one leads at the first restart, which then heals nothing.
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
+//
+// Mutation: have a member's copy vouch from its clean start on.
+func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
+	const whole, back, other = 0, 1, 2
+	m, leads := twoShort(t, back, other)
+	c := m.c
+	m.neverWhole(t, other, back)
+
+	m.heavy.Store(false)
+	clients := make([]*js.Queue, len(c.Servers))
+	refills := func(member int) {
+		clients[member] = c.Client(t, member)
+		clients[member].RefillShortCopies(t.Context())
+	}
+	for i := range c.Servers {
+		refills(i)
+	}
+	said := make([]string, len(c.Servers)) // What each alarm says.
+	alarms := func() {
+		for member, asks := range clients {
+			said[member] = ""
+			for _, short := range asks.ShortCopies() {
+				if short.Stream == m.stream {
+					said[member] = short.Refill
+				}
+			}
+			// ITS START BESIDE A SHORT LEADER would cost the last whole copy.
+			if strings.Contains(said[member], "restart member "+c.Configs[whole].ServerName) {
+				t.Fatalf("%s has the one restarted that alone holds everything: %q; %s", c.Configs[member].ServerName, said[member], m.held(t))
+			}
+		}
+	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("the alarms at the end: %q; %s", said, m.held(t))
+		}
+	}()
+	restarts, due := 0, true // Whether they stopped naming one since the last restart.
+	eventually(t, 8*time.Minute, "the restarts that the alarms ask for to end them", func() bool {
+		alarms()
+		named := slices.IndexFunc(c.Configs, func(cfg js.Config) bool {
+			names := "have short copies: restart member " + cfg.ServerName
+			return strings.Contains(said[back], names) && strings.Contains(said[other], names)
+		})
+		if named < 0 {
+			due = true
+			return said[whole]+said[back]+said[other] == "" && m.allWhole(t)
+		}
+		if !due {
+			return false
+		}
+		due = false
+		if restarts++; restarts == 1 {
+			leads(other) // It lacks the same, so this restart heals nothing.
+		}
+		t.Logf("both alarms name %s, which is restarted", c.Configs[named].ServerName)
+		c.StopMember(named)
+		c.restartServer(t, named)
+		refills(named)
+		return false
+	})
+	if restarts < 2 {
+		t.Error("one restart ended them, so the full one led at the first")
+	}
+	_, api := memberAPI(t, c, whole)
+	for i := range c.Servers {
+		leads(i)
+		made, err := api.Stream(t.Context(), m.stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := made.Info(t.Context(), jetstream.WithSubjectFilter(m.stream+".waits"))
+		if err != nil || info.State.Subjects[m.stream+".waits"] != uint64(m.waiting) {
+			t.Errorf("%s holds %d letters that wait (%v), want all %d", c.Configs[i].ServerName, info.State.Subjects[m.stream+".waits"], err, m.waiting)
+		}
 	}
 }
