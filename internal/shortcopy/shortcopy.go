@@ -1206,7 +1206,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 		l.Unlikely = true
 		r.lacked[p] = l
 	}
-	if _, doubt := r.cut[pair{p.stream, fullest.member}]; is == copyLacking || is == copyWhole && looks.whole() && fullest.member != p.member && !doubt && !r.mailbox(p) {
+	if _, noted := r.cut[pair{p.stream, fullest.member}]; is == copyLacking || is == copyWhole && looks.whole() && fullest.member != p.member && !noted && !r.mailbox(p) {
 		delete(r.cut, p)
 	}
 	if _, noted := r.cut[p]; is == copyWhole && was != copyWhole && !noted && r.mailbox(p) && !r.metEnough(p.stream, p.member) {
