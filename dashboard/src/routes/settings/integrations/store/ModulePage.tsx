@@ -8,7 +8,7 @@ import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
-import { renderMarkdown } from "~/lib/markdown.ts";
+import { renderMarkdown, withoutTitle } from "~/lib/markdown.ts";
 import { fmtCivilDay, listed as joined } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
@@ -126,7 +126,9 @@ export function ModulePage({
       )}
       {saved && <Nodes write={saved.write} onReady={onReady} />}
       <div className="int-module">
-        <div className="prose md">{renderMarkdown(shown.readme, { headingsFrom: 3 })}</div>
+        <div className="prose md">
+          {renderMarkdown(withoutTitle(shown.readme, shown.title), { headingsFrom: 3 })}
+        </div>
         <DescriptionList className="int-module-facts" items={facts} />
       </div>
       {version && !asksNothing(version.asks) && (

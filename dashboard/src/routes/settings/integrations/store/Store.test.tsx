@@ -401,6 +401,17 @@ test("a search that finds nothing shows everything there is", async () => {
   expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
 });
 
+// AN APP'S NAME STANDS ONCE ON ITS PAGE: a README opens on it, and so does the page. A first
+// heading that says something else is the README's own. Mutation: draw the README as it came.
+test("an app's page leaves out the README's own title", async () => {
+  await open(PAGE, {
+    shelf: { ...SHELF, modules: [{ ...LISTED, readme: "# Stripe\n\nIt charges.\n\n## Set up" }] },
+  });
+  expect(await screen.findByText("It charges.")).toBeTruthy();
+  expect(screen.getAllByRole("heading", { name: "Stripe" })).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Set up" }).tagName).toBe("H3");
+});
+
 // WHAT IT IS FOR is said before what it may do. Mutation: leave the summary out.
 test("an install says what the module is for above what it asks", async () => {
   await open(PAGE);
