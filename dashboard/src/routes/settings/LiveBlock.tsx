@@ -7,7 +7,7 @@
  * values of the fields it is drawn from, each held to its own rule first.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, CodeBlock } from "@crewlethq/ui";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
@@ -78,6 +78,7 @@ export function LiveBlock({
   field,
   called,
   view,
+  again,
   typed,
   to,
   onRefused,
@@ -87,6 +88,8 @@ export function LiveBlock({
   /** What the form calls it, as a sentence names it: "setup script", "public key". */
   called: string;
   view: SetupPublicView;
+  /** That the block has to be used again, said above it and only where there is one. */
+  again?: ReactNode;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
   /** What a connection not made yet is to, as the form has it. */
@@ -160,5 +163,10 @@ export function LiveBlock({
       </Callout>
     );
   }
-  return <CodeBlock code={drawn.view.text} language={drawn.view.language} wrap={false} />;
+  return (
+    <>
+      {again}
+      <CodeBlock code={drawn.view.text} language={drawn.view.language} wrap={false} />
+    </>
+  );
 }

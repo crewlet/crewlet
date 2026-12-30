@@ -1723,28 +1723,29 @@ export function SetupForm({
     if (shown.live) {
       const called = midSentence(r.label);
       return (
-        <>
-          {changed.length > 0 && printed?.present && (
-            <Callout variant="warning" title={`The ${called} changed`} live="polite">
-              {`You changed ${listed(changed)}. ` +
-                (SCRIPTS.has(shown.language)
-                  ? `Run the new ${called}, then paste its new last line into ${printed.label}.`
-                  : `Paste the new ${called} at ${section.name}, then check ${printed.label}.`)}
-            </Callout>
-          )}
-          <LiveBlock
-            kind={section.tool.key}
-            field={r.field}
-            called={called}
-            view={shown}
-            typed={typedIn(section, shown.drawn_from ?? [])}
-            to={to}
-            onRefused={(field, said) => {
-              const at = own.find((o) => o.field === field);
-              if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
-            }}
-          />
-        </>
+        <LiveBlock
+          kind={section.tool.key}
+          field={r.field}
+          called={called}
+          view={shown}
+          again={
+            changed.length > 0 &&
+            printed?.present && (
+              <Callout variant="warning" title={`The ${called} changed`} live="polite">
+                {`You changed ${listed(changed)}. ` +
+                  (SCRIPTS.has(shown.language)
+                    ? `Run the new ${called}, then paste its new last line into ${printed.label}.`
+                    : `Paste the new ${called} at ${section.name}, then check ${printed.label}.`)}
+              </Callout>
+            )
+          }
+          typed={typedIn(section, shown.drawn_from ?? [])}
+          to={to}
+          onRefused={(field, said) => {
+            const at = own.find((o) => o.field === field);
+            if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
+          }}
+        />
       );
     }
     if (changed.length > 0) {

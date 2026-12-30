@@ -336,6 +336,57 @@ test.each([
   expect(screen.getByText(said)).toBeTruthy();
 });
 
+// NOBODY IS SENT TO RUN WHAT ISN'T THERE: with the answer emptied there is no script, and
+// only what it waits for is said. Mutation: say that it changed whether or not there is one.
+test("a script that waits for an answer is not said to have changed", async () => {
+  const script = { text: "trust", language: "sh", drawn_from: ["slug"], live: true };
+  stubFetch((_, init) =>
+    engineJson(
+      String(init?.body).includes('"acme"')
+        ? { public: script }
+        : { needs: "Type the Short name first." },
+      200,
+    ),
+  );
+  const asked = { config_path: "a.slug", connect: true, present: true };
+  const slug = req({ ...asked, field: "slug", label: "Short name", value: "acm" });
+  const key = req({
+    ...asked,
+    field: "authority",
+    label: "Setup script",
+    kind: "secret",
+    mintable: true,
+    public: script,
+  });
+  const anchor = req({
+    ...asked,
+    field: "anchor",
+    label: "Trust anchor",
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Short name/);
+  fireEvent.change(box, { target: { value: "" } });
+  await eventually(() => expect(screen.getByText("Type the Short name first.")).toBeTruthy());
+  expect(screen.queryByText("The setup script changed")).toBeNull();
+  fireEvent.change(box, { target: { value: "acme" } });
+  await eventually(() => expect(screen.getByText("The setup script changed")).toBeTruthy());
+  expect(screen.queryByText("Type the Short name first.")).toBeNull();
+});
+
 // A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
 // Save. Mutation: put the mark among the errors that a save left.
 test("a value in the wrong form is not counted among the answers not filled in", () => {
