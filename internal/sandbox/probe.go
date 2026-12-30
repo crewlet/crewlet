@@ -1,11 +1,10 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -18,7 +17,8 @@ import (
 //   - both local cells: this engine's id reads ([EngineID]);
 //   - direct: [BoxRoot] is writable;
 //   - container: the runtime resolves on PATH ([ResolveContainerRuntime]) and
-//     its daemon answers a version read within [CellProbeBudget].
+//     its daemon answers a version read within [CellProbeBudget], asked as the
+//     backend asks it everything ([containerCLI.command]).
 //
 // A probe never makes a box; every refusal names the one thing to do.
 
@@ -84,8 +84,9 @@ func writable(dir string) error {
 }
 
 // ProbeContainer probes the container cell: the runtime the backend would
-// drive, and its daemon's answer to a version read.
-func ProbeContainer(ctx context.Context, runtime string, engine EngineID) CellProbe {
+// drive, with the variables declared for it ([LocalOptions.RuntimeEnv]), and
+// its daemon's answer to a version read.
+func ProbeContainer(ctx context.Context, runtime string, declared map[string]string, engine EngineID) CellProbe {
 	if _, err := engine.id(); err != nil {
 		return unknownEngine(err)
 	}
@@ -94,7 +95,7 @@ func ProbeContainer(ctx context.Context, runtime string, engine EngineID) CellPr
 		return CellProbe{Detail: err.Error(),
 			Fix: "Install Docker or Podman on this node and restart the engine: PATH is read at start"}
 	}
-	return probeRuntime(ctx, path, CellProbeBudget)
+	return probeRuntime(ctx, containerCLI{path: path, declared: declared}, CellProbeBudget)
 }
 
 // kubeCell is the kubernetes cell, its homes kept ([KubeHomes]) or not.
@@ -124,39 +125,33 @@ func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 	return CellProbe{Ready: true, Detail: "the Kubernetes API answers for namespace " + boxes.opts.Namespace}
 }
 
-// probeRuntime asks the runtime at path for its daemon's version within budget.
-func probeRuntime(ctx context.Context, path string, budget time.Duration) CellProbe {
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "version", "--format", "{{.Server.Version}}")
-	// A forked helper holding the output open would outlast the budget;
-	// WaitDelay ends the read with the context.
-	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	answer := strings.TrimSpace(string(out))
+// probeRuntime asks cli's runtime for its daemon's version within budget.
+func probeRuntime(ctx context.Context, cli containerCLI, budget time.Duration) CellProbe {
+	got, err := runHost(ctx, cli.command(budget, "version", "--format", "{{.Server.Version}}"))
+	answer := strings.TrimSpace(got.Stdout)
 	switch {
-	case ctx.Err() != nil:
-		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", path, budget),
+	case got.ExitCode == exitTimedOut:
+		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.path, budget),
 			Fix: "Start the container daemon on this node, or check that the engine's user may reach it"}
-	case err != nil || answer == "":
-		return CellProbe{Detail: fmt.Sprintf("%s version: %s", path, firstLineOf(answer, err)),
+	case err != nil || got.ExitCode != 0 || answer == "":
+		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.path, whyNoAnswer(got, err)),
 			Fix: "Start the container daemon on this node, or check that the engine's user may reach it"}
 	}
 	name := "Docker"
-	if strings.Contains(filepath.Base(path), "podman") {
+	if cli.podman() {
 		name = "Podman"
 	}
 	return CellProbe{Ready: true, Detail: name + " " + answer}
 }
 
-// firstLineOf is a command's first line of output, or its error where it said
-// nothing.
-func firstLineOf(out string, err error) string {
-	if line, _, _ := strings.Cut(out, "\n"); strings.TrimSpace(line) != "" {
-		return strings.TrimSpace(line)
-	}
+// whyNoAnswer is why a command gave no answer: that it could not run, else the
+// first line it said, else its exit.
+func whyNoAnswer(got ExecResult, err error) string {
 	if err != nil {
 		return err.Error()
 	}
-	return "no answer"
+	said := cmp.Or(strings.TrimSpace(got.Stderr), strings.TrimSpace(got.Stdout),
+		fmt.Sprintf("exit %d and no answer", got.ExitCode))
+	line, _, _ := strings.Cut(said, "\n")
+	return strings.TrimSpace(line)
 }

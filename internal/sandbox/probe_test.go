@@ -46,7 +46,7 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 			t.Parallel()
 			path := scriptedRuntime(t, "docker", tc.script)
 			probed := make(chan CellProbe, 1)
-			go func() { probed <- probeRuntime(t.Context(), path, tc.budget) }()
+			go func() { probed <- probeRuntime(t.Context(), containerCLI{path: path}, tc.budget) }()
 			var got CellProbe
 			select {
 			case got = <-probed:
@@ -68,9 +68,27 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 // engine restarts.
 func TestAMissingRuntimeIsNotReady(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	got := ProbeContainer(t.Context(), "docker", nil)
+	got := ProbeContainer(t.Context(), "docker", nil, nil)
 	if got.Ready || !strings.Contains(got.Fix, "restart the engine") {
 		t.Fatalf("probe = %+v, want not ready, saying to restart after installing", got)
+	}
+}
+
+// THE PROBE ASKS THE RUNTIME AS THE CELL'S BACKEND DOES, with the runtime's own
+// settings and what the operator declared for it: a daemon that a declared variable
+// alone reaches is as ready as a box there starts. Nothing else of the engine's
+// environment, which holds its secrets, reaches the runtime.
+//
+// Mutations, each red: start it as os/exec does with no environment set; leave out
+// what is declared.
+func TestTheProbeAsksTheRuntimeAsItsBackendDoes(t *testing.T) {
+	docker := scriptedRuntime(t, "docker", `echo "at $DOCKER_HOST with $DECLARED_FOR_IT and ${CREWLET_TEST_KEY-no key}"`)
+	t.Setenv("PATH", filepath.Dir(docker))
+	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
+	t.Setenv("DOCKER_HOST", "tcp://docker.example.com:2376")
+	got := ProbeContainer(t.Context(), "docker", map[string]string{"DECLARED_FOR_IT": "a role"}, nil)
+	if want := "Docker at tcp://docker.example.com:2376 with a role and no key"; !got.Ready || got.Detail != want {
+		t.Fatalf("probe = %+v, want ready, saying %q", got, want)
 	}
 }
 

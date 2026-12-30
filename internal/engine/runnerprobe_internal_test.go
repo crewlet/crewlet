@@ -24,7 +24,7 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 
 	// NONE, AND ONE WRITTEN EMPTY, which configures no box either.
 	for _, spec := range []*config.SandboxProvider{nil, {}} {
-		got := probeCells(t.Context(), spec, nil, nil, now)
+		got := probeCells(t.Context(), spec, nil, nil, nil, now)
 		for name, cell := range map[string]coord.RunnerCell{
 			"direct": got.Direct, "container": got.Container, "kubernetes": got.Kubernetes,
 		} {
@@ -41,7 +41,7 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 	}
 
 	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir()}}
-	got := probeCells(t.Context(), declared, nil, nil, now)
+	got := probeCells(t.Context(), declared, nil, nil, nil, now)
 	if got.Direct.State != coord.RunnerReady {
 		t.Errorf("direct with a writable state dir = %+v, want ready", got.Direct)
 	}
@@ -56,10 +56,28 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 		t.Errorf("kubernetes beside a local block alone = %+v, want unconfigured, naming its block", got.Kubernetes)
 	}
 
-	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, nil, now)
+	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, nil, nil, now)
 	if fake.Direct.State != coord.RunnerReady || fake.Container.State != coord.RunnerReady ||
 		fake.Kubernetes.State != coord.RunnerReady {
 		t.Errorf("the fake catalogue = %+v, want every cell ready", fake)
+	}
+}
+
+// A CONTAINER RUNTIME IS PROBED WITH THE runtime_env ITS BACKEND WOULD HAND IT, its
+// references resolved: a daemon reached with a declared variable is ready.
+//
+// Mutation: leave runtime_env out, or hand its reference on as it is written, and the
+// daemon does not answer.
+func TestTheContainerRuntimeIsProbedWithWhatIsDeclaredForIt(t *testing.T) {
+	bin := t.TempDir()
+	writeTool(t, bin, "docker", `[ "$SSH_AUTH_SOCK" = /run/agent.sock ] && echo 24.0.7`)
+	t.Setenv("PATH", bin)
+	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir(), Runtime: "docker",
+		Image: "example.com/box:1", RuntimeEnv: map[string]string{"SSH_AUTH_SOCK": "${AGENT_SOCKET}"}}}
+	env := config.NewResolver(config.MapSource{"AGENT_SOCKET": "/run/agent.sock"})
+	got := probeCells(t.Context(), declared, env, nil, nil, time.Now().UTC()).Container
+	if got.State != coord.RunnerReady || got.Detail != "Docker 24.0.7" {
+		t.Errorf("container = %+v, want its daemon's answer", got)
 	}
 }
 
