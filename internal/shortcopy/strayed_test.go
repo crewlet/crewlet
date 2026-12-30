@@ -112,7 +112,7 @@ func TestAnOrdinaryRestartSetsNothingAside(t *testing.T) {
 				return m
 			},
 			"the leader, after a look that found a copy to lack something": func(m *mender) *mender {
-				m.w.record.strays(pair{"S", idOf("c")}, true)
+				m.w.record.strays(pair{"S", idOf("c")}, true, noon)
 				looks(t, m, map[string]streamCopy{"S": m.w.record.own["S"]}, nil, noon.Add(lookEvery), noon.Add(2*lookEvery))
 				startsAs("b", run{server: "b2", after: "b1"})(m)
 				return m
@@ -751,8 +751,8 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 			r.before = copies(mail("a", 1000), false)
 			r.look(r.before, copies(mail("b", 990), true), time.Now().Add(-20*time.Second))
 		}, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
-		"one was found to lack something":     {is: func(r *record) { r.strays(b, true) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
-		"nobody could tell what a look found": {is: func(r *record) { r.strays(b, false) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"one was found to lack something":     {is: func(r *record) { r.strays(b, true, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"nobody could tell what a look found": {is: func(r *record) { r.strays(b, false, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())

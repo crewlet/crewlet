@@ -337,7 +337,8 @@ func (w *Watch) marks(now time.Time) {
 	r.givesUp(now)
 	for _, stream := range k.sets.Streams() {
 		of, _ := k.sets.Of(stream)
-		short, strayed := r.strayed[stream]
+		shown, strayed := r.strayed[stream]
+		short := !shown.IsZero()
 		for p, d := range r.differs {
 			_, tell := d.told()
 			short = short || p.stream == stream && tell
@@ -405,9 +406,12 @@ func (r *record) parts(p pair, member peerID, now time.Time) {
 }
 
 // strays ends that look at p's copy with one of the two in doubt: whoever leads steps over what its member's copy lacks, and once the
-// others dropped that too no look tells it. short is whether the look showed that one of them lacks something.
-func (r *record) strays(p pair, short bool) {
-	r.strayed[p.stream] = r.strayed[p.stream] || short
+// others dropped that too no look tells it. short is whether the look showed, at now, that one of them lacks something.
+func (r *record) strays(p pair, short bool, now time.Time) {
+	if !short {
+		now = r.strayed[p.stream]
+	}
+	r.strayed[p.stream] = now
 	delete(r.parted, p)
 }
 
@@ -422,7 +426,7 @@ func (r *record) levels(p pair, alike, read bool, now time.Time) {
 	case !open:
 		return
 	case d.server != r.said[p.member].server, short:
-		r.strays(p, short)
+		r.strays(p, short, now)
 		return
 	case !alike:
 		r.parted[p] = d
@@ -448,7 +452,7 @@ func (r *record) levelling(p pair, now time.Time) bool {
 func (r *record) leads(stream string, member peerID) {
 	for p, d := range r.parted {
 		if p.stream == stream && slices.Contains(d.fewer, member) {
-			r.strays(p, false)
+			r.strays(p, false, time.Time{})
 		}
 	}
 }
@@ -459,7 +463,7 @@ func (r *record) leads(stream string, member peerID) {
 func (r *record) givesUp(now time.Time) {
 	for p, d := range r.parted {
 		if now.Sub(d.at) > closeFor+closeGap {
-			r.strays(p, r.shorter[p].stands())
+			r.strays(p, r.shorter[p].stands(), now)
 		}
 	}
 }
@@ -600,7 +604,8 @@ func (c wholeCopy) named() bool { return c.held && len(c.members) > 1 }
 // AND AT TWO LOOKS A MINUTE APART, each by its own answers ([freshFor]), with no start of any server in between and none
 // cut off. What a set is renewed as is what the next look judges by ([wholes.accounted]), so a short copy that is called whole
 // once, as one just started may be, has everybody throw away what the server then drops. A look in between that can't tell
-// changes nothing, since a mailbox that is read counts as whole at one look in five. One that says a copy is short begins anew.
+// changes nothing, since a mailbox that is read counts as whole at one look in five. ONE THAT SHOWS A LOSS BEGINS ANEW, by answers
+// from after it. Of a mailbox's short copy the counts say no more than that they can't tell, so that is noted ([record.strays]).
 func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now time.Time) map[string]wholeCopy {
 	out := map[string]wholeCopy{}
 	streams := slices.Sorted(maps.Keys(own))
@@ -623,7 +628,7 @@ func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now t
 		}
 		runs := r.runsOf(leader.members)
 		first, seen := k.first[stream]
-		if !seen || !maps.Equal(first.runs, runs) {
+		if !seen || !maps.Equal(first.runs, runs) || !first.at.After(r.strayed[stream].Add(freshFor)) {
 			k.first[stream] = firstWhole{at: now, runs: runs}
 			continue
 		}

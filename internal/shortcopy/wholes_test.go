@@ -254,7 +254,7 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 				})
 			}},
 		"a mailbox where nothing waited, though a copy was found short": {is: func(c *streamCopy) { c.dropsOnAcks, c.msgs, c.first = true, 0, 201 },
-			change: func(m *mender) { m.w.record.strays(pair{"S", idOf("c")}, true) }},
+			change: func(m *mender) { m.w.record.strays(pair{"S", idOf("c")}, true, noon) }},
 		"a mailbox, by a run of this member that is new": {is: mailbox, kept: true, change: func(m *mender) { m.w.wholes = wholes{} }},
 	} {
 		m, own, storeDir, msgs := wholeSince(t, c.is)
@@ -595,10 +595,11 @@ func asideAs(t *testing.T, storeDir, stream string, became outcome, blocks map[s
 
 // ONE LOOK THAT CALLS A SHORT COPY WHOLE STARTS NOTHING: what a set is renewed as is what the next look judges by, so once the wrong
 // one has the short copy's new start in it, whatever its leader has the server drop later counts as accounted for. That takes two
-// whole looks a minute apart, with nobody started, cut off or found short in between.
+// whole looks a minute apart, with nobody started, cut off or found short in between. A MAILBOX'S SHORT COPY IS ONE THAT NO COUNT
+// CALLS SHORT, so there a look that shows the loss begins them anew, and one by answers from before it isn't the first.
 //
 // Mutation: renew at the first whole look; count from one before a member's start, or before it was cut off, or from a wrong one
-// though a copy was found short since; or have a look that can't tell begin anew.
+// though a copy was found short or a loss shown since, or by answers from before that; or have a look that can't tell begin anew.
 func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
 	t.Parallel()
 	const c = "c"
@@ -615,6 +616,22 @@ func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
 	word := func(is fullness) func(m *mender) {
 		return func(m *mender) { m.w.record.weighed(pair{"S", idOf(c)}, is, lack{}) }
 	}
+	// The look at c's copy, which held fewer, ends so long after noon: behind one entry it lacks something, or nobody could tell in time.
+	ends := func(after time.Duration, shown bool) func(m *mender) {
+		return func(m *mender) {
+			r, p, now := m.w.record, pair{"S", idOf(c)}, noon.Add(after)
+			if shown {
+				r.parts(p, p.member, now)
+				r.levels(p, false, false, now)
+			} else {
+				r.parts(p, p.member, now.Add(-closeFor-2*closeGap))
+				r.givesUp(now)
+			}
+			if _, strayed := r.strayed["S"]; !strayed || r.saysShort("S") {
+				t.Errorf("premise: the look is over %t, and a count calls the copy short %t", strayed, r.saysShort("S"))
+			}
+		}
+	}
 	type step struct {
 		after   time.Duration // Of noon, when the set was renewed last.
 		says    func(member string, said *report)
@@ -630,6 +647,11 @@ func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
 			{after: 2 * lookEvery, change: word(copyWhole)}, {after: 3*lookEvery - relookEvery}, {after: 3 * lookEvery, renewed: true}},
 		"nobody can tell in between": {{after: lookEvery, says: started}, {after: lookEvery + relookEvery, change: word(copyUnseen)},
 			{after: 2 * lookEvery, change: word(copyWhole), renewed: true}},
+		"a loss shown in between": {{after: lookEvery / 2, change: ends(lookEvery/2, true)}, {after: lookEvery},
+			{after: 2*lookEvery - relookEvery}, {after: 2 * lookEvery, renewed: true}},
+		"a loss shown after the first one's answers": {{after: relookEvery, change: ends(0, true)},
+			{after: lookEvery + relookEvery}, {after: 2*lookEvery + relookEvery, renewed: true}},
+		"a look in between given up": {{after: lookEvery / 2, change: ends(lookEvery/2, false)}, {after: lookEvery, renewed: true}},
 	} {
 		m, own, _, _ := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks = true })
 		for _, s := range steps {
