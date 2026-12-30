@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -24,6 +25,11 @@ type Source interface {
 	// which records and retires nothing.
 	Collect(ctx context.Context, in Input) (Read, error)
 }
+
+// ErrLeaving is a source whose integration is being disconnected, from
+// [Source.Collect]: nothing is read, and its standing stays as it was until the
+// company no longer connects it.
+var ErrLeaving = errors.New("collect: its integration is being disconnected")
 
 // Optional is a source a company turns on apart from its integration, because
 // it reads under an identity the company adds by choice. Off, it is

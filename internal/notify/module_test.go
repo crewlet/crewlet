@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -933,6 +935,31 @@ func TestTheAgentsAccountsAreSaidWhole(t *testing.T) {
 	m.reg.SetAccounts(notify.Accounts{"tracker": {}})
 	woke, _ := m.send(t, comment(7, "u-x", "@ana look"))
 	wantWoken(t, "a comment naming the account that nobody has any more", woke)
+}
+
+// ALL THAT IS KNOWN OF AN ACCOUNT REACHES WHOEVER ASKS FOR THE AGENTS: a program that looks with
+// their accounts is given those that are on there.
+//
+// Mutation: keep an account's name and ids alone.
+func TestAllThatIsKnownOfAnAccountIsPassedOn(t *testing.T) {
+	r := registry(t)
+	r.SetAccounts(notify.Accounts{"desk": {
+		"backend-engineer": {IDs: []string{"1"}, Name: "ana", On: true},
+		"engineering-lead": {IDs: []string{"1", "2"}, Name: "lee", Lost: true},
+	}})
+	agents, read := r.AgentsOn("desk")
+	got := map[string]deliver.Agent{}
+	for _, a := range agents {
+		if len(a.IDs) > 0 {
+			got[a.Handle] = a
+		}
+	}
+	if want := map[string]deliver.Agent{
+		"backend-engineer": {Handle: "backend-engineer", IDs: []string{"1"}, Name: "ana", On: true},
+		"engineering-lead": {Handle: "engineering-lead", IDs: []string{"2"}, Name: "lee", Lost: true},
+	}; !read || !reflect.DeepEqual(got, want) {
+		t.Errorf("the agents there are %+v (%t), want %+v", got, read, want)
+	}
 }
 
 // NOTHING IS ROUTED BEFORE THIS NODE READ WHO THE AGENTS ARE: it goes back to the

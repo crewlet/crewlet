@@ -416,6 +416,7 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 		s := installed(t, "")
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
 		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs"
+		s.vault.values["MODULE_DESK__TEAM"] = "Acme"
 		return s
 	}
 	orphans := func(res *httptest.ResponseRecorder) []string {
@@ -442,6 +443,13 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 	res = s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if got := orphans(res); res.Code != http.StatusOK || !slices.Equal(got, []string{"MODULE_DESK__KEY", "MODULE_DESK__SIGNING_SECRET"}) {
 		t.Errorf("a forced disconnect answered %d and names %q", res.Code, got)
+	}
+	// What a check found is no credential, so it goes rather than staying for nobody.
+	if _, there := s.vault.get("MODULE_DESK__TEAM"); there {
+		t.Error("the value a check found stays after a forced disconnect")
+	}
+	if _, there := s.vault.get("MODULE_DESK__SIGNING_SECRET"); !there {
+		t.Error("a secret is deleted, which somebody has to revoke at the app first")
 	}
 	if s.block(t, "desk") != nil {
 		t.Error("the block is still there")
@@ -959,7 +967,7 @@ func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
 //
 // Mutations: say of the form what a module without a required reach has it say; have
 // [configWriter.CheckSeat] take every seat; set aside before the writer runs; answer the
-// problem's Message.
+// problem's Message; speak of the document beside it.
 func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
 	t.Parallel()
 	const token, past = "MODULE_ROBOTS__TOKEN__CTO", "MODULE_ROBOTS__RETIRED__CTO"
@@ -986,7 +994,7 @@ func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
 	res := save()
 	body := decode(t, res)
 	if want := "Choose at least one project for CTO at Acme Robots first: an agent turned on with none can reach nothing there."; res.Code != http.StatusBadRequest ||
-		body["error"] != "validation_error" || body["detail"] != want || body["wrote_secrets"] != nil {
+		body["error"] != "validation_error" || body["detail"] != want || body["hint"] != nil || body["wrote_secrets"] != nil {
 		t.Errorf("the save answered %d: %s", res.Code, res.Body)
 	}
 	if held, _ := s.vault.get(token); held != "pat-1" {

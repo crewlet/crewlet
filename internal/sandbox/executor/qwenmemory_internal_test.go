@@ -813,10 +813,10 @@ func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req s
 // next launch restores and takes there. Of two, the one a measured rule names
 // is the seat's; where neither or both are, none is ([qwenStatedProjects]).
 //
-// Mutations, each red: drop the row's Stated; restore a keyed scope at both
-// places; refuse two one rule singles out, or take one of two rules both name;
-// judge the stated place under the home; name the launch's own as another key;
-// count the restore as the run's write; pass over a linked place; count a stray.
+// Mutations, each red: drop the row's Stated; restore a keyed scope at both places;
+// refuse two one rule singles out, or take one of two rules both name; judge the stated
+// place under the home; name the launch's own as another key; count the restore as the
+// run's write, by its time or the home's path in it; pass over a linked place; count a stray.
 func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -863,7 +863,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			setQwenRelease(t, paths, tc.printed)
 			stored := qwenProjects + "/" + memoryKeyToken + "/memory/"
 			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-				{Path: stored + "deploys.md", Content: "Fridays\n"}}}
+				{Path: stored + "deploys.md", Content: "Fridays\n"},
+				{Path: stored + "home.md", Content: "read ${BOX_HOME}/a.md\n"}}}
 			req := sandbox.RunRequest{Memory: mem}
 			qwenLaunch(t, r, box, paths, req)
 			if tc.updated != "" {
@@ -949,7 +950,7 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			}
 			for _, f := range mem.Files {
 				at := filepath.Join(paths.Home, qwenProjects, dirs[0], "memory", path.Base(f.Path))
-				if got, err := os.ReadFile(at); err != nil || string(got) != f.Content {
+				if got, err := os.ReadFile(at); err != nil || string(got) != inBox(paths, f.Content) {
 					t.Errorf("%s reads %q (%v), want the seat's %q", at, got, err, f.Content)
 				}
 			}

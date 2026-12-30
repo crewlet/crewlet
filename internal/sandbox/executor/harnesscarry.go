@@ -2270,7 +2270,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if len(row.Layered) > 0 {
 		rec.Own = r.launchOwn(ctx, req, paths, placing)
 	}
-	r.parted(ctx, row, delivered, &rec)
+	r.parted(ctx, paths, row, delivered, &rec)
 	for p, content := range delivered.files {
 		if _, parted := rec.Under[p]; !parted {
 			rec.Delivered[p] = executorkeep.FileDigest(content)
@@ -2366,9 +2366,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		if whole, layered := laid[f.Path]; layered {
 			content = whole
 		}
+		// AS THE BOX HOLDS IT before an index is cut, whose harness counts what it reads.
+		content = paths.laid(content)
 		if more, ok := row.moreFor(f.Path); ok && !rec.delivers(more) {
 			var rest string
-			if content, rest = executorkeep.CutClaudeIndex(f.Content); rest != "" {
+			if content, rest = executorkeep.CutClaudeIndex(content); rest != "" {
 				at := path.Join(path.Dir(boxPaths[i]), path.Base(more))
 				if err = box.WriteFile(ctx, at, []byte(rest)); err != nil {
 					return "", fmt.Errorf("executor: restoring the rest of the seat's memory index %q: %w", f.Path, err)
@@ -3091,7 +3093,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			return true, not(was.Digest)
 		}
 		base, ok := rec.Base[p]
-		ok = ok && own.files[p]
+		content, ok = paths.kept(content), ok && own.files[p]
 		return ok, ok && not(base.Digest)
 	}
 	// leave names p, a file of the seat's the take cannot keep, for why; a
@@ -3160,7 +3162,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		nameEntry(left)
 	}
 	formats := executorkeep.BuiltinFormats()
-	secrets := newScrubber(scrub)
+	secrets := newScrubber(paths.scrubbed(scrub))
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
 		if left, changed := theirs(p); left {
@@ -3175,7 +3177,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if shadowing[p] {
 			// One the launch restored is the run's only once changed: named
 			// untouched, it would hold the seat's removals at every take.
-			if base, had := rec.Base[p]; !had || base.Digest != executorkeep.FileDigest(content) {
+			if base, had := rec.Base[p]; !had || base.Digest != executorkeep.FileDigest(paths.kept(content)) {
 				name(p, executorkeep.LeftDelivered)
 			}
 			continue
@@ -3205,7 +3207,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			leave(p, executorkeep.LeftHoldsSecret)
 			continue
 		}
-		content = scrubbed
+		content = paths.kept(scrubbed)
 		base, had := rec.Base[p]
 		digest := executorkeep.FileDigest(content)
 		switch {

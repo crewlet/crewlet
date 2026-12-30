@@ -110,6 +110,10 @@
 // the change removed or left out ([Index]'s Refers, [Unlink]), so no line
 // names a file the seat does not keep.
 //
+// A TEXT IS KEPT NAMING ITS BOX'S HOME [BoxHome], never by the path, which a direct
+// box's has for itself: a take and a save write it so ([WithoutHome]), and whatever
+// gives a box a kept text names that box's there ([WithHome]). Why: ADR-0211.
+//
 // CLAUDE CODE'S INDEX IS LAID FOR ITS RUN AND STORED IN ITS OWN ORDER: the
 // harness loads the index's first lines alone, so a launch orders them by the
 // project each note's header names ([OrderClaudeIndex], [NoteProjects]) and

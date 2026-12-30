@@ -185,8 +185,9 @@ type Options struct {
 // ErrNobody is that no agent is on whose account a program could look with.
 var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
 
-// ErrUnread is that agents are on whose accounts it could look with, and none was read yet.
-var ErrUnread = errors.New("no account of an agent that is on there could be read")
+// ErrUnread is that agents are on whose accounts it could look with, and none can be used now:
+// this node has read none yet, or each was turned off there.
+var ErrUnread = errors.New("no account of an agent that is on there can be used now")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {

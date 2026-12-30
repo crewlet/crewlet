@@ -69,7 +69,8 @@ type State struct {
 	Outcome Outcome `json:"outcome"`
 
 	// Attempts counts consecutive passes that did not settle, and is what
-	// the backoff is computed from. Reset the moment one does.
+	// the backoff is computed from. Reset the moment one does. A pass that
+	// somebody asked for before one was due is not counted ([State.paced]).
 	Attempts int `json:"attempts"`
 
 	// LastError is the fault from the last pass that returned one, cleared
@@ -394,14 +395,10 @@ type Store interface {
 // the row is removed; a status for a surface nobody configured would describe
 // a gone integration in the fleet view.
 //
-// The caller sets NextAttemptAt, through [Schedule.Next]: the cadence is the
-// loop's business and a pass run by hand does not change it.
+// The caller says how long [Schedule.Next] waits from here, through [State.Again]: the
+// cadence is the loop's business, and a pass run by hand does not lengthen it ([State.paced]).
 func Observe(state State, kind Kind, findings []Finding, err error, now time.Time) (next State, forget bool) {
-	// THE WAIT THIS ROW WAS ON before this pass changed it. Attempts pace a
-	// backoff, and a backoff only means anything within one wait — see
-	// [CadenceOf].
-	was := CadenceOf(state.Report)
-
+	was := state
 	state.Kind = kind
 	state.LastAttemptAt = now
 
@@ -438,18 +435,37 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 			state.Attempts++
 		}
 	}
-	// A CHANGE OF WAIT RESTARTS THE COUNT. [Schedule.Next] reads Attempts
-	// against whichever wait the row is NOW on, so ten ticks spent waiting
-	// on the engine would start the wait for a PERSON at the ceiling. That
-	// is the one cadence where the ceiling is wrong: the brisk admin
-	// interval exists so an operator who installs an app "sees provisioning
-	// continue without pressing anything", and inherited attempts skipped
-	// it, leaving a screen that would not move for ten minutes.
-	if CadenceOf(state.Report) != was {
-		state.Attempts = min(state.Attempts, 1)
-	}
 	state.Outcome = state.Report.Outcome()
-	return state, false
+	return state.paced(was, now), false
+}
+
+// paced is s, a pass's outcome folded into was, with its count and the next try as that pass
+// leaves them. It began at now.
+//
+// A CHANGE OF WAIT RESTARTS THE COUNT, whoever asked for the pass: ten tries of an app that
+// is away say nothing of how long to wait for a PERSON, whose brisk first waits they would skip.
+//
+// ONE THAT SOMEBODY ASKED FOR WHILE NONE WAS DUE COUNTS FOR NOTHING on the same wait, and the
+// try that was to come still does. Whoever repairs something presses Check now, or saves, until
+// it works: counted as the engine's own tries, those would have it look ever less often while
+// somebody is at it, and an app that is back would wait out minutes that nobody had to.
+func (s State) paced(was State, now time.Time) State {
+	switch {
+	case CadenceOf(s.Report) != CadenceOf(was.Report):
+		s.Attempts, s.NextAttemptAt = min(s.Attempts, 1), time.Time{}
+	case was.Due(now):
+		s.NextAttemptAt = time.Time{}
+	default:
+		s.Attempts, s.NextAttemptAt = was.Attempts, was.NextAttemptAt
+	}
+	return s
+}
+
+// Again has the next look be at, or the one that still stands where that is sooner ([State.paced]).
+func (s *State) Again(at time.Time) {
+	if s.NextAttemptAt.IsZero() || at.Before(s.NextAttemptAt) {
+		s.NextAttemptAt = at
+	}
 }
 
 // ErrMoved is a status that is no longer the one a state was read as: another
@@ -501,6 +517,7 @@ func AskTeardown(state State, kind Kind, removeSeats bool, by iam.Actor) State {
 // authenticates with, so removing it first would strand whatever the
 // third-party app still holds.
 func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next State, forget bool) {
+	was := state
 	state.Kind = kind
 	state.LastAttemptAt = now
 	state.Disconnecting = true
@@ -528,7 +545,7 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	state.Outcome = state.Report.Outcome()
 	state.Attempts++
 	state.failed(err)
-	return state, false
+	return state.paced(was, now), false
 }
 
 // failed keeps the fault a pass ended on, with what it comes to where somebody

@@ -5,10 +5,13 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -163,6 +166,41 @@ func TestTheConvergerReportsThePassesKind(t *testing.T) {
 	c := &passConverger{pass: &countingPass{kind: "desk"}, engine: &Engine{}}
 	if got := c.Kind(); got != "desk" {
 		t.Errorf("Kind() = %q, want %q", got, "desk")
+	}
+}
+
+// A PASS THAT A PERSON RAN IS LOOKED AFTER AS THE COMPANY SAYS: on its own interval, and at a
+// grant's lapse where that is sooner, as after one of the loop's.
+//
+// Mutations: take the default interval, and a company that asks to be read each minute or each
+// hour waits ten; leave the lapse out, and a grant is held until the interval is over.
+func TestTheNextLookAfterAPassByHandIsTheCompanys(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	e := sealingNode(t)
+	e.clock, e.fleetTime = fixedClock(now), newFleetClock()
+	company := &config.Company{Integrations: config.Integrations{CheckIntervalSeconds: 3600}}
+	e.epoch.current.Store(&Company{Config: company})
+	settled, _ := integration.Observe(integration.State{}, "desk", nil, nil, now)
+	if got := e.NextLook(settled, now); !got.Equal(now.Add(time.Hour)) {
+		t.Errorf("a converged app is looked at again at %s, want the company's hour from %s", got, now)
+	}
+	away, _ := integration.Observe(integration.State{}, "desk", nil, errors.New("no answer"), now)
+	if got := e.NextLook(away, now); !got.Equal(now.Add(integration.DefaultSchedule.WaitingBase)) {
+		t.Errorf("an app that is away is looked at again at %s, want its first wait from %s", got, now)
+	}
+
+	on := true
+	company.Roles = []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
+		Connections: map[string]config.RoleConnection{"desk": {Enabled: &on, Grants: []config.SeatGrant{{
+			ID: "g0000000001", Permission: "tickets", ExpiresAt: config.SeatGrantLapseIn(fleettime.New(fixedClock(now), nil), 20*time.Minute),
+		}}}}}}}
+	left, ok := seataccess.NextExpiry(company, "desk", e.FleetTime())
+	if !ok || left <= 0 || left > 20*time.Minute {
+		t.Fatalf("the premise: the grant lapses in %s (%v)", left, ok)
+	}
+	if got := e.NextLook(settled, now); !got.Equal(now.Add(left)) {
+		t.Errorf("a grant that lapses in %s has it looked at again at %s, from %s", left, got, now)
 	}
 }
 

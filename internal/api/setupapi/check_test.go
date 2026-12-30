@@ -154,6 +154,38 @@ func TestACheckIsAnsweredBeforeTheAppIs(t *testing.T) {
 	}
 }
 
+// PRESSING IT AGAIN AND AGAIN MAKES NOBODY WAIT LONGER for the engine's own next look, which
+// comes when it was to come.
+//
+// Mutation: have [setupapi.Service] set the next look from its own pass, whatever stood.
+func TestACheckLeavesTheEnginesOwnNextLookWhereItWas(t *testing.T) {
+	t.Parallel()
+	d := newCheckedDesk(t)
+	n := d.node(t)
+	d.pass.err = errors.New("dial tcp: connection refused")
+	n.check(t)
+	n.setup.ChecksEnded()
+	first, _ := d.status.get("desk")
+	if first.Attempts != 1 || !first.NextAttemptAt.Equal(d.clock().Add(integration.DefaultSchedule.WaitingBase)) {
+		t.Fatalf("the premise: the first look leaves %d tries, and the next at %s", first.Attempts, first.NextAttemptAt)
+	}
+	for range 4 {
+		d.later(5 * time.Second)
+		n.check(t)
+		n.setup.ChecksEnded()
+		d.looked(t, d.clock())
+	}
+	if got, _ := d.status.get("desk"); got.Attempts != 1 || !got.NextAttemptAt.Equal(first.NextAttemptAt) {
+		t.Errorf("after four checks it counts %d tries, and the next is at %s, want %s", got.Attempts, got.NextAttemptAt, first.NextAttemptAt)
+	}
+	d.later(15 * time.Second)
+	n.check(t)
+	n.setup.ChecksEnded()
+	if got, _ := d.status.get("desk"); got.Attempts != 2 {
+		t.Errorf("a check at the time of the engine's own look counts %d tries, want 2", got.Attempts)
+	}
+}
+
 // TWO PRESSES AT ONCE ARE ONE CHECK, on one node or two.
 func TestTwoPressesAtOnceAreOneCheck(t *testing.T) {
 	t.Parallel()

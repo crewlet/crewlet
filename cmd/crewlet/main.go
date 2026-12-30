@@ -2228,7 +2228,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 					// unreachable coordination store is no evidence about
 					// anybody's integrations, and the two send an operator
 					// opposite ways.
-					log.Warn("integration_status_unreadable", "error", err)
+					log.Log(ctx, logging.UnreadLevel(ctx), "integration_status_unreadable", "error", err)
 					return nil
 				}
 				return states
@@ -2239,7 +2239,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				//nolint:govet // shadow: scoped to this block; see .golangci.yml
 				states, err := e.IntegrationStatuses(ctx)
 				if err != nil {
-					log.Warn("integration_status_unreadable", "error", err)
+					log.Log(ctx, logging.UnreadLevel(ctx), "integration_status_unreadable", "error", err)
 					return nil
 				}
 				return states

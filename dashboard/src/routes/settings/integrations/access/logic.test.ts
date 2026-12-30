@@ -41,6 +41,7 @@ import {
   sameDesired,
   scopeChoices,
   scopeUnavailable,
+  levelsUnread,
   scopeWords,
   statusOf,
   takesAccessAway,
@@ -393,9 +394,9 @@ test("an entry the page has no pattern for is the save's to judge", () => {
 // says nothing about what exists, or it was read and holds nothing. An open
 // connection takes typed entries, so it always has something to offer.
 test("a scope picker with nothing to offer says whether the list was read", () => {
-  const empty: Lane = { ...HARBOR_LANE, scope: undefined };
+  const empty: Lane = { ...HARBOR_LANE, name: "Harbor", scope: undefined };
   expect(scopeUnavailable({ ...empty, scope_live: false }, [])).toEqual({
-    words: "Crewlet could not read your repositories",
+    words: "Crewlet could not read what Harbor offers",
   });
   expect(scopeUnavailable(empty, [])).toEqual({ words: "No repositories to choose from" });
   expect(scopeUnavailable({ ...empty, scope_open: true }, [])).toBeNull();
@@ -500,7 +501,7 @@ test("a tool waiting with the engine's reason says the reason", () => {
 // the docs section that says how, and only where the list was read: a list
 // that could not be read says nothing about what exists.
 test("an empty server list links to adding one, only once the list was read", () => {
-  const none: Lane = { ...SSH_LANE, scope: [], scope_names: {} };
+  const none: Lane = { ...SSH_LANE, name: "SSH", scope: [], scope_names: {} };
   expect(scopeUnavailable(none, [])).toEqual({
     words: "No servers are added yet",
     link: {
@@ -509,9 +510,27 @@ test("an empty server list links to adding one, only once the list was read", ()
     },
   });
   expect(scopeUnavailable({ ...none, scope_live: false }, [])).toEqual({
-    words: "Crewlet could not read your servers",
+    words: "Crewlet could not read what SSH offers",
+  });
+  expect(scopeUnavailable({ ...none, scope_live: false, reading: true }, [])).toEqual({
+    words: "Reading what SSH offers",
   });
   expect(scopeUnavailable(SSH_LANE, [])).toBeNull();
+});
+
+// LEVELS THE APP HOLDS AND HAS NOT SAID are said to be read, or unread, never left out.
+test("a lane whose levels are not read says so", () => {
+  const unread: Lane = {
+    ...SSH_LANE,
+    name: "Desk",
+    levelled: true,
+    levels: [],
+    permissions: undefined,
+  };
+  expect(levelsUnread({ ...unread, reading: true })).toBe("Reading what Desk offers");
+  expect(levelsUnread(unread)).toBe("Crewlet could not read what Desk offers");
+  expect(levelsUnread({ ...unread, levelled: false })).toBeNull();
+  expect(levelsUnread(SSH_LANE)).toBeNull();
 });
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader

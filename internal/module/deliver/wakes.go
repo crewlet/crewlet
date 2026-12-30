@@ -15,6 +15,11 @@ type Agent struct {
 	// with no account there, which can still be named by its handle.
 	IDs  []string
 	Name string
+
+	// On says that its account can be used now, as the last sync saw it. One may be known
+	// before a person has let it in. Lost is one that could be used and no longer can, since
+	// somebody turned it off there: what it alone shows is then unread, and not gone.
+	On, Lost bool
 }
 
 // Follower is an agent that is in a conversation already.

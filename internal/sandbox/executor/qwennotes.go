@@ -13,6 +13,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -61,8 +62,9 @@ type qwenWaiting struct {
 // qwenNotesWaiting is the notes of memory a run with env is to rewrite: with
 // structured recall on, each of the project's and the user's that lacks the
 // metadata. The project's are among them the ones local memory left, which count
-// while it is off, where with it on they alone do.
-func qwenNotesWaiting(memory *sandbox.HarnessMemory, env map[string]string) qwenWaiting {
+// while it is off, where with it on they alone do. Each is read as a box whose home
+// is at home is given it: a list naming [executorkeep.BoxHome] is no YAML.
+func qwenNotesWaiting(memory *sandbox.HarnessMemory, env map[string]string, home string) qwenWaiting {
 	if memory == nil || !qwenVariableOn(env, "QWEN_CODE_MEMORY_STRUCTURED_RECALL") {
 		return qwenWaiting{}
 	}
@@ -76,7 +78,8 @@ func qwenNotesWaiting(memory *sandbox.HarnessMemory, env map[string]string) qwen
 				rel, ok := strings.CutPrefix(f.Path, root+"/")
 				top, _, _ := strings.Cut(rel, "/")
 				return ok && strings.HasSuffix(rel, ".md") && path.Base(rel) != "MEMORY.md" &&
-					!strings.EqualFold(top, "pinned") && !strings.EqualFold(top, "archive") && qwenRewrites(f.Content)
+					!strings.EqualFold(top, "pinned") && !strings.EqualFold(top, "archive") &&
+					qwenRewrites(executorkeep.WithHome(f.Content, home))
 			}) {
 				waiting = append(waiting, f.Path)
 			}

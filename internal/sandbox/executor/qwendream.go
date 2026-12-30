@@ -131,14 +131,15 @@ var _ sessionSearcher = QwenCode{}
 // where a home's own settings turn that on: said first, with how many notes wait,
 // since a number that stays the same is how one never rewritten is seen. In a
 // checkout with local memory on, those counted are the seat's, which that box does
-// not hold ([memoryLaunch.InCheckout]): it is told only once the box is made.
+// not hold ([memoryLaunch.InCheckout]): it is told only once the box is made, and so
+// is its home, a container's until then.
 // Handed some anyway, a run holds them back a day from one whose dream can come.
 func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
 	now time.Time) sandbox.SessionSearch {
 	if memory == nil {
 		return sandbox.SessionSearch{None: "the seat's memory was not read, so when Qwen Code's dream last ran is not known"}
 	}
-	if n := len(qwenNotesWaiting(memory, env).Project); n > 0 {
+	if n := len(qwenNotesWaiting(memory, env, sandbox.DefaultHome).Project); n > 0 {
 		return sandbox.SessionSearch{None: fmt.Sprintf("Qwen Code's structured recall is still to rewrite %d of the project's notes, "+
 			"and its dream waits until none is left", n)}
 	}
