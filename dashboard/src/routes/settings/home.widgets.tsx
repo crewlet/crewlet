@@ -323,7 +323,7 @@ function Models() {
         gaps={[]}
         empty={
           !models.loading && !models.error && entries.length === 0
-            ? { title: "No models yet", hint: "Add one under Settings, Models." }
+            ? { title: "No models yet", hint: "Add one under Settings › Models & Fleets." }
             : undefined
         }
       >

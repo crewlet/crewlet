@@ -2022,7 +2022,7 @@ function ModelSection({
                   ? `Empty runs on the default fleet, ${home.name}.`
                   : unpinned
                     ? `Empty runs on ${unpinned}, the default.`
-                    : "No model provider yet. Add one under Settings, Models."
+                    : "No model provider yet. Add one under Settings › Models & Fleets."
             }
             error={withProblems(chainError ?? fleetChainProblem(chain, fleets))}
           >
