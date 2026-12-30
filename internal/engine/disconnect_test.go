@@ -166,7 +166,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 			Handle:  "sre-lead",
 			Secrets: []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"},
 		}},
-	}, testParty)
+	}, testParty, nil)
 	if err != nil {
 		t.Fatalf("forgetRemoved: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 	}
 
 	if err := e.forgetRemoved(t.Context(), "desk", provision.Removed{},
-		testParty); err != nil {
+		testParty, nil); err != nil {
 		t.Fatalf("forgetRemoved: %v", err)
 	}
 
@@ -224,7 +224,7 @@ func TestATeardownWithNoSecretStoreFailsRatherThanDroppingTheBlock(t *testing.T)
 
 	err := e.forgetRemoved(t.Context(), "desk", provision.Removed{
 		Accounts: []provision.Removal{{Handle: "sre-lead", Secrets: []string{"SRE_TOKEN"}}},
-	}, testParty)
+	}, testParty, nil)
 	if err == nil {
 		t.Fatal("forgetRemoved = nil over credentials it could not delete, so the " +
 			"block would drop with them still sealed and nothing would retry")

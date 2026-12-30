@@ -1413,6 +1413,11 @@ type Secrets interface {
 	// moved or went away since the caller read it — and the caller
 	// re-reads and re-decides rather than writing over what it never saw.
 	UpdateSecret(ctx context.Context, rec SecretRecord, version uint64) (bool, error)
+
+	// DeleteSecretAt removes a value only while the row is still at version,
+	// reporting whether it did, a lost race as UpdateSecret's: for whoever
+	// deletes what it read, and never what was sealed there since.
+	DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error)
 }
 
 // Integrations is the fleet's record of where each external surface got to,

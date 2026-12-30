@@ -618,6 +618,44 @@ func (s *Store) unset(ctx context.Context, name string) (bool, error) {
 	return removed, nil
 }
 
+// UnsetWhile removes every value of the operator's that match names, for as
+// long as still says so, and answers its error once it doesn't: a teardown
+// deletes what a connection had sealed, and what another connection of that
+// name has sealed since is not its to delete. A nil still asks nobody.
+func (s *Store) UnsetWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	if s == nil {
+		return secrets.ErrNoKeyring
+	}
+	return s.deleteWhile(ctx, still, func(name string) bool { return !secrets.Reserved(name) && match(name) })
+}
+
+// deleteWhile deletes the rows that match names. THE VERSIONS ARE READ BEFORE
+// still IS ASKED, and each row goes only at the version read: whatever is
+// sealed once still would have said no has another. One that moved although it
+// says yes is read again, so none is left behind.
+func (s *Store) deleteWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	for {
+		rows, err := s.fleet.SecretValues(ctx)
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: read what is to be deleted: %w", err)
+		}
+		rows = slices.DeleteFunc(rows, func(row coord.SecretRecord) bool { return !match(row.Name) })
+		if still != nil {
+			if err := still(ctx); err != nil {
+				return err
+			}
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for _, row := range rows {
+			if _, err := s.fleet.DeleteSecretAt(ctx, row.Name, row.Version); err != nil {
+				return fmt.Errorf("fleetsecrets: unset %s: %w", displayName(row.Name), err)
+			}
+		}
+	}
+}
+
 // Rekeyed is what one rekey moved.
 type Rekeyed struct {
 	// Moved names the OPERATOR's rows re-sealed onto the active key.
@@ -895,26 +933,17 @@ func (e *Estate) Delete(ctx context.Context, name string) (bool, error) {
 	return removed, nil
 }
 
-// Names is the name of each of the engine's own rows of one owner
-// ([secrets.CheckEstateName]), opened or not: for whoever deletes all that it
-// kept about something, which it knows by the names it gave.
-func (e *Estate) Names(ctx context.Context, owner string) ([]string, error) {
+// DeleteWhile is [Store.UnsetWhile] for the engine's own rows of one owner
+// ([secrets.CheckEstateName]).
+func (e *Estate) DeleteWhile(ctx context.Context, owner string, still func(context.Context) error,
+	match func(name string) bool) error {
+
 	if e == nil {
-		return nil, secrets.ErrNoKeyring
+		return secrets.ErrNoKeyring
 	}
 	under := owner + "/"
 	if !secrets.Reserved(under) {
-		return nil, fmt.Errorf("%w: %q is none of the engine's own owners", secrets.ErrInvalidName, owner)
+		return fmt.Errorf("%w: %q is none of the engine's own owners", secrets.ErrInvalidName, owner)
 	}
-	rows, err := e.store.fleet.SecretValues(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fleetsecrets: list the engine's own keys: %w", err)
-	}
-	var names []string
-	for _, row := range rows {
-		if strings.HasPrefix(row.Name, under) {
-			names = append(names, row.Name)
-		}
-	}
-	return names, nil
+	return e.store.deleteWhile(ctx, still, func(name string) bool { return strings.HasPrefix(name, under) && match(name) })
 }

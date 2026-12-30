@@ -1995,6 +1995,24 @@ func (f *FleetStore) DeleteSecret(ctx context.Context, name string) (bool, error
 	return true, nil
 }
 
+// DeleteSecretAt removes a value only while the row is still at version.
+func (f *FleetStore) DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error) {
+	if name == "" {
+		return false, errors.New("coord/kv: a secret needs a name")
+	}
+	if version == 0 {
+		return false, nil
+	}
+	switch err := f.secrets.Purge(ctx, encodeKey(name), jetstream.LastRevision(version)); {
+	case err == nil:
+		return true, nil
+	case lostUpdateRace(err):
+		return false, nil
+	default:
+		return false, unavailable("delete the secret", err)
+	}
+}
+
 // ---- the agent meets ---------------------------------------------------- //
 
 // encodeMeet is a meet as the bucket holds it, refused where [coord.Meet.Check]

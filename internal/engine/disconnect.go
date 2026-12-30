@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -110,19 +111,15 @@ func (d vendorDisconnect) Disconnect(
 		if err != nil {
 			return err
 		}
-		// WHAT IS SEALED UNDER THEIR NAMES may be a new connection's by now.
-		if err := req.Still(ctx); err != nil {
-			return err
-		}
 		// Deleted here and in no vendor package: [Engine.forgetRemoved].
-		return d.engine.forgetRemoved(ctx, d.kind, removed, by)
+		return d.engine.forgetRemoved(ctx, d.kind, removed, by, req.Still)
 	})
 	return removed, err
 }
 
 // forgetRemoved deletes the sealed values whose accounts a teardown removed.
 //
-// The one writer of that deletion ([provision.TokenSink.Forget]), never a
+// The one writer of that deletion ([refreshingSink.ForgetWhile]), never a
 // vendor package: a credential left sealed goes on resolving for an account that
 // is gone.
 //
@@ -133,17 +130,17 @@ func (d vendorDisconnect) Disconnect(
 // credentials still sealed.
 func (e *Engine) forgetRemoved(
 	ctx context.Context, kind integration.Kind, removed provision.Removed,
-	by iam.Actor,
+	by iam.Actor, still func(context.Context) error,
 ) error {
 	names := removed.Secrets()
 	if len(names) == 0 {
 		return nil
 	}
-	sink, err := e.SetupSink(by)
+	seal, err := e.sealer(by)
 	if err != nil {
 		return err
 	}
-	if err := sink.Forget(ctx, names...); err != nil {
+	if err := seal.ForgetWhile(ctx, still, func(name string) bool { return slices.Contains(names, name) }); err != nil {
 		return err
 	}
 	log.InfoContext(ctx, "removed_credentials_deleted",
