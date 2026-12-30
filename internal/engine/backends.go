@@ -298,6 +298,9 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	if err != nil {
 		return nil, err
 	}
+	if err = restoredIsRun(b); err != nil {
+		return nil, out.abandon(ctx, err)
+	}
 
 	// LAST, because it is the only step with something to clean up behind
 	// it: the store is exclusive to one process, so a database left open by

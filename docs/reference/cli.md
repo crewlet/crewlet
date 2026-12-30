@@ -15,7 +15,7 @@ subcommand below is served by it.
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
 | `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
-| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
+| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]`, `-serve` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-serve` runs this server's broker for a restore onto its cluster. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
@@ -1484,6 +1484,7 @@ the copy is a copy *of*, and how a restore uses it.
 
 ```
 crewlet restore [<config.yaml>] -from <backup dir | s3:// address> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -serve
 crewlet restore [<config.yaml>] -list [-node <id>]
 ```
 
@@ -1491,6 +1492,11 @@ Puts a backup a node took back onto the node the config describes, **with its
 engine stopped**: it opens the store files and starts the node's own broker on
 `stream.store_dir` (or dials the external cluster in `stream.url`), which only a
 stopped node allows, so it talks to no node and needs no token.
+
+**Onto a cluster of embedded members it runs on all of its servers at once**: with
+`-from` on the one that has the backup, and with `-serve` on every other one, which
+runs that server's broker for it and ends once every copy there is whole and synced. See
+[Restoring onto a cluster](../guides/backup.md#restoring-onto-a-cluster).
 
 **`-list` prints the finished backups in the bucket** `backup.offsite.s3` names,
 oldest first for each node: when each was taken, its node, its size without the

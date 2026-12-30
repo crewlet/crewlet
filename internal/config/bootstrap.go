@@ -734,6 +734,9 @@ func (c StreamCluster) members() clusterMembers {
 	return out
 }
 
+// OtherMembers is how many members of the cluster this file names beside its own.
+func (c StreamCluster) OtherMembers() int { return len(c.members().Others) }
+
 // ownRoutes is every address this member's own route is recognisably reached
 // at, keyed by the normalised address, naming the setting that says so.
 //

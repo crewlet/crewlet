@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // runRestore is `crewlet restore`: a backup put back onto this node while its
@@ -38,11 +39,14 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		"replace the store files and the backup's streams the node already holds")
 	renameNode := fs.Bool("rename-node", false,
 		"restore a backup taken on another node id under this node's own")
+	serve := fs.Bool("serve", false,
+		"run this server's broker for a restore onto its cluster, which `crewlet restore -from` on another server of it does, and end with that")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	const usageLine = "usage: crewlet restore [<config.yaml>] -from <backup dir | s3:// address> " +
 		"[-dry-run] [-force] [-rename-node]\n" +
+		"       crewlet restore [<config.yaml>] -serve\n" +
 		"       crewlet restore [<config.yaml>] -list [-node <id>]"
 	bootstrapPath, given := onePositional(fs, bootstrapPath)
 	if given > 1 {
@@ -57,6 +61,9 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		bootstrapPath = *configPath
 	}
 	switch named := strings.TrimSpace(*from) != ""; {
+	case *serve && (named || *list || *node != "" || *dryRun || *force || *renameNode):
+		return errors.New("-serve goes with nothing else: the server with the backup says what is restored")
+	case *serve:
 	case *list && (named || *dryRun || *force || *renameNode):
 		return errors.New("-list restores nothing, and goes with -node alone")
 	case !*list && *node != "":
@@ -89,6 +96,12 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	progress := func(line string) { fmt.Fprintln(stdout, line) }
+	if *serve {
+		if err = engine.ServeRestore(ctx, boot, progress); err != nil {
+			return err
+		}
+		return nil
+	}
 	report, err := engine.Restore(ctx, boot, engine.RestoreOptions{
 		From: *from, DryRun: *dryRun, Force: *force, RenameNode: *renameNode, Progress: progress,
 	})
@@ -121,8 +134,19 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
-	fmt.Fprintf(stdout, "\nRestored %s onto %s.\n", *from, bootstrapPath)
-	if len(m.Streams) == 0 {
+	if report.OnlyTold {
+		fmt.Fprintf(stdout, "\n%s was restored onto %s before, and the servers that waited for that have heard so.\n", *from, bootstrapPath)
+	} else {
+		fmt.Fprintf(stdout, "\nRestored %s onto %s.\n", *from, bootstrapPath)
+	}
+	if boot.Stream.Cluster.Name != "" {
+		fmt.Fprintln(stdout, "That is done here. Start the engines once every server of the cluster has said so.")
+	}
+	if len(report.Silent) > 0 {
+		fmt.Fprintf(stdout, "%s didn't hear that the restore is over, and won't start on what it holds. Once the engines of all "+
+			"others run, give it a new, empty stream.store_dir and store.path: it takes the company from them.\n", words.And(report.Silent))
+	}
+	if len(m.Streams) == 0 && !report.OnlyTold {
 		// Said plainly: the stream half of such a backup is the cluster's.
 		fmt.Fprintln(stdout, "The backup holds no streams: restore the stream estate at the "+
 			"external NATS cluster from the same moment (`nats account restore`).")

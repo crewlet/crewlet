@@ -283,27 +283,32 @@ below. To have it back while its cluster still runs:
    what was written to this log on it alone**: on the tracker's the tasks, on the
    chat's the messages, on the code log the pushes.
 
-A company on one node, or on the last one of a cluster, moves to several over an
-external NATS server:
+A company on one node, or on the last one of a cluster, moves to several by its backup:
 
-1. Set up [the server or cluster](deployment.md#an-external-nats-server).
-2. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
+1. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
    with `stream.replicas: 1`. Its broker makes each log anew there, so it serves none of
    them at first. `crewlet retention status` names them, and `crewlet retention reanchor
    -stream <log>` [says how each goes on](retention.md#re-anchoring-a-recreated-or-restored-log)
    from what this node had read. Do that for every log before the backup. The tasks and
    the chat are served again then, and the files and the messages that still wait for an
    agent are kept.
-3. [Back the node up](backup.md) and stop it right after: what the company does
+2. [Back the node up](backup.md) and stop it right after: what the company does
    later isn't in the backup.
-4. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
-   set `coordination.type: embedded-kv`, and give the node a new `store.path`. The
-   old files stay as they are, and with the old Tier A the node still starts on
-   them. Never run both: they are the same company twice.
-5. [Restore the backup](backup.md#restoring) on that node and start it.
-6. Start the other nodes, each with an id of its own, an empty database and the
+3. [Restore the backup onto all servers of the new cluster](backup.md#restoring-onto-a-cluster)
+   at once, on new directories. Each stream has its copies from the start.
+
+The old files stay as they are, and with the old Tier A the node still starts on them.
+Never run both: they are the same company twice.
+
+**Onto an external NATS server** instead, once the backup is made:
+
+1. Set up [the server or cluster](deployment.md#an-external-nats-server).
+2. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`.
+3. [Restore the backup](backup.md#restoring) on that node and start it.
+4. Start the other nodes, each with an id of its own, an empty database and the
    same `secrets.keys`. They take the company from the first.
-7. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
+5. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
    [its copies](node-settings.md#settings-of-the-whole-fleet).
 
 **Changing `stream.type` alone doesn't move the company either.** The streams stay

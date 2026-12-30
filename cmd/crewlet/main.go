@@ -319,7 +319,8 @@ Usage:
                               beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces),
-                              or one from its bucket by the address -list prints
+                              or one from its bucket by the address -list prints;
+                              onto a cluster with -serve on its other servers
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to

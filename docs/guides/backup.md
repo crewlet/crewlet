@@ -353,15 +353,14 @@ that does not verify:
   ride the `OBJ_crewlet_files` snapshot go back onto `nats` alone. The broker must
   have [room](#how-much-room-the-broker-needs) for the streams and that bucket. One
   that is a single server refuses a stream that was kept in several copies: a
-  cluster's backup is restored [by hand](#restoring-by-hand).
+  cluster's backup goes [onto a cluster](#restoring-onto-a-cluster).
 
 **Restoring under another node id** takes `-rename-node`. On a node whose broker
 is its own and solo, nothing in the streams is placed by the server's name, so
 the restored node runs under its new id. The fleet's records still name the old
 id (its positions and backup point in the register), so the trim counts it as a
 node that stopped: [remove it](fleet.md#removing-a-node) once the restored node
-runs. A member of a clustered broker is placed by name and is restored by hand
-under its own id.
+runs. On a cluster each stream is placed anew, whatever the servers are called.
 The usage it published under the old id stays there and counts once: what the node does
 from then on counts under the new one.
 
@@ -398,9 +397,8 @@ it starts the node's own broker when its store directory holds anything, or
 dials the external one.
 
 It also refuses while the node's engine runs (the store's and the broker's
-locks), on a node without the `data` role, and on a member of a clustered
-broker, which started alone never reaches its quorum: restore a cluster
-[by hand](#restoring-by-hand).
+locks), and on a node without the `data` role. A member of a cluster takes a
+backup only [together with the others](#restoring-onto-a-cluster).
 
 It restores, a line of progress for each step:
 
@@ -491,6 +489,64 @@ one onto a limit that the broker doesn't state is tried.
 
 [`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 
+### Restoring onto a cluster
+
+**A backup goes onto a cluster of embedded members on all of its servers at once**,
+whether it was taken on such a cluster or on a single node. A member alone never has a
+majority, so one server has the backup and every other one runs its broker for it:
+
+1. Stop every engine. Give each server its finished Tier A, with
+   [`stream.cluster`](deployment.md#every-node-embeds-a-member-of-one-cluster), the same
+   `stream.replicas` and the backed-up node's `secrets.keys`, and a new, empty
+   `stream.store_dir` and `store.path`. Keep the old ones until the company runs again.
+2. On every server but one:
+
+   ```bash
+   crewlet restore -serve
+   ```
+
+3. On the last one, which keeps the backed-up node's `node.id` or takes `-rename-node`:
+
+   ```bash
+   crewlet restore -from /var/backups/crewlet/2026-08-30T18-00
+   ```
+
+   It says which servers it waits for and writes nothing until all are there. The others
+   say that they wait, and once they are ready for the restore. Each
+   stream goes in with `stream.replicas` copies from the start, whatever the backup has.
+4. **Wait until every server has said that it is done there**, then start the engines.
+   The servers that served copy the company's database from the first; their own
+   [history](#what-state-exists-and-where) begins anew.
+
+**No engine starts on half a restore.** From before the first write each server has the
+marker `<store.path>.restore-incomplete`, and none starts with it. Where a server goes
+away in the middle, the restore stops and names it. It stops too where the copies get no
+further for two minutes, as with a full disk on one server. Run `crewlet restore -serve`
+again on the others where it ended, and the same command with `-force` on the first. Every
+server starts empty for that, also one that still waits: nothing is left of the first try.
+
+**Once every copy is whole and synced on a server**, the note `<store.path>.restored`
+takes the marker's place there, on the first server before the others. What to do where
+one lost power just then:
+
+- **The first is done, and the others still wait:** run the same command there again,
+  without `-force`. It only tells them. An engine that starts there before that ends and
+  says so.
+- **A server kept its marker, and no engine has run on the others since:** restore again,
+  with `-force`.
+- **A server kept its marker, and the engines of all others run:** give it a new, empty
+  `stream.store_dir` and `store.path`, and it copies what they hold. **Never do that on two
+  servers at once**: together they would outvote the one that has the company.
+
+**`-force` never replaces a cluster in use**: the engine removes the note once its broker
+has a majority, and a server with streams and neither the marker nor the note refuses.
+
+**How long it takes:** roughly a minute per GB in the logs for backup and restore
+together, on a server with two cores. Copying the backup across and starting the engines
+come on top. Measured with 5 GB (1.8 million records of 1 KiB to 128 KiB) on one machine
+with one disk for all three servers: 42 seconds for the backup, two and a half minutes
+until all three copies were whole. The databases and files in a bucket are not in that.
+
 ### Restoring from a bucket
 
 A node whose disk is gone is restored from [its bucket](#off-the-node-to-a-bucket) with its configuration file and its keyring:
@@ -518,10 +574,9 @@ The second line brings the files of every copy there; the restore takes the ones
 
 ### Restoring by hand
 
-A clustered broker's members are restored by hand, against a **stopped**
-fleet: the hazards are ordering and identity. These steps move what
-`crewlet backup` produces, and the facts below hold for a restore by command
-too.
+Where `crewlet restore` can't be used, these steps move what `crewlet backup`
+produces, against a **stopped** fleet: the hazards are ordering and identity.
+The facts below hold for a restore by command too.
 
 **Store half:** put `store.db` at the node's `store.path` and
 `store-replicated.db` at its `store.replicated_path` (default
@@ -576,9 +631,9 @@ aws s3 sync objects/ s3://acme-files/crewlet/
 **Stream half:** `nats stream restore` per snapshot, onto an external cluster
 with at least as many servers as a stream has copies. Restore every snapshot,
 except the one a restore into a [new bucket](#restoring-into-a-new-bucket) leaves
-out. **Embedded members take no snapshot by hand**: only the engine starts their
-broker, and it makes empty streams there at once. What does go back onto them is
-a [cold copy](#the-cold-backup-runbook), the files of every member. Then:
+out. Embedded members take no snapshot by hand: they get theirs from [`crewlet
+restore`](#restoring-onto-a-cluster), or a [cold copy](#the-cold-backup-runbook), the
+files of every member. Then:
 
 - **Restore whole estates together, then cold-start the whole fleet.** Fencing
   epochs and the activation pointer must never move backwards while any live

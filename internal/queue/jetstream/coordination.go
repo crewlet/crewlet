@@ -61,6 +61,26 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 			where: "the external broker at " + serverAddresses(cfg.URL)}, nil
 	}
 
+	c, err := startCoordination(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	// THE SAME WAITS A QUEUE MAKES: a request sent before a leaf's link is
+	// up, or before the metadata group has a leader, is dropped rather than
+	// refused, and costs a whole ask term.
+	if err := c.owned.awaitLeafReady(ctx, c.js); err != nil {
+		c.Close()
+		return nil, err
+	}
+	if err := c.owned.awaitClusterReady(ctx, c.js, cfg.Replicas); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// startCoordination starts this node's embedded broker and connects to it, waiting for nothing beyond that.
+func startCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 	e, err := startEmbedded(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("start embedded nats: %w", err)
@@ -68,17 +88,6 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 	c := &Coordination{owned: e, api: cfg.API(), where: "this node's broker on " + cfg.StoreDir,
 		timing: cfg.Clustered().Timing(), memory: storageFor(cfg) == jetstream.MemoryStorage}
 	if err := c.connect(); err != nil {
-		c.Close()
-		return nil, err
-	}
-	// THE SAME WAITS A QUEUE MAKES: a request sent before a leaf's link is
-	// up, or before the metadata group has a leader, is dropped rather than
-	// refused, and costs a whole ask term.
-	if err := e.awaitLeafReady(ctx, c.js); err != nil {
-		c.Close()
-		return nil, err
-	}
-	if err := e.awaitClusterReady(ctx, c.js, cfg.Replicas); err != nil {
 		c.Close()
 		return nil, err
 	}
