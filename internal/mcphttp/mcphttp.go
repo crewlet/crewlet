@@ -371,7 +371,7 @@ func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan
 	if limit := r.server.CallLimitSeconds; limit > 0 && m.Method == "tools/call" {
 		r.under.Go(func() {
 			if pause(ctx, time.Duration(limit)*time.Second) && c.answered.CompareAndSwap(false, true) {
-				r.overdue(whole, c, m.ID, limit)
+				r.overdue(whole, c, m.ID)
 			}
 		})
 	}
@@ -401,10 +401,10 @@ func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan
 
 // overdue answers the call c, the request id, in the server's place and cancels
 // it there. It says no more than that: the server may have done what it was asked.
-func (r *Relay) overdue(ctx context.Context, c *call, id json.RawMessage, limit int64) {
+func (r *Relay) overdue(ctx context.Context, c *call, id json.RawMessage) {
 	defer c.stop()
-	r.refuse(id, fmt.Errorf("none came within %d seconds, so the call was cancelled, "+
-		"and the server may have done its work already", limit), r.give)
+	r.refuse(id, errors.New("none came within the call's time limit, so the call was cancelled, "+
+		"and the server may have done its work already"), r.give)
 	select {
 	case <-c.sent:
 		r.giveUp(ctx, c, []byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":`+string(id)+

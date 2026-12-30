@@ -621,7 +621,7 @@ func TestACallPastTheLimitIsAnsweredAndCancelled(t *testing.T) {
 		want := []string{
 			`0s {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}`,
 			`2.9s {"jsonrpc":"2.0","id":8,"result":{}}`,
-			`3s {"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"the MCP server gave no answer: none came within 3 seconds, ` +
+			`3s {"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"the MCP server gave no answer: none came within the call's time limit, ` +
 				`so the call was cancelled, and the server may have done its work already"}}`,
 			`5s {"jsonrpc":"2.0","id":10,"result":{}}`,
 			`10s {"jsonrpc":"2.0","id":9,"result":{}}`,
