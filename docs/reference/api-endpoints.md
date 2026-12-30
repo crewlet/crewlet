@@ -3026,6 +3026,14 @@ block (some other rule the removal breaks, which `last_error` names by path).
 Forcing writes the same revision, so a disconnect the settings hold is moved by
 changing the setting, then disconnecting again.
 
+**An agent's access there can't be changed meanwhile**, since the disconnect
+turns every agent off. A save of the Agents tab (its dry run too), `keep`,
+`rotate`, `restore`, `retry` and `done`, a trip, an agent's own form and a
+requested grant are refused with `409 conflict`, "Crewlet is disconnecting
+Jira.", writing nothing. Reading, `/access/plan`, `remove`, every action on an
+agent that left the company, `check`, the company's own form and `/config` stay
+open, and somebody already at the vendor on a trip still comes back from it.
+
 **A connection that a module's [products](../getting-started/configuration.md#connecting-a-modules-products)
 rest on is not disconnected**, forced or not: `409 conflict`, its `detail`
 naming them, before anything is recorded or taken away.
@@ -3199,6 +3207,7 @@ The agent's credential is never in the document or a request. The engine seals i
   "name": "Acme Tracker",
   "revision": "01J9...",
   "unconnected": false,
+  "disconnecting": false,
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
   "options": [{"lane": "acme_tracker", "live": true, "levels": [
@@ -3220,6 +3229,7 @@ Where a lane gives permissions one by one, its option has `permissions` in place
 Each seat lane's `status` is the lane as one word, computed by the engine so the tab and Ask Crewlet read a lane alike. It is the first of these that holds:
 
 - `departed`: the seat left the document.
+- `turning_off`: the agent is on, or has steps to take, and the integration is [being disconnected](#disconnecting), which the answer's own `disconnecting` says too.
 - `unconnected`: the agent is on, and SSH is absent, off or without its certificate authority, which the answer's own `unconnected` says too. The agent has no access until it is connected.
 - `syncing`: steps to take while a sync of the integration runs.
 - `refused`: the last sync failed.

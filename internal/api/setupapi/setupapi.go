@@ -1090,6 +1090,13 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		}
 	}
 
+	// WHO SAVES AN AGENT'S OWN FORM TURNS IT ON THERE, below, as a save of its access does.
+	// The company's own stays open: a teardown may wait for the very value it changes.
+	if req.Seat != "" && !s.accessStays(w, r, AccessQuery{Kind: kind, Company: fc.company, Roster: fc.roster,
+		Revision: fc.revision}) {
+		return
+	}
+
 	values := map[string]string{}
 	for field, value := range req.Values {
 		values[field] = value

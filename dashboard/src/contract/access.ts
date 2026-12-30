@@ -380,6 +380,7 @@ export type AccessLaneStatus =
   | "off_account_kept"
   | "off"
   | "unconnected"
+  | "turning_off"
   | "departed";
 
 /**
@@ -470,6 +471,8 @@ export interface AccessAnswer {
   revision: string;
   /** The company has the integration off, or never set it up: an agent that is on waits for it. */
   unconnected: boolean;
+  /** Crewlet is disconnecting it: no agent's access there can be changed. */
+  disconnecting: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;

@@ -201,6 +201,7 @@ function mount(
               kind: access[1],
               revision: "rev-1",
               unconnected: false,
+              disconnecting: false,
               syncing: false,
               options: [],
               seats: [],
