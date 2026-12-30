@@ -943,6 +943,12 @@ crewlet retention readmit node-4 -confirm node-4
 A node that was [removed](fleet.md#removing-a-node) is had back with `crewlet fleet
 readmit`, which makes this gesture once the node has caught up. It is refused here.
 
+**An evicted node can't readmit itself.** Where it is the only one left, add a new
+node beside it, under an id of its own and with an empty database: it takes what
+the evicted one holds, and goes on with the company. That needs a stream both can
+reach: an external NATS server, or a cluster of embedded members that still has its
+majority. The only one left of three has none, and its cluster takes no new member in.
+
 It is **refused while the node is below a trim floor**, and the refusal prints
 its position beside the floor. Readmitting a node the floor has passed
 (typically a machine still switched off) makes the trim count it again, putting
