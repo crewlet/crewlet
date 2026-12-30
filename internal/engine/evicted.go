@@ -61,22 +61,30 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 // eviction asks it on its way to the log and may not wait on a listing of the register.
 func (s *stateLog) standsOn(domain statelog.Domain) statelog.PeerReader {
 	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
-		row, _, err := s.fleet.PositionsOf(ctx, node)
-		if err != nil {
-			return statelog.PeerStands{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
-		}
-		return standingIn(row, domain), nil
+		row, err := s.rowOf(ctx, node)
+		return standingIn(row, domain), err
 	}
 }
 
-// lastStandsOn is [stateLog.standsOn] for the record of an eviction: of a row that can't be read, it is what this node
-// knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]), and an error where it knows of none on
-// this log: after a restart it may know that of some logs alone. An eviction that named nothing would let this node past
-// whatever the row says once it reads again.
+func (s *stateLog) rowOf(ctx context.Context, node string) (coord.NodePositions, error) {
+	row, _, err := s.fleet.PositionsOf(ctx, node)
+	if err != nil {
+		return coord.NodePositions{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
+	}
+	return row, nil
+}
+
+// lastStandsOn is [stateLog.standsOn] for the record of a gate, with what else the row says ([statelog.PeerStands.Row]). Of a row
+// that can't be read, it is what this node knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]),
+// and an error where it knows of none on this log: after a restart it may know that of some logs alone. An eviction that
+// named nothing would let this node past whatever the row says once it reads again.
 func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
-	now := s.standsOn(domain)
 	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
-		at, err := now(ctx, node)
+		row, err := s.rowOf(ctx, node)
+		at := standingIn(row, domain)
+		if said, runs := row.Domains[domain.Name()]; runs {
+			at.Row = &statelog.RowSaid{Stood: statelog.RowStood(said.Stood), Asks: said.Asks, LogDiverged: said.LogDiverged}
+		}
 		if errors.Is(err, coord.ErrPositionsUnreadable) {
 			if last := s.lastSaid([]string{node}); len(last) > 0 {
 				if _, runs := last[0].Domains[domain.Name()]; runs {

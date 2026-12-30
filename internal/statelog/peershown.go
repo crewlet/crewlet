@@ -56,10 +56,12 @@ func asksOf(at coord.DomainPosition) sql.NullBool {
 // Readmission is the last word of a log on a node, where that readmits it.
 type Readmission struct {
 	// Seq and When name the record, by the broker's instant. At is where the node's row had it as the record was written, nil
-	// where that row couldn't be read then, whatever it had last said, and zero where the register held none.
-	Seq  uint64
-	When time.Time
-	At   *coord.DomainPosition
+	// where that row couldn't be read then, whatever it had last said, and zero where the register held none. Whole is that At also
+	// says what that row did beside its place ([RowSaid]), which it otherwise doesn't know.
+	Seq   uint64
+	When  time.Time
+	At    *coord.DomainPosition
+	Whole bool
 }
 
 // ReadmittedOn is node's readmission on domain d's log, nil where the log's last word on it is another, or the log holds none.
@@ -77,6 +79,9 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	if p := last.names; p != nil && p.SaidAt.IsZero() {
 		out.At = &coord.DomainPosition{StreamCreatedAt: p.StreamCreatedAt, Generation: p.Generation, Seq: p.Seq,
 			CheckpointStoredAt: p.StoredAt, OpenerSeq: p.OpenerSeq, OpenerStoredAt: p.OpenerStoredAt}
+		if out.Whole = p.Row != nil; out.Whole {
+			out.At.Stood, out.At.Asks, out.At.LogDiverged = coord.StoodIn(p.Row.Stood), p.Row.Asks, p.Row.LogDiverged
+		}
 	}
 	return out, nil
 }
@@ -85,9 +90,10 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // row names was written before the readmission, and at itself otherwise. NEVER BY WHEN THE ROW WAS SAID, which is that node's
 // clock. A readmission that doesn't say where the node stood outdates nothing.
 //
-// That a row said the log diverged stays with the place at which it did. And the furthest that the node ever read stays as the
-// row said it, and so does whether the node asks what becomes of that: a readmission says neither, and what was read stays read,
-// also once the log lost it ([coord.StoodIn]).
+// WHERE BOTH NAME ONE PLACE THE ROW'S OWN WORD STAYS WHOLE: nothing says which of the two is later, and what the node says of itself
+// since, that the log diverged or that it asks, moves its rows nowhere. A readmission that doesn't say what else the row said
+// leaves the furthest that the node ever read, and whether it asks what becomes of that, as the row had them: what was read
+// stays read, also once the log lost it ([coord.StoodIn]).
 func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bool) {
 	if r.At == nil || r.At.StreamCreatedAt.IsZero() || !r.follows(at.StreamCreatedAt, at.Seq, at.CheckpointStoredAt) ||
 		!r.follows(at.StreamCreatedAt, at.OpenerSeq, at.OpenerStoredAt) ||
@@ -95,10 +101,14 @@ func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bo
 		return at, false
 	}
 	now, was, is := *r.At, at.Judged(), r.At.Judged()
-	now.Stood, now.Asks = at.Stood, at.Asks
-	now.LogDiverged = at.LogDiverged && was.Generation == is.Generation && was.Seq == is.Seq &&
-		SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) && SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt)
-	return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
+	if was.Generation == is.Generation && was.Seq == is.Seq && SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) &&
+		SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt) {
+		return at, false
+	}
+	if !r.Whole {
+		now.Stood, now.Asks = at.Stood, at.Asks
+	}
+	return now, true
 }
 
 // follows is whether the readmission was written after the record at seq of the log created at created, 0 for none. BY THE LOG'S

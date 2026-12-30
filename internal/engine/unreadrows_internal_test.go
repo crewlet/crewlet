@@ -1315,10 +1315,9 @@ func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
 }
 
 // A START BESIDE SUCH A ROW KNOWS WHAT IT HAD SAID OF THE EMAIL LOG, though nothing was lost when it went bad: a node that was
-// started again stops email for a loss that this row alone names. Also where that peer was readmitted since, which doesn't say how
-// far it had ever read.
+// started again stops email for a loss that this row alone names. Also where that peer was readmitted since.
 //
-// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read; go by a readmission for that too.
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read.
 func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.T) {
 	t.Parallel()
 	for name, back := range map[string]bool{"the peer as it was": false, "readmitted since": true} {
@@ -1369,6 +1368,32 @@ func stopsEmailStartedAgain(t *testing.T, readmitted bool) {
 	a.beat(true)
 	if stop := a.stop(); stop.By != engineActor {
 		t.Fatalf("started again beside a row that can't be read, the node stops nothing for a record that it had named: %+v", stop)
+	}
+}
+
+// NOR DOES A NODE THAT NEVER READ SUCH A ROW MISS WHAT IT NAMED, once that peer was readmitted: the readmission says how far the peer had
+// ever read, so email stops for a loss that this row alone named.
+//
+// Mutation: leave that out of the readmission's record.
+func TestEmailStopsForALossThatAReadmissionNames(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	b.goesOn(1)
+	had := b.here()
+	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000,
+		StoredAt: time.Now().UTC().Add(-time.Hour)}
+	b.reads("node-x", had) // and no beat reads it
+	evictsX(t, e)
+	readmitsX(t, e)
+	unreadRow(t, e.backends, "node-x", true)
+	if last := b.s.lastSaid([]string{"node-x"}); len(last) > 0 {
+		t.Fatalf("the premise: this node knows what the row said: %+v", last)
+	}
+	b.beat(true)
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("two beats beside a row that it never read email is stopped by %+v, want the engine to stop it over what the readmission names", stop)
 	}
 }
 

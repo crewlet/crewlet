@@ -9,11 +9,14 @@ import (
 
 // A READMISSION OUTDATES A ROW ONCE EVERY RECORD THE ROW NAMES IS FROM BEFORE IT: by the log's order, and past its own sequence by the
 // broker's instants, further apart than that clock may go back. A doubt keeps what the row said, and so does a readmission that
-// doesn't say where the node stood. How far the node had ever read stays as the row said it, and whether it asks what becomes of that.
+// doesn't say where the node stood. How far the node had ever read, whether it asks what becomes of that, and whether the log diverged
+// are the record's where it says them, and as the row said it where it doesn't. WHERE BOTH NAME ONE PLACE the row's word stays, since it
+// may be the later one.
 //
 // Mutations: judge by the checkpoint alone; by the instants alone, or the order alone; leave the clock no room; count another log's
 // sequences; take a readmission that names no place for one at 0; lose that the row said the log diverged, or carry that elsewhere;
-// lose how far the node had ever read, or that it asks.
+// lose how far the node had ever read, or that it asks; take what the record doesn't say for a no; keep the row's word against one
+// that says so; go by the record where both name one place.
 func TestWhatAReadmissionOutdates(t *testing.T) {
 	t.Parallel()
 	when := atHour(5)
@@ -76,5 +79,57 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 		if outdated != c.want || now != want {
 			t.Errorf("%s: %+v (outdated: %v), want %+v", name, now, outdated, want)
 		}
+	}
+
+	// THE RECORD SAYS IT ALL, yes or no, for each of the three.
+	for name, says := range map[string]func(*coord.DomainPosition){
+		"how far it had read":                 stood(12, atHour(4)),
+		"that it had read nothing more":       func(*coord.DomainPosition) {},
+		"that it asks":                        asks(true),
+		"that it asks nothing":                asks(false),
+		"that the log diverged":               diverged,
+		"all of it":                           func(p *coord.DomainPosition) { diverged(p); asks(true)(p); stood(12, atHour(4))(p) },
+		"how far it had read, and asks of no": func(p *coord.DomainPosition) { asks(false)(p); stood(12, atHour(4))(p) },
+	} {
+		whole := with(found, says)
+		back := Readmission{Seq: 6, When: when, At: &whole, Whole: true}
+		for row, was := range map[string]coord.DomainPosition{
+			"a row this node knows nothing of": {},
+			"one from before":                  read(9, atHour(4)),
+			"one from before that said else": with(read(9, atHour(4)), stood(11, atHour(4)), diverged,
+				func(p *coord.DomainPosition) { p.Asks = new(whole.Asks == nil || !*whole.Asks) }),
+		} {
+			if now, outdated := back.Outdates(was); !outdated || now != whole {
+				t.Errorf("the record says %s, of %s: %+v (outdated: %v), want %+v", name, row, now, outdated, whole)
+			}
+		}
+		for row, since := range map[string]func(*coord.DomainPosition){
+			"diverged": diverged, "asked": asks(true), "asked nothing": asks(false), "said nothing else": func(*coord.DomainPosition) {},
+			"had read further once": stood(11, atHour(4)),
+		} {
+			at := with(found, since)
+			if now, outdated := back.Outdates(at); outdated || now != at {
+				t.Errorf("the record says %s, and the row at the same place that it %s: %+v (outdated: %v), want the row's own word",
+					name, row, now, outdated)
+			}
+		}
+	}
+}
+
+// ONLY A READMISSION'S RECORD SAYS WHAT ELSE THE ROW SAID: an eviction is held against the place alone.
+//
+// Mutations: say it in both; say it in neither.
+func TestAStampSaysWhatElseTheRowSaidToAReadmissionAlone(t *testing.T) {
+	t.Parallel()
+	at := &PeerStands{Generation: 3, Seq: 7, Row: &RowSaid{LogDiverged: true}}
+	stamp := Stamp{stands: at}
+	if got := stamp.Stands(true); got == nil || got.Row == nil || !got.Row.LogDiverged || !got.Same(*at) {
+		t.Errorf("a readmission's record names %+v, want %+v whole", got, at)
+	}
+	if got := stamp.Stands(false); got == nil || got.Row != nil || !got.Same(*at) || at.Row == nil {
+		t.Errorf("an eviction's record names %+v, want the place of %+v alone", got, at)
+	}
+	if got := (Stamp{}).Stands(true); got != nil {
+		t.Errorf("beside a register that is away the record names %+v, want no place", got)
 	}
 }

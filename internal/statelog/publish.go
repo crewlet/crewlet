@@ -271,9 +271,19 @@ type Stamp struct {
 	// was decided from.
 	Gen uint32
 
-	// Stands is, for a [Request.NodeGate], where the register has the node it is about,
-	// which the record names ([Standings.Gone]): nil where that couldn't be read.
-	Stands *PeerStands
+	stands *PeerStands // [Stamp.Stands]
+}
+
+// Stands is, for a [Request.NodeGate], where the register has the node it is about, which the
+// record names ([Standings.Gone]): nil where that couldn't be read. ONLY A READMISSION'S says what
+// else the row said ([PeerStands.Row]): an eviction is held against the place alone.
+func (s Stamp) Stands(readmits bool) *PeerStands {
+	if s.stands == nil || readmits {
+		return s.stands
+	}
+	at := *s.stands
+	at.Row = nil
+	return &at
 }
 
 // Admission holds a log's ordinary appends out of its gate reserve. Declared
@@ -733,7 +743,7 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
 			stamp := p.stampAt(checkpoint)
-			stamp.Stands = stands
+			stamp.stands = stands
 			return req.Decide(tx, stamp)
 		})
 }
