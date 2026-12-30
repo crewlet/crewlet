@@ -144,6 +144,7 @@ func TestCopiesAtOnceAskOnce(t *testing.T) {
 		if has := w.has(); len(has) != 2 {
 			t.Errorf("the book has %+v, want one for each agent", has)
 		}
+		synctest.Wait() // the check answers before it gives its place back
 		if d.places.holds() != 0 || d.checks.underWay() != 0 {
 			t.Errorf("all is over, and %d places and %d checks are left", d.places.holds(), d.checks.underWay())
 		}
