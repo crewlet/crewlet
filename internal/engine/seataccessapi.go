@@ -62,16 +62,59 @@ type syncMark struct {
 	n     int
 }
 
-// offerCache is each integration's offer by the revision it was read for
-// ([Engine.seatOffers]): only an offer read whole is kept.
+// offerCache is what was last read of each connection's offer, and the one read
+// of it under way.
 type offerCache struct {
-	mu    sync.Mutex
-	byKey map[string]cachedOffer
+	mu     sync.Mutex
+	read   map[integration.Kind]offerRead
+	asking map[integration.Kind]*offerAsk
+	now    func() time.Time // nil is time.Now
+
+	// The reads under way, which [offerCache.stop] ends and waits for.
+	reads  sync.WaitGroup
+	closed bool
 }
 
-type cachedOffer struct {
-	at      time.Time
-	options []seataccess.Options
+// offerRead is one read's offer, of one revision. whole is that everything
+// asked of the app was answered.
+type offerRead struct {
+	revision string
+	at       time.Time
+	options  []seataccess.Options
+	whole    bool
+}
+
+// offerAsk is a read under way ([Engine.shownOffers]), and what ends it.
+type offerAsk struct {
+	revision string
+	end      context.CancelFunc
+}
+
+// clock is now; the caller holds mu.
+func (c *offerCache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// keep replaces what was last read of kind; the caller holds mu.
+func (c *offerCache) keep(kind integration.Kind, revision string, options []seataccess.Options, whole bool) {
+	if c.read == nil {
+		c.read = map[integration.Kind]offerRead{}
+	}
+	c.read[kind] = offerRead{revision: revision, at: c.clock(), options: options, whole: whole}
+}
+
+// stop ends every read under way, and starts none from then on.
+func (c *offerCache) stop() {
+	c.mu.Lock()
+	c.closed = true
+	for _, ask := range c.asking {
+		ask.end()
+	}
+	c.mu.Unlock()
+	c.reads.Wait()
 }
 
 var _ setupapi.Access = (*SeatAccessAPI)(nil)
@@ -140,9 +183,13 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	}
 	answer.Disconnecting = seataccess.Disconnecting(q.Company, q.Kind, state)
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
+	if q.Shown && draft == nil && !answer.Disconnecting {
+		answer.Options, answer.OptionsPending = a.engine.shownOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
+	} else {
+		answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
+	}
 	// A NAME ONCE KNOWN STAYS while the app is silent or no longer lists what it is of.
-	answer.Options = seataccess.NamedFrom(q.Company, a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster,
-		q.Revision, answer.Disconnecting), records)
+	answer.Options = seataccess.NamedFrom(q.Company, answer.Options, records)
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -324,6 +371,75 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver()}
 }
 
+// shownOffers is seatOffers for an answer somebody is only shown, which never
+// waits for a connected app: what was last read of it, and where nothing was, an
+// offer without what the app says. pending is that a read of the connection is
+// running, so the answer is worth asking for again.
+//
+// ONE READ OF A CONNECTION AT A TIME, started by whoever looks once the last of
+// this revision is old: after [optionsTTL] if it was whole, else after
+// [optionsDeadline], so that a silent app is not asked back to back.
+func (e *Engine) shownOffers(ctx context.Context, kind integration.Kind, company *config.Company,
+	roster *org.Organization, revision string) (options []seataccess.Options, pending bool) {
+
+	// A SERVER'S LANE ASKS NO APP, and an unsaved revision keeps nothing by.
+	if _, away := company.Integrations.Connections[string(kind)]; !away || revision == "" {
+		return e.seatOffers(ctx, kind, company, roster, revision, false), false
+	}
+	c := &e.offers
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, held := c.read[kind]
+	if ask := c.asking[kind]; ask != nil && ask.revision != revision {
+		ask.end()
+		delete(c.asking, kind)
+	}
+	stands := optionsDeadline
+	if last.whole {
+		stands = optionsTTL
+	}
+	old := !held || last.revision != revision || c.clock().Sub(last.at) >= stands
+	if c.asking[kind] == nil && old && !c.closed {
+		c.ask(ctx, kind, revision, func(reading context.Context) ([]seataccess.Options, bool) {
+			return e.readOffers(reading, kind, company, roster, false)
+		})
+	}
+	pending = c.asking[kind] != nil
+	if held {
+		// ANOTHER REVISION'S STANDS while this one's is read.
+		return last.options, pending
+	}
+	options, _ = e.readOffers(ctx, kind, company, roster, true) // no app asked
+	return options, pending
+}
+
+// ask starts the read of kind's offer at revision; the caller holds mu.
+func (c *offerCache) ask(ctx context.Context, kind integration.Kind, revision string,
+	read func(context.Context) ([]seataccess.Options, bool)) {
+
+	if c.asking == nil {
+		c.asking = map[integration.Kind]*offerAsk{}
+	}
+	// ITS OWN END, NOT THE ASKER'S: the answer is back before the app is.
+	reading, end := context.WithCancel(context.WithoutCancel(ctx))
+	ask := &offerAsk{revision: revision, end: end}
+	c.asking[kind] = ask
+	c.reads.Go(func() {
+		defer end()
+		options, whole := read(reading)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.asking[kind] == ask {
+			delete(c.asking, kind)
+		}
+		// ONE THAT WAS ENDED STORES NOTHING, or an old revision's answer
+		// would replace a newer one.
+		if reading.Err() == nil {
+			c.keep(kind, revision, options, whole)
+		}
+	})
+}
+
 // seatOffers is what each of kind's lanes offers now on company, read live and
 // reused for [optionsTTL] per revision: the Agents tab's pickers and every
 // write's raise ([seataccess.AsksStepUp]) judge by it. A lane the engine does
@@ -331,7 +447,7 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 //
 // FAIL CLOSED, NEVER CACHED WHEN IT FAILED: an unanswered vendor's level lane
 // offers no levels, so a turn-on or level change asks a step-up
-// ([seataccess.NeedsStepUp]), and an offer not read whole is not kept. An
+// ([seataccess.NeedsStepUp]), and an offer not read whole is read again. An
 // empty revision (a document not yet stored) is never cached.
 //
 // ONE THAT IS LEAVING IS NOT ASKED, since an app that never answers would hold
@@ -339,15 +455,30 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	company *config.Company, roster *org.Organization, revision string, leaving bool) []seataccess.Options {
 
-	key := string(kind) + "\x00" + revision
 	if revision != "" {
 		e.offers.mu.Lock()
-		cached, ok := e.offers.byKey[key]
+		last, held := e.offers.read[kind]
+		stands := held && last.revision == revision &&
+			(leaving || last.whole && e.offers.clock().Sub(last.at) < optionsTTL)
 		e.offers.mu.Unlock()
-		if ok && (leaving || time.Since(cached.at) < optionsTTL) {
-			return cached.options
+		if stands {
+			return last.options
 		}
 	}
+	out, whole := e.readOffers(ctx, kind, company, roster, leaving)
+	if whole && revision != "" {
+		e.offers.mu.Lock()
+		e.offers.keep(kind, revision, out, true)
+		e.offers.mu.Unlock()
+	}
+	return out
+}
+
+// readOffers reads seatOffers' offer, and reports whether everything asked of
+// the app was answered. leaving asks it nothing.
+func (e *Engine) readOffers(ctx context.Context, kind integration.Kind, company *config.Company,
+	roster *org.Organization, leaving bool) ([]seataccess.Options, bool) {
+
 	vendor, registered := seataccess.VendorOf(company, kind)
 	provisioned := company.SeatAccessProvisioned(string(kind))
 	base := seataccess.UnreadOffers(company, kind)
@@ -404,15 +535,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		}
 		out = append(out, o)
 	}
-	if whole && revision != "" {
-		e.offers.mu.Lock()
-		if e.offers.byKey == nil {
-			e.offers.byKey = map[string]cachedOffer{}
-		}
-		e.offers.byKey[key] = cachedOffer{at: time.Now(), options: out}
-		e.offers.mu.Unlock()
-	}
-	return out
+	return out, whole
 }
 
 // spendUnlisted is why the accounts agents spend in could not be listed, in whole sentences

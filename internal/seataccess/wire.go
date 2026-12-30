@@ -134,6 +134,11 @@ type Answer struct {
 	// Options are what each lane offers now, for the pickers.
 	Options []Options `json:"options"`
 
+	// OptionsPending is that a read of the app is running: [Answer.Options] are
+	// what was last read, or hold nothing of the app's, and a later read of the
+	// tab has what this one finds.
+	OptionsPending bool `json:"options_pending"`
+
 	Seats []SeatAnswer `json:"seats"`
 }
 

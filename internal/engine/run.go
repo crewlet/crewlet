@@ -3657,6 +3657,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.mintFindings.stop()
 	e.stopAtlasCollect()
 	e.stopAtlasWake()
+	// An offer read for a tab asks one too.
+	e.offers.stop()
 	// Once every tool, pass and collection that asks one has ended.
 	e.stopPrograms()
 	// After the integration loop, which runs the passes asking for a

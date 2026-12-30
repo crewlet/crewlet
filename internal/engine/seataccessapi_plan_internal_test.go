@@ -3,10 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
@@ -107,8 +110,8 @@ roles: [{name: Ada}]
 	kept := func(q setupapi.AccessQuery) bool {
 		e.offers.mu.Lock()
 		defer e.offers.mu.Unlock()
-		_, ok := e.offers.byKey[string(q.Kind)+"\x00"+q.Revision]
-		return ok
+		last := e.offers.read[q.Kind]
+		return last.revision == q.Revision && last.whole
 	}
 	robots := setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config, Roster: e.Company().Org, Revision: "rev-1"}
 	for _, c := range []struct {
@@ -130,6 +133,134 @@ roles: [{name: Ada}]
 	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision, false); len(offers) != 1 || !kept(off) {
 		t.Errorf("SSH switched off offers %+v (kept %t), want it kept", offers, kept(off))
 	}
+}
+
+// THE AGENTS TAB DOES NOT WAIT FOR WHAT THE APP OFFERS: it answers with the agents at once and says
+// the offer is being read, exactly while one read of the connection runs. An answer is asked for
+// again once it is old, sooner where the app did not give it, and meanwhile it is shown. One
+// connection keeps one answer, and another revision ends the read of the last.
+//
+// Mutation: read the offer as a write does, and the first answer waits; start a read for each
+// asking, and the app is asked twice; call a read pending only where nothing was read, and an old
+// offer is shown as the current one; store what an ended read found, and it replaces the last.
+func TestTheAgentsTabDoesNotWaitForWhatTheAppOffers(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	start := time.Now()
+	var (
+		asked, ended, later atomic.Int64
+		gate                atomic.Pointer[chan struct{}]
+		fails               atomic.Bool
+		project             atomic.Value
+	)
+	e.offers.now = func() time.Time { return start.Add(time.Duration(later.Load())) }
+	pass := func(d time.Duration) { later.Add(int64(d)) }
+	blocked := func() chan struct{} {
+		c := make(chan struct{})
+		gate.Store(&c)
+		return c
+	}
+	release := blocked()
+	fails.Store(true)
+	project.Store("alpha")
+	(&standInHost{Program: asktest.Program{"options": func(ctx context.Context, _ asktest.Question) (any, error) {
+		held := *gate.Load()
+		asked.Add(1)
+		select {
+		case <-held:
+		case <-ctx.Done():
+			// ENDED, not timed out.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				ended.Add(1)
+			}
+			return nil, ctx.Err()
+		}
+		if fails.Load() {
+			return nil, errors.New("the robots do not answer")
+		}
+		return map[string]any{"scope": map[string]any{"entries": []any{map[string]any{"value": project.Load()}}}}, nil
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	api := e.SeatAccessAPI(nil)
+	tab := func(revision string, pending bool, projects ...string) {
+		t.Helper()
+		answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config,
+			Roster: e.Company().Org, Revision: revision, Shown: true})
+		if err != nil || len(answer.Seats) != 1 || len(answer.Options) != 1 {
+			t.Fatalf("the tab reads %+v (%v)", answer, err)
+		}
+		if got := answer.Options[0].Scope; answer.OptionsPending != pending || !slices.Equal(got, projects) {
+			t.Errorf("at %s the tab reads pending %t with %v, want %t with %v",
+				revision, answer.OptionsPending, got, pending, projects)
+		}
+	}
+	read := func(times int64) {
+		t.Helper()
+		e.offers.reads.Wait()
+		if got := asked.Load(); got != times {
+			t.Fatalf("the app was asked %d times, want %d", got, times)
+		}
+	}
+
+	// A SILENT APP: one read for two tabs, and none again until it is old.
+	tab("rev-1", true)
+	tab("rev-1", true)
+	close(release)
+	read(1)
+	tab("rev-1", false)
+	// A WRITE DOES NOT JUDGE BY AN ANSWER THE APP DID NOT GIVE: it asks.
+	e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, "rev-1", false)
+	read(2)
+	pass(optionsDeadline - time.Second)
+	tab("rev-1", false)
+	read(2)
+	fails.Store(false)
+	pass(time.Second)
+	tab("rev-1", true)
+	read(3)
+	tab("rev-1", false, "alpha")
+
+	// A WHOLE ANSWER stands for its time, then is shown while it is read again.
+	pass(optionsTTL - time.Second)
+	tab("rev-1", false, "alpha")
+	read(3)
+	release = blocked()
+	project.Store("beta")
+	pass(time.Second)
+	tab("rev-1", true, "alpha")
+	close(release)
+	read(4)
+	tab("rev-1", false, "beta")
+
+	// ANOTHER REVISION ends the read under way and shows what was last read.
+	blocked()
+	tab("rev-2", true, "beta")
+	eventually(t, "the app is asked at rev-2", func() bool { return asked.Load() == 5 })
+	release = blocked()
+	tab("rev-3", true, "beta")
+	eventually(t, "the read at rev-2 ends", func() bool { return ended.Load() == 1 })
+	project.Store("gamma")
+	close(release)
+	read(6)
+	tab("rev-3", false, "gamma")
+	for i := range 10 {
+		tab(fmt.Sprintf("rev-%d", i+4), true, "gamma")
+		read(int64(i + 7))
+	}
+	if held := len(e.offers.read); held != 1 {
+		t.Errorf("ten revisions on, the cache holds %d answers", held)
+	}
+
+	// A READ THAT WAS ENDED STORES NOTHING.
+	blocked()
+	tab("rev-14", true, "gamma")
+	e.offers.stop()
+	if got := e.offers.read["desk"].revision; got != "rev-13" {
+		t.Errorf("an ended read left the answer of %q, want rev-13's", got)
+	}
+	tab("rev-14", false, "gamma")
 }
 
 // AN APP THAT DOES NOT ANSWER LEAVES NO ID TO READ: its agents' levels and what they work in
@@ -224,10 +355,9 @@ roles: [{name: Ada}]
 		t.Fatalf("connected, it offers %d levels and was asked %d times", got, asked.Load())
 	}
 	e.offers.mu.Lock()
-	for key, kept := range e.offers.byKey {
-		kept.at = kept.at.Add(-2 * optionsTTL)
-		e.offers.byKey[key] = kept
-	}
+	kept := e.offers.read["desk"]
+	kept.at = kept.at.Add(-2 * optionsTTL)
+	e.offers.read["desk"] = kept
 	e.offers.mu.Unlock()
 	if got := levels("rev-1", true); got != 3 || asked.Load() != 1 {
 		t.Errorf("leaving, it offers %d levels and was asked %d times, want what it said last", got, asked.Load())
