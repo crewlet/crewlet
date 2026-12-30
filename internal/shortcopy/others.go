@@ -278,9 +278,9 @@ type comparison struct {
 
 // hasIt is whether the copy p names holds what another lacks, by c. A MAILBOX'S THAT WAS FOUND ALIKE AT ONE LOOK MAY BE AS SHORT, for
 // the short one may have made it or cut it down, and while mail comes two that differ look alike now and then. This member's
-// copy would be cut down to them once it is back.
+// copy would be cut down to them once it is back. And none is known to while nobody knows yet whether who leads now is whole.
 func (r *record) hasIt(c comparison, p pair) bool {
-	return c.whole[p] && (!r.mailbox(p) || r.countsWhole(p))
+	return c.whole[p] && (!r.mailbox(p) || r.countsWhole(p) && !r.leadOpen(p.stream))
 }
 
 // membersOf is whose copies pairs are, each once.

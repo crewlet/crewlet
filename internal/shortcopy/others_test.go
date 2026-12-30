@@ -414,7 +414,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 // A MAILBOX'S COPY THAT WAS FOUND ALIKE AT ONE LOOK ISN'T KNOWN TO HOLD WHAT ANOTHER LACKS: the short one may have made it, or have cut
 // it down since. So this member, which may be the last that has everything, isn't told that it can go for that.
 //
-// Mutation: go by the one look; or by a copy that counted as whole before it may have been cut down; or don't say that it waits for c.
+// Mutation: go by the one look; or by a copy that counted as whole before it may have been cut down, or before a leader that isn't
+// judged yet; or don't say that it waits for c.
 func TestWhatAMailboxCopyLacksIsHeldElsewhereOnlyByAProvenOne(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -426,6 +427,10 @@ func TestWhatAMailboxCopyLacksIsHeldElsewhereOnlyByAProvenOne(t *testing.T) {
 		"proven before, and maybe cut down since": {before: func(r *record, c pair) {
 			r.weighed(c, copyWhole, lack{})
 			r.puts(c, streamCopy{})
+		}},
+		"proven before, and who leads now isn't judged yet": {before: func(r *record, c pair) {
+			r.weighed(c, copyWhole, lack{})
+			r.led["S"] = &led{open: true, since: time.Now(), heard: time.Now()}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
