@@ -231,15 +231,15 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return map[string]report{"b": said(b), "c": said(c)}
 			}, lacks: []string{"c"}, within: 3 * time.Second},
-		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
+		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{Missing: 69, Messages: 266, Last: 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
 		// It took on the twelve since it was asked, and still lacks the five.
-		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{Missing: 5, Messages: 266, Last: 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 278, 1, 286) },
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		// Five were dropped here meanwhile, as many as it lacks.
-		"one that lacked some, and seems to lack only what was written since": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+		"one that lacked some, and seems to lack only what was written since": {before: copyLacking, lacked: lack{Missing: 5, Messages: 266, Last: 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 281, 1, 286) },
 			says: always(said(held("b", 281, 1, 286)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that was whole, and no look can tell now": {before: copyWhole,
@@ -299,9 +299,9 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		// Nobody that writes on is known to be whole.
 		"one no longer written, beside a short one here": {short: "c", compared: true, mine: func(time.Duration) streamCopy { return short("a") },
 			says: always(said(short("b")), said(stopped(whole("c")))), stops: []string{"c"}, first: []string{"c"}},
-		"one that lacked some, written again since it stood still": {before: copyStopped, lacked: lack{69, 266, 266},
+		"one that lacked some, written again since it stood still": {before: copyStopped, lacked: lack{Missing: 69, Messages: 266, Last: 266},
 			says: always(said(whole("b")), said(held("c", 200, 1, 200))), lacks: []string{"c"}, within: 3 * time.Second},
-		"one that lacked some, written again while it is compared": {before: copyLacking, lacked: lack{69, 266, 266},
+		"one that lacked some, written again while it is compared": {before: copyLacking, lacked: lack{Missing: 69, Messages: 266, Last: 266},
 			says: func(after time.Duration) map[string]report {
 				b, c := held("b", 266, 1, 266), held("c", 200, 1, 200)
 				if after < lacksFor {

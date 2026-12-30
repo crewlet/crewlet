@@ -59,11 +59,11 @@ const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
 
 /**
  * An app's agents in a card's words, or nothing for an app that gives them no account.
- * NOR FOR ONE OUT OF REACH OR LEAVING: what each agent has there was read before, and
+ * NOR FOR ONE OUT OF REACH, TRIED AGAIN OR LEAVING: what each agent has there was read before, and
  * none of them is ready to work there now.
  */
 export function agentsFigure(tool: Tool): string {
-  if (tool.seats.length === 0 || tool.bucket === "away" || tool.bucket === "leaving") return "";
+  if (tool.seats.length === 0 || ["away", "retrying", "leaving"].includes(tool.bucket)) return "";
   if (unused(tool)) return "No agent on it yet";
   const on = onAt(tool);
   const ready = on.filter((s) => s.status === "ready").length;
@@ -89,6 +89,7 @@ export function standing(tools: readonly Tool[]): Standing[] {
   const working = connected.filter((t) => t.bucket === "working");
   const leaving = connected.filter((t) => t.bucket === "leaving");
   const away = connected.filter((t) => t.bucket === "away");
+  const retrying = connected.filter((t) => t.bucket === "retrying");
   const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
   const lines: Standing[] = [];
   if (attention.length > 0)
@@ -102,6 +103,11 @@ export function standing(tools: readonly Tool[]): Standing[] {
     lines.push({
       tone: "info",
       words: `Crewlet can't reach ${names(away)} right now and tries again by itself.`,
+    });
+  if (retrying.length > 0)
+    lines.push({
+      tone: "info",
+      words: `Something went wrong with ${names(retrying)}, and Crewlet tries again by itself.`,
     });
   if (working.length > 0)
     lines.push({ tone: "info", words: `Crewlet is still setting up ${names(working)}.` });

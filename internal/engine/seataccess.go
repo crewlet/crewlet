@@ -206,7 +206,22 @@ func (e *Engine) withSeatAccessReads(
 	case err != nil:
 		return nil, fmt.Errorf("engine: %s access sync: %w", kind, err)
 	}
-	return append(findings, report.Findings...), nil
+	return besideAway(kind, append(findings, report.Findings...), report.Away)
+}
+
+// besideAway is what a pass over kind reports that made findings, where the vendor itself was
+// behind a fault on the way ([seataccess.SyncReport.Away]) or away is nil. THE PASS ENDS ON
+// THAT FAULT, as where the vendor does not answer the company's own look, unless a person owes
+// something: that stays, whichever agents the vendor had an answer for.
+func besideAway(kind integration.Kind, findings []integration.Finding, away error) ([]integration.Finding, error) {
+	switch {
+	case away == nil:
+		return findings, nil
+	case !integration.PersonHolds(findings):
+		return nil, fmt.Errorf("engine: %s access sync: %w", kind, away)
+	}
+	return append(findings, integration.Finding{Kind: integration.FindingIdentityPending,
+		Detail: strings.TrimRight(integration.Problem(away), "."), Remedy: "Crewlet tries again by itself"}), nil
 }
 
 // errSeatCredentialOwned is a pass's company half writing a seat's own
