@@ -279,6 +279,16 @@ test("the list says Not set up until the module is connected, then how each conn
 });
 
 // A SECOND ACCOUNT IS A CONNECTION OF ITS OWN, and the engine judges its name.
+// THE LIST CUTS A LONG NAME, and what it is cut from is somebody else's to choose. Mutation:
+// give the list the bare name and this is red.
+test("a module's whole name is said on pointing at its line", async () => {
+  for (const connected of [[], ["desk"]]) {
+    await open("#/company/integrations", connected);
+    expect(within(await list()).getByTitle("Acme Desk").textContent).toBe("Acme Desk");
+    cleanup();
+  }
+});
+
 // THE PAGE PEOPLE COME BACK TO IS THE CONNECTION'S, so that is where an update is seen; the
 // list is about what works, and says nothing of it.
 test("a connection's page says that the store has a newer version of its module", async () => {
