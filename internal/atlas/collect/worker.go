@@ -417,6 +417,8 @@ func (w *Worker) visit(ctx context.Context, src Source, in Input, st Status, now
 	case errors.Is(err, integration.ErrNotConfigured):
 		w.forget(ctx, kind)
 		return
+	case errors.Is(err, ErrLeaving):
+		return
 	case err != nil:
 		// A READ THAT DID NOT FINISH RECORDS AND RETIRES NOTHING, and
 		// forgets no miss: the standing keeps what the last complete read

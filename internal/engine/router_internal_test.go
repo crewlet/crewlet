@@ -704,9 +704,7 @@ func statelessOver(t *testing.T) (*Engine, func(estate.Served)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Normal mode: [Engine.writers] hands out no writer in any other mode,
-	// so the zero mode would give the seats no chat half.
-	return &Engine{router: router, mode: statelog.ModeNormal}, func(served estate.Served) {
+	return &Engine{router: router}, func(served estate.Served) {
 		data.set(served)
 		clock.Add(int64(time.Minute))
 	}

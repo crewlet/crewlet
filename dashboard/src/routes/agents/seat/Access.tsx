@@ -15,6 +15,7 @@ import { useState } from "react";
 import { Section } from "@crewlethq/ui";
 import { QueryState } from "~/components/common.tsx";
 import { href } from "~/app/router.tsx";
+import { INTEGRATIONS_PAGE } from "~/contract/integrations.ts";
 import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "~/routes/settings/integrations/access/AgentsAccess.tsx";
 import {
@@ -79,7 +80,7 @@ export function Access({ handle, name }: { handle: string; name: string }) {
   if (connected.length === 0) {
     return (
       <p className="t-caption">
-        No integration is connected yet. Connect one under Company › Integrations, then choose this
+        No integration is connected yet. Connect one under {INTEGRATIONS_PAGE}, then choose this
         agent&apos;s access there or here.
       </p>
     );

@@ -426,10 +426,9 @@ type keptPart struct {
 // Serve makes this node an answerer for the fleet's history questions, from
 // its own store.
 //
-// EVERY DATA NODE SERVES, whatever its other roles and whatever its mode: a
-// node in maintenance still holds its history, and a node that stopped
-// answering while it was being looked at would be a gap in every screen of the
-// company for exactly the window somebody was investigating. A node without
+// EVERY DATA NODE SERVES, whatever its other roles: one that didn't answer
+// while it was being looked at would be a gap in every screen of the company
+// for exactly the window somebody was investigating. A node without
 // `data` does not serve: its store is scratch and custody keeps its events in
 // a data node's, so it is on no roster that asks.
 func Serve(ctx context.Context, q queue.EventQueue, self string, local *store.EventLog,

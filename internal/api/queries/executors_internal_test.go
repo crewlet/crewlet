@@ -250,26 +250,58 @@ func answerSealOf(t *testing.T, material string) *sandbox.AnswerSeal {
 	return seal
 }
 
-// A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file by
-// why, so an apply no data node took is read on the board rather than in a
-// node's log alone, null for the size of one nobody sized; a run whose take left
-// nothing out says null.
+// A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file, or
+// entry of one, by why, so an apply no data node took is read on the board rather
+// than in a node's log alone, null for the size of one nobody sized; a run whose
+// take left nothing out says null.
 //
-// Mutations, each red: leave the key off the row; send 0 for a size not read.
+// Mutations, each red: leave the key off the row; send 0 for a size not read; name
+// the file alone for an entry of it.
 func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	t.Parallel()
 	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied},
-		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}}
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20},
+		{Path: "settings.json", Why: executorkeep.LeftInvalid, Config: true, Entry: "model"}}}
 	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: sandbox.NewRunLeftOut("op-1", left)}
 	sources := Sources{FleetTime: fleettime.New(nil, nil)}
 	got, err := json.Marshal(runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"])
 	if want := `{"files":[{"path":"a.md","why":"unapplied","size":null},` +
-		`{"path":"state.sqlite","why":"store_refused","size":39845888}],"more":0}`; err != nil || string(got) != want {
+		`{"path":"state.sqlite","why":"store_refused","size":39845888},` +
+		`{"path":"settings.json","entry":"model","why":"invalid","size":null}],"more":0}`; err != nil || string(got) != want {
 		t.Errorf("memory_left_out = %s (%v), want %s", got, err, want)
 	}
 	run.MemoryLeftOut = nil
 	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*RunMemoryLeftOut); got != nil {
 		t.Errorf("a run whose take left nothing out says %v, want null", got)
+	}
+}
+
+// A QUESTION KEEPS ITS NAME AND ITS AGE THROUGH A MEET ITS RUN GOES ON IN: the row names
+// the job that asked it, which a person's half-written answer still names, and dates their
+// wait by when they got it, however often the run paused since. A question its own job parked
+// on is named by that job, and waits since its pause.
+//
+// Mutations, each red: name the question by the job the row holds; date the wait by the
+// newest pause.
+func TestAQuestionKeepsItsNameAndItsAgeThroughAMeet(t *testing.T) {
+	t.Parallel()
+	asked := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-2", Status: sandbox.StatusAwaiting, SandboxID: "box-1",
+		Question: "which branch?", AskedAt: asked, PausedAt: asked.Add(3 * time.Hour),
+		Hold: &sandbox.RunHold{Launch: "launch-2", AskedIn: "launch-1", Put: true}}
+	first := run
+	first.LaunchID, first.Hold = "launch-1", nil
+	for name, c := range map[string]struct {
+		run   sandbox.PendingRun
+		since time.Time
+	}{"after a meet": {run, asked}, "as it first parked": {first, asked.Add(3 * time.Hour)}} {
+		row := runRow(c.run, sandbox.BridgeLog{}, runOpened{})
+		if row["asked_in"] != "launch-1" || row["launch_id"] != c.run.LaunchID || row["question_waits"] != true ||
+			row["waiting_since"] != isoOrEmpty(c.since) {
+			t.Errorf("%s the row reads asked_in %v, launch_id %v, waiting %v since %v; want launch-1's question, "+
+				"waiting since %v", name, row["asked_in"], row["launch_id"], row["question_waits"], row["waiting_since"],
+				c.since)
+		}
 	}
 }
 

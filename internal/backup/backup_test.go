@@ -168,7 +168,14 @@ func TestABackupCopiesWhatTheNodeHolds(t *testing.T) {
 		t.Parallel()
 		node := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 		t.Cleanup(func() { _ = node.Close() })
-		manifest, err := service(node, backup.HoldsNodeOnly).Take(t.Context(), filepath.Join(t.TempDir(), "b"))
+		// AND NO KEYRING, since it reads no log whose records one would open.
+		now := func() time.Time { return clock }
+		alone, err := backup.New(backup.Options{Store: node, Estate: backup.HoldsNodeOnly, NodeID: "n", Holds: fleet, Backups: fleet,
+			Now: now, Clock: fleettime.New(now, nil)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := alone.Take(t.Context(), filepath.Join(t.TempDir(), "b"))
 		if err != nil {
 			t.Fatalf("a backup of a node holding no replicated estate: %v", err)
 		}
@@ -193,7 +200,7 @@ func service(t *testing.T, db *store.DB, nc *nats.Conn) *backup.Service {
 // reads frames sealed under it, and a case about the keyring itself calls New.
 func build(t *testing.T, opts backup.Options) *backup.Service {
 	t.Helper()
-	if len(opts.Keyring.Keys) == 0 {
+	if opts.Keyring == nil {
 		opts.Keyring = suiteRing
 	}
 	if opts.Logs == nil {

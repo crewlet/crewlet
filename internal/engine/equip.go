@@ -101,7 +101,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// leaving a `chat.backend: chatlet` company's seats woken about messages
 	// they have no tool to answer.
 	deps.Chat = e.chatDeps(c)
-	_, _, c.chatlet = e.agentHalves(c)
+	c.chatlet = e.usedHalves(c).chat
 	// AND THE SEAT'S OWN SESSIONS, which its executor lists and reads back,
 	// where this epoch keeps them — see [Engine.sessionDeps].
 	deps.Sessions = e.sessionDeps(c)

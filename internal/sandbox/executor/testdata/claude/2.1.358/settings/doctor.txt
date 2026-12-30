@@ -1,0 +1,47 @@
+Claude Code doctor
+
+Running: npm-global (2.1.358)
+Commit: f6d7097ae9a8
+Platform: linux-x64
+Path: /tmp/own/cc/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+Config install method: not set
+Search: OK (bundled)
+Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)
+Auto-update channel: latest
+Last update attempt: none recorded
+Managed settings (remote): not fetched — no usable credentials for the settings fetch
+Organization policy: not fetched: no API key or claude.ai sign-in for the policy lookup (apiKeyHelper keys are not used for it)
+
+API connectivity
+- Not tested: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set
+
+Invalid settings
+- /home/crewlet/ask/settings.json › permissions.allow: Invalid permission rule "Bash(ls) x" was skipped: Malformed Tool(content) rule. Rules take the form Tool or Tool(content) and must end at the closing ")"; parentheses inside the content are literal
+- /home/crewlet/ask/settings.json › hooks.Nope: Unknown hook event "Nope" was ignored. Valid events: PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, UserPromptSubmit, UserPromptExpansion, SessionStart, SessionEnd, Stop, StopFailure, Interrupt, SubagentStart, SubagentStop, PreCompact, PostCompact, PreModelSwitch, PostModelSwitch, PermissionRequest, PermissionDenied, Setup, TeammateIdle, TaskCreated, TaskCompleted, Elicitation, ElicitationResult, ConfigChange, WorktreeCreate, WorktreeRemove, InstructionsLoaded, CwdChanged, FileChanged, DirectoryAdded, MessageDisplay, PreSkillShellCommand
+- /home/crewlet/ask/settings.json › hooks.PreToolUse.0.hooks.1.type: Unknown hook type "nope" — a PreToolUse/PermissionRequest hook that cannot be loaded may be what guards the permissions declared beside it, so nothing it sits in is applied until the entry is fixed or removed. Valid types: command, prompt, agent, http, mcp_tool
+- /home/crewlet/ask/settings.json › hooks.PreToolUse.1: Invalid hook matcher (matcher: Invalid input: expected string, received number) — a PreToolUse/PermissionRequest hook that cannot be loaded may be what guards the permissions declared beside it, so nothing it sits in is applied until the entry is fixed or removed.
+- /home/crewlet/ask/settings.json › hooks.Stop.0.hooks.0: Invalid command hook (timeout: Invalid input: expected number, received string); entry ignored.
+- /home/crewlet/ask/settings.json › permissions.defaultMode: Invalid value. Expected one of: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan"
+  Suggested fix: Valid modes: "acceptEdits" (auto-accept file edits), "plan" (analysis only), "bypassPermissions" (auto-accept all), or "default" (standard behavior)
+- /home/crewlet/ask/settings.json › model: Expected string, but received number
+- /home/crewlet/ask/settings.json › hooks.PreToolUse.0.hooks.1.type: Invalid discriminator value. Expected 'command' | 'prompt' | 'agent' | 'http' | 'mcp_tool'
+- /home/crewlet/ask/settings.json › hooks.PreToolUse.1.matcher: Expected string, but received number
+  Suggested fix: Hooks use a matcher + hooks array. The matcher is a string: a tool name ("Bash"), pipe-separated list ("Edit|Write"), or empty to match all. Example: {"PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "echo Done"}]}]}
+- /home/crewlet/ask/settings.json › statusLine.command: Expected string, but received undefined
+- /home/crewlet/ask/settings.json › sandbox.network.allowedDomains: Expected array, but received string
+
+Remote Control
+Remote Control requires a claude.ai subscription. Run claude auth login to sign in with your claude.ai account.
+- Not signed in to claude.ai
+- claude.ai subscription auth not active
+- Sign-in is missing the user:profile scope
+- Organization not found
+- Feature-flag evaluation disabled (disabled by CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)
+- Remote Control availability could not be verified (no server response this session)
+
+This machine
+- Shell start: not timed. To time it, run claude doctor in a project folder you've trusted
+
+No installation issues found.
+
+For a full setup checkup that can also fix issues, run /doctor in a Claude Code session on this machine.

@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -279,14 +278,12 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, e.unchanged(ctx, err)
 	}
 	defer done()
-	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: c.Now, Force: c.Force, By: c.By})
+	t, err := e.takes(NodeOrder{Op: NodeRestart, Now: c.Now, Force: c.Force, By: c.By})
 	switch {
 	case err != nil:
 		return none, err
 	case t.before != nil && t.before.Reason == coord.AwayStop:
 		return none, ErrNodeStopping // A restart would have it come back, which this doesn't ask for.
-	case t.again:
-		t.order.Mode, t.entry.Mode = statelog.MaintenanceMode(t.before.Mode), t.before.Mode
 	}
 	judged, err := e.settingsFile.judge(e.settingsReader(), c)
 	if err != nil || len(judged.moves) == 0 {

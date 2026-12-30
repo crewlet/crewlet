@@ -86,8 +86,8 @@ roles:
 			if err := e.startRemote(company); err != nil {
 				t.Fatalf("start the stateless runtime: %v", err)
 			}
-			if _, _, ok := e.agentHalves(company); ok != want {
-				t.Errorf("a stateless node on chat.backend %s writes to Chatlet = %v, want %v", backend, ok, want)
+			if writes := e.chatDeps(company).Writer != nil; writes != want {
+				t.Errorf("a stateless node on chat.backend %s writes to Chatlet = %v, want %v", backend, writes, want)
 			}
 		})
 	}

@@ -343,8 +343,7 @@ func TestARepositorysSkillAnotherRunCopiedIsNotTheSeats(t *testing.T) {
 					next, _ = launchHermes(t, c.r, box, sandbox.RunRequest{Memory: mem, MemorySetup: next})
 				}
 				paths := PathsFor(box)
-				// Not [sharedListScopes], which leaves a directory a checkout may hold to the take.
-				scopes := slices.DeleteFunc(memoryListScopes(paths, row, nil, nil), func(s memoryListScope) bool { return !s.skills })
+				scopes := slices.DeleteFunc(sharedListScopes(paths, row, nil), func(s memoryListScope) bool { return !s.skills })
 				if len(scopes) != 1 {
 					t.Fatalf("%s has %d directories runs' skills may stand in, want one", harness, len(scopes))
 				}

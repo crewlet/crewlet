@@ -61,6 +61,7 @@ import {
   Disclosure,
   FormField,
   InlineCode,
+  Link,
   Tag,
   useToast,
   ValueField,
@@ -72,7 +73,10 @@ import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { useAfterPress } from "~/lib/afterPress.ts";
+import { useLeaveGuard } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { isWholeReference } from "~/lib/references.ts";
+import { alongTo, movedFrom } from "./moved.ts";
 import { wrongForm } from "./wrongForm.ts";
 import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
@@ -84,6 +88,7 @@ import type {
   SetupToolState,
   SetupVerdict,
 } from "~/protocol/index.ts";
+import type { ConfigProblem } from "~/protocol/types.ts";
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
@@ -419,17 +424,18 @@ export function checkBlocked(r: SetupRequirement, missing: string[]): string | u
 export function splitFields(
   reqs: SetupRequirement[],
   answered: Answered,
+  again: (r: SetupRequirement) => boolean = () => false,
 ): {
   connect: SetupRequirement[];
   more: SetupRequirement[];
 } {
   // WHAT IS RENDERED, on both sides of the fold. See [shownField].
-  const shown = reqs.filter((r) => shownField(r, answered));
+  const shown = reqs.filter((r) => shownField(r, answered) || again(r));
   if (!shown.some((r) => r.connect)) return { connect: shown, more: [] };
   // WHAT THE APP CANNOT WORK WITHOUT IS NEVER FOLDED. Folded, a needed field
   // was a closed "More settings" over a field the engine then refused the save
   // for, by a config path nobody could find on the form.
-  const upFront = (r: SetupRequirement) => r.connect || neededField(r, answered);
+  const upFront = (r: SetupRequirement) => r.connect || neededField(r, answered) || again(r);
   return { connect: shown.filter(upFront), more: shown.filter((r) => !upFront(r)) };
 }
 
@@ -531,6 +537,7 @@ export function SetupForm({
   rotate,
   rotateAt,
   atSignIn = false,
+  signInOnly = false,
   to,
   onClose,
   onDone,
@@ -568,6 +575,11 @@ export function SetupForm({
   rotateAt?: string | undefined;
   /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
   atSignIn?: boolean;
+  /**
+   * The company's document is written elsewhere, so the sign-in is all there is to do here: it
+   * changes nothing in the document, and everything else on the form would.
+   */
+  signInOnly?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -612,6 +624,11 @@ export function SetupForm({
     ? !agent.enrolled
     : sections.length > 0 && sections.every((section) => !section.tool.configured);
 
+  // WHAT HAS TO BE CHOSEN ON THE AGENTS TAB FIRST, for an agent that can't be on
+  // without it: the engine would refuse the save, so it is not offered.
+  const turnsOn = agent?.module?.turns_on;
+  const first = turnsOn?.held ? `Choose ${turnsOn.choose} on the Agents tab first` : undefined;
+
   // WHOSE THE FORM IS, in its heading and in what a save says.
   const called = alone ? `${alone.name} on ${title}` : title;
 
@@ -623,10 +640,11 @@ export function SetupForm({
         section.seat === undefined
           ? section.tool.requirements
           : ((section.tool.seats ?? []).find((s) => s.handle === section.seat)?.requirements ?? []);
-      out.set(sectionKey(section), fieldsFor(reqs));
+      const asked = signInOnly ? reqs.filter((r) => r.kind === "consent") : reqs;
+      out.set(sectionKey(section), fieldsFor(asked));
     }
     return out;
-  }, [sections]);
+  }, [sections, signInOnly]);
 
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
@@ -686,6 +704,22 @@ export function SetupForm({
     return initial;
   });
 
+  // WHAT WAS TYPED AND NOT SAVED asks before the page is left. Cancel says it itself, and
+  // a form that opened with its defaults has nothing of anybody's in it.
+  const [kept, setKept] = useState(values);
+  const [leaving, setLeaving] = useState<null | (() => void)>(null);
+  const typed = Object.keys(values).some(
+    (key) => (values[key] ?? "").trim() !== (kept[key] ?? "").trim(),
+  );
+  useLeaveGuard(
+    typed
+      ? (_to, leave) => {
+          setLeaving(() => leave);
+          return true;
+        }
+      : null,
+  );
+
   // WHAT ANOTHER FIELD HOLDS RIGHT NOW, for a gated requirement. See
   // [gateOpen]: the gating field is being answered in this same dialog, so
   // the stored value is the one being replaced and reading it would hide the
@@ -703,6 +737,16 @@ export function SetupForm({
       };
       return answered;
     },
+    [values],
+  );
+  // WHAT WAS GIVEN FOR ANOTHER ADDRESS than the form now holds, and is entered again: why, or
+  // "". The raw boxes, since a key is held to it whether or not an answer asks for it now.
+  const againIn = useCallback(
+    (section: SetupSection, reqs: SetupRequirement[], r: SetupRequirement): string =>
+      movedFrom(r, reqs, (field) => {
+        const other = reqs.find((o) => o.field === field);
+        return other ? (values[valueKey(section, other)] ?? "") : "";
+      }),
     [values],
   );
   // WHAT A LIVE BLOCK IS DRAWN FROM, as typed: the engine redraws it from these.
@@ -730,10 +774,11 @@ export function SetupForm({
       sections
         .map((section) => {
           const own = ownBy.get(sectionKey(section)) ?? [];
-          return { section, ...splitFields(own, answeredIn(section, own)) };
+          const again = (r: SetupRequirement) => againIn(section, own, r) !== "";
+          return { section, ...splitFields(own, answeredIn(section, own), again) };
         })
         .filter((g) => g.connect.length > 0 || g.more.length > 0),
-    [sections, ownBy, answeredIn],
+    [sections, ownBy, answeredIn, againIn],
   );
   const folded = useMemo(
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
@@ -817,6 +862,8 @@ export function SetupForm({
   const [error, setError] = useState("");
   // Where at the app the refusal in the banner is put right, "" where it names no page.
   const [fixAt, setFixAt] = useState("");
+  // Whose key the refusal in the banner is about ([sectionKey]), "" for no one's.
+  const [keyOf, setKeyOf] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
   const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
   // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
@@ -913,9 +960,12 @@ export function SetupForm({
       const own = ownBy.get(sectionKey(section)) ?? [];
       // A STEP AT THE VENDOR: the form shows it and holds no value for it.
       if (atVendor(r.kind)) return false;
-      return publicView(r) === undefined && shownField(r, answeredIn(section, own));
+      return (
+        publicView(r) === undefined &&
+        (shownField(r, answeredIn(section, own)) || againIn(section, own, r) !== "")
+      );
     },
-    [ownBy, answeredIn],
+    [ownBy, answeredIn, againIn],
   );
 
   // WHAT IS OPEN, for the assistant: every field the form shows, a
@@ -979,10 +1029,15 @@ export function SetupForm({
     setValues((c) => ({ ...c, [key]: v }));
     // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
     setWrong(({ [key]: _, ...rest }) => rest);
+    // So does a new address for the keys that go there ([movedFrom]).
+    const judged = (ownBy.get(sectionKey(section)) ?? [])
+      .filter((o) => o.sent_to?.includes(r.field))
+      .map((o) => valueKey(section, o))
+      .concat(key);
     setFieldErrors((was) => {
-      if (!(key in was)) return was;
+      if (!judged.some((k) => k in was)) return was;
       const next = { ...was };
-      delete next[key];
+      for (const k of judged) delete next[k];
       return next;
     });
     // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
@@ -998,6 +1053,11 @@ export function SetupForm({
     // A VERDICT IS ABOUT THE VALUES IT CHECKED, and a check is sent all that is typed
     // in its section: typing over any of it makes the verdict one about something
     // no longer in the box.
+    dropVerdicts(section);
+  }
+
+  /** Take off what a Test said of a section's values, and let go of one still asked. */
+  function dropVerdicts(section: SetupSection): void {
     const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
     for (const k of stale) checking.current.delete(k);
     setVerdicts((was) => {
@@ -1042,6 +1102,8 @@ export function SetupForm({
       const answered = answeredIn(section, own);
       for (const r of own) {
         const key = valueKey(section, r);
+        const again = againIn(section, own, r);
+        if (drawn.has(key) && again !== "") out[key] = again;
         if (!drawn.has(key) || !holdsSave(r, answered)) continue;
         if ((values[key] ?? "").trim() !== "" || r.present) continue;
         out[key] = r.asked_when ? "Needed by the answer above." : NEEDED;
@@ -1058,15 +1120,20 @@ export function SetupForm({
 
   /**
    * A joined config refusal split into the lines a field on the form answers
-   * (by the config path the line names) and the rest.
+   * (by the config path the line names) and the rest. A line in a person's words
+   * names none, and its problem says where it is.
    */
-  function placeRefusal(said: string): { fields: Record<string, string>; rest: string } {
+  function placeRefusal(
+    said: string,
+    problems: readonly ConfigProblem[],
+  ): { fields: Record<string, string>; rest: string } {
     const drawn = onForm();
     const fields: Record<string, string> = {};
     const rest: string[] = [];
     for (const line of said.split("\n")) {
       if (line.trim() === "") continue;
-      const named = paths(line);
+      const worded = problems.filter((p) => p.said === line).map((p) => p.path);
+      const named = [...paths(line), ...worded];
       const hit = drawn.find(({ r }) =>
         named.some((p) => p === r.config_path || p.endsWith("." + r.config_path)),
       );
@@ -1075,8 +1142,11 @@ export function SetupForm({
         continue;
       }
       // The engine's line is `path kind: detail`; the field keeps the detail.
-      const text = line
-        .slice(line.indexOf(hit.r.config_path) + hit.r.config_path.length)
+      const text = (
+        worded.length > 0
+          ? line
+          : line.slice(line.indexOf(hit.r.config_path) + hit.r.config_path.length)
+      )
         .replace(/^[:\s]+/, "")
         .replace(/^[a-z ]+?:\s*/, "")
         .replace(/^required:\s*/, "");
@@ -1147,9 +1217,11 @@ export function SetupForm({
   }
 
   async function submit(): Promise<void> {
+    if (first) return;
     setBusy(true);
     setError("");
     setFixAt("");
+    setKeyOf("");
     setFieldErrors({});
     setCounting(false);
 
@@ -1199,10 +1271,12 @@ export function SetupForm({
       setBusy(false);
       return;
     }
+    let writing: SetupSection | undefined;
     try {
       let rotated = false;
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
+        writing = section;
         const saved = await untilReady(
           () =>
             rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/inputs`, {
@@ -1229,6 +1303,7 @@ export function SetupForm({
         else letGo(file);
       }
       handed.current.clear();
+      setKept(values);
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
@@ -1313,13 +1388,22 @@ export function SetupForm({
         // A LINE NAMING A FIELD ON THE FORM GOES UNDER THAT FIELD, in the
         // form's words where the engine says it is missing; the rest stays
         // in the banner, where a reader still sees every problem.
-        const placed = placeRefusal(said);
+        const placed = placeRefusal(
+          said,
+          Array.isArray(err.body.problems) ? (err.body.problems as ConfigProblem[]) : [],
+        );
         if (Object.keys(placed.fields).length > 0) {
           setFieldErrors(placed.fields);
           revealFields(Object.keys(placed.fields));
         }
         setError(placed.rest || (Object.keys(placed.fields).length > 0 ? "" : said));
         setFixAt(String(err.body.action_url ?? ""));
+        // WHAT A SAVE SAYS OF A KEY IS WHAT A TEST SAYS OF IT, so the newer of the two
+        // stands alone: the same sentence stood twice, or the older against it.
+        if (writing && err.code === "invalid_input" && err.body.field) {
+          dropVerdicts(writing);
+          setKeyOf(sectionKey(writing));
+        }
         revealNamedBy(placed.rest);
       }
     } finally {
@@ -1332,7 +1416,7 @@ export function SetupForm({
   const checks = onForm().filter(({ section, r }) =>
     testOffered(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? [])),
   );
-  return (
+  const form = (
     // IN PLACE, in the tool's own pane: the directory stays beside it, and the
     // header above it already names the tool, so the form's heading names
     // the gesture. A form, so Enter in a field submits as the dialog did.
@@ -1400,14 +1484,25 @@ export function SetupForm({
             ))}
             {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
             choose by: that is the Agents tab's, with its review. */}
-            {alone && agent?.module?.turns_on && (
+            {alone && agent && turnsOn && !first && (
               <p className="int-form-intro">
-                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                {turnsOn.says} To choose {turnsOn.choose}, open the{" "}
                 <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
                   Agents tab
                 </a>{" "}
                 first.
               </p>
+            )}
+            {alone && agent && turnsOn && first && (
+              <Callout
+                variant="warning"
+                title={first}
+                action={
+                  <Link href={agentAddress(alone.tool.key, agent.handle)}>Open the Agents tab</Link>
+                }
+              >
+                <span>{turnsOn.says}</span>
+              </Callout>
             )}
             <NeedsFirst steps={steps} />
             {manual.map((section) => (
@@ -1517,22 +1612,49 @@ export function SetupForm({
             onClick={onClose}
             disabledReason={busy ? waiting.reason : undefined}
           >
-            Cancel
+            {signInOnly ? "Close" : "Cancel"}
           </Button>
-          <Button variant="primary" type="submit" disabled={busy}>
-            {busy
-              ? connecting && !alone
-                ? "Connecting"
-                : "Saving"
-              : connecting
-                ? alone
-                  ? "Save and turn on"
-                  : "Connect"
-                : "Save"}
-          </Button>
+          {!signInOnly && (
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={busy}
+              disabledReason={first && `${first}.`}
+            >
+              {busy
+                ? connecting && !alone
+                  ? "Connecting"
+                  : "Saving"
+                : connecting
+                  ? alone
+                    ? "Save and turn on"
+                    : "Connect"
+                  : "Save"}
+            </Button>
+          )}
         </div>
       </div>
     </form>
+  );
+  return (
+    <>
+      {form}
+      {/* BESIDE THE FORM, NEVER IN IT: the question is a form of its own, whose
+          submit React hands up through the portal, so in it "Leave" saved. */}
+      <ConfirmModal
+        open={leaving !== null}
+        destructive
+        title="Leave without saving?"
+        message="What you typed here isn’t saved."
+        cancelLabel="Keep editing"
+        confirmLabel="Leave"
+        onClose={() => setLeaving(null)}
+        onConfirm={() => {
+          setLeaving(null);
+          leaving?.();
+        }}
+      />
+    </>
   );
 
   /** The requirement a `{field}` reference in a section's words names. */
@@ -1619,6 +1741,9 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
+    const own = ownBy.get(sectionKey(section)) ?? [];
+    const again = againIn(section, own, r);
+    const along = alongTo(r, values[key] ?? "");
     const shown = publicView(r);
     const help = (
       <FieldHelp
@@ -1642,7 +1767,7 @@ export function SetupForm({
             kind={section.tool.key}
             label={r.label}
             optional={!r.required}
-            signedIn={r.present}
+            signedIn={r.resolved === null ? null : r.present}
             first={
               r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
             }
@@ -1696,13 +1821,13 @@ export function SetupForm({
               // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
               // field is required by an ANSWER, so the marker follows the
               // answer rather than a static flag: see [neededField].
-              required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
+              required={again !== "" || neededField(r, answeredIn(section, own))}
               // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
               // news: it was not on screen a moment ago, and it is now the one
               // thing standing between the answer above it and its working.
               // Required is the unmarked default everywhere else.
               markRequired={r.required && r.asked_when !== undefined}
-              error={withProblems(fieldErrors[key] ?? wrong[key])}
+              error={withProblems(fieldErrors[key] ?? (wrong[key] || again || undefined))}
               choices={
                 r.kind === "toggle"
                   ? [
@@ -1722,9 +1847,11 @@ export function SetupForm({
         {r.checkable &&
           editable(section, r) &&
           onlyHeld(r) &&
+          again === "" &&
           (values[key] ?? "").trim() === "" && (
             <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
           )}
+        {along !== "" && <span className="t-caption">{along}</span>}
       </div>
     );
   }
@@ -1825,6 +1952,7 @@ export function SetupForm({
     return own
       .filter((other) => needed.has(other.field) && gateOpen(other, answered))
       .filter((other) => {
+        if (againIn(section, own, other) !== "") return true;
         const typed = (values[valueKey(section, other)] ?? "").trim();
         if (typed !== "") return false;
         // A KEY CREWLET MADE has no box to type in, and the engine reads it from
@@ -1856,6 +1984,11 @@ export function SetupForm({
     const mine = Symbol(key);
     const wanted = () => checking.current.get(key) === mine;
     checking.current.set(key, mine);
+    if (keyOf === sectionKey(section)) {
+      setError("");
+      setFixAt("");
+      setKeyOf("");
+    }
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
       const checked = await untilReady(
@@ -1974,7 +2107,8 @@ export function ConsentSignIn({
   label: string;
   /** Marked as the kit marks an optional field, never in the label's words. */
   optional: boolean;
-  signedIn: boolean;
+  /** Whether somebody is, null where the engine could not read it: never told as nobody. */
+  signedIn: boolean | null;
   /** What a person does before they can: the vendor is told what is saved, not what is typed. */
   first?: string;
   help: ReactNode;
@@ -2015,6 +2149,11 @@ export function ConsentSignIn({
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
+        {signedIn === null && !first && (
+          <span className="t-caption">
+            Crewlet can’t tell just now whether somebody is signed in.
+          </span>
+        )}
         {/* IN PLAIN SIGHT: a reason that only pointing at the button shows is one most never read. */}
         {first && <span className="t-caption">{first}.</span>}
       </div>

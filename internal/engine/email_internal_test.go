@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // emailDoc is a company with email on and everything it runs with, and nothing else.
@@ -1033,8 +1032,8 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	runs := func(model string) string {
 		return fmt.Sprintf("%s, state_dir: %s, overrides: {binary: %s}}", model, dir, filepath.Join(dir, "no-such-program"))
 	}
-	e, js := aNodeOf(t, strings.NewReplacer("model: sonnet}", runs("model: sonnet"), "model: maker/large}", runs("model: maker/large")).
-		Replace(emailDoc), statelog.ModeNormal)
+	e, js := aRunningNodeOf(t, strings.NewReplacer("model: sonnet}", runs("model: sonnet"), "model: maker/large}", runs("model: maker/large")).
+		Replace(emailDoc))
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()

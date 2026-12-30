@@ -96,6 +96,8 @@ export type HarnessLeftOutWhy =
   | "in_checkout"
   | "never_carried"
   | "holds_secret"
+  | "overrules_launch"
+  | "invalid"
   | "setup_unknown"
   | "unlisted"
   | "evicted"
@@ -116,7 +118,8 @@ export type HarnessLeftOutWhy =
   | "unmerged_evicted"
   | "changed_unkept";
 
-/** One file a set's takes left out, by why, however many of them did: `size` is
+/** One file a set's takes left out, or one entry of it (`entry`, by its name,
+ *  such as a setting's), by why, however many of them did: `size` is
  *  a store's bytes, those of any file `changed_meanwhile`, of a text
  *  `changed_unkept` or `unmerged_evicted`, or the disk space of an `other_key`
  *  directory, null for one nobody sized or the run emptied. With
@@ -124,6 +127,7 @@ export type HarnessLeftOutWhy =
  *  such take counted. */
 export interface HarnessMemoryLeftOut {
   path: string;
+  entry?: string;
   why: string;
   size: number | null;
   files: number;

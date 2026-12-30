@@ -50,6 +50,7 @@ type failure struct {
 	clock         string
 	blocked       string
 	backedOff     bool
+	meetLetGo     bool
 }
 
 // pastDeadline reports whether the job ev announces belongs to a turn whose

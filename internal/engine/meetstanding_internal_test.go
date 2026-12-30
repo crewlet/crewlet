@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -27,13 +26,14 @@ func (r *unreadRig) placed(t *testing.T, edit func(*meet.Participant)) meet.Meet
 }
 
 // A RUN THAT MAY WAIT IN ITS MEET IS TOLD WHAT EACH OF THE OTHERS IS DOING, off that
-// one's row and never off a guess: at work, starting, waiting in the meet or for
-// something outside it, ended, or not known where the row could not be read. One parked
-// here that was spoken to since is on its way, not waiting.
+// one's row and never off a guess: at work, starting, waiting in the meet, for a person's
+// answer or for something else outside it, ended, or not known where the row could not be
+// read. One that was spoken to since it parked, or answered, is on its way, not waiting.
 //
-// Mutations, each red: tell one spoken to since as waiting, a started turn with no row
-// yet as ended, a run waiting on a person or on another run as at work, or a row not
-// read as either.
+// Mutations, each red: tell one spoken to since, or answered, as waiting, a started turn
+// with no row yet as ended, a run waiting on another run as at work, one waiting on a
+// person as past reach of a message or one waiting on their permission as within it, or a
+// row not read as either.
 func TestARunIsToldWhatEachOfTheOthersInItsMeetIsDoing(t *testing.T) {
 	t.Parallel()
 	stored := func(t *testing.T, r *unreadRig) meet.Meet { t.Helper(); return r.stored(t) }
@@ -82,15 +82,29 @@ func TestARunIsToldWhatEachOfTheOthersInItsMeetIsDoing(t *testing.T) {
 			return r.stored(t)
 		}, builtin.MeetDoingWaitElsewhere},
 		"waiting for a person": {func(t *testing.T, r *unreadRig) meet.Meet {
-			asked := time.Now().UTC()
-			if _, err := r.store.MarkSuspended(t.Context(), "ops-turn", sandbox.Suspension{
-				Launch: sandboxtest.JobOf(t, r.store, "ops-turn"), State: json.RawMessage(`{"messages":[]}`)}); err != nil {
-				t.Fatalf("MarkSuspended: %v", err)
+			r.park(t, "ops-turn", sandboxtest.Question(besideAsked, sandbox.AskToRequester))
+			return r.stored(t)
+		}, builtin.MeetDoingWaitPerson},
+		"waiting for a person, spoken to since": {func(t *testing.T, r *unreadRig) meet.Meet {
+			r.park(t, "ops-turn", sandboxtest.Question(besideAsked, sandbox.AskToRequester))
+			r.says(t, "swe", "here is the diff")
+			return r.stored(t)
+		}, builtin.MeetDoingStart},
+		"waiting for a person, gone on with in another meet": {func(t *testing.T, r *unreadRig) meet.Meet {
+			r.park(t, "ops-turn", sandboxtest.Question(besideAsked, sandbox.AskToRequester))
+			if got, err := r.store.HearInMeet(t.Context(), "ops-turn", sandbox.Hearing{Meet: uuid.New(), Join: true,
+				Launch: mustRow(t, r.store, "ops-turn").LaunchID}); err != nil || got != sandbox.HeardNow {
+				t.Fatalf("HearInMeet = %s, %v", got, err)
 			}
-			sandboxtest.Ask(t, r.store, "ops-turn", sandboxtest.Question("which branch?", sandbox.AskToRequester))
-			if err := r.store.MarkAwaiting(t.Context(), "ops-turn", sandbox.Clarification{AskedAt: asked}); err != nil {
-				t.Fatalf("MarkAwaiting: %v", err)
-			}
+			return r.stored(t)
+		}, builtin.MeetDoingStart},
+		"answered by its person": {func(t *testing.T, r *unreadRig) meet.Meet {
+			r.park(t, "ops-turn", sandboxtest.Question(besideAsked, sandbox.AskToRequester))
+			personAnswers(t, r.store, "ops-turn")
+			return r.stored(t)
+		}, builtin.MeetDoingStart},
+		"waiting for a person's permission": {func(t *testing.T, r *unreadRig) meet.Meet {
+			r.park(t, "ops-turn", asksPermission())
 			return r.stored(t)
 		}, builtin.MeetDoingWaitElsewhere},
 		"a place that names no run": {func(t *testing.T, r *unreadRig) meet.Meet {

@@ -487,7 +487,7 @@ func (q *Queue) StreamCopies(ctx context.Context) ([]shortcopy.Stream, error) {
 }
 
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
-// anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
+// anew ([shortcopy.Watch.Refill]), until it stops.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
 		q.embedded.copies.Refill(ctx, q.cfg.RefillSettled)
@@ -1018,7 +1018,15 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
-		if err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared()); err != nil {
+		if metaGroup { // Before anybody hears of this member.
+			err = startsInCluster(opts.StoreDir)
+		} else {
+			err = startsAlone(opts.StoreDir)
+		}
+		if err == nil {
+			err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared())
+		}
+		if err != nil {
 			dirLock.Release()
 			return nil, err
 		}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -346,8 +348,9 @@ func TestAQuestionIsNoApproval(t *testing.T) {
 	}
 }
 
-// SEVERAL QUESTIONS AT THEIR CAPS WEIGH LESS THAN WHAT THE WORST ROW HOLDS IN THEIR PLACE,
-// a held call and the decision it is asked as, so the row's budget holds for them.
+// SEVERAL QUESTIONS AT THEIR CAPS, AND WHAT CAME FOR THE RUN IN A MEET BESIDE THEM, WEIGH
+// LESS THAN WHAT THE WORST ROW HOLDS IN THEIR PLACE, a held call and the decision it is
+// asked as, so the row's budget holds for them.
 //
 // Mutation: raise what a question may hold until four outweigh a held call, and this is
 // red.
@@ -375,6 +378,8 @@ func TestSeveralQuestionsWeighLessThanAHeldCall(t *testing.T) {
 	asked := worst
 	asked.HeldCall, asked.Decision, asked.Questions = nil, nil, questions
 	asked.HarnessPrompt = &HarnessPrompt{Kind: PromptQuestions, Step: StepID("AskUserQuestion", nil), Job: worst.LaunchID}
+	asked.MeetBeside = &MeetWait{Meet: uuid.New(), Job: worst.LaunchID, Mail: true,
+		Heard: &SealedWake{ID: strings.Repeat("w", MaxWakeIDBytes), Sealed: make([]byte, MaxWakeItemBytes), At: worstAt}}
 	raw, err := json.Marshal(questions)
 	if err != nil {
 		t.Fatal(err)

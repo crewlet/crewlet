@@ -198,6 +198,11 @@ const (
 	// and a server that restarts is back long before.
 	FleetSettingAlarmAfter = 30 * time.Minute
 
+	// FilesLeftAlarmAfter is how long past its time what the company's files left behind may still be there before a
+	// person is told what keeps them. TWENTY-SIX HOURS: an upload that began there right before that time counts as one
+	// under way for a day, and what holds the deletion up is looked at again every hour.
+	FilesLeftAlarmAfter = 26 * time.Hour
+
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
 	PoolWaitAlarm = 100 * time.Millisecond
@@ -351,6 +356,7 @@ const (
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
 	KindObjectStoreShared   Kind = "object_store_shared"
+	KindFilesLeftBehind     Kind = "files_left_behind"
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
@@ -647,6 +653,14 @@ type Reading struct {
 	// store that this company's works in too, zero where none does: on the node
 	// that holds the collector's duty alone, as ObjectsMissing is.
 	ObjectsBeside time.Time
+
+	// FilesLeftFor is how long past its time what the company's files left in
+	// the broker's own bucket is still there, FilesLeftBytes how much it is, and
+	// FilesLeftWaits what keeps it: on the node that moves
+	// the files alone, zero where nothing is overdue.
+	FilesLeftFor   time.Duration
+	FilesLeftBytes int64
+	FilesLeftWaits string
 
 	// ObjectsBucketBytes is how many bytes the nats object bucket holds, and
 	// ObjectsBucketMaxBytes the reservation the broker holds it to, as the
@@ -2056,6 +2070,21 @@ var table = []rule{
 			"docs/concepts/object-store.md).",
 	},
 	{
+		kind:  KindFilesLeftBehind,
+		title: "Old copies of moved files can't be deleted",
+		person: "Your files were moved, but their old copies still take up space on your servers. " +
+			"Clear what keeps them from being deleted.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("what the company's files left in the broker's own bucket (%s) is still there, %s past its time: %s",
+				BytesSaid(r.FilesLeftBytes), spoken(r.FilesLeftFor), r.FilesLeftWaits), r.FilesLeftFor >= FilesLeftAlarmAfter
+		},
+		remedy: "No file waits for it, and Crewlet deletes it by itself within an hour of nothing keeping it there. Where " +
+			"the alarm names what isn't the company's, take that out of the bucket, such as with `nats object rm " +
+			"crewlet_files <name>`. Where only a newer build can read what is there, upgrade the servers. `crewlet fleet " +
+			"settings` shows how much is left and what keeps it. See docs/concepts/object-store.md, Moving the files to a " +
+			"bucket.",
+	},
+	{
 		kind:  KindObjectsBucketNearCeiling,
 		title: "File storage is almost full",
 		person: "Uploads will be refused once file storage is full. " +
@@ -3417,7 +3446,9 @@ var table = []rule{
 		remedy: "Crewlet goes on by itself as soon as what the line names is there. A server that is away or " +
 			"stopped: start it, or remove that one first. The server itself, where it is down and it alone may have " +
 			"something: start it, so that the others can be given that. One that runs and asks about more than a log " +
-			"holds: re-anchor that log on it, or stop it to go without that. If it is lost for good, `crewlet fleet remove " +
+			"holds: re-anchor that log on it, or stop it to go without that. A removal that nobody has taken on: put " +
+			"right what it names there, or add a server if the company already has several or an external broker. " +
+			"If the server that was removed is lost for good, `crewlet fleet remove " +
 			"<node> -without-copies` says what was there alone, and goes on without that once `-confirm <node>` is " +
 			"added. A role that no other server has: give one that role, or go on without it in the same way with " +
 			"`-without-roles`. `crewlet fleet readmit <node>` takes the removal back, and `crewlet fleet removals` " +

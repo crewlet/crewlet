@@ -189,7 +189,7 @@ A **shape** has both of:
 | Key | | What it holds |
 |---|---|---|
 | `pattern` | *needed* | A regular expression (RE2) that the whole value has to match, at most 200 |
-| `says` | *needed* | The same in words, at most 60: a person reads these |
+| `says` | *needed* | The same in words, at most 60, as they go on after "It has to be": `an app's Apple ID, which is digits alone` |
 
 An **option** is a word, or:
 
@@ -325,7 +325,7 @@ A **scope**:
 |---|---|---|
 | `label`, `one` | *needed* | What they are, and a single one: `Projects`, `project` |
 | `empty` | or `required` | What an agent that names none reaches |
-| `required` | | `true` where every agent has to name one |
+| `required` | | `true` where every agent has to name one before it can be turned on |
 | `shape` | | What an entry looks like. Its pattern's named groups are places |
 
 **Grants** have the words around them:
@@ -676,7 +676,7 @@ The package's WebAssembly program, `module.wasm`: a command for WASI preview 1, 
 |---|---|---|
 | `protocol` | *needed* | `1`. Not in a product's file |
 | `reads` | | Requests that change nothing at the vendor though they are no GET, at most 64. A write doesn't belong here: it would go out without anybody being asked. Where the program may only look, it sends these, GET and HEAD |
-| `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on |
+| `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on, each once its account there can be used |
 
 An entry of **`reads`** has an address under its method, without a query. `*` stands for any one part of the path, and `*:search` for any with that verb. Beside it may stand:
 

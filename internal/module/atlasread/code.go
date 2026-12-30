@@ -24,13 +24,14 @@ var _ collect.CodeHost = (*codeSource)(nil)
 
 // OpenCode implements [collect.CodeHost].
 func (s *codeSource) OpenCode(context.Context, collect.Input) (collect.CodeSession, error) {
-	return &codeSession{asker: s.asker, host: s.host, agents: map[string][]string{}, read: map[string]bool{}}, nil
+	return &codeSession{asker: s.asker, host: s.host, stays: s.stays, agents: map[string][]string{}, read: map[string]bool{}}, nil
 }
 
 // codeSession is one pass over the repositories that the agents' accounts cover.
 type codeSession struct {
 	asker *ask.Asker
 	host  *connection.CodeHost
+	stays func(context.Context) error
 	sent  atomic.Int64
 
 	// agents are whose accounts cover each repository, by its path, and read is whom of
@@ -42,6 +43,9 @@ type codeSession struct {
 // Repositories lists each that an agent's account covers and that is neither archived nor
 // empty.
 func (s *codeSession) Repositories(ctx context.Context) ([]collect.CodeRepository, bool, error) {
+	if err := s.stays(ctx); err != nil {
+		return nil, false, err
+	}
 	covered, whole, err := s.host.Covered(ask.Counting(ctx, &s.sent))
 	if err != nil {
 		return nil, false, err
@@ -66,7 +70,10 @@ func (s *codeSession) Repositories(ctx context.Context) ([]collect.CodeRepositor
 // as reads something of r as each agent whose account covers it, until one may: an account
 // can cover a repository and not its code. WHOEVER READ SOMETHING BEFORE IS ASKED FIRST, or
 // one that may read none would cost the pass a question at every repository.
-func (s *codeSession) as(r collect.CodeRepository, do func(agent string) error) error {
+func (s *codeSession) as(ctx context.Context, r collect.CodeRepository, do func(agent string) error) error {
+	if err := s.stays(ctx); err != nil {
+		return err
+	}
 	who := slices.Clone(s.agents[r.ID])
 	slices.SortStableFunc(who, func(a, b string) int {
 		switch {
@@ -95,7 +102,7 @@ func (s *codeSession) as(r collect.CodeRepository, do func(agent string) error) 
 
 // Tip is the commit that the default branch is at.
 func (s *codeSession) Tip(ctx context.Context, r collect.CodeRepository) (tip string, err error) {
-	err = s.as(r, func(agent string) error {
+	err = s.as(ctx, r, func(agent string) error {
 		tip, err = s.asker.CodeCommit(ask.Counting(ctx, &s.sent), agent, r.ID, r.Branch)
 		return err
 	})
@@ -107,7 +114,7 @@ func (s *codeSession) Tip(ctx context.Context, r collect.CodeRepository) (tip st
 func (s *codeSession) Files(ctx context.Context, r collect.CodeRepository, tip string) ([]collect.CodeFile, error) {
 	var files []ask.CodeFile
 	var over bool
-	err := s.as(r, func(agent string) (err error) {
+	err := s.as(ctx, r, func(agent string) (err error) {
 		files, over, err = s.asker.CodeFiles(ask.Counting(ctx, &s.sent), agent, r.ID, tip, deployfiles.Names)
 		return err
 	})
@@ -129,7 +136,7 @@ func (s *codeSession) Files(ctx context.Context, r collect.CodeRepository, tip s
 
 // Blob reads one.
 func (s *codeSession) Blob(ctx context.Context, r collect.CodeRepository, oid string, limit int64) (raw []byte, over bool, err error) {
-	err = s.as(r, func(agent string) error {
+	err = s.as(ctx, r, func(agent string) error {
 		raw, over, err = s.asker.CodeFile(ask.Counting(ctx, &s.sent), agent, r.ID, oid, limit)
 		return err
 	})

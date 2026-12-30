@@ -238,8 +238,8 @@ func TestARunAskedWhetherItWouldStartEndsWithTheAnswer(t *testing.T) {
 		status int
 		args   []string
 	}{
-		"start_checked": {0, nil},
-		"asleep":        {1, []string{"-mode", "asleep"}},
+		"start_checked":  {0, nil},
+		"-dev-principal": {1, []string{"-dev-principal", "ada:b"}},
 	} {
 		var out lockedBuffer
 		node := runProgram(t, &out, append([]string{"run", cfg, "-company", companyFile(t, dir, "company.yaml", nil),

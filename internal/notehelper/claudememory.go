@@ -64,7 +64,7 @@ const (
 	// memoryFileBytes is the largest file saved while the run works, one record's
 	// content; memorySaveBytes what one save sends; memoryFiles the most files a
 	// look takes, past which the run's end alone keeps them.
-	memoryFileBytes = 96 << 10
+	memoryFileBytes = 94 << 10
 	memorySaveBytes = 256 << 10
 	memoryFiles     = 1000
 

@@ -164,7 +164,7 @@ func laggingReadOn(t *testing.T, log statelog.Appender, waits *atomic.Int64) fun
 	}
 	at := statelog.Position{Stream: spec.Name, Generation: 1, Seq: 1}
 	reader, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: domain, Spec: spec, Mode: statelog.ModeNormal,
+		Domain: domain, Spec: spec,
 		DB: untouchedDB{t}, Index: index, Waiter: laggingWaiter{at: at, waits: waits},
 		Health: func() (statelog.Health, error) {
 			lag, first, floor := uint64(0), uint64(1), uint64(0)

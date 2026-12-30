@@ -1188,6 +1188,7 @@ function SeatEditor({
   const minted = isMintedKey(key);
   const human = kindOf(data) === "human";
   const handle = handleOf(seat);
+  const gesture = useSeatGesture(useViewer().grants);
   const served = useServedLook();
   const { initial, form, set, dirty } = useForm<SeatForm>(
     () => seatForm(data, served(handle)),
@@ -1406,7 +1407,11 @@ function SeatEditor({
           content: (
             <>
               {identity}
-              <SeatHolder seat={{ handle, name: data.name }} minted={minted} />
+              <SeatHolder
+                seat={{ handle, name: data.name }}
+                minted={minted}
+                onGesture={gesture.open}
+              />
               {persona}
             </>
           ),
@@ -1624,46 +1629,55 @@ function SeatEditor({
       ];
 
   return (
-    <EditorShell
-      title={form.name.trim() || (human ? "Person" : "Agent")}
-      subtitle={subtitle}
-      icon={
-        look ? (
-          <AvatarPicker
-            name={form.name || "this seat"}
-            value={{ character: look.character, hue: look.color }}
-            onChange={(next) =>
-              set({ avatar: { character: next.character as AvatarCharacter, color: next.hue } })
-            }
-            characters={AVATAR_CHARACTERS}
-            disabled={disabled}
-          />
-        ) : (
-          <NodeGlyph kind={human ? "human" : "agent"} size="md" />
-        )
-      }
-      name={data.name || "this seat"}
-      dirty={dirty}
-      blocked={blocked}
-      blockedPath={
-        form.name.trim() === "" ? ["name"] : handleProblem !== null ? ["handle"] : ["token_budget"]
-      }
-      readOnly={api.readOnly}
-      refusal={refusal}
-      problems={rest}
-      placed={placedOn(api, key)}
-      changed={changedPaths(parts)}
-      tabs={tabs}
-      initialTab={
-        section === "reports" || section === "project"
-          ? "work"
-          : section === "model" || section === "advanced"
-            ? section
-            : undefined
-      }
-      onApply={() => apply(parts)}
-      onClose={onClose}
-    />
+    <>
+      <EditorShell
+        title={form.name.trim() || (human ? "Person" : "Agent")}
+        subtitle={subtitle}
+        icon={
+          look ? (
+            <AvatarPicker
+              name={form.name || "this seat"}
+              value={{ character: look.character, hue: look.color }}
+              onChange={(next) =>
+                set({ avatar: { character: next.character as AvatarCharacter, color: next.hue } })
+              }
+              characters={AVATAR_CHARACTERS}
+              disabled={disabled}
+            />
+          ) : (
+            <NodeGlyph kind={human ? "human" : "agent"} size="md" />
+          )
+        }
+        name={data.name || "this seat"}
+        dirty={dirty}
+        blocked={blocked}
+        blockedPath={
+          form.name.trim() === ""
+            ? ["name"]
+            : handleProblem !== null
+              ? ["handle"]
+              : ["token_budget"]
+        }
+        readOnly={api.readOnly}
+        refusal={refusal}
+        problems={rest}
+        placed={placedOn(api, key)}
+        changed={changedPaths(parts)}
+        tabs={tabs}
+        initialTab={
+          section === "reports" || section === "project"
+            ? "work"
+            : section === "model" || section === "advanced"
+              ? section
+              : undefined
+        }
+        onApply={() => apply(parts)}
+        onClose={onClose}
+      />
+      {/* BESIDE THE EDITOR, NEVER IN ITS FORM: a dialog of its own hands its submit up
+          to the form it is drawn in, which applied this one and closed both. */}
+      {gesture.dialog}
+    </>
   );
 }
 
@@ -1798,11 +1812,18 @@ function HandleFact({
  * since the directory knows only the seats a saved revision declares, and says
  * so instead of offering a gesture the engine would refuse.
  */
-function SeatHolder({ seat, minted }: { seat: { handle: string; name: string }; minted: boolean }) {
+function SeatHolder({
+  seat,
+  minted,
+  onGesture,
+}: {
+  seat: { handle: string; name: string };
+  minted: boolean;
+  onGesture: ReturnType<typeof useSeatGesture>["open"];
+}) {
   const viewer = useViewer();
   const reads = !viewer.asking && !viewer.anonymous;
   const seats = useHumanSeats(reads && !minted);
-  const gesture = useSeatGesture(viewer.grants);
   if (!reads) return null;
   return (
     <EditorSection title="Person">
@@ -1814,10 +1835,9 @@ function SeatHolder({ seat, minted }: { seat: { handle: string; name: string }; 
           seats={seats}
           manages={canManagePeople(viewer.grants)}
           you={viewer.handle === seat.handle}
-          onGesture={gesture.open}
+          onGesture={onGesture}
         />
       )}
-      {gesture.dialog}
     </EditorSection>
   );
 }

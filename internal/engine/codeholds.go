@@ -157,12 +157,11 @@ func (e *Engine) rowHolds(run sandbox.PendingRun) *turnctx.Holds {
 }
 
 // armCodeHolds makes this node the answerer for its running turns' holds, on
-// every node whatever its roles (so the reader waits for holders by name,
-// [holdsReader.running]) and in every mode: answering is not publishing. It
-// runs after the node exists, whose incarnation its seat leases name, and
-// before its seat host claims a first seat, so no seat holder is ever unable
-// to answer. A node with no broker is the fleet and answers its own reader
-// directly.
+// every node whatever its roles, so the reader waits for holders by name
+// ([holdsReader.running]). It runs after the node exists, whose incarnation its
+// seat leases name, and before its seat host claims a first seat, so no seat
+// holder is ever unable to answer. A node with no broker is the fleet and
+// answers its own reader directly.
 func (e *Engine) armCodeHolds(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil || e.node == nil {
 		return nil

@@ -64,11 +64,11 @@ func (t emailTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.Tim
 	return err
 }
 
-// emailTrash is the emails' two sources for the trash reaper, none where this node writes
-// nothing: all of them on their year, and those that reached nobody on their thirty days.
+// emailTrash is the emails' two sources for the trash reaper, none where this node holds no
+// emails: all of them on their year, and those that reached nobody on their thirty days.
 func (e *Engine) emailTrash() []trashreap.Source {
 	rows, err := e.emailRows()
-	if err != nil || !e.mode.Publishes() {
+	if err != nil {
 		return nil
 	}
 	name := emaildomain.Domain{}.Name()

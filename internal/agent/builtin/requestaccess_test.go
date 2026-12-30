@@ -102,8 +102,8 @@ func TestAnAccessRequestIsAskedWhateverTheSeatsName(t *testing.T) {
 func TestAnAccessRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	t.Parallel()
 	says := map[string]string{
-		"an unknown access":     "Settings, Integrations, then the integration's Agents tab",
-		"off there":             "Settings, Integrations, Acme Hub, Agents",
+		"an unknown access":     "Company › Integrations, then the integration's Agents tab",
+		"off there":             "Company › Integrations › Acme Hub › Agents",
 		"an unknown permission": "`contents` (Contents), `issues` (Issues) or `workflows` (Workflows)",
 		"no level":              "`level` is `read` or `write`",
 		"never at that level":   "gives Workflows as `write` or not at all",
@@ -203,7 +203,7 @@ func TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet(t *testing.T) {
 	}
 	got := callWork(t, reg, builtin.RequestAccessTool, map[string]any{"item": "ENG-1", "ask": "ana",
 		"access": "root", "why": "the deploy is refused"})
-	if !got.Failed || !strings.Contains(got.Output, "Settings, Integrations, then the integration's Agents tab") {
+	if !got.Failed || !strings.Contains(got.Output, "Company › Integrations, then the integration's Agents tab") {
 		t.Errorf("an access no one can be asked for answered %q, want the screen it is set on", got.Output)
 	}
 }

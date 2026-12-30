@@ -256,11 +256,14 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 // `workspace/<repository>`, so no scope's directory under the workspace may
 // begin with a name a repository can take (`.agents` is none, and a run
 // refuses a repository so named); and a scope a checkout holds all the same,
-// cloned there by hand, is the repository's: a launch neither empties nor
-// restores it, and a take names it and takes nothing of it.
+// one cloned there by hand or the workspace itself, is the repository's: a
+// launch neither empties nor restores it, and a take names it and takes nothing
+// of it. One its harness shares with a box's setup may be the seat's in a
+// workspace that is a checkout ([repoScopes.Beside]), no other.
 //
-// Mutation: drop the checkout test, and the clear empties the repository's
-// directory and the take hands its files back.
+// Mutations, each red: drop the checkout test, and the clear empties the
+// repository's directory and the take hands its files back; have a row say
+// nothing of a workspace that is a checkout.
 func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -279,6 +282,9 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 				if first, _, _ := strings.Cut(rel, "/"); gitref.ValidRepoName(first) {
 					t.Errorf("%s's scope %s lies where a repository named %s is checked out", name, abs, first)
 				}
+				if !s.WorkspaceRepo && !s.Shared && !s.placed() { // a placed one is judged where a launch places it
+					t.Errorf("%s's scope %s is emptied in a workspace that is itself a repository's checkout", name, abs)
+				}
 			}
 		}
 	}
@@ -287,34 +293,24 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 	if err == nil {
 		t.Error("a run takes a repository named .agents, which would be checked out over Muse's project memory")
 	}
-	ctx := t.Context()
-	r, box, home := museBox(t)
 	scope := sandbox.WorkspaceSubdir + "/.agents/memory"
-	put(t, home.Home, sandbox.WorkspaceSubdir+"/.agents/.git/HEAD", "ref: refs/heads/main\n")
-	put(t, home.Home, scope+"/MEMORY.md", "the repository's\n")
-	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: scope + "/seat.md", Content: "seat\n"}}}
-	cleared, err := r.clearMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = r.restoreMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(filepath.Join(home.Home, scope, "MEMORY.md")); err != nil ||
-		string(got) != "the repository's\n" {
-		t.Errorf("the launch emptied the checkout's own memory: %q (%v)", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(home.Home, scope, "seat.md")); err == nil {
-		t.Error("the launch restored the seat's memory into a repository's checkout")
-	}
-	put(t, home.Home, scope+"/MEMORY.md", "the repository's, edited\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left := leftByPath(take); len(take.Changes) != 0 || left[scope] != executorkeep.LeftInCheckout {
-		t.Errorf("the take changes %v and leaves out %v: want nothing taken and %s named in_checkout",
-			keysOf(changesByPath(take)), left, scope)
+	for _, checkout := range []string{sandbox.WorkspaceSubdir + "/.agents", sandbox.WorkspaceSubdir} {
+		r, box, home := museBox(t)
+		put(t, home.Home, checkout+"/.git/HEAD", "ref: refs/heads/main\n")
+		put(t, home.Home, scope+"/MEMORY.md", "the repository's\n")
+		mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: scope + "/seat.md", Content: "seat\n"}}}
+		launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+		if got := readBoxFile(home.Home, scope+"/MEMORY.md"); got != "the repository's\n" {
+			t.Errorf("the launch emptied the memory of the checkout at %s: %q", checkout, got)
+		}
+		if _, err := os.Stat(filepath.Join(home.Home, scope, "seat.md")); err == nil {
+			t.Errorf("the launch restored the seat's memory into the checkout at %s", checkout)
+		}
+		put(t, home.Home, scope+"/MEMORY.md", "the repository's, edited\n")
+		if changes, left := memoryTaken(t, r, box); len(changes) != 0 || left[scope] != executorkeep.LeftInCheckout {
+			t.Errorf("in the checkout at %s the take changes %v and leaves out %v: want nothing taken and %s named in_checkout",
+				checkout, changes, left, scope)
+		}
 	}
 	if !harnessMemory[MuseName].neverCarried(museMemoryDir + "/personal/.muse-memory.lock") {
 		t.Error("Muse's row carries its write lock")

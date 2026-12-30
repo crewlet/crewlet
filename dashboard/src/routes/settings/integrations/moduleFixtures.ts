@@ -275,12 +275,13 @@ export function staffedSetup(
   key: string,
   standings: Standings,
   levels?: typeof LEVELS,
+  held = false,
 ): SetupToolState {
   const handles = Object.keys(standings);
   return {
     ...deskSetup(key, true),
     agents_waiting: handles.filter((handle) => standings[handle] === "waiting"),
-    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!, levels)),
+    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!, levels, held)),
   };
 }
 
@@ -288,13 +289,15 @@ function agentSetup(
   key: string,
   handle: string,
   standing: Standing,
-  levels?: typeof LEVELS,
+  levels: typeof LEVELS | undefined,
+  held: boolean,
 ): SetupSeatState {
   const sealed = `MODULE_DESK__TOKEN__${handle.toUpperCase()}`;
+  const name = NAMES[handle] ?? handle;
   const on = standing !== "off";
   return {
     handle,
-    name: NAMES[handle] ?? handle,
+    name,
     enrolled: on,
     present: on,
     satisfied: standing === "on",
@@ -334,14 +337,20 @@ function agentSetup(
           present: on,
         },
       ],
-      // Of an agent that is off, where there is a level to have.
-      ...(on || !levels
+      // Of an agent that is off, where there is a level to have, or a project it must have.
+      ...(on || !(levels || held)
         ? {}
         : {
-            turns_on: {
-              says: `Saving turns ${NAMES[handle] ?? handle} on at ${levels[0]!.name}.`,
-              choose: "another level",
-            },
+            turns_on: held
+              ? {
+                  says: `With no project chosen, ${name} can't be turned on at Acme Desk.`,
+                  choose: `${name}'s projects`,
+                  held,
+                }
+              : {
+                  says: `Saving turns ${name} on at ${levels![0]!.name}.`,
+                  choose: "another level",
+                },
           }),
     },
   };
@@ -364,6 +373,7 @@ export function deskAccess(
     revision: "r1",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [{ lane, live: false, ...(levels ? { levels, levelled: true } : {}), ...says }],
     seats: Object.entries(standings).map(([handle, standing]) => ({

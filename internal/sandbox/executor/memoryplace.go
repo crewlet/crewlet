@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,7 +58,8 @@ type memoryReads struct {
 	// Env are the variables read, as the run's environment sets them.
 	Env []string
 
-	// Settings are the settings files read.
+	// Settings are the settings files read, by a launch alone: they are staged in
+	// the box for their read ([Paths.memorySettingsRead]), where nothing else runs yet.
 	Settings func(p Paths) []memorySettingsFile
 }
 
@@ -73,6 +75,15 @@ type memorySettingsFile struct {
 // harness's `--version` and a few small files ([harnessVersionWait] and room
 // for the rest).
 const memoryFactsWait = harnessVersionWait + 10*time.Second
+
+// memorySettingsRead is where the settings files a launch reads are staged for
+// that read. STAGED, NOT PRINTED: a command's output holds less than one of them
+// may, and what it drops would take the facts beside it.
+func (p Paths) memorySettingsRead() string { return p.WorkDir() + "/harness-memory-settings" }
+
+// memorySettingsEnd ends them: a file read without it is gone or was cut short,
+// never one that says the harness has no settings. No path begins so.
+const memorySettingsEnd = "."
 
 // errFactsUnread is a box that answered a read of its facts with a failure, or
 // not in time, rather than one that could not be asked.
@@ -105,14 +116,26 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 	if err != nil {
 		return memoryFacts{}, fmt.Errorf("executor: reading where the harness keeps its memory: %w", err)
 	}
-	return parseMemoryFacts(paths, said)
+	f, err := parseMemoryFacts(paths, said)
+	if err != nil || row.Reads.Settings == nil {
+		return f, err
+	}
+	staged, err := box.ReadFile(ctx, paths.memorySettingsRead())
+	if err == nil {
+		f.Settings, err = parseMemorySettings(staged)
+	}
+	if err != nil {
+		return memoryFacts{}, fmt.Errorf("executor: reading the harness's settings files for where it keeps its memory: %w", err)
+	}
+	return f, nil
 }
 
 // memoryFactsCommand prints a launch's facts, each record a letter, its
 // words and a NUL: `R` the realpath, `G` the checkout above it, `V` the
-// version's first line, `E` a set variable's name, `=` and value, and `F` a
-// settings file's path, a NUL and its bytes. A file holding a NUL is cut
-// there, which no settings file the harness reads holds.
+// version's first line, and `E` a set variable's name, `=` and value. It stages
+// the settings files ([Paths.memorySettingsRead]), each its path, a NUL, its bytes
+// and a NUL (one of its own is dropped, which no file the harness reads holds),
+// and then [memorySettingsEnd].
 func memoryFactsCommand(paths Paths, dir string, reads memoryReads, switches string) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -125,27 +148,30 @@ printf 'V%s\0' "$(` + reads.Version + ` < /dev/null 2> /dev/null | head -n 1)"
 	for _, name := range reads.Env {
 		b.WriteString(`[ -z "${` + name + `+set}" ] || printf 'E%s=%s\0' ` + name + ` "$` + name + `"` + "\n")
 	}
-	b.WriteString(`mf() { [ -f "$1" ] && [ -r "$1" ] || return 0; printf 'F%s\0' "$1"; head -c ` +
-		strconv.Itoa(executorkeep.HarnessFileMaxBytes) + ` -- "$1" | tr -d '\000'; printf '\0'; }
-for mfp in`)
-	if reads.Settings != nil {
-		for _, f := range reads.Settings(paths) {
-			dir, name := path.Split(f.Path)
-			at := q(dir)
-			if f.InStart {
-				at = `"$mr"/` + q(dir)
-			}
-			// A GLOB'S NAME STAYS UNQUOTED for the shell to expand; one
-			// matching nothing names itself, which is no file.
-			if strings.Contains(name, "*") {
-				at += name
-			} else {
-				at += q(name)
-			}
-			b.WriteString(" " + at)
-		}
+	if reads.Settings == nil {
+		return b.String()
 	}
-	b.WriteString(`; do mf "$mfp"; done` + "\n")
+	staged := paths.memorySettingsRead()
+	b.WriteString("(" + clearLaunchFiles(paths.WorkDir(), staged) + ") && mkdir -p -- " + q(path.Dir(staged)) + ` || exit 1
+mf() { [ -f "$1" ] && [ -r "$1" ] || return 0; printf '%s\0' "$1"; head -c ` +
+		strconv.Itoa(executorkeep.HarnessFileMaxBytes) + ` -- "$1" | tr -d '\000'; printf '\0'; }
+{ for mfp in`)
+	for _, f := range reads.Settings(paths) {
+		dir, name := path.Split(f.Path)
+		at := q(dir)
+		if f.InStart {
+			at = `"$mr"/` + q(dir)
+		}
+		// A GLOB'S NAME STAYS UNQUOTED for the shell to expand; one
+		// matching nothing names itself, which is no file.
+		if strings.Contains(name, "*") {
+			at += name
+		} else {
+			at += q(name)
+		}
+		b.WriteString(" " + at)
+	}
+	b.WriteString(`; do mf "$mfp"; done; printf %s ` + q(memorySettingsEnd) + `; } > ` + q(staged) + " || exit 1\n")
 	return b.String()
 }
 
@@ -154,9 +180,7 @@ for mfp in`)
 func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 	f := memoryFacts{Paths: paths, Env: map[string]string{}, Settings: map[string][]byte{}}
 	words := strings.Split(out, "\x00")
-	words = words[:len(words)-1]
-	for i := 0; i < len(words); i++ {
-		w := words[i]
+	for _, w := range words[:len(words)-1] {
 		if w == "" {
 			continue
 		}
@@ -171,12 +195,6 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 			if name, value, ok := strings.Cut(at, "="); ok {
 				f.Env[name] = value
 			}
-		case 'F':
-			if i+1 >= len(words) {
-				return memoryFacts{}, fmt.Errorf("executor: the box's settings file %q was cut short", at)
-			}
-			i++
-			f.Settings[at] = []byte(words[i])
 		}
 	}
 	if !strings.HasPrefix(f.Realpath, "/") {
@@ -184,6 +202,20 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 			f.Realpath)
 	}
 	return f, nil
+}
+
+// parseMemorySettings reads what [memoryFactsCommand] staged: each settings file, by its path.
+func parseMemorySettings(staged []byte) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	for rest := staged; string(rest) != memorySettingsEnd; {
+		name, after, _ := bytes.Cut(rest, []byte{0})
+		content, next, whole := bytes.Cut(after, []byte{0})
+		if !whole {
+			return nil, errors.New("the box's copy of them is gone or cut short")
+		}
+		files[string(name)], rest = content, next
+	}
+	return files, nil
 }
 
 // prereleaseOf is the MAJOR.MINOR.PATCH of the pre-release a harness's
@@ -252,12 +284,12 @@ func (row memoryStore) recordedPlaces(recorded map[string]string,
 // ([memoryScope.refuses]), and each that holds or lies in another scope's
 // directory (executorkeep.LeftHoldsHarnessFiles): two scopes over one file
 // would restore and take it twice. An unplaced scope's directory is fixed,
-// so the placed one gives way; of two placed ones, the later in the row. A scope
+// so the placed one gives way; of two placed ones, the later in the row. A folder
 // around others goes around each wherever it lies.
 func (row memoryStore) settle(places map[string]string, left map[string]executorkeep.LeftOutReason) {
 	var taken []string
 	for _, s := range row.Scopes {
-		if !s.placed() && s.Around == nil {
+		if !s.placed() && !s.Around {
 			taken = append(taken, s.at())
 		}
 	}

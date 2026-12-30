@@ -300,7 +300,7 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 		defer release()
 	}
 	b.ServerSeams = s.seams
-	b.verifiers = s.env.verifiers
+	b.verifiers = s.env.verifiers.Get()
 	b.pageBytes = usagePageBytes
 	var written *writtenItems
 	if actor != nil && actor.Records {

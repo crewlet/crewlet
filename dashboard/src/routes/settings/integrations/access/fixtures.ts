@@ -196,6 +196,7 @@ const laneOf = (options: AccessOptions, name = ""): Lane =>
     revision: "",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [options],
     seats: [],
@@ -253,6 +254,7 @@ export function pagerAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [PAGER_OPTIONS],
@@ -293,6 +295,7 @@ export function harborAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [HARBOR_OPTIONS],
     seats: [
@@ -323,6 +326,7 @@ export function depotAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [DEPOT_OPTIONS],
     seats: [
@@ -356,6 +360,7 @@ export function storefrontAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [
       {
@@ -376,7 +381,9 @@ export function storefrontAnswer(): AccessAnswer {
         scope_names: { "6763222842": "Field Notes", "1234567890": "Trail Maps" },
         scope_details: { "6763222842": "com.example.notes", "1234567890": "com.example.maps" },
         scope_groups: { "6763222842": "Example Apps", "1234567890": "Trail Co" },
-        scope_typed: "^[0-9]{1,20}$",
+        // As the engine writes `[0-9]{1,20}` for a browser (browserpatterns.json).
+        scope_typed: "(?:[0-9]){1,20}",
+        scope_format: "an app's Apple ID, which is digits alone",
       },
     ],
     seats: [
@@ -405,6 +412,7 @@ export function kioskAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     options: [{ lane: "kiosk", live: false, levels: [{ id: "read", name: "View" }] }],
     seats: [
@@ -432,6 +440,7 @@ export function robotsAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [ROBOTS_OPTIONS],
@@ -463,6 +472,7 @@ export function hubAnswer(): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [HUB_OPTIONS],
@@ -630,6 +640,7 @@ export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [NEUTRAL_OPTIONS],
@@ -663,6 +674,7 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [CLOUD_OPTIONS],
@@ -705,6 +717,7 @@ export function sshAnswer(options?: Partial<AccessOptions>): AccessAnswer {
     revision: "rev-7",
     unconnected: false,
     disconnecting: false,
+    options_pending: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [{ ...SSH_OPTIONS, ...options }],

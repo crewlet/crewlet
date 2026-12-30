@@ -1,5 +1,5 @@
 /**
- * Why a take of a seat's harness memory left a file out, in a reader's words:
+ * Why a take of a seat's harness memory left a file, or an entry of one, out, in a reader's words:
  * shared by a run's rail (what its take left out) and the seat's Memory tab
  * (what the set's takes left out, kept on the log).
  */
@@ -14,7 +14,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   bad_path: "a path the memory cannot hold",
   over_set: "past what the seat's memory holds",
   no_room: "the object store had no room",
-  delivered: "among the launch's or its harness's own files, never kept as the seat's",
+  delivered: "the launch's, the box's setup's or its harness's own, never kept as the seat's",
   unbased: "its box no longer said what it was given",
   unapplied: "it could not be applied and will not be, so the stored copy stands",
   pending: "waiting for a data node that can apply it",
@@ -27,13 +27,17 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "its harness's own state or configuration, or what a program fetched there (a node_modules folder), never carried with the seat",
   holds_secret:
     "it holds a secret, and would not work with the secret taken out, so none of it is kept",
+  overrules_launch:
+    "it would decide how the seat's runs are started, such as their model, sign-in or own tools, so none is given it",
+  invalid: "its harness cannot read it",
   setup_unknown:
     "shared with the box's setup, and what that left there could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again, unless its setup leaves the same there",
   unlisted:
     "could not be read whole: too much in it, a file in its directory's place, or a link or a directory that did not open",
   evicted:
     "the oldest of the files its harness never loads, or can write again from its database, dropped for a newer file",
-  outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
+  outside_home:
+    "a setting or a link keeps it outside the box's home, which the seat's memory does not hold",
   holds_harness_files:
     "it lies at or around, or leads to, the harness's own files or another directory the seat carries",
   place_unchecked:
@@ -65,8 +69,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "another run or a person changed or deleted it first, and there was no room to keep this run's text beside it, so that text is lost",
 };
 
-/** Why a file was left out, in words, or as it came where a newer build named
- *  it, led by its size where the engine sent one. */
+/** Why a file, or an entry of one, was left out, in words, or as it came where a
+ *  newer build named it, led by its size where the engine sent one. */
 export function leftOutWords(file: { why: string; size: number | null }): string {
   const words = (LEFT_OUT_WHY as Record<string, string>)[file.why] ?? file.why;
   return file.size ? `${fmtBytes(file.size)}, ${words}` : words;

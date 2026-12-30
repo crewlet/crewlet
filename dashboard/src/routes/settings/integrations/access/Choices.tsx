@@ -26,8 +26,10 @@ import { GrantsCell } from "./Grants.tsx";
 import {
   choosesAccess,
   goneWords,
+  hasLevels,
   levelName,
   levelsHeading,
+  levelsUnread,
   permissionCount,
   permissionWords,
   scopeLabel,
@@ -41,21 +43,24 @@ import { laneWords } from "./words.ts";
 /** Whether an agent that is on has anything to choose at a product. */
 export function hasChoices(lane: Lane): boolean {
   return (
-    (choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions !== undefined)) ||
+    (choosesAccess(lane) && (hasLevels(lane) || lane.permissions !== undefined)) ||
     Boolean(lane.scoped && laneWords(lane).scope) ||
     lane.grants !== undefined
   );
 }
 
-/** The access chosen, in words: a level, or a count of permissions that names them on hover. */
+/**
+ * The access chosen, in words: a level, or a count of permissions that names them on hover.
+ * A LEVEL IS SAID WHILE THE VENDOR DOES NOT ANSWER TOO, by the name it had last.
+ */
 export function AccessHeld({ lane, want }: { lane: Lane; want: AccessDesired }) {
-  if (lane.levels.length === 0 && lane.permissions)
+  if (!hasLevels(lane) && lane.permissions)
     return (
       <span title={permissionWords(lane, want.permissions)}>
         {permissionCount(lane, want.permissions)}
       </span>
     );
-  if (lane.levels.length === 0) return null;
+  if (!hasLevels(lane)) return null;
   return want.level ? (
     <span>{levelName(lane, want.level)}</span>
   ) : (
@@ -179,7 +184,8 @@ export function AccessChoices({
   const held = want.scope ?? [];
   const gone = goneWords(lane, held);
   const items: [string, ReactNode][] = [];
-  if (!scopeOnly && choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions))
+  const unread = levelsUnread(lane);
+  if (!scopeOnly && choosesAccess(lane) && (hasLevels(lane) || lane.permissions))
     items.push([
       "Access",
       <span key="access" id={choiceId("level")} className="agent-access-choice">
@@ -198,6 +204,7 @@ export function AccessChoices({
             onChange={(v) => onLevel(String(v))}
           />
         )}
+        {unread && !readOnly && !shut && <span className="agent-access-quiet">{unread}</span>}
         {editsPermissions && (
           <IconButton
             size="sm"

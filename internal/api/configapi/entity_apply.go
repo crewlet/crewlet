@@ -47,16 +47,26 @@ type ApplyEntityRequest struct {
 
 // ApplyEntity splices one entity into the active revision and activates it.
 func (s *Service) ApplyEntity(ctx context.Context, req ApplyEntityRequest) (Applied, error) {
-	d, err := entityDraft(req.Kind, req.ID, asText(req.Body), req.Expect, false)
-	if err != nil {
-		return Applied{}, err
-	}
-	d.by = req.By
-	prepared, err := s.prepare(ctx, d)
+	prepared, err := s.prepareEntity(ctx, req)
 	if err != nil {
 		return Applied{}, err
 	}
 	return s.commit(ctx, prepared, req.Summary)
+}
+
+// CheckApplyEntity is to [Service.ApplyEntity] what [Service.CheckApply] is to Apply.
+func (s *Service) CheckApplyEntity(ctx context.Context, req ApplyEntityRequest) error {
+	_, err := s.prepareEntity(ctx, req)
+	return err
+}
+
+func (s *Service) prepareEntity(ctx context.Context, req ApplyEntityRequest) (*prepared, error) {
+	d, err := entityDraft(req.Kind, req.ID, asText(req.Body), req.Expect, false)
+	if err != nil {
+		return nil, err
+	}
+	d.by = req.By
+	return s.prepare(ctx, d)
 }
 
 // CheckEntity is a dry run of one entity write from inside this process: the

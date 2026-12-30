@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
+	"github.com/crewlet/crewlet/internal/jsonobject"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -71,7 +73,7 @@ func claudePlugins(dir string) ownPlugins {
 		if err != nil {
 			continue
 		}
-		added := members(settings["extraKnownMarketplaces"])
+		added := claudesettings.Members(settings["extraKnownMarketplaces"])
 		for _, name := range slices.Sorted(maps.Keys(added)) {
 			delete(own.markets, name) // the later file's counts
 			if remoteMarket(added[name]) {
@@ -94,9 +96,9 @@ func claudePlugins(dir string) ownPlugins {
 // the folder whole; or, for the checkout itself, its `.claude-plugin` and each plugin's
 // folder. Else why nothing covers its plugins.
 func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, why string) {
-	source := members(members(entry)["source"])
-	at := settingText(source["path"])
-	if settingText(source["source"]) != "directory" || at == "" {
+	source := claudesettings.Members(claudesettings.Members(entry)["source"])
+	at := claudesettings.Text(source["path"])
+	if claudesettings.Text(source["source"]) != "directory" || at == "" {
 		return market, "is not known to be a repository, an address or a folder of this checkout"
 	}
 	// CLEANED AS TEXT, `x/..` GONE THOUGH x IS A LINK, as Claude Code reads a path (measured
@@ -113,32 +115,32 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 	if err != nil {
 		return market, "has a " + marketList + " that " + err.Error()
 	}
-	list := members(bomless(raw))
+	list := claudesettings.Members(bomless(raw))
 	if !found || list == nil {
 		return market, "has no " + marketList + " that reads as a JSON object"
 	}
-	if is := settingText(list["name"]); is != name {
+	if is := claudesettings.Text(list["name"]); is != name {
 		return market, fmt.Sprintf("calls itself %q in its %s, the name Claude Code would know it by: give both one name", is, marketList)
 	}
 	var plugins []json.RawMessage
 	_ = json.Unmarshal(list["plugins"], &plugins)
 	var below []string
-	base := settingText(members(list["metadata"])["pluginRoot"])
+	base := claudesettings.Text(claudesettings.Members(list["metadata"])["pluginRoot"])
 	market = ownMarket{folder: folder, roots: []string{rel}, plugins: map[string]ownPlugin{}}
 	if rel == "." {
 		market.roots = []string{path.Dir(marketList)}
 	}
 	for _, listed := range plugins {
-		held := members(listed)
-		is := "lists the plugin " + settingText(held["name"])
+		held := claudesettings.Members(listed)
+		is := "lists the plugin " + claudesettings.Text(held["name"])
 		places, why := pluginPlaces(top, folder, base, held["source"])
-		plugin := market.plugins[settingText(held["name"])] // one listed twice may load from either
-		plugin.name, plugin.places = settingText(held["name"]), append(plugin.places, places...)
+		plugin := market.plugins[claudesettings.Text(held["name"])] // one listed twice may load from either
+		plugin.name, plugin.places = claudesettings.Text(held["name"]), append(plugin.places, places...)
 		plugin.runsMain(path.Join(rel, marketList), held["settings"])
 		if why != "" {
 			return market, is + ", " + why
 		}
-		if members(held["source"]) != nil {
+		if claudesettings.Members(held["source"]) != nil {
 			market.remote = append(market.remote, plugin.name)
 		}
 		if dependsBeyond(held["dependencies"], name) {
@@ -204,7 +206,7 @@ func folderIn(top, at string) (string, bool) {
 func pluginPlaces(top, folder, base string, source json.RawMessage) (places []string, why string) {
 	var at string
 	if json.Unmarshal(source, &at) != nil {
-		if remotePlugin(members(source)) {
+		if remotePlugin(claudesettings.Members(source)) {
 			return nil, ""
 		}
 		return nil, "from what is not known to be a repository, an address or a folder of the marketplace"
@@ -246,8 +248,8 @@ var (
 // remotePlugin reports whether a plugin's source is on another machine, whose release a
 // checkout's branch does not change.
 func remotePlugin(source map[string]json.RawMessage) bool {
-	url := settingText(source["url"])
-	switch settingText(source["source"]) {
+	url := claudesettings.Text(source["url"])
+	switch claudesettings.Text(source["source"]) {
 	case "github":
 		return true
 	case "git", "url":
@@ -255,7 +257,7 @@ func remotePlugin(source map[string]json.RawMessage) bool {
 	case "git-subdir":
 		return remoteURL.MatchString(url) || ownerRepo.MatchString(url)
 	case "npm":
-		return npmPackage.MatchString(settingText(source["package"]))
+		return npmPackage.MatchString(claudesettings.Text(source["package"]))
 	}
 	return false
 }
@@ -272,8 +274,8 @@ func dependsBeyond(dependencies json.RawMessage, market string) bool {
 			_, from, named := strings.Cut(name, "@")
 			return named && from != market
 		}
-		from, named := members(raw)["marketplace"]
-		return named && settingText(from) != market
+		from, named := claudesettings.Members(raw)["marketplace"]
+		return named && claudesettings.Text(from) != market
 	})
 }
 
@@ -416,22 +418,22 @@ func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]b
 	}
 	var put []addedMarket
 	for _, name := range slices.Sorted(maps.Keys(markets)) {
-		folder, at := markets[name].folder, lastMember(list, name)
-		if at >= 0 && namesFolder(list[at].value, folder) {
+		folder, at := markets[name].folder, jsonobject.Last(list, name)
+		if at >= 0 && namesFolder(list[at].Value, folder) {
 			continue
 		}
 		where, _ := json.Marshal(folder) // text always marshals
 		when, _ := json.Marshal(now.UTC().Format(claudeMarketTime))
-		entry := jsonMember{key: name, value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
+		entry := jsonobject.Member{Key: name, Value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
 		added := addedMarket{Name: name, Folder: folder}
 		if at < 0 {
 			list = append(list, entry)
 		} else {
-			added.Was, list[at] = list[at].value, entry
+			added.Was, list[at] = list[at].Value, entry
 		}
 		put = append(put, added)
 	}
-	return joinMembers(list), put, nil
+	return jsonobject.Join(list), put, nil
 }
 
 // marketUnlisted is the list raw with the entry before m's back in its place, or without
@@ -442,31 +444,31 @@ func marketUnlisted(raw []byte, m addedMarket) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	at := lastMember(list, m.Name)
-	if at < 0 || slices.ContainsFunc(entryFolders(list[at].value), func(in string) bool { return in != m.Folder }) {
+	at := jsonobject.Last(list, m.Name)
+	if at < 0 || slices.ContainsFunc(entryFolders(list[at].Value), func(in string) bool { return in != m.Folder }) {
 		return nil, nil
 	}
 	if m.Was == nil {
 		list = slices.Delete(list, at, at+1)
 	} else {
-		list[at].value = m.Was
+		list[at].Value = m.Was
 	}
-	return joinMembers(list), nil
+	return jsonobject.Join(list), nil
 }
 
 // marketMembers is the entries of a list of marketplaces, none of one that is blank.
-func marketMembers(raw []byte) ([]jsonMember, error) {
+func marketMembers(raw []byte) ([]jsonobject.Member, error) {
 	if raw = bomless(raw); len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
-	return objectMembers(raw)
+	return jsonobject.Members(raw)
 }
 
 // entryFolders is where a marketplace's entry says it lies: where it was put, and what it
 // was added by, "" for one of no folder.
 func entryFolders(entry json.RawMessage) []string {
-	held := members(entry)
-	return []string{settingText(held["installLocation"]), settingText(members(held["source"])["path"])}
+	held := claudesettings.Members(entry)
+	return []string{claudesettings.Text(held["installLocation"]), claudesettings.Text(claudesettings.Members(held["source"])["path"])}
 }
 
 // namesFolder reports whether a marketplace's entry names folder, BY THE FOLDER ITSELF
@@ -581,7 +583,7 @@ func (own ownPlugins) switchedOn() []string {
 	on := map[string]bool{}
 	for _, file := range claudeSettingsFiles {
 		settings, _ := claudeSettings(checkoutFiles(own.top), file)
-		for plugin, value := range members(settings["enabledPlugins"]) {
+		for plugin, value := range claudesettings.Members(settings["enabledPlugins"]) {
 			on[plugin] = string(value) != "false"
 		}
 	}

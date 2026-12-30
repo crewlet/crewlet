@@ -42,7 +42,7 @@ func (row memoryStore) scopeDirs(paths Paths, places map[string]string) []string
 // in a box whose placed scopes places names ([memoryStore.scopeDirs]).
 func (s memoryScope) dirs(root string, places map[string]string) []string {
 	var out []string
-	if s.Around != nil {
+	if s.Around {
 		return out
 	}
 	if s.Place == nil {
@@ -168,11 +168,12 @@ func noteSetupLinks(ctx context.Context, box sandbox.Sandbox, paths Paths, harne
 // box's steps run again, and its launch notes what is a link after them, so a run's must
 // be gone before. WHERE THAT CAN'T BE VOUCHED FOR THE BOX IS NOT TAKEN
 // ([sandbox.ErrSetupUnknown]): a record not the engine's, one whose note is a guess, or a
-// link that can't be removed or looked for. It costs a box, never the memory. One in a
-// checkout is the repository's, one in a directory not known to lie in the home not the
-// box's to remove, and one BEHIND A LINK OF THE SETUP'S stands in a person's directory.
+// link that can't be removed or looked for. It costs a box, never the memory. One among a
+// repository's files (repos) is the repository's, one in a directory not known to lie in the
+// home not the box's to remove, and one BEHIND A LINK OF THE SETUP'S stands in a person's
+// directory.
 func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	rec memoryLaunch) (map[string]bool, error) {
+	rec memoryLaunch, repos repoScopes) (map[string]bool, error) {
 	if rec.Harness != r.harness.Name() || rec.SetupLinks == nil || rec.LinksUnsure {
 		return nil, errLinksUnknown
 	}
@@ -184,11 +185,11 @@ func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Pa
 	places, _ := kept.recordedPlaces(rec.Places, rec.Left)
 	q := shellword.Quote
 	cmd := homeInsideShell(paths.Home) + dropLinkShell
-	seen := map[string]bool{}
+	seen, among := map[string]bool{}, repos.both()
 	for _, at := range []memoryStore{row, kept} {
 		for _, s := range at.Scopes {
 			for _, dir := range s.dirs(at.Root(paths), places) {
-				if seen[dir] || atOrBelow(dir, links) {
+				if seen[dir] || among[s.stored()] || atOrBelow(dir, links) {
 					continue
 				}
 				seen[dir] = true

@@ -268,3 +268,26 @@ func TestTheBridgeCheckReadsEveryPageOfCodexsListing(t *testing.T) {
 		}
 	}
 }
+
+// A SERVER CODEX COULD NOT LIST IS NAMED IN THE RUN'S FILE, by its name alone:
+// Codex's reason may quote what the server printed. No such server, no file.
+//
+// Mutation: name every server, or write the reason beside the name.
+func TestTheBridgeCheckNamesTheServersCodexStartsWithout(t *testing.T) {
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "servers", "missing")
+	_, listed := bridgeCase(map[string][]string{"docs": {"search"}})
+	if err := keepMissing(at, listed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(at); !os.IsNotExist(err) {
+		t.Errorf("a run with every server has the file: %v", err)
+	}
+	_, listed = bridgeCase(map[string][]string{"docs": {"search"}, "down": nil})
+	if err := keepMissing(at, listed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(at); err != nil || string(got) != "down\n" {
+		t.Errorf("the file holds %q, %v", got, err)
+	}
+}

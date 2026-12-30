@@ -128,10 +128,14 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is of kind %q: a scope is a clean relative directory of a known kind",
 					name, s.Dir, s.Kind)
 			}
-			if s.File && (s.Dir == "" || s.placed() || s.Refuses != nil || s.Shared || s.Dir == row.StatedScope ||
-				s.Dir == row.Announces) {
-				t.Errorf("%s's file scope %q is keyed, placed, shared, stated, announced or the root: each names a "+
+			if s.File && (s.Dir == "" || s.placed() || s.Refuses != nil || s.Dir == row.StatedScope || s.Dir == row.Announces) {
+				t.Errorf("%s's file scope %q is keyed, placed, stated, announced or the root: each names a "+
 					"directory, and a file scope is one file", name, s.Dir)
+			}
+			if parted := s.Part != nil; (s.File && s.Shared) != parted || parted && row.Formats[s.stored()] == "" {
+				t.Errorf("%s's scope %q is a file shared with its harness's own, a part of one, or without a format: "+
+					"what is beside the seat's in one file is told apart by a part alone, and one is the seat's by its entries",
+					name, s.Dir)
 			}
 		}
 	}
@@ -143,16 +147,17 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 }
 
 // NO MEMORY SCOPE HOLDS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A RUN'S HOOK
-// OR A LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A
-// memory is the seat's, restored into every box its next turn runs in, so a
-// scope may not hold what travels with one session (its record, its plans)
-// or what the engine writes for a run or keeps apart (its settings, hooks and
-// configs, the instructions it holds, a profile's login). What a launch puts
-// into a scope is kept out by its manifest (harnesscarry.go), and a harness's own
-// instructions and hook scripts are in the scope around the others alone.
+// OR A LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A memory is
+// the seat's, restored into every box its next turn runs in, so a scope may not hold what
+// travels with one session (its record, its plans) or what the engine writes for a run or
+// keeps apart (its hooks and configs, the instructions it holds, a profile's login). A
+// launch's own is kept out by its manifest; a harness's instructions and hook scripts are in
+// the folder around the others alone, its settings are the seat's one at a time
+// ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
 //
-// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/, its settings.json
-// or, as a memory, its CLAUDE.md; drop sessions, tasks or settings.json from the folder's own.
+// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
+// CLAUDE.md; drop sessions, tasks or settings.local.json from the folder's own; keep its
+// settings.json as a file, no row taking it apart; keep its state whole.
 func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	t.Parallel()
 	const session = "11111111-2222-4333-8444-0000000000b1"
@@ -217,7 +222,8 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 }
 
 // memoryScopePaths is every carried scope of every memoryOn row, as a path in
-// a box at paths, but for those around others ([folderHolding]).
+// a box at paths, but for a folder around others ([folderHolding]) and a part of
+// a file, which is none of the rest of it.
 func memoryScopePaths(paths Paths) []string {
 	var out []string
 	for _, row := range harnessMemory {
@@ -225,7 +231,7 @@ func memoryScopePaths(paths Paths) []string {
 			continue
 		}
 		for _, s := range row.Scopes {
-			if s.Around == nil {
+			if !s.Around && s.Part == nil {
 				out = append(out, path.Join(row.Root(paths), s.Dir))
 			}
 		}
@@ -233,15 +239,18 @@ func memoryScopePaths(paths Paths) []string {
 	return out
 }
 
-// folderHolding is the scope around others that would keep p, a path or a glob in a box at
-// paths, as the seat's; "" for none.
+// folderHolding is the folder around others that would keep p, a path or a glob in a box at
+// paths, as a file of the seat's; "" for none.
 func folderHolding(paths Paths, p string) string {
 	for _, row := range harnessMemory {
 		if row.State != memoryOn {
 			continue
 		}
 		rel, below := strings.CutPrefix(p, row.Root(paths)+"/")
-		if s, in := row.scopeOf(paths, rel); below && in && s.Around != nil {
+		if _, apart := row.Layered[rel]; apart {
+			continue
+		}
+		if s, in := row.scopeOf(paths, rel); below && in && s.Around {
 			return s.stored()
 		}
 	}

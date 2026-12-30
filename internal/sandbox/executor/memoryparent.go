@@ -61,7 +61,7 @@ func (row memoryStore) recorded(rec memoryLaunch) memoryStore {
 
 // scopeParents is the directory each of row's scopes, stored, stands in, in a box
 // whose placed scopes places names; for a keyed one places names none for, the
-// directory above the one its keys lie in; and for one around others itself, which
+// directory above the one its keys lie in; and for a folder around others itself, which
 // no launch removes or makes.
 func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[string]string {
 	parents := map[string]string{}
@@ -74,7 +74,7 @@ func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[s
 			dir = s.at()
 		}
 		at := path.Join(row.Root(paths), dir)
-		if s.Around == nil {
+		if !s.Around {
 			at = path.Dir(at)
 		}
 		parents[s.stored()] = at
@@ -83,17 +83,28 @@ func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[s
 }
 
 // scopeSides is the [homeSide] of the directory each of row's scopes, stored, stands in
-// ([memoryStore.scopeParents]); one around others that is a link is [homeLinked], whoever
-// made it and wherever it leads: its harness's sign-in and sessions are behind it.
+// ([memoryStore.scopeParents]); a folder around others that is a link is [homeLinked], whoever
+// made it and wherever it leads: its harness's sign-in and sessions are behind it. One that is
+// a part of a file is where that file is ([filePart.At]).
 func (row memoryStore) scopeSides(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string) (map[string]homeSide, error) {
 	var stay []string
 	for _, s := range row.Scopes {
-		if s.Around != nil {
+		if s.Around {
 			stay = append(stay, s.stored())
 		}
 	}
-	return homeSides(ctx, box, paths.Home, row.scopeParents(paths, places), stay...)
+	sides, err := homeSides(ctx, box, paths.Home, row.scopeParents(paths, places), stay...)
+	for _, s := range row.partScopes(nil) {
+		if err != nil {
+			break
+		}
+		var side homeSide
+		if _, side, err = s.Part.At(ctx, box, paths); side != homeInside {
+			sides[s.stored()] = side
+		}
+	}
+	return sides, err
 }
 
 // scopesOutside is which of row's scopes, stored, stand in a directory not known

@@ -289,12 +289,12 @@ func (s *Service) newObjectPass(dest *disk, copyPath, prev, stream string) (*obj
 
 // requiredTables is the declared tables whose objects a backup carries.
 //
-// EVERY DECLARATION IS VALIDATED BEFORE ANY IS LEFT OUT: sorted by
-// [objstore.PassBackup]'s question alone, one stating no standing would be
+// EVERY DECLARATION IS VALIDATED BEFORE ANY IS LEFT OUT: sorted by its
+// standing alone, one stating none would be
 // skipped as though it were retired — a live table missing from the backup
 // with nothing failing, the default the standing exists to forbid. A RETIRED
-// OR DERIVED TABLE IS LEFT OUT — see [Objects] — and its walk, built for the
-// backup's pass, refuses to be read. And every Required one is held to say how
+// OR DERIVED TABLE IS LEFT OUT — see [Objects] — and its walk
+// refuses to be read. And every Required one is held to say how
 // its log names objects ([objstore.ReferenceTable.ValidateLog]) before a byte
 // is read, rather than once the copy has been carried.
 func (s *Service) requiredTables() ([]objstore.ReferenceTable, error) {
@@ -305,7 +305,7 @@ func (s *Service) requiredTables() ([]objstore.ReferenceTable, error) {
 		}
 		// AFTER Validate, which has refused a standing that is none of the
 		// three: only a Required table's objects are the company's to carry.
-		if objstore.PassBackup.Reads(t.Standing) {
+		if t.Standing == objstore.Required {
 			required = append(required, t)
 		}
 	}
@@ -727,8 +727,7 @@ func objectsNamed(db *store.DB, required []objstore.ReferenceTable,
 	}
 	walks := make([]objstore.NamedWalk, 0, len(required))
 	for _, t := range required {
-		walks = append(walks, objstore.NamedWalk{Name: t.Table,
-			Walk: t.WalkOf(read, objstore.PassBackup)})
+		walks = append(walks, objstore.NamedWalk{Name: t.Table, Walk: t.WalkOf(read)})
 	}
 	m := objstore.MergeWalks(walks...)
 	var (

@@ -241,9 +241,6 @@ var readConditions = map[ReadRefusal]conditionWords{
 		"fleet's, so it can't answer", checkNode},
 	RefuseTooStale: {answering + " is further behind than this request " +
 		"accepts", "Try another node."},
-	RefuseMaintenance: {"the fleet is in maintenance, so " + answering +
-		" can't confirm it has the latest changes", "Try again once " +
-		"maintenance is over."},
 }
 
 // unknownWrite and unknownRead are a code this build does not name — one a

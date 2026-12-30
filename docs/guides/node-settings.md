@@ -171,7 +171,7 @@ crewlet fleet set stream.replicas=3 -wait
 | `stream.event_retention_hours` | How long events are kept, 0.25 to 87,600 hours (ten years). Each node's [event log](../concepts/event-system.md) keeps its own 30 days whatever this says |
 | `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | How large [each log](retention.md#changing-a-logs-ceiling) may get |
 | `store.objects.nats_max_bytes` | How large [the files' bucket](../concepts/object-store.md#its-byte-reservation) may get, for a company whose files are in the fleet's own store |
-| `store.objects.backend`, and every setting under `store.objects.s3` | [Where the company's files are](../concepts/object-store.md#moving-the-files-to-a-bucket). They say it together, in one change and by command only, and it takes [a person who is there](#changing-a-setting) |
+| `store.objects.backend`, and every setting under `store.objects.s3` | [Where the company's files are](../concepts/object-store.md#moving-the-files-to-a-bucket). They say it together, in one change, and it takes [a person who is there](#changing-a-setting) |
 
 The fleet keeps the value, and a node with [`workers`](fleet.md#node-roles) brings the streams to it
 while the company works: the copies of one stream after another, the smallest first. A stream that
@@ -223,8 +223,8 @@ or goes on as before.
 | `store.path`, `store.replicated_path`, `stream.store_dir` | [Moving a node's files](#moving-a-nodes-files) |
 | `node.id` | [Giving a node another id](#giving-a-node-another-id) |
 | `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
-| `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server) |
-| `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster) |
+| `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server), and [From one node to several](fleet.md#from-one-node-to-several) for a company on the embedded one |
+| `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster). A node that ran alone [refuses to start with it](fleet.md#from-one-node-to-several) |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
 | `coordination.type` | [What a fleet needs](fleet.md#what-a-fleet-needs) |
 | `coordination.lease_ttl_seconds`, except on a node with `coordination.type: local` | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |

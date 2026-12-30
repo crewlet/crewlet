@@ -291,9 +291,8 @@ const WidestFleet = 16
 // PositionKey is a node's key in the register.
 //
 // The register holds every key class whose retention is NONE, and only those:
-// the trim's inputs and answer, the nodes' admissions, and records a
-// decision or their own stamp ends (each class's doc says what an age would
-// break). They share one bucket
+// the trim's inputs and answer, and records a decision or their own stamp ends
+// (each class's doc says what an age would break). They share one bucket
 // because each bucket costs a replica count, a sweep and a retention decision.
 // A listing over any class MUST filter on the first segment: a hold decoded as
 // a positions row is a node id of "" with zero domains, pinning the trim's

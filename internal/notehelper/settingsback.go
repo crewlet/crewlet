@@ -38,7 +38,7 @@ const (
 // what an earlier look had taken up there, settingsAfter, that it was saved after those before it, and
 // settingsHalf, that the file may have been half written as it was read there, and settingsBeside, the file as the end
 // that made that link again read it; settingsRuns, the homes of the runs that held it, a line each; and settingsTold,
-// until a launch writes the file, the text whose entries of a run's have been named, and settingsRemnant from then on.
+// until a launch writes the file, the text whose entries of a run's have been named.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -61,7 +61,6 @@ const (
 	settingsRuns    = ".runs"
 	settingsHalf    = "half"
 	settingsTold    = ".told"
-	settingsRemnant = ".remnant"
 )
 
 // halves is, by what -half says stopped as it wrote the file the text at -now was made from (the executor's `hzhalf`), what to
@@ -309,13 +308,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if ran.looked {
 		home = ran.first
 	}
+	keep := keeping{f.file, strings.TrimSuffix(f.mine, settingsMine), home, run.Form}
 	stood, out := exitDone, exitSettingsOut // or exitSettingsStood and exitSettingsOver, where a text told nothing for sure
 	var changes []homesettings.Change
 	// WHERE NO RUN HELD THE FILE for a while, what was changed there meanwhile is in home already: told of the text before.
 	in, taken, itself := home, copied, f.now != ""
-	if run.Unplaced, err = unplaced(f, home, ran, wrote); err != nil {
-		return exitError, nil, err
-	}
 	// Where that reads as a save cut short, or not at all, it tells nothing, and the text before is what is written into.
 	_, untold := run.Changed(homesettings.Texts{Home: word, From: word, Launched: word, Now: in})
 	cut := run.Unfinished(in, word) != nil
@@ -331,7 +328,6 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if itself {
 		stands = now
 	}
-	keep := keeping{f.file, strings.TrimSuffix(f.mine, settingsMine)}
 	saves := overs
 	if itself {
 		// THE FILE IS ONE TEXT AMONG THEM, the furthest on: it counts by when it was saved, as each of them does.
@@ -419,11 +415,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			if madeErr != nil || !before.Exists {
 				before = home
 			}
-			aside, asideErr := keep.text(f.file, run, before, before)
+			aside, asideErr := keep.text(f.file, before)
 			if stands, readErr := os.ReadFile(aside.at); asideErr != nil || readErr != nil || !bytes.Equal(stands, aside.text) { //nolint:gosec // the run's own script names it
 				change = *change.Left
 			} else {
-				said = append(said, fmt.Sprintf("%s was saved over a link to %s, and what it lacks was taken out there. That file as it was before is %s%s", over.path, f.file, aside.named, aside.starred))
+				said = append(said, fmt.Sprintf("%s was saved over a link to %s, and what it lacks was taken out there. That file as it was before is %s", over.path, f.file, aside.named))
 			}
 		}
 		if len(change.Spared) > 0 {
@@ -469,13 +465,13 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		// A SAVE MADE FROM A FILE CUT SHORT LACKS WHAT THAT DID, and so does the file by it: as it was before, it stands beside it.
 		// ONE THAT CHANGED THE ENTRY ITSELF looks the same from here, so the words claim no more than that it's held otherwise.
 		if lacks := run.Short(whole, now, back.Text); len(lacks) > 0 {
-			aside, wholeErr := keep.text(f.file, run, whole, whole)
+			aside, wholeErr := keep.text(f.file, whole)
 			if wholeErr != nil {
 				none := &unkept{f.file, f.file, wholeErr}
 				return exitSettingsHeld, none.said(), none
 			}
 			said[told] = strings.Replace(said[told], settingsGivenBack, fmt.Sprintf(
-				"%s, but for what a text saved over a link to it holds otherwise or not at all: %s. That file as it was before is %s%s", settingsGivenBack, entriesNamed(lacks), aside.named, aside.starred), 1)
+				"%s, but for what a text saved over a link to it holds otherwise or not at all: %s. That file as it was before is %s", settingsGivenBack, entriesNamed(lacks), aside.named), 1)
 		}
 	}
 	if len(back.Dropped) > 0 && !ran.there {
@@ -551,12 +547,12 @@ func unheard(keep keeping, run homesettings.Run, saves []overText, back homesett
 		if again = append(again, tells[i]...); len(before) == 0 || len(bytes.TrimSpace(save.texts.Home.Bytes)) == 0 {
 			continue
 		}
-		aside, keptErr := keep.text(file, run, save.texts.Home, save.texts.Home)
+		aside, keptErr := keep.text(file, save.texts.Home)
 		if keptErr != nil {
 			none := &unkept{file, file, keptErr}
 			return none.said(), none
 		}
-		said = append(said, fmt.Sprintf("%s was saved from a text older than another change of the same, and counts: %s. %s with that other change is %s%s", save.name(), entriesNamed(before), file, aside.named, aside.starred))
+		said = append(said, fmt.Sprintf("%s was saved from a text older than another change of the same, and counts: %s. %s with that other change is %s", save.name(), entriesNamed(before), file, aside.named))
 	}
 	for i, save := range saves {
 		var order []int // the texts that have it otherwise, the last to change each entry
@@ -700,27 +696,6 @@ func settingsChange(run homesettings.Run, t homesettings.Texts, keep keeping, pa
 		return none, why, keptErr
 	}
 	return none, "", err
-}
-
-// unplaced is what a text to be kept of the file is held to: home, every launch recorded, ran's among them, and each text of
-// the file in which a run that is over had left something, as the hold's copy was made ([settingsTold], [settingsRemnant]).
-func unplaced(f flags, home homesettings.Text, ran ranTexts, wrote []homesettings.Launch) (homesettings.Unplaced, error) {
-	u := homesettings.Unplaced{Home: home, Launches: append([]homesettings.Launch{{Launched: ran.launched, From: ran.from}}, wrote...)}
-	lie := []string{f.base + settingsTold, f.base + settingsRemnant}
-	if copied, ok := strings.CutSuffix(f.mine, settingsMine); ok {
-		turned := filepath.Join(copied+settingsTurned, strings.TrimPrefix(settingsTold, "."))
-		lie = append(lie, turned, filepath.Join(filepath.Dir(turned), strings.TrimPrefix(settingsRemnant, ".")))
-	}
-	for _, at := range lie {
-		text, err := settingsText(at)
-		if err != nil {
-			return u, err
-		}
-		if text.Exists {
-			u.Left = append(u.Left, text)
-		}
-	}
-	return u, nil
 }
 
 // savedOvers is the directory of every file saved over a link that dir, a [settingsRan], has a record of.
@@ -1007,24 +982,24 @@ func (k keeping) save(save overText, run homesettings.Run, say string) ([]string
 	t := save.texts
 	t.Launches = append(slices.Clone(t.Launches), homesettings.Launch{From: t.From, Launched: t.Launched})
 	t.Home = homesettings.Text{}
-	if run.Reads(run.Unplaced.Home) {
-		t.Home = run.Unplaced.Home
+	if run.Reads(k.own) {
+		t.Home = k.own
 	}
 	t.Launched = t.Home
 	text, ok := homesettings.Kept(t, run)
 	if !ok {
 		return []string{say + ". What " + save.path + " had is not kept, since the run's own entries could not be taken out of it for sure"}, nil
 	}
-	aside, err := k.text(k.file, run, save.texts.Now, homesettings.Text{Bytes: text, Exists: true})
+	aside, err := k.text(k.file, homesettings.Text{Bytes: text, Exists: true})
 	if err != nil {
 		none := &unkept{k.file, save.path, err}
 		return none.said(), none
 	}
-	return []string{say + ". What " + save.path + " had is " + aside.named + settingsLess + aside.starred}, nil
+	return []string{say + ". What " + save.path + " had is " + aside.named + settingsLess}, nil
 }
 
-// settingsLess is what is said of a text kept by [homesettings.Kept], which stars out more than the run's where a value is short.
-const settingsLess = ", without what was the run's or can't be told from it"
+// settingsLess is what is said of a text kept by [homesettings.Kept].
+const settingsLess = ", without what was the run's"
 
 // asItStands keeps the file at path as it stands beside it, without what is a run's
 // ([homesettings.Kept]), and is what to say of it, why first.
@@ -1033,43 +1008,36 @@ func (k keeping) asItStands(path string, run homesettings.Run, t homesettings.Te
 	if !ok {
 		return why + ". What stood there is not kept, since the run's own entries could not be taken out of it for sure", nil
 	}
-	aside, err := k.text(path, run, t.Now, homesettings.Text{Bytes: text, Exists: true})
+	aside, err := k.text(path, homesettings.Text{Bytes: text, Exists: true})
 	switch {
 	case err != nil:
 		return "", &unkept{k.file, path, err}
 	case aside.before:
-		return why + ". What stood there is " + aside.named + aside.starred, nil
+		return why + ". What stood there is " + aside.named, nil
 	}
-	return why + ". What stood there is " + aside.named + settingsLess + aside.starred, nil
+	return why + ". What stood there is " + aside.named + settingsLess, nil
 }
 
 // keeping is where a text of the settings file that is not to be its own is kept ([keeping.place]): file is that file, home the
-// run's own copy of it in the box's home. The file's own directory, closed during the run, never gets here: the put-back's lock
-// beside the file fails first.
-type keeping struct{ file, home string }
-
-// asideText is a text kept: where, that place as it is said, whether it stood there already, and what to say of values starred out.
-type asideText struct {
-	at, named, starred string
-	before             bool
-	text               []byte
+// run's own copy of it in the box's home, own what the home had there, form how it is written. The file's own directory, closed during the run, never gets
+// here: the put-back's lock beside the file fails first.
+type keeping struct {
+	file, home string
+	own        homesettings.Text
+	form       homesettings.Form
 }
 
-// text keeps one, made of was, beside path, WITHOUT THE VALUES OF SERVERS NOBODY CAN PLACE ([homesettings.Run.Starred]), wherever it is
-// kept. One that can't be written without them is an error.
-func (k keeping) text(path string, run homesettings.Run, was, text homesettings.Text) (asideText, error) {
-	kept, some, err := run.Starred(was, text, run.Unplaced)
-	if err != nil {
-		return asideText{}, err
-	}
-	aside := asideText{text: kept.Bytes}
-	if some {
-		aside.starred = ", the values of its servers and its comments starred out where nothing tells whose they are"
-		if !run.Reads(text) {
-			aside.starred = ", every value starred out and the names alone left, yours too, as it does not read and nothing tells whose they are"
-		}
-	}
-	at, before, err := k.place(path, kept.Bytes, setAside)
+// asideText is a text kept: where, that place as it is said, and whether it stood there already.
+type asideText struct {
+	at, named string
+	before    bool
+	text      []byte
+}
+
+// text keeps one beside path, without what has the form of a run's in it ([homesettings.Form.WithoutFormed]), wherever it is kept.
+func (k keeping) text(path string, text homesettings.Text) (asideText, error) {
+	aside := asideText{text: k.form.WithoutFormed(text).Bytes}
+	at, before, err := k.place(path, aside.text, setAside)
 	if err != nil {
 		return aside, err
 	}

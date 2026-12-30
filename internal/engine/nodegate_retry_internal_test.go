@@ -691,10 +691,6 @@ func TestEveryGateRefusalIsAdvisedInItsOwnClassAndWords(t *testing.T) {
 	}
 }
 
-// normalMode is a state log in the mode that publishes, whose gate a fixture
-// borrows.
-var normalMode = &stateLog{mode: statelog.ModeNormal}
-
 // gateWrites is the logs a fake gate wrote. In no order of their own: a gesture
 // writes every log at once ([NodeGate.write]), so a case reads them sorted.
 type gateWrites struct {
@@ -734,7 +730,6 @@ func fakeGate(wrote *gateWrites, unread error) (*NodeGate, []gateLog) {
 		seen:         func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, unread },
 		readmissible: func(context.Context, string) error { return nil },
 		staysOut:     func(context.Context, string) error { return nil },
-		publishing:   normalMode.appends,
 		logs:         logs,
 	}, logs
 }
@@ -784,7 +779,7 @@ func recordingGate(t *testing.T, e *Engine, back *Backends) (*NodeGate, []gateLo
 	t.Helper()
 	s := e.core.Load().log
 	g := &NodeGate{seen: e.core.Load().gate.seen, readmissible: e.core.Load().gate.readmissible,
-		staysOut: e.core.Load().gate.staysOut, publishing: e.core.Load().gate.publishing}
+		staysOut: e.core.Load().gate.staysOut}
 	recs := map[string]*recorder{}
 	var logs []gateLog
 	for _, running := range identityLogs(t, s) {
@@ -872,8 +867,7 @@ func TestAnUnvouchedGateLogIsSentToAnotherNode(t *testing.T) {
 			{domain: "tracker", stream: "CREWLET_TRACKER_LOG", write: answer(false)},
 			{domain: "pages", stream: "CREWLET_PAGES_LOG", write: answer(true)},
 		},
-		seen:       func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, nil },
-		publishing: normalMode.appends,
+		seen: func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, nil },
 	}
 	got, err := g.Evict(t.Context(), GateRequest{Node: "node-4", By: gateOperator,
 		OpID: statelog.NewOpID(time.Now(), "evict-node-4")})

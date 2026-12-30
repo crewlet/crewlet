@@ -77,7 +77,7 @@ func hostRoom(memory int64) RunRoom { return RunRoom{Host: memoryRoom(memory)} }
 // toldRoom is what a caller that asks before it decides is told of room for handle's turn.
 func toldRoom(t *testing.T, rig *coordRig, handle string, needs RunRoom) bool {
 	t.Helper()
-	room, err := rig.coordinator.HasRoom(t.Context(), handle, needs)
+	room, err := rig.coordinator.HasRoom(t.Context(), handle, "", needs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,9 +743,9 @@ func TestTheRoomOfATurnSomebodyWaitsForIsGivenNowOrNotAtAll(t *testing.T) {
 // room, and what it is given counts as no second run. Another turn of the seat is one
 // beside it.
 //
-// Mutations, each red: count the claim's slot as a run beside its own turn; take any
-// turn of the seat for the claim's; count what the start is given as another run; say
-// it had room it had let go already.
+// Mutations, each red: count the claim's slot as a run beside its own turn, as room is
+// asked after or taken; take any turn of the seat for the claim's; count what the start
+// is given as another run; say it had room it had let go already.
 func TestAMeetsStartAsksAgainAsTheRunItsClaimReserved(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -763,6 +763,11 @@ func TestAMeetsStartAsksAgainAsTheRunItsClaimReserved(t *testing.T) {
 		}
 		if held, count := budget.Held(), c.SeatCount("swe"); held != (BoxRoom{}) || count.Reserved != 1 {
 			t.Fatalf("the start let go of its room: %+v is held and %+v reserved, want nothing and its slot", held, count)
+		}
+		for turn, want := range map[string]bool{"another": false, "t-meet": true} {
+			if room, err := c.HasRoom(t.Context(), "swe", turn, hostRoom(3)); err != nil || room != want {
+				t.Errorf("turn %s is told of room: %v, %v; want %v", turn, room, err, want)
+			}
 		}
 		if claim, err := c.RoomNow(t.Context(), "swe", "another", hostRoom(3)); claim != nil {
 			t.Errorf("a turn beside the start took the room an idle agent needs (%v)", err)

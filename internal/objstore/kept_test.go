@@ -438,6 +438,31 @@ func TestAPutThatIsNotFoundIsRefused(t *testing.T) {
 	}
 }
 
+// A STORE IS FULL FOR WHOEVER PUTS AN OBJECT ONLY WHILE THEY GO THERE. Of one that they have left since, or of which nobody can say, it is to be put again,
+// as of one that took it: nobody has room to make there. One that is refused for anything else is put again anyway.
+//
+// Mutations: ask nobody of one that is refused for want of room; tell a full store as one that didn't answer; ask of each that is refused.
+func TestAStoreThatObjectsHaveLeftIsNotSaidToBeFull(t *testing.T) {
+	t.Parallel()
+	full := fmt.Errorf("natsobj: put files/x: %w", objstore.ErrFull)
+	for name, tc := range map[string]struct {
+		refused, late error
+		is, isNot     error
+		asked         int
+	}{
+		"they go there":            {refused: full, is: objstore.ErrFull, isNot: objstore.ErrUnanswered, asked: 1},
+		"they have left it":        {refused: full, late: errUnreachable, is: objstore.ErrUnanswered, isNot: objstore.ErrFull, asked: 1},
+		"it is refused as it hung": {refused: errUnreachable, is: objstore.ErrUnanswered, isNot: objstore.ErrFull},
+	} {
+		s, h := keptIn(t, &refusing{memobj.New(), tc.refused, nil})
+		h.late = func(objstore.Backend) error { return tc.late }
+		_, err := s.Put(t.Context(), strings.NewReader("twelve bytes"), 100, objstore.PutMeta{})
+		if !errors.Is(err, tc.is) || errors.Is(err, tc.isNot) || len(h.asked) != tc.asked {
+			t.Errorf("%s: answered %v after asking %d times, want %v and not %v, after %d", name, err, len(h.asked), tc.is, tc.isNot, tc.asked)
+		}
+	}
+}
+
 // WHAT A CLIENT PUT ITSELF IS ASKED OF AS WELL, of the backend that has it: the address it was given names the one that new objects went
 // into then, where nobody may look any more. One that nobody has, or of which nobody can say, isn't found.
 //

@@ -1490,6 +1490,11 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 	// TRIMMED, as a report is, and so the very string a failure's why is
 	// ([claudeResult.why]), which a collection redacts once for both.
 	said := strings.TrimSpace(msg.Result)
+	// NOTHING OF AN UNASKED MODEL'S: Claude Code's own words are no report and deliver
+	// nothing, and with the brief quoted among them could name a vendor's limit nobody met.
+	if msg.Unasked {
+		said = ""
+	}
 	res := sandbox.Result{
 		Text:          said,
 		Success:       msg.succeeded(),
@@ -1498,7 +1503,8 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 		DeliveredRefs: deliveredRefs(said),
 		// The run's own model turns, as its loop counted them: the
 		// provider calls the run made, which the engine never saw.
-		Turns: msg.NumTurns,
+		Turns:       msg.NumTurns,
+		NoLimitExit: msg.Unasked,
 	}
 	if u := msg.Usage; u != nil {
 		// INPUT TOKENS ARE A SUM: the vendor's input_tokens is only the
@@ -1521,30 +1527,34 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 		// in `result` says this release ([sandbox.Result.Event]). Only one
 		// the record carries: a longer one is dropped where the box is read
 		// ([sandbox.MaxRunEventBytes]), and copied here it would hold the line again.
-		if len(text) <= sandbox.MaxRunEventBytes {
+		if len(text) <= sandbox.MaxRunEventBytes && !msg.Unasked {
 			res.Event = string(text)
 		}
 	}
 	return res
 }
 
-// unparsedShownBytes is the most of an unparseable output a failure quotes:
+// unparsedShownBytes is the most of a harness's own words a failure quotes:
 // half of what a runner's failure may be ([sandbox.MaxFailureBytes]), the
 // error stream's end, which says the cause as the output's end does, given the
 // rest ([failureDetail]).
 const unparsedShownBytes = sandbox.MaxFailureBytes / 2
 
-// unparsedFailure is the failure of output that is no result, redacted on its
-// own, never only inside the failure it joins: the output whole within
+// unparsedFailure is the failure of output that is no result ([quotedFailure]).
+func unparsedFailure(text []byte) string {
+	return quotedFailure("the harness's output could not be parsed", text)
+}
+
+// quotedFailure is a failure that quotes text, a harness's own words, after opening,
+// redacted on its own, never only inside the failure it joins: text whole within
 // [unparsedShownBytes], since the useful part (the error after the banner and
 // the warnings) is at its END; past it, that end as a failure's tail shows the
-// error stream's ([Runner.readFailureTail]): the end of the whole output's
-// redaction in whole lines, and the output's size; none of it where the
+// error stream's ([Runner.readFailureTail]): the end of the whole text's
+// redaction in whole lines, and the text's size; none of it where the
 // redaction stream refuses it. Never more: a failure's head is never cut
 // ([failureDetail]), so a whole output past the bound would ride the failure
 // at up to [sandbox.MaxFileBytes].
-func unparsedFailure(text []byte) string {
-	const opening = "the harness's output could not be parsed"
+func quotedFailure(opening string, text []byte) string {
 	size := humanSize(int64(len(text)))
 	end := &endRing{keep: unparsedShownBytes + 1}
 	s := redact.NewStream(end)
@@ -1562,8 +1572,8 @@ func unparsedFailure(text []byte) string {
 	return opening + " (" + size + "; its end shown):\n" + shown
 }
 
-// unparsedRefused reports whether parsed is the failure of unparseable output
-// its redaction stream refused ([unparsedFailure]), which its collection
+// unparsedRefused reports whether parsed is a failure whose quoted words the
+// redaction stream refused ([quotedFailure]), which its collection
 // counts as a refused piece: the sentence that failure ends on is its own.
 func unparsedRefused(parsed sandbox.Result) bool {
 	return strings.HasSuffix(parsed.Error, redactionRefused)
@@ -1597,6 +1607,10 @@ type claudeResult struct {
 	// NumTurns is how many turns the run's agent loop took — one model
 	// call each — on every subtype, a run stopped by its turn cap included.
 	NumTurns int
+	// Unasked is a success that says its turn asked the model NOTHING: `num_turns` 0,
+	// stated. A turn whose prompt a UserPromptSubmit hook refuses ends so, its text the
+	// hook's words (measured on seven releases, 2.1.263 to 2.1.358).
+	Unasked bool
 	// TerminalReason is why the run's loop ended, beside the subtype:
 	// "completed" for a loop that finished, and [claudeHookStopped] for one a
 	// hook stopped. Absent on a harness that does not report it.
@@ -1658,6 +1672,7 @@ func (w claudeResultWire) result() claudeResult {
 		TerminalReason: looseString(w.TerminalReason), SinceLastResult: w.SinceLastResult,
 		APIErrorStatus: int(looseInt(w.APIErrorStatus)),
 	}
+	r.Unasked = r.Subtype == "success" && !r.IsError && string(w.NumTurns) == "0"
 	if wireObject(w.Usage) {
 		usage := looseUsage(w.Usage)
 		r.Usage = &usage
@@ -1901,10 +1916,22 @@ func (r claudeResult) requestRefused() bool {
 // stopped is a success subtype with no error and an empty result, its loop
 // ended part-way ([claudeHookStopped]; measured on 2.1.263 and 2.1.310, a
 // repository's PostToolBatch hook that exited 2). Read as it reports itself, a
-// hook's stop was a run that succeeded and said nothing.
+// hook's stop was a run that succeeded and said nothing, and a brief a hook
+// refused ([claudeResult.Unasked]) one that answered in the hook's words.
 func (r claudeResult) succeeded() bool {
 	return (r.Subtype == "" || r.Subtype == "success") && !r.IsError &&
-		r.TerminalReason != claudeHookStopped
+		r.TerminalReason != claudeHookStopped && !r.Unasked
+}
+
+// claudeQuotedPrompt opens the prompt Claude Code quotes, whole, behind the words of a
+// hook that refused it (measured as [claudeResult.Unasked] is).
+const claudeQuotedPrompt = "\n\nOriginal prompt: "
+
+// unaskedWords is what Claude Code said of a turn that asked its model nothing, less the
+// prompt it quotes: the run's whole brief, at any size.
+func (r claudeResult) unaskedWords() string {
+	said, _, _ := strings.Cut(r.Result, claudeQuotedPrompt)
+	return strings.TrimSpace(said)
 }
 
 // failure says how a run that did not succeed ended: the subtype that names
@@ -1920,6 +1947,15 @@ func (r claudeResult) failure() string {
 			stopped += ": " + why
 		}
 		return stopped
+	}
+	if r.Unasked {
+		const unasked = "Claude Code ended the run without asking its model anything, so nothing worked on the " +
+			"brief: a UserPromptSubmit hook of the repository's, the image's or the box home's own settings " +
+			"can refuse it, and the run's own hooks never do"
+		if said := r.unaskedWords(); said != "" {
+			return quotedFailure(unasked, []byte(said))
+		}
+		return unasked
 	}
 	how := r.Subtype
 	if how == "success" {
@@ -2062,5 +2098,5 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
 	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeStartPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
-		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin(), p.ClaudeRefused()}
+		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin(), p.ClaudeRefused(), p.claudeFaultsHome()}
 }

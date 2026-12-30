@@ -255,8 +255,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// A node that booted with no company has no edge for the reconcilers
 		// above, so its first company STARTS it, and a failed start is
 		// refused like a build: a company served with no edge looks healthy
-		// and hears nothing, and the retry starts it again. A node in a
-		// maintenance mode starts none ([Engine.startInbound]).
+		// and hears nothing, and the retry starts it again.
 		log.WarnContext(ctx, "config_apply_failed", "error", err,
 			"detail", "the inbound edge could not be started for this node's "+
 				"first company; the revision is not served here yet")

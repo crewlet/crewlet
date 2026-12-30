@@ -52,9 +52,13 @@ func TestAParkIsCountedFromItsParkOrItsTakeOver(t *testing.T) {
 }
 
 // A PARK'S WAIT ON A PERSON RUNS FROM THE QUESTION TO THE ANSWER RECORDED, OR
-// TO NOW WHILE IT STILL WAITS, and a wait the engine answers is none.
+// TO NOW WHILE IT STILL WAITS, and a wait the engine answers is none. A job a
+// meet carried on beside its question works while the question waits, so its
+// park waits only from the job's end, and one answered before that end not at
+// all.
 // Mutation: count a wait on another run as a person's, or an answered wait to
-// now.
+// now; count a meet's job as waiting while it works, or from its question; or
+// count the run it is carried on from as working from the claim on.
 func TestAParksWaitOnAPersonIsItsQuestionToItsAnswer(t *testing.T) {
 	t.Parallel()
 	at := func(h int) time.Time { return time.Date(2026, 9, 23, h, 0, 0, 0, time.UTC) }
@@ -77,6 +81,30 @@ func TestAParksWaitOnAPersonIsItsQuestionToItsAnswer(t *testing.T) {
 			r.Status = sandbox.StatusRunning
 			return r
 		}, types.TurnPark{Since: at(9)}},
+		"carried on in a meet, its job at work": {func(r sandbox.PendingRun) sandbox.PendingRun {
+			r.Status, r.Hold = sandbox.StatusRunning, &sandbox.RunHold{AskedIn: "first", Put: true}
+			return r
+		}, types.TurnPark{Since: at(9)}},
+		"answered while a meet's job works": {func(r sandbox.PendingRun) sandbox.PendingRun {
+			r.Status, r.Hold = sandbox.StatusRunning, &sandbox.RunHold{AskedIn: "first", Put: true, Answered: true}
+			r.Answer = &sandbox.RecordedAnswer{RecordedAt: at(11)}
+			return r
+		}, types.TurnPark{Since: at(9)}},
+		"answered while a meet's job worked, which ended untold": {func(r sandbox.PendingRun) sandbox.PendingRun {
+			r.Status, r.Hold = sandbox.StatusAnswered, &sandbox.RunHold{AskedIn: "first", Put: true, Answered: true,
+				WaitsFrom: at(11)}
+			r.Answer = &sandbox.RecordedAnswer{RecordedAt: at(10)}
+			return r
+		}, types.TurnPark{Since: at(9)}},
+		"waiting again after a meet": {func(r sandbox.PendingRun) sandbox.PendingRun {
+			r.Hold = &sandbox.RunHold{AskedIn: "first", Put: true, WaitsFrom: at(11)}
+			return r
+		}, types.TurnPark{Since: at(9), PersonFrom: at(11), PersonTo: at(12)}},
+		"claimed to go on in a meet": {func(r sandbox.PendingRun) sandbox.PendingRun {
+			r.Status, r.WaitOver = sandbox.StatusResumed, &sandbox.WaitOver{From: sandbox.StatusAwaiting}
+			r.MeetBeside = &sandbox.MeetWait{Mail: true}
+			return r
+		}, types.TurnPark{Since: at(9), PersonFrom: at(10), PersonTo: at(12)}},
 	} {
 		got, ok := c.run(base).CountedPark(at(12))
 		if !ok || got != c.want {

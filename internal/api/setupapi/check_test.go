@@ -35,7 +35,7 @@ type checkedDesk struct {
 func newCheckedDesk(t *testing.T) *checkedDesk {
 	t.Helper()
 	return &checkedDesk{surface: workingAtDesk(t), pass: &recordingPass{}, status: &statusStore{},
-		now: pinned, taken: map[integration.Kind]bool{}}
+		now: pinned.Add(700 * time.Millisecond), taken: map[integration.Kind]bool{}}
 }
 
 func (d *checkedDesk) clock() time.Time {
@@ -98,8 +98,9 @@ func (d *checkedDesk) node(t *testing.T) *deskNode {
 	return n
 }
 
-// check presses Check now, and answers since when a look is the one asked for.
-func (n *deskNode) check(t *testing.T) time.Time {
+// check presses Check now, and expects a look that began two seconds before the press
+// or later to be the one asked for: to the second, as a status is sent.
+func (n *deskNode) check(t *testing.T) {
 	t.Helper()
 	res := httptest.NewRecorder()
 	n.mux.ServeHTTP(res, n.desk.as(request(http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)))
@@ -108,11 +109,9 @@ func (n *deskNode) check(t *testing.T) time.Time {
 	}
 	said, _ := decode(t, res)["since"].(string)
 	since, err := time.Parse(time.RFC3339, said)
-	//fixedwait:stated the case's own clock, which only the case moves, and what the route derives from it
-	if now := n.desk.clock(); err != nil || since.After(now) || since.Before(now.Add(-5*time.Second)) || since.Nanosecond() != 0 {
+	if now := n.desk.clock(); err != nil || !since.Equal(now.Truncate(time.Second).Add(-2*time.Second)) {
 		t.Fatalf("a check asked for at %s is a look since %q (%v)", now, said, err)
 	}
-	return since
 }
 
 // begun returns once the desk's pass has begun for the calls-th time.
@@ -122,12 +121,11 @@ func (d *checkedDesk) begun(calls int) {
 	}
 }
 
-// looked refuses a status without a look that began at since or later.
-func (d *checkedDesk) looked(t *testing.T, since time.Time) {
+// looked refuses a status whose last look did not begin at began.
+func (d *checkedDesk) looked(t *testing.T, began time.Time) {
 	t.Helper()
-	//fixedwait:stated two instants of the case's own clock, which only the case moves
-	if state, ok := d.status.get("desk"); !ok || state.LastAttemptAt.Before(since) {
-		t.Errorf("the desk was last looked at %s, want since %s", state.LastAttemptAt, since)
+	if state, _ := d.status.get("desk"); !state.LastAttemptAt.Equal(began) {
+		t.Errorf("the desk was last looked at %s, want %s", state.LastAttemptAt, began)
 	}
 }
 
@@ -140,7 +138,7 @@ func TestACheckIsAnsweredBeforeTheAppIs(t *testing.T) {
 	n := d.node(t)
 	d.pass.release = make(chan struct{})
 	pressed := d.clock()
-	since := n.check(t)
+	n.check(t)
 	if state, found := d.status.get("desk"); found {
 		t.Errorf("the status says %+v of a check that has not ended", state)
 	}
@@ -149,10 +147,42 @@ func TestACheckIsAnsweredBeforeTheAppIs(t *testing.T) {
 	d.pass.err = &integration.Plain{Says: "Desk did not answer in time.", Err: context.DeadlineExceeded, Unreached: true}
 	close(d.pass.release)
 	n.setup.ChecksEnded()
-	d.looked(t, since)
+	d.looked(t, pressed)
 	state, _ := d.status.get("desk")
-	if !state.Unreached || state.LastProblem != "Desk did not answer in time." || !state.LastAttemptAt.Equal(pressed) {
-		t.Errorf("the status says %+v, want what the check found, as of when it began", state)
+	if !state.Unreached || state.LastProblem != "Desk did not answer in time." {
+		t.Errorf("the status says %+v, want what the check found", state)
+	}
+}
+
+// PRESSING IT AGAIN AND AGAIN MAKES NOBODY WAIT LONGER for the engine's own next look, which
+// comes when it was to come.
+//
+// Mutation: have [setupapi.Service] set the next look from its own pass, whatever stood.
+func TestACheckLeavesTheEnginesOwnNextLookWhereItWas(t *testing.T) {
+	t.Parallel()
+	d := newCheckedDesk(t)
+	n := d.node(t)
+	d.pass.err = errors.New("dial tcp: connection refused")
+	n.check(t)
+	n.setup.ChecksEnded()
+	first, _ := d.status.get("desk")
+	if first.Attempts != 1 || !first.NextAttemptAt.Equal(d.clock().Add(integration.DefaultSchedule.WaitingBase)) {
+		t.Fatalf("the premise: the first look leaves %d tries, and the next at %s", first.Attempts, first.NextAttemptAt)
+	}
+	for range 4 {
+		d.later(5 * time.Second)
+		n.check(t)
+		n.setup.ChecksEnded()
+		d.looked(t, d.clock())
+	}
+	if got, _ := d.status.get("desk"); got.Attempts != 1 || !got.NextAttemptAt.Equal(first.NextAttemptAt) {
+		t.Errorf("after four checks it counts %d tries, and the next is at %s, want %s", got.Attempts, got.NextAttemptAt, first.NextAttemptAt)
+	}
+	d.later(15 * time.Second)
+	n.check(t)
+	n.setup.ChecksEnded()
+	if got, _ := d.status.get("desk"); got.Attempts != 2 {
+		t.Errorf("a check at the time of the engine's own look counts %d tries, want 2", got.Attempts)
 	}
 }
 
@@ -162,7 +192,7 @@ func TestTwoPressesAtOnceAreOneCheck(t *testing.T) {
 	d := newCheckedDesk(t)
 	here, there := d.node(t), d.node(t)
 	d.pass.release = make(chan struct{})
-	since := here.check(t)
+	here.check(t)
 	d.begun(1)
 	here.check(t)
 	there.check(t)
@@ -173,7 +203,7 @@ func TestTwoPressesAtOnceAreOneCheck(t *testing.T) {
 	if _, calls := d.pass.last(); calls != 1 {
 		t.Errorf("three presses at once asked the app %d times", calls)
 	}
-	d.looked(t, since)
+	d.looked(t, d.clock())
 }
 
 // A LOOK AT WORK BEFORE THE PRESS IS NOT THE CHECK: it may have read the app before
@@ -193,14 +223,14 @@ func TestALookThatBeganBeforeThePressIsNotTheCheck(t *testing.T) {
 			at.check(t)
 			d.begun(1)
 			d.later(10 * time.Second)
-			since := pressed.check(t)
+			pressed.check(t)
 			close(d.pass.release)
 			at.setup.ChecksEnded()
 			pressed.setup.ChecksEnded()
 			if _, calls := d.pass.last(); calls != 2 {
 				t.Errorf("the app was asked %d times, want once before the press and once for it", calls)
 			}
-			d.looked(t, since)
+			d.looked(t, d.clock())
 		})
 	}
 }
@@ -221,7 +251,7 @@ func TestACheckIsMadeOnceWhoeverHoldsTheIntegrationLetsGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.later(10 * time.Second)
-	since := n.check(t)
+	n.check(t)
 	if on := n.setup.ChecksOnTheirWay(); on != 1 {
 		t.Errorf("%d checks wait for the desk", on)
 	}
@@ -234,7 +264,7 @@ func TestACheckIsMadeOnceWhoeverHoldsTheIntegrationLetsGo(t *testing.T) {
 	if _, calls := d.pass.last(); calls != 1 {
 		t.Errorf("the app was asked %d times, want once", calls)
 	}
-	d.looked(t, since)
+	d.looked(t, d.clock())
 }
 
 // A NODE THAT STOPS HANDS ITS CHECK ON: the pass is cut off and says nothing of the

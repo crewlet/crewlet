@@ -608,6 +608,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 		{"the listing", false, Paths.memoryListing, dir},
 		{"the owners' read", true, Paths.memoryOwnerRead, dir},
 		{"the setup's read", true, Paths.memorySetupRead, dir},
+		{"the settings' read", false, Paths.memorySettingsRead, dir},
 		{"the announcement", false, Paths.memoryAnnounced, dir},
 		{"an artefact", false, Paths.Brief, dir},
 		{"an unreadable stream", false, Paths.Stream, unreadable},
@@ -858,12 +859,13 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 // path order alone an archived note would take the room of the index the
 // harness reads, and a file it writes again from a store the room of one it does
 // not, so that one is left out as rebuilt. What is past the text's bytes or the files is named over_set
-// and carried nowhere; a store's bytes count against its own bound alone, and a
-// removal, which frees room, against none.
+// and carried nowhere, a skill whole; a store's bytes count against its own bound
+// alone, and a removal, which frees room, against none.
 //
 // Mutations, each red: rank by path alone; count a store's bytes with the
-// text's; count a removal; name what is beside the changes before the bound;
-// leave the bound out of the take.
+// text's; count a removal; keep a skill's files that fit; count those of one left out;
+// know a skill by the files the run changed alone; name what is beside the changes
+// before the bound; leave the bound out of the take.
 func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 	t.Parallel()
 	of := func(p string, size int64, with func(*executorkeep.FileChange)) executorkeep.FileChange {
@@ -917,12 +919,16 @@ func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 	}
 
 	skill := func(c *executorkeep.FileChange) { c.Kind = executorkeep.FileSkill }
-	got = boundTake(sandbox.MemoryTake{Changes: []executorkeep.FileChange{of("skills/a/SKILL.md", half, skill),
-		of("skills/a/b.md", half, skill), of("skills/a/c.md", half, skill)}},
-		map[string]string{"skills/a/SKILL.md": "given-page", "skills/a/c.md": "given-c"})
-	if !maps.Equal(got.Beside, map[string]string{"skills/a/c.md": "given-c"}) {
-		t.Errorf("beside the skill's changes the take names %v, want the copy given of the file past the bound",
-			got.Beside)
+	got = boundTake(sandbox.MemoryTake{Changes: []executorkeep.FileChange{of("skills/a/b.md", half, skill),
+		of("skills/a/c.md", half, skill), of("skills/b/SKILL.md", half, skill), of("skills/b/d.md", 1, skill)}},
+		map[string]string{"skills/a/SKILL.md": "given-page", "skills/b/run.sh": "given-run"})
+	if paths := slices.Sorted(maps.Keys(changesByPath(got))); !slices.Equal(paths, []string{"skills/b/SKILL.md", "skills/b/d.md"}) ||
+		!maps.Equal(leftByPath(got), map[string]executorkeep.LeftOutReason{"skills/a/b.md": executorkeep.LeftOverSet,
+			"skills/a/c.md": executorkeep.LeftOverSet}) {
+		t.Errorf("the take carries %v and leaves %v out, want the skill that fits, and nothing of the other", paths, leftByPath(got))
+	}
+	if !maps.Equal(got.Beside, map[string]string{"skills/b/run.sh": "given-run"}) {
+		t.Errorf("beside the skills' changes the take names %v, want the kept one's file alone", got.Beside)
 	}
 
 	r, box, dir := memoryBox(t)

@@ -127,6 +127,27 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 	})
 }
 
+// WHAT A SAVE ANSWERS WITH NAMES THE HOME OF THE JOB'S BOX: the job's helper gives the text to its agent as it
+// stands there.
+//
+// Mutation: answer with the text as the seat keeps it.
+func TestASavesAnswerNamesTheHomeOfItsBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, _ := saveRig(t)
+		writes.standing = MemorySaved{Standing: []MemoryStanding{{Path: "notes/a.md", Stored: "theirs",
+			Content: "at ${BOX_HOME}/a, by ${BOX_HOME!}"}}}
+		got, err := rig.coordinator.SaveMemory(t.Context(), "t1", rig.get("t1").LaunchID,
+			MemorySave{Files: []MemorySent{{Path: "notes/a.md", Content: "a"}}})
+		if err != nil || len(got.Standing) != 1 {
+			t.Fatalf("SaveMemory = %+v, %v", got, err)
+		}
+		if s := got.Standing[0]; s.Content != "at "+DefaultHome+"/a, by ${BOX_HOME}" || s.Stored != "theirs" {
+			t.Errorf("the save answers with %+v, want the text by the box's home, under the digest it is kept by", s)
+		}
+	})
+}
+
 // A JOB'S TAKE ENDS THE SAVE UNDER WAY AND IS THE LAST: the save it met lands nothing
 // after it, and a later one is declined.
 //

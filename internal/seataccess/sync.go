@@ -397,12 +397,19 @@ func (s *syncer) seat(
 	// THE VENDOR'S NAMES FOR THE GRANT, as this pass read its offer, so a turn
 	// names the level as the vendor does without asking the vendor.
 	for _, lane := range lanes {
-		offer, read := s.options[lane]
 		lr, kept := rec.Lanes[lane]
-		if s.in.Sink != nil && read && kept && want[lane].Enabled && !held[lane] {
-			lr.Words = GrantWordsOf(offer, want[lane])
-			rec.Lanes[lane] = lr
+		if !kept {
+			continue
 		}
+		offer, read := s.options[lane]
+		if !read {
+			offer = Options{Lane: lane}.namedFrom(s.records)
+		}
+		if s.in.Sink != nil && read && want[lane].Enabled && !held[lane] {
+			lr.Words = GrantWordsOf(offer, want[lane])
+		}
+		lr.Shown = shownWords(offer, lr)
+		rec.Lanes[lane] = lr
 	}
 	if removed {
 		if err := s.forget(ctx, &rec, s.cat.Credentials); err != nil {
@@ -557,10 +564,15 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 func (s *syncer) put(ctx context.Context, rec Record) error {
 	rec = rec.bounded()
 	err := s.in.Ledger.Put(ctx, rec)
+	if less, had := rec.showingNoNames(); had && errors.Is(err, coord.ErrValueTooLarge) {
+		// THE NAMES OF WHAT THE VENDOR SHOWED go before anything else does:
+		// they only spare a reader an id.
+		rec = less
+		err = s.in.Ledger.Put(ctx, rec)
+	}
 	if errors.Is(err, coord.ErrValueTooLarge) {
-		kept := s.records[rec.Handle]
+		kept, _ := s.records[rec.Handle].showingNoNames()
 		kept.Kind, kept.Handle, kept.Name = rec.Kind, rec.Handle, rec.Name
-		kept.Lanes = maps.Clone(kept.Lanes)
 		if kept.Lanes == nil {
 			kept.Lanes = map[Lane]LaneRecord{}
 		}
@@ -601,6 +613,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		if opts, err = ReadOptions(ctx, s.in.Vendor, s.sess, s.in.Open, lane); err != nil {
 			return nil, fmt.Errorf("seataccess: read what %s offers: %w", LaneNameIn(s.in.Open.Config, lane), err)
 		}
+		opts = opts.namedFrom(s.records)
 		s.options[lane] = opts
 	}
 	if spec.Levels {
@@ -615,7 +628,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		case !offered:
 			return &Failure{
 				Step: VerbGrant, Actor: ByYou,
-				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), d.Level),
+				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), opts.LevelName(d.Level)),
 				Remedy: "Choose one it offers on the integration's Agents tab",
 			}, nil
 		}
@@ -625,7 +638,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 			if !opts.Reaches(entry) {
 				return &Failure{
 					Step: VerbScope, Actor: ByYou,
-					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", entry, LaneNameIn(s.in.Open.Config, lane)),
+					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", opts.ScopeName(entry), LaneNameIn(s.in.Open.Config, lane)),
 					Remedy: "Add it to the company's connection, or remove it from this agent",
 				}, nil
 			}
@@ -645,6 +658,9 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 		return d
 	}
 	opts := s.options[lane]
+	if opts.GrantsUnseen {
+		return d
+	}
 	kept := make([]Grant, 0, len(d.Grants))
 	for _, g := range d.Grants {
 		entry, listed := opts.Grantable(g.Permission)

@@ -280,6 +280,45 @@ func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
 	}
 }
 
+// THE CARD SAYS A LEVEL AND A SCOPE BY NAME, one that the integration lists no more included,
+// while what is sent has the ids. Mutation: put the entries on the card as they are sent.
+func TestTheCardNamesWhatAnAgentReaches(t *testing.T) {
+	t.Parallel()
+	const tab, lane = "/setup/integrations/cloud/access", seataccess.Lane("cloud")
+	answer := seataccess.Answer{Kind: "cloud", Name: "Acme Cloud", Revision: "rev-4",
+		Options: []seataccess.Options{{Lane: lane, Live: true, Levelled: true, Scoped: true,
+			Levels: []seataccess.Level{{ID: "r8", Name: "Reader"}}, UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}},
+			Scope: []string{"p2", "p3"}, ScopeNames: map[string]string{"p1": "Storefront", "p2": "Back office"}}},
+		Seats: []seataccess.SeatAnswer{{Handle: "ada", Name: "Ada", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
+			lane: {Desired: seataccess.Desired{Enabled: true, Level: "r7", Scope: []string{"p1"}}}}}}}
+	read := func(ctx context.Context, r exec.Request) (exec.Response, error) {
+		if r.Method == http.MethodPut {
+			return resource(tab, "", map[string]any{"kind": "cloud", "revision": "rev-4", "plans": []any{},
+				"step_up": false, "warnings": []any{}})(ctx, exec.Request{Method: http.MethodGet, Path: tab})
+		}
+		return resource(tab, `"rev-4"`, answer)(ctx, r)
+	}
+	p, err := mustTool(t, "set_seat_access").Preview(t.Context(), read, wednesday, map[string]any{"handle": "Ada",
+		"integration": "cloud", "access": "Reader", "scope": []any{"p2", "p3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rows(p)
+	if row := got["level"]; row.From.Text() != "Release manager" || row.To.Text() != "Reader" {
+		t.Errorf("the level's row is %+v", row)
+	}
+	if row := got["scope"]; row.From.Text() != "Storefront" || row.To.Text() != "Back office, p3" {
+		t.Errorf("the scope's row is %+v", row)
+	}
+	var draft seataccess.Draft
+	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if d := draft.Seats["ada"][lane]; d.Level != "r8" || strings.Join(d.Scope, " ") != "p2 p3" {
+		t.Errorf("the draft is %+v, want the ids", d)
+	}
+}
+
 // WHAT AN INTEGRATION GIVES ONE BY ONE IS CHANGED BY ITS OWN KEYS, whichever integration
 // it is: the rest stays as it was, and a key it has not, a level it does not give one at
 // and a role are each refused in words the call can be written again from. Mutation: send

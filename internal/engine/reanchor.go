@@ -76,9 +76,6 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	}
 	c := e.core.Load()
 	s := c.log
-	if err = s.appends("a reanchor"); err != nil {
-		return Reanchored{}, err
-	}
 	record, err := generationEncoder(running.domain)
 	if err != nil {
 		return Reanchored{}, err

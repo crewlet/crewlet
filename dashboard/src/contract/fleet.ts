@@ -49,12 +49,6 @@ export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
 export const NODE_OPS = ["restart", "drain", "stop", "start"] as const;
 
 /**
- * What a node can run as, `statelog.MaintenanceModes`: a restart or a start may name the
- * one that the next start runs as, for that start alone.
- */
-export const NODE_MODES = ["normal", "maintenance"] as const;
-
-/**
  * How long an order to a node may take before the dialog gives up on it: past
  * `engine.NodeOrderWait`, which bounds what the node answering spends on it, by the
  * command line's own margin. One that gave up first would report an order the node
@@ -110,8 +104,6 @@ export interface AwayNode {
   reason: string;
   /** One of [AWAY_STATES], likewise. */
   state: string;
-  /** What a restart's next start runs as, where it was asked to run as anything. */
-  mode?: string;
   /** Who asked, absent where nobody did: what runs the node stopped it. */
   by?: string;
   by_kind?: string;

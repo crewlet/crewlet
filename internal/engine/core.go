@@ -131,10 +131,9 @@ type core struct {
 }
 
 // startCore brings this node's core runtime up and publishes it, once per
-// process. Its one caller, [New], runs it on every data node in every mode and
-// on no node without `data` ([HoldsEstate]); a maintenance node still applies
-// and serves reads, and only the duties that publish wait behind New's gate
-// ([Engine.startCoreDuties]).
+// process. Its one caller, [New], runs it on every data node and on no node
+// without `data` ([HoldsEstate]); its duties start later, once there is a node to
+// claim them ([Engine.startCoreDuties]).
 //
 // It does not wait for hydration (a node blocked here would serve no dashboard
 // or probe); seat acquisition waits instead ([Engine.StateLogHydrated]). Its
@@ -264,7 +263,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 // never swept and a restore's duplicate never named — and this node's usage
 // publisher ([Engine.startUsage]).
 //
-// On every data node that publishes, company or not: an unconfigured fleet
+// On every data node, company or not: an unconfigured fleet
 // still writes its identity log. Usage is the core's though no singleton:
 // every data node publishes its own days from its own event log, whatever
 // tracker or wiki the company keeps; a node without `data` publishes none, as

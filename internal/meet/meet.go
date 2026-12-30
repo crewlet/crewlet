@@ -284,8 +284,8 @@ const (
 	// ReasonNoRoom: there is no room for another of its runs now, on its node or in the
 	// quota of its boxes' namespace.
 	ReasonNoRoom Reason = "no_room"
-	// ReasonBusyOnWork: its run on this work cannot take a message now:
-	// parked on a person, or a harness that reads no notes.
+	// ReasonBusyOnWork: its run on this work cannot take a message now: it waits for a
+	// person to approve a call or for another run, is finishing, or reads no notes.
 	ReasonBusyOnWork Reason = "busy_on_work"
 	// ReasonDepth: the call is at the delegation depth cap.
 	ReasonDepth Reason = "depth"

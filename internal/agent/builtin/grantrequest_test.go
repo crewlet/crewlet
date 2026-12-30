@@ -236,7 +236,7 @@ func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 		says string
 	}{
 		"unlisted":   {newGrantDesk(t), map[string]any{"permission": "Origin Rules Write"}, "`Origin Write`"},
-		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, Acme Robots, Agents"},
+		"off":        {off, map[string]any{"permission": "Origin Write"}, "Company › Integrations › Acme Robots › Agents"},
 		"held":       {held, map[string]any{"permission": "Origin Read"}, "already hold"},
 		"too long":   {newGrantDesk(t), map[string]any{"permission": "Origin Write", "hours": 500}, "`hours`"},
 		"outside":    {newGrantDesk(t), map[string]any{"permission": "Origin Write", "scope": []any{"example.org"}}, "example.org"},

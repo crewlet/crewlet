@@ -717,6 +717,11 @@ type Options struct {
 	// Live is whether Levels were read from the vendor just now.
 	Live bool `json:"live"`
 
+	// UnlistedLevels are levels that Levels does not hold, by the names Crewlet has for
+	// them ([NamedFrom]): one taken away at the vendor, or each one while it does not
+	// answer. To be read and never chosen or judged by, so what they allow is not in them.
+	UnlistedLevels []Level `json:"unlisted_levels,omitempty"`
+
 	// Permissions is [LaneSpec.Permissions].
 	Permissions []PermissionSpec `json:"permissions,omitempty"`
 
@@ -743,7 +748,9 @@ type Options struct {
 	ScopeListed   []string `json:"scope_listed,omitempty"`
 
 	// ScopeNames is each Scope entry's name where the vendor names one apart
-	// from its id, for the pickers; nil where the entry is its own name.
+	// from its id, for the pickers; nil where the entry is its own name. An entry
+	// that an agent has and Scope does not hold is in it too, by the name it had
+	// last ([NamedFrom]).
 	ScopeNames map[string]string `json:"scope_names,omitempty"`
 
 	// ScopeDetails is each Scope entry's second identifier where the vendor
@@ -755,10 +762,13 @@ type Options struct {
 	// them, by entry, for a picker's headings; nil where entries stand alone.
 	ScopeGroups map[string]string `json:"scope_groups,omitempty"`
 
-	// ScopeTyped is the shape an entry a person types must have (a property's
-	// digits), a regular expression Go and the dashboard both read; "" where
-	// any text may be one. The company document holds entries to the same rule.
-	ScopeTyped string `json:"scope_typed,omitempty"`
+	// ScopeTyped is the pattern an entry a person types must match whole (a
+	// property's digits), as a BROWSER reads it and never as Go writes one; ""
+	// where any text may be one or only the save judges it. ScopeFormat is that
+	// rule in words, also where the browser is given no pattern: "an app's
+	// Apple ID, which is digits alone". The company document holds entries to it.
+	ScopeTyped  string `json:"scope_typed,omitempty"`
+	ScopeFormat string `json:"scope_format,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
 	// listed, in a person's words; "" where they were.
@@ -796,6 +806,10 @@ type Options struct {
 	Grants     []GrantEntry `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
 
+	// GrantsUnseen is that nobody could look which permissions there are, so an empty Grants
+	// takes none away: a sync gives what the document says, and the vendor judges it.
+	GrantsUnseen bool `json:"-"`
+
 	// GrantWhole is where a scoped grant naming no entry applies, and
 	// GrantAccount where one on the whole connection does, in the lane's own
 	// words ([GrantTerms]), for a picker's labels; empty with no grants.
@@ -821,6 +835,90 @@ func (o Options) Level(id string) (Level, int, bool) {
 		}
 	}
 	return Level{}, -1, false
+}
+
+// LevelNamed is what the vendor calls the level with id, now or when it last did,
+// or false where Crewlet never knew.
+func (o Options) LevelNamed(id string) (string, bool) {
+	for _, level := range slices.Concat(o.Levels, o.UnlistedLevels) {
+		if level.ID == id && level.Name != "" {
+			return level.Name, true
+		}
+	}
+	return "", false
+}
+
+// LevelName is [Options.LevelNamed], or id itself where Crewlet never knew.
+func (o Options) LevelName(id string) string {
+	if name, known := o.LevelNamed(id); known {
+		return name
+	}
+	return id
+}
+
+// ScopeName is what the vendor calls a scope entry, now or when it last did, or
+// the entry itself where that is its name or Crewlet never knew another.
+func (o Options) ScopeName(entry string) string {
+	if name := strings.TrimSpace(o.ScopeNames[entry]); name != "" {
+		return name
+	}
+	return entry
+}
+
+// NamedFrom is offers made on c with a name for what they do not list: a level as its
+// vendor's own file calls it, and else a level or an entry as records have it, which is
+// what it was called last, for as long as an agent has it.
+//
+// WHAT AN OFFER LISTS STANDS, an entry listed without a name of its own included. Of two
+// records that name one thing apart, the one looked at later is taken.
+func NamedFrom(c *config.Company, offers []Options, records map[string]Record) []Options {
+	out := slices.Clone(offers)
+	for i, o := range out {
+		fixed, _ := KnownLevels(c, o.Lane.Kind(), o.Lane)
+		for _, level := range fixed {
+			o = o.naming(level)
+		}
+		out[i] = o.namedFrom(records)
+	}
+	return out
+}
+
+// naming is o with level's words, unless it has a name for that one.
+func (o Options) naming(level Level) Options {
+	if _, named := o.LevelNamed(level.ID); !named {
+		o.UnlistedLevels = append(slices.Clone(o.UnlistedLevels), Level{ID: level.ID, Name: level.Name, Note: level.Note})
+	}
+	return o
+}
+
+// namedFrom is [NamedFrom] for one offer.
+func (o Options) namedFrom(records map[string]Record) Options {
+	handles := slices.SortedStableFunc(slices.Values(slices.Sorted(maps.Keys(records))), func(a, b string) int {
+		return records[b].Lanes[o.Lane].ObservedAt.Compare(records[a].Lanes[o.Lane].ObservedAt)
+	})
+	listing := o.Listing()
+	o.ScopeNames = maps.Clone(o.ScopeNames)
+	for _, handle := range handles {
+		lr := records[handle].Lanes[o.Lane]
+		for _, known := range []*GrantWords{lr.Words, lr.Shown} {
+			if known == nil {
+				continue
+			}
+			if known.Level != nil {
+				o = o.naming(*known.Level)
+			}
+			for entry, name := range known.ScopeNames {
+				if o.ScopeNames[entry] != "" || slices.Contains(listing, entry) {
+					continue
+				}
+				if o.ScopeNames == nil {
+					o.ScopeNames = map[string]string{}
+				}
+				o.ScopeNames[entry] = name
+			}
+		}
+	}
+	return o
 }
 
 // StepsInput is what a vendor draws one op's steps from.

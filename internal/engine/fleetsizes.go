@@ -65,8 +65,9 @@ func sizeSetting(path, name, domain string, most func(to uint64) uint64, gives f
 	return fleetSetting{
 		path:  path,
 		gives: gives,
-		// ONE THAT IS CLOSED FOR GOOD IS NONE: the files' bucket is, once they are in another store.
-		about: func(s seenStream) bool { return s.Name == name && !s.Sealed },
+		// THE FILES' BUCKET IS NONE WHILE IT KEEPS NO ROOM SINCE THEY ARE IN ANOTHER STORE: whoever moves them gives it this size once they are
+		// to come back ([brokersBucket.Wake]), as one who asks for it has to know beforehand.
+		about: func(s seenStream) bool { return s.Name == name && (s.ahead || !atRest(s.FleetStream)) },
 		asks:  func(s seenStream) int64 { return int64(s.MaxBytes) },
 		has:   func(s seenStream) int64 { return int64(s.MaxBytes) },
 		own:   func(c shortcopy.Copy) int64 { return c.MaxBytes },
@@ -139,8 +140,6 @@ func (s *FleetSettings) fits(ctx context.Context, now streamsNow, of fleetSettin
 		return []string{name + " isn't there yet, and gets this size once it is"}
 	case now.streams[i].Unread != nil:
 		return []string{name + " can't be read, so whether the size fits it isn't known"}
-	case now.streams[i].Sealed:
-		return []string{name + " is closed for good, since the company's files have moved, and stays as it is"}
 	}
 	stream := now.streams[i]
 	if of.overfull(seenStream{FleetStream: stream}, to) {

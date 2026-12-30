@@ -331,6 +331,21 @@ func TestASourceTheDocumentBringsComesAndGoes(t *testing.T) {
 	}
 }
 
+// ONE BEING DISCONNECTED IS LEFT AS IT WAS: its standing says what its last read did until
+// the company no longer connects it.
+func TestASourceThatIsLeavingKeepsItsStanding(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.source.set(world(t, t0, originA), nil)
+	h.tick(0)
+	before := mustLoad(t, h)["tickets"]
+	h.source.set(nil, collect.ErrLeaving)
+	h.tick(time.Hour)
+	if after, kept := mustLoad(t, h)["tickets"]; !kept || h.source.reads != 2 || !after.LastAttemptAt.Equal(before.LastAttemptAt) || after.LastError != "" {
+		t.Errorf("read %d times, its standing kept: %v, at %v saying %q", h.source.reads, kept, after.LastAttemptAt, after.LastError)
+	}
+}
+
 // A CONNECTION THIS NODE CAN'T READ JUST NOW KEEPS ITS STANDING: that its module could not
 // be read says nothing of what the company connects, and when it was last read whole is
 // what its entries are retired by. One the company disconnected keeps none.

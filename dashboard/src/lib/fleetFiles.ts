@@ -8,7 +8,7 @@
 
 import type { FilesSaid } from "~/contract/nodeSettings.ts";
 import type { FleetSettingStanding } from "~/lib/fleetSettings.ts";
-import { plural } from "~/lib/format.ts";
+import { fmtBytes, fmtMinute, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 
 /** The first of those settings, by which a link names them all. */
@@ -43,10 +43,18 @@ function called(backend: string): string {
   return backend === BROKER ? "the fleet’s own store" : backendSummary(backend);
 }
 
+/** What they left in the fleet's own store, which is deleted a day after all of them went elsewhere. */
+function leftBehind({ bytes, from, waits }: NonNullable<FilesSaid["emptying"]>): string {
+  const what = `what they left in ${called(BROKER)} (${fmtBytes(bytes)})`;
+  return waits === ""
+    ? `${what} is deleted after ${fmtMinute(from)}`
+    : `${what} stays for now: ${waits}`;
+}
+
 /** How they stand: the store that new ones go into, and beside it what there is to say of the others. */
 export function filesStanding(files: FilesSaid | null): FleetSettingStanding {
   if (!files?.in) return { value: "Not known yet", far: "", stuck: false };
-  const { count, given_up, goes_by, next, pass, waits } = files;
+  const { count, emptying, given_up, goes_by, met, next, pass, waits } = files;
   const lost = pass?.lost.count ?? 0;
   let far = "";
   if (next !== "") {
@@ -63,8 +71,11 @@ export function filesStanding(files: FilesSaid | null): FleetSettingStanding {
       const of = Math.max(count.files, through);
       far += `, and about ${through.toLocaleString()} of ${plural(of, "file")} looked at`;
     }
-  } else if (lost > 0) {
-    far = `no store had ${plural(lost, "file")} any more`;
+  } else {
+    const left: string[] = [];
+    if (lost > 0) left.push(`no store had ${plural(lost, "file")} any more`);
+    if (met && emptying) left.push(leftBehind(emptying));
+    far = left.join(", and ");
   }
   if (waits !== "") far = far === "" ? waits : `${far}: ${waits}`;
   return { value: backendSummary(files.in), far, stuck: lost > 0 || (waits !== "" && !goes_by) };

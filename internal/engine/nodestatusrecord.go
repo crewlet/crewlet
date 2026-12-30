@@ -180,9 +180,6 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
 		Mail: e.mailStatus(), Files: e.filesStatus(),
 	}
-	if !e.Mode().Publishes() {
-		return is // It runs none of the company's models and servers.
-	}
 	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
 	// a clean stop deletes the record.
 	e.keepReadings(ctx, e.Company())

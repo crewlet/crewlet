@@ -1367,7 +1367,7 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
 // WHERE A MODULE LISTS NOTHING YET the chooser is still the kit's list: it says
 // why in the engine's words, and an app typed by its ID is chosen by it.
 // Mutation: fall back to the bare checkbox list where no names are read, and
-// the Add by ID field is gone.
+// the field to add one is gone.
 test("with no app listed yet, the first app is added by its ID", async () => {
   const data = storefrontAnswer();
   const option = data.options[0]!;
@@ -1385,7 +1385,7 @@ test("with no app listed yet, the first app is added by its ID", async () => {
     within(dialog).getByText("Acme Storefront lists no app yet: add one by its ID."),
   ).toBeTruthy();
   expect(within(dialog).queryByText(/0 of 0 chosen/)).toBeNull();
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "Add an app by its ID" }), {
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Add an app yourself" }), {
     target: { value: "6763222842" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
@@ -1413,12 +1413,16 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
   expect(within(dialog).getByText("6763222842")).toBeTruthy();
   expect(within(dialog).getByText("1 of 2 chosen")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
-  const add = within(dialog).getByRole("textbox", { name: "Add an app by its ID" });
+  const add = within(dialog).getByRole("textbox", { name: "Add an app yourself" });
+  const form = "It has to be an app's Apple ID, which is digits alone.";
+  expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.change(add, { target: { value: "Trail" } });
   expect(within(dialog).getByRole("button", { name: "Add" }).getAttribute("aria-disabled")).toBe(
     "true",
   );
+  expect(within(dialog).getByText(form)).toBeTruthy();
   fireEvent.change(add, { target: { value: "987654321" } });
+  expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1482,7 +1486,7 @@ test("a scope list that could not be read, or holds nothing, says so in place of
   data.options[0] = { ...data.options[0]!, scope: undefined, scope_live: false };
   const { redraw } = draw(data);
   details("QA", "Harbor");
-  expect(screen.getByText("Crewlet could not read your repositories")).toBeTruthy();
+  expect(screen.getByText("Crewlet could not read what Harbor offers")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /QA's Harbor repositories$/ })).toBeNull();
   redraw({ ...data, options: [{ ...data.options[0]!, scope_live: true }] });
   expect(screen.getByText("No repositories to choose from")).toBeTruthy();
@@ -1580,6 +1584,64 @@ function openCloud() {
   data.options = [{ ...data.options[0]!, scope_required: false }];
   return data;
 }
+
+/** The cloud module as the engine answers it while the app is silent: no list, and the names it knew last. */
+function silentCloud(known = true) {
+  const data = openCloud();
+  const { levels, scope, scope_names, ...rest } = data.options[0]!;
+  data.options = [
+    {
+      ...rest,
+      live: false,
+      scope_live: false,
+      ...(known ? { unlisted_levels: levels!, scope_names: scope_names! } : {}),
+    },
+  ];
+  return data;
+}
+
+// AN APP THAT DOES NOT ANSWER LEAVES NO CELL EMPTY AND NO ID TO READ: an agent's level and what it
+// works in have the names they had last, and an id is all there is only where no name ever was. Its
+// row says why there is nothing to choose. Mutation: draw a level from the list alone.
+test("an agent's access keeps its names while the app is silent", () => {
+  draw(silentCloud());
+  const row = cellWith("acme-prod").closest<HTMLElement>('[role="row"]')!;
+  expect(within(row).getByText("Operate")).toBeTruthy();
+  details("SRE", "Acme Cloud");
+  const choices = document.querySelector<HTMLElement>(
+    'dl[aria-label="What SRE may do on Acme Cloud"]',
+  )!;
+  expect(within(choices).getByText("Operate")).toBeTruthy();
+  expect(within(choices).getByText("Crewlet could not read what Acme Cloud offers")).toBeTruthy();
+  expect(within(choices).queryByRole("combobox")).toBeNull();
+  cleanup();
+  draw(silentCloud(false));
+  const bare = screen.getByText("operate").closest<HTMLElement>('[role="row"]')!;
+  expect(within(bare).getByTitle(CLOUD_PROD)).toBeTruthy();
+});
+
+// WHILE THE APP IS READ, A LEVEL STANDS BY ITS NAME AND THE ROW SAYS "READING", never that it
+// could not be read. Mutation: say the words of a read that failed while one runs.
+test("an agent's access stands while the app is read", () => {
+  draw({ ...silentCloud(), options_pending: true });
+  details("SRE", "Acme Cloud");
+  const choices = document.querySelector<HTMLElement>(
+    'dl[aria-label="What SRE may do on Acme Cloud"]',
+  )!;
+  expect(within(choices).getByText("Operate")).toBeTruthy();
+  expect(within(choices).getByText("Reading what Acme Cloud offers")).toBeTruthy();
+  expect(within(choices).queryByText(/could not read/)).toBeNull();
+});
+
+// A REVIEW SAYS THE LEVEL AN AGENT IS TURNED ON AT, listed now or not. Mutation: say it only where
+// the app lists its levels.
+test("a review made while the app is silent names the level", async () => {
+  draw(silentCloud());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = await screen.findByRole("dialog");
+  expect(await within(review).findByText("Read")).toBeTruthy();
+});
 
 // A REFUSAL ABOUT ONE SEAT'S CONTROL closes the review and is said beside that
 // control, which is marked refused and points at the sentence; a change to the
@@ -1807,7 +1869,7 @@ test("an idle access table does not re-render as the clock ticks", async () => {
 /** The integration's page, as the frame publishes it under the assistant. */
 const INTEGRATION_PAGE: FramePage = {
   screen: "integration",
-  title: "Settings › Integrations › Pager",
+  title: "Company › Integrations › Pager",
   path: ["company", "integrations", "pager"],
   params: {},
   query: {},

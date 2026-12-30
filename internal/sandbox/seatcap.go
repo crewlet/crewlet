@@ -251,16 +251,27 @@ func (c *Coordinator) seatRefusalLocked(turn, handle, conversation string) *Turn
 	return nil
 }
 
-// seatRefusal is [Coordinator.seatRefusalLocked] for a caller not holding mu:
-// an owed resume's early check, before its admission is asked. The resume's
-// claim reserves again under the lock, which is the check that holds.
-func (c *Coordinator) seatRefusal(turn, handle, conversation string) (Refusal, bool) {
+// runRefusalLocked is why run does not go on, or begin, in [Holding] now, nil where it
+// does: it holds a slot of its seat already, or a meet's claim holds one for it, else
+// what [Coordinator.seatRefusalLocked] says. Under mu.
+func (c *Coordinator) runRefusalLocked(run PendingRun) *TurnRefused {
+	if c.slotOfLocked(run.TurnID) || c.meetClaimOfLocked(run.AgentHandle, run.TurnID) {
+		return nil
+	}
+	return c.seatRefusalLocked(run.TurnID, run.AgentHandle, run.ConversationKey)
+}
+
+// MayCarryOn is why run, parked, gets no slot of its seat now, a [*TurnRefused], nil
+// where it does: an early check, before an owed resume's admission is asked or a meet's
+// message is written on the run to carry it on. The claim that carries it on reserves
+// again under the lock, which is the check that holds.
+func (c *Coordinator) MayCarryOn(run PendingRun) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if refused := c.seatRefusalLocked(turn, handle, conversation); refused != nil {
-		return refused.Refusal, true
+	if refused := c.runRefusalLocked(run); refused != nil {
+		return refused
 	}
-	return Refusal{}, false
+	return nil
 }
 
 // reservingCount is [Coordinator.writingCount] for a write that moves run INTO
@@ -272,9 +283,8 @@ func (c *Coordinator) seatRefusal(turn, handle, conversation string) (Refusal, b
 func (c *Coordinator) reservingCount(run PendingRun, from, to string) (*countWrite, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if countOf(to).holding > countOf(from).holding && !c.slotOfLocked(run.TurnID) &&
-		!c.meetClaimOfLocked(run.AgentHandle, run.TurnID) {
-		if refused := c.seatRefusalLocked(run.TurnID, run.AgentHandle, run.ConversationKey); refused != nil {
+	if countOf(to).holding > countOf(from).holding {
+		if refused := c.runRefusalLocked(run); refused != nil {
 			return nil, refused
 		}
 	}

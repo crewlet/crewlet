@@ -169,7 +169,11 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 		c.before()
 		s.recovering.Lock()
 		s.haltAppliers()
-		outcome, err := e.goesBackAlone(t.Context(), s, joinNoDonor)
+		need, err := s.replayable(t.Context(), s.openLogs())
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := e.goesBackAlone(t.Context(), s, joinNoDonor, need)
 		s.launchAppliers(s.run)
 		s.recovering.Unlock()
 		c.after()

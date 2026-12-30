@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -182,8 +183,8 @@ func (s fleetSetting) said(to int64) string { return s.says(s.spells(to)) }
 // seenStream is a stream as the holder last had an answer about it.
 type seenStream struct {
 	jetstream.FleetStream
-	// read is whether there ever was one.
-	read bool
+	// read is whether there ever was one, and ahead whether somebody only asks what a change would come to ([FleetSettings.judge]).
+	read, ahead bool
 	// full is how many of its copies hold all of it, and lacking which of the others are on members that run
 	// ([brokerMembers.copiesOf]).
 	full    int
@@ -312,12 +313,13 @@ func (r *fleetSettingsRaises) set() config.FleetSettings {
 	return r.has
 }
 
-// read fills the alarm reading at now with it, for a node whose own file is own and which has the company's files go into in, nil for one
-// without an object store.
-func (r *fleetSettingsRaises) read(own *config.Bootstrap, in *coord.ObjectBackend, now time.Time, out *statelog.Reading) {
+// read fills the alarm reading at now with it, the fleet's time being c, for a node whose own file is own and which has the company's files go
+// into in, nil for one without an object store.
+func (r *fleetSettingsRaises) read(own *config.Bootstrap, in *coord.ObjectBackend, now time.Time, c fleettime.Clock, out *statelog.Reading) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out.FleetSettingsWaiting = append(out.FleetSettingsWaiting, r.moving.waits(now)...)
+	r.moving.left(c, out)
 	if r.want == nil {
 		return
 	}
@@ -378,7 +380,7 @@ func (e *Engine) fleetSettingsReading(now time.Time, out *statelog.Reading) {
 		record := e.backends.Objects.Record()
 		in = &record.In
 	}
-	e.fleetSettingsRaised.read(e.boot, in, now, out)
+	e.fleetSettingsRaised.read(e.boot, in, now, e.FleetTime(), out)
 }
 
 // stopFleetSettings ends it, waiting out a look in flight. Nil-safe.

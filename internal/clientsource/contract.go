@@ -477,6 +477,8 @@ var contract = []Entry{
 	{"ReconcileFinding", ReadInterface, "internal/api/queries.TestTheIntegrationsRoomReadsWhatThisAnswerSends"},
 	{"IntegrationTool", ReadInterface, "internal/api/queries.TestTheIntegrationsRoomReadsWhatThisAnswerSends"},
 	{"IntegrationToolState", ReadUnion, "internal/integration.TestTheDashboardKnowsExactlyTheRollupStates"},
+	{"INTEGRATIONS_PAGE", ReadScalar,
+		"internal/seataccess.TestTheEngineNamesTheIntegrationsPageAsTheDashboardDoes"},
 	{"INTEGRATION_TOOLS", ReadLiteral, "internal/integration.TestTheDashboardGroupsSurfacesAsTheEngineDoes"},
 	{"INTEGRATION_TOOL_NAMES", ReadLiteral, "internal/integration.TestTheDashboardNamesEachToolAsTheEngineDoes"},
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
@@ -1102,7 +1104,6 @@ var contract = []Entry{
 	{"BROKER_FINDING_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerFinding"},
 	{"BROKER_REMOVE_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastABrokerRemoval"},
 	{"NODE_OPS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
-	{"NODE_MODES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
 	{"NODE_ORDER_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAnOrderToANode"},
 	{"AWAY_REASONS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
 	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
@@ -1169,6 +1170,7 @@ var contract = []Entry{
 	{"FilesAmount", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesCounted", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesPassSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesEmptyingSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesFoundSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts

@@ -271,7 +271,8 @@ to another store while the company works, and backups go on meanwhile:
   backup on `s3` does, and leaves `OBJ_crewlet_files` out. One that had begun to take them with
   the streams is refused as the first new file goes elsewhere (`503 objects_moved`): take it
   again. The node's own schedule does, five minutes later.
-- **Delete the old bucket only after the first backup on the new store** has finished.
+- **Delete a provider's bucket only after the first backup on the new store** has finished.
+  What the files left in the fleet's own is deleted by itself, a day later.
 - **A backup from before is restored to where the node's own file says**, like any other
   ([Restoring](#restoring)), and not to where the files went after it.
 
@@ -476,9 +477,11 @@ A stream reserves all that it may hold of its broker's limit
 (`stream.store_max_bytes`, or three quarters of the disk). The bucket for files out
 of `objects/` reserves what `store.objects.nats_max_bytes` says, else what a node
 gives a bucket that it makes, or half as much again as the files take where that
-is more. A restore that the broker would refuse for want of room is refused before
-anything is written or fetched, saying how much is missing and what sets the limit;
-one onto a limit that the broker doesn't state is tried.
+is more. One that is there already keeps its size, unless the files
+[had left it](../concepts/object-store.md#moving-the-files-to-a-bucket) and it keeps
+no room for them. A restore that the broker would refuse for want of room is
+refused before anything is written or fetched, saying how much is missing and what
+sets the limit; one onto a limit that the broker doesn't state is tried.
 
 #### Before email goes on
 
@@ -573,10 +576,12 @@ aws s3 sync objects/ s3://acme-files/crewlet/
   `crewlet.code.cache.chained` climbs back as maintainers publish; nothing
   alarms meanwhile.
 
-**Stream half:** for an external cluster, `nats stream restore` per snapshot;
-for embedded, restore into a fresh `stream.store_dir` on a node started for
-that purpose. Restore every snapshot, except the one a restore into a [new
-bucket](#restoring-into-a-new-bucket) leaves out. Then:
+**Stream half:** `nats stream restore` per snapshot, onto an external cluster
+with at least as many servers as a stream has copies. Restore every snapshot,
+except the one a restore into a [new bucket](#restoring-into-a-new-bucket) leaves
+out. **Embedded members take no snapshot by hand**: only the engine starts their
+broker, and it makes empty streams there at once. What does go back onto them is
+a [cold copy](#the-cold-backup-runbook), the files of every member. Then:
 
 - **Restore whole estates together, then cold-start the whole fleet.** Fencing
   epochs and the activation pointer must never move backwards while any live

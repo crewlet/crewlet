@@ -44,13 +44,6 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 		}
 		clean(t, err, `"CREWLET_NOPE_LOG" isn't a log this node keeps. Use `+words.Or(registeredStreams()))
 	})
-	t.Run("a gesture in a mode that appends nothing", func(t *testing.T) {
-		err := NotPublishing("an eviction", statelog.ModeMaintenance)
-		if !errors.Is(err, ErrNotPublishing) {
-			t.Fatalf("%v is not ErrNotPublishing", err)
-		}
-		clean(t, err, "normal mode")
-	})
 	t.Run("a gate on a node id nothing runs under", func(t *testing.T) {
 		err := GateRequest{Node: "node*", OpID: statelog.NewOpID(time.Now(), "evict"),
 			By: iam.Principal{Login: "ops-3"}}.valid()

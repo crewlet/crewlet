@@ -2061,8 +2061,9 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 						{Kind: integration.FindingGrantShort, Subject: "ceo"},
 						{Kind: integration.FindingGrantExcess, Subject: "cto"},
 					},
-					Outcome:  integration.OutcomeBlocked,
-					Attempts: 2,
+					Outcome:     integration.OutcomeBlocked,
+					Attempts:    2,
+					RemoveSeats: true,
 				}}
 			},
 		})
@@ -2073,6 +2074,10 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		}
 		if got["phase"] != "degraded" || got["actor"] != "admin" {
 			t.Errorf("phase/actor = %v/%v, want degraded/admin", got["phase"], got["actor"])
+		}
+		// Who asks for a held disconnect again asks for the same.
+		if got["remove_seats"] != true {
+			t.Errorf("remove_seats = %v, want what was asked", got["remove_seats"])
 		}
 		if got["detail"] != "ceo needs maintainer on api-gateway" {
 			t.Errorf("detail = %v", got["detail"])
@@ -2745,8 +2750,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 
 	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
-		Mode: "maintenance", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
-		Waits: "node-c isn't running"}
+		By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned, Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
 		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}
 	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,

@@ -17,9 +17,11 @@ import (
 
 // THE COMPANY'S FILES GO TO A BUCKET AND BACK while people go on giving it files, by one request each time at any node: no node's
 // file is changed and none is started again. What was given reads whole at every node all the while, from wherever it is by then. The
-// bucket has each file once they have come there, and is asked for none any more once they are back.
+// bucket has each file once they have come there, and is asked for none any more once they are back. What they leave in the broker's own bucket is to
+// be deleted a day later, and not any more once they are to go back to it.
 //
-// Mutations: name the new store as the only one at once; have a pass copy nothing; or read from the store alone that new files go into.
+// Mutations: name the new store as the only one at once; have a pass copy nothing; read from the store alone that new files go into; or leave out that
+// something was left.
 func claimTheFilesGoToABucketAndBack(t *testing.T, c *cluster) {
 	bucket := s3fake.Start(t, restoreBucket)
 	who := alice
@@ -38,15 +40,16 @@ func claimTheFilesGoToABucketAndBack(t *testing.T, c *cluster) {
 		}
 	}
 	work := &giving{at: c.nodes, has: map[string][]byte{}}
-	// come has people give the company files until all of them are where the fleet was told, as n says.
-	come := func(what string, n *node) {
+	// come has people give the company files until all of them are where the fleet was told, as n says, and something is to be deleted where they were or
+	// nothing is.
+	come := func(what string, n *node, leaves bool) {
 		t.Helper()
 		var said engine.FilesSaid
 		var err error
 		waitFor(t, what, func() bool {
 			work.look(t)
 			said, err = filesOfTheFleet(t, n)
-			return err == nil && said.Met
+			return err == nil && said.Met && (said.Emptying != nil) == leaves
 		}, func() string {
 			raw, _ := json.Marshal(said)
 			return fmt.Sprintf("the files are %s (%v), with %d given and %d sent again", raw, err, len(work.has), work.again)
@@ -60,7 +63,7 @@ func claimTheFilesGoToABucketAndBack(t *testing.T, c *cluster) {
 	move(c.nodes[1], map[string]any{"backend": "s3", "s3": map[string]any{"endpoint": is.Endpoint, "region": is.Region,
 		"bucket": is.Bucket, "prefix": is.Prefix, "path_style": is.PathStyle,
 		"access_key_id": "${FILES_KEY_ID}", "secret_access_key": "${FILES_KEY}"}})
-	come("the files to be in the bucket", c.nodes[2])
+	come("the files to be in the bucket", c.nodes[2], true)
 	there := bucket.Keys()
 	for _, path := range work.paths() {
 		detail, err := c.nodes[0].engine.Tracker().File(t.Context(), "ENG", path, statelog.Freshness{Level: statelog.ReadLinearizable})
@@ -74,7 +77,7 @@ func claimTheFilesGoToABucketAndBack(t *testing.T, c *cluster) {
 	work.isOn(t, c.nodes)
 
 	move(c.nodes[2], map[string]any{"backend": "nats"})
-	come("the files to be in the broker's own bucket again", c.nodes[0])
+	come("the files to be in the broker's own bucket again", c.nodes[0], false)
 	asked := bucket.RequestsOf("GetObject")
 	work.isOn(t, c.nodes)
 	if now := bucket.RequestsOf("GetObject"); now != asked {

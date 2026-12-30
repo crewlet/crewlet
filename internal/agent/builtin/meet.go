@@ -228,8 +228,11 @@ const (
 	MeetDoingStart MeetDoing = "start"
 	// MeetDoingWaitHere is a run waiting for this meet's next message.
 	MeetDoingWaitHere MeetDoing = "wait_here"
-	// MeetDoingWaitElsewhere is a run stopped until something outside the meet: a
-	// person's answer, another run or another meet.
+	// MeetDoingWaitPerson is a run waiting for a person's answer, which a message in the
+	// meet carries on all the same: unasked, it says nothing there.
+	MeetDoingWaitPerson MeetDoing = "wait_person"
+	// MeetDoingWaitElsewhere is a run no message in the meet carries on: it waits for a
+	// person to approve a call, for another run or in another meet.
 	MeetDoingWaitElsewhere MeetDoing = "wait_elsewhere"
 	// MeetDoingEnded is a run that is over, its member on its way out of the meet.
 	MeetDoingEnded MeetDoing = "ended"
@@ -242,6 +245,7 @@ var meetDoingSaid = map[MeetDoing]string{
 	MeetDoingWork:          "at work",
 	MeetDoingStart:         "its run is starting",
 	MeetDoingWaitHere:      "waiting in this meet",
+	MeetDoingWaitPerson:    "waiting for a person's answer, and still reached by a message here",
 	MeetDoingWaitElsewhere: "waiting for something outside this meet",
 	MeetDoingEnded:         "its run has ended",
 	MeetDoingUnknown:       "what it is doing could not be read",
@@ -940,7 +944,8 @@ func (a *meetAnswer) heard(ctx context.Context, heard MeetHeard) {
 			" if you still need the meet's answer."
 	case heard.Ended == MeetHeardParked:
 		a.Next = "Your run is parked on the meet. END YOUR TURN NOW: do not call `" + toolname.SubmitWork +
-			"`. The meet's next message arrives as your next prompt, in this session."
+			"`. The meet's next message, or the answer to a question of yours, arrives as your next prompt, in this " +
+			"session."
 	case len(heard.Messages) > 0:
 		a.Next = heardNext(ctx, heard)
 	case heard.Ended == "":

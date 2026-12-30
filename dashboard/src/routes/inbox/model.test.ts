@@ -1203,7 +1203,7 @@ describe("what was answered", () => {
       subject: {
         kind: "run",
         at: "2026-09-30T10:55:00Z",
-        run: { turn_id: "turn-7", launch_id: launch } as unknown as ExecutorRow,
+        run: { turn_id: "turn-7", launch_id: launch, asked_in: launch } as unknown as ExecutorRow,
       },
       notices: [],
     });

@@ -983,8 +983,12 @@ export interface ExecutorEntry {
   paused_at?: string;
   /** The engine withheld the run's body (`task`) from this reader. */
   body_withheld?: boolean;
-  /** The job the run is on, which an answer to its question names. */
+  /** The job the run is on. */
   launch_id?: string;
+  /** The job that asked the question waiting on a person, which an answer names:
+   *  `launch_id`, or an earlier one a meet carried the run on from. Absent
+   *  where none waits. */
+  asked_in?: string;
   /**
    * The tool call its question is about, where the run asks to make one: it
    * is answered through `POST /mcp-approvals/{id}`, never `answer_executor`.
@@ -1013,11 +1017,12 @@ export type ExecutorStatus =
   | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
-/** A file a take of a run's harness memory left out, and why (the engine's
- *  `executorkeep.LeftOutReason`); `size` is its bytes, null for one nobody
- *  sized. */
+/** A file a take of a run's harness memory left out, or one entry of it
+ *  (`entry`, by its name), and why (the engine's `executorkeep.LeftOutReason`);
+ *  `size` is its bytes, null for one nobody sized. */
 export interface MemoryLeftOutFile {
   path: string;
+  entry?: string;
   why: string;
   size: number | null;
 }
@@ -1054,10 +1059,14 @@ export interface ExecutorRow {
    *  record's own key. See `adr/0017`. */
   turn_id: string;
   /** The launch the row holds NOW — a turn can launch more than one — and
-   *  what `executor_tail` is asked by. On a parked executor it names the
-   *  question it waits on, which `answer_executor` answers by. Empty on an
-   *  executor the live projection knows of before its durable row is read. */
+   *  what `executor_tail` is asked by. Empty on an executor the live
+   *  projection knows of before its durable row is read. */
   launch_id?: string;
+  /** The launch that asked the question it holds, which `answer_executor`
+   *  answers by: `launch_id`, or an earlier one a meet carried the executor on
+   *  from while the question waits. One name for as long as it does. Empty
+   *  where `launch_id` is. */
+  asked_in?: string;
   /** The unit of work behind that run. Absent on a turn with no ledgerable
    *  trigger, and on a live entry whose durable row has not been read yet. */
   work_key?: string;

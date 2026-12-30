@@ -112,9 +112,8 @@ type native struct {
 	// codeStore and committer are Gitlet's WRITE side (the lifecycle store the
 	// repositories' reconcile and retention write through, and the committer a
 	// push is decided by), built only where the company set `code.backend:
-	// gitlet` ([native.built]), and handed out only through
-	// [Engine.writeSide], so a node in a maintenance mode decides nothing. The
-	// committer is also READ by each alarm evaluation, field by field in
+	// gitlet` ([native.built]), and handed out only through [Engine.writeSide].
+	// The committer is also READ by each alarm evaluation, field by field in
 	// [Engine.codeReading], where the producers gate finds each field written.
 	// changeWriter, checksWriter and marks are its siblings: the writers of
 	// changes' conversations, repositories' checks and persons' code inbox
@@ -218,8 +217,7 @@ type native struct {
 	stopSlices queue.Unsubscribe
 
 	// feeds is the change feeds this node started, stored once at start and read
-	// by every alarm evaluation ([native.feedsReading]). Nil before then, and in
-	// a mode that publishes nothing.
+	// by every alarm evaluation ([native.feedsReading]). Nil before then.
 	feeds atomic.Pointer[[]*changefeed.Feed]
 
 	// run is the context every goroutine this half started runs under, and stop
@@ -440,8 +438,8 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	// it without a lock.
 	e.native.Store(n)
 	// THE HALF IS THE ENGINE'S FROM HERE: [Engine.stopNative] ends it. Its object
-	// collector is NOT started here: it appends, which maintenance mode forbids
-	// ([Engine.startNativeCollector]).
+	// collector is NOT started here: the node claims that duty, and at a boot there
+	// is none yet ([Engine.startNativeCollector]).
 	started = true
 	// THE INDEXES' LOOPS, once the runtime is PUBLISHED: their first pass asks which
 	// services it serves ([Engine.indexed]). No projector loop: every native backend
@@ -626,19 +624,15 @@ func (e *Engine) startNativeFor(ctx context.Context, c *Company) (bool, error) {
 	// THE INBOUND EDGE'S MAILBOX BEFORE THE FEEDS publish onto it
 	// ([Engine.ensureInboundMailbox]) and before the halves start, so a refusal
 	// leaves nothing up for the retry to skip past.
-	if e.mode.Publishes() {
-		if err := e.ensureInboundMailbox(ctx); err != nil {
-			return false, err
-		}
+	if err := e.ensureInboundMailbox(ctx); err != nil {
+		return false, err
 	}
 	if err := e.startNative(ctx, e.boot, c); err != nil {
 		return false, err
 	}
-	if e.mode.Publishes() {
-		e.startNativeDuties(ctx)
-		e.startNativeCollector(ctx)
-		e.startNativeFeeds(ctx)
-	}
+	e.startNativeDuties(ctx)
+	e.startNativeCollector(ctx)
+	e.startNativeFeeds(ctx)
 	return true, nil
 }
 
@@ -648,10 +642,6 @@ func (e *Engine) startNativeFor(ctx context.Context, c *Company) (bool, error) {
 // backends the company chose. A runtime it cannot start over is logged as
 // `object_collector_not_started`. ONE CALL FOR BOTH CALLERS, [New] and
 // [Engine.startNativeFor].
-//
-// Both reach it only past their publish gate: every pass PINS the estate with a
-// barrier append, which a maintenance mode forbids ([statelog.RefuseMaintenance]),
-// and without which it would collect against an end nobody established.
 func (e *Engine) startNativeCollector(ctx context.Context) {
 	if err := e.startCollectorOver(ctx, e.native.Load()); err != nil {
 		log.WarnContext(ctx, "object_collector_not_started", "error", err)
@@ -805,15 +795,6 @@ func (e *Engine) usedHalves(c *Company) halves {
 // inUse is [Engine.usedHalves] of the company this node serves now.
 func (e *Engine) inUse() halves { return e.usedHalves(e.Company()) }
 
-// agentHalves is which of Worklet, Doclet and Chatlet an agent of c works in on this node:
-// what c uses, on a node that writes. THE ONE DERIVATION of its tools ([Engine.workDeps],
-// [Engine.pageDeps], [Engine.chatDeps]), of what its prompt says of the chat
-// ([Company.RunnerFor]) and of the post a decision of its may promise
-// ([liveChannels.ChatOf]).
-func (e *Engine) agentHalves(c *Company) (tracker, wiki, chat bool) {
-	return e.writers(e.usedHalves(c))
-}
-
 // indexed reports whether this node's indexes follow the service that source's documents are
 // of ([search.SourceTask], [search.SourcePage] or [chatlet.Source]): one the company uses.
 func (e *Engine) indexed(source string) bool {
@@ -829,9 +810,9 @@ func (e *Engine) indexed(source string) bool {
 }
 
 // usedTracker is this data node's own copy of Worklet, for what the engine does there by
-// itself: nil where the company does not use it, and w nil also in a mode that publishes
-// nothing. EVERY DUTY ASKS AT EVERY PASS: one that asked only whether the node holds Worklet
-// would go on telling agents of tasks that they can't open.
+// itself: nil where the company does not use it. EVERY DUTY ASKS AT EVERY PASS: one that
+// asked only whether the node holds Worklet would go on telling agents of tasks that they
+// can't open.
 func (e *Engine) usedTracker() (r *worklet.Reader, w *worklet.Writer) {
 	if !e.inUse().tracker {
 		return nil, nil
@@ -851,8 +832,7 @@ func (e *Engine) Tracker() *worklet.Reader {
 	return n.trackerReader
 }
 
-// TrackerWriter is this node's tracker write side, or nil (also in a
-// maintenance mode; see [Engine.writeSide]).
+// TrackerWriter is this node's tracker write side, or nil ([Engine.writeSide]).
 func (e *Engine) TrackerWriter() *worklet.Writer { return e.writeSide().tracker }
 
 // Pages is this node's OWN copy's knowledge read side, or nil — see
@@ -865,8 +845,7 @@ func (e *Engine) Pages() *doclet.Reader {
 	return n.pageReader
 }
 
-// PagesStore is this node's knowledge write side, or nil (also in a
-// maintenance mode; see [Engine.writeSide]).
+// PagesStore is this node's knowledge write side, or nil ([Engine.writeSide]).
 func (e *Engine) PagesStore() *doclet.Store { return e.writeSide().pages }
 
 // Chat is this node's OWN copy's chat read side, or nil — see
@@ -879,8 +858,8 @@ func (e *Engine) Chat() *chatlet.Reader {
 	return n.chatReader
 }
 
-// ChatStore is this node's chat write side, or nil (also in a maintenance
-// mode; see [Engine.writeSide]). A surface writes through [OperatorChatWriter].
+// ChatStore is this node's chat write side, or nil ([Engine.writeSide]). A
+// surface writes through [OperatorChatWriter].
 func (e *Engine) ChatStore() *chatlet.Store {
 	return e.writeSide().chat
 }
@@ -1095,8 +1074,7 @@ func (e *Engine) reconcileNative(ctx context.Context, c *Company) {
 	if !runs {
 		return
 	}
-	// A GITLET THAT WAITS FOR A RESTART, said once per activation. FIRST, because a
-	// node with no edge (maintenance mode) still runs a runtime.
+	// A GITLET THAT WAITS FOR A RESTART, said once per activation.
 	e.sayCodeSwitch(ctx, built, c)
 	e.swapNativeParsers(ctx, c)
 }
@@ -1619,10 +1597,20 @@ type trackerWriter interface {
 	RecordTurn(ctx context.Context, opID string, turn worklet.TurnRecord) (worklet.WriteResult, error)
 }
 
+// trackerReader is everything a seat's tools read the tracker through, and the engine's
+// own read for a run it tells of the others on its goal.
+type trackerReader interface {
+	builtin.WorkReader
+
+	// SameTree is which tasks are under the same top-level task as a run's own. See
+	// [runsDesk.treeOf].
+	SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
+}
+
 // trackerSeams are the tracker halves a seat's tools are handed: this node's
 // own reader and writer where it holds data, a data node's otherwise.
 type trackerSeams struct {
-	reader builtin.WorkReader
+	reader trackerReader
 	files  builtin.FileReader
 	as     func(builtin.Actor) trackerWriter
 	await  func(ctx context.Context, at statelog.Position) error
@@ -1632,14 +1620,14 @@ type trackerSeams struct {
 // NOT: for a record that names a task of Worklet's by its id (a run's work item, a
 // close that the merge queue owes), which is that task wherever the company works
 // now. Whoever asks for an agent or a person asks [Engine.agentTracker] or
-// [OperatorWork]. False before the runtime is up, and on a node that writes nothing.
+// [OperatorWork]. False before the runtime is up.
 //
 // THE ROUTER'S, ON EVERY NODE, so a tool's reader and writer are the same kind
 // of half: a read after a write waits on the node's floors ([estate.Session])
 // whichever holder answers. A local reader beside a remote writer would read a
 // copy that had not seen its own write.
 func (e *Engine) trackerUsedOrNot() (trackerSeams, bool) {
-	if !e.NativeStarted() || !e.mode.Publishes() {
+	if !e.NativeStarted() {
 		return trackerSeams{}, false
 	}
 	r := e.router
@@ -1655,10 +1643,9 @@ func (e *Engine) trackerUsedOrNot() (trackerSeams, bool) {
 	}, true
 }
 
-// agentTracker is [Engine.trackerUsedOrNot] where an agent of c works in Worklet
-// ([Engine.agentHalves]), else false.
+// agentTracker is [Engine.trackerUsedOrNot] where c uses Worklet, else false.
 func (e *Engine) agentTracker(c *Company) (trackerSeams, bool) {
-	if tracker, _, _ := e.agentHalves(c); !tracker {
+	if !e.usedHalves(c).tracker {
 		return trackerSeams{}, false
 	}
 	return e.trackerUsedOrNot()
@@ -1746,8 +1733,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 // was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
-// as itself, under Chatlet's feed source, into a public unit room, on a node that
-// writes there ([Engine.agentHalves]).
+// as itself, under Chatlet's feed source, into a public unit room, from a node
+// that has met its company ([Engine.usedHalves]).
 func (c liveChannels) ChatOf(handle string) string {
 	company := c.engine.Company()
 	if company == nil || company.Org == nil || company.Config == nil {
@@ -1758,7 +1745,7 @@ func (c liveChannels) ChatOf(handle string) string {
 		return ""
 	}
 	if company.Config.ChatBackendFor() == config.ChatChatlet {
-		if _, _, chat := c.engine.agentHalves(company); !chat {
+		if !c.engine.usedHalves(company).chat {
 			return ""
 		}
 		return chatlet.Source
@@ -1964,7 +1951,7 @@ func (e *Engine) seatCorpus() []colleague.Seat {
 
 // pageDeps is the knowledge half, on the same terms.
 func (e *Engine) pageDeps(c *Company) builtin.PageDeps {
-	if _, wiki, _ := e.agentHalves(c); !wiki {
+	if !e.usedHalves(c).wiki {
 		return builtin.PageDeps{}
 	}
 	return builtin.PageDeps{
@@ -1991,21 +1978,6 @@ func LiveSkillsContainer(e *Engine) func() string { return e.skillsContainer }
 // tools a surface outside this package builds ([builtin.PageDeps.Seats]).
 func LiveSeatCorpus(e *Engine) func() []colleague.Seat { return e.seatCorpus }
 
-// writers is which of the halves in run this node hands a WRITER for. THE ONE
-// GATE for every surface writing the company's records through this node's
-// router: a seat's tools ([Engine.agentHalves]), the operator's MCP and act
-// transport, the purge, project files, and chat's erase, prune and retention
-// ([OperatorWorkWriter], [OperatorPageWriter], [OperatorChatWriter]).
-//
-// NONE IN A MODE THAT PUBLISHES NOTHING, even without `data`: a routed write is
-// one it starts (package doc, "Maintenance mode").
-func (e *Engine) writers(run halves) (tracker, wiki, chat bool) {
-	if !e.mode.Publishes() {
-		return false, false, false
-	}
-	return run.tracker, run.wiki, run.chat
-}
-
 // chatDeps is the rooms half, on the same terms as the two above.
 //
 // NO ACTOR AND NO READ STATE, which tells a seat's deps from the operator
@@ -2013,7 +1985,7 @@ func (e *Engine) writers(run halves) (tracker, wiki, chat bool) {
 // that could name its author could speak as anybody); no read state, because a
 // cursor is a PERSON's attention ([builtin.ChatDeps.ReadState]).
 func (e *Engine) chatDeps(c *Company) builtin.ChatDeps {
-	if _, _, chat := e.agentHalves(c); !chat {
+	if !e.usedHalves(c).chat {
 		return builtin.ChatDeps{}
 	}
 	rooms := e.router.Chat()
@@ -2035,7 +2007,7 @@ func (e *Engine) chatDeps(c *Company) builtin.ChatDeps {
 // the engine's own line in a conversation of Chatlet's and its mark on a message
 // there, each named by the room it is in.
 func (e *Engine) chatUsedOrNot() (estate.Chat, bool) {
-	if !e.NativeStarted() || !e.mode.Publishes() {
+	if !e.NativeStarted() {
 		return estate.Chat{}, false
 	}
 	return e.router.Chat(), true
@@ -2100,10 +2072,9 @@ func OperatorNative(e *Engine) OperatorReads {
 }
 
 // OperatorWorkWriter is the tracker's write side for those surfaces, acting as
-// the party each call names, or false where this node hands out none
-// ([Engine.writers]).
+// the party each call names, or false where this company runs no Worklet here.
 func OperatorWorkWriter(e *Engine) (func(estate.Actor) estate.WorkWriter, bool) {
-	if tracker, _, _ := e.writers(e.inUse()); !tracker {
+	if !e.inUse().tracker {
 		return nil, false
 	}
 	return e.router.WriterAs, true
@@ -2113,7 +2084,7 @@ func OperatorWorkWriter(e *Engine) (func(estate.Actor) estate.WorkWriter, bool) 
 // Worklet and where this node holds no copy of its own: watches are read and written
 // on it, which the estate router does not route.
 func OperatorWatches(e *Engine) func(builtin.Actor) builtin.WorkWatcher {
-	if tracker, _, _ := e.writers(e.inUse()); !tracker {
+	if !e.inUse().tracker {
 		return nil
 	}
 	return e.workWatches()
@@ -2129,9 +2100,9 @@ func OperatorPages(e *Engine) (estate.Pages, bool) {
 }
 
 // OperatorPageWriter is the knowledge base's write side for those surfaces, or
-// false where this node hands out none ([Engine.writers]).
+// false where this company runs no Doclet here.
 func OperatorPageWriter(e *Engine) (estate.Pages, bool) {
-	if _, wiki, _ := e.writers(e.inUse()); !wiki {
+	if !e.inUse().wiki {
 		return estate.Pages{}, false
 	}
 	return e.router.Pages(), true
@@ -2148,9 +2119,9 @@ func OperatorChat(e *Engine) (estate.Chat, bool) {
 
 // OperatorChatWriter is chat's write side for those surfaces (the act
 // transport's chat tools, erase, prune and a room's retention), or false where
-// this node hands out none ([Engine.writers]).
+// the chat is not Chatlet.
 func OperatorChatWriter(e *Engine) (estate.Chat, bool) {
-	if _, _, chat := e.writers(e.inUse()); !chat {
+	if !e.inUse().chat {
 		return estate.Chat{}, false
 	}
 	return e.router.Chat(), true

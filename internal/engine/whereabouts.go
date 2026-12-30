@@ -59,13 +59,6 @@ func (w whereabouts) engine() (process string, runs bool) {
 	return "", false
 }
 
-// lives reports whether process, one of the node's, hasn't ended as far as either says. What one of
-// them says of it stands, whatever the other says of another.
-func (w whereabouts) lives(process string) bool {
-	return w.held != nil && w.held.Owner == process ||
-		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
-}
-
 // fails reports whether the node can't run its engine, however often that is tried: what keeps it from it is on its entry
 // until the engine runs.
 func (w whereabouts) fails() bool {

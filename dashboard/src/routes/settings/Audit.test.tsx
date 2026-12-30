@@ -816,7 +816,7 @@ test("a node told to restart is a row about that node", async () => {
           type: "node_ordered",
           actor: "ada",
           failed: false,
-          summary: "ada told node-b to restart in maintenance mode",
+          summary: "ada told node-b to restart",
           tags: { node: "node-a", action: "restart", ordered_node: "node-b" },
         }),
       ],
@@ -825,9 +825,7 @@ test("a node told to restart is a row about that node", async () => {
     },
   });
   mount();
-  await waitFor(() =>
-    expect(screen.getByText("Told node-b to restart in maintenance mode.")).toBeTruthy(),
-  );
+  await waitFor(() => expect(screen.getByText("Told node-b to restart.")).toBeTruthy());
   const row = screen.getByText("node restart").closest(".crewlet-data-grid__row") as HTMLElement;
   expect(within(row).getByRole("link", { name: "node-b" }).getAttribute("href")).toBe(
     "#/settings/nodes/node-b",

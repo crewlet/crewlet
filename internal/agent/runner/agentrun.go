@@ -1262,7 +1262,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// it again (leads.go). None for a loss or a replaced sign-in, whose words
 	// every later brief's cut-off section says too, nor for a provider's
 	// refusal, whose run did no work for a later session to lack.
-	own := ownLeads(state.Round, carry.lead())
+	own := ownLeads(state.Round, carry.leads()...)
 	// THE GUARD IS THE RELAUNCH'S FROM HERE, empty until its launch decides
 	// which session its run takes up ([Runner.sessionDecided]): the rebuild
 	// armed it as the job before left it, which is what a run that continues

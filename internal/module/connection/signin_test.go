@@ -201,6 +201,54 @@ func TestALookSaysHowTheSignInStands(t *testing.T) {
 	}
 }
 
+// THAT A SIGN-IN IS OVER IS THE ENGINE'S TO SAY, for every module and from the first look: a
+// program whose requests were all refused has only a guess at why. One whose token ran out is
+// not asked at all, and one that the vendor took back before its time is found out by asking.
+// Where the vendor gave no answer nothing is known of the sign-in, so the program's word stands.
+//
+// Mutation: ask the program before a token, or take its word for a sign-in that is over.
+func TestAProgramNeverSaysThatTheSignInIsOver(t *testing.T) {
+	t.Parallel()
+	const refused = "credential_rejected integrations.club.token: Sign-in refused"
+	over := &call.Over{Says: "revoked by its owner"}
+	for name, c := range map[string]struct {
+		before, after error // of asking for a token, until the program was asked and from then on
+		want          string
+		asked         int
+	}{
+		"its token ran out, and there is no other": {before: over, after: over, want: refused},
+		"it was taken back meanwhile":              {after: over, want: refused, asked: 1},
+		"the vendor gave no answer": {before: errors.New("502"), after: errors.New("502"),
+			want: "credential_rejected integrations.club: Setup refused", asked: 1},
+		"it stands": {want: "credential_rejected integrations.club: Setup refused", asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := visitTo(t, "club", strings.Replace(optionalClub(t, false), "        optional: true\n", "", 1), theClub+memberAda)
+			asked := 0
+			program := asktest.Program{"company": func(context.Context, asktest.Question) (any, error) {
+				asked++
+				return map[string]any{"refused": map[string]string{"said": "The club does not know this agent."}}, nil
+			}}
+			var err error
+			if v.pass.Asker, err = askerOf(program, v.Connection, v.pass.Sender, v.Stored(appsSecret.read)); err != nil {
+				t.Fatal(err)
+			}
+			in := somebody("members.read", "invitations.write")
+			in.Token = func(context.Context) (string, error) {
+				if asked == 0 {
+					return "t-1", c.before
+				}
+				return "t-1", c.after
+			}
+			v.signed["club"] = in
+			if got := titles(v.found(t)); !slices.Equal(got, []string{c.want}) || asked != c.asked {
+				t.Errorf("it says %q after asking the program %d times, want %q after %d", got, asked, c.want, c.asked)
+			}
+		})
+	}
+}
+
 // AN END THAT THE CHECK TELLS OF IS THE SIGN-IN'S TOO: the finding leads to the form's own
 // button, and asks nobody for a key.
 func TestACheckThatSaysASignInEndsLeadsToIt(t *testing.T) {
@@ -455,7 +503,8 @@ func TestTheFormOfASignIn(t *testing.T) {
 		r.Hint.String() != "As somebody who may invite members." {
 		t.Errorf("its button is %+v", r)
 	}
-	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required || r.Hint.String() == "" {
+	if r := by[connection.RedirectField]; r.Kind != setup.KindRedirect || !r.Connect || r.Required ||
+		r.Hint.String() != "Add it to the OAuth client that you make at Acme Club." {
 		t.Errorf("where people come back to is %+v", r)
 	}
 	if r := by["client_secret"]; r.CheckNote != "Signing in proves it." {

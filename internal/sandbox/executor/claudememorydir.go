@@ -315,8 +315,8 @@ func claudePlace(f memoryFacts, abs string) memoryPlace {
 	return at
 }
 
-// claudeMemoryScopes are Claude Code's carried scopes, its memories and then the folder
-// around them.
+// claudeMemoryScopes are Claude Code's carried scopes: its memories, its skills, the servers of its state,
+// and then the folder around them.
 var claudeMemoryScopes = []memoryScope{
 	{Dir: claudeAutoMemoryStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
@@ -348,7 +348,7 @@ var claudeMemoryScopes = []memoryScope{
 			}
 			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeLocalAgentMemory))
 		}},
-	claudeFolderScope,
+	claudeSkillsScope, claudeServersScope, claudeFolderScope,
 }
 
 // claudeInitLine is how the init event of a Claude Code run's stream begins,

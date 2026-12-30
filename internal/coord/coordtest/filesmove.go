@@ -19,7 +19,8 @@ func movedTo(h *fleetHarness, version, of uint64, node string) coord.FilesMove {
 		Pass: &coord.FilesPass{Record: of, Held: coord.FilesAmount{Files: 1, Bytes: 1<<53 + 1}, Copied: coord.FilesAmount{Files: 2, Bytes: 3},
 			Damaged: coord.FilesFound{Count: 2, First: []string{"ENG/plan.md", "ENG/<b>.md"}},
 			Failed:  coord.FilesFound{Count: 9, First: []string{"ENG/c.md"}}, Lost: coord.FilesFound{Count: 1, First: []string{"ENG/d.md"}},
-			Ended: h.now().Add(-time.Minute)}}
+			Ended: h.now().Add(-time.Minute)},
+		Emptying: &coord.FilesEmptying{Bytes: 1<<53 + 1, From: fleetAt(h.now()).DeadlineIn(time.Hour), Waits: "\"ENG/<b>.md\" is only there"}}
 }
 
 var filesMoveCases = []fleetCase{{
@@ -47,7 +48,7 @@ var filesMoveCases = []fleetCase{{
 		if err != nil || !found || !reflect.DeepEqual(held, want) {
 			h.t.Fatalf("FilesMove = (%+v, %v, %v), want %+v", held, found, err, want)
 		}
-		held.Pass.Copied.Files, held.Pass.Damaged.First[0] = 3, "another"
+		held.Pass.Copied.Files, held.Pass.Damaged.First[0], held.Emptying.Bytes = 3, "another", 4
 		if again, _, readErr := h.f.FilesMove(h.ctx); readErr != nil || !reflect.DeepEqual(again, want) {
 			h.t.Errorf("what a reader changes for itself comes to be stored: %+v (%v)", again, readErr)
 		}
@@ -56,18 +57,19 @@ var filesMoveCases = []fleetCase{{
 		}
 	},
 }, {
-	// WHAT A LATER BUILD SAYS STAYS, on the record and on its last look: during an upgrade a node that is still on the older one
-	// may be the next to write, and has no look of its own to say instead.
+	// WHAT A LATER BUILD SAYS STAYS, on the record, on its last look and on what is emptied: during an upgrade a node that is still
+	// on the older one may be the next to write, and has no look of its own to say instead.
 	name: "what a later build says of how far the files have come is written back",
 	fn: func(h *fleetHarness) {
 		later := map[string]json.RawMessage{"weather": json.RawMessage(`{"is":"mild"}`)}
 		said := movedTo(h, 0, 7, "node-a")
-		said.Extra, said.Pass.Extra = later, later
+		said.Extra, said.Pass.Extra, said.Emptying.Extra = later, later, later
 		if _, ok, err := h.f.SetFilesMove(h.ctx, said); err != nil || !ok {
 			h.t.Fatalf("SetFilesMove = (%v, %v)", ok, err)
 		}
 		held, _, err := h.f.FilesMove(h.ctx)
-		if err != nil || held.Pass == nil || !reflect.DeepEqual(held.Extra, later) || !reflect.DeepEqual(held.Pass.Extra, later) {
+		if err != nil || held.Pass == nil || !reflect.DeepEqual(held.Extra, later) || !reflect.DeepEqual(held.Pass.Extra, later) ||
+			held.Emptying == nil || !reflect.DeepEqual(held.Emptying.Extra, later) {
 			h.t.Errorf("it holds %+v (%v), want what the later build said", held, err)
 		}
 	},
@@ -79,6 +81,7 @@ var filesMoveCases = []fleetCase{{
 			"no node":               func(m *coord.FilesMove) { m.Node = "" },
 			"no instant":            func(m *coord.FilesMove) { m.At = time.Time{} },
 			"a wide sentence":       func(m *coord.FilesMove) { m.Waits = strings.Repeat("<", coord.MaxFilesMoveWaitsBytes/6+1) },
+			"another of the rest":   func(m *coord.FilesMove) { m.Emptying.Waits = strings.Repeat("<", coord.MaxFilesMoveWaitsBytes/6+1) },
 			"more names than files": func(m *coord.FilesMove) { m.Pass.Lost.Count = 0 },
 			"too many names": func(m *coord.FilesMove) {
 				m.Pass.Damaged = coord.FilesFound{Count: 9, First: make([]string, coord.MaxFilesNamed+1)}

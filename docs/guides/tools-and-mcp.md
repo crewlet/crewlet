@@ -542,12 +542,14 @@ Sandbox](../concepts/code-sandbox.md#repositories-on-gitlet)).
 **Nor are the two tools for the runs around a run:** `list_runs` and
 `wait_for_run`, offered on an executor's run's surface beside
 `ask_and_wait` when its launch found other runs in flight around it, its seat's or other seats' on its work,
-including work one of the two filed or wrote, and `list_runs` also where the run
-may call colleagues into a meet
+including work one of the two filed or wrote, or on another part of its goal, and
+`list_runs` also where the run may call colleagues into a meet
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
 `list_runs` answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
-`same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
-`work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
+`same_conversation`, `linked_item`, `on_what_you_wrote`, `wrote_what_you_are_on` or
+`same_top_level_item`), `stage`, `work_item`, with its `work_item_title` where it is under
+the same top-level item, `same_requester`, `this_conversation` and `takes_messages`
+(whether a [meet](../concepts/meets.md)'s message reaches it now), and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
 (`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
 `branch`, `started` and `title`, the title fenced. With a colleague's `handle` it

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -167,6 +168,57 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 		t.Errorf("the first wait for a person is %s, want it near %s: an operator "+
 			"installing the app sees nothing happen for %s",
 			admin, schedule.AdminBase, admin)
+	}
+}
+
+// WHOEVER PRESSES CHECK NOW UNTIL IT WORKS MAKES NOBODY WAIT LONGER: a pass that was asked for
+// before one was due counts for nothing while the wait is the same, and the next try is the one
+// that was to come, or sooner. One that was due counts, and a new wait begins at its first turn.
+// So it is for a connection that is being taken apart.
+//
+// Mutations, of [State.paced]: count every pass; keep a standing try across a change of wait;
+// take a due pass for one that nobody waited for.
+func TestAPassThatSomebodyAskedForLengthensNoWait(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	schedule := Schedule{}.WithDefaults()
+	away := errors.New("dial tcp: connection refused")
+	installs, settles := []Finding{{Kind: FindingApprovalRequired}}, []Finding(nil)
+	for name, c := range map[string]struct {
+		finds    []Finding
+		fails    error
+		due      time.Duration // when the next try was to be, from now
+		leaves   bool
+		attempts int
+		next     time.Duration
+	}{
+		"away as before":                 {fails: away, due: 4 * time.Minute, attempts: 5, next: 4 * time.Minute},
+		"away as before, as it was due":  {fails: away, due: 0, attempts: 6, next: schedule.WaitingMax},
+		"away as before, and overdue":    {fails: away, due: -time.Second, attempts: 6, next: schedule.WaitingMax},
+		"away as before, far off":        {fails: away, due: time.Hour, attempts: 5, next: schedule.WaitingMax},
+		"a person's turn now":            {finds: installs, due: 4 * time.Minute, attempts: 1, next: schedule.AdminBase},
+		"it works now":                   {finds: settles, due: 4 * time.Minute, attempts: 0, next: schedule.Settled},
+		"it stays there on a disconnect": {fails: away, due: 4 * time.Minute, leaves: true, attempts: 5, next: 4 * time.Minute},
+		"the same, as it was due":        {fails: away, due: 0, leaves: true, attempts: 6, next: schedule.WaitingMax},
+	} {
+		state := State{Kind: "desk", Report: Report{Phase: PhaseActivating, Actor: ActorEngine}, Attempts: 5, NextAttemptAt: now.Add(c.due)}
+		if c.leaves {
+			state.Report.Phase, state.Disconnecting = PhaseDisconnecting, true
+			state, _ = ObserveTeardown(state, "desk", c.fails, now)
+		} else {
+			state, _ = Observe(state, "desk", c.finds, c.fails, now)
+		}
+		state.Again(now.Add(schedule.Next(state.Report, state.Attempts)))
+		if next := now.Add(c.next); state.Attempts != c.attempts || !state.NextAttemptAt.Equal(next) || !state.LastAttemptAt.Equal(now) {
+			t.Errorf("%s: %d tries, and the next at %s, want %d and %s", name, state.Attempts, state.NextAttemptAt, c.attempts, next)
+		}
+	}
+
+	settled := State{Kind: "desk", Report: Report{Phase: PhaseReady}, NextAttemptAt: now.Add(time.Minute)}
+	settled, _ = Observe(settled, "desk", nil, nil, now)
+	settled.Again(now.Add(schedule.Settled))
+	if !settled.NextAttemptAt.Equal(now.Add(time.Minute)) || !settled.SettledAt.Equal(now) {
+		t.Errorf("a look at one that works puts off the next to %s", settled.NextAttemptAt)
 	}
 }
 

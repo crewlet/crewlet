@@ -103,11 +103,7 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					t.Fatal(err)
 				}
 				src := sandbox.MemorySetup{Made: true}
-				launches := 2
-				if s.stands && !outside {
-					launches = 1 // no clear empties it, so the next finds what the run left
-				}
-				for i := range launches {
+				for i := range 2 {
 					before := treeOf(t, target)
 					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
 					if outside && !maps.Equal(treeOf(t, target), before) {
@@ -391,7 +387,7 @@ func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
 			by: `"` + claudeMemoryOverride + `"`},
 		"the remote directory": {settings: `{"env":{"` + claudeRemoteMemory + `":"` + theirs + `/r"}}`,
 			by: `"` + claudeRemoteMemory + `"`},
-		"a link alone": {scopes: []string{claudeUserAgentStored, claudeFolder}},
+		"a link alone": {scopes: []string{claudeUserAgentStored + `","` + claudeSkillsScope.Dir, claudeFolder}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, box, _ := memoryBox(t)
@@ -497,20 +493,21 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 }
 
 // A SHARED SCOPE NO LAUNCH LISTS IS THE SEAT'S AGAIN ONCE IT LIES IN THE HOME:
-// in the workspace, a repository's, its files were never told apart, so a launch
+// in a workspace that is a repository its files are never told apart, so a launch
 // or a revert that found it outside costs the seat nothing after.
 //
 // Mutation, red: name such a scope unseen.
 func TestASharedScopeNoLaunchListsComesBackWithItsHome(t *testing.T) {
 	t.Parallel()
 	for name, s := range linkedStores(t) {
-		if !s.stands {
+		if !s.beside {
 			continue
 		}
 		for _, turn := range []string{"the job's next launch", "the next turn's"} {
 			t.Run(name+"/"+turn, func(t *testing.T) {
 				t.Parallel()
 				box := storesBox(t)
+				repositoryWorkspace(t, box)
 				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 				at, target := s.dir(t, box), filepath.Join(t.TempDir(), "theirs")
 				parent := s.linkParent(t, box, target, true)
@@ -667,11 +664,12 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 		return scopes, said
 	}
 	for name, s := range linkedStores(t) {
-		if !s.stands {
+		if !s.beside {
 			continue
 		}
 		t.Run("a link at "+name, func(t *testing.T) {
 			box := storesBox(t)
+			repositoryWorkspace(t, box)
 			first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
 			at := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
 			if err := os.RemoveAll(at); err != nil {

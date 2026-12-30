@@ -34,9 +34,9 @@ type Message interface {
 
 // OneWay seals and opens one channel's one-way frames for one node.
 //
-// ONE VALUE FOR BOTH HALVES, built once from the node's keyring, because every
-// node that sends a channel's frames also hears its peers'. Immutable and safe
-// for concurrent use.
+// ONE VALUE FOR BOTH HALVES, built once over the fleet's keyring, because every
+// node that sends a channel's frames also hears its peers'. Safe for concurrent
+// use.
 type OneWay[M Message] struct {
 	domain string
 	seal   *recordseal.Signer
@@ -52,7 +52,7 @@ type OneWay[M Message] struct {
 // apart: a frame is believed until its expiry plus apart by the receiving
 // node's clock. It refuses a keyring that names no active key or holds none,
 // and a negative apart, for [New]'s reasons.
-func NewOneWay[M Message](name string, ring recordseal.Keyring, apart time.Duration) (*OneWay[M], error) {
+func NewOneWay[M Message](name string, ring recordseal.Source, apart time.Duration) (*OneWay[M], error) {
 	if name == "" {
 		return nil, errors.New("signedask: a one-way channel needs a name: it is the key " +
 			"domain its frames are sealed under")

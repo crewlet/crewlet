@@ -70,7 +70,7 @@ const bothOn = `roles:
 
 // both have an account there.
 func both() ([]deliver.Agent, bool) {
-	return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}}, {Handle: "dev", IDs: []string{"acct-dev"}}}, true
+	return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}, On: true}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}, true
 }
 
 // TestAModuleIsACodeHost holds a module's code host to what every one is held to. Its
@@ -229,8 +229,8 @@ func TestWhoeverHadTheAnswerIsAskedFirst(t *testing.T) {
 	}
 }
 
-// WHO CAN'T BE ASKED IS NOT: an agent that is off at the connection, or that has no account
-// there. Named, it is told what to do about that.
+// WHO CAN'T BE ASKED IS NOT: an agent that is off at the connection, that has no account
+// there, or whose account is not on there. Named, it is told what to do about that.
 func TestWhoCanNotBeAskedIsNot(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -238,9 +238,10 @@ func TestWhoCanNotBeAskedIsNot(t *testing.T) {
 		agents []deliver.Agent
 	}{
 		"off": {"roles: [{name: Sre, integrations: {forge: {enabled: false}}}, {name: Dev, integrations: {forge: {enabled: true}}}]\n",
-			[]deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}}, {Handle: "dev", IDs: []string{"acct-dev"}}}},
-		"without an account": {bothOn, []deliver.Agent{{Handle: "sre"}, {Handle: "dev", IDs: []string{"acct-dev"}}}},
-		"not in the company": {"roles: [{name: Dev, integrations: {forge: {enabled: true}}}]\n", []deliver.Agent{{Handle: "dev", IDs: []string{"acct-dev"}}}},
+			[]deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}, On: true}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}},
+		"without an account": {bothOn, []deliver.Agent{{Handle: "sre"}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}},
+		"not on there":       {bothOn, []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}},
+		"not in the company": {"roles: [{name: Dev, integrations: {forge: {enabled: true}}}]\n", []deliver.Agent{{Handle: "dev", IDs: []string{"acct-dev"}, On: true}}},
 	} {
 		h, asked := forgeAnswering(t, c.roles, func() ([]deliver.Agent, bool) { return c.agents, true },
 			func(string, string) (any, error) { return closedChange, nil })
@@ -386,11 +387,12 @@ func TestARepositoryThatTwoAgentsSeeIsListedOnce(t *testing.T) {
 
 // WHAT THE AGENTS COVER SAYS WHO HAS EACH, for it is read as that one, and whether it is all:
 // what is missing from a whole list is taken for gone. One who could not be asked leaves it
-// open, and one whose setup nobody finished covers nothing.
+// open, as does one whose account was turned off there. One whose setup nobody finished covers
+// nothing, nor does one that nobody has let in yet.
 func TestWhatTheAgentsCoverSaysWhoHasItAndWhetherItIsAll(t *testing.T) {
 	t.Parallel()
 	const three = bothOn + "  - {name: Ops, integrations: {forge: {enabled: true}}}\n"
-	sre, dev, ops := deliver.Agent{Handle: "sre", IDs: []string{"acct-sre"}}, deliver.Agent{Handle: "dev", IDs: []string{"acct-dev"}}, deliver.Agent{Handle: "ops"}
+	sre, dev, ops := deliver.Agent{Handle: "sre", IDs: []string{"acct-sre"}, On: true}, deliver.Agent{Handle: "dev", IDs: []string{"acct-dev"}, On: true}, deliver.Agent{Handle: "ops"}
 	covers := map[string][]string{"sre": {"acme/web", "acme/api"}, "dev": {"Acme/Web", "acme/app"}}
 	for name, c := range map[string]struct {
 		roles   string
@@ -405,6 +407,8 @@ func TestWhatTheAgentsCoverSaysWhoHasItAndWhetherItIsAll(t *testing.T) {
 		"one whose account is unread":  {bothOn, []deliver.Agent{sre, {Handle: "dev"}}, "", "acme/api of sre, acme/web of sre", false},
 		"one nobody finished":          {three, []deliver.Agent{sre, dev, ops}, "", "acme/api of sre, acme/app of dev, acme/web of sre and dev", true},
 		"one that is off":              {strings.Replace(bothOn, "true", "false", 1), []deliver.Agent{sre, dev}, "", "acme/app of dev, Acme/Web of dev", true},
+		"one nobody let in yet":        {bothOn, []deliver.Agent{sre, {Handle: "dev", IDs: []string{"acct-dev"}}}, "", "acme/api of sre, acme/web of sre", true},
+		"one turned off there":         {bothOn, []deliver.Agent{sre, {Handle: "dev", IDs: []string{"acct-dev"}, Lost: true}}, "", "acme/api of sre, acme/web of sre", false},
 		"nobody there":                 {bothOn, nil, "", "", true},
 		"nobody whose account is read": {bothOn, []deliver.Agent{{Handle: "sre"}}, "", "", false},
 	} {

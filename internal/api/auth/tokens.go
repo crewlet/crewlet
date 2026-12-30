@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -135,7 +136,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 	// THE TOKEN WHOLE, its secret included — see [TokenDirectory].
 	row, err := g.machine.directory.MachineToken(ctx, presented)
 	if err != nil {
-		log.Log(ctx, UnreadLevel(ctx), "api_token_unavailable",
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_token_unavailable",
 			"credential", presented.ID, "error", err)
 		return r.WithContext(iam.WithUnresolved(ctx, errTokenUnavailable)), nil
 	}
@@ -143,7 +144,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:
-		log.Log(ctx, UnreadLevel(ctx), "api_token_unavailable",
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_token_unavailable",
 			"credential", presented.ID, "detail", check.Detail)
 		return r.WithContext(iam.WithUnresolved(ctx, errTokenUnavailable)), nil
 	default:
@@ -222,7 +223,7 @@ func (g *Guard) machinePrincipal(ctx context.Context, id string, row credential.
 	})
 	switch binding.Answer() {
 	case session.AnswerUnavailable:
-		log.Log(ctx, UnreadLevel(ctx), "api_token_seat_unavailable",
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_token_seat_unavailable",
 			"credential", id, "seat", owner.Seat,
 			"detail", binding.Detail, "error", errText(binding.Err))
 		return iam.Principal{}, nil, errBindingUnavailable

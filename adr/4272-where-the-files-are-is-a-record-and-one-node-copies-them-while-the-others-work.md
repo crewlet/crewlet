@@ -28,8 +28,15 @@
   - `internal/e2e.TestAFleetOfThree`
   - `internal/objstore/move.TestAStoreThatWasGivenUpIsAskedSoManyTimes`
   - `internal/engine.TestTheFilesGoOnWithoutAStoreThatWasGivenUp`
+  - `internal/objstore/move.TestNothingIsTakenAwayThatMayBeNeeded`
+  - `internal/objstore/move.TestTheFilesGoBackToTheStoreThatTheyLeft`
+  - `internal/queue/jetstream.TestAStreamIsEmptiedAsFarAsSomebodySays`
+  - `internal/engine.TestTheBrokersBucketTakesFilesOnceEachServerHasRoom`
+  - `internal/engine.TestTheBrokersBucketIsEmptiedAndTakesFilesAgain`
+  - `internal/objstore/move.TestTheStoreStaysForANodeThatCantUseTheOther`
+  - `internal/engine.TestTheFilesGoToTheBrokerOnceEachServerWritesItsCopy`
 - **Cost-when-tried:** `crewlet objects migrate` copied for the last time with every node in maintenance mode, and each was then started again with another file. The company stood still for as long as that pass took to list and compare all its files, and a node whose file still named the old store didn't start.
-- **Measured:** 200 simulated worlds made 316 moves while 8,280 files were named and 571 stores were given up: none was lost, 446 were put too late and refused, and 1,935 were asked for by the rows alone. What a put asks took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
+- **Measured:** 200 simulated worlds made 502 moves while 4,670 files were named, 298 stores were given up and the fleet's own was emptied 206 times: none was lost, 1,622 were put too late and refused, and 1,071 were asked for by the rows alone. 267 requests to empty it came when no mark stood any more, and files went there again 96 times. What a put asks took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -100,7 +107,7 @@ does one that is gone. The move would hang for the second, or lose what the firs
 
 ## What this does not decide
 
-What becomes of a store that the files have left. What each kind of reference is owed there
+What becomes of a provider's bucket that the files have left. What each kind of reference is owed there
 ([ADR-0081](0081-a-retired-reference-keeps-its-object-for-a-grace.md)), and when an object that nothing
 names may go ([ADR-0027](0027-a-deletion-from-the-shared-store-needs-no-lock.md)).
 
@@ -123,3 +130,37 @@ some minutes is one that the four copiers share when their connections hang.
 **It isn't a person's alone**, as where the files go is: it sends nothing anywhere. It loses data, as a
 node's removal without its copies does, so it takes the same step-up, and Ask Crewlet may bring it to
 somebody to approve.
+
+## Amendment: what the files leave on the broker is deleted a day later
+
+A bucket of a provider is its owner's. The fleet's own is a stream that keeps its room on the broker
+for as long as it is there, and nobody needs what is in it once the files are elsewhere. So whoever
+holds the duty deletes it a day after the files have left, and has the stream keep 1 MiB until files
+go there again. For that day somebody who changes their mind has the files back at once, and only what
+is new is copied. A server that may store less than its streams may take refuses the smaller size as it
+does any, and has the room back once it restarts: nothing is left there by then all the same.
+
+**How far a deletion goes stands in the record first.** The broker takes no condition with it, and one
+may reach it late, when files are back. So the mark is the number of a message in the stream, up to
+which everything goes. While it stands nobody names that store again, and it comes off once nothing up
+to there is left. What is put there later has a higher number, and no late deletion takes it.
+
+**That number is taken at a moment when nothing is on its way there.** Then the rows and the records are
+asked once more what the new store lacks, which is copied, and only then is it the mark. A file is on
+its way until it is a day old by the store's own clock: a node that heard nothing may have put it there,
+and no row is taken any more that would be the first to name a key minted twelve hours ago.
+
+**It stays while something keeps it there**, which is said by name: a node that runs and can't use the
+store that the files are in, since going back is what helps it; an object that isn't the company's, which
+is its owner's to delete; an upload that only a newer build can read. For each look the broker reads about
+the whole bucket from disk, so the next one comes an hour later. What still keeps it there a day past its
+time won't go by itself, and an alarm says so.
+
+**Each server of the broker gives the room again for its own copy.** One that lacks it keeps a copy that
+takes no file from the moment that it leads. So no file goes there while one of them says that it has
+none, and no first one while one runs and doesn't write its copy at all. They are asked at each look, and
+nothing is remembered: another node may have taken the room away since.
+
+**Deleting the stream**, or each file by its name, has no such number: a deletion that comes late takes
+the files that are back. **A bucket of another name for each return** is one more that a backup, a
+restore and whoever reads the broker have to be told of.

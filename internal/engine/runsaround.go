@@ -47,6 +47,10 @@ type runsDesk struct {
 	// engine's tracker ([runsDesk.linkedTo]), and a case hands its own.
 	links func(ctx context.Context, item types.WorkItem) []string
 
+	// tree is which of some tasks are under the same top-level task as one; nil is
+	// the engine's tracker's ([runsDesk.treeOf]), and a case hands its own.
+	tree func(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
+
 	// item is the item a reference names and its title; nil is the engine's own
 	// ([Engine.itemOfRef]), and a case hands its own.
 	item func(ctx context.Context, ref string) (*types.WorkItem, string)
@@ -152,19 +156,33 @@ func (d *runsDesk) refuse(ctx context.Context, tool runCallTool, caller, target 
 
 // aroundRun is one run in flight around a run, and how it bears on that
 // run's work: "" for a run of its own seat, a [prompts.RunRelation] for
-// another seat's.
+// another seat's, with its item's title where that item is under the same
+// top-level one.
 type aroundRun struct {
 	run      sandbox.PendingRun
 	relation prompts.RunRelation
+	title    string
+}
+
+// rank is where a stands among the runs around a run: its own seat's first, then other
+// seats' on its work, then those on other work under the same top-level item.
+func (a aroundRun) rank() int {
+	switch a.relation {
+	case "":
+		return 0
+	case prompts.RelationSameTopLevelItem:
+		return 2
+	}
+	return 1
 }
 
 // runsAround is turnID's run and every run in flight around it, by turn id:
-// every other run of its seat, in one listing of the seat's runs, and other
-// seats' runs on its work item, in its conversation, on an item linked to its
-// item, on what it created or wrote or having created or written its item or
-// conversation, in one listing of the fleet's
-// ([sandbox.PendingStore.ListActiveOn]). A nil caller is a run with no row, or
-// a node with no sandbox runtime.
+// every other run of its seat; other seats' on its work item, in its conversation,
+// on an item linked to its item, on what it created or wrote or having created or
+// written its item or conversation ([sandbox.RunsOn.Finds]); and, in the room those
+// leave of [sandbox.MaxRunsAround], other seats' on other work under the same top-level
+// item ([runsDesk.treeOf]). ONE LISTING of the fleet's runs, never one per seat, nor a
+// log read per run. A nil caller is a run with no row, or a node with no sandbox runtime.
 func (d *runsDesk) runsAround(ctx context.Context, turnID string) (*sandbox.PendingRun, map[string]aroundRun,
 	error) {
 	rt := d.engine.sandbox.Load()
@@ -175,27 +193,45 @@ func (d *runsDesk) runsAround(ctx context.Context, turnID string) (*sandbox.Pend
 	if err != nil || !found {
 		return nil, nil, err
 	}
-	runs, err := rt.pending.ListActiveForSeat(ctx, caller.AgentHandle)
+	runs, err := rt.pending.ListActive(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	out := make(map[string]aroundRun, len(runs))
+	runs = slices.DeleteFunc(runs, func(run sandbox.PendingRun) bool { return !inFlight(run, turnID) })
+	out := make(map[string]aroundRun)
+	var others []sandbox.PendingRun
+	var refs []string
 	for _, run := range runs {
-		if inFlight(run, turnID) {
+		if run.AgentHandle == caller.AgentHandle {
 			out[run.TurnID] = aroundRun{run: run}
+			continue
 		}
+		others, refs = append(others, run), append(refs, refOf(run))
 	}
-	on := d.workOf(ctx, caller)
-	others, err := rt.pending.ListActiveOn(ctx, on)
-	if err != nil {
-		return nil, nil, err
-	}
+	on, tree := d.workOf(ctx, caller), d.treeOf(ctx, caller.WorkItem, refs)
+	var near, beside []aroundRun
 	for _, run := range others {
-		if inFlight(run, turnID) {
-			out[run.TurnID] = aroundRun{run: run, relation: relationOf(caller, run, on)}
+		task, under := tree[refOf(run)]
+		switch {
+		case on.Finds(run):
+			near = append(near, aroundRun{run: run, relation: relationOf(caller, run, on), title: task.Title})
+		case under:
+			beside = append(beside, aroundRun{run: run, relation: prompts.RelationSameTopLevelItem, title: task.Title})
 		}
+	}
+	shown := slices.Concat(near, beside)
+	for _, a := range shown[:min(len(shown), sandbox.MaxRunsAround)] {
+		out[a.run.TurnID] = a
 	}
 	return &caller, out, nil
+}
+
+// refOf is the reference of the item run is charged to, "" for none.
+func refOf(run sandbox.PendingRun) string {
+	if run.WorkItem == nil {
+		return ""
+	}
+	return run.WorkItem.Ref()
 }
 
 // inFlight reports whether run is one a run of turn other than it is shown: in a
@@ -214,7 +250,7 @@ func inFlight(run sandbox.PendingRun, turn string) bool {
 // or wrote, as its row keeps it ([sandbox.PendingRun.WroteKeys]): no read
 // beyond the row runsAround holds.
 func (d *runsDesk) workOf(ctx context.Context, caller sandbox.PendingRun) sandbox.RunsOn {
-	on := sandbox.RunsOn{Except: caller.AgentHandle, Wrote: caller.WroteKeys}
+	on := sandbox.RunsOn{Wrote: caller.WroteKeys}
 	if kind := conversationKind(caller.ConversationKey); kind != "" && kind != "schedule" {
 		on.Conversation = caller.ConversationKey
 	}
@@ -240,6 +276,46 @@ func relationOf(caller, run sandbox.PendingRun, on sandbox.RunsOn) prompts.RunRe
 		return prompts.RelationWroteWhatYouAreOn
 	}
 	return prompts.RelationLinkedItem
+}
+
+// treeOf is which of refs, items by reference, are other tasks under the same top-level task
+// as item, by reference: Worklet's alone, which keeps that tree here. None for a run on no
+// such task; and where the read fails, which is said, and the run is told of the runs on its
+// own work alone.
+func (d *runsDesk) treeOf(ctx context.Context, item *types.WorkItem, refs []string) map[string]worklet.TreeTask {
+	if item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
+		return nil
+	}
+	var ids []string
+	for _, ref := range refs {
+		backend, id, _ := strings.Cut(ref, ":")
+		if types.WorkBackend(backend) == types.WorkWorklet && id != item.ID && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	read := d.tree
+	if read == nil {
+		halves, ok := d.engine.trackerUsedOrNot()
+		if !ok {
+			return nil
+		}
+		read = halves.reader.SameTree
+	}
+	out := map[string]worklet.TreeTask{}
+	for among := range slices.Chunk(ids, worklet.MaxSameTree) {
+		tasks, err := read(ctx, worklet.SameTreeQuery{Of: item.ID, Among: among,
+			Fresh: statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}})
+		if err != nil {
+			log.WarnContext(ctx, "seat_run_tree_unread", "item", item.ID, "error", err.Error(),
+				"detail", "which work is under the same top-level item as the run's could not be read, so it is "+
+					"told of no run there")
+			return nil
+		}
+		for id, task := range tasks {
+			out[types.WorkItem{Backend: types.WorkWorklet, ID: id}.Ref()] = task
+		}
+	}
+	return out
 }
 
 // maxLinkedItems bounds the items linked to a run's item whose runs it is
@@ -300,13 +376,14 @@ func (d *runsDesk) seatRuns(ctx context.Context, turnID string) (*sandbox.Pendin
 	return caller, out, nil
 }
 
-// Around is every other run of turnID's seat in flight, oldest first, each as
-// [aroundOf] shows it to turnID's run.
-func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunAround, error) {
-	caller, runs, err := d.runsAround(ctx, turnID)
+// Around is every other run in flight around turn's, in [aroundRun.rank]'s order and each
+// oldest first, as [aroundOf] shows it to turn's run, with its item's title where turn may
+// read the tracker for whom it works for.
+func (d *runsDesk) Around(ctx context.Context, turn *turnctx.Turn) ([]prompts.RunAround, error) {
+	caller, runs, err := d.runsAround(ctx, turn.RunID)
 	if err != nil {
-		d.count(ctx, runToolList, runFailed, turnID, "", err)
-		return nil, fmt.Errorf("engine: reading the runs around run %s: %w", turnID, err)
+		d.count(ctx, runToolList, runFailed, turn.RunID, "", err)
+		return nil, fmt.Errorf("engine: reading the runs around run %s: %w", turn.RunID, err)
 	}
 	if caller == nil {
 		return nil, nil
@@ -315,24 +392,27 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 	for _, run := range runs {
 		ordered = append(ordered, run)
 	}
-	// THE SEAT'S OWN FIRST, then other seats', each oldest first.
 	slices.SortFunc(ordered, func(a, b aroundRun) int {
-		if own := cmp.Compare(otherSeat(a), otherSeat(b)); own != 0 {
-			return own
+		if rank := cmp.Compare(a.rank(), b.rank()); rank != 0 {
+			return rank
 		}
 		if c := a.run.CreatedAt.Compare(b.run.CreatedAt); c != 0 {
 			return c
 		}
 		return strings.Compare(a.run.TurnID, b.run.TurnID)
 	})
+	titled := slices.ContainsFunc(ordered, func(a aroundRun) bool { return a.title != "" }) && d.readsWork(ctx, turn)
 	out := make([]prompts.RunAround, 0, len(ordered))
 	for _, run := range ordered {
 		line := d.aroundOf(*caller, run.run)
 		line.Relation = run.relation
+		if titled {
+			line.ItemTitle = run.title
+		}
 		out = append(out, line)
 	}
 	if len(out) > 0 {
-		d.count(ctx, runToolList, runListed, turnID, "", nil)
+		d.count(ctx, runToolList, runListed, turn.RunID, "", nil)
 	}
 	return out, nil
 }
@@ -457,7 +537,7 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out := prompts.RunAround{
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
 		Stage: string(stageAround(run)), Item: itemOf(run), SameRequester: sandbox.SameRequester(caller, run),
-		TakesMessages: d.takesMessages(run),
+		TakesMessages: d.takesMessages(run) || goesOnInMeet(run),
 		// THE CALLER'S OWN CONVERSATION, so saying it is there gives nothing away.
 		SameConversation: run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey,
 	}
@@ -618,15 +698,6 @@ func withRun(runs map[string]sandbox.PendingRun, run sandbox.PendingRun) map[str
 	}
 	out[run.TurnID] = run
 	return out
-}
-
-// otherSeat orders a's run after the caller's own seat's: 1 for another
-// seat's, 0 for its own.
-func otherSeat(a aroundRun) int {
-	if a.relation == "" {
-		return 0
-	}
-	return 1
 }
 
 // unreachableSaid is why run, another seat's, cannot be reached from the

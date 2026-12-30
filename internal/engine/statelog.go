@@ -126,12 +126,11 @@ type runningLog struct {
 	// ([stateLog.observeLacking]).
 	lacksSince atomic.Bool
 
-	// gapThrough is the last of the records this log lost right after this node's
-	// checkpoint, where a peer applied them, so only its snapshot brings them; zero
-	// otherwise ([stateLog.observeGap]). gap is what the last beat found, used under
+	// brought is the gap that a peer's snapshot brings back, nil for none
+	// ([runningLog.gapNow]). gap is what the last beat found, a peer or not, used under
 	// [stateLog.publishing].
-	gapThrough atomic.Uint64
-	gap        logGap
+	brought atomic.Pointer[logGap]
+	gap     logGap
 
 	// looks is what the heartbeat remembers of asking about its peers' records.
 	looks peerLooks
@@ -225,14 +224,6 @@ func (d *runningLog) lagAt(now time.Time) time.Duration {
 
 // stateLog is this node's whole state-log runtime.
 type stateLog struct {
-	// mode is what this node started for. In a mode that publishes nothing
-	// the logs still apply, heartbeat and serve reads but append nothing: no
-	// reader gets a read index, so a linearizable read is refused
-	// `maintenance` ([statelog.ReaderDeps.Mode]), and the operator gestures
-	// that append ([NodeGate], [Engine.Reanchor]) are refused through
-	// [stateLog.appends].
-	mode statelog.MaintenanceMode
-
 	// logs is every log this node runs ([logSet]), written once after every
 	// log started and before any loop reading it is launched. Nothing starts
 	// or stops a log while the node runs (an adoption relaunches the appliers
@@ -356,7 +347,7 @@ type stateLog struct {
 
 	// ring is the Tier A keyring every record is signed under and verified
 	// against, read once: only a restart changes it.
-	ring recordseal.Keyring
+	ring recordseal.Source
 
 	// snapshot is what this node's snapshot loop last concluded, for the
 	// position heartbeat (the loop runs on the staleness interval, the
@@ -774,7 +765,6 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
-		mode:   e.Mode(),
 		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		starting: e.starting,
@@ -1469,7 +1459,6 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 	deps := statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   spec,
-		Mode:   s.mode,
 		DB:     s.estate().Reader(),
 		Waiter: runner,
 		// Assembled on every read: a captured value would freeze the
@@ -1488,9 +1477,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
 	}
-	// No read index in a mode that publishes nothing: it is an appender, and
-	// the reader refuses a linearizable read there (see the mode field).
-	if encode != nil && s.mode.Publishes() {
+	if encode != nil {
 		// Signed like every record, and admitted through the gate reserve: a
 		// barrier bypassing it would spend the room a node gate is promised.
 		var admission statelog.Admission
@@ -2897,9 +2884,11 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		}
 	}()
 
+	gaps := s.gapsNow()
 	outcome, need, err := e.join(ctx, s, s.openLogs())
+	need.gaps = gaps
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
-		outcome, err = e.goesBackAlone(ctx, s, outcome)
+		outcome, err = e.goesBackAlone(ctx, s, outcome, need)
 	}
 	switch {
 	case outcome != "":
@@ -3197,6 +3186,10 @@ type joinNeed struct {
 	// lost is, by log, what these rows applied and the log lost from inside it since,
 	// which an artefact has to cover ([stateLog.lostInside]).
 	lost map[string]statelog.LostRows
+
+	// gaps is, by log, [runningLog.gapNow] as the ask began. A beat may find that nobody has the lost records any more, and
+	// clear that, while the ask still waits for offers.
+	gaps map[string]logGap
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -3340,7 +3333,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if lacksRemoved(domain, rowsOn(cp, stats), stats.FirstSeq, gone, time.Now()) ||
 			running != nil && running.lacksSince.Load() {
 			behind = append(behind, name)
-		} else if running != nil && running.gapThrough.Load() > at.Seq {
+		} else if running != nil && running.gapNow().through > at.Seq {
 			// PAST THE WHOLE GAP, or the artefact would stop in it as these rows do,
 			// and as it is now: the log may have lost more since the beat.
 			through, gapErr := gapAfter(ctx, appendTo, at.Seq)
@@ -3531,7 +3524,7 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 		wg.Go(func() {
 			at, l := m.Domains[domain.Name()], logs[domain.Name()]
 			found[i] = weighOnLog(ctx, domain, l, at, floors, s.removedOf(domain))
-			if running := s.Domain(domain.Name()); running != nil && running.gapThrough.Load() > 0 &&
+			if running := s.Domain(domain.Name()); running != nil && running.gapNow().through > 0 &&
 				found[i].refused == nil && found[i].unread == nil {
 				found[i] = weighOnGap(ctx, domain.Name(), l, at.Seq)
 			}

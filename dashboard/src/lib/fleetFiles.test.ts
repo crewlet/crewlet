@@ -3,11 +3,13 @@
 import { expect, test } from "vitest";
 import type { FilesSaid } from "~/contract/nodeSettings.ts";
 import { FILES_AT, filesStanding, ofFiles } from "./fleetFiles.ts";
+import { fmtMinute } from "./format.ts";
 
 const BUCKET = "s3:https://s3.example.com/acme/";
 const INTO = "S3 bucket https://s3.example.com/acme/";
 const INSIDE = "Inside the fleet, copied like the rest of its data";
 const none = { count: 0, first: [] };
+const left = { bytes: 12 * 1024 ** 3, from: "2026-12-25T12:00:00Z", waits: "" };
 
 type Walk = NonNullable<FilesSaid["pass"]>;
 
@@ -33,6 +35,7 @@ const files = (over: Partial<FilesSaid> = {}): FilesSaid => ({
   waits: "",
   goes_by: false,
   pass: null,
+  emptying: null,
   ...over,
 });
 
@@ -43,7 +46,8 @@ const moving = (over: Partial<FilesSaid> = {}) =>
 // as that.
 // Mutations: name the store that they are to go to for the one that they are in; leave out what they
 // wait for, or what was lost; count a damaged one as not looked at; say that more were looked at than
-// there are; take what is over by itself for a trouble; say nothing of one that somebody gave up.
+// there are; take what is over by itself for a trouble; say nothing of one that somebody gave up, or
+// of what is still where they were; or say that while they aren't where they are to be yet.
 test.each<[string, FilesSaid | null, string, string, boolean]>([
   ["not read", null, "Not known yet", "", false],
   ["nowhere yet", files({ in: "", met: false }), "Not known yet", "", false],
@@ -98,6 +102,31 @@ test.each<[string, FilesSaid | null, string, string, boolean]>([
     INTO,
     "no store had 1 file any more",
     true,
+  ],
+  [
+    "there, with what they left still where they were",
+    files({ in: BUCKET, emptying: left }),
+    INTO,
+    `what they left in the fleet’s own store (12 GiB) is deleted after ${fmtMinute(left.from)}`,
+    false,
+  ],
+  [
+    "there but for one, and what they left stays",
+    files({
+      in: BUCKET,
+      emptying: { ...left, waits: "1 upload into it hasn't ended yet" },
+      pass: walk(9, 0, { lost: { count: 1, first: ["ENG/a"] } }),
+    }),
+    INTO,
+    "no store had 1 file any more, and what they left in the fleet’s own store (12 GiB) stays for now: 1 upload into it hasn't ended yet",
+    true,
+  ],
+  [
+    "to go back to what they left",
+    files({ in: BUCKET, met: false, emptying: left, waits: "it is emptied first", goes_by: true }),
+    INTO,
+    "it is emptied first",
+    false,
   ],
 ])("files %s", (_, said, value, far, stuck) => {
   expect(filesStanding(said)).toEqual({ value, far, stuck });

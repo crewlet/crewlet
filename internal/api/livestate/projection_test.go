@@ -360,6 +360,48 @@ func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
 	}
 }
 
+// A QUESTION STAYS SHOWN WHILE ITS RUN GOES ON IN A MEET BESIDE IT: nothing asks it again,
+// so the job carrying the run on keeps it, still named by the job that asked it, until it is
+// answered under that name. A job told the answer, or one beside a question this view never
+// saw asked, shows none.
+//
+// Mutations, each red: drop the question at the relaunch; name it by the job at work; keep
+// it for a relaunch beside no question, or beside another.
+func TestAQuestionStaysShownWhileItsRunGoesOnInAMeet(t *testing.T) {
+	t.Parallel()
+	job := func(launch, askedIn string) map[string]any {
+		payload := sandboxPayload("tn-1")
+		payload["launch_id"] = launch
+		if askedIn != "" {
+			payload["asked_in"] = askedIn
+		}
+		return payload
+	}
+	s := sandboxState(t)
+	s.Apply(env("executor_launched", job("job-1", "")))
+	s.Apply(env("executor_asked", map[string]any{"turn_id": "tn-1", "question": "which branch?",
+		"question_context": "main moved", "audience": "author", "launch_id": "job-1"}))
+	s.Apply(env("executor_launched", job("job-2", "job-1")))
+	got := s.ActiveExecutors()[0]
+	if got.Status != livestate.ExecutorRunning || got.LaunchID != "job-2" || got.AskedIn != "job-1" ||
+		!got.QuestionWaits || got.Question != "which branch?" || got.QuestionContext != "main moved" ||
+		got.Audience != "author" {
+		t.Errorf("carried on in a meet it reads %+v, want job-2 running beside job-1's question", got)
+	}
+	s.Apply(env("executor_answered", map[string]any{"turn_id": "tn-1", "launch_id": "job-1", "outcome": "resumed"}))
+	if got = s.ActiveExecutors()[0]; got.QuestionWaits || got.AskedIn != "" {
+		t.Errorf("answered under its own name it reads %+v, want nothing waiting", got)
+	}
+	for name, next := range map[string]map[string]any{"told the answer": job("job-3", ""),
+		"beside a question never seen": job("job-3", "job-0")} {
+		s.Apply(env("executor_asked", map[string]any{"turn_id": "tn-1", "question": "which tag?", "launch_id": "job-2"}))
+		s.Apply(env("executor_launched", next))
+		if got = s.ActiveExecutors()[0]; got.QuestionWaits || got.Question != "" || got.AskedIn != "" {
+			t.Errorf("%s: the next job reads %+v, want no question", name, got)
+		}
+	}
+}
+
 // A PARKED RUN CARRIES THE QUESTION'S JOB AND THE CALL IT HOLDS, from the
 // announcement and from the record alike, so a live surface offers the answer
 // the engine takes: `answer_executor` names the launch, and a held call is

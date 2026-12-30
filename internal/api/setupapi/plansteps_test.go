@@ -48,9 +48,15 @@ func TestTheSettingsRouteWritesASettingAndNeverACredential(t *testing.T) {
 	}
 	s.connect(t, "desk", deskConnect)
 	res = s.do(t, http.MethodPost, "/setup/integrations/desk/settings",
-		`{"values": {"url": "https://moved.example.com"}}`, nil)
-	if res.Code != http.StatusCreated || requirementOf(t, s, "desk", "url")["value"] != "https://moved.example.com" {
+		`{"values": {"url": "https://desk.example.com/moved"}}`, nil)
+	if res.Code != http.StatusCreated || requirementOf(t, s, "desk", "url")["value"] != "https://desk.example.com/moved" {
 		t.Fatalf("a setting = %d %s, want it written", res.Code, res.Body)
+	}
+	// NOR DOES IT MOVE THE KEY ELSEWHERE, which takes the key again and so a person's own form.
+	res = s.do(t, http.MethodPost, "/setup/integrations/desk/settings",
+		`{"values": {"url": "https://other.example.com"}}`, nil)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "Enter the API key again") {
+		t.Fatalf("another server's address = %d %s, want the key asked for again", res.Code, res.Body)
 	}
 }
 
@@ -85,15 +91,15 @@ func TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne(t *testing.T) {
 		t.Fatal("the setup read answers no entity tag")
 	}
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/settings",
-		`{"values": {"url": "https://moved.example.com"}}`, nil); res.Code != http.StatusCreated {
+		`{"values": {"url": "https://desk.example.com/moved"}}`, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the person's own change = %d %s", res.Code, res.Body)
 	}
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/settings",
-		`{"values": {"url": "https://later.example.com"}, "if_match": "`+tag+`"}`, nil)
+		`{"values": {"url": "https://desk.example.com/later"}, "if_match": "`+tag+`"}`, nil)
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != string(httpjson.CodeRevisionAdvanced) {
 		t.Fatalf("a change prepared before it = %d %s, want 409 revision_advanced", res.Code, res.Body)
 	}
-	if r := requirementOf(t, s, "desk", "url"); r["value"] != "https://moved.example.com" {
+	if r := requirementOf(t, s, "desk", "url"); r["value"] != "https://desk.example.com/moved" {
 		t.Errorf("the address reads %v, want the person's own change kept", r["value"])
 	}
 }
