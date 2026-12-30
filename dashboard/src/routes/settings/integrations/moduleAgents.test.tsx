@@ -87,7 +87,8 @@ async function open(
     }
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(["desk"]) }, { hash });
+  const answers = { integrations: connectedAs(["desk"]), settings: { settings: [] } };
+  mountSettings(<Routed />, answers, { hash });
   await act(async () => {});
   return calls;
 }
