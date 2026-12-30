@@ -119,6 +119,9 @@ func (c *company) Open(ctx context.Context, o objstore.Object) (io.ReadCloser, e
 }
 
 func (c *company) Resolve(_ context.Context, r registry.Reference) (string, error) {
+	if r.Digest != "" {
+		return r.Digest, c.registryAway
+	}
 	digest, ok := c.tags[r.String()]
 	if !ok {
 		return "", registry.ErrNotFound
@@ -488,10 +491,10 @@ func TestAnAddressIsLookedUpOnce(t *testing.T) {
 	c := newCompany(t)
 	want, _ := c.publish("2.1.0")
 	n := c.node()
-	for _, version := range []string{"2.1.0", "latest"} {
-		got, d, err := n.Look(t.Context(), want.Source+":"+version)
+	for _, version := range []string{":2.1.0", ":latest", "@" + want.Digest, ":2.1.0@" + want.Digest} {
+		got, d, err := n.Look(t.Context(), want.Source+version)
 		if err != nil || got != want || d.Version != "2.1.0" {
-			t.Errorf(":%s is %+v (%v), want %+v", version, got, err, want)
+			t.Errorf("%s is %+v (%v), want %+v", version, got, err, want)
 		}
 	}
 	if len(c.rows) != 0 {

@@ -86,6 +86,11 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 			"SETTING                  IS TO BE  IS\nstore.objects.backend    not set   s3\nstore.objects.s3.bucket  not set   acme\n" +
 				"\nThe company's files are in an S3 bucket (/acme/): 1 file, 6 bytes.\n" +
 				"No store had 3 files any more that the company's records name:\n  ENG/a\n  ENG/b\n  and 1 more\n" + how},
+		{fmt.Sprintf(files, `"s3", "looked": true, "is": "nats", "waits": ""`, `"acme", "looked": true, "is": null, "waits": ""`,
+			`"in": "s3:/acme/", "also": ["s3:/old/", "nats"], "given_up": ["nats"]`),
+			"SETTING                  IS TO BE  IS\nstore.objects.backend    s3        nats\nstore.objects.s3.bucket  acme      not set\n" +
+				"\nNew files go into an S3 bucket (/acme/), and the older ones are copied there.\n" +
+				"They go on without what the fleet's own NATS bucket (OBJ_crewlet_files) doesn't give back, which somebody gave up.\n" + how},
 	} {
 		answer = tc.answer
 		out, stderr, err := cli(t, "fleet", "settings", "-config", conf)

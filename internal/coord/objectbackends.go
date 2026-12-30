@@ -51,6 +51,10 @@ type ObjectBackend struct {
 	// told of it. Else a node's file named it, and only one whose file names the same can, by what that says.
 	Told bool `json:"told"`
 
+	// GivenUp is whether somebody said that it is gone for good, of one that files may still be in: what it gives back all
+	// the same is copied, and nothing waits for the rest.
+	GivenUp bool `json:"given_up"`
+
 	// Extra is what a later build says of it that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -98,7 +102,7 @@ func (b *ObjectBackend) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Same reports whether b is reached just as o is.
+// Same reports whether b is reached just as o is, whatever somebody said of either.
 func (b ObjectBackend) Same(o ObjectBackend) bool {
 	return b.Told == o.Told && bytes.Equal(b.Settings, o.Settings)
 }
@@ -134,6 +138,8 @@ func (b ObjectBackends) Validate() error {
 			MaxObjectBackends)
 	case b.Closed && len(b.Also) == 0:
 		return fmt.Errorf("%w: it closes the other object stores and names none", ErrInvalidObjectBackends)
+	case b.In.GivenUp || b.Next != nil && b.Next.GivenUp:
+		return fmt.Errorf("%w: it gives up an object store that files go into", ErrInvalidObjectBackends)
 	}
 	for _, one := range named {
 		stored, err := json.Marshal(one.Settings)

@@ -146,3 +146,29 @@ func TestAWorkSearchOverABuildingIndexIsNotNothingMatched(t *testing.T) {
 		t.Fatalf("a search on a building index answered %+v (%v), want ErrIndexBuilding", answer, err)
 	}
 }
+
+// A WORK SEARCH WAITS FOR NO PAGE: a company that turns Doclet on has every work
+// item indexed while its pages' first lap is still to come, and a search that
+// finds nothing among the items says so.
+//
+// Mutation: ask the index for every corpus it covers.
+func TestAWorkSearchWaitsForNoPage(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	doclet := false
+	index := search.NewIndexer(db, db.Replicated().Reader()).
+		WithUse(func(source string) bool { return doclet || source == string(search.SourceTask) })
+	appliedTask(t, db, "t.words", "Gateway backoff", "retries hammer the gateway", worklet.PriorityHigh)
+	sweptWhole(t, index)
+	doclet = true
+	if index.ReadyFor(string(search.SourcePage)) {
+		t.Fatal("the premise: pages that no lap has read are indexed")
+	}
+	searcher := worklet.NewSearcher(db.Replicated().Reader(), itemRanker{index: index,
+		fan: &search.FanOut{Self: "n1", Local: search.NodeScanner{Index: index}}})
+	answer, err := searcher.Search(t.Context(), worklet.SearchQuery{Text: "regatta"})
+	if err != nil || len(answer.Hits) != 0 || !answer.Coverage.Complete {
+		t.Errorf("answered %+v (%v), want that nothing matched among all the items", answer, err)
+	}
+}

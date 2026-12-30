@@ -313,28 +313,43 @@ func TestAnSSHSeatNeedsAHost(t *testing.T) {
 	}
 }
 
-// A HOST A SEAT NAMES CANNOT BE REMOVED OR RENAMED: the revision that drops it
-// is refused at the seat, and the host's grantees are the seats to change
-// first, on or off.
+// A HOST AN AGENT THAT IS ON NAMES CANNOT BE REMOVED OR RENAMED: the revision that drops it
+// is refused at the seat, and the host's grantees are the seats to change first. One that is
+// off holds nothing back and reaches nothing.
 func TestAHostASeatNamesCannotBeRemoved(t *testing.T) {
 	t.Parallel()
-	before := sshDoc(t, sshBlock(t, ""), "enabled: false, hosts: [api-1]")
-	c, err := config.ParseCompany([]byte(before))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.SSHHostGrantees("api-1"); !slices.Equal(got, []string{"sre"}) {
-		t.Errorf("api-1's grantees = %v, want [sre]", got)
-	}
-	renamed := strings.Replace(before, "id: api-1", "id: api-2", 1)
-	removed := sshDoc(t, "    enabled: true\n    provisioning:\n      certificate_authority: ${SSH_CERTIFICATE_AUTHORITY}",
-		"enabled: false, hosts: [api-1]")
-	for name, doc := range map[string]string{"renamed": renamed, "removed": removed} {
-		_, err := config.ParseCompany([]byte(doc))
-		p, ok := problemAt(err, "roles[0].integrations.ssh.hosts[0]")
-		if !ok || p.Kind != "unknown_value" || !strings.Contains(p.Message, `host "api-1"`) ||
-			!strings.Contains(p.Message, `is granted to "sre"; remove it from those agents first`) {
-			t.Errorf("%s: %v, want the seat's host refused naming the agents to change first", name, err)
+	const none = "    enabled: true\n    provisioning:\n      certificate_authority: ${SSH_CERTIFICATE_AUTHORITY}"
+	for seat, held := range map[string]bool{"enabled: true, hosts: [api-1]": true, "enabled: false, hosts: [api-1]": false} {
+		before := sshDoc(t, sshBlock(t, ""), seat)
+		c, err := config.ParseCompany([]byte(before))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		if held {
+			want = []string{"sre"}
+		}
+		if got := c.SSHHostGrantees("api-1"); !slices.Equal(got, want) {
+			t.Errorf("%s: api-1's grantees = %v, want %v", seat, got, want)
+		}
+		if got := c.SSHReachOf("sre").HostIDs(); (len(got) > 0) != held {
+			t.Errorf("%s: sre reaches %v", seat, got)
+		}
+		for name, doc := range map[string]string{
+			"renamed": strings.Replace(before, "id: api-1", "id: api-2", 1), "removed": sshDoc(t, none, seat),
+		} {
+			_, err := config.ParseCompany([]byte(doc))
+			if !held {
+				if err != nil {
+					t.Errorf("%s: %s: %v, want an agent that is off to hold nothing", seat, name, err)
+				}
+				continue
+			}
+			p, ok := problemAt(err, "roles[0].integrations.ssh.hosts[0]")
+			if !ok || p.Kind != "unknown_value" || !strings.Contains(p.Message, `host "api-1"`) ||
+				!strings.Contains(p.Message, `is granted to "sre"; remove it from those agents first`) {
+				t.Errorf("%s: %v, want the seat's host refused naming the agents to change first", name, err)
+			}
 		}
 	}
 }

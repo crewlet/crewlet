@@ -362,7 +362,7 @@ Open the dashboard at <http://localhost:8000/>. **Opening it means signing in**:
 **Invite yourself onto your seat.** Every person holds exactly one human seat for as long as they exist, so you join on the human seat `company.yaml` declares for you, with the handle `founder`. Open **Company › Structure** and its **Table** tab: your seat is the row under the name you gave it, with `human · @founder` beneath. Press its name to open the seat's page, which says **This seat is open** and offers **Invite** and **Add person** (so do the seat's panel, opened from **Find a seat** in the page bar, and the **Person** section of its editor). Press **Invite** (the dialog is for that seat only) and fill in
 
 - **your email address**: what the invitation is held against;
-- **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet and Gitlet) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
+- **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet, Gitlet and Atlas) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
 
 The link it shows is the credential and is shown **once**: copy it now. The engine doesn't email it; getting it to anybody else you invite is yours, unless the deployment runs a mail hook ([Platform Mail](../guides/platform-mail.md)). Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
 
@@ -401,9 +401,9 @@ in progress and finished, tokens spent), the decisions only you can make
 company has done. With no activity each card says so; a condition the engine
 raised takes over the sentence under the greeting.
 
-Sidebar, top to bottom: Home, Inbox, My work; Company (Principles, Brand,
-Structure, Schedules, Integrations, Budgets); Workspace (Worklet, Chatlet,
-Doclet, Artifacts, Live); Settings at the foot. A workspace's sections are tabs
+Sidebar, top to bottom: Home, Inbox, My work, Ask Crewlet, Advisor; Company
+(Principles, Brand, Structure, Schedules, Integrations, Atlas, Budgets);
+Workspace (Worklet, Chatlet, Doclet, Artifacts, Live); Settings at the foot. A workspace's sections are tabs
 in its page header, or Chatlet's rail beside its rooms. `g` then a letter jumps
 between them, and `?` lists every key. The control under the company's mark (or
 `⌘\`, `Ctrl+\` off a Mac) folds the sidebar to an icon rail (Company and Workspace

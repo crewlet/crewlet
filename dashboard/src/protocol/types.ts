@@ -2949,7 +2949,7 @@ export interface RetentionRowsReach {
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
   /** The one that reaches furthest of those holding what the log lost. No node
-   *  is while another had read further than that one's rows reach. */
+   *  is while another had read further than that one's rows reach, or stands `unread`. */
   furthest: boolean;
   /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
   read?: number;
@@ -3004,8 +3004,12 @@ export interface RetentionNode {
    *  The engine refuses to readmit it by itself: it is had back whole. */
   removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
-   *  "counted, no position yet" rather than as a node at position zero. */
+   *  "counted, no position yet" rather than as a node at position zero, and
+   *  for one whose row can't be read. */
   at?: string;
+  /** Its row in the positions register can't be read, damaged or a newer
+   *  build's: nobody can tell where it stands. ABSENT otherwise. */
+  row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
 }

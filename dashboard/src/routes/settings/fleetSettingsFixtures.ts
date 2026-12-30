@@ -34,6 +34,7 @@ export const filesIn = (over: Partial<FilesSaid> = {}): FilesSaid => ({
   in: "nats",
   also: [],
   next: "",
+  given_up: [],
   count: { files: 3_400, bytes: 12 * 1024 ** 3, at: "2026-12-24T12:00:00Z" },
   met: true,
   since: null,

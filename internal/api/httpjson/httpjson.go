@@ -1022,6 +1022,9 @@ const (
 	// CodeFleetSettingsFailed is a change that failed otherwise. 500.
 	CodeFleetSettingsFailed Code = "fleet_settings_failed"
 
+	// CodeObjectStoreNotLeft is an object store to give up that the company's files aren't on their way out of. 409.
+	CodeObjectStoreNotLeft Code = "object_store_not_left"
+
 	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
 	CodeNodeUnread Code = "node_unread"
 
@@ -1740,6 +1743,8 @@ var codes = map[Code]string{
 		"nothing was changed. The detail says which.",
 	CodeFleetSettingsFailed: "The change failed, and this node's log says why. Read the " +
 		"fleet's settings before asking again.",
+	CodeObjectStoreNotLeft: "The company's files aren't on their way out of that store, so it " +
+		"wasn't given up.",
 
 	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 

@@ -1837,10 +1837,10 @@ func TestIamSeatsSaysWhoHoldsEachSeat(t *testing.T) {
 			strings.Contains(none, "no vacant") {
 			t.Errorf("iam %v over no human seat printed %q", args, none)
 		}
-		if !strings.Contains(none, "Org chart › Edit org") ||
+		if !strings.Contains(none, "Company › Structure") ||
 			strings.Contains(none, "Agents ›") {
 			t.Errorf("iam %v over no human seat named the builder as %q, "+
-				"want Org chart › Edit org", args, none)
+				"want Company › Structure", args, none)
 		}
 	}
 

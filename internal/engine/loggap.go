@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -239,4 +240,81 @@ func (s *stateLog) wantsNewer(m statelog.Manifest) bool {
 		}
 	}
 	return false
+}
+
+// copyJudgeBudget is the longest a donor holds an ask's answer to judge its snapshot. TWO
+// SECONDS: well inside [statelog.OfferWindow], which the joiner spends on every donor together.
+const copyJudgeBudget = 2 * time.Second
+
+// leftByItsLog names the logs that no longer go on from this node's own snapshot m: restored
+// from before it or built again, a log ends below it or holds another record there. Every log is
+// asked at once, and ONE THAT DOESN'T ANSWER IN TIME ISN'T NAMED, or a slow broker would make a
+// healthy donor look like none: the joiner holds m against its logs itself ([weighOnLog]).
+func (s *stateLog) leftByItsLog(ctx context.Context, m statelog.Manifest) []string {
+	ctx, cancel := context.WithTimeout(ctx, copyJudgeBudget)
+	defer cancel()
+	logs := s.openLogs()
+	var mu sync.Mutex
+	var left []string
+	var wg sync.WaitGroup
+	for _, domain := range registeredDomains() {
+		at, named := m.Domains[domain.Name()]
+		l := logs[domain.Name()]
+		if !named || l == nil || !domain.ClaimsIdentity() {
+			continue
+		}
+		wg.Go(func() {
+			standing := statelog.CopyFollows
+			stats, err := l.Stats(ctx)
+			if err == nil {
+				standing, err = statelog.StandingOfCopy(ctx, l, at,
+					statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, s.removedOf(domain))
+			}
+			if err != nil {
+				return
+			}
+			if s.left.news(domain.Name(), m, standing) {
+				log.WarnContext(ctx, "statelog_snapshot_left_by_its_log", "node", s.nodeID, "domain", domain.Name(),
+					"taken_at", m.TakenAt, "snapshot_seq", at.Seq, "log_ends_at", stats.LastSeq, "standing", string(standing),
+					"detail", "the log no longer goes on from this node's newest snapshot, as after a restore from an "+
+						"older copy or where it was deleted and built again, so it isn't offered to any node, and a "+
+						"new one is taken as soon as this node's rows can be copied")
+			}
+			if standing != statelog.CopyFollows {
+				mu.Lock()
+				defer mu.Unlock()
+				left = append(left, domain.Name())
+			}
+		})
+	}
+	wg.Wait()
+	slices.Sort(left)
+	return left
+}
+
+// leftLogs is what was last said of each log that a snapshot was held against: every ask for the
+// snapshot asks the logs again, and the same answer is one line.
+type leftLogs struct {
+	mu   sync.Mutex
+	said map[string]string
+}
+
+// news reports whether nothing has said yet that m stands so on domain's log. A snapshot the log
+// goes on from is none, and has what is said next be new again.
+func (l *leftLogs) news(domain string, m statelog.Manifest, standing statelog.CopyStanding) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if standing == statelog.CopyFollows {
+		delete(l.said, domain)
+		return false
+	}
+	now := m.Artifact + " " + string(standing)
+	if l.said[domain] == now {
+		return false
+	}
+	if l.said == nil {
+		l.said = map[string]string{}
+	}
+	l.said[domain] = now
+	return true
 }
