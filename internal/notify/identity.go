@@ -124,6 +124,8 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 type Account struct {
 	IDs  []string
 	Name string
+
+	On, Lost bool // as [deliver.Agent] has them
 }
 
 // Accounts is who each agent is at each connection of the company, by the
@@ -148,7 +150,8 @@ func (r *Registry) SetAccounts(all Accounts) {
 			if party, ok := r.ByHandle(handle); !ok || party.Human {
 				continue
 			}
-			account := Account{Name: agents[handle].Name}
+			account := agents[handle]
+			account.IDs = nil // those that are this one's alone
 			for _, id := range agents[handle].IDs {
 				id = r.AccountID(connection, id)
 				if _, taken := owners[connection][id]; taken {
@@ -194,7 +197,7 @@ func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 			continue
 		}
 		account := accounts[party.Handle] // set whole and never edited
-		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name})
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name, On: account.On, Lost: account.Lost})
 	}
 	return out, true
 }

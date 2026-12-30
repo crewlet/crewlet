@@ -71,9 +71,10 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// a pass writes its findings to. That last one is the SAME row the
 		// reconcile loop writes: a pass an operator ran and a tick that
 		// ran a minute later must not disagree about an integration.
-		Passes: e.SetupRunner(),
-		Sink:   e.SetupSink,
-		Status: status,
+		Passes:   e.SetupRunner(),
+		Sink:     e.SetupSink,
+		Status:   status,
+		NextLook: e.NextLook,
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
 		// read-only call to the vendor, with a credential typed and not yet
 		// stored, made as its module says.

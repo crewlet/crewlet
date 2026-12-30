@@ -73,13 +73,7 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		// How long a converged surface is trusted: the only thing that finds
 		// access revoked by hand at the vendor, so a shortened interval must
 		// take effect at once.
-		SettledInterval: func() time.Duration {
-			company := e.Company()
-			if company == nil {
-				return 0
-			}
-			return company.Config.Integrations.CheckInterval()
-		},
+		SettledInterval: e.checkInterval,
 		ClaimDuty: integration.DutyFunc(
 			e.workerDuty(integrationDutyName, integrationDutyTTL)),
 		// THE ONE GUARD every writer at a surface takes, held by the worker
@@ -104,6 +98,24 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	// Detached like the sweep's loop, so its lifetime matches every other
 	// loop's rather than ending at SIGTERM.
 	worker.Start(context.WithoutCancel(ctx))
+}
+
+// checkInterval is how long the applied revision trusts a converged surface, 0 where
+// there is none yet.
+func (e *Engine) checkInterval() time.Duration {
+	company := e.Company()
+	if company == nil {
+		return 0
+	}
+	return company.Config.Integrations.CheckInterval()
+}
+
+// NextLook is when the loop looks at an integration again that a pass left as state: the
+// company's own interval and a grant's lapse count, whoever ran that pass, a node without
+// a loop included.
+func (e *Engine) NextLook(state integration.State, now time.Time) time.Time {
+	schedule := integration.Schedule{Settled: e.checkInterval()}.WithDefaults()
+	return integration.DueAt(now, schedule.Next(state.Report, state.Attempts), e.lapse(state.Kind, now))
 }
 
 // Integrations exposes the reconcile loop, exported as [Engine.Maintenance]
@@ -159,16 +171,19 @@ type passConverger struct {
 
 func (c *passConverger) Kind() integration.Kind { return c.pass.Kind() }
 
-// DueBy is when the kind's next pass is due at the latest, on the loop's own
-// clock now: as long from now as the fleet's time leaves before its earliest
-// live grant leaves an agent's credential ([seataccess.NextExpiry]), so a
-// grant never outlives its expiry waiting for the settled interval.
-func (c *passConverger) DueBy(now time.Time) time.Time {
-	company := c.engine.Company()
+// DueBy is when the kind's next pass is due at the latest ([Engine.lapse]).
+func (c *passConverger) DueBy(now time.Time) time.Time { return c.engine.lapse(c.pass.Kind(), now) }
+
+// lapse is when something of kind's lapses next, on the caller's own clock now: as long
+// from now as the fleet's time leaves before its earliest live grant leaves an agent's
+// credential ([seataccess.NextExpiry]), so a grant never outlives its expiry waiting for
+// the settled interval. Zero is nothing.
+func (e *Engine) lapse(kind integration.Kind, now time.Time) time.Time {
+	company := e.Company()
 	if company == nil {
 		return time.Time{}
 	}
-	due, ok := seataccess.NextExpiry(company.Config, c.pass.Kind(), c.engine.FleetTime())
+	due, ok := seataccess.NextExpiry(company.Config, kind, e.FleetTime())
 	if !ok {
 		return time.Time{}
 	}

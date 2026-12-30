@@ -285,6 +285,24 @@ describe("what makes it read again", () => {
     expect(result.current.data).toBe("one");
   });
 
+  // Mutation: ask at every tick, and an answer slower than the poll never arrives.
+  test("a poll waits for the answer that is on its way, however slow", async () => {
+    vi.useFakeTimers();
+    const { read, calls } = scripted<string>();
+    const { result } = renderHook(() => useRest("/runs", read, { pollMs: 1_500 }));
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await pass(4_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(calls[0]!.signal.aborted).toBe(false);
+    await act(async () => calls[0]!.resolve("one"));
+    expect(result.current.data).toBe("one");
+    await pass(1_500);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => calls[1]!.reject(refused(500)));
+    await pass(1_500);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   test("the tab coming back re-reads when asked to", async () => {
     const { read, calls } = scripted<string>();
     renderHook(() => useRest("/setup/integrations", read, { refetchOnFocus: true }));

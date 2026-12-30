@@ -862,6 +862,8 @@ export function SetupForm({
   const [error, setError] = useState("");
   // Where at the app the refusal in the banner is put right, "" where it names no page.
   const [fixAt, setFixAt] = useState("");
+  // Whose key the refusal in the banner is about ([sectionKey]), "" for no one's.
+  const [keyOf, setKeyOf] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
   const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
   // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
@@ -1051,6 +1053,11 @@ export function SetupForm({
     // A VERDICT IS ABOUT THE VALUES IT CHECKED, and a check is sent all that is typed
     // in its section: typing over any of it makes the verdict one about something
     // no longer in the box.
+    dropVerdicts(section);
+  }
+
+  /** Take off what a Test said of a section's values, and let go of one still asked. */
+  function dropVerdicts(section: SetupSection): void {
     const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
     for (const k of stale) checking.current.delete(k);
     setVerdicts((was) => {
@@ -1214,6 +1221,7 @@ export function SetupForm({
     setBusy(true);
     setError("");
     setFixAt("");
+    setKeyOf("");
     setFieldErrors({});
     setCounting(false);
 
@@ -1263,10 +1271,12 @@ export function SetupForm({
       setBusy(false);
       return;
     }
+    let writing: SetupSection | undefined;
     try {
       let rotated = false;
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
+        writing = section;
         const saved = await untilReady(
           () =>
             rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/inputs`, {
@@ -1388,6 +1398,12 @@ export function SetupForm({
         }
         setError(placed.rest || (Object.keys(placed.fields).length > 0 ? "" : said));
         setFixAt(String(err.body.action_url ?? ""));
+        // WHAT A SAVE SAYS OF A KEY IS WHAT A TEST SAYS OF IT, so the newer of the two
+        // stands alone: the same sentence stood twice, or the older against it.
+        if (writing && err.code === "invalid_input" && err.body.field) {
+          dropVerdicts(writing);
+          setKeyOf(sectionKey(writing));
+        }
         revealNamedBy(placed.rest);
       }
     } finally {
@@ -1961,6 +1977,11 @@ export function SetupForm({
     const mine = Symbol(key);
     const wanted = () => checking.current.get(key) === mine;
     checking.current.set(key, mine);
+    if (keyOf === sectionKey(section)) {
+      setError("");
+      setFixAt("");
+      setKeyOf("");
+    }
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
       const checked = await untilReady(

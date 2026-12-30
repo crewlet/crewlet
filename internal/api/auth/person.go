@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // WHO A PERSON IS ON THIS NODE, from their own rows and whichever credential
@@ -53,7 +54,7 @@ func (g *Guard) Person(ctx context.Context, id uuid.UUID) (iam.Principal, iam.Re
 	case session.RowValid:
 	case session.RowStalled, session.RowBehind:
 		// BEHIND SERVES A READ on a bearer's own proof, and here is none.
-		log.Log(ctx, UnreadLevel(ctx), "api_person_unavailable", "person", id,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_person_unavailable", "person", id,
 			"row", string(v.Row), "detail", v.Detail, "error", errText(v.Err))
 		return iam.Principal{}, iam.Unknown
 	default:
@@ -64,7 +65,7 @@ func (g *Guard) Person(ctx context.Context, id uuid.UUID) (iam.Principal, iam.Re
 	case session.AnswerServe:
 		return personPrincipal(id, v.Person, binding, g.admin), iam.Resolved
 	case session.AnswerUnavailable:
-		log.Log(ctx, UnreadLevel(ctx), "api_person_seat_unavailable", "person", id,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_person_seat_unavailable", "person", id,
 			"seat", v.Person.Seat, "detail", binding.Detail, "error", errText(binding.Err))
 		return iam.Principal{}, iam.Unknown
 	}

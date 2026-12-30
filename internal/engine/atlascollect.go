@@ -122,7 +122,7 @@ func (e *Engine) connectionSources() []collect.Source {
 	for _, name := range slices.Sorted(maps.Keys(e.connectedModules())) {
 		c, err := e.connection(name)
 		if err == nil && len(c.Module.Atlas.Parts) == 0 {
-			out = append(out, atlasread.Source(c, nil, nil))
+			out = append(out, atlasread.Source(c, nil, nil, nil))
 			continue
 		}
 		var by sender
@@ -137,9 +137,30 @@ func (e *Engine) connectionSources() []collect.Source {
 		if hostsCode(c.Module) {
 			code = e.moduleCodeHost(c, by)
 		}
-		out = append(out, atlasread.Source(c, by.asker, code))
+		out = append(out, atlasread.Source(c, by.asker, code, e.atlasStays(c.Name)))
 	}
 	return out
+}
+
+// atlasStays is [collect.ErrLeaving] from the press that disconnects the connection
+// called name, as the access routes refuse from there on, and an error where the
+// fleet's record cannot say.
+func (e *Engine) atlasStays(name string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		kind := integration.Kind(name)
+		store, err := e.IntegrationStore()
+		if err != nil {
+			return err
+		}
+		state, _, err := store.LoadIntegration(ctx, kind)
+		if err != nil {
+			return fmt.Errorf("whether %s is being disconnected: %w", name, err)
+		}
+		if company := e.Company(); company != nil && seataccess.Disconnecting(company.Config, kind, state) {
+			return collect.ErrLeaving
+		}
+		return nil
+	}
 }
 
 // atlasForges reads the files of the repositories a forge hosts and Gitlet

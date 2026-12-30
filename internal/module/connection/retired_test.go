@@ -87,7 +87,7 @@ func TestAReplacedTokenIsEndedAtItsVendor(t *testing.T) {
 		"ended":           {nil, "ok as U1 ", false},
 		"deleted there":   {answers(http.StatusUnauthorized, `{}`), "ok as U1 ", false},
 		"known no longer": {answers(http.StatusNotFound, `{}`), "ok as U1 ", false},
-		"not answered":    {answers(http.StatusInternalServerError, `{}`), "failed: ending what it signed in with at Acme Desk", true},
+		"not answered":    {answers(http.StatusInternalServerError, `{}`), "failed: Acme Desk answered with an error of its own (500)", true},
 		"refused": {answers(http.StatusForbidden, `{"error": "Only an owner can."}`),
 			"waiting: Delete what it signed in with before at Acme Desk, which did not end it when asked. It said: Only an owner can.", true},
 	} {

@@ -189,6 +189,7 @@ type form struct {
 	module            *module.Definition
 	path              Path
 	connection, agent string
+	app               string // what a person reads for the connection
 	space             module.Space
 	values            map[string]any
 	part              RoleConnection // an agent's
@@ -278,7 +279,7 @@ func (c *Company) space(connection string) module.Space {
 func (c *Company) forms(of func(connection string) (*module.Definition, bool)) iter.Seq[form] {
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
-			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
+			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, app: module.ConnectionName(d.Title, c.ConnectionOf(name), name), space: c.space(name), on: true,
 				path: entry(field("integrations"), name), values: d.Company.WithUnits(c.Integrations.Connections[name].Settings, c.UnitsName)}) {
 				return
 			}
@@ -293,8 +294,8 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 				if d.Agent != nil {
 					asks = &d.Agent.Party
 				}
-				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
-					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, part: part}) {
+				if !yield(form{Party: asks, module: d, connection: name, app: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
+					space: c.space(name), agent: role.IdentityKey(), on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, part: part}) {
 					return
 				}
 			}
@@ -326,7 +327,8 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(entry(at(f.path, "settings"), fault.Setting), ErrShape, "%s", fault.Says)
 		}
 		if f.agent != "" && f.on && f.module.Agent == nil && len(f.module.Tools) == 0 {
-			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
+			none := f.app + " gives an agent nothing to use, so none is turned on there"
+			p.addSaying(f.path, ErrConflict, none+".", none)
 		}
 		f.judgeAccess(&p)
 		if f.agent == "" {
@@ -368,16 +370,22 @@ func (f form) judgeAccess(p *problems) {
 		p.add(at(f.path, "scope"), ErrUnknownValue, "%s has no scope: every agent there reaches the same, so leave scope out", f.module.Title)
 	default:
 		if len(f.part.Scope) > maxScope {
-			p.add(at(f.path, "scope"), ErrOutOfRange, "%d entries; the most is %d", len(f.part.Scope), maxScope)
+			p.addSaying(at(f.path, "scope"), ErrOutOfRange,
+				fmt.Sprintf("%d are chosen for one agent at %s, and the most is %d. Take some out.", len(f.part.Scope), f.app, maxScope),
+				"%d entries; the most is %d", len(f.part.Scope), maxScope)
 		}
 		for i, entry := range f.part.Scope {
 			switch here := idx(at(f.path, "scope"), i); {
 			case strings.TrimSpace(entry) == "" || len(entry) > maxScopeEntry:
-				p.add(here, ErrShape, "must name one %s, in at most %d characters", reach.One, maxScopeEntry)
+				p.addSaying(here, ErrShape,
+					fmt.Sprintf("Each entry chosen at %s names one %s, in at most %d characters.", f.app, reach.One, maxScopeEntry),
+					"must name one %s, in at most %d characters", reach.One, maxScopeEntry)
 			case slices.Contains(f.part.Scope[:i], entry):
 				p.add(here, ErrConflict, "%q is here twice", entry)
 			case reach.Shape != nil && !reach.Shape.Pattern.MatchString(entry):
-				p.add(here, ErrShape, "%q is no %s: %s", entry, reach.One, reach.Shape.Says)
+				p.addSaying(here, ErrShape,
+					fmt.Sprintf("%q is no %s at %s: it has to be %s.", entry, reach.One, f.app, reach.Shape.Says),
+					"%q is no %s: %s", entry, reach.One, reach.Shape.Says)
 			}
 		}
 	}
@@ -483,7 +491,7 @@ func (f form) judgePermissions(p *problems) {
 		}
 	}
 	for _, fault := range f.module.Lacking(f.part.Permissions) {
-		p.add(at(here, fault.Setting), ErrConflict, "%s", fault.Says)
+		p.addSaying(at(here, fault.Setting), ErrConflict, fault.Says+".", "%s", fault.Says)
 	}
 }
 
