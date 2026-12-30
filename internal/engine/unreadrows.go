@@ -41,6 +41,20 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// registerNow is the register as whoever asks just now judges it: as a beat does ([stateLog.readRegister]), which alone remembers it.
+func (s *stateLog) registerNow(ctx context.Context) (registerRows, error) {
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
+	if err != nil {
+		return registerRows{}, err
+	}
+	return s.asRegister(rows, s.stillCounted(ctx, unread)), nil
+}
+
+// hidden is the other nodes than self whose rows can't be read.
+func (r registerRows) hidden(self string) []string {
+	return slices.DeleteFunc(slices.Clone(r.unread), func(node string) bool { return node == self })
+}
+
 // asRegister is rows, read beside the rows of unread that can't be, with what each of those last said.
 func (s *stateLog) asRegister(rows []coord.NodePositions, unread []string) registerRows {
 	return registerRows{read: rows, unread: unread, last: s.lastSaid(unread)}
@@ -181,8 +195,8 @@ type readmissionAsk func(ctx context.Context, domain statelog.Domain, from *jets
 // this node knows of that row is from before the readmission ([statelog.Readmission.Outdates]), and has this node go by that from then on.
 // The gate read the row a moment before it wrote the record, so this is what the row said then, of whichever machine has the id
 // now. ALSO OF A ROW THAT THIS NODE KNOWS NOTHING OF: it never read that one, or forgot it over a restart, as one that refused
-// nothing while its node was evicted. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all
-// are asked at once.
+// nothing while its node was evicted. The record says for it how far the node had ever read, and that its log diverged. A log
+// that doesn't answer changes nothing until it does, and keeps no other waiting: all are asked at once.
 //
 // ONLY BESIDE A ROW THAT CAN'T BE READ: two requests for each log that keeps evictions and each such node.
 func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstream.DomainLog, register registerRows,

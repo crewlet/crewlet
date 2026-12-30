@@ -206,10 +206,8 @@ func TestANodeStartsBesideAPeersRowItCantRead(t *testing.T) {
 				if asks := slices.Contains(need.passed, running.domain.Name()); err != nil || asks != (tc.opened && !tc.evicted && kind != "no row") {
 					t.Errorf("the node asks for a snapshot of that generation: %v (%v)", asks, err)
 				}
-				if tc.opened && tc.evicted && kind != "no row" { // the way on it names is refused over that row, and says what helps
-					if _, err := again.ReanchorStatus(t.Context(), running.spec.Name); err == nil || !strings.Contains(toldOrError(err), "Start node-x") {
-						t.Errorf("a reanchor beside that row says %v, want whose it is and what writes it again", err)
-					}
+				if tc.opened && tc.evicted && kind != "no row" { // the way on that the refusal names works beside that row
+					goesPastX(t, "started beside it", again)
 				}
 			})
 		}
@@ -743,6 +741,45 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 	}
 }
 
+// WHAT A READMISSION SAYS OF A ROW AT ITS OWN PLACE IS TAKEN ONCE, and the word that comes of both outdated by nothing after that: a
+// beat that found it so again would say it every ten seconds for as long as the row can't be read.
+//
+// Mutations: call the row outdated wherever both name one place; go on by the row's own word there.
+func TestAReadmissionAtTheRowsOwnPlaceIsSaidOnce(t *testing.T) {
+	logs, name := captureLogs(t), worklet.Domain{}.Name()
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := coord.DomainPosition{Seq: 3, StreamCreatedAt: created, CheckpointStoredAt: created.Add(time.Hour)}
+	diverged := at
+	diverged.LogDiverged = true
+	back := statelog.Readmission{Seq: 6, When: created.Add(2 * time.Hour), At: &diverged, Whole: true}
+	s := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{
+		"node-x": {NodeID: "node-x", At: created, Domains: map[string]coord.DomainPosition{name: at}}}}
+	for beat := range 3 {
+		s.goByReadmissions(t.Context(), map[string]*jetstream.DomainLog{name: nil},
+			registerRows{unread: []string{"node-x"}, last: []coord.NodePositions{s.lastRows["node-x"]}},
+			func(_ context.Context, _ statelog.Domain, _ *jetstream.DomainLog, _ string, at coord.DomainPosition) (coord.DomainPosition,
+				*statelog.Readmission, error) {
+				now, outdated := back.Outdates(at)
+				if !outdated {
+					return at, nil, nil
+				}
+				return now, &back, nil
+			})
+		if known := s.lastRows["node-x"].Domains[name]; known != diverged {
+			t.Errorf("after beat %d the node goes by %+v, want %+v", beat, known, diverged)
+		}
+	}
+	said := 0
+	for _, record := range logs.records(t) {
+		if record["msg"] == "statelog_peer_row_outdated" {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("three beats said %d times that the row is outdated, want once", said)
+	}
+}
+
 // A SILENT LOG IS SAID AS IT FALLS SILENT, not with every beat for as long as it is, and once more as all answer again. An asking
 // that was cut off says nothing of any, nor does a beat that asks about nobody.
 //
@@ -843,11 +880,6 @@ func (c *countedRegister) count(ctx context.Context, of *atomic.Int64) {
 	if ctx.Value(countedCall{}) != nil {
 		of.Add(1)
 	}
-}
-
-func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	c.count(ctx, &c.lists)
-	return c.sharedFleet.Positions(ctx)
 }
 
 func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
@@ -1322,10 +1354,9 @@ func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
 }
 
 // A START BESIDE SUCH A ROW KNOWS WHAT IT HAD SAID OF THE EMAIL LOG, though nothing was lost when it went bad: a node that was
-// started again stops email for a loss that this row alone names. Also where that peer was readmitted since, which doesn't say how
-// far it had ever read.
+// started again stops email for a loss that this row alone names. Also where that peer was readmitted since.
 //
-// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read; go by a readmission for that too.
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read.
 func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.T) {
 	t.Parallel()
 	for name, back := range map[string]bool{"the peer as it was": false, "readmitted since": true} {
@@ -1379,6 +1410,32 @@ func stopsEmailStartedAgain(t *testing.T, readmitted bool) {
 	}
 }
 
+// NOR DOES A NODE THAT NEVER READ SUCH A ROW MISS WHAT IT NAMED, once that peer was readmitted: the readmission says how far the peer had
+// ever read, so email stops for a loss that this row alone named.
+//
+// Mutation: leave that out of the readmission's record.
+func TestEmailStopsForALossThatAReadmissionNames(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	b.goesOn(1)
+	had := b.here()
+	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000,
+		StoredAt: time.Now().UTC().Add(-time.Hour)}
+	b.reads("node-x", had) // and no beat reads it
+	evictsX(t, e)
+	readmitsX(t, e)
+	unreadRow(t, e.backends, "node-x", true)
+	if last := b.s.lastSaid([]string{"node-x"}); len(last) > 0 {
+		t.Fatalf("the premise: this node knows what the row said: %+v", last)
+	}
+	b.beat(true)
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("two beats beside a row that it never read email is stopped by %+v, want the engine to stop it over what the readmission names", stop)
+	}
+}
+
 // WHAT A NODE READ AFTER ITS ROW WENT BAD NOBODY ELSE KNOWS, so a loss of that alone stops no email until its row reads again, and
 // then within two beats. Decided so: held until then, the whole company's email would wait on that one row, for good where its
 // node is gone. A row that reads leaves the same open for a heartbeat.
@@ -1413,7 +1470,7 @@ func TestEmailGoesOnOverALossThatNoRowNamesUntilOneDoes(t *testing.T) {
 // Had back, it is one whose row can't be read again.
 //
 // Mutations: judge no removal beside such a row; take its node for one that no log counts, or for one that surely has all of the data; say
-// nothing of what it last said; keep that once the removal is over.
+// nothing of what it last said; keep that once the removal is over, for the node or for its reanchor.
 func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 	t.Parallel()
 	for name, newer := range map[string]bool{"a damaged row": false, "a newer build's": true} {
@@ -1490,6 +1547,9 @@ func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 				t.Errorf("the removal is over, and the logs of %v haven't let go of node-x", missing)
 			}
 			knows("once it is over", false)
+			if in, _, err := e.reanchorInputsWithin(t.Context(), s.Domain(worklet.Domain{}.Name()), 0); err != nil || !in.RegisterReadable || len(in.UnreadRows) > 0 {
+				t.Errorf("the removal is over, and a reanchor still asks about the rows of %v (%v)", in.UnreadRows, err)
+			}
 
 			if _, err := e.NodeRemovals().Readmit(t.Context(), "node-x", ada); err != nil {
 				t.Fatal(err)

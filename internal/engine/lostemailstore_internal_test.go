@@ -158,7 +158,7 @@ func TestANodeLooksAnewAfterItCouldNotLook(t *testing.T) {
 	b.leftAlone("once lifted")
 
 	// THE BROKER WAS GONE BETWEEN TWO BEATS, neither of which failed, and this node's own row came back older.
-	rows, err := b.fleet.Positions(t.Context())
+	rows, _, err := b.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

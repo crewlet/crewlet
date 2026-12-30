@@ -237,7 +237,7 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 // removed: not while it asks what became of more that it had read, whoever else serves the log, and once it is answered.
 func countsAsHolder(t *testing.T, e *Engine, other string, running *runningLog, counts bool) {
 	t.Helper()
-	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	rows, _, err := e.core.Load().log.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func countsAsHolder(t *testing.T, e *Engine, other string, running *runningLog, 
 // asks, when it doesn't go down for good either, and no more once it is answered.
 func keepsWhatItRead(t *testing.T, e *Engine, stream string, keeps bool) {
 	t.Helper()
-	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	rows, _, err := e.core.Load().log.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,7 +1007,7 @@ func givesUpWhatIsGone(t *testing.T, e *Engine, node string, res GateResult) {
 		t.Errorf("the eviction goes by the report %+v, want the one that %s wrote", res.ReadKnown, node)
 	}
 	s := e.core.Load().log
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1085,7 +1085,7 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 			t.Errorf("where %s its eviction gives up %+v by a report of %s (%v), want something: %v", name, past, report, err, c.gone)
 		}
 		// Its removal says the same, unless an eviction gave that up before.
-		rows, err := s.fleet.Positions(t.Context())
+		rows, _, err := s.fleet.ReadablePositions(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

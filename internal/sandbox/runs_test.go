@@ -153,6 +153,46 @@ func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
 	}
 }
 
+// AN ENDED TURN'S WORDS ARE FOR A RUN OF WHOM IT WORKED FOR, as its end names them: a seat, a
+// credential, or the seat itself for work of its own. An outsider has no name there and a
+// stranger is nobody's requester, so neither shares any; and a run held to a pin shares none,
+// since an end does not say which pin its turn was under.
+//
+// Mutations, each red: read a pinned run as its requester's own; take a credential for the
+// seat of its name; or read a seat's own work as anybody's.
+func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
+	t.Parallel()
+	seat, own := executorkeep.WorkedForSeat, executorkeep.WorkedForOwn
+	credential := executorkeep.WorkedForCredential
+	forAna := sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}
+	forQA := sandbox.PendingRun{AgentHandle: "swe", Requester: "qa"}
+	pinned := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat,
+		Seat: "ana", Grants: &[]iam.Grant{iam.GrantWorklet}}}
+	byToken := sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "ci", RequesterApps: iam.Apps}
+	outsiders := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: types.OutsiderOf(uuid.New())}
+	strangers := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}
+	for name, tc := range map[string]struct {
+		run    sandbox.PendingRun
+		worked *executorkeep.WorkedFor
+		same   bool
+	}{
+		"one person":                    {forAna, &executorkeep.WorkedFor{Kind: seat, Name: "ana"}, true},
+		"two people":                    {forAna, &executorkeep.WorkedFor{Kind: seat, Name: "bob"}, false},
+		"one person, under a pin":       {pinned, &executorkeep.WorkedFor{Kind: seat, Name: "ana"}, false},
+		"work the seat gave itself":     {forAna, &executorkeep.WorkedFor{Kind: own}, false},
+		"work for that seat":            {forQA, &executorkeep.WorkedFor{Kind: own}, true},
+		"one credential":                {byToken, &executorkeep.WorkedFor{Kind: credential, Name: "ci"}, true},
+		"a seat by a credential's name": {byToken, &executorkeep.WorkedFor{Kind: seat, Name: "ci"}, false},
+		"two outsiders":                 {outsiders, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}, false},
+		"two strangers":                 {strangers, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}, false},
+		"an end that says nobody":       {forAna, nil, false},
+	} {
+		if got := sandbox.SameRequesterAs(tc.run, "qa", tc.worked); got != tc.same {
+			t.Errorf("%s: SameRequesterAs = %v, want %v", name, got, tc.same)
+		}
+	}
+}
+
 // A WAIT CLOSING A CYCLE OF RUNS IS FOUND, through any number of runs up to the
 // walk's bound and as a cycle past it; a chain ending in a run waiting on
 // nobody, or one not listed, is none.
@@ -374,6 +414,87 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	if listings, reads := runs.listings.Load(), runs.reads.Load(); listings != 2 || reads != 0 {
 		t.Errorf("two lookups made %d listings and %d reads of a run, want one listing each and no read",
 			listings, reads)
+	}
+}
+
+// keysOf is what a run's row keeps of records its calls wrote
+// ([sandbox.PendingRun.WroteKeys]), read off one that wrote them.
+func keysOf(t *testing.T, records ...types.WrittenRecord) []string {
+	t.Helper()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "wrote", AgentHandle: "swe",
+		Status: sandbox.StatusLaunching}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if _, err := store.AppendBridgeCall(t.Context(), run.TurnID, sandbox.BridgeAppend{Launch: run.LaunchID,
+		Round: run.Round, Call: sandbox.BridgeCall{Name: "comment", Seq: 1}, Wrote: records}); err != nil {
+		t.Fatalf("AppendBridgeCall: %v", err)
+	}
+	row, _, err := store.Get(t.Context(), run.TurnID)
+	if err != nil || len(row.WroteKeys) != len(records) {
+		t.Fatalf("premise: the row keeps %d keys of %d records (%v)", len(row.WroteKeys), len(records), err)
+	}
+	return row.WroteKeys
+}
+
+// A RUN IS ON THE WORK BY ITS CONVERSATION, ITS ITEM, OR WHAT WAS WRITTEN WHERE THAT
+// ALONE CAN SAY. A link makes no run of another task one of this work's, and neither does
+// a comment either way: a meet that joined it would bring a colleague in from work of
+// their own. A pull request, a page or a thread is no task, so a write on either side is
+// what ties it to one, and a write in the other's conversation ties two tasks too: a
+// review with a task of its own is on the change it reviews.
+//
+// Mutation: have [sandbox.RunsOn.Near] call a linked item near, take a comment on another
+// task of the same tracker, or read what was written one way only, and this goes red.
+func TestARunIsOnTheWorkByItsConversationItsItemOrWhatWasWritten(t *testing.T) {
+	t.Parallel()
+	task := func(id string) *types.WorkItem { return &types.WorkItem{Backend: types.WorkWorklet, ID: id} }
+	pull := &types.WorkItem{Backend: "forge", ID: "7#12"}
+	on := func(item *types.WorkItem, conversation string, wrote ...string) sandbox.RunsOn {
+		return sandbox.RunsOn{Item: item.Ref(), Conversation: conversation, Wrote: wrote,
+			Linked: []string{task("T-2").Ref()}}
+	}
+	run := func(item *types.WorkItem, conversation string, wrote ...string) sandbox.PendingRun {
+		return sandbox.PendingRun{WorkItem: item, ConversationKey: conversation, WroteKeys: wrote}
+	}
+	const change, thread, forge = "gitlet:change:c-1", "chatlet:room-1:msg-0", "forge:acme/api#12"
+	onT1, onPull := keysOf(t, types.ItemWritten(*task("T-1"))), keysOf(t, types.ItemWritten(*pull))
+	onT2 := keysOf(t, types.ItemWritten(*task("T-2")))
+	inChange, inThread := keysOf(t, types.ConversationWritten(change)), keysOf(t, types.ConversationWritten(thread))
+	for name, tc := range map[string]struct {
+		on   sandbox.RunsOn
+		run  sandbox.PendingRun
+		want sandbox.Nearness
+	}{
+		"its conversation, under another item": {on(task("T-1"), "task:T-1"), run(task("T-2"), "task:T-1"),
+			sandbox.InItsConversation},
+		"its item, in another conversation": {on(task("T-1"), "task:T-1"), run(task("T-1"), change), sandbox.OnItsItem},
+		"a linked task":                     {on(task("T-1"), "task:T-1"), run(task("T-2"), "task:T-2"), sandbox.NotOnIt},
+		"another task the work's run commented on": {on(task("T-1"), "task:T-1", onT2...), run(task("T-2"), "task:T-2"),
+			sandbox.NotOnIt},
+		"another task whose run commented on this one": {on(task("T-1"), "task:T-1"),
+			run(task("T-2"), "task:T-2", onT1...), sandbox.NotOnIt},
+		"a pull request whose run commented on the task": {on(task("T-1"), "task:T-1"), run(pull, forge, onT1...),
+			sandbox.ByWriting},
+		"a pull request the task's run commented on": {on(task("T-1"), "task:T-1", onPull...), run(pull, forge),
+			sandbox.ByWriting},
+		"the task of a pull request's work": {on(pull, forge, onT2...), run(task("T-2"), "task:T-2"),
+			sandbox.ByWriting},
+		"a thread the work's run posted in": {on(task("T-1"), "task:T-1", inThread...), run(nil, thread),
+			sandbox.ByWriting},
+		"a thread's run that commented on the task": {on(task("T-1"), "task:T-1"), run(nil, thread, onT1...),
+			sandbox.ByWriting},
+		"a change the reviewer's own task wrote in": {on(task("T-1"), "task:T-1", inChange...), run(task("T-2"), change),
+			sandbox.ByWriting},
+		"a reviewer on a task of their own, reviewed": {on(task("T-1"), change), run(task("T-2"), "task:T-2", inChange...),
+			sandbox.ByWriting},
+		"nothing in common":      {on(task("T-1"), "task:T-1"), run(pull, forge), sandbox.NotOnIt},
+		"neither names anything": {sandbox.RunsOn{}, sandbox.PendingRun{}, sandbox.NotOnIt},
+	} {
+		if got := tc.on.Near(tc.run); got != tc.want {
+			t.Errorf("%s: %d near, want %d", name, got, tc.want)
+		}
 	}
 }
 

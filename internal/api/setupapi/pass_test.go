@@ -67,7 +67,7 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	t.Parallel()
 	s := workingAtDesk(t)
-	_, runner := s.withPass(t, &recordingPass{kind: "desk"})
+	status, runner := s.withPass(t, &recordingPass{kind: "desk"})
 
 	// BEFORE ANY PASS: an empty list, never null, and it says whose
 	// history it is — a node that ran nothing here is an honest answer to
@@ -133,10 +133,15 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 		t.Errorf("an unknown surface listed runs with %d", bad.Code)
 	}
 
-	// CHECK NOW IS TOLD APART FROM THE PASS THAT WRITES.
-	if out := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil); out.Code != http.StatusOK {
+	// CHECK NOW IS TOLD APART FROM THE PASS THAT WRITES. The clock stands still here, so
+	// that pass would be the look a check asks for: its record goes first.
+	if err := status.ForgetIntegration(t.Context(), "desk"); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil); out.Code != http.StatusAccepted {
 		t.Fatalf("check = %d: %s", out.Code, out.Body)
 	}
+	s.setup.ChecksEnded()
 	if runs := runner.Recent("desk"); len(runs) != 2 || runs[0].Cause != setup.CauseCheck || runs[0].By == "" {
 		t.Errorf("the runner remembers %+v, want the check on top, and whose it was", runs)
 	}

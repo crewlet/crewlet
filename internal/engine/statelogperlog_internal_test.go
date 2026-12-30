@@ -134,7 +134,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 	// THE REGISTER ROW, keyed by the domains: as written, the row's fields
 	// are exactly the fields listed here, which a peer build reads.
 	s.publishPositions(t.Context())
-	rows, err := e.backends.Fleet.Positions(t.Context())
+	rows, _, err := e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}

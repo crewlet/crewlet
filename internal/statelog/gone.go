@@ -28,9 +28,30 @@ type PeerStands struct {
 	// SaidAt is when the node wrote the row this is read off, where that row could no longer be read: ITS LAST WORD AND NOT WHERE
 	// IT STANDS, since it may have gone further. Zero for a row that read.
 	SaidAt time.Time `json:"said_at,omitzero"`
+
+	// Row is what else the row said as a readmission was written, FOR A NODE THAT DOESN'T KNOW THE ROW and can't read it. Nil is
+	// not said, never that the row said nothing of it: a row nobody could read then, an older build's record, or an eviction's.
+	Row *RowSaid `json:"row,omitempty"`
 }
 
-// Same is whether both are one standing, by the sequences and the broker's instants, whichever way each was read.
+// RowSaid is what a node's row says of one log beside its place there ([coord.DomainPosition]): how far the node ever read, whether
+// it asks what becomes of that, nil where the row doesn't say, and whether the log diverged from its rows.
+type RowSaid struct {
+	Stood       RowStood `json:"stood,omitzero"`
+	Asks        *bool    `json:"asks,omitempty"`
+	LogDiverged bool     `json:"log_diverged,omitempty"`
+}
+
+// RowStood is [coord.StoodIn] as a record holds it: that one names no keys.
+type RowStood struct {
+	StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
+	Generation      uint32    `json:"generation,omitempty"`
+	Seq             uint64    `json:"seq,omitempty"`
+	StoredAt        time.Time `json:"stored_at,omitzero"`
+}
+
+// Same is whether both are one place, whatever else either row said, by the sequences and the broker's instants, whichever way
+// each was read.
 func (p PeerStands) Same(other PeerStands) bool {
 	return p.Generation == other.Generation && p.Seq == other.Seq && p.OpenerSeq == other.OpenerSeq &&
 		sameInstant(p.StreamCreatedAt, other.StreamCreatedAt) && sameInstant(p.StoredAt, other.StoredAt) &&
@@ -64,10 +85,6 @@ type Register struct {
 	// evictions this node made since would count for nothing.
 	Passing bool
 	Over    uint32
-
-	// Unread is that who passes takes a row that can't be read as this node last read it, and names its node for the operator to
-	// accept. Without it such a row keeps a reanchor from saying who is gone, since it would go past what that row may hold.
-	Unread bool
 }
 
 // PeerGone is [Standings.Gone] of one node, as a reanchor over an open generation asks it
@@ -93,7 +110,8 @@ type NodeGate struct {
 // answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
 // the eviction was written by the peer or readmits it; by the register, [unchanged].
 // ANYTHING ELSE SAYS NO: evicting it again is the way on, one eviction too many at worst, never a
-// write given up unasked.
+// write given up unasked. A ROW THAT CAN'T BE READ says nothing either way, and a reanchor names its
+// node for the operator to accept what it may hide ([ReanchorInputs.UnreadRows]).
 func (s *Standings) Gone(ctx context.Context, node string, reg Register, below uint64) (bool, error) {
 	if !s.gated {
 		return false, nil
@@ -112,7 +130,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		return false, nil
 	}
 	row, err := reg.Stands(ctx, node)
-	unread := errors.Is(err, coord.ErrPositionsUnreadable) && (!reg.Passing || reg.Unread)
+	unread := errors.Is(err, coord.ErrPositionsUnreadable)
 	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
 	}
@@ -141,7 +159,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
 	if !word.evicts || !unread && !unchanged(word.names, row) {
-		if !unread && row != (PeerStands{}) { // A row that is gone says nothing.
+		if !unread && !row.Same(PeerStands{}) { // A row that is gone says nothing.
 			reg.Against.Remember(s.gates.stream, node, eviction)
 		}
 		return false, nil

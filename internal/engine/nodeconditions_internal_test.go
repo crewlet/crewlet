@@ -276,7 +276,7 @@ func TestForHowLongAnybodyWasHeard(t *testing.T) {
 					nodes[node].publishPositions(t.Context())
 				}
 			}
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

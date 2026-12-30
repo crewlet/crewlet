@@ -79,7 +79,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	// its tombstone, never by removing its row, which is what a readmission
 	// of that node is judged by. Mutation: purge the row in the eviction,
 	// and this is red.
-	rows, err := back.Fleet.Positions(t.Context())
+	rows, _, err := back.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}

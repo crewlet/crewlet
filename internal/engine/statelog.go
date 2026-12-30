@@ -144,7 +144,7 @@ type runningLog struct {
 
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
-	// compacted, one writer each, so "as of a position" has no answer about
+	// compacted, derived by one node each, so "as of a position" has no answer about
 	// them.
 	reader *statelog.Reader
 
@@ -1355,7 +1355,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 	deps := statelog.Deps{
 		// Every append is signed (ADR-0031): every applier refuses a record
 		// that is not a frame this deployment's keyring opens.
-		Domain: domain, Spec: spec, Log: publishTo, Signer: signer,
+		Domain: domain, Spec: spec, Signer: signer,
+		Log:    s.watchesEnd(publishTo, domain.Name(), runner),
 		Waiter: runner, NodeID: s.nodeID,
 		// The same log read by position through its verifier: decoding the
 		// raw frame would read every record as nobody's.
@@ -1388,6 +1389,34 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		return nil, nil, fmt.Errorf("engine: build %s's write authority: %w", domain.Name(), err)
 	}
 	return publisher, seams.Evicted, nil
+}
+
+// endWatcher takes the broker's answer to this node's own append for a reading of the log's end. A NEW record's sequence is one
+// past where the log ended, so one at or below what these rows had read before shows that they aren't this log's, without
+// another read. Every later write is refused then, until a heartbeat has looked: whether the log was restored or built again
+// this can't tell. It shows nothing once others wrote the log past these rows ([statelog.Runner.VerifyCheckpoint] does).
+type endWatcher struct {
+	statelog.Appender
+	stands func() statelog.Stance
+	past   func(ctx context.Context, at statelog.Stance, last uint64)
+}
+
+// watchesEnd is domain's log for whatever appends to it as the log goes on (the publisher, a read index's barrier, the trim's
+// record), whose answers runner is told of. A reanchor's own record isn't watched: it is what adopts the log.
+func (s *stateLog) watchesEnd(log statelog.Appender, domain string, runner *statelog.Runner) statelog.Appender {
+	return endWatcher{Appender: log, stands: runner.Stance, past: func(ctx context.Context, at statelog.Stance, last uint64) {
+		s.observeEnd(ctx, domain, runner, at, last)
+	}}
+}
+
+// Append is the log's own. A collapsed duplicate says where an EARLIER record stands, so it is no reading.
+func (w endWatcher) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	before := w.stands()
+	seq, duplicate, err := w.Appender.Append(ctx, subject, msgID, expect, body)
+	if err == nil && !duplicate && seq > 0 && seq <= max(before.At.Seq, before.Opener.Seq) {
+		w.past(context.WithoutCancel(ctx), before, seq-1)
+	}
+	return seq, duplicate, err
 }
 
 // barrierEncoder is how a domain writes the framework's barrier as a record on
@@ -1453,7 +1482,8 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		if running.reserve != nil {
 			admission = running.reserve
 		}
-		index, err := statelog.NewReadIndex(domain, spec, appendTo, appendTo.Members, running.signer, admission, encode,
+		index, err := statelog.NewReadIndex(domain, spec, s.watchesEnd(appendTo, domain.Name(), runner), appendTo.Members,
+			running.signer, admission, encode,
 			func() uint32 { return runner.Committed().Generation }, s.metrics)
 		if err != nil {
 			return nil, fmt.Errorf("engine: build %s's read index: %w", domain.Name(), err)
@@ -1742,8 +1772,10 @@ func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
 // the log from one replaying to the floor. The last end says this node is on
 // this log at all: a checkpoint past it is refused. Unreadable refuses. It also
 // hands the stream's identity and the end to the runner, which the publisher
-// asks before appending, so a log rebuilt since the last heartbeat is refused
-// within a zero-expectation write ([statelog.Fence.ClearForZero]).
+// asks before appending, and compares the record at the runner's checkpoint, so
+// a log rebuilt, or restored and written past these rows, since the last
+// heartbeat is refused within a zero-expectation write
+// ([statelog.Fence.ClearForZero]).
 func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 	runner *statelog.Runner) func(context.Context) (statelog.LogEnds, error) {
 
@@ -1756,7 +1788,17 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 			return statelog.LogEnds{}, fmt.Errorf("engine: read the log's ends: %w", err)
 		}
 		s.observeStream(ctx, domain, runner, stance, stats)
-		return statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil
+		// A restored log written past this node's rows has ends that say nothing.
+		ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
+		established, err := runner.VerifyCheckpointWithin(ctx, ends)
+		if established != nil {
+			s.logDiverged(ctx, domain, established)
+		}
+		if err != nil {
+			return statelog.LogEnds{}, fmt.Errorf("engine: compare the log with the record at this node's "+
+				"checkpoint: %w", err)
+		}
+		return ends, nil
 	}
 }
 
@@ -3034,17 +3076,19 @@ func (s *stateLog) tellLost(why error) {
 // tries again, or a node would come back minutes after its logs do. A
 // lost estate is logged at ERROR, naming the file, as the one outcome an
 // operator may fix by hand.
-func (s *stateLog) requestRejoin(now time.Time) {
+//
+// It reports whether it began an attempt: one can be over before a caller reads rejoining.
+func (s *stateLog) requestRejoin(now time.Time) bool {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
 	rejoin := s.rejoin
 	if rejoin == nil || s.rejoining {
-		return
+		return false
 	}
 	lost := !s.estateOpen()
 	ask := !now.Before(s.rejoinAfter)
 	if !lost && !ask {
-		return
+		return false
 	}
 	s.rejoining = true
 	s.done.Add(1)
@@ -3113,6 +3157,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		log.WarnContext(s.run, "statelog_rejoin_deferred",
 			"node", s.nodeID, "retry_in", retry, "error", err.Error())
 	}()
+	return true
 }
 
 // joinNeed is what a join asks the fleet for and why ([stateLog.replayable]),

@@ -62,6 +62,9 @@
   - `internal/sandbox.TestWhatWaitsOnARunIsHandedBackThoughItWorksOn`
   - `internal/agent/prompts.TestAnIntakeNamesOnlyTheDecisionsItCanTake`
   - `internal/agent/prompts.TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack`
+  - `internal/engine.TestAColleagueIsMetInTheirOwnSessionOnTheWork`
+  - `internal/engine.TestAMeetAboutAColleaguesSessionGoesOnInIt`
+  - `internal/engine.TestACallNamesOnlyASessionTheColleagueMayBeMetIn`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -162,3 +165,13 @@ A message about the work of one of the seat's runs joins that run whoever wrote 
 **Not offered**: a run whose ending is decided; what no run can be handed (a task, a schedule's fire, a delegated review, an event its source does not state); and a message still on a parked run's record, since one message is one run's.
 
 **Why not the obvious ways.** Tying a pull request to the task it was opened for covers one pair of surfaces, and calls every review of it the task's job, which only the seat can say. Asking of every message on a busy seat spends a model on what identity settles for nothing. Leaving two runs to find each other and meet spends a launch and a meet on what one answer says.
+
+## Amendment: a called seat is met in its own session on the work
+
+**A meet is about one session's work**: the caller's, or that of the called seat's session its call names. The seat's run at work in it joins and takes no slot; its last session on it is resumed, or a new one starts where it had none, and either takes one ([Meets](../docs/concepts/meets.md#calling-a-meet)). A seat busy with other work is met by its room alone. This supersedes, for a call, the relations a message joins a run by ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)): a run on an item the tracker links to the caller's, or on another task that one of the two wrote on, is listed to the caller and never joins for its work.
+
+**What one of two runs wrote ties them only where they are not each on a task of one tracker.** A pull request's run and the run of the task it was opened for share no name but that write, and are on one job. Two runs on two tasks are on two, whichever commented on the other's.
+
+**The caller judges which session a meet is about, and names it by its turn.** The engine lists the sessions it could name, says what each is on, and suggests none ([ADR-0176](0176-a-seats-runs-see-and-message-each-other.md#amendment-a-run-lists-a-colleagues-sessions)). A turn that names no session of that seat refuses the call, as does one whose work an [outsider's](../docs/concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for) keeps apart from the caller's, and the seat's node reads it again as it decides.
+
+**Why not the obvious ways.** Joining a run that is near the work costs no launch, and brings a colleague in from a session that knows nothing of the question while the one that does lies ended beside it. Naming the item in the call fits neither a session on none, a chat thread's, nor an item that several sessions worked. Matching the call's words to a session is the engine guessing at what its caller has just judged.

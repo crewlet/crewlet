@@ -182,7 +182,7 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	}
 
 	// THE ROWS OF TWO NODES THAT STOPPED ARE STILL THERE.
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

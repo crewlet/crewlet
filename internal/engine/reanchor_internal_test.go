@@ -403,7 +403,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	// came from — not the rebuilt one this runner was built against at boot
 	// — or a peer would compare this node's sequences with the new stream's.
 	e2.core.Load().log.publishPositions(t.Context())
-	published, err := e2.backends.Fleet.Positions(t.Context())
+	published, _, err := e2.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -750,7 +750,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 
 	// THIS NODE'S OWN ROW NAMES THE STREAM ITS ROWS CAME FROM — the lost one,
 	// not the one the broker now serves — which is what lets a peer compare.
-	rows, err := e.backends.Fleet.Positions(t.Context())
+	rows, _, err := e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	}
 	// AND THE FLEET IS TOLD AT ONCE: every peer still in the old generation
 	// adopts from a node in the new one, and learns of it from this row.
-	rows, err = e.backends.Fleet.Positions(t.Context())
+	rows, _, err = e.backends.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}

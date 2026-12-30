@@ -83,7 +83,7 @@ func (e *Engine) saidOfCall(ctx context.Context, caller sandbox.PendingRun, q me
 	ctx, cancel := context.WithDeadline(ctx, queue.Arrived(ctx).Add(q.decides()))
 	defer cancel()
 	// PINNED, as [Engine.takesOn]'s company is.
-	company, holder := e.Company(), e.meetHolder(ctx, q.Meet, caller)
+	company, holder := e.Company(), e.meetHolder(q.Meet, caller, q.Sessions)
 	var out []meetSaid
 	for _, seat := range q.Seats {
 		if !decidesIntake(company, seat) {
@@ -110,9 +110,9 @@ func (h meetHolder) says(ctx context.Context, company *Company, handle string, q
 		e.noteIntake(ctx, handle, what, working, intakeVerdict{}, err)
 		return meetSaid{}
 	}
-	settled := len(working) == 0
+	settled, topic := len(working) == 0, meetTopic{}
 	if !settled {
-		_, settled = h.standing(ctx, handle, "")
+		topic, _, settled = h.standing(ctx, handle, "")
 	}
 	if settled {
 		return meetSaid{Why: meet.ReasonUnavailable}
@@ -128,7 +128,7 @@ func (h meetHolder) says(ctx context.Context, company *Company, handle string, q
 	nameTakers(&in, takers)
 	in.Meet = &prompts.IntakeMeet{Caller: h.caller.AgentHandle, Leads: e.leadsSeat(ctx, h.caller.AgentHandle, handle),
 		Needed: slices.Contains(q.Needed, handle), For: requesterSaid(h.caller),
-		Item: itemOf(h.caller), Summary: q.Summary, Label: types.ColleagueLabel(h.caller.AgentHandle)}
+		Item: itemName(topic.item), Summary: q.Summary, Label: types.ColleagueLabel(h.caller.AgentHandle)}
 	verdict, err := e.askIntake(ctx, handle, in, runs)
 	e.noteIntake(ctx, handle, what, working, verdict, err)
 	why := verdict.decision.declines()

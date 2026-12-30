@@ -191,7 +191,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string,
 	write := req.Decide
 	req.Decide = func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 		var err error
-		if rec.Mutation, err = EncodeEviction(Eviction{Readmit: readmit, By: w.Actor, Stands: stamp.Stands}); err != nil {
+		if rec.Mutation, err = EncodeEviction(Eviction{Readmit: readmit, By: w.Actor, Stands: stamp.Stands(readmit)}); err != nil {
 			return statelog.Decision{}, err
 		}
 		return write(tx, stamp)
