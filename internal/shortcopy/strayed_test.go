@@ -637,18 +637,20 @@ func TestTwoCopiesThatLackTheSameAreNotWholeForBeingAlike(t *testing.T) {
 }
 
 // WHAT IS KNOWN OF ONE STREAM IS KNOWN OF THAT ONE ALONE, though the other one's name has its own in it: a look at that one puts off no
-// renewal of this one's set, and a member that stopped while its copy of that one differed leaves no doubt about this one.
+// renewal of this one's set, and a member that stopped while its copy of that one differed leaves no doubt about this one. Nor does this
+// member's own copy of that one, of which a person is told that it is short.
 //
-// Mutation: have a look at any stream go on for every one; or look for a stream's name anywhere in what that run said.
+// Mutation: have a look at any stream go on for every one; take a short copy of any for one of this; or look for a stream's name anywhere in what that run said.
 func TestADoubtAboutOneStreamIsNoneAboutAnother(t *testing.T) {
 	t.Parallel()
 	m, own, _, _ := wholeSince(t, nil)
 	r, next := m.w.record, noon.Add(2*lookEvery)
 	r.own = own
 	startsAs("b", run{server: "b2", after: "b1", differs: "S-2 AS"})(m)
+	r.differs[pair{"S-2", idOf("c")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 10}
 	looks(t, m, own, nil, noon.Add(lookEvery))
 	if of, _ := m.w.wholes.sets.Of("S"); of.Doubt || !of.At.Equal(noon) {
-		t.Errorf("b stopped while its copies of two others differed: S's set is %+v, want it in no doubt, and not renewed by one look", of)
+		t.Errorf("b stopped while its copies of two others differed, and this member's of one is short: S's set is %+v, want it in no doubt, and not renewed by one look", of)
 	}
 	r.parts(pair{"S-2", idOf("c")}, idOf("c"), next)
 	if looks(t, m, own, nil, next); !r.looksOn("S-2") {
