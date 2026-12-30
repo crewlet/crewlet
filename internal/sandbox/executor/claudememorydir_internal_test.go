@@ -418,6 +418,9 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 			changes: []string{"-" + cm + "b.md"}},
 		{name: "no init line", stream: func(string) string { return `{"type":"assistant"}` + "\n" },
 			left: executorkeep.LeftPlaceUnchecked, changes: []string{"-" + cm + "b.md"}},
+		{name: "a harness that printed nothing, beside the run's own lines", stream: func(string) string {
+			return `{"type":"crewlet.claude_plugins","on":[]}` + "\n\n" + `{"type":"crewlet.claude_unreviewed","why":"release"}` + "\n"
+		}, changes: []string{"-" + cm + "b.md"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

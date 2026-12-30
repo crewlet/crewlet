@@ -362,10 +362,12 @@ var claudeMemoryScopes = slices.Concat([]memoryScope{
 }, claudeWorkScopes, []memoryScope{claudeFolderScope, claudeWorkFolderScope})
 
 // claudeInitLine is how the init event of a Claude Code run's stream begins,
-// and claudeNoStream what [claudeStatedMemory]'s read says of a stream that
-// holds nothing, which no line of one begins with.
+// claudeOwnLines a pattern of each line its script writes there, and
+// claudeNoStream what [claudeStatedMemory]'s read says of a stream that holds
+// nothing else, which no line of one begins with.
 const (
 	claudeInitLine = `{"type":"system","subtype":"init",`
+	claudeOwnLines = `^{"type":"crewlet\.`
 	claudeNoStream = "-"
 )
 
@@ -375,13 +377,14 @@ const (
 // holds no init line, will not read (grep's failure is the pipe's, so not the
 // read's), or holds one that does not read whole within a file's bound; ""
 // where the line names no such path, which is memory off, or where the stream
-// is empty or absent (silent): a harness that wrote nothing kept nothing.
+// is absent or holds the script's own lines alone (silent): a harness that wrote
+// nothing kept nothing.
 func claudeStatedMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, _ memoryStore,
 	_ func() (memoryFacts, error)) (string, statedRead, error) {
 	stream := shellword.Quote(paths.Stream())
-	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ]; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+
-		shellword.Quote(claudeInitLine)+` `+stream+` | head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+`; fi`,
-		sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ] || { grep -a -q -v -e '^$' -e `+shellword.Quote(claudeOwnLines)+` `+stream+
+		`; [ $? = 1 ]; }; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+shellword.Quote(claudeInitLine)+` `+stream+
+		` | head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+`; fi`, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode > 1 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}

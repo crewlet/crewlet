@@ -188,3 +188,26 @@ func TestAFilesMarketplacesAreReadByEitherName(t *testing.T) {
 		}
 	}
 }
+
+// A FILE SAYS WHICH AGENT THE MAIN THREAD IS BY A TEXT ALONE, the empty one for Claude Code's own.
+//
+// Mutations, each red: take a number, or null, for a name; take the empty name for nothing said.
+func TestAFileNamesItsAgentByATextAlone(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]struct {
+		name string
+		says bool
+	}{
+		`{"agent":"lead"}`:   {"lead", true},
+		`{"agent":""}`:       {"", true},
+		`{"agent":5}`:        {},
+		`{"agent":null}`:     {},
+		`{"agent":["lead"]}`: {},
+		`{"Agent":"lead"}`:   {},
+		`{}`:                 {},
+	} {
+		if name, says := MainAgent(parsed(t, file)); name != want.name || says != want.says {
+			t.Errorf("%s names %q (%t), want %q (%t)", file, name, says, want.name, want.says)
+		}
+	}
+}

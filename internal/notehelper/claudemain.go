@@ -11,44 +11,25 @@ import (
 	"github.com/crewlet/crewlet/internal/claudesettings"
 )
 
-// THE MAIN THREAD MAY RUN AS AN AGENT, by the `agent` of the checkout's settings, of a
-// plugin's own or, where neither names one, of the home's, and an agent's list of tools
-// leaves the run's out: Claude Code 2.1.358 then offers the model that list alone
-// (measured), and the run could do none of its work.
+// THE MAIN THREAD MAY RUN AS AN AGENT, by the `agent` of the checkout's settings or, where
+// they name none, of the home's, and an agent's list of tools leaves the run's out: Claude
+// Code 2.1.358 then offers the model that list alone (measured), and the run could do none of
+// its work. A plugin's own `agent` counts in no run (claudelaunch.go).
 
-// ownPlugin is a plugin of the checkout's by its name, the folders it may load from, and
-// what each file of it runs the main thread as.
+// ownPlugin is a plugin of the checkout's by its name, and the folders it may load from.
 type ownPlugin struct {
 	name   string
 	places []string
-	mains  []mainAgent
 }
 
-// mainAgent is the agent that file, by its path in the checkout, runs the main thread as.
-type mainAgent struct{ file, agent string }
-
-// runsMain adds the agent of settings, held by file.
-func (p *ownPlugin) runsMain(file string, settings json.RawMessage) {
-	if agent := claudesettings.Text(claudesettings.Members(settings)["agent"]); agent != "" {
-		p.mains = append(p.mains, mainAgent{file, agent})
-	}
-}
-
-// reads adds what the plugin in the folder place runs the main thread as, by its
-// `settings.json` and its manifest's `settings` (measured, both), and is the manifest.
-func (p *ownPlugin) reads(fsys fs.FS, place string) (map[string]json.RawMessage, error) {
+// readManifest is the manifest of the plugin in the folder place by its keys, none where it
+// has none that reads as an object.
+func readManifest(fsys fs.FS, place string) (map[string]json.RawMessage, error) {
 	raw, _, err := checkoutFile(fsys, path.Join(place, pluginManifest))
 	if err != nil {
 		return nil, errors.New(pluginManifest + " " + err.Error())
 	}
-	manifest := claudesettings.Members(bomless(raw))
-	p.runsMain(path.Join(place, pluginManifest), manifest["settings"])
-	file := path.Join(place, "settings.json")
-	if raw, _, err = checkoutFile(fsys, file); err != nil {
-		return nil, errors.New("settings.json " + err.Error())
-	}
-	p.runsMain(file, bomless(raw))
-	return manifest, nil
+	return claudesettings.Members(bomless(raw)), nil
 }
 
 // active is the plugins that load from the checkout: those its settings switch on from a
@@ -68,10 +49,8 @@ func (own ownPlugins) active() []ownPlugin {
 	manifests, _ := fs.Glob(fsys, ".claude/skills/*/"+pluginManifest)
 	for _, manifest := range manifests {
 		place := path.Dir(path.Dir(manifest))
-		plugin := ownPlugin{places: []string{place}}
-		held, err := plugin.reads(fsys, place)
-		if plugin.name = claudesettings.Text(held["name"]); err == nil {
-			active = append(active, plugin)
+		if held, err := readManifest(fsys, place); err == nil {
+			active = append(active, ownPlugin{name: claudesettings.Text(held["name"]), places: []string{place}})
 		}
 	}
 	return active

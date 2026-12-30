@@ -225,6 +225,17 @@ func Marketplaces(settings map[string]json.RawMessage) map[string]json.RawMessag
 	return Members(added)
 }
 
+// MainAgent is the agent settings run the main thread as, "" for Claude Code's own, and whether they
+// say: a value that is no text has Claude Code drop the whole file. OF SEVERAL FILES THE LAST THAT SAYS
+// COUNTS, by an empty name too (each measured on 2.1.358).
+func MainAgent(settings map[string]json.RawMessage) (name string, says bool) {
+	var agent *string
+	if json.Unmarshal(settings["agent"], &agent) != nil || agent == nil {
+		return "", false
+	}
+	return *agent, true
+}
+
 // Text is a setting's value as the variable or the word it is.
 func Text(raw json.RawMessage) string {
 	var text string

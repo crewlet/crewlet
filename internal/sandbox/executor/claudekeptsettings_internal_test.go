@@ -3,7 +3,6 @@ package executor
 import (
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,7 +82,7 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 			`{"permissions":{"additionalDirectories":["~/data"]}}`, `{"disableAllHooks":false}`, `{"model":"haiku"}`,
 			`{"effortLevel":"low"}`, `{"modelSettings":{"opus":{"effortLevel":"low"}}}`, `{"outputStyle":"short"}`,
 			`{"sandbox":{"enabled":true}}`, `{"autoMode":{"allow":["x"]}}`, `{"statusLine":{"type":"command","command":"x"}}`,
-			`{"agent":"lead"}`, `{"agent":"s:head"}`, `{"agent":"head"}`, `{"otelHeadersHelper":"echo {}"}`, `{"made":{"up":[1]}}`,
+			`{"agent":"lead"}`, `{"agent":"s:head"}`, `{"agent":"head"}`, `{"agent":""}`, `{"otelHeadersHelper":"echo {}"}`, `{"made":{"up":[1]}}`,
 			`{"env":{"MCP_TIMEOUT":"60000"}}`, `{"env":{"MCP_TIMEOUT":0}}`, `{"env":{"TEAMS":"1"}}`, `{"env":{"NODE_OPTIONS":"x"}}`,
 			`{"env":{"ANTHROPIC_MODEL":"haiku"}}`, `{"env":{"ANTHROPIC_DEFAULT_MODEL":"haiku"}}`, `{"env":{"AWS_PROFILE":"dev"}}`,
 			`{"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"haiku"}}`, `{"env":{"MAX_THINKING_TOKENS":"0"}}`,
@@ -122,8 +121,8 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 }
 
 // WHAT A RUN'S SCRIPT SETS ITSELF NO SETTING OF A SEAT'S SAYS, since Claude Code puts a home's over
-// what it is started with: every variable the script exports, or takes away, is refused one, but the
-// one it sets only where the box says nothing.
+// what it is started with: every variable the script exports, or takes away, is refused one, but
+// those it sets only where the box says nothing.
 //
 // Mutation: export one more in the script, or drop one of its own from claudeHomeEnv.
 func TestWhatARunsScriptSetsNoSettingSays(t *testing.T) {
@@ -147,12 +146,12 @@ func TestWhatARunsScriptSetsNoSettingSays(t *testing.T) {
 			}
 		}
 	}
-	const ifUnset = "BASH_MAX_TIMEOUT_MS"
-	if len(set) < 8 || !set[ifUnset] {
+	ifUnset := []string{"BASH_MAX_TIMEOUT_MS", claudeSyncPlugins}
+	if len(set) < 8 || !set[ifUnset[0]] || !set[ifUnset[1]] {
 		t.Fatalf("the script sets %v, which is not all of it", keysOf(set))
 	}
 	for name := range set {
-		if got := refusesSetting(t, settingsRequest, nil, `{"env":{"`+name+`":"1"}}`); (got == "") != (name == ifUnset) {
+		if got := refusesSetting(t, settingsRequest, nil, `{"env":{"`+name+`":"1"}}`); (got == "") != slices.Contains(ifUnset, name) {
 			t.Errorf("a setting of the seat's for %s, which the run's script sets, is refused as %q", name, got)
 		}
 	}
@@ -211,53 +210,5 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 	}
 	if now := treeOf(t, dir); !maps.Equal(home, now) {
 		t.Errorf("the question changed the run's own folder: %v, was %v", now, home)
-	}
-}
-
-// A SKILL THAT WOULD RUN EVERY SESSION AS AN AGENT OF FEWER TOOLS IS LEFT OUT WHOLE, as the home's own
-// such setting is: Claude Code takes the `agent` of a skill that is a plugin too, from its settings or
-// its manifest's. Nothing of it changes in the set, a file the run took out of it included, and the
-// seat's other skills are kept, one whose agent has every tool among them. The setup's own is the
-// setup's. So it is of the home's skills and of those of the directory a run starts in.
-//
-// Mutations, each red: judge neither; leave out its manifest alone; send its removals; name one the
-// setup left; leave out every plugin; judge the home's alone.
-func TestASkillThatRunsEverySessionAsLessIsLeftOutWhole(t *testing.T) {
-	t.Parallel()
-	for _, folder := range []string{claudeFolder, claudeWorkFolder} {
-		t.Run(folder, func(t *testing.T) {
-			t.Parallel()
-			r, box, _ := folderBox(t)
-			home := PathsFor(box).Home
-			in := func(rel string) string { return folder + "/skills/" + rel }
-			plugin := func(name, manifest, settings, tools string) {
-				put(t, home, in(name+"/SKILL.md"), hermesSkill(name))
-				put(t, home, in(name+"/.claude-plugin/plugin.json"), `{"name":"`+name+`"`+manifest+`}`)
-				put(t, home, in(name+"/settings.json"), settings)
-				put(t, home, in(name+"/agents/a.md"), "---\nname: of-"+name+"\n"+tools+"---\nWork.\n")
-			}
-			plugin("setups", "", `{"agent":"of-setups"}`, "tools: Read\n")
-			launchMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: in("settled/SKILL.md"), Content: hermesSkill("settled")},
-				sandbox.HarnessMemoryFile{Path: in("settled/old.md"), Content: "old\n"}), sandbox.MemorySetup{Made: true})
-			plugin("settled", "", `{"agent":"of-settled"}`, "tools: Read\n")
-			if err := os.Remove(filepath.Join(home, in("settled/old.md"))); err != nil {
-				t.Fatal(err)
-			}
-			plugin("declared", `,"settings":{"agent":"declared:of-declared"}`, "{}", "tools: [Read, Skill]\n")
-			plugin("whole", "", `{"agent":"of-whole"}`, "")
-			put(t, home, in("plain/SKILL.md"), hermesSkill("plain"))
-			put(t, home, in("plain/settings.json"), `{"agent":"of-settled"}`)
-			got, left := taken(t, r, box)
-			want := []string{in("plain/SKILL.md"), in("plain/settings.json"), in("whole/.claude-plugin/plugin.json"),
-				in("whole/SKILL.md"), in("whole/agents/a.md"), in("whole/settings.json")}
-			if !slices.Equal(keysOf(got), want) {
-				t.Errorf("the take hands back %q, want the two others", keysOf(got))
-			}
-			named := []executorkeep.LeftOut{{Path: in("declared"), Why: executorkeep.LeftOverrules},
-				{Path: in("settled"), Why: executorkeep.LeftOverrules}}
-			if !slices.Equal(left.Files, named) || left.More != 0 {
-				t.Errorf("left out are %+v, want %+v", left, named)
-			}
-		})
 	}
 }

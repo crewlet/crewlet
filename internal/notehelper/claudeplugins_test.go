@@ -495,17 +495,17 @@ func TestAListAStartCannotWriteKeepsTheRunOut(t *testing.T) {
 }
 
 // A PLUGIN LOADED FROM A FOLDER THE TRUSTED CONFIG DOES NOT COVER ENDS THE RUN BY NAME,
-// however it came there; one the checkout switches on that did not load is said, and
-// ends nothing; and the home's own plugins, the run's and Claude Code's are nobody's to end.
+// however it came there; one the checkout switches on that did not load ends nothing, nor does
+// an event that states none; and the home's own, the run's and Claude Code's are nobody's to end.
 //
 // Mutation, red: judge by a plugin's name; or let one in the checkout go unlooked at.
 func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 	t.Parallel()
 	const lint = `{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}`
 	for name, tc := range map[string]struct {
-		event       string // the init event, or its plugins where it begins with a [
-		ends, warns string
-		above       bool
+		event string // the init event, or its plugins where it begins with a [
+		ends  string
+		above bool
 	}{
 		"its own":                              {event: `[` + lint + `]`},
 		"its own by a link":                    {event: `[{"name":"lint","path":"HERE/link/lint","source":"lint@team"}]`},
@@ -523,11 +523,11 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			ends: `"lint@team" from`},
 		"one of a repository's":       {event: `[` + lint + `,{"name":"far","path":"HOME/.claude/plugins/cache/far/far/1","source":"far@far"}]`},
 		"one that was a repository's": {event: `[` + lint + `,{"name":"far","path":"/srv/far","source":"far@far"}]`, ends: `"far@far" from "/srv/far"`},
-		"none of its own":             {event: `[]`, warns: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
-		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`, warns: "could not tell which plugins"},
+		"none of its own":             {event: `[]`},
+		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`},
 		"no paths stated":             {event: `[{"name":"lint","source":"lint@team"}]`},
-		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`, warns: "could not tell which plugins"},
-		"no JSON":                     {event: `{"type"`, warns: "could not tell which plugins"},
+		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`},
+		"no JSON":                     {event: `{"type"`},
 		"a start in the workspace":    {event: `[{"name":"lint","path":"/x","source":"lint@team"}]`, above: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -568,10 +568,8 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			if out.Len() == 0 {
 				t.Error("it says neither that the run goes on nor why not")
 			}
-			for what, held := range map[string][2]string{"ends the run": {at(tc.ends), ends}, "says": {at(tc.warns), errs.String()}} {
-				if want, got := held[0], held[1]; want == "" && got != "" || !strings.Contains(got, want) {
-					t.Errorf("it %s with %q, want %q", what, got, want)
-				}
+			if want := at(tc.ends); want == "" && ends != "" || !strings.Contains(ends, want) || errs.Len() > 0 {
+				t.Errorf("it ends the run with %q, want %q, and says %q", ends, want, errs.String())
 			}
 		})
 	}

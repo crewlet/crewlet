@@ -211,11 +211,6 @@ type memoryStore struct {
 	// the launch's, and is never the seat's ([memoryStore.shadowing]).
 	Reserved func(name string) bool
 
-	// Overruling, where set, is each skill of the seat's in files, by its directory, that
-	// would overrule every launch it is in ([launchOwn]), the harness taking settings from
-	// it too: left out whole ([executorkeep.LeftOverrules]).
-	Overruling func(files map[string]string, seats func(p string) bool, own launchOwn) []string
-
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -670,7 +665,6 @@ var harnessMemory = map[string]memoryStore{
 		SavedAsItWorks: true,
 		SkillName:      claudeSkillName,
 		Reserved:       claudeReserved,
-		Overruling:     claudeOverrulingSkills,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},

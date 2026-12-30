@@ -72,8 +72,8 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 	if does = own.Takes(settings); does == "" {
 		does = claudesettings.Overrules(settings)
 	}
-	if agent, set := settings["agent"]; does == "" && set {
-		does = claudeRunsAs(claudesettings.Text(agent), in.at, in.files, own)
+	if agent, _ := claudesettings.MainAgent(settings); does == "" && agent != "" {
+		does = claudeRunsAs(agent, in.at, in.files, own)
 	}
 	if does != "" {
 		why = executorkeep.LeftOverrules
@@ -167,32 +167,6 @@ func claudeRunsAs(name, at string, files map[string]string, own claudesettings.O
 		return runs + ", which a run that starts in a repository's checkout has no definition of"
 	}
 	return ""
-}
-
-// claudeOverrulingSkills is each skill of the seat's in files, by its directory, that is a plugin which
-// has every session run as an agent of fewer tools than a run's own ([memoryStore.Overruling]): Claude
-// Code takes the `agent` of such a skill's settings.json, or of its manifest's settings, as the home's
-// own (measured, 2.1.358). One of the workspace's does it only where the box's setup had Claude Code
-// trust that directory (measured), and is held to the same.
-func claudeOverrulingSkills(files map[string]string, seats func(p string) bool, launch launchOwn) []string {
-	own := claudesettings.Own{Plugin: sandbox.SkillNamespace, Servers: launch.Servers}
-	var out []string
-	for p, manifest := range files {
-		dir, plugin := strings.CutSuffix(p, "/.claude-plugin/plugin.json")
-		if in := path.Dir(dir); !plugin || in != claudeFolder+"/skills" && in != claudeWorkFolder+"/skills" || !seats(p) {
-			continue
-		}
-		for _, settings := range []json.RawMessage{json.RawMessage(files[dir+"/settings.json"]),
-			claudesettings.Members(json.RawMessage(manifest))["settings"]} {
-			if agent, set := claudesettings.Members(settings)["agent"]; set &&
-				claudeRunsAs(claudesettings.Text(agent), dir, files, own) != "" {
-				out = append(out, dir)
-				break
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // claudeFaultsHome is a home of its own for what Claude Code is asked about ([claudeFaults]).
