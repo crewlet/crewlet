@@ -196,7 +196,7 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 // REFUSED: what it refuses is a finding of a pass that ran, and a person told so of an app
 // nobody reached goes to look for what is wrong with a key that works.
 func passFault(err error) (int, httpjson.Code, httpjson.Detail) {
-	if plain, ok := errors.AsType[*integration.Plain](err); ok && plain.Unreached {
+	if plain, ok := errors.AsType[*integration.Plain](err); ok && plain.Away() {
 		return http.StatusBadGateway, httpjson.CodeVendorUnreached, httpjson.Detail{"detail": plain.Says + " Try again."}
 	}
 	return http.StatusInternalServerError, httpjson.CodePassFailed, httpjson.Detail{}

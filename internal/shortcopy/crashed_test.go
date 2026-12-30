@@ -585,7 +585,7 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		"after a clean stop, for a moment":    {clean: true, looks: []look{{0, short, "bc"}}, want: true},
 		"at once":                             {},
 		"whole at one look, a day ago":        {looks: []look{{-24 * time.Hour, whole, "bc"}}},
-		"whole for less than half a minute":   {looks: []look{{0, whole, "bc"}, {staysFor - time.Second, whole, "bc"}}},
+		"whole for less than half a minute":   {looks: []look{{0, whole, "bc"}, {staysFor - closeFor - time.Second, whole, "bc"}}},
 		"whole for half a minute":             {looks: twice, want: true},
 		"beside one other alone":              {looks: []look{{0, whole, "b"}, {staysFor, whole, "b"}}},
 		"beside one after the other":          {looks: []look{{0, whole, "b"}, {time.Second, whole, "c"}, {staysFor, whole, "b"}, {staysFor + time.Second, whole, "c"}}, want: true},
@@ -610,7 +610,9 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 			}
 		}
 		mail := func(member string, msgs uint64) streamCopy {
-			return with(held(member, msgs, 1, 1000), func(c *streamCopy) { c.dropsOnAcks, c.leader = true, idOf("b") })
+			return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
+				c.dropsOnAcks, c.leader, c.place, c.readers = true, idOf("b"), place{1, 2000}, "r"
+			})
 		}
 		mine := mail("a", whole)
 		if tc.alone {
