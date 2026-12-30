@@ -480,7 +480,10 @@ func (b *brokerMembers) own(s jetstream.FleetStream, was map[string]ownCopy) map
 // whole, which it was held against. Another server's first copy is made from the leader's, whoever that is by then.
 func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 	whole := slices.ContainsFunc(s.On, func(id string) bool { return b.says[id].Copies[s.Name].Whole })
-	type server struct{ node, help string }
+	type server struct {
+		node, help string
+		short      bool // Known to lack messages, which no pause changes.
+	}
 	of := map[string][]server{} // By what each one's copy lacks.
 	for i, id := range s.On {
 		if id == goes {
@@ -488,7 +491,7 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 		}
 		node, has, lacks := b.copyOn(s, id)
 		if leads := i == 0 || lacks == ""; !has.Whole && (leads || !whole) {
-			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks)})
+			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks), short: has.Short})
 		}
 	}
 	for _, lacks := range []string{copyAway, copyStopped, copyClosed, "", copyBehind} { // The last can't lead.
@@ -502,7 +505,11 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 		case copyStopped, copyClosed:
 			return first.node + " " + strings.TrimSuffix(lacks, " of") + ", which may hold what the others lack: " + first.help
 		}
-		return first.node + "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		why := first.node + "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		if !first.short { // It is told once two copies are alike at rest, which they may never be while messages come without a pause.
+			why += " (if that goes on, let the work pause for a minute)"
+		}
+		return why
 	}
 	return ""
 }

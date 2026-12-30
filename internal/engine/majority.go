@@ -72,6 +72,8 @@ type BrokerNeedsNode struct {
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
+	// Unproven are those that seem to have them, and would let the node go once they were compared a second time.
+	Unproven []string
 	// Settling are the members that hold a copy too and started a moment ago after a stop that wasn't
 	// clean, so that nobody can tell yet whether that stays whole.
 	Settling []shortcopy.Settling
@@ -163,6 +165,13 @@ func (b *BrokerNeedsNode) Why() string {
 		}
 		if len(b.Untold) > 0 {
 			lack += " that " + words.AndMore(b.Untold, namesSaid) + oneOr(b.Untold, " doesn't say it holds", " don't say they hold")
+		}
+		if len(b.Unproven) > 0 {
+			if len(b.Untold) > 0 {
+				lack += " and"
+			}
+			lack += " that " + words.AndMore(b.Unproven, namesSaid) + oneOr(b.Unproven, " isn't known to hold until its copy was",
+				" aren't known to hold until their copies were") + " compared a second time"
 		}
 		why = append(why, words.Said(copies+words.Count(b.ShortStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Short, namesSaid)+lack))
@@ -447,7 +456,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	short, streams := lackingBeside(idle, copies, elsewhere)
 	needs.ShortLikely = likely(copies, streams)
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
-		needs.Untold = untoldOf(copies, streams)
+		needs.Untold, needs.Unproven = whoseOf(copies.Uncompared, streams), whoseOf(copies.Unproven, streams)
 	}
 	needs.Settling = copies.Settling
 	if !needs.nothing() {
@@ -483,15 +492,15 @@ func likely(copies shortcopy.Others, streams []string) bool {
 	return len(streams) > 0 && !slices.ContainsFunc(streams, func(stream string) bool { return !slices.Contains(copies.Likely, stream) })
 }
 
-// untoldOf is the members of whose copies of streams nobody can tell whether they lack messages.
-func untoldOf(copies shortcopy.Others, streams []string) []string {
-	untold := map[string]bool{}
+// whoseOf is the members that copies, by stream, names for any of streams.
+func whoseOf(copies map[string][]string, streams []string) []string {
+	members := map[string]bool{}
 	for _, stream := range streams {
-		for _, member := range copies.Uncompared[stream] {
-			untold[member] = true
+		for _, member := range copies[stream] {
+			members[member] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(untold))
+	return slices.Sorted(maps.Keys(members))
 }
 
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,

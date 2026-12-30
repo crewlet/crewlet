@@ -395,6 +395,7 @@ type comparedQueue struct {
 	elsewhere  []string
 	likely     []string
 	uncompared map[string][]string
+	unproven   map[string][]string
 	settling   []shortcopy.Settling
 	// last is which of this node's own copies, no longer written, may be the last whole ones, and lastNow says it in its
 	// place where that changes beside a node at work.
@@ -427,7 +428,7 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
+		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared, Unproven: q.unproven,
 		Settling: q.settling, Likely: q.likely, Last: q.LastCopies()}, q.fail
 }
 
@@ -552,6 +553,18 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"one, of a stream that a third may hold whole and doesn't say so, and one no longer written here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}, "B": {"node-d"}},
 			stopped: stop(stoppedwrites.Stream, "OTHER")}, waits: `the copy of 1 stream on "node-c" lacks messages that "node-b" doesn't say it holds`},
+		"one, of a mailbox that a third may hold whole and isn't proven to, and one no longer written here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}, "B": {"node-d"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages that "node-b" isn't known to hold until its copy was compared a second time`},
+		"one, of a mailbox that one doesn't say it holds and another isn't proven to, and one no longer written here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}}, unproven: map[string][]string{"A": {"node-d"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")},
+			waits: `the copy of 1 stream on "node-c" lacks messages that "node-b" doesn't say it holds and that "node-d" isn't known to hold ` +
+				"until its copy was compared a second time"},
+		"one, of a mailbox that a third isn't proven to hold, and nothing to mend here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}}},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages`},
 		"one, of a stream that a third doesn't say it holds, and nothing to mend here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}}},
 			waits: `the copy of 1 stream on "node-c" lacks messages`},

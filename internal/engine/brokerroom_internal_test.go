@@ -99,16 +99,17 @@ func TestAServerKeepsATenthOfWhatItMayStoreFree(t *testing.T) {
 // and holds nothing more than one that is known to be whole. What is given up of the copies that were only asked for is nobody's loss.
 //
 // Mutations: go by the leader's copy alone, or by any that is whole; wait for one that can't lead though another is whole; let it go where none
-// is; pass over who doesn't say, or who hasn't opened its copy; ask it of a stream that keeps all it surely has.
+// is; have the work pause for one that is short; pass over who doesn't say, or who hasn't opened its copy; ask it of a stream that keeps all it surely has.
 func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
 	t.Parallel()
 	const (
-		unknown = "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		lacking = "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		unknown = lacking + " (if that goes on, let the work pause for a minute)"
 		away    = " is away, and may hold what the others lack: start it, or remove it for good with `crewlet fleet remove`"
 		stopped = " no longer writes its copy, which may hold what the others lack: restart it with `crewlet fleet restart "
 	)
 	type has = shortcopy.Copy
-	whole, unsure, filled := has{Last: 100, Whole: true}, has{Last: 100}, has{Last: 10}
+	whole, unsure, short, filled := has{Last: 100, Whole: true}, has{Last: 100}, has{Last: 100, Short: true}, has{Last: 10}
 	for name, tc := range map[string]struct {
 		copies  map[string]has // by each server that says
 		off     string
@@ -122,6 +123,7 @@ func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
 		"each of them whole":                                  {copies: map[string]has{"node-a": whole, "node-b": whole, "node-c": whole}},
 		"the leader's not known to be":                        {copies: map[string]has{"node-a": unsure, "node-b": whole, "node-c": whole}, want: "node-a" + unknown},
 		"another's not known to be":                           {copies: map[string]has{"node-a": whole, "node-b": whole, "node-c": unsure}, to: 2, want: "node-c" + unknown},
+		"the leader's known to be short":                      {copies: map[string]has{"node-a": short, "node-b": whole, "node-c": whole}, want: "node-a" + lacking},
 		"none known to be":                                    {copies: map[string]has{"node-a": unsure, "node-b": unsure, "node-c": filled}, want: "node-a" + unknown},
 		"one still being filled":                              {copies: map[string]has{"node-a": whole, "node-b": filled, "node-c": whole}},
 		"one away, and the others whole":                      {copies: map[string]has{"node-a": whole, "node-b": whole}, offline: []string{"node-c"}},
