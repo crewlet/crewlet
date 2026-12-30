@@ -996,8 +996,8 @@ func TestAMemberThatJustStartedMeetsTheOthers(t *testing.T) {
 		}
 		r.itself("S", mail("a", 990), mail("a", 990), mail("b", 990), at)
 	}
-	if _, mine := r.open("S", b, now.Add(time.Hour)); mine || !r.vouches(versus{pair{"S", b}, r.self}) {
-		t.Errorf("once it met every other one it still asks about its own copy: %t, or doesn't vouch", mine)
+	if _, mine := r.open("S", b, now.Add(time.Hour)); mine || r.meetsAll("S") || !r.vouches(versus{pair{"S", b}, r.self}) {
+		t.Errorf("once it met every other one it still asks about its own copy: %t, is still to meet them: %t, or doesn't vouch", mine, r.meetsAll("S"))
 	}
 	r = startedRecord("a")
 	r.own, r.groups["S"] = map[string]streamCopy{"S": with(mail("a", 990), func(c *streamCopy) { c.dropsOnAcks = false })}, ids("a", "b")

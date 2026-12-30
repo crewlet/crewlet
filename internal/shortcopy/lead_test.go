@@ -55,7 +55,7 @@ func calledWhole(r *record) string {
 // leader is there until it has answered, and what was met before it ends where its copy doesn't count as whole. Where a leader
 // can't be named, each member may be it.
 //
-// Mutations: go on with what was met; call a copy whole before the leader has answered; go by the leader's name where a term went by
+// Mutations: go on with what was met; call a copy whole before the leader has answered, or have one vouch for another; go by the leader's name where a term went by
 // unseen, or where the name stays; wait for one that gives no answer; take one that may have been cut down for whole; or wait a
 // minute for the leader's answer.
 func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
@@ -68,15 +68,16 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 		leader  string
 		met     bool
 	}{
-		"it is whole":                              {term: 2, leader: "b", met: true},
-		"it came back from a crash":                {crashed: "b", term: 2, leader: "b"},
-		"it may have been cut down itself":         {cut: "b", term: 2, leader: "b"},
-		"another one did":                          {crashed: "b", term: 1, leader: "c", met: true},
-		"a term went by unseen":                    {crashed: "b", term: 3, leader: "c"},
-		"its name stays though the term moved":     {crashed: "b", term: 2, leader: "c"},
-		"this member itself leads":                 {crashed: "b", term: 2, leader: "a", met: true},
-		"a term went by unseen, and all are whole": {term: 7, leader: "c", met: true},
-		"it gives no answer":                       {silent: "b", term: 2, leader: "b"},
+		"it is whole":                               {term: 2, leader: "b", met: true},
+		"it came back from a crash":                 {crashed: "b", term: 2, leader: "b"},
+		"it may have been cut down itself":          {cut: "b", term: 2, leader: "b"},
+		"another one did":                           {crashed: "b", term: 1, leader: "c", met: true},
+		"a term went by unseen":                     {crashed: "b", term: 3, leader: "c"},
+		"a term went by unseen, and this one leads": {crashed: "b", term: 3, leader: "a"},
+		"its name stays though the term moved":      {crashed: "b", term: 2, leader: "c"},
+		"this member itself leads":                  {crashed: "b", term: 2, leader: "a", met: true},
+		"a term went by unseen, and all are whole":  {term: 7, leader: "c", met: true},
+		"it gives no answer":                        {silent: "b", term: 2, leader: "b"},
 	} {
 		r, at := ledFleet(), noon.Add(relookEvery)
 		if whole := calledWhole(r); whole != "a b c" {
@@ -88,11 +89,13 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 		mine := ledBy(mail("a", 990), tc.term, tc.leader)
 		r.newLeads(copies(mine, false), at)
 		r.heard = map[pair]bool{{"S", idOf("b")}: true, {"S", idOf("c")}: true}
-		if again := r.unheard("", at); again != (tc.term > 1 && tc.leader != "a") {
+		waits := tc.term > 1 && (tc.leader != "a" || tc.term > 2)
+		if again := r.unheard("", at); again != waits {
 			t.Errorf("%s: everyone is asked again at once: %t, want %t", name, again, !again)
 		}
-		if whole := calledWhole(r); tc.term > 1 && tc.leader != "a" && whole != "" {
-			t.Errorf("%s: %q are called whole before the new leader has answered", name, whole)
+		whole, vouches := calledWhole(r), r.vouches(versus{pair{"S", idOf("c")}, idOf("b")})
+		if waits && (whole != "" || vouches) {
+			t.Errorf("%s: %q are called whole before the new leader has answered, and b vouches for c: %t", name, whole, vouches)
 		}
 		for _, after := range []time.Duration{time.Second, freshFor + 2*time.Second} {
 			for _, m := range []string{"b", "c"} {
@@ -117,7 +120,8 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 // A NAME THAT COMES LATER IS JUDGED THEN. A member that votes knows the new term before it knows who won it, and one that has just
 // started knows no leader at first.
 //
-// Mutation: judge a term by the leader that was named before it; or take the first one that is named for one that was there.
+// Mutation: judge a term by the leader that was named before it; take the first one that is named for one that was there; or judge
+// a term whose leader was never named by the next one's.
 func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
 	t.Parallel()
 	for name, first := range map[string]streamCopy{"a vote": ledBy(mail("a", 990), 2, "c"), "a start": ledBy(mail("a", 990), 2, "c")} {
@@ -135,6 +139,16 @@ func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
 		if r.met["S"] {
 			t.Errorf("%s: what was met before stands though the leader came back from a crash", name)
 		}
+	}
+	r, at, mine := ledFleet(), noon.Add(relookEvery), ledBy(mail("a", 990), 2, "a")
+	mine.ledBy = ""
+	r.runs[idOf("b")] = run{crashed: true, began: noon}
+	hearsFrom(r, mine, "b", "2", at)
+	for _, m := range []string{"b", "c"} {
+		hearsFrom(r, ledBy(mine, 3, "a"), m, map[string]string{"b": "2", "c": "1"}[m], at.Add(time.Second))
+	}
+	if r.met["S"] {
+		t.Error("what was met before stands, though one that came back from a crash may have led while no leader was named")
 	}
 }
 
