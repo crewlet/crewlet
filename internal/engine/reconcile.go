@@ -496,9 +496,9 @@ const ProbeReadBudget = configplane.ReconcileInterval / 8
 // decide records a posture for the admission gate and returns it.
 //
 // Every path out of [Reconciler.Posture] goes through here, fail-open
-// included: recording only successful reads would leave a node that shed once
-// and then lost the plane refusing work for the whole outage, on evidence it
-// can no longer check.
+// included, but a read that its caller gave up: recording only successful
+// reads would leave a node that shed once and then lost the plane refusing
+// work for the whole outage, on evidence it can no longer check.
 func (r *Reconciler) decide(p configplane.Posture) configplane.Posture {
 	r.decided.Store(&p)
 	return p
