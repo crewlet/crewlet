@@ -98,10 +98,11 @@ func TestAProgramThatLooksAsTheAgentsIsToldWhoIsOnNow(t *testing.T) {
 		told     string
 		nothing  bool
 	}{
-		{"with one account", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}}, "ada", false},
-		{"with both", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "ada bo", false},
-		{"with one of them off", false, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "bo", false},
-		{"with both off", false, false, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "", true},
+		{"with one account", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}}, "ada", false},
+		{"with both", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "ada bo", false},
+		{"with one of them off", false, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "bo", false},
+		{"with one of them not on there", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}, On: true}}, "bo", false},
+		{"with both off", false, false, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "", true},
 	} {
 		e.epoch.current.Store(withForge(t, e, company(c.ada, c.bo), definition))
 		e.notify.accounts = notify.Accounts{"forge": c.accounts}

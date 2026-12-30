@@ -676,7 +676,7 @@ The package's WebAssembly program, `module.wasm`: a command for WASI preview 1, 
 |---|---|---|
 | `protocol` | *needed* | `1`. Not in a product's file |
 | `reads` | | Requests that change nothing at the vendor though they are no GET, at most 64. A write doesn't belong here: it would go out without anybody being asked. Where the program may only look, it sends these, GET and HEAD |
-| `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on |
+| `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on, each once its account there can be used |
 
 An entry of **`reads`** has an address under its method, without a query. `*` stands for any one part of the path, and `*:search` for any with that verb. Beside it may stand:
 

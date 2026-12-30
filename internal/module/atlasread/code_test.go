@@ -123,7 +123,7 @@ func newForgeRig(t *testing.T) *forgeRig {
 	}
 	r.source = atlasread.Source(c, asker, connection.NewCodeHost(c, connection.CodeHostOptions{Asker: asker, Read: read,
 		Agents: func() ([]deliver.Agent, bool) {
-			return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}}, {Handle: "dev", IDs: []string{"acct-dev"}}}, true
+			return []deliver.Agent{{Handle: "sre", IDs: []string{"acct-sre"}, On: true}, {Handle: "dev", IDs: []string{"acct-dev"}, On: true}}, true
 		}}))
 	return r
 }

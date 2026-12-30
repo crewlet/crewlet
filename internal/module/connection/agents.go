@@ -224,9 +224,13 @@ func (c *Connection) ToFillIn(handle string, read Lookup) string {
 func fillIn(left []*module.Setting) string { return "Fill in its " + words.And(labels(left)) }
 
 // Able are the agents whose accounts there can be used, in the company's order: on, and
-// with an account that this node has read. every is false where another has all it was
-// asked for, and its account could not be read. agents is who each is at the connection,
-// and false until this node has read that.
+// with an account that this node has read and that is on there. every is false where another
+// has all it was asked for, and its account could not be read or was turned off there. agents
+// is who each is at the connection, and false until this node has read that.
+//
+// ONE THAT WAITS FOR A PERSON IS LEFT OUT, though it is known: nothing can be signed as an app
+// that nobody has installed, and what is asked as several agents would fail for them all. It
+// has shown nothing yet, so nothing is missing without it.
 //
 // NOBODY IS USED BEFORE THEN: an agent's approval of its own change, or its report of a
 // check on it, would count as somebody else's.
@@ -241,8 +245,10 @@ func (c *Connection) Able(agents func() ([]deliver.Agent, bool), read Lookup) (w
 		case !c.HasOwn(a.Handle):
 		case len(a.IDs) == 0:
 			every = every && c.ToFillIn(a.Handle, read) != ""
-		default:
+		case a.On:
 			who = append(who, a.Handle)
+		default:
+			every = every && !a.Lost
 		}
 	}
 	return who, every, nil
@@ -550,6 +556,14 @@ func Account(rec seataccess.Record) (ids []string, name string, ok bool) {
 		return nil, "", false
 	}
 	return append([]string{rec.Account.ID}, rec.Account.Also...), rec.Account.Name, true
+}
+
+// On reports whether the account of a ledger record is there and on at the connection called
+// name, as the last sync left it. lost is one that is not, and was once.
+func On(rec seataccess.Record, name string) (on, lost bool) {
+	lane := rec.Lanes[seataccess.Lane(name)]
+	on = rec.Held() && Known(rec) && lane.Observed.Exists && lane.Observed.Enabled
+	return on, !on && lane.Applied != nil && lane.Applied.Enabled
 }
 
 // sealed is each of an agent's fields that something is sealed for.

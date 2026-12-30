@@ -91,7 +91,8 @@ func (e *Engine) accountChanged(ctx context.Context, u coord.SeatAccessUpdate, a
 	e.notify.rebuilding.Lock()
 	defer e.notify.rebuilding.Unlock()
 	before, was := e.notify.accounts[u.Kind][u.Handle]
-	if was == held && before.Name == account.Name && slices.Equal(before.IDs, account.IDs) {
+	if was == held && before.Name == account.Name && before.On == account.On && before.Lost == account.Lost &&
+		slices.Equal(before.IDs, account.IDs) {
 		return
 	}
 	putAccount(e.notify.accounts, u, account, held)
@@ -117,7 +118,8 @@ func signedInAs(u coord.SeatAccessUpdate) (notify.Account, bool, error) {
 		return notify.Account{}, false, err
 	}
 	ids, name, held := connection.Account(rec)
-	return notify.Account{IDs: ids, Name: name}, held, nil
+	on, lost := connection.On(rec, u.Kind)
+	return notify.Account{IDs: ids, Name: name, On: on, Lost: lost}, held, nil
 }
 
 func putAccount(all notify.Accounts, u coord.SeatAccessUpdate, account notify.Account, held bool) {
