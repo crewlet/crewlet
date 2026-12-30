@@ -12,15 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go"
-	natsjs "github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/chatlet"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -604,84 +598,14 @@ func TestTheUnitRoomReconcileWritesOnlyForAnActivatedChatletCompany(t *testing.T
 	}
 }
 
-// A NODE IN MAINTENANCE MODE OPENS NO UNIT ROOM — at boot or on an apply.
+// A START OPENS THE ROOMS ITS COMPANY'S UNITS DECLARE, with no apply after it: a
+// node whose company was activated while it was down has nothing else to open them.
 //
-// The reconcile writes through [Engine.ChatStore], [Engine.writeSide]'s, nil in
-// that mode, which adds nothing to the logs.
-// [TestANodeInMaintenanceModeAppendsNothingToItsLogs] boots unactivated with no
-// units and never reaches a writer, so this boots an activated company with a
-// unit and asks again through an apply.
-//
-// THE CONTROL is the same boot in `normal` opening the room, or a node that
-// never wrote anywhere would pass.
-func TestANodeInMaintenanceModeOpensNoUnitRoom(t *testing.T) {
+// Mutation: give the units their rooms on an apply alone.
+func TestAStartOpensTheRoomsItsUnitsDeclare(t *testing.T) {
 	t.Parallel()
-	doc := strings.Replace(unitRoomChart, "CHAT", "", 1)
-	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeNormal} {
-		t.Run(string(mode), func(t *testing.T) {
-			t.Parallel()
-			e, js := aNodeWithCompanyInMode(t, mode, doc, chartAt)
-			if mode == statelog.ModeNormal {
-				waitUntil(t, 20*time.Second, "the publishing node to open #eng",
-					func() bool { return unitRoomHeld(t, e, "eng") })
-				return
-			}
-			end := lastSeq(t, js, topics.ChatLogStream)
-			if unitRoomHeld(t, e, "eng") {
-				t.Fatalf("a %s-mode boot opened #eng", mode)
-			}
-			cfg, err := config.ParseCompany([]byte(doc))
-			if err != nil {
-				t.Fatalf("parse the company: %v", err)
-			}
-			if _, _, err := e.Apply(t.Context(), cfg, chartAt.Add(time.Minute)); err != nil {
-				t.Fatalf("Apply in %s mode: %v", mode, err)
-			}
-			if unitRoomHeld(t, e, "eng") {
-				t.Errorf("an apply on a %s-mode node opened #eng", mode)
-			}
-			if got := lastSeq(t, js, topics.ChatLogStream); got != end {
-				t.Errorf("the chat log moved from %d to %d on a %s-mode node",
-					end, got, mode)
-			}
-		})
-	}
-}
-
-// aNodeWithCompanyInMode boots a node the way `crewlet run -mode <mode>` does,
-// over this company, activated at activatedAt.
-func aNodeWithCompanyInMode(t *testing.T, mode statelog.MaintenanceMode, doc string,
-	activatedAt time.Time) (*Engine, natsjs.JetStream) {
-
-	t.Helper()
-	b := testBootstrap(t)
-	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	SeedStore(t, &b)
-	cfg, err := config.ParseCompany([]byte(doc))
-	if err != nil {
-		t.Fatalf("parse the company: %v", err)
-	}
-	back, err := OpenBackends(t.Context(), &b, nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	t.Cleanup(func() { back.Close(context.Background()) })
-	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back,
-		Mode: mode, ActivatedAt: activatedAt})
-	if err != nil {
-		t.Fatalf("New in %s mode: %v", mode, err)
-	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
-	q, ok := back.Queue.(interface{ Conn() *nats.Conn })
-	if !ok {
-		t.Fatalf("the stream is %T, not the JetStream backend", back.Queue)
-	}
-	js, err := natsjs.New(q.Conn())
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	return e, js
+	e := newSandboxNode(t, parseCompany(t, strings.Replace(unitRoomChart, "CHAT", "", 1)))
+	waitUntil(t, 20*time.Second, "the node to open #eng", func() bool { return unitRoomHeld(t, e, "eng") })
 }
 
 // unitRoomHeld reports whether this node's rows hold a room named name.

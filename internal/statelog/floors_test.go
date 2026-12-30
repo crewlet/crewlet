@@ -25,7 +25,6 @@ func readerOn(t *testing.T, db *stubStore, d statelog.Domain, waiter statelog.Wa
 	}
 	r, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: d, Spec: specOf(d),
-		Mode:   statelog.ModeNormal,
 		DB:     db,
 		Waiter: waiter,
 		Health: readable(health),

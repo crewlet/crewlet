@@ -169,10 +169,9 @@ func (p heldParks) answer(raw []byte) ([]byte, error) {
 // armHeldParks makes this node an answerer of whether one of its parks holds
 // the inbox of a seat it holds.
 //
-// EVERY NODE SERVES, in every mode, and only the addressed incarnation
-// answers: a seat can be held by a node that holds no maintenance duty, and
-// the duty can be on any node. Armed after the node, whose incarnation a
-// seat's lease names.
+// EVERY NODE SERVES, and only the addressed incarnation answers: a seat can be
+// held by a node that holds no maintenance duty, and the duty can be on any
+// node. Armed after the node, whose incarnation a seat's lease names.
 func (e *Engine) armHeldParks(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil || e.node == nil {
 		return nil

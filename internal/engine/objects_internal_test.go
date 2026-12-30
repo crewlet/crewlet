@@ -273,7 +273,7 @@ func TestTheCollectorRunsWhateverTheCompanysTracker(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, _ := aNodeOf(t, doc, statelog.ModeNormal)
+			e, _ := aRunningNodeOf(t, doc)
 			if e.native.Load() == nil || e.objects == nil {
 				t.Fatal("the premise: a data node that met its company at boot " +
 					"runs its native half and an object store")

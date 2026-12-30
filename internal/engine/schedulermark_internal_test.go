@@ -9,6 +9,14 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 )
 
+// scheduledNativeCompany is [nativeCleanupCompany] whose one seat keeps a
+// schedule: a revision that arms the cron loop wherever it is applied.
+const scheduledNativeCompany = nativeCleanupCompany + `    schedules:
+      - name: standup
+        cron: "30 9 * * *"
+        task: "Post the standup thread"
+`
+
 // A COMPANY THAT STOPS FIRING ITS SCHEDULES LEAVES NO MARK, and one that keeps
 // firing them keeps it. Mutation: leave it, and a node started after they are
 // switched on again records every fire of the time between as missed; drop it on

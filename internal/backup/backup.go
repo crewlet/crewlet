@@ -147,9 +147,8 @@
 // THE OBVIOUS ALTERNATIVE — wait for this node's applier to reach L and read
 // the live rows — lands at some R ≥ L the applier's runs cannot pin, so a file
 // written during the copy and rewritten before R is named by the restore and by
-// neither read; and it needs an applier, which a node in maintenance or seal
-// mode does not run. A node that dialled an external cluster takes no snapshot
-// and has no L, so it carries what its copy names alone (docs/guides/backup.md).
+// neither read. A node that dialled an external cluster takes no snapshot and
+// has no L, so it carries what its copy names alone (docs/guides/backup.md).
 //
 // One residual is stated rather than hidden: a record a restore's applier reads
 // past that rewrote a file is read here as having rewritten it, so an object

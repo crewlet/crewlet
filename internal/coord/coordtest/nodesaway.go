@@ -17,7 +17,7 @@ import (
 // d past h's instant.
 func nodeAway(h *fleetHarness, node string, d time.Duration) coord.NodeAway {
 	return coord.NodeAway{Node: node, Boot: node + ":first", Reason: coord.AwayRestart,
-		State: coord.AwayDraining, Mode: "maintenance", By: "ada", ByKind: iam.ActorHuman,
+		State: coord.AwayDraining, By: "ada", ByKind: iam.ActorHuman,
 		OperatorID: "ada", Since: h.now(), InFlight: 3,
 		Until: fleettime.New(h.now, nil).DeadlineIn(d)}
 }
@@ -95,7 +95,7 @@ var nodesAwayCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		stopped := nodeAway(h, "node-a", time.Minute)
 		stopped.Boot, stopped.Reason, stopped.State = "", coord.AwayStop, coord.AwayStopped
-		stopped.Mode, stopped.InFlight = "", 0
+		stopped.InFlight = 0
 		if _, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{stopped}}); err != nil || !ok {
 			h.t.Fatalf("SetNodesAway = (%v, %v), want the stopped node on it", ok, err)
 		}

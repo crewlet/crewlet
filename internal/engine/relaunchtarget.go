@@ -290,10 +290,9 @@ func (a *answeredRestore) Restores(archive sandbox.SessionArchive) sandbox.Sessi
 // armRelaunchTargets makes this node an answerer for what a relaunch of a seat
 // it holds would be launched on.
 //
-// EVERY NODE SERVES, in every mode and whether or not it serves the API, and
-// only the addressed incarnation answers: a node serving no API can hold a
-// seat, and answering is not publishing. Armed after the node, whose
-// incarnation a seat's lease names.
+// EVERY NODE SERVES, whether or not it serves the API, and only the addressed
+// incarnation answers: a node serving no API can hold a seat. Armed after the
+// node, whose incarnation a seat's lease names.
 func (e *Engine) armRelaunchTargets(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil || e.node == nil {
 		return nil

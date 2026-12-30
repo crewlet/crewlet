@@ -46,13 +46,6 @@ func sizedOn(t *testing.T, e *Engine, roles []string, from config.StoreObjects, 
 		gitlet: slices.Contains(roles, "gitlet")})
 }
 
-// floorsOn is the least memory a seats node of e's keeps its floors on once its
-// files are in objects too, from nodebudget's lines at their floors.
-func floorsOn(t *testing.T, e *Engine, objects config.StoreObjects) int64 {
-	t.Helper()
-	return nodeFloor(t, e.budgetWith(objects))
-}
-
 // nodeFloor is the least memory a seats node whose work is n keeps its floors
 // on, from nodebudget's lines at their floors.
 func nodeFloor(t *testing.T, n nodebudget.Node) int64 {

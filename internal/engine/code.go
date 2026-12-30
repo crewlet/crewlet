@@ -834,8 +834,8 @@ func (e *Engine) newCodeRetentionDuty(store *gitlet.Store, reader *gitlet.Reader
 }
 
 // startCodeRetention arms the code-retention duty on a node whose runtime hosts
-// code and that publishes — the only nodes whose lifecycle store may write
-// ([Engine.writeSide]). One loop a node, claiming the duty each turn.
+// code, the only nodes with a lifecycle store ([Engine.writeSide]). One loop a
+// node, claiming the duty each turn.
 func (e *Engine) startCodeRetention(ctx context.Context, nodeID string, n *native) {
 	store := e.writeSide().code
 	if n == nil || n.codeReader == nil || store == nil {

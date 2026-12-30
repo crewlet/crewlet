@@ -50,7 +50,7 @@ func (n *writeNode) current() *executordomain.Reader {
 		n.t.Fatalf("build the read index: %v", err)
 	}
 	authority, err := statelog.NewReader(statelog.ReaderDeps{Domain: d, Spec: d.Stream(),
-		Mode: statelog.ModeNormal, DB: n.db, Index: index, Waiter: n.waiter,
+		DB: n.db, Index: index, Waiter: n.waiter,
 		Health: func() (statelog.Health, error) {
 			at := n.waiter.Reached()
 			behind, first, floor := uint64(0), uint64(1), uint64(0)

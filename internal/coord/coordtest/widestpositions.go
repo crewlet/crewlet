@@ -760,7 +760,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, Until: until}
 		if i < coord.MaxNodesAway {
-			n.Reason, n.State, n.Mode = coord.AwayRestart, coord.AwayStarting, plain(16)
+			n.Reason, n.State = coord.AwayRestart, coord.AwayStarting
 			n.InFlight, n.Failed, n.Trying, n.Roles = math.MaxInt64, failed, math.MaxInt64, plain(coord.MaxNodeRolesBytes)
 		}
 		away.Nodes[i] = n
