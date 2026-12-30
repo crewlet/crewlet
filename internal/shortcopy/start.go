@@ -358,6 +358,8 @@ type raftLog struct {
 	Term       uint64 `json:"term"`
 	PTerm      uint64 `json:"pterm"`
 	PIndex     uint64 `json:"pindex"`
+	Committed  uint64 `json:"committed"`
+	Applied    uint64 `json:"applied"`
 	CatchingUp bool   `json:"catching_up"`
 }
 
@@ -365,15 +367,15 @@ type raftLog struct {
 // log failed is closed for a moment before.
 func (l raftLog) runs() bool { return l.State != "" && l.State != server.Closed.String() }
 
-// askLog asks whom about group, and logIn reads the answer to that: the group's name, and what the
-// server from says of it. False is an answer to another question, or one that says nothing.
-func askLog(system *nats.Conn, whom, inbox, group string) error {
-	return askServer(system, logsAsked, whom, inbox+logSaid+group,
+// askLog asks whom about group, and logIn reads the answer to that, whose subject has the group's name behind said: the
+// name, and what the server from says of it. False is an answer to another question, or one that says nothing.
+func askLog(system *nats.Conn, whom, inbox, said, group string) error {
+	return askServer(system, logsAsked, whom, inbox+said+group,
 		server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
 }
 
-func logIn(m *nats.Msg) (from server.ServerInfo, group string, log raftLog, ok bool) {
-	_, group, is := strings.Cut(m.Subject, logSaid)
+func logIn(m *nats.Msg, said string) (from server.ServerInfo, group string, log raftLog, ok bool) {
+	_, group, is := strings.Cut(m.Subject, said)
 	var resp struct {
 		Server *server.ServerInfo            `json:"server"`
 		Data   map[string]map[string]raftLog `json:"data"`
@@ -446,7 +448,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 	}
 	for _, k := range short {
 		if err == nil {
-			err = askLog(system, everyServer, in, k.Group)
+			err = askLog(system, everyServer, in, logSaid, k.Group)
 		}
 	}
 	for err == nil && !got.all(self, short) {
@@ -462,7 +464,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 }
 
 func (a answers) take(m *nats.Msg) {
-	if from, group, log, ok := logIn(m); ok {
+	if from, group, log, ok := logIn(m, logSaid); ok {
 		a.logged(idOf(from.Name), group, log)
 		return
 	}
@@ -587,7 +589,7 @@ func (k known) judge(self peerID, before, now answers) found {
 	for _, m := range leader.members {
 		n := noted{Name: now.names[m], Copy: copies[m].fullness(judge(copies[m], leader), copyUnseen)}
 		if n.Copy == copyLacking {
-			n.Lack = lackOf(judge(copies[m], leader), leader)
+			n.Lack = lackOf(judge(copies[m], leader), copies[m], leader)
 		}
 		f.members[m] = n
 	}
@@ -600,18 +602,18 @@ func (k known) judge(self peerID, before, now answers) found {
 // member's log has to go as far as the leader's did at the look before, head, its stream
 // as far as last, and nobody may hold what the leader lacks.
 func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog, now answers) string {
-	copies, full := now.of(k.Stream), map[peerID]fullness{}
+	copies, full, doubted := now.of(k.Stream), map[peerID]fullness{}, map[peerID]bool{}
 	for member, m := range k.Members {
-		full[member] = m.Copy
+		full[member], doubted[member] = m.Copy, m.Lack.Unlikely || member == k.Member
 		if c, v := copies[member], judge(copies[member], k.mine(self)); c.writes == writingStopped || v.missing > 0 {
-			full[member] = c.fullness(v, m.Copy) // It lacks what even this copy held, or stands still.
+			full[member], doubted[member] = c.fullness(v, m.Copy), false // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
 	for _, member := range others { // First what waits for a person ([record.holdsUp]).
 		c, answered := copies[member]
 		_, logged := now.logs[member][k.Group]
-		start, restart := again(copyFirst(member, full, func(other peerID) bool { return copies[other].group != "" }))
+		start, restart := again(copyFirst(member, full, doubted[member], func(other peerID) bool { return copies[other].group != "" }))
 		switch {
 		case now.off[member]:
 			return now.names.member(member) + "'s broker switched its streams off: " + restart
