@@ -27,6 +27,8 @@ var unexportedPaths = map[string]func(Paths) string{
 	"codexRememberIDs":       Paths.codexRememberIDs,
 	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
 	"grokMemoryDir":          Paths.grokMemoryDir,
+	"kept":                   func(p Paths) string { return p.kept("x") },
+	"laid":                   func(p Paths) string { return p.laid("x") },
 	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
 	"memoryLaunchLast":       Paths.memoryLaunchLast,
 	"memoryAnnounced":        Paths.memoryAnnounced,

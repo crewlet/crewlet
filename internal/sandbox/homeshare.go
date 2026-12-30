@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"strings"
 )
 
@@ -20,6 +21,23 @@ func BoxHome(box Sandbox) string {
 		}
 	}
 	return DefaultHome
+}
+
+// RealHome is box's home as the links on the way to it resolve, where that is another path than
+// [BoxHome]'s: a direct box's, whose files this process sees, made below a link. A harness says where
+// it works by this one. "" for every other box.
+func RealHome(box Sandbox) string {
+	switch b := box.(type) {
+	case *HomeFiles:
+		return RealHome(b.Sandbox)
+	case unreachedHome:
+		return RealHome(b.Sandbox)
+	case *directBox:
+		if resolved, err := filepath.EvalSymlinks(BoxHome(b)); err == nil && resolved != BoxHome(b) {
+			return resolved
+		}
+	}
+	return ""
 }
 
 // ThroughHomeFiles is box with its home files reached through the links the

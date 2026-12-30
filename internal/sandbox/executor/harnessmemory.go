@@ -672,10 +672,9 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one " +
 			"linked there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a " +
-			"setting at a time, and text files of any other name, to 1 MiB each; a later run's home may lie elsewhere, " +
-			"so name a file in it by `~` or `$HOME`. Not `plugins/`, a secret, whose file may go with it, what a " +
-			"program fetched there, such as `node_modules`, or a setting that would decide how a run is started: its " +
-			"model, sign-in, permission mode or own tools.",
+			"setting at a time, and text files of any other name, to 1 MiB each. Not `plugins/`, a secret, whose file " +
+			"may go with it, what a program fetched there, such as `node_modules`, or a setting that would decide how " +
+			"a run is started: its model, sign-in, permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -965,10 +964,10 @@ var harnessMemory = map[string]memoryStore{
 		// a field one box changed is its; where both did, the dream's, extraction's
 		// and capacity dream's fields go to the later of each, the rest to the later
 		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
-		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
-		// dream, so the next reads what changed since (read, scheduleDream,
-		// prepareDreamBaseline). Of two dreams at once the first applied's stands
-		// beside the later's meta.json, and the next reads some notes again.
+		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last dream, so
+		// the next reads what changed since (read, scheduleDream, prepareDreamBaseline). Of
+		// two at once the first applied's stands beside the later's meta.json, and the next
+		// reads some notes again, as in a new direct box those that name the home ([Paths.laid]).
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
 			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",

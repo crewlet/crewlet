@@ -98,7 +98,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		if !f.Removed {
 			// SCRUBBED AS A TAKE SCRUBS IT, so what the log keeps of the save and what
 			// the take reads of the same file are one text.
-			content := secrets.written(f.Path, f.Content)
+			content := paths.kept(secrets.written(f.Path, f.Content))
 			change.Captured, change.Digest = &content, executorkeep.FileDigest(content)
 			change.Size, change.Executable = int64(len(content)), f.Executable
 		}
