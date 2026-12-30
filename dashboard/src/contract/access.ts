@@ -373,6 +373,7 @@ type AccessToolState = "builtin" | "waiting" | "off";
 export type AccessLaneStatus =
   | "syncing"
   | "refused"
+  | "trying_again"
   | "changed_at_vendor"
   | "needs_you"
   | "next_sync"

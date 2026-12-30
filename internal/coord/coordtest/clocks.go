@@ -58,7 +58,7 @@ var clockCases = []fleetCase{
 		if err != nil || len(clocks) != 1 || clocks[0].NodeID != "node-2" {
 			h.t.Errorf("the clock rows read %+v, %v, want node-2's alone", clocks, err)
 		}
-		rows, err := peer.Positions(h.ctx)
+		rows, _, err := peer.ReadablePositions(h.ctx)
 		if err != nil || !slices.EqualFunc(rows, []string{"node-1"},
 			func(r coord.NodePositions, id string) bool { return r.NodeID == id }) {
 			h.t.Errorf("the positions read %+v, %v, want node-1's row alone", rows, err)

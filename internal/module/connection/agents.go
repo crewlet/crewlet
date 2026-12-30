@@ -675,7 +675,11 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 		if ok && no.Outcome == module.Down {
 			s.silent++
 		}
-		return out, integration.Because(app+" did not say who the agent is", s.told(err))
+		told := s.told(err)
+		if plain, plainly := errors.AsType[*integration.Plain](told); plainly && plain.Away() {
+			return out, told // it is the vendor's, and no agent's
+		}
+		return out, integration.Because(app+" did not say who the agent is", told)
 	}
 	s.silent = 0
 	refusal := &seataccess.Refusal{Actor: seataccess.ByYou}

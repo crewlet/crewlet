@@ -41,6 +41,20 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// registerNow is the register as whoever asks just now judges it: as a beat does ([stateLog.readRegister]), which alone remembers it.
+func (s *stateLog) registerNow(ctx context.Context) (registerRows, error) {
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
+	if err != nil {
+		return registerRows{}, err
+	}
+	return s.asRegister(rows, s.stillCounted(ctx, unread)), nil
+}
+
+// hidden is the other nodes than self whose rows can't be read.
+func (r registerRows) hidden(self string) []string {
+	return slices.DeleteFunc(slices.Clone(r.unread), func(node string) bool { return node == self })
+}
+
 // asRegister is rows, read beside the rows of unread that can't be, with what each of those last said.
 func (s *stateLog) asRegister(rows []coord.NodePositions, unread []string) registerRows {
 	return registerRows{read: rows, unread: unread, last: s.lastSaid(unread)}

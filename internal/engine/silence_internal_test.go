@@ -288,7 +288,7 @@ func TestAStartIsOverOnTheNodesRowAtOnce(t *testing.T) {
 		starts := func() (row, clock bool) {
 			t.Helper()
 			synctest.Wait()
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			clocks, clocksErr := fleet.Clocks(t.Context())
 			if err != nil || clocksErr != nil || len(rows) != 1 || len(clocks) != 1 {
 				t.Fatalf("the rows are %+v (%v) and %+v (%v), want one of each", rows, err, clocks, clocksErr)

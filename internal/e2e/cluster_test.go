@@ -982,7 +982,7 @@ func claimAFleetTakesAndOffersSnapshots(t *testing.T, c *cluster) {
 	var donors int
 	waitFor(t, "the fleet to publish its snapshots into the position register",
 		func() bool {
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				return false
 			}
@@ -1008,7 +1008,7 @@ func claimAFleetTakesAndOffersSnapshots(t *testing.T, c *cluster) {
 			}
 			return donors >= statelog.SnapshotDonorsRequired
 		}, func() string {
-			rows, err := fleet.Positions(t.Context())
+			rows, _, err := fleet.ReadablePositions(t.Context())
 			if err != nil {
 				return "positions unreadable: " + err.Error()
 			}

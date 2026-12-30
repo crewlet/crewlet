@@ -246,6 +246,148 @@ test("a value in the wrong form is marked once its field is left, and can still 
   await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
 });
 
+// WORDS THAT QUOTE A VALUE QUOTE NONE THAT CAN'T BE ONE: until what is typed is right they
+// say what they said before, and a link waits as it does for an empty box. Mutation: fill
+// them with whatever is typed.
+test("a hint keeps its example, and a link waits, until what is typed is right", () => {
+  const prefix = req({
+    field: "prefix",
+    label: "Start of the usernames",
+    config_path: "modules.cloud.settings.prefix",
+    default: "crewlet",
+    format: "small letters",
+    pattern: "(?:[a-z])+",
+    hint: [
+      { text: "Ada is {prefix}-ada, on " },
+      { text: "their page", url: "https://code.example.com/{prefix}" },
+      { text: "." },
+    ],
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [prefix] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Start of the usernames/);
+  fireEvent.change(box, { target: { value: "Our Bots!" } });
+  expect(document.body.textContent).toContain("Ada is crewlet-ada, on their page.");
+  expect(screen.queryByRole("link", { name: /their page/ })).toBeNull();
+  fireEvent.change(box, { target: { value: "ourbots" } });
+  expect(document.body.textContent).toContain("Ada is ourbots-ada, on ");
+  expect(screen.getByRole("link", { name: /their page/ }).getAttribute("href")).toBe(
+    "https://code.example.com/ourbots",
+  );
+});
+
+// WHAT A PERSON RUNS OR PASTES IS CALLED WHAT ITS ROW IS CALLED, and only a script has a
+// last line to paste. Mutation: say "block", or ask for the last line of a policy.
+test.each([
+  [
+    "sh",
+    "Setup script",
+    "The setup script changed",
+    "You changed Short name. Run the new setup script, then paste its new last line into Trust anchor.",
+  ],
+  [
+    "json",
+    "Trust policy",
+    "The trust policy changed",
+    "You changed Short name. Paste the new trust policy at Acme Cloud, then check Trust anchor.",
+  ],
+])("a change to what a %s text is written from says what to do", (language, label, title, said) => {
+  stubFetch(() => engineJson({ public: { text: "trust", language, live: true } }, 200));
+  const slug = req({ field: "slug", label: "Short name", config_path: "a.slug", connect: true });
+  const key = req({
+    field: "authority",
+    label,
+    kind: "secret",
+    config_path: "a.authority",
+    connect: true,
+    mintable: true,
+    present: true,
+    public: { text: "trust", language, drawn_from: ["slug"], live: true },
+  });
+  const anchor = req({
+    field: "anchor",
+    label: "Trust anchor",
+    config_path: "a.anchor",
+    connect: true,
+    present: true,
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Short name/), { target: { value: "acme" } });
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.getByText(said)).toBeTruthy();
+});
+
+// NOBODY IS SENT TO RUN WHAT ISN'T THERE: with the answer emptied there is no script, and
+// only what it waits for is said. Mutation: say that it changed whether or not there is one.
+test("a script that waits for an answer is not said to have changed", async () => {
+  const script = { text: "trust", language: "sh", drawn_from: ["slug"], live: true };
+  stubFetch((_, init) =>
+    engineJson(
+      String(init?.body).includes('"acme"')
+        ? { public: script }
+        : { needs: "Type the Short name first." },
+      200,
+    ),
+  );
+  const asked = { config_path: "a.slug", connect: true, present: true };
+  const slug = req({ ...asked, field: "slug", label: "Short name", value: "acm" });
+  const key = req({
+    ...asked,
+    field: "authority",
+    label: "Setup script",
+    kind: "secret",
+    mintable: true,
+    public: script,
+  });
+  const anchor = req({
+    ...asked,
+    field: "anchor",
+    label: "Trust anchor",
+    value: "acme:1:anchor/a",
+    printed_by: "authority",
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Acme Cloud",
+          tool: { ...tool, configured: true, requirements: [slug, key, anchor] },
+        },
+      ]}
+      title="Acme Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Short name/);
+  fireEvent.change(box, { target: { value: "" } });
+  await eventually(() => expect(screen.getByText("Type the Short name first.")).toBeTruthy());
+  expect(screen.queryByText("The setup script changed")).toBeNull();
+  fireEvent.change(box, { target: { value: "acme" } });
+  await eventually(() => expect(screen.getByText("The setup script changed")).toBeTruthy());
+  expect(screen.queryByText("Type the Short name first.")).toBeNull();
+});
+
 // A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
 // Save. Mutation: put the mark among the errors that a save left.
 test("a value in the wrong form is not counted among the answers not filled in", () => {

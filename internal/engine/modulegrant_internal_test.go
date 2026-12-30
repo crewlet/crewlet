@@ -839,7 +839,7 @@ func TestAModulesSignInWaitsForItsSetup(t *testing.T) {
 	a, _, _ := clubNodes(t, v)
 	a.epoch.current.Store(revisedWith(t, a, clubInstalled, "integrations:\n  club: {settings: {url: \""+v.srv.URL+"\", client_secret: \"${SECRET}\"}}\n"+
 		"  club_shop: {base: club}\n  club_bar: {base: club}\n", moduletest.Clubs()))
-	for name, first := range map[string]string{"club": "Fill in Client ID and save it, then sign in", "club_shop": "Finish the company's own setup of Acme Club, then sign in"} {
+	for name, first := range map[string]string{"club": "Fill in Client ID and save it, then sign in", "club_shop": "Give the Client ID on Acme Club's page, then sign in"} {
 		_, err := a.StartIntegrationSignIn(t.Context(), integration.Kind(name), signingJane)
 		if no, ok := errors.AsType[*SignInRefusal](err); !ok || no.Status != http.StatusConflict || no.Remedy != first {
 			t.Errorf("%s: it says %v, want %q", name, err, first)

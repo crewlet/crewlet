@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -602,6 +603,10 @@ func (s *session) seen(
 	case seen.Refused != nil:
 		return out, s.refusal(seen.Refused)
 	case seen.Failed != "":
+		run := &host.RunError{Module: s.Module.Name, Reason: host.Failed, Why: seen.Failed}
+		if plain, away := errors.AsType[*integration.Plain](s.plainly(seen.Heard.Fault(run, seen.Failed))); away {
+			return out, plain // it is the vendor's, and no agent's
+		}
 		return out, fmt.Errorf("%s did not say what its account is: %s", app, seen.Failed)
 	}
 	makes := s.Module.Makes()

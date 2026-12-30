@@ -48,6 +48,10 @@ var Languages = []Language{LanguageShell, LanguageJSON, LanguageYAML, LanguageSQ
 // Valid reports whether l is one this build knows.
 func (l Language) Valid() bool { return slices.Contains(Languages, l) }
 
+// Prints reports whether a text in l is a script, which prints the answer as it runs. Any
+// other is pasted at the vendor as it stands, whose pages then show the answer.
+func (l Language) Prints() bool { return l == LanguageShell || l == LanguageSQL }
+
 func (a at) run() *Run {
 	r := &Run{}
 	a.object(keys{
