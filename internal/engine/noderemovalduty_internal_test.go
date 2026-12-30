@@ -1037,12 +1037,13 @@ func TestWhoSeesToTheRemovalsKnowsWhomTheLogsCount(t *testing.T) {
 // A REMOVAL THAT NOBODY TAKES ON SAYS SO ON ITS RECORD, or no alarm would come of it: once the duty was seen free for as long as a claim of it
 // lasts, by one node that leaves the removals to another. What it couldn't read isn't free, and isn't held either.
 //
-// Mutations: say it at once; take a lease that couldn't be read for one that nobody holds, or begin anew after it; say it while another one
+// Mutations: say it at once; take a lease that couldn't be read for one that nobody holds, or begin anew after it; count the time in which the
+// removals themselves couldn't be read; say it while another one
 // holds the duty; go on counting from before that; write over what a node that runs says already, or leave what one says that doesn't run any
 // more; say it of a removal that is over; have a node say it that may never see to them.
 func TestARemovalThatNobodyTakesOnSaysSo(t *testing.T) {
 	t.Parallel()
-	const goes, over, held, unread = "node-c", "node-d", "node-b", "?"
+	const goes, over, held, unread, unlisted = "node-c", "node-d", "node-b", "?", "!"
 	copyOut := copyDeclineReason(t.Context(), nodeRemovalsDecline, func(context.Context, ...string) (string, bool) { return trackerName, true }, nil)
 	says := func(node string) string {
 		return "nobody has taken it on: " + node + " leaves it to another one, since its copy of the " + trackerName + " log is out of service, and " +
@@ -1061,6 +1062,7 @@ func TestARemovalThatNobodyTakesOnSaysSo(t *testing.T) {
 		"another one holds it":                    {looks: []string{held, held, held, held, held}, waits: "room", may: both, want: "room"},
 		"another one held it in between":          {looks: []string{"", "", held, "", "", "", ""}, may: both, at: 7, want: says("node-a")},
 		"the lease can't be read for a while":     {looks: []string{"", "", unread, "", "", ""}, may: both, at: 6, want: says("node-a")},
+		"the removals can't be read for a while":  {looks: []string{"", "", unlisted, unlisted, "", "", ""}, may: both, at: 7, want: says("node-a")},
 		"the lease can't be read":                 {looks: []string{unread, unread, unread, unread, unread}, may: both},
 		"another one that runs says so":           {looks: []string{"", "", "", "", ""}, waits: says("node-b"), may: both, want: says("node-b")},
 		"another one that is gone said so":        {looks: []string{"", "", "", ""}, waits: says("node-b"), may: both[:1], at: 4, want: says("node-a")},
@@ -1081,13 +1083,14 @@ func TestARemovalThatNobodyTakesOnSaysSo(t *testing.T) {
 					}
 					return by, nil
 				}
+				d.records = &unlistedRemovals{fleetStore: records, now: func() bool { return by == unlisted }}
 				asksFor(t, records, func(is *coord.NodeRemoval) { is.Waits = tc.waits }, goes)
 				asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = coord.RemovalOut }, over)
 				was, out := removalOf(t, records, goes), removalOf(t, records, over)
 				wrote := 0
 				for i, holds := range tc.looks {
 					by = holds
-					if next, err := d.look(t.Context()); next != nodeRemovalsLook || (err != nil) != (by == unread) {
+					if next, err := d.look(t.Context()); next != nodeRemovalsLook || (err != nil) != (by == unread || by == unlisted) {
 						t.Fatalf("look %d is answered %v, and the next comes in %s", i+1, err, next)
 					}
 					if is := removalOf(t, records, goes); is.Version != was.Version {
@@ -1104,6 +1107,19 @@ func TestARemovalThatNobodyTakesOnSaysSo(t *testing.T) {
 			})
 		})
 	}
+}
+
+// unlistedRemovals is a coordination store whose removals can't be read while now says so.
+type unlistedRemovals struct {
+	*fleetStore
+	now func() bool
+}
+
+func (u *unlistedRemovals) NodeRemovals(ctx context.Context) ([]coord.NodeRemoval, error) {
+	if u.now() {
+		return nil, errors.New("store unreachable")
+	}
+	return u.fleetStore.NodeRemovals(ctx)
 }
 
 // WHOEVER TAKES THE DUTY HAS THE LAST WORD: what a node writes that found it free goes over nothing that was written since it read the record,

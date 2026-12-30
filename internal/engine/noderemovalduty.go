@@ -155,6 +155,7 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	defer cancel()
 	all, err := removalsInOrder(ctx, d.records)
 	if err != nil {
+		d.free.last = time.Time{}
 		return nodeRemovalsLook, err
 	}
 	held := false
@@ -227,7 +228,7 @@ func (d *nodeRemovalsDuty) saysNobodyDoes(ctx context.Context, all []coord.NodeR
 }
 
 // seenFree is for how long this node saw that nobody held the duty, by this machine's clock: between two looks that both read the lease and
-// found nobody. A look that couldn't read it says nothing, so the time around it isn't counted, and what was counted before stays.
+// found nobody. A look that couldn't read it, or the removals before it, says nothing, so the time around it isn't counted, and what was counted before stays.
 type seenFree struct {
 	last time.Time // the look before, zero where that didn't read it
 	span time.Duration
