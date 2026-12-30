@@ -117,14 +117,14 @@ func (p bootPlane) Activate(ctx context.Context, r coord.ActivationRequest) (coo
 		if err != nil {
 			return coord.Activation{}, err
 		}
-		if err := p.modules.Keep(ctx, company.Modules); err != nil {
+		if err = p.modules.Keep(ctx, company.Modules); err != nil {
 			return coord.Activation{}, err
 		}
 		prior, err := p.running(ctx)
 		if err != nil {
 			return coord.Activation{}, err
 		}
-		if err := configapi.StartConnections(ctx, p.statuses, prior, company); err != nil {
+		if err = configapi.StartConnections(ctx, p.statuses, prior, company); err != nil {
 			return coord.Activation{}, err
 		}
 	}
