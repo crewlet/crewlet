@@ -479,9 +479,11 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 }
 
 // A LOOK THAT FINDS TWO COPIES TO DIFFER GOES ON for ten seconds, whichever of the two held fewer, and asks where in its log each was
-// counted. Nothing else tells whether they are alike, and nobody asks where they never differed.
+// counted. Nothing else tells whether they are alike, and nobody asks where they never differed. ALSO ON A MEMBER THAT STARTED AFTER A
+// CRASH, for as long as it runs: with nobody asking every such look is given up, and leaves its stream in doubt.
 //
-// Mutation: go on for a mailbox alone, or where the other one held fewer; ask for no places; or never leave off, or begin with each look.
+// Mutation: go on for a mailbox alone, or where the other one held fewer; not after a crash; ask for no places; or never leave off, or
+// begin with each look.
 func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 	t.Parallel()
 	for kind, is := range kindsOfStream {
@@ -489,23 +491,29 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 			mine, theirs uint64
 			want         bool
 		}{"alike": {200, 200, false}, "it holds fewer": {200, 190, true}, "this one does": {190, 200, true}} {
-			of := func(member string, msgs uint64) map[string]streamCopy {
-				c := held(member, msgs, 1, 200)
-				if is != nil {
-					is(&c)
+			for _, crashed := range []bool{false, true} {
+				of := func(member string, msgs uint64) map[string]streamCopy {
+					c := held(member, msgs, 1, 200)
+					if is != nil {
+						is(&c)
+					}
+					return copies(c, false)
 				}
-				return copies(c, false)
-			}
-			r, b := recordOf("a"), idOf("b")
-			r.hears(b, "b1", of("b", c.theirs), noon)
-			r.before = of("a", c.mine)
-			r.look(of("a", c.mine), of("b", c.theirs), noon)
-			if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksPlaces(b, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
-				t.Errorf("%s, %s: the look goes on %t, and asks for the places %t, want %t", kind, name, got, asks, c.want)
-			}
-			r.look(of("a", c.mine), of("b", c.theirs), noon.Add(relookEvery)) // The next one finds the same, and begins none.
-			if r.levelling(pair{"S", b}, noon.Add(closeFor)) {
-				t.Errorf("%s, %s: it goes on after %s", kind, name, closeFor)
+				r, b := recordOf("a"), idOf("b")
+				if crashed { // This one's server started after a crash an hour ago, and its copy is proven whole beside b's.
+					r.runs[r.self] = run{server: "a1", crashed: true, began: noon.Add(-time.Hour)}
+					r.proofs[pair{"S", r.self}] = map[peerID]proof{b: {since: noon.Add(-time.Hour), last: noon}}
+				}
+				r.hears(b, "b1", of("b", c.theirs), noon)
+				r.before = of("a", c.mine)
+				r.look(of("a", c.mine), of("b", c.theirs), noon)
+				if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksPlaces(b, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
+					t.Errorf("%s, %s, after a crash %t: the look goes on %t, and asks for the places %t, want %t", kind, name, crashed, got, asks, c.want)
+				}
+				r.look(of("a", c.mine), of("b", c.theirs), noon.Add(relookEvery)) // The next one finds the same, and begins none.
+				if r.levelling(pair{"S", b}, noon.Add(closeFor)) {
+					t.Errorf("%s, %s, after a crash %t: it goes on after %s", kind, name, crashed, closeFor)
+				}
 			}
 		}
 	}
