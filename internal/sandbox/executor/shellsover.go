@@ -89,13 +89,14 @@ if [ -n "$over$said$idled" ]; then printf '{"type":"%s","result":'; %s | tr -d '
 
 // claudeResults is an awk program over the stream's results that ends in end: last is the
 // run's own, at its line, and newest the line of the stream's last. They differ where
-// Claude Code went on to A TURN THAT ASKED ITS MODEL NOTHING, a success of no turns and no
-// words: one it takes on the end of a sub-agent whose report it has handed over already
-// (measured on 2.1.345, 2.1.352 and 2.1.358; none on 2.1.330 or before), and read as the
-// run's result, it took the answer with it.
+// Claude Code went on to A TURN THAT ASKED ITS MODEL NOTHING, a success of no turns: one it
+// takes on the end of a sub-agent whose report it has handed over already (measured on
+// 2.1.345, 2.1.352 and 2.1.358; none on 2.1.330 or before), which has no words, or one a
+// UserPromptSubmit hook refused, on a background command's end say, which has the hook's
+// (2.1.358). Read as the run's result, either took the answer with it.
 func claudeResults(paths Paths, end string) string {
 	return fmt.Sprintf(`awk '/^\{"type":"result"/ || /^\{"[^t].*"type":"result"/ { newest = NR
-      if (at && /"num_turns":0[,}]/ && /"result":""/ && !/"is_error":true/) next
+      if (at && /"num_turns":0[,}]/ && /"subtype":"success"/ && !/"is_error":true/) next
       at = NR; last = $0 }
     END { %s }' %s`, end, shellword.Quote(ClaudeCode{}.Output(paths).Stdout))
 }
