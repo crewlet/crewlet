@@ -1027,30 +1027,30 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 // putBack comes first wherever a node whose database was replaced is asked for a flag. BY A BACKUP TOO: rows
 // that stood in the generation the log goes on in read on in it, with nothing to answer.
 //
-// IT LOSES NOTHING ONLY WHERE THESE ROWS HOLD NOTHING THAT THE LOG DOESN'T: they have no tail of their own ([ReanchorInputs.OwnTail])
-// and are of this very log. The replaced one can be the one without it, as where this node had taken another's snapshot, and an older
-// copy of its database came after that. NOBODY ELSE SAYS IT, or one of the answers promises what isn't so.
+// NEVER THAT IT LOSES NOTHING. The present database holds the rows of every log, and this answer is about one: another's may have a tail
+// that its log lost and the replaced one lacks. Of this log too it can be the one without it, as where this node had taken another's
+// snapshot, and an older copy of its database came after that. NOBODY ELSE SAYS IT, or one of the answers promises what isn't so.
 func (in ReanchorInputs) putBack() string {
 	return "If you still have the replaced database, " + in.back("that one") + ". If you don't have it, do the same with this node's " +
 		"newest backup, which can hold more than the rows it has now"
 }
 
-// back is the step of [ReanchorInputs.putBack] for the database that which names. THE PRESENT ONE IS KEPT where only it may hold
-// something, and put back in turn: the node then asks what it asks now.
+// back is the step of [ReanchorInputs.putBack] for the database that which names, naming this log's own tail where these rows have one.
 func (in ReanchorInputs) back(which string) string {
-	switch {
-	case in.OwnTail != nil:
-		return keptAside(which, in.OwnTail.String()+", which the log lost and the moved one holds")
-	case !in.KeyedTo.IsZero() && IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) != StreamSame: // nothing they applied is on it
-		return keptAside(which, "records that only the moved one holds")
+	if in.OwnTail != nil {
+		return keptAside(which, in.OwnTail.String()+", which the log lost and the moved one holds, or records of another log")
 	}
-	return "stop this node, put " + which + " back and start it again, which loses nothing"
+	return keptAside(which, onlyMoved)
 }
 
-// keptAside is the step where the present database may be the only one that holds lacks.
+// onlyMoved is what nobody can name of the database that is moved aside.
+const onlyMoved = "records that only the moved one holds, of this log or another"
+
+// keptAside is the step that puts which in the place of the present database. THE PRESENT ONE IS KEPT, and put back in turn where it
+// alone holds lacks: the node then asks what it asks now.
 func keptAside(which, lacks string) string {
-	return "stop this node, " + MoveAside + ", put " + which + " back and start it again. KEEP WHAT YOU MOVED: the one put back may lack " +
-		lacks + ". If it does, put the moved one back the same way"
+	return "stop this node, " + MoveAside + ", put " + which + " back and start it again. KEEP WHAT YOU MOVED, which holds the rows of " +
+		"every log: the one put back may lack " + lacks + ". If it does, put the moved one back the same way"
 }
 
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless

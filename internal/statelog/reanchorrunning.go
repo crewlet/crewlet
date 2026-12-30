@@ -609,7 +609,7 @@ func (in ReanchorInputs) pastRunning() error {
 	}
 	way := "Run the verb without a flag: its answer says how what both hold is kept"
 	if len(gives) > 0 {
-		way = fmt.Sprintf("This node takes a snapshot of %s by itself, which loses nothing, so there's nothing to re-anchor here",
+		way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here",
 			words.And(gives))
 		if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 			way = fmt.Sprintf("This node's rows hold %s, which %s may lack, so it takes no snapshot of theirs by itself. Run the verb "+

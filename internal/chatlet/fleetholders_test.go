@@ -1301,7 +1301,7 @@ func TestNoLossIsOfferedWhileANodeServesThatHasItAll(t *testing.T) {
 		if strings.Contains(said, choice) || strings.Contains(said, "gives up") || strings.Contains(said, "flag") {
 			w.fails("b serves and has it all, and c is told what to lose: %s", said)
 		}
-		c.staysOutBeside(`This node takes a snapshot of "b" by itself, which loses nothing`)
+		c.staysOutBeside(`This node takes a snapshot of "b" by itself, so there's nothing to re-anchor here`)
 		return w, a, b, c
 	}
 	for name, older := range map[string]bool{"an empty database": false, "an older copy, which can evict nobody": true} {
@@ -1569,7 +1569,7 @@ func TestALossBetweenTwoCopiesIsCountedWhole(t *testing.T) {
 func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 	t.Parallel()
 	const two = "2 records up to record 5 of generation 0"
-	const kept = " back and start it again. KEEP WHAT YOU MOVED: the one put back may lack "
+	const kept = " back and start it again. KEEP WHAT YOU MOVED, which holds the rows of every log: the one put back may lack "
 	const unshown, putBack = "Nothing shows whether its database was replaced too. If it was, stop this node, " + statelog.MoveAside +
 		", put the replaced one" + kept, "If you still have the replaced database, stop this node, " + statelog.MoveAside + ", put that one" + kept
 	// Its database is replaced by a copy without room-10 as when says: before the readmission, after it, or never.
@@ -1910,11 +1910,64 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 			}
 			b.replaced(older)
 			said := b.asksUnflagged()
-			if b.says(said, "KEEP WHAT YOU MOVED: the one put back may lack "+tc.lacks); strings.Contains(said, "loses nothing") {
+			if b.says(said, "KEEP WHAT YOU MOVED, which holds the rows of every log: the one put back may lack "+tc.lacks); strings.Contains(said, "loses nothing") {
 				w.fails("b, whose rows alone hold room-9 and room-10, is told that another database loses nothing: %s", said)
 			}
 			b.putsBack(tc.lacks, 9, 10)
 		})
+	}
+}
+
+// NOR DOES THE ANSWER PROMISE THAT WHERE THE LOG SHOWS NO TAIL. b's own reanchor brought rooms 9 and 10 along, which a restore had taken,
+// and somebody gave them up later with the flag, over an empty database. A backup brings them back, and these rows end on the log. The
+// replaced database lacks both.
+//
+// Mutation: say that putting it back loses nothing where these rows have no tail.
+func TestRowsGivenUpAndBackAgainAreKeptAside(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "b")
+	b := w.nodes[0]
+	for room := 1; room <= 3; room++ {
+		b.opensRoom(room)
+	}
+	b.sync()
+	restores := func(rooms ...int) {
+		keep := len(w.log.recs)
+		for _, room := range rooms {
+			b.opensRoom(room)
+		}
+		b.sync()
+		w.restored(keep)
+		b.build()
+		b.sync()
+	}
+	restores(9, 10)
+	b.goesOn(false)
+	b.opensRoom(11)
+	b.sync()
+	backup := b.copied()
+	b.replaced(nil)
+	b.goesOn(true)
+	b.opensRoom(13)
+	b.sync()
+	restores(14)
+	had := func() bool { return slices.Contains(b.rooms(), "room-9") && slices.Contains(b.rooms(), "room-10") }
+	if had() {
+		w.fails("the premise: b holds rooms 9 and 10 still, which were given up")
+	}
+	b.replaced(backup)
+	said := b.asksUnflagged()
+	if !had() || w.facts.OwnTail != nil {
+		w.fails("the premise: the backup holds %q and ends at %v, want rooms 9 and 10, and no tail", b.rooms(), w.facts.OwnTail)
+	}
+	if b.says(said, "KEEP WHAT YOU MOVED"); strings.Contains(said, "loses nothing") {
+		w.fails("b, whose rows hold two rooms that the replaced database lacks, is told that it loses nothing: %s", said)
+	}
+	if b.replaced(b.was); had() {
+		w.fails("the premise: the replaced database holds both rooms")
+	}
+	if b.replaced(b.was); !had() {
+		w.fails("the moved database is put back, and holds %q", b.rooms())
 	}
 }
 
@@ -1978,7 +2031,7 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 			b.replaced(nil)
 			said := b.asksUnflagged()
 			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database, put back, keeps it",
-				"stop this node, put that one back and start it again, which loses nothing") // b's database is empty
+				"KEEP WHAT YOU MOVED") // though b's database is empty: it can't tell of the other logs
 			if strings.Contains(said, "once it has read on") {
 				w.fails("b is sent to wait for a, which never reads on: %s", said)
 			}

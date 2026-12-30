@@ -36,7 +36,7 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 		texts[fmt.Sprintf("the question about records left out, on a log from %d on", first)] = ReanchorInputs{FirstSeq: first}.orKeep("a backup")
 	}
 	named := 0
-	kept := keptAside("that one", "records that only the moved one holds")
+	kept := keptAside("that one", onlyMoved)
 	for where, text := range texts {
 		text = strings.ReplaceAll(text, kept, "")
 		if strings.Contains(text, MoveAside) && !strings.Contains(text, AsksOnce) {
@@ -61,10 +61,10 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 	}
 }
 
-// WHERE A DATABASE IS PUT BACK, ONE FUNCTION SAYS WHETHER THAT LOSES NOTHING: the present one may be the only one that holds a record,
-// and an answer with words of its own doesn't ask.
+// WHERE A DATABASE IS PUT BACK, ONE FUNCTION SAYS IT, and that the present one is kept: it may be the only one that holds a record. AND NO
+// ANSWER SAYS THAT ANYTHING LOSES NOTHING: a node's rows of every log are one database, and an answer speaks of one log.
 //
-// Mutations: say it in an answer's own words; say in [waysOn] that it loses nothing.
+// Mutations: say it in an answer's own words; say that it loses nothing, or that another's snapshot does.
 func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
@@ -82,7 +82,11 @@ func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 			t.Fatalf("parse %s: %v", entry.Name(), err)
 		}
 		for _, decl := range file.Decls {
-			if putsBack.MatchString(literalsOf(t, decl)) {
+			literals := literalsOf(t, decl)
+			if strings.Contains(literals, "loses nothing") {
+				t.Errorf("%s says that something loses nothing, which no answer about one log can know", entry.Name())
+			}
+			if putsBack.MatchString(literals) {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok {
 					t.Errorf("%s says in a constant or a variable to put a database back, not by keptAside", entry.Name())
@@ -93,7 +97,7 @@ func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 		}
 	}
 	slices.Sort(says)
-	if want := []string{"back", "keptAside"}; !slices.Equal(says, want) {
+	if want := []string{"keptAside"}; !slices.Equal(says, want) {
 		t.Errorf("%q say to put a database back and start the node, want %q alone", says, want)
 	}
 }
