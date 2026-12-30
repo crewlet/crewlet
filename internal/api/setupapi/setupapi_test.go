@@ -2178,8 +2178,10 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 				if route == "check" {
 					s.setup.ChecksEnded()
 					state, _ := status.get("desk")
-					if away := c.status == http.StatusBadGateway; state.LastError != c.err.Error() ||
-						state.LastProblem != integration.Problem(c.err) || state.Unreached != away {
+					// An app that answers with an error of its own is a 502 too, and was reached.
+					plain, _ := errors.AsType[*integration.Plain](c.err)
+					if silent := plain != nil && plain.Unreached; state.LastError != c.err.Error() ||
+						state.LastProblem != integration.Problem(c.err) || state.Unreached != silent {
 						t.Errorf("the status says %+v of %v", state, c.err)
 					}
 					return
