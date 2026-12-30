@@ -288,6 +288,9 @@ type stateLog struct {
 
 	// against is which eviction of a peer its row spoke against, as it last read.
 	against statelog.SpokeAgainst
+	// evictionsSaid is what a removal's last look couldn't read of that, as it was logged ([Engine.standingEvictions]).
+	evictionsRead sync.Mutex
+	evictionsSaid string
 
 	// lostEmail is what the log of emails lost, and whether this node writes it (lostemail.go).
 	lostEmail lostEmail
@@ -1865,7 +1868,7 @@ func (e *Engine) readMoreOf(ctx context.Context, rows []coord.NodePositions, ids
 	if err != nil {
 		return nil
 	}
-	return s.ReadMore(ctx, rows, e.readEvictions(ctx), ids)
+	return s.ReadMore(ctx, rows, e.standingEvictions(ctx, s, ids), ids)
 }
 
 // holdersOfData is [stateLog.Holders], and the one answer that nobody can tell on a node that keeps no state logs.
