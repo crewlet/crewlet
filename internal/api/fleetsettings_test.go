@@ -107,7 +107,7 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 		t.Errorf("a store that was read is said to be unread: %v", body["fleet_error"])
 	}
 	if want := map[string]any{"in": "nats", "also": []any{}, "next": "", "given_up": []any{}, "count": nil, "met": false, "since": nil,
-		"waits": "node-c is away", "goes_by": false, "pass": nil}; !reflect.DeepEqual(body["files"], want) {
+		"waits": "node-c is away", "goes_by": false, "pass": nil, "emptying": nil}; !reflect.DeepEqual(body["files"], want) {
 		t.Errorf("where the company's files are is answered as %v, want %v", body["files"], want)
 	}
 	if want := map[string]any{

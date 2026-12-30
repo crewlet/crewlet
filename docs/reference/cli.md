@@ -2123,7 +2123,7 @@ crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
-**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for and what they left behind, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
 
 ## `crewlet fleet set`
 
