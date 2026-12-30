@@ -633,12 +633,13 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bo
 
 // outside reports whether o's writer holds no seat, person or credential of
 // the company: no record of its own nor the engine's and no run of the seat's,
-// writing as nobody, its actor resolved to no handle or login. BY THE ACTOR
+// writing as nobody, its actor resolved to no seat, handle or login. BY THE ACTOR
 // ALONE: the words' label is their author's ([notify.SalientLabel]), who may be
 // a colleague quoted by an account the company does not hold, and it fences the
-// words, never this.
+// words, never this. Nor by whom the words are for: a colleague who speaks in a
+// meet for a stranger is a colleague.
 func (o wakeOrigin) outside(seat string) bool {
-	return !o.self && !o.engine && !o.ownRun && !ofCompany(o.as(seat)) && o.login == "" &&
+	return !o.self && !o.engine && !o.ownRun && !ofCompany(o.as(seat)) && o.requester == "" && o.login == "" &&
 		o.sender.Handle == "" && o.sender.Login == ""
 }
 
