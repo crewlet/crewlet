@@ -5747,11 +5747,11 @@ A body is exactly **one JSON object** (a second value after it is
 `400 invalid_body`), and its numbers reach the tool exactly as written: an integer
 past 2^53 (a vendor's 19-digit id, a whole-number custom-field value) is never
 rounded. Where a route takes a version, an `If-Match` header supplies it as the
-number you read, and one that names no version (`"three"`, a negative, or a
-number of 2^63 or more) is `400 invalid_body`; a body that names the same
-argument must name the same version as the tool reads it (`3`, `3.0` and `"3"`
-are one version), and anything else (another version, a fraction, a negative,
-text that spells no whole number) is `400 invalid_body`.
+number you read, and one that names no version (`""`, `"0"`, `"three"`, `*`, a
+negative, or a number of 2^63 or more) is `400 bad_if_match`; a body that names
+the same argument must name the same version as the tool reads it (`3`, `3.0` and
+`"3"` are one version), and anything else (another version, a fraction, a
+negative, text that spells no whole number) is `400 invalid_body`.
 
 Every route is **guarded**, reads and writes alike, and the half the company
 does not run is **absent** rather than refusing: a company whose
@@ -5816,6 +5816,7 @@ Through the **one mapping** the act route answers with, read from the refusal's 
 | `200` | | The write was **applied** on this node, so the next read here sees it | the tool's own receipt without its `warnings` (written for a model), its `outcome`, `position` and `op_id`, and its `caveats` in a person's words, always a list |
 | `202` | | The write is **pending**: durable, not yet applied on this node | the same, and the `position` to read at |
 | `400` | `invalid_body` | The body is malformed, names a different object than the path, or carries an argument the tool does not declare | the undeclared arguments in `fields` |
+| `400` | `bad_if_match` | `If-Match` is not a version | `detail` |
 | `401` | `invalid_token` | Nobody presented a credential | |
 | `403` | `unauthorized` / `step_up_required` | The authority table refused, or the verb needs a fresher proof | `reason` and `grants` (or the window), and the verb in `action` where the route decided it itself |
 | `403` | `forbidden` | The domain forbids this caller the gesture, such as rewriting somebody else's remark | `detail` in a person's words, where the refusal has them |

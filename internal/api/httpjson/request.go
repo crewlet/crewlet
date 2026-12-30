@@ -34,11 +34,12 @@ func Flag(w http.ResponseWriter, r *http.Request, name, hint string) (set, ok bo
 
 // IfMatch reads the version If-Match carries, as an ETag of ours does (`"7"`), for a
 // write that asks for one: `428` where none was sent and `400` for what is no version,
-// `*` and `"0"` among it, both [CodeBadIfMatch] with detail, which says what version the
-// write goes by. ok is false once the request is answered.
+// both [CodeBadIfMatch] with detail, which says what version the write goes by. `*` is
+// none, nor is `"0"`, which a writer takes for no version at all, nor a number past an
+// int, as which a tool reads it. ok is false once the request is answered.
 func IfMatch(w http.ResponseWriter, r *http.Request, detail string) (version uint64, ok bool) {
 	raw := strings.TrimSpace(r.Header.Get("If-Match"))
-	version, err := strconv.ParseUint(strings.Trim(raw, `"`), 10, 64)
+	version, err := strconv.ParseUint(strings.Trim(raw, `"`), 10, strconv.IntSize-1)
 	if err == nil && version > 0 {
 		return version, true
 	}
