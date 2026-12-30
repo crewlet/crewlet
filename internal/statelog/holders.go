@@ -481,8 +481,8 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 const putBackKept = ": put it back, and keep the present one."
 
 // leftOf is what is left to do about nodes where none can readmit them: whoever can read on counts again by itself, and replaced is
-// what keeps the rest. WHERE THE TRIM'S ROW LEAVES THAT OPEN, the answer says so. THE REST IS SAID ONCE, OF ALL OF THEM: what one that
-// can't read on holds, another that can may hold too.
+// what keeps the rest. WHERE THE TRIM'S ROW LEAVES THAT OPEN, the answer says so. THE REST IS SAID OF ALL OF THEM, whoever is asked
+// about here: what one that can't read on holds, another that can may hold too.
 func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 	var on, untold, unread []string
 	var cause error
@@ -499,6 +499,9 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 		}
 	}
 	if len(on)+len(unread) == 0 {
+		if len(in.ReadOn) > 0 {
+			return "what no node that reads on holds, " + replaced + " keeps" + putBackKept
+		}
 		return replaced + " keeps it" + putBackKept
 	}
 	var left string
@@ -556,7 +559,7 @@ func (in ReanchorInputs) readOn(ctx context.Context, places LogPlaces) (on []Rea
 		}
 		check, _, judgeErr := compareRecord(ctx, places.Log, Checkpoint{
 			At:      Position{Stream: in.Stream, Generation: row.Held.Generation, Seq: row.Held.Seq},
-			KeyedTo: row.Held.StreamCreatedAt, StoredAt: row.Held.StoredAt,
+			KeyedTo: row.Held.StreamCreatedAt, StoredAt: row.Held.StoredAt, Opener: row.Opener,
 		}, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, asked)
 		if judgeErr != nil && reads.Unread == nil {
 			return nil, fmt.Errorf("statelog: read whether %s can read on: %w", row.Node, judgeErr)

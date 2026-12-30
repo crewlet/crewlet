@@ -2117,9 +2117,10 @@ func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 
 // OF TWO EVICTED NODES THE ANSWER SAYS ONCE WHAT ONLY THE REPLACED DATABASE KEEPS: what neither holds that reads on. a ends where the
 // trim did, and c one record below it, which never reads on, or one above. Whatever c holds in the first case, a holds too, and what a
-// may lack in the second, c holds. b then takes a snapshot from the one that the answer named, and has it all.
+// may lack in the second, c holds. b then takes a snapshot from the one that the answer named, and has it all. WHERE C RUNS, stopped
+// where it is, the answer speaks of each by itself, and says of neither that only the replaced database keeps what it holds.
 //
-// Mutation: say of one of the two that only the replaced database keeps what it holds.
+// Mutations: say that of one of the two; go by the nodes that a sentence is about alone.
 func TestOfTwoEvictedNodesTheAnswerSaysOnceWhatNeitherKeeps(t *testing.T) {
 	t.Parallel()
 	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
@@ -2128,13 +2129,16 @@ func TestOfTwoEvictedNodesTheAnswerSaysOnceWhatNeitherKeeps(t *testing.T) {
 		above, silent, down bool // where c ends, and what the trim's row says
 		waits               string
 		says, not           []string
+		runs                string // which of the two, its row as it was. Of a, b would take a snapshot
 	}{
-		"c below, the trim's row names a's record": {false, false, false, `"a"`, nil, []string{lack, unknown}},
-		"c below, it doesn't say which":            {false, true, false, `"a"`, []string{lack}, []string{unknown}},
-		"c below, it can't be read":                {false, false, true, "", []string{unknown}, []string{lack}},
-		"c above, the trim's row names a's record": {true, false, false, `"a" or "c"`, nil, []string{lack, unknown}},
-		"c above, it doesn't say which":            {true, true, false, `"a" or "c"`, []string{lack}, []string{unknown}},
-		"c above, it can't be read":                {true, false, true, `"c"`, []string{unknown}, []string{lack}},
+		"c below, the trim's row names a's record": {false, false, false, `"a"`, nil, []string{lack, unknown}, ""},
+		"c below, it doesn't say which":            {false, true, false, `"a"`, []string{lack}, []string{unknown}, ""},
+		"c below, it can't be read":                {false, false, true, "", []string{unknown}, []string{lack}, ""},
+		"c above, the trim's row names a's record": {true, false, false, `"a" or "c"`, nil, []string{lack, unknown}, ""},
+		"c above, it doesn't say which":            {true, true, false, `"a" or "c"`, []string{lack}, []string{unknown}, ""},
+		"c above, it can't be read":                {true, false, true, `"c"`, []string{unknown}, []string{lack}, ""},
+		"c below and running": {false, false, false, `"a"`, []string{`Evicted and running: "c"`, "what no node that reads on holds"},
+			[]string{lack, unknown}, "c"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2172,12 +2176,15 @@ func TestOfTwoEvictedNodesTheAnswerSaysOnceWhatNeitherKeeps(t *testing.T) {
 			w.trimmedTo(a.stands().seq + 1)
 			b.replaced(nil)
 			w.floorDown = tc.down
+			if tc.runs != "" {
+				w.onlyRuns("b", tc.runs)
+			}
 			said := b.asksUnflagged()
 			if b.says(said, append(tc.says, rest)...); tc.waits != "" {
 				b.says(said, "re-run a minute after "+tc.waits+" started")
 			}
-			if strings.Count(said, "keep the present one") != 1 {
-				w.fails("b is told more than once what only the replaced database keeps: %s", said)
+			if tc.runs == "" && strings.Count(said, "keep the present one") != 1 || strings.Contains(said, "replaced database keeps it") {
+				w.fails("b is told more than once what only the replaced database keeps, or of one of the two alone: %s", said)
 			}
 			for _, not := range tc.not {
 				if strings.Contains(said, not) {
@@ -2198,6 +2205,72 @@ func TestOfTwoEvictedNodesTheAnswerSaysOnceWhatNeitherKeeps(t *testing.T) {
 			w.holdsRooms(b, 1, 2, 3, 5, 6, 7, 11, 12, 13)
 		})
 	}
+}
+
+// NOR IS ONE WAITED FOR WHOSE OWN REANCHOR THE LOG LOST before it read that record. The log came back twice from one copy, and the
+// register with it. So a and b each opened generation 1, with records of their own in one place. a's rows end below that, at a record
+// that both hold. It is evicted and stopped, and once started it doesn't follow the log.
+//
+// Mutation: judge a by the record that its rows end at alone.
+func TestAnEvictedNodeWhoseReanchorTheLogLostIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	for room := 1; room <= 3; room++ {
+		a.opensRoom(room)
+	}
+	a.sync()
+	b.sync()
+	keep := len(w.log.recs)
+	a.opensRoom(4)
+	a.sync()
+	b.sync()
+	w.restored(keep)
+	for _, n := range w.nodes {
+		n.build()
+		n.sync()
+	}
+	a.goesOnUnread()
+	a.publish()
+	w.quiet["a"] = true
+	w.onlyRuns("b")
+	w.restored(keep)
+	delete(w.register, "a")
+	b.build()
+	b.sync()
+	b.goesOn(true)
+	delete(w.quiet, "a") // a runs for a while, stopped where it is
+	a.build()
+	a.sync()
+	a.publish()
+	w.quiet["a"] = true
+	own := w.register["a"].opener
+	if there := w.log.recs[max(own.Seq, 1)-1]; own.Seq == 0 || a.up() || a.stands().gen != b.stands().gen || a.stands().seq >= own.Seq ||
+		!strings.HasPrefix(there.subject, openerSubject) || statelog.SameRecord(own.StoredAt, there.at) {
+		w.fails("the premise: a, which follows the log: %v, stands at %+v by its reanchor at %+v, and the log has %s stored at %s there; want b's",
+			a.up(), a.stands(), own, there.subject, there.at)
+	}
+	b.takes("a", false)
+	for room := 11; room <= 13; room++ {
+		b.opensRoom(room)
+	}
+	b.sync()
+	w.trimmedTo(a.stands().seq + 1)
+	b.replaced(nil)
+	said := b.asksUnflagged()
+	b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database keeps it: put it back, and keep the present one")
+	if strings.Contains(said, "once it has read on it counts again") {
+		w.fails("b is told to wait for a, which never reads on: %s", said)
+	}
+	delete(w.quiet, "a")
+	w.onlyRuns("a", "b")
+	a.build()
+	if a.sync(); a.up() {
+		w.fails("a goes on over a log that lost the record its rows go by")
+	}
+	b.replaced(b.was)
+	b.sync()
+	w.holdsRooms(b, 1, 2, 3, 11, 12, 13)
 }
 
 // AN EVICTED NODE THAT MAY HOLD WHAT THESE ROWS LACK IS NAMED, with its readmission: whether it was seen in the generation these rows
