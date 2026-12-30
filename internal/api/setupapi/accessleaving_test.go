@@ -4,8 +4,10 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -116,6 +118,50 @@ func TestOnlyTheCompanysFormIsSavedDuringADisconnect(t *testing.T) {
 	}
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", deskRotate, nil); res.Code != http.StatusCreated {
 		t.Errorf("the company's form answers %d %s", res.Code, res.Body)
+	}
+}
+
+// NOR DOES ITS FORM TURN AN AGENT ON that is off, whether the document says so or has nothing of
+// it: its token goes to nobody and is not kept, and the same save is taken once the disconnect is
+// over.
+//
+// Mutation: refuse only an agent that is on, or have the vendor judge the token first.
+func TestNoAgentIsTurnedOnByItsFormDuringADisconnect(t *testing.T) {
+	t.Parallel()
+	for name, handle := range map[string]string{"turned off": "sre-lead", "never turned on": "cto"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := staffedBy(t, levelledDigest, "false")
+			var asked atomic.Int32
+			s.answersAt(t, func(token string) string {
+				if token != "pat-read" {
+					return ""
+				}
+				asked.Add(1)
+				return `{"id": "U1", "role": "read"}`
+			})
+			s.leaves(t, "desk")
+			before, sealed := s.active(t).ID, "MODULE_DESK__TOKEN__"+strings.ToUpper(strings.ReplaceAll(handle, "-", "_"))
+			save := func() *httptest.ResponseRecorder {
+				return s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+					`{"seat": "`+handle+`", "values": {"token": "pat-read"}}`, nil)
+			}
+			res := save()
+			_, kept := s.vault.get(sealed)
+			if !saysLeaving(t, res.Code, decode(t, res), "Acme Desk") || s.active(t).ID != before || kept {
+				t.Errorf("its form answers %d %s, and its token is kept: %v", res.Code, res.Body, kept)
+			}
+			if n := asked.Load(); n != 0 {
+				t.Errorf("the vendor was asked %d times about a token that cannot be saved", n)
+			}
+			if err := s.status.ForgetIntegration(t.Context(), "desk"); err != nil {
+				t.Fatal(err)
+			}
+			res = save()
+			if _, kept := s.vault.get(sealed); res.Code != http.StatusCreated || asked.Load() == 0 || !kept {
+				t.Errorf("once it is over its form answers %d %s, and its token is kept: %v", res.Code, res.Body, kept)
+			}
+		})
 	}
 }
 

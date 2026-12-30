@@ -364,10 +364,21 @@ test("a search finds an app by what its category is looked for by", () => {
     found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
   expect(said("tickets")).toEqual(["forge", "desk", "suite"]);
   for (const words of ["wiki", "documents"]) expect(said(words)).toEqual(["suite: Suite Papers"]);
-  for (const words of ["repository", "repositories", "repo", "pull request"]) {
+  for (const words of ["repository", "repositories", "repo", "pull request", "ci", "pipeline"]) {
     expect(said(words)).toEqual(["forge"]);
   }
-  for (const words of ["kubernetes", "dns", "domain", "database", "website", "hosting"]) {
+  // ISSUES ARE WORKED ON WHERE THE CODE IS, as they are in a tracker.
+  expect(said("issues")).toEqual(["desk", "suite", "forge"]);
+  for (const words of [
+    "kubernetes",
+    "dns",
+    "domain",
+    "database",
+    "website",
+    "hosting",
+    "cdn",
+    "firewall",
+  ]) {
     expect(said(words)).toEqual(["rack"]);
   }
   expect(said("suite wiki")).toEqual(["suite: Suite Papers"]);
