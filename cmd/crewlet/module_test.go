@@ -128,6 +128,15 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 	}
 }
 
+func TestAnAddressToAddMayEndWithADigest(t *testing.T) {
+	t.Parallel()
+	const pinned = "ghcr.io/acme/tracker:1.4.0@" + trackerDigest
+	n := &moduleNode{offer: offeredTracker()}
+	if _, err := moduleCmd(t, n, "y\n", "add", pinned); err != nil || n.looked != `{"address":"`+pinned+`","as":""}` {
+		t.Errorf("%v, looked at %s", err, n.looked)
+	}
+}
+
 func TestAPackageNobodyVouchesForSaysSo(t *testing.T) {
 	t.Parallel()
 	unlisted := ""
