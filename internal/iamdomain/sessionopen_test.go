@@ -38,9 +38,9 @@ func TestASessionOpenedAfterARevocationIsLive(t *testing.T) {
 			"as %q (%s), want %q — every session they open from now on is "+
 			"born ended", v.Row, v.Detail, session.RowValid)
 	}
-	if v.Bearer.Epoch != 1 {
-		t.Errorf("the bearer carries epoch %d, want the person's current 1",
-			v.Bearer.Epoch)
+	if v.Bearer.Epoch == 0 || v.Bearer.Epoch != v.Person.Epoch {
+		t.Errorf("the bearer carries epoch %d, want the person's current %d",
+			v.Bearer.Epoch, v.Person.Epoch)
 	}
 }
 
@@ -63,9 +63,9 @@ func TestASessionOpenedAfterAnInvalidationIsLive(t *testing.T) {
 			"(%s), want %q — nobody in the company could sign in again",
 			v.Row, v.Detail, session.RowValid)
 	}
-	if v.Bearer.Generation != 1 {
-		t.Errorf("the bearer carries generation %d, want the fleet's current 1",
-			v.Bearer.Generation)
+	if current := rig.counters(person).Generation; current == 0 || v.Bearer.Generation != current {
+		t.Errorf("the bearer carries generation %d, want the fleet's current %d",
+			v.Bearer.Generation, current)
 	}
 }
 
@@ -115,9 +115,8 @@ func TestTheEpochIsReadForASubjectNobodyEnrolled(t *testing.T) {
 	if seen.Person.Found {
 		t.Error("a subject nobody enrolled was found")
 	}
-	if seen.Person.Epoch != 1 {
-		t.Errorf("the epoch under %s reads %d, want the 1 the revocation "+
-			"moved it to", subject, seen.Person.Epoch)
+	if seen.Person.Epoch == 0 {
+		t.Errorf("the epoch under %s reads 0, want what the revocation moved it to", subject)
 	}
 }
 

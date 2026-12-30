@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -182,6 +183,44 @@ func TestAnAgentWaitsForSSHToBeConnected(t *testing.T) {
 			t.Errorf("%s: the assistant reads %q, want %q", name, view.StatusLabel, c.label)
 		}
 	}
+}
+
+// AN AGENT IS TURNING OFF WHILE ITS INTEGRATION IS BEING DISCONNECTED, as the fleet's status of
+// it says, and the assistant is told why. A status left over once the company is no longer
+// connected there says nothing.
+//
+// Mutation: take the answer's Disconnecting from anything but the status, and a case fails.
+func TestAnAgentIsTurningOffDuringADisconnect(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://desk.example.com")
+	q := sshQuery(t, true)
+	if err := seataccess.SetDesired(&q.Company.Roles[0], seataccess.LaneSSH,
+		seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.IntegrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := func(when string, leaving bool, label, reason string) {
+		t.Helper()
+		answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), q)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		view, _ := seataccess.RowOf(answer, "cto", seataccess.LaneSSH)
+		if answer.Disconnecting != leaving || view.StatusLabel != label || view.Reason != reason {
+			t.Errorf("%s: disconnecting %t, and the row reads %q for %q; want %t, %q for %q", when,
+				answer.Disconnecting, view.StatusLabel, view.Reason, leaving, label, reason)
+		}
+	}
+	if err := store.RecordPass(t.Context(), integration.AskTeardown(integration.State{}, integration.KindSSH, false,
+		iam.Actor{})); err != nil {
+		t.Fatal(err)
+	}
+	reads("during it", true, "Turning off", "Crewlet is disconnecting SSH.")
+	q.Company.Integrations.SSH = nil
+	reads("with its status left over", false, "Waiting for SSH to be connected", "")
 }
 
 // A VENDOR'S ANSWER KEEPS THE CATALOG'S FACTS and marks a scoped lane's scope

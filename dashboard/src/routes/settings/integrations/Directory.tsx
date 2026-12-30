@@ -79,6 +79,7 @@ import {
 } from "./model.ts";
 import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
+import { NotHere } from "./NotHere.tsx";
 import { DIRECTORY, entryOf, type Group } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
@@ -352,7 +353,8 @@ function Directory({
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {
-    pane = <p className="t-caption">This build serves no integration called “{kind}”.</p>;
+    // WITHOUT ADMIN nobody is told what is connected, so not that this isn't either.
+    pane = model ? <NotHere kind={kind} installed={installed ?? []} /> : <AdminNote />;
   } else {
     pane = <Landing model={model} services={services} note={<AdminNote />} />;
   }
