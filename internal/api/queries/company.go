@@ -240,6 +240,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		row["endpoint_current"] = endpointCurrent
 		status := integration.SurfaceStatus{
 			Key: kind, Enabled: enabled, Known: reconcileKnown,
+			Unused:       c != nil && c.Unused(),
 			SecretUsable: secretUsable, Routes: routes, EndpointCurrent: endpointCurrent,
 		}
 		if state, checked := reconciled[kind]; reconcileKnown && checked {

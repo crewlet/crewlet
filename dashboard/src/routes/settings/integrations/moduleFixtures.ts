@@ -243,6 +243,7 @@ export function connectedAs(
     tools: keys.map((key) => ({
       key,
       surfaces: [key],
+      unused: false,
       state: "connected" as const,
       label: "Connected",
       reason: "",
