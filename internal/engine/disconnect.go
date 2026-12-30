@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -20,8 +21,13 @@ type ConfigWriter interface {
 	// as one revision recorded as by's, and answers the seats it turned off.
 	// The block alone is not a disconnect: the document refuses an agent
 	// turned on at an integration the company has not connected.
+	//
+	// still is asked over the document the write replaces, and its error
+	// refuses it ([integration.TeardownRequest.Stands]). A document that refuses to be
+	// without the block is [integration.ErrBlockNotRemoved], and other writes that
+	// kept landing first are [integration.ErrDisconnectUnavailable].
 	Disconnect(ctx context.Context, kind integration.Kind, summary string,
-		by iam.Actor) (seatsOff []string, err error)
+		by iam.Actor, still func(context.Context) error) (seatsOff []string, err error)
 
 	// Seat reads one seat's whole entity as JSON, and SetSeat writes it
 	// back under the same handle: one seat, never a merge patch, which
@@ -82,12 +88,17 @@ func (d vendorDisconnect) Disconnect(
 	// the intent), so the loop has no name of its own to fall back to.
 	by := req.By
 	var removed provision.Removed
-	err := d.engine.dropBlock(ctx, d.kind, by, func(ctx context.Context) error {
+	err := d.engine.dropBlock(ctx, d.kind, by, req.Still, func(ctx context.Context) error {
 		// THE SEATS FIRST, while the block still holds the credentials their
 		// vendor authenticates with: turned off, revoked, and removed where
 		// asked, read from the ledger rather than the document so an account
 		// whose seat left the document is reached too.
 		if err := d.engine.tearDownSeatAccess(ctx, d.kind, by, req.RemoveSeats); err != nil {
+			return err
+		}
+		// EACH STEP READS THE CONNECTION AS IT IS NOW, so one made since would
+		// be signed in to and taken apart.
+		if err := req.Still(ctx); err != nil {
 			return err
 		}
 		if d.pass == nil {
@@ -97,20 +108,20 @@ func (d vendorDisconnect) Disconnect(
 		}
 		var err error
 		removed, err = d.pass.Teardown(ctx, setup.TeardownInput{
-			RemoveSeats: req.RemoveSeats, By: by,
+			RemoveSeats: req.RemoveSeats, By: by, Still: req.Still,
 		})
 		if err != nil {
 			return err
 		}
 		// Deleted here and in no vendor package: [Engine.forgetRemoved].
-		return d.engine.forgetRemoved(ctx, d.kind, removed, by)
+		return d.engine.forgetRemoved(ctx, d.kind, removed, by, req.Still)
 	})
 	return removed, err
 }
 
 // forgetRemoved deletes the sealed values whose accounts a teardown removed.
 //
-// The one writer of that deletion ([provision.TokenSink.Forget]), never a
+// The one writer of that deletion ([refreshingSink.ForgetWhile]), never a
 // vendor package: a credential left sealed goes on resolving for an account that
 // is gone.
 //
@@ -121,17 +132,17 @@ func (d vendorDisconnect) Disconnect(
 // credentials still sealed.
 func (e *Engine) forgetRemoved(
 	ctx context.Context, kind integration.Kind, removed provision.Removed,
-	by iam.Actor,
+	by iam.Actor, still func(context.Context) error,
 ) error {
 	names := removed.Secrets()
 	if len(names) == 0 {
 		return nil
 	}
-	sink, err := e.SetupSink(by)
+	seal, err := e.sealer(by)
 	if err != nil {
 		return err
 	}
-	if err := sink.Forget(ctx, names...); err != nil {
+	if err := seal.ForgetWhile(ctx, still, func(name string) bool { return slices.Contains(names, name) }); err != nil {
 		return err
 	}
 	log.InfoContext(ctx, "removed_credentials_deleted",
@@ -140,10 +151,10 @@ func (e *Engine) forgetRemoved(
 }
 
 // dropBlock runs the third-party app step and then removes the block, in that
-// order, recording the removal as by's.
+// order, recording the removal as by's. still is [integration.TeardownRequest.Still].
 func (e *Engine) dropBlock(
 	ctx context.Context, kind integration.Kind, by iam.Actor,
-	vendor func(context.Context) error,
+	still, vendor func(context.Context) error,
 ) error {
 	// BOTH PRECONDITIONS BEFORE THE VENDOR IS TOUCHED. Each is something
 	// THIS NODE lacks, so each answers "not yet": the row is left alone, no
@@ -193,12 +204,12 @@ func (e *Engine) dropBlock(
 	// THE BLOCK AND THE AGENTS ON THROUGH IT, in one revision: the document
 	// refuses agents turned on at an integration the company no longer has,
 	// so dropping the block alone could never finish while one was on.
-	seatsOff, err := writer.Disconnect(ctx, kind, "disconnect "+string(kind), by)
+	seatsOff, err := writer.Disconnect(ctx, kind, "disconnect "+string(kind), by, still)
 	if err != nil {
 		// The vendor work is durable, so a retry re-runs a teardown with
 		// nothing left to remove and tries the block again: every teardown
 		// is safe to repeat.
-		return fmt.Errorf("%w: remove the %s block: %w", integration.ErrBlockNotRemoved, kind, err)
+		return fmt.Errorf("remove the %s block: %w", kind, err)
 	}
 	if len(seatsOff) > 0 {
 		log.InfoContext(ctx, "disconnect_seats_turned_off",

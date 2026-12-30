@@ -244,3 +244,107 @@ func TestARequestCutShortByTheRunsEndWasStillWaitedFor(t *testing.T) {
 		}
 	}
 }
+
+// TestWhatOneAgentsFailureComesOf holds that a failure inside of an answer is known for the
+// vendor's silence as a run's own is: by the request that it repeats, by the one its time ran
+// out on, and by any where the vendor said nothing at all. Mutation: count what the program
+// left on its way.
+func TestWhatOneAgentsFailureComesOf(t *testing.T) {
+	const own = "the robot could not be read"
+	// way leads to the vendor, which answers until it breaks or hangs.
+	type way struct {
+		get          func() error
+		breaks, hang func()
+	}
+	for name, c := range map[string]struct {
+		does func(way) string // what it says failed
+		away error
+	}{
+		"it asked nothing": {does: func(way) string { return own }},
+		"it heard nothing": {does: func(l way) string {
+			l.breaks()
+			_ = l.get()
+			return own
+		}, away: io.ErrUnexpectedEOF},
+		"it did without an answer": {does: func(l way) string {
+			_ = l.get()
+			l.breaks()
+			_ = l.get()
+			return own
+		}},
+		"it gave up with that": {does: func(l way) string {
+			_ = l.get()
+			l.breaks()
+			return own + ": " + l.get().Error()
+		}, away: io.ErrUnexpectedEOF},
+		"its time ran out": {does: func(l way) string {
+			_ = l.get()
+			l.hang()
+			_ = l.get()
+			return own
+		}, away: context.DeadlineExceeded},
+		"it left a request": {does: func(l way) string {
+			l.hang()
+			go func() { _ = l.get() }()
+			synctest.Wait() // it is on its way
+			return own
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b, over := newBench(t), make(chan struct{})
+				defer close(over)
+				b.now, b.answer = time.Now, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{}`) }
+				b.program[string(DoAccounts)] = func(ctx context.Context, q asktest.Question) (any, error) {
+					ctx, stop := context.WithCancel(ctx) // it gives up in time to say so, as the SDK has it do
+					time.AfterFunc(9*time.Second, stop)
+					failed := c.does(way{
+						get:    func() error { return second(q.Get(ctx, api+"/v1/limits", "company")) },
+						breaks: func() { b.cut = io.ErrUnexpectedEOF },
+						hang:   func() { b.answer = func(http.ResponseWriter, *http.Request) { <-over } },
+					})
+					return AccountsAnswer{Agents: map[string]*Seen{"ada": {Failed: failed}}}, nil
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				seen, err := b.Account(ctx, ada())
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch no := seen.Heard.Behind(seen.Failed); {
+				case (no != nil) != (c.away != nil):
+					t.Errorf("it comes of %v", no)
+				case no != nil && !errors.Is(no, c.away):
+					t.Errorf("it comes of %v, want %v", no, c.away)
+				}
+			})
+		})
+	}
+}
+
+// TestAnAnswerInSpiteOfAVendorThatHangsSaysSo holds that a program which is content once the
+// vendor let its time run out has heard nothing, and that the engine knows of what it waited.
+// Mutation: count only what broke off.
+func TestAnAnswerInSpiteOfAVendorThatHangsSaysSo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, over := newBench(t), make(chan struct{})
+		defer close(over)
+		b.now, b.answer = time.Now, func(http.ResponseWriter, *http.Request) { <-over }
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		b.program["company"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			ctx, stop := context.WithCancel(ctx)
+			defer stop()
+			time.AfterFunc(9*time.Second, stop)
+			_, _ = q.Get(ctx, api+"/v1/limits", "company")
+			return CompanyAnswer{}, nil
+		}
+		answer, err := b.Company(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if heard := answer.Heard; heard.Anything || heard.Silent == nil || !errors.Is(heard.Silent, context.DeadlineExceeded) {
+			t.Errorf("it heard %+v", heard)
+		}
+	})
+}

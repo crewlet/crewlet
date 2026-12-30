@@ -1,7 +1,6 @@
 package setupapi
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
-	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -38,12 +36,6 @@ type rotationRequest struct {
 	Action string `json:"action"`
 }
 
-// SealedRemover removes a sealed value: the fleet store's Unset, which a
-// rotation uses to drop the staged authority's key.
-type SealedRemover interface {
-	Unset(ctx context.Context, name string) (bool, error)
-}
-
 // sshRotation serves POST /setup/integrations/ssh/rotation.
 func (s *Service) sshRotation(w http.ResponseWriter, r *http.Request) {
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
@@ -59,14 +51,6 @@ func (s *Service) sshRotation(w http.ResponseWriter, r *http.Request) {
 	staged := strings.TrimSpace(prov.NextCertificateAuthority) != ""
 	conflict := func(detail string) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{"detail": detail})
-	}
-	// NO KEY IS SEALED THAT COULD NOT BE REMOVED: a store with no removal
-	// moves no authority at all.
-	remover, removes := s.secrets.(SealedRemover)
-	if !removes {
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds, httpjson.Detail{
-			"detail": "this node cannot remove a sealed value, so it moves no authority; use a node that serves the dashboard"})
-		return
 	}
 	switch req.Action {
 	case rotationStage:
@@ -95,7 +79,7 @@ func (s *Service) sshRotation(w http.ResponseWriter, r *http.Request) {
 				return map[string]any{"next_ca_public_key": next.PublicLine()}
 			})
 	case rotationPromote:
-		s.sshPromote(w, r, fc, remover, conflict)
+		s.sshPromote(w, r, fc, conflict)
 	case rotationCancel:
 		if !staged {
 			conflict("no new certificate authority is staged")
@@ -104,7 +88,7 @@ func (s *Service) sshRotation(w http.ResponseWriter, r *http.Request) {
 		// THE KEY GOES BEFORE THE REFERENCE: a cancel that stops between
 		// the two leaves a reference to nothing, which the engine never
 		// signs with and a second cancel clears.
-		if _, err := remover.Unset(r.Context(), sshint.NextCertificateAuthoritySecret); err != nil {
+		if _, err := s.secrets.Unset(r.Context(), sshint.NextCertificateAuthoritySecret); err != nil {
 			s.refuse(w, r, err, setup.Result{})
 			return
 		}
@@ -117,8 +101,7 @@ func (s *Service) sshRotation(w http.ResponseWriter, r *http.Request) {
 
 // sshPromote makes the staged authority the current one, once every server
 // passed Test connection with it as the server is now.
-func (s *Service) sshPromote(w http.ResponseWriter, r *http.Request, fc fleetCompany, remover SealedRemover,
-	conflict func(string)) {
+func (s *Service) sshPromote(w http.ResponseWriter, r *http.Request, fc fleetCompany, conflict func(string)) {
 
 	block := fc.company.Integrations.SSH
 	prov := block.Provisioning
@@ -172,7 +155,7 @@ func (s *Service) sshPromote(w http.ResponseWriter, r *http.Request, fc fleetCom
 		err = s.secrets.Set(r.Context(), name, nextValue, by, secrets.SourceSetup, s.now())
 	}
 	if err == nil {
-		_, err = remover.Unset(r.Context(), nextName)
+		_, err = s.secrets.Unset(r.Context(), nextName)
 	}
 	if err != nil {
 		s.refuse(w, r, err, setup.Result{})

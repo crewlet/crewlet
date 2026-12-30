@@ -729,7 +729,7 @@ type Collector struct {
 	// found is handed what an audit found something of, one at a time, as it
 	// finds it and once an object, however many rows name it. Nil for nobody
 	// ([References.Lacking]).
-	found func(objstore.Reference)
+	found func(objstore.Reference, Finding)
 	// atProbe, when a test sets it, is called on the goroutine that lets an
 	// audit's walk go to cut its second range ([auditor.probe]), as it lets it
 	// go: the test holds that goroutine there while the walk takes its next
@@ -1549,7 +1549,7 @@ type auditor struct {
 	probeOnce sync.Once
 	atProbe   func()
 	// tell is [Collector.found].
-	tell func(objstore.Reference)
+	tell func(objstore.Reference, Finding)
 
 	// mu guards everything below, written by up to [auditConcurrency]
 	// questions at once.
@@ -2027,7 +2027,7 @@ func (a *auditor) foundLocked(ref objstore.Reference, f Finding) {
 	}
 	a.shown = showFirst(a.shown, MissingFile{Object: ref.Object.Key, NamedBy: ref.NamedBy, Finding: f})
 	if a.tell != nil {
-		a.tell(ref)
+		a.tell(ref, f)
 	}
 }
 

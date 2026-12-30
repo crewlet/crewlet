@@ -24,9 +24,13 @@ type PeerStands struct {
 	StoredAt       time.Time `json:"stored_at,omitzero"`
 	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
+	// SaidAt is when the node wrote the row this is read off, where that row could no longer be read: ITS LAST WORD AND NOT WHERE
+	// IT STANDS, since it may have gone further. Zero for a row that read.
+	SaidAt time.Time `json:"said_at,omitzero"`
 }
 
-// Same is whether both are one standing, by the sequences and the broker's instants.
+// Same is whether both are one standing, by the sequences and the broker's instants, whichever way each was read.
 func (p PeerStands) Same(other PeerStands) bool {
 	return p.Generation == other.Generation && p.Seq == other.Seq && p.OpenerSeq == other.OpenerSeq &&
 		sameInstant(p.StreamCreatedAt, other.StreamCreatedAt) && sameInstant(p.StoredAt, other.StoredAt) &&
@@ -44,7 +48,8 @@ type PeerReader func(ctx context.Context, node string) (PeerStands, error)
 
 // Register is what [Standings.Gone] asks beside the log: where a peer stands now, what was
 // already read of the log for it, nil to read it afresh, and which evictions its row spoke
-// against, nil to remember none.
+// against, nil to remember none. ONLY REMEMBERED HERE: whoever asks may end on an older row than
+// the one that showed it, so taking it back is the heartbeat's ([SpokeAgainst]).
 type Register struct {
 	Stands  PeerReader
 	Walks   *GoneWalks
@@ -124,9 +129,6 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	past, err := s.past(ctx, node, row, stood)
 	if err != nil || !past {
-		if err == nil && !unread {
-			reg.Against.Forget(s.gates.stream, node)
-		}
 		return err == nil, err
 	}
 	if !found {
@@ -143,9 +145,6 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 			reg.Against.Remember(s.gates.stream, node, eviction)
 		}
 		return false, nil
-	}
-	if !unread {
-		reg.Against.Forget(s.gates.stream, node)
 	}
 	gates, err := s.ordered(ctx)
 	if err != nil || gates.cameBack(node, word.seq) {
@@ -230,8 +229,9 @@ func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time
 
 // SpokeAgainst remembers which eviction of a peer that peer's row spoke against as it last read:
 // the peer had gone on since. ONE THAT CAN'T BE READ TAKES NOTHING BACK THAT IT SHOWED, so that
-// eviction lets nobody past the peer until the row reads again. A new one does. Safe for
-// concurrent use; a nil one remembers nothing.
+// eviction lets nobody past the peer until the row reads again. A new one does. Whoever judges by
+// the listing of all rows takes it back, once one that reads refuses nothing. Safe for concurrent
+// use; a nil one remembers nothing.
 type SpokeAgainst struct {
 	mu sync.Mutex
 	at map[peerOn]time.Time

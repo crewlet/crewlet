@@ -95,6 +95,9 @@ type surface struct {
 	// removal that revokes one.
 	oauth *fakeGrants
 
+	// statuses is where the surface takes a connection's status away.
+	statuses *endedStatuses
+
 	// grants are what the caller [surface.do] attaches carries: every one,
 	// unless a case about authority narrows them, so a case about what the
 	// surface DOES is never quietly a case about who may.
@@ -177,10 +180,10 @@ func newSurfaceWith(t *testing.T, mutate func(*configapi.Options)) *surface {
 	s := &surface{
 		mux: http.NewServeMux(), configs: db.Configs(), db: db,
 		plane: fleet, grants: iam.AllGrants, secrets: fleetsecrets.New(fleet, cipher),
-		oauth: &fakeGrants{},
+		oauth: &fakeGrants{}, statuses: &endedStatuses{},
 	}
 	opts := configapi.Options{Clock: fleettime.New(nil, nil), Modules: deskPackage,
-		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth,
+		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth, Statuses: s.statuses,
 		Holders: s.holders, Node: thisNode,
 		Now: func() time.Time { return pinned },
 	}
@@ -1382,16 +1385,18 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 	vault, oauth := fleetsecrets.New(fleet, cipher), &fakeGrants{}
 	clk := fleettime.New(nil, nil)
 	for field, opts := range map[string]configapi.Options{
-		"Store":   {Clock: clk, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Plane":   {Clock: clk, Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Cipher":  {Clock: clk, Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Holders": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Store":   {Clock: clk, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Plane":   {Clock: clk, Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Cipher":  {Clock: clk, Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Holders": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
 		"Node": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: " ", Secrets: vault,
+			Grants: oauth, Statuses: fleet},
+		"Secrets": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth, Statuses: fleet},
+		"Grants":  {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Statuses: fleet},
+		"Statuses": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault,
 			Grants: oauth},
-		"Secrets": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth},
-		"Grants":  {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault},
 		"Clock": {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault,
-			Grants: oauth},
+			Grants: oauth, Statuses: fleet},
 	} {
 		svc, err := configapi.New(opts)
 		if err == nil {
@@ -1403,7 +1408,7 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 		}
 	}
 	if _, err := configapi.New(configapi.Options{Clock: clk, Store: db, Plane: fleet,
-		Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth}); err != nil {
+		Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet}); err != nil {
 		t.Errorf("a store, a plane, a keyring, a directory, a node and a credential "+
 			"store were refused: %v", err)
 	}
