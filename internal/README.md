@@ -200,6 +200,7 @@
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
 | `signedask/signedasktest` | TEST-ONLY: a signed channel's meter, counting the ids its guards hold as the engine's gauge does. |
 | `api/mcpbridge` | Serves a detached box run's tool surface (a seat's executor) to its harness over MCP on HTTP, dispatching through `tools.Surface`, fleet-addressed and relayed to the seat holder. |
+| `mcphttp` | An MCP server reached over HTTP as a harness's stdio server: hands messages on as they are, and says why a server was not reached. |
 | `mcprelay` | `crewlet mcp-relay <socket>`: the stdio MCP server a harness starts for a seat's tool session, copying stdin to the engine's per-run unix socket and back; reads only its argv |
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |

@@ -20,12 +20,9 @@ const CodexStandInFlags = `for a; do case "$a" in mcp_servers.*) n=${a#mcp_serve
     { echo "Error: invalid transport in mcp_servers.$n" >&2; exit 1; };; esac; done
 `
 
-// codexLoginBox is a box whose stand-in Codex answers `config/read` as Codex
-// 0.171.0 does (measured): with own where it finds a login, in its home's
-// auth.json or, elsewhere, kept for the box's home in a place of its own, and
-// with guard where it finds none; "exits N" ends it with that status. The file
-// it returns lists each start in the box's home or in one holding a login.
-func codexLoginBox(t *testing.T, login, elsewhere bool, guard, own string) (sandbox.Sandbox, Paths, string) {
+// shortPathBox is a box on this host at a path short enough for a socket in its home, as
+// a Codex run has one.
+func shortPathBox(t *testing.T) sandbox.Sandbox {
 	t.Helper()
 	state, err := os.MkdirTemp("", "cx") //nolint:usetesting // a socket path's bound, as codexstandin_test.go
 	if err != nil {
@@ -41,9 +38,20 @@ func codexLoginBox(t *testing.T, login, elsewhere bool, guard, own string) (sand
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { box.Close(t.Context()) })
+	return box
+}
+
+// codexLoginBox is a box whose stand-in Codex answers `config/read` as Codex
+// 0.171.0 does (measured): with own where it finds a login, in its home's
+// auth.json or, elsewhere, kept for the box's home in a place of its own, and
+// with guard where it finds none; "exits N" ends it with that status. The file
+// it returns lists each start in the box's home or in one holding a login.
+func codexLoginBox(t *testing.T, login, elsewhere bool, guard, own string) (sandbox.Sandbox, Paths, string) {
+	t.Helper()
+	box := shortPathBox(t)
 	paths, record := PathsFor(box), t.TempDir()
 	for _, dir := range []string{paths.CodexHome(), paths.BinDir()} {
-		if err = os.MkdirAll(dir, 0o700); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -55,7 +63,7 @@ func codexLoginBox(t *testing.T, login, elsewhere bool, guard, own string) (sand
 		files[filepath.Join(record, "elsewhere")] = "{}"
 	}
 	for path, body := range files {
-		if err = os.WriteFile(path, []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

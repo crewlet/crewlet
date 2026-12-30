@@ -133,7 +133,7 @@ func museMarkers(t *testing.T, shared string) []string {
 // museNotesRun is a run that brings the notes plugin and a server Muse must keep.
 func museNotesRun() sandbox.RunRequest {
 	return sandbox.RunRequest{Brief: "x", Steer: steerWiring,
-		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: steerWiring.URL}}}
+		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: steerWiring.URL, AlwaysLoaded: true}}}
 }
 
 // A MUSE RUN'S PLUGIN IN A LINKED STORE OUTLIVES ANOTHER BOX'S RUN: each brings one
