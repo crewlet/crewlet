@@ -492,6 +492,29 @@ func TestTwoCopiesThatLackTheSameAreNotWholeForBeingAlike(t *testing.T) {
 	}
 }
 
+// WHAT IS KNOWN OF ONE STREAM IS KNOWN OF THAT ONE ALONE, though the other one's name has its own in it: a look at that one puts off no
+// renewal of this one's set, and a member that stopped while its copy of that one differed leaves no doubt about this one.
+//
+// Mutation: have a look at any stream go on for every one; or look for a stream's name anywhere in what that run said.
+func TestADoubtAboutOneStreamIsNoneAboutAnother(t *testing.T) {
+	t.Parallel()
+	m, own, _, _ := wholeSince(t, nil)
+	r, next := m.w.record, noon.Add(2*lookEvery)
+	r.own = own
+	startsAs("b", run{server: "b2", after: "b1", differs: "S-2 AS"})(m)
+	looks(t, m, own, nil, noon.Add(lookEvery))
+	if of, _ := m.w.wholes.sets.Of("S"); of.Doubt || !of.At.Equal(noon) {
+		t.Errorf("b stopped while its copies of two others differed: S's set is %+v, want it in no doubt, and not renewed by one look", of)
+	}
+	r.parts(pair{"S-2", idOf("c")}, idOf("c"), next)
+	if looks(t, m, own, nil, next); !r.looksOn("S-2") {
+		t.Fatal("premise: the look at the other stream is over")
+	}
+	if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(next) {
+		t.Errorf("while a look at another stream goes on S's set is of %s, want it renewed at %s", of.At, next)
+	}
+}
+
 // NO SET IS RENEWED WHILE SUCH A LOOK GOES ON, for it would be made of a copy that may lack letters, and take the last whole one's place.
 //
 // Mutation: renew it.
