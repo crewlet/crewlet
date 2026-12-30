@@ -395,8 +395,15 @@ func (m *mender) followsStreams(ctx context.Context, own map[string]streamCopy, 
 			k.sets.Regroup(stream, is.group)
 		case !held && asks:
 			k.asked = now
-			if m.w.deleted(ctx, stream, own, now) {
-				err = errors.Join(err, k.sets.Drop(stream))
+			if !m.w.deleted(ctx, stream, own, now) {
+				continue
+			}
+			if failed := k.sets.Drop(stream); failed != nil {
+				err = errors.Join(err, failed)
+			} else {
+				logging.Get("shortcopy").Warn("whole_copies_dropped", "stream", stream, "messages", was.Messages, "bytes", was.Bytes, "store_dir", m.w.storeDir,
+					"detail", "the cluster has no such stream any more, so what this member kept of its whole copy is gone too: somebody deleted the "+
+						"stream, or this node joined another cluster, whose servers drop each stream that one doesn't know")
 			}
 		}
 	}

@@ -836,6 +836,7 @@ None of this is an alarm, and after an ordinary restart most of it is mail that 
 - **At every start** the node copies the last file of each stream before its broker writes on, and after a crash also the others that the broker may cut then, and logs `whole_copies_copied`. That takes a few MiB for a stream. With less than 1 GiB free beside the files kept, streams go before that.
 - **They don't hold** what was written since every copy was last whole, and don't help where the volume is lost or a file went bad.
 - **A node that starts alone**, with no cluster in its settings, makes no new ones and keeps those it has for three days, counted anew once it was down for more than an hour, so one that is off every night keeps them until the volume needs the room. It logs `whole_copies_stay` with the date at each start, and `whole_copies_removed` once they are gone. Back in its fleet before that, it goes on with them.
+- **A node that joins another cluster** by mistake loses them within minutes: a cluster's broker drops each stream that the cluster doesn't have, and what was kept of it goes too. The node logs `whole_copies_dropped` for each stream, as it does where somebody deleted one. So before you change the `cluster` settings of a node that may hold the last copy of something, copy its `<store_dir>` elsewhere.
 - **Keep the hard links when you copy a `store_dir`**, with `cp -a` or `rsync -aH`. Without them the copy has these files twice.
 
 What this doesn't cover:

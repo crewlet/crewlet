@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
@@ -402,6 +405,30 @@ func TestASetFollowsItsStreamWhileAMemberIsAway(t *testing.T) {
 		sets, err := lastwhole.Open(storeDir)
 		if of, kept := sets.Of("S"); err != nil || of.Group != c.group || kept != (c.group != "") {
 			t.Errorf("%s: the next start finds the set %+v, kept %v (%v), want one of group %q", name, of, kept, err, c.group)
+		}
+	}
+}
+
+// THAT A SET WENT WITH ITS STREAM IS SAID: a member that is started into another cluster by mistake drops each stream that one
+// doesn't know, and what it kept of them may have been the last there was.
+//
+// Mutation: drop it without a word; or say it where nobody can tell.
+//
+//nolint:paralleltest // It reads the log, which is one for the whole process.
+func TestThatASetWentWithItsStreamIsSaid(t *testing.T) {
+	for name, c := range map[string]struct {
+		says error
+		want int
+	}{"no such stream": {jetstream.ErrStreamNotFound, 1}, "it can't be told": {errors.New("refused"), 0}} {
+		lines := &logLines{}
+		logging.Configure(slog.LevelInfo, logging.FormatJSON, lines)
+		t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+		m, own, _, _ := wholeSince(t, nil)
+		m.w.streams = noStreams{err: c.says}
+		delete(own, "S")
+		looks(t, m, own, func(_ string, said *report) { said.copies = nil }, noon.Add(lookEvery), noon.Add(2*lookEvery))
+		if said := strings.Count(lines.buf.String(), `"whole_copies_dropped"`); said != c.want {
+			t.Errorf("%s: two looks say %d times that what was kept is gone, want %d", name, said, c.want)
 		}
 	}
 }
