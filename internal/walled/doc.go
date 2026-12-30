@@ -28,6 +28,9 @@
 //     single filter, those and five more. None of the three lets by the two advices of madvise
 //     by which root takes memory out of the machine's use.
 //
+// IT HAS NONE OF ROOT'S RIGHTS (capabilities(7)), on Linux, be its engine root or a user who may
+// listen at port 25. It gives them up before it starts itself again, and can gain none.
+//
 // It is held to its memory as well, on Linux ([Hold]): the kernel refuses it more, which
 // ends it, and where a machine has none left it ends such a process before the engine.
 //
@@ -41,9 +44,9 @@
 // its first moment, and this binary cannot make a call on all of them
 // ([syscall.AllThreadsSyscall] refuses one that loads C libraries, as this one does for
 // its database), so only what is started again is held as a whole. [StartAgain] does
-// both, with the descriptors, core files and new privileges given up before. The filters
-// hold every thread there is, and are set after: the first of them takes starting
-// programs, which this is.
+// both, with the descriptors, core files and new privileges given up before, and root's
+// rights, which are one thread's as well. The filters hold every thread there is, and are set
+// after: the first of them takes starting programs, which this is.
 //
 // An engine could keep one thread behind Landlock for good, start such processes from that,
 // and save one start of two. It would be a second way to put up the same wall, and any work
@@ -91,8 +94,9 @@
 // once. It goes for files, sockets and programs that its engine laid out for this, for its
 // own binary and for its engine, and makes a call in each of the two ways that go round a
 // filter which does not know them: io_uring, and x32's numbers on amd64. Its engine judges
-// what became of each try, and looks at every thread of it from outside. ONE THAT WAS NOT
-// REFUSED, or that nothing is said of, and there is no process ([ErrNotHeld]).
+// what became of each try, and looks at every thread of it from outside, for the filter and for
+// rights of root's. ONE THAT WAS NOT REFUSED, or that nothing is said of, and there is no
+// process ([ErrNotHeld]).
 //
 // Only the walls' own answer is a refusal, so a target that is not there counts as a way out.
 // And each try works where there are no walls, which a case of this package holds, but for

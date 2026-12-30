@@ -132,8 +132,8 @@ func ignoreSignals() { signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SI
 // program holds.
 func confine(s settings) error {
 	keep := walled.Keep{Dir: s.dir, Writes: s.compile, Room: s.room, Good: s.compile}
-	return walled.StartAgain(keep, func(wall string) []string {
-		s.again, s.wall = true, wall
+	return walled.StartAgain(keep, func(wall, dir string) []string {
+		s.again, s.wall, s.dir = true, wall, dir
 		return append([]string{WorkerCommand}, s.args()...)
 	})
 }

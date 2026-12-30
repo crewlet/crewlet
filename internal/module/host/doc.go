@@ -43,7 +43,8 @@
 //     loaded and leaves what a Go program computes with.
 //
 // The last two are internal/walled's, which says what each takes, what gets past it, and
-// why a worker has to start its binary again to be held as a whole.
+// why a worker has to start its binary again to be held as a whole. It also leaves a worker
+// none of root's rights, where the engine has any.
 //
 // ON macOS THE LAST TWO ARE MISSING, and the host says so once
 // (module_worker_unlocked). A fault in the runtime there is one in a process that can

@@ -1,6 +1,7 @@
 package walled
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -49,10 +52,22 @@ var impostors = map[string]func(line *Channel){
 		withoutPrivileges()
 		_ = here.run("skips a wall", []string{"-again=true", "-memory=268435456", "-cpus=1"}, nil)
 	},
+	// It is behind the filter, with every right of its engine's.
+	"keeps its rights": func(line *Channel) {
+		withoutPrivileges()
+		if err := seccomp(talking(uint32(os.Getpid()))); err != nil {
+			panic(err)
+		}
+		_ = line.Send(context.Background(), report{Tries: allRefused(landlocked)})
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	},
 	// One thread of it is held as a whole process is to be, the first that whoever looks
 	// comes to.
 	"is held in part": func(line *Channel) {
 		withoutPrivileges()
+		if _, err := giveUpRights(""); err != nil {
+			panic(err)
+		}
 		prog := talking(uint32(os.Getpid()))
 		arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]}
 		if _, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0, uintptr(unsafe.Pointer(&arg))); errno != 0 {
@@ -72,6 +87,7 @@ func init() {
 	}
 	standIns["contained"], standIns["without Landlock"] = contained, withoutLandlock
 	standIns["ends threads"], standIns["first thread"] = endsThreads, firstThread
+	standIns["entitled"], standIns["keeper"] = entitledEngine, keeper
 	standIns["lays"] = func() {
 		if _, clear, err := lay(context.Background()); err != nil {
 			fmt.Println(err)
@@ -141,6 +157,54 @@ func endsThreads() {
 		_, err = set(context.Background(), p, "count processors", nil)
 	}
 	fmt.Println(err)
+}
+
+// entitledEngine is an engine that can have rights of root's. It says which it has, starts the
+// process it is told, and says which that has. Where capset is to be answered in another way, it
+// is behind a filter that does.
+func entitledEngine() {
+	fmt.Println(rights(os.Getpid()))
+	how, err := strconv.ParseUint(os.Args[3], 10, 32)
+	if err != nil {
+		panic(err)
+	}
+	if how != allow {
+		behindOwn(slices.Concat([]unix.SockFilter{bpfLoad(callNumber)}, each(uint32(how), unix.SYS_CAPSET),
+			[]unix.SockFilter{bpfEnd(allow)})...)
+	}
+	p, err := here.start(context.Background(), Command{Name: os.Args[2], Memory: 256 << 20})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(rights(p.cmd.Process.Pid))
+}
+
+// keeper starts itself again with a folder that is left to it, and says what the file in there
+// holds and what it is told the folder is called.
+func keeper() {
+	b, err := os.ReadFile(filepath.Join(os.Args[2], "kept"))
+	if err == nil && len(os.Args) == 3 {
+		err = StartAgain(Keep{Dir: os.Args[2]}, func(_, dir string) []string { return []string{"keeper", dir, "again"} })
+	}
+	fmt.Printf("%q in %s (%v)\n", b, os.Args[2], err)
+}
+
+// rights are those of root's that the threads of a process have, each set of them once.
+func rights(pid int) string {
+	statuses, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/status", pid))
+	var has []string
+	for _, status := range statuses {
+		b, _ := os.ReadFile(status)
+		for line := range strings.Lines(string(b)) {
+			// What it could be given (CapBnd) is not what it has.
+			if strings.HasPrefix(line, "Cap") && !strings.HasPrefix(line, "CapBnd") {
+				has = append(has, strings.Join(strings.Fields(line), " "))
+			}
+		}
+	}
+	slices.Sort(has)
+	return strings.Join(slices.Compact(has), ", ")
 }
 
 // firstThread says whether what is done apart is done on its first thread, from where it asks.
@@ -258,6 +322,126 @@ func TestAThreadIsSeenToBeHeld(t *testing.T) {
 		if held(c.thread, c.engine) != c.want {
 			t.Errorf("%s is seen to be held: %t", c.what, !c.want)
 		}
+	}
+}
+
+// A RIGHT OF ROOT'S IS SEEN IN WHICHEVER SET A THREAD HAS IT. One that it could be given
+// (CapBnd) is none that it has.
+func TestARightIsSeen(t *testing.T) {
+	const thread = "Name:\tcrewlet\nCapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t000001ffffffffff\nCapAmb:\t%016x\n"
+	if entitled(fmt.Appendf(nil, thread, 0, 0, 0, 0)) {
+		t.Error("one that has none is seen to have one")
+	}
+	for set := range 4 {
+		for _, right := range []uint64{1 << unix.CAP_NET_BIND_SERVICE, 1 << unix.CAP_SYS_ADMIN, 1<<41 - 1, 1 << 63} {
+			sets := make([]any, 4)
+			for i := range sets {
+				sets[i] = uint64(0)
+			}
+			sets[set] = right
+			if !entitled(fmt.Appendf(nil, thread, sets...)) {
+				t.Errorf("one that has %x in its set %d is seen to have none", right, set)
+			}
+		}
+	}
+	if !entitled(nil) {
+		t.Error("one that says nothing is seen to have none")
+	}
+}
+
+// aUser is whoever runs these cases, or somebody else where that is root.
+var aUser = cmp.Or(os.Getuid(), 1000)
+
+// saidAs is what a stand-in says that the user uid starts, who has these rights of root's. An
+// ordinary user can be root in a user namespace of his own, or have such a right there. It is
+// nothing where this machine lets nobody have one, or where root runs this for somebody else.
+func saidAs(t *testing.T, uid int, rights []uintptr, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+	cmd.Stderr = os.Stderr
+	himself := uid == os.Getuid() && rights == nil
+	if !himself {
+		if os.Getuid() == 0 {
+			t.Logf("root runs this, and not the user %d", uid)
+			return ""
+		}
+		is := func(id int) []syscall.SysProcIDMap {
+			return []syscall.SysProcIDMap{{ContainerID: uid, HostID: id, Size: 1}}
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER,
+			UidMappings: is(os.Getuid()), GidMappings: is(os.Getgid()), AmbientCaps: rights}
+	}
+	said, err := cmd.Output()
+	if ended := (*exec.ExitError)(nil); err != nil && !himself && !errors.As(err, &ended) {
+		t.Logf("this machine lets nobody have a user namespace of his own: %v", err)
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(said)
+}
+
+// A PROCESS HAS NONE OF ROOT'S RIGHTS, whoever its engine runs as, or there is no process. One
+// whose engine has none does not ask to give them up: a service's filter can end whoever does
+// (SystemCallFilter=~@privileged).
+func TestAProcessHasNoRightOfRoots(t *testing.T) {
+	const none = "CapAmb: 0000000000000000, CapEff: 0000000000000000, CapInh: 0000000000000000, CapPrm: 0000000000000000"
+	const starting = "starting crewlet %s behind its walls: "
+	for _, c := range []struct {
+		engine int       // the user it runs as
+		rights []uintptr // those it is given beside, as by its unit (AmbientCapabilities)
+		starts string
+		capset uint32 // how that call is answered
+		want   string // which rights the process has, or why there is none
+	}{
+		{aUser, nil, "many", unix.SECCOMP_RET_KILL_PROCESS, none},
+		{aUser, []uintptr{unix.CAP_NET_BIND_SERVICE}, "many", allow, none},
+		{0, nil, "many", allow, none},
+		{0, nil, "many", refuse, fmt.Sprintf(starting, "many") +
+			"giving up root's rights, for which a filter around the engine has to let it call capset: operation not permitted"},
+		{0, nil, "keeps its rights", allow, fmt.Sprintf(starting, "keeps its rights") +
+			"the lock on this process does not hold: a thread of it has rights of root's (Linux " + release() + ")"},
+	} {
+		said := saidAs(t, c.engine, c.rights, "entitled", c.starts, strconv.FormatUint(uint64(c.capset), 10))
+		if said == "" {
+			continue
+		}
+		has, came, _ := strings.Cut(strings.TrimSpace(said), "\n")
+		if entitled := c.engine == 0 || c.rights != nil; !strings.HasPrefix(has, "CapAmb") || (has != none) != entitled {
+			t.Errorf("the engine of the user %d, given %v, has the rights %q", c.engine, c.rights, has)
+		}
+		if came != c.want {
+			t.Errorf("starting %q, the engine of the user %d with %v came to %q, want %q", c.starts, c.engine, c.rights, came, c.want)
+		}
+	}
+}
+
+// A PROCESS GETS AT THE FOLDER THAT IS LEFT TO IT, also where its engine does so by a right of
+// root's alone: it is in there before it gives that up, and is told another name for it.
+func TestAProcessGetsAtItsFolder(t *testing.T) {
+	above := t.TempDir()
+	dir := filepath.Join(above, "own")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kept"), []byte("this"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const roots = `"this" in /proc/self/cwd (<nil>)` + "\n"
+	for uid, want := range map[int]string{aUser: `"this" in ` + dir + " (<nil>)\n", 0: roots} {
+		if said := saidAs(t, uid, nil, "keeper", dir); said != "" && said != want {
+			t.Errorf("the process of the user %d came to %q, want %q", uid, said, want)
+		}
+	}
+	if err := os.Chmod(above, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(above, 0o700) }() //nolint:gosec // a folder of this case's
+	if said := saidAs(t, 0, nil, "keeper", dir); strings.HasPrefix(said, `"" in `+dir) {
+		t.Logf("this machine gives root of a user namespace no such right: %s", said)
+	} else if said != "" && said != roots {
+		t.Errorf("root's process came to %q below a closed folder, want %q", said, roots)
 	}
 }
 

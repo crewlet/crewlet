@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,7 +171,7 @@ func (p *Process) unready(ctx context.Context, err error) error {
 }
 
 // look checks from outside that every thread of the process is behind a filter which this
-// engine is not behind, and can gain no privilege.
+// engine is not behind, has none of root's rights and can gain no privilege.
 func (p *Process) look() error {
 	own, err := os.ReadFile("/proc/self/status")
 	if err != nil {
@@ -192,6 +193,9 @@ func (p *Process) look() error {
 		if !held(thread, own) {
 			return notHeld("a thread of it is behind no filter")
 		}
+		if entitled(thread) {
+			return notHeld("a thread of it has rights of root's")
+		}
 		seen++
 	}
 	if seen == 0 {
@@ -210,6 +214,13 @@ func held(thread, own []byte) bool {
 	// Linux counts them from 5.9 on, and says nothing before that.
 	was := of(own, "Seccomp_filters")
 	return was < 0 || of(thread, "Seccomp_filters") > was
+}
+
+// entitled is whether the thread with that status has a right of root's, in any of its sets but
+// the one that bounds what it could be given (CapBnd). The kernel writes them in hexadecimal, of
+// which none but an empty set is 0 to [of].
+func entitled(thread []byte) bool {
+	return slices.ContainsFunc([]string{"CapInh", "CapPrm", "CapEff", "CapAmb"}, func(set string) bool { return of(thread, set) != 0 })
 }
 
 // of is the number that a status of the kernel's has for name, or -1 where it has none.

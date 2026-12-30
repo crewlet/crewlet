@@ -18,11 +18,12 @@ import (
 )
 
 // StartAgain gives up what this process has but for keep, and starts this binary again
-// with the arguments that argv makes of the wall's name. That one is held as a whole from
-// its first instruction: Landlock holds one thread and what that thread starts, and Go
-// cannot run a call on every thread of a binary that loads C libraries, as this one does
-// for its database ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
-func StartAgain(keep Keep, argv func(wall string) []string) error {
+// with the arguments that argv makes of the wall's name and of what [Keep].Dir is called from
+// then on. That one is held as a whole from its first instruction: Landlock holds one thread
+// and what that thread starts, as giving up root's rights does, and Go cannot run a call on
+// every thread of a binary that loads C libraries, as this one does for its database
+// ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
+func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	// The thread that is held is the one that starts the binary again.
 	runtime.LockOSThread()
 	yield()
@@ -48,15 +49,51 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
 	}
-	wall, err := landlock(keep.Dir, keep.Writes)
+	dir, err := giveUpRights(keep.Dir)
+	if err != nil {
+		return err
+	}
+	wall, err := landlock(dir, keep.Writes)
 	if err != nil {
 		return err
 	}
 	if wall == "" && keep.Must {
 		return ErrNoLock
 	}
-	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
-	return fmt.Errorf("starting itself again: %w", err)
+	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, dir)...), os.Environ())
+	return fmt.Errorf("starting itself again, with no right of root's: %w", err)
+}
+
+// giveUpRights leaves this thread, and what it starts, none of root's rights
+// (capabilities(7)), whether its engine has them all or the one to listen at port 25. New
+// privileges have to be given up before: a program that root starts would else have them all
+// again. What it could be given (its bounding set) stays, since the kernel starts no binary
+// that has a right of its own, by setcap, where that is not in there.
+//
+// Root gets through somebody else's closed folders by such a right, so the process first goes
+// to dir, and what is returned names that without a way there.
+func giveUpRights(dir string) (string, error) {
+	// Read here, since capget leaves out what an AppArmor profile keeps from use.
+	own, err := os.ReadFile("/proc/thread-self/status")
+	if err != nil {
+		return "", fmt.Errorf("reading which of root's rights it has: %w", err)
+	}
+	// An ordinary user has none, and a service's filter can end him for the call.
+	if !entitled(own) {
+		return dir, nil
+	}
+	if dir != "" {
+		if err := unix.Chdir(dir); err != nil {
+			return "", fmt.Errorf("going to its folder %s: %w", dir, err)
+		}
+		dir = "/proc/self/cwd"
+	}
+	version := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var none [2]unix.CapUserData // of the 64 there can be, in two halves
+	if err := unix.Capset(&version, &none[0]); err != nil {
+		return "", fmt.Errorf("giving up root's rights, for which a filter around the engine has to let it call capset: %w", err)
+	}
+	return dir, nil
 }
 
 // keepDescriptors has every descriptor past the standard three closed when this

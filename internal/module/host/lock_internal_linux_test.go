@@ -339,6 +339,49 @@ func TestAWorkerIsHandedNoSecret(t *testing.T) {
 	wantAnswer(t, <-run, `"asked"`)
 }
 
+// A WORKER THAT ROOT STARTS HAS NONE OF ROOT'S RIGHTS, and compiles and runs its program all
+// the same: it is told another name for its folder ([walled.StartAgain]).
+func TestAWorkerThatRootStarts(t *testing.T) {
+	root := &syscall.SysProcAttr{}
+	if os.Getuid() != 0 { // but in a user namespace of his own
+		is := func(id int) []syscall.SysProcIDMap { return []syscall.SysProcIDMap{{HostID: id, Size: 1}} }
+		root = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER, UidMappings: is(os.Getuid()), GidMappings: is(os.Getgid())}
+	}
+	tried := exec.Command(os.Args[0], "ends")
+	tried.SysProcAttr = root
+	if err := tried.Run(); err != nil {
+		t.Logf("this machine lets nobody have a user namespace of his own: %v", err)
+		return
+	}
+	h, v := node(t), newVendor()
+	h.dir = t.TempDir() // where nothing is compiled yet
+	h.command = func(args []string) *exec.Cmd {
+		cmd := workerProcess(args)
+		cmd.SysProcAttr = root
+		return cmd
+	}
+	p := shipped("tracker", asks)
+	h.prepared(t, p)
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	for file, want := range map[string][]string{
+		"cmdline": {"\x00-dir=/proc/self/cwd\x00"},
+		"status":  {"\nUid:\t" + strconv.Itoa(os.Getuid()) + "\t", "\nCapPrm:\t0000000000000000\n", "\nCapEff:\t0000000000000000\n"},
+	} {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", h.worker(p).pid(), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range want {
+			if !strings.Contains(string(b), one) {
+				t.Errorf("its %s is %q, want %q in it", file, b, one)
+			}
+		}
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}
+
 // WHERE A MACHINE HAS NO MEMORY LEFT, the kernel ends a worker before the engine. And it
 // writes no core file of one, which would hold what a company's run was asked.
 func TestTheKernelEndsAWorkerFirst(t *testing.T) {
