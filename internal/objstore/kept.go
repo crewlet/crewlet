@@ -54,6 +54,8 @@ type Keeping interface {
 	// whoever moves them waits for no node that it doesn't know to run. So it says for good, in the fleet's record, that
 	// it looks into a backend once more, and only then lists it: either that listing holds the object, or whoever asks
 	// here reads that it is too late.
+	//
+	// It is asked of one that the place refused for want of room as well, before anybody is told to make some.
 	Landed(ctx context.Context, at string) error
 
 	// Moved is asked once none of kept has an object, before anybody is told so: true where the objects may be elsewhere
