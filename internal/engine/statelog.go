@@ -2840,7 +2840,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		}
 	}()
 
+	gaps := s.gapsNow()
 	outcome, need, err := e.join(ctx, s, s.openLogs())
+	need.gaps = gaps
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
 		outcome, err = e.goesBackAlone(ctx, s, outcome, need)
 	}
@@ -3137,6 +3139,10 @@ type joinNeed struct {
 	// lost is, by log, what these rows applied and the log lost from inside it since,
 	// which an artefact has to cover ([stateLog.lostInside]).
 	lost map[string]statelog.LostRows
+
+	// gaps is, by log, the last of the records that one lost right after these rows' checkpoint, as the ask began. A beat may find
+	// that nobody has them any more, and clear [runningLog.gapThrough], while the ask still waits for offers.
+	gaps map[string]uint64
 }
 
 // replayable answers, for every registered domain, whether this node can reach

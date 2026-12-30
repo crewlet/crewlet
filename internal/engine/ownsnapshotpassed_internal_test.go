@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -252,6 +254,15 @@ func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
 		if pause < 4*statelog.PositionHeartbeat {
 			t.Errorf("after three asks for nothing it waits %s, want it to wait longer each time", pause)
 		}
+		// ONE TAKEN SINCE THAT REANCHOR HELPS, as where an older database was put back after it.
+		passed := joinNeed{passed: []string{tracker.Name()}, want: statelog.OfferRequest{Generations: map[string]uint32{tracker.Name(): 1}}}
+		since, at := taken, taken.Domains[tracker.Name()]
+		at.Generation = 1
+		since.Domains = maps.Clone(taken.Domains)
+		since.Domains[tracker.Name()] = at
+		if before, after := s.helps(t.Context(), taken, nil, passed), s.helps(t.Context(), since, nil, passed); before == nil || after != nil {
+			t.Errorf("a snapshot from before the reanchor: %v, and one from after it: %v; want only the second to help", before, after)
+		}
 		for _, running := range s.running() {
 			if running.domain.Name() != tracker.Name() {
 				endsInABarrier(t, running)
@@ -364,7 +375,7 @@ func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	if got := adoptions(t, back); got != 0 {
 		t.Fatalf("it put its own snapshot back %d time(s), want none", got)
 	}
-	staysFor(t, logs, "from its middle", "For "+identity.Stream().Name+", start the node again", "`applied_by`")
+	staysFor(t, logs, "from its middle", "For "+identity.Stream().Name+", the node that `statelog_records_lost`", "`applied_by`", "start it again unless it runs")
 	lost := saidOf(t, logs, "statelog_records_lost")
 	if len(lost) == 0 || lost[len(lost)-1]["applied_by"] != "node-x" {
 		t.Fatalf("the line it leads to says %v, want node-x named", lost)
@@ -377,6 +388,16 @@ func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	s.Domain(identity.Name()).gapThrough.Store(1)
 	if err := s.helps(t.Context(), taken, nil, joinNeed{behind: []string{identity.Name()}}); err == nil {
 		t.Error("a snapshot that ends before a gap which grew since the last beat is taken for a help")
+	}
+	// NOR IS IT ONE where a beat finds, while the join waits for offers, that nobody has the lost records any more.
+	s.Domain(identity.Name()).gapThrough.Store(at + 1)
+	const asks = "statelog_below_the_floor"
+	before, ended := len(saidOf(t, logs, asks)), make(chan error, 1)
+	go func() { ended <- e.rejoin(t.Context(), s) }()
+	waitUntil(t, 60*time.Second, "the join to ask for a snapshot", func() bool { return len(saidOf(t, logs, asks)) > before })
+	s.Domain(identity.Name()).gapThrough.Store(0)
+	if err := <-ended; adoptions(t, back) != 0 {
+		t.Errorf("its own snapshot, which ends before the gap, went back once the beat forgot that gap (%v)", err)
 	}
 }
 
@@ -411,5 +432,28 @@ func TestTheCommandKeepsRowsThatHoldTheLastCopy(t *testing.T) {
 		if !told || !strings.Contains(why, part) {
 			t.Errorf("the command says %q (%v), want %q in it", why, err, part)
 		}
+	}
+}
+
+// THE USAGE LOG'S STATUS NAMES NO REANCHOR where it lost the next record: each node follows that log from its own rows, so the
+// command refuses, and the node goes on by itself.
+//
+// Mutation: name the reanchor for every log.
+func TestTheUsageLogsWaitNamesNoReanchor(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, false, true, false)
+	b, back := bootNode(t, &d.b, d.cfg)
+	quietRetention(t, b)
+	trimBelow(t, back, b.core.Load().log.Domain(usageName), d.checkpoint+2)
+	stopNode(b, back)
+	a, _ := bootNode(t, &d.a, d.cfg)
+	quietRetention(t, a)
+	quietHeartbeat(a.core.Load().log)
+	domain := usage.Domain{}
+	if _, err := a.Reanchor(t.Context(), ReanchorRequest{Stream: domain.Stream().Name, By: reanchorOperator}); err == nil {
+		t.Fatal("the premise: a reanchor of the usage log refuses there")
+	}
+	if says := refusalOf(t, a, domain); strings.Contains(says, "reanchor") || !strings.Contains(says, "goes on without the missing records by itself") {
+		t.Errorf("the status says %q, want that the node goes on by itself", says)
 	}
 }

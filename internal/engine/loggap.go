@@ -76,6 +76,17 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 	return true, nil
 }
 
+// gapsNow is [runningLog.gapThrough] of each log that has one now.
+func (s *stateLog) gapsNow() map[string]uint64 {
+	gaps := map[string]uint64{}
+	for _, running := range s.running() {
+		if through := running.gapThrough.Load(); through > 0 {
+			gaps[running.domain.Name()] = through
+		}
+	}
+	return gaps
+}
+
 // gapAfter is the last of the records l lost right after seq, zero for none: where it
 // holds the next one, or nothing above.
 func gapAfter(ctx context.Context, l *jetstream.DomainLog, seq uint64) (uint64, error) {

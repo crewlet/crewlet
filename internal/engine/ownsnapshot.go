@@ -219,7 +219,7 @@ func (s *stateLog) helps(ctx context.Context, taken statelog.Manifest, places ma
 		if place, moved := places[name]; moved {
 			at = place.Of(at)
 		}
-		why, err := s.asksFrom(ctx, running, at, need.want.Generations[name], floors)
+		why, err := s.asksFrom(ctx, running, at, need, floors)
 		switch {
 		case err != nil:
 			unread = append(unread, fmt.Errorf("engine: read whether %s would go on from this node's snapshot: %w", running.spec.Name, err))
@@ -247,8 +247,8 @@ func (s *stateLog) waysOn(need joinNeed) string {
 	}
 	var ways []string
 	if len(gaps) > 0 {
-		ways = append(ways, "For "+words.And(gaps)+", start the node again that `statelog_records_lost` in this node's log "+
-			"names in `applied_by`: it applied what the log lost, and this node then takes its snapshot")
+		ways = append(ways, "For "+words.And(gaps)+", the node that `statelog_records_lost` in this node's log names in "+
+			"`applied_by` applied what the log lost: start it again unless it runs, and this node takes its snapshot once it has one")
 	}
 	if len(others) > 0 {
 		ways = append(ways, "For "+words.And(others)+", `crewlet retention status` on this node names the way on")
@@ -257,14 +257,15 @@ func (s *stateLog) waysOn(need joinNeed) string {
 }
 
 // asksFrom is why rows that stand at at on running's log would ask for a snapshot as this node's do, empty where they
-// wouldn't. generation is the one the join asks for.
-func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelog.DomainPosition, generation uint32,
+// wouldn't, by the generation and the gap that the join asks for.
+func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelog.DomainPosition, need joinNeed,
 	floors publishedFloors) (string, error) {
 
-	if at.Generation < generation {
+	name := running.domain.Name()
+	if generation := need.want.Generations[name]; at.Generation < generation {
 		return fmt.Sprintf("it was re-anchored to generation %d, and the snapshot is of generation %d", generation, at.Generation), nil
 	}
-	if through := running.gapThrough.Load(); through > 0 {
+	if through := max(running.gapThrough.Load(), need.gaps[name]); through > 0 {
 		next, err := gapAfter(ctx, running.log, at.Seq)
 		if err != nil {
 			return "", err
@@ -277,7 +278,7 @@ func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelo
 	if err != nil {
 		return "", err
 	}
-	gone, err := floors.removed(running.domain.Name(), stats.CreatedAt, stats.LastSeq)
+	gone, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
 	if err != nil {
 		return "", err
 	}

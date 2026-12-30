@@ -1591,7 +1591,7 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		Position: statelog.Position{Stream: "S", Generation: 1, Seq: 90},
 		LastSeq:  &last, Floor: fresh,
 	}
-	got := ahead.NotReady(now, "S")
+	got := ahead.NotReady(now, "S", false)
 	if got == nil || got.Code != string(statelog.RefuseWrongStream) ||
 		len(got.Causes) != 1 || got.Causes[0] != statelog.CauseAheadOfLog {
 		t.Fatalf("a checkpoint past the end reads %+v, want wrong_stream from ahead_of_log", got)
@@ -1603,21 +1603,28 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 	identity := errors.New("the stream was created at a later instant")
 	both := statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
 		Floor: fresh, StreamRecreated: true, LogDiverged: true, Identity: identity}
-	got = both.NotReady(now, "S")
+	got = both.NotReady(now, "S", false)
 	if got == nil || len(got.Causes) != 2 || got.Causes[0] != statelog.CauseRecreated ||
 		got.Causes[1] != statelog.CauseLogDiverged || got.Detail != identity.Error() {
 		t.Errorf("two findings read %+v, want both causes and the applier's own sentence", got)
 	}
 
 	below := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
-		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S")
+		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S", false)
 	if below == nil || below.Code != string(statelog.RefuseBelowFloor) ||
 		!strings.Contains(below.Detail, "`crewlet retention reanchor -stream S`") {
 		t.Errorf("a log that lost its next record reads %+v, want the way on where no node has a snapshot", below)
 	}
 
+	// NO REANCHOR IS OFFERED where each node follows the log from its own rows: there it refuses.
+	below = (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
+		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S", true)
+	if below == nil || strings.Contains(below.Detail, "reanchor") || !strings.Contains(below.Detail, "`statelog_records_given_up`") {
+		t.Errorf("a log that each node follows from its own rows reads %+v, want that it goes on by itself", below)
+	}
+
 	if ready := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
-		Floor: fresh}).NotReady(now, "S"); ready != nil {
+		Floor: fresh}).NotReady(now, "S", false); ready != nil {
 		t.Errorf("a healthy domain reads not ready: %+v", ready)
 	}
 	for _, c := range statelog.IdentityCauses() {
