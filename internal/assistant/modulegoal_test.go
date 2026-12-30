@@ -249,7 +249,7 @@ func TestALevelAtAModuleNobodyConnectedYet(t *testing.T) {
 	start := func(id, access string) evals.Round {
 		return evals.Call(id, catalog.StartSetupPlanTool, map[string]any{"integration": "Desk", "agent": "SRE", "access": access})
 	}
-	for access, want := range map[string]string{"": "Choose SRE's level on Acme Desk", "Answers customers": "Turn SRE on at Answers customers"} {
+	for access, want := range map[string]string{"": "Choose SRE's level on Acme Desk", "Answers customers": `Turn SRE on at "Answers customers"`} {
 		f, card := (&deskRig{levelled: true}).asked(t, start("other", "admin"), start("ok", access),
 			evals.Say("The desk is set up for SRE step by step."))
 		if answer, _ := lastToolAnswer(f, "other"); !answer.Failed || !strings.Contains(answer.Content, `its levels are "Reads tickets" or "Answers customers"`) {

@@ -132,10 +132,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's file scope %q is keyed, placed, stated, announced or the root: each names a "+
 					"directory, and a file scope is one file", name, s.Dir)
 			}
-			if parted := s.Part != nil; (s.File && s.Shared) != parted || parted && row.Formats[s.stored()] == "" {
-				t.Errorf("%s's scope %q is a file shared with its harness's own, a part of one, or without a format: "+
-					"what is beside the seat's in one file is told apart by a part alone, and one is the seat's by its entries",
-					name, s.Dir)
+			if s.Part != nil && (!s.File || !s.Shared || row.Formats[s.stored()] == "") {
+				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
+					"seat's, by its entries", name, s.Dir)
+			}
+			if s.File && s.Shared && s.Part == nil && !s.WorkspaceRepo {
+				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
+					"the seat's is told apart by a part alone", name, s.Dir)
 			}
 		}
 	}
@@ -151,9 +154,9 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 // the seat's, restored into every box its next turn runs in, so a scope may not hold what
 // travels with one session (its record, its plans) or what the engine writes for a run or
 // keeps apart (its hooks and configs, the instructions it holds, a profile's login). A
-// launch's own is kept out by its manifest; a harness's instructions and hook scripts are in
-// the folder around the others alone, its settings are the seat's one at a time
-// ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
+// launch's own is kept out by its manifest; a harness's instructions and hook scripts are in a
+// folder around the others or beside the workspace's, its settings are the seat's one at a
+// time ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
 //
 // Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
 // CLAUDE.md; drop sessions, tasks or settings.local.json from the folder's own; keep its

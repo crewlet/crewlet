@@ -25,7 +25,7 @@ func on() *bool { v := true; return &v }
 const robotsDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
 // robotsWords are the robots' levels, as their catalog hands them.
-var robotsWords = capability.Words{Levels: []seataccess.Level{
+var robotsWords = capability.Words{Fixed: []seataccess.Level{
 	{ID: "view", Name: "View", Note: "Reads projects."},
 	{ID: "build", Name: "Build", Note: "Everything View does, plus starting a build."},
 	{ID: "admin", Name: "Admin", Note: "Everything Build does, plus managing members."},

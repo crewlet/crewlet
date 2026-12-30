@@ -190,7 +190,7 @@ func serversSaid(paths Paths, servers map[string]sandbox.MCPServer) string {
 	}
 	q := shellword.Quote
 	var known []string
-	for _, words := range []string{mcpNotStarted, string(mcphttp.Unreachable), string(mcphttp.SignedOut), string(mcphttp.Refused)} {
+	for _, words := range []string{mcpNotStarted, string(mcphttp.Unanswered), string(mcphttp.Unreachable), string(mcphttp.SignedOut), string(mcphttp.Refused)} {
 		known = append(known, q(words))
 	}
 	var b strings.Builder

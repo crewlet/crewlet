@@ -204,3 +204,105 @@ func TestASharedDirectoryACheckoutHoldsIsNoSetupsToPutBack(t *testing.T) {
 		}
 	}
 }
+
+// WHAT A LAUNCH FOUND TO BE A REPOSITORY'S STAYS THAT FOR EVERY LATER ONE IN THE BOX, once a run has removed
+// the `.git` too: where a setting keeps the harness's notes in a checkout below the workspace, and where
+// another harness's launch alone saw the `.git`. ONE A RUN MADE SINCE THE LAST LAUNCH is the repository's from
+// the next one on, with what it holds of the seat's by then. No launch or revert empties or fills a place
+// there, and no take hands anything of it back.
+//
+// Mutations, each red: judge a placed directory by what stands now; keep what a launch found for its own
+// harness; look above the fixed directories alone; empty the place the last launch used.
+func TestWhatALaunchFoundToBeARepositorysStaysThat(t *testing.T) {
+	t.Parallel()
+	seats := func(scope string) *sandbox.HarnessMemory {
+		return memoryOfFiles(sandbox.HarnessMemoryFile{Path: scope + "/a/mine.md", Content: "the seat's\n"})
+	}
+	for name, c := range map[string]struct {
+		scope, repo, notes string // the scope, and the repository and its notes, each below the workspace
+		first              Harness
+		has                *sandbox.HarnessMemory
+		since              bool // a run made the checkout after the first launch
+	}{
+		"a setting's place": {claudeAutoMemoryStored, "app", "app/notes", ClaudeCode{}, seats(claudeAutoMemoryStored), false},
+		"another harness saw it": {claudeProjectAgentStored, "", ".claude/agent-memory", QwenCode{},
+			&sandbox.HarnessMemory{}, false},
+		"a run made it": {claudeProjectAgentStored, "", ".claude/agent-memory", ClaudeCode{}, seats(claudeProjectAgentStored), true},
+	} {
+		for _, by := range keptBoxLaunches {
+			t.Run(name+"/"+by, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				paths := PathsFor(box)
+				repo := filepath.Join(paths.Home, sandbox.WorkspaceSubdir, c.repo)
+				notes := filepath.Join(paths.Home, sandbox.WorkspaceSubdir, c.notes)
+				if c.repo != "" {
+					put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/workspace/`+c.notes+`"}`)
+				}
+				clone := func() {
+					put(t, repo, ".git/HEAD", "ref: refs/heads/main\n")
+					put(t, notes, "a/theirs.md", "the repository's\n")
+				}
+				remove := func() {
+					if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !c.since {
+					clone()
+				}
+				s := linkedStore{runner: New(c.first)}
+				last := launchMemory(t, s.runner, box, c.has, sandbox.MemorySetup{Made: true})
+				if got := readBoxFile(notes, "a/mine.md"); (got != "") != c.since {
+					t.Fatalf("the first launch left the seat's note reading %q, want it only where no repository is", got)
+				}
+				if c.since {
+					clone()
+				} else {
+					remove()
+				}
+				src, before := s.next(t, box, last, by), treeOf(t, notes)
+				s.runner = New(ClaudeCode{})
+				for turn := range 3 {
+					last = launchMemory(t, s.runner, box, seats(c.scope), src)
+					remove()
+					if after := treeOf(t, notes); !maps.Equal(after, before) {
+						t.Fatalf("launch %d left the repository's notes\n%v\nwant them as they stood\n%v", turn, after, before)
+					}
+					if changes, left := memoryTaken(t, s.runner, box); len(changes) != 0 || left[c.scope] != executorkeep.LeftInCheckout {
+						t.Errorf("the take after launch %d hands back %v and leaves out %v, want the repository's named alone", turn,
+							changes, left)
+					}
+					src = s.next(t, box, last, by)
+				}
+			})
+		}
+	}
+}
+
+// WHAT A RUN WRITES OVER THE BOX'S NOTE OF ITS REPOSITORIES COSTS THE SEAT NOTHING ELSEWHERE: a note naming
+// the home, or everything, leaves the seat's files in its next turn, and so does one that is no note at all.
+//
+// Mutation, red: hold any directory the note names.
+func TestANoteOfItsRepositoriesARunWroteHoldsNothingOutsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	note := sandbox.HarnessMemoryFile{Path: claudeUserAgentStored + "/a/mine.md", Content: "the seat's\n"}
+	rule := sandbox.HarnessMemoryFile{Path: claudeFolder + "/rules/r.md", Content: "the seat's\n"}
+	src := sandbox.MemorySetup{Made: true}
+	for _, wrote := range []string{"", `["/",""," ","` + paths.Home + `","` + paths.ClaudeConfigDir() + `"]`, `{"dirs":1}`, "[", "\x00"} {
+		if wrote != "" {
+			put(t, paths.WorkDir(), path.Base(paths.memoryCheckouts()), wrote)
+			for _, f := range []sandbox.HarnessMemoryFile{note, rule} { // so what the next turn reads is its launch's
+				put(t, paths.Home, f.Path, "the last run's\n")
+			}
+		}
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, memoryOfFiles(note, rule), src)}
+		for _, f := range []sandbox.HarnessMemoryFile{note, rule} {
+			if got := readBoxFile(paths.Home, f.Path); got != f.Content {
+				t.Errorf("after a run wrote %q there, %s reads %q in the next turn, want the seat's", wrote, f.Path, got)
+			}
+		}
+	}
+}

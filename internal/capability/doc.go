@@ -33,7 +33,11 @@
 //
 // [Snapshot] reads its [Input] and nothing else: no clock, no store and no
 // vendor. Level names and notes come from the vendors' own words, as their
-// fixed sets or a live read hand them in ([Words]). A snapshot holds levels,
+// fixed sets or a live read hand them in ([Words]). A NAME THE VENDOR'S SIDE CHOSE
+// (a level, what it says of it, a scope entry's label, a grant) is somebody else's
+// words in the seat's system prompt, so a line quotes it ([seataccess.SaidName]);
+// this build's words and an installed module's file's are said bare
+// ([Integration.LevelFixed]). A snapshot holds levels,
 // permissions, scope, tool states, MCP tool names, policy text and setup step
 // names, and never a credential, a variable's value, a sealed name or a setup
 // step's files, commands or environment: what it holds is shown to the seat

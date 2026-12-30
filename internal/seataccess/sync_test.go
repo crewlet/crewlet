@@ -407,6 +407,9 @@ func TestSyncReportsALevelTheVendorDoesNotOffer(t *testing.T) {
 	if len(report.Findings) != 1 || report.Findings[0].Kind != integration.FindingUnknownTier {
 		t.Fatalf("findings = %+v, want one unknown level", report.Findings)
 	}
+	if got := h.record(t).Lanes[robots].Sync; got == nil || got.Error == nil || !got.Error.Unasked {
+		t.Errorf("sync = %+v, want a failure nobody at the app was asked about", got)
+	}
 }
 
 // AN AGENT ON A LANE THAT REQUIRES A SCOPE, WITH NONE CHOSEN, IS REFUSED before
@@ -422,6 +425,9 @@ func TestSyncRefusesAnEmptyScopeWhereTheLaneRequiresOne(t *testing.T) {
 	if len(report.Findings) != 1 || report.Findings[0].Kind != integration.FindingUnknownTier ||
 		!strings.Contains(report.Findings[0].Detail, "can reach nothing") {
 		t.Fatalf("findings = %+v, want one saying the agent can reach nothing", report.Findings)
+	}
+	if got := h.record(t).Lanes[robots].Sync; got == nil || got.Error == nil || !got.Error.Unasked {
+		t.Errorf("sync = %+v, want a failure nobody at the app was asked about", got)
 	}
 	off := newHarness()
 	off.v.ScopeRequired = map[seataccess.Lane]bool{robots: true}
@@ -441,7 +447,7 @@ func TestSyncReportsAVendorRefusal(t *testing.T) {
 	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	got := h.record(t).Lanes[robots].Sync
 	if got.Outcome != seataccess.OutcomeFailed || got.Error == nil || got.Error.Step != seataccess.VerbCreate ||
-		got.Error.Actor != seataccess.ByYou || got.Error.ActionURL == "" {
+		got.Error.Actor != seataccess.ByYou || got.Error.ActionURL == "" || got.Error.Unasked {
 		t.Fatalf("sync = %+v", got)
 	}
 }

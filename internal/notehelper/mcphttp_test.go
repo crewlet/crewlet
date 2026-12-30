@@ -108,8 +108,9 @@ func TestAnAnsweredStartStaysTheOutcome(t *testing.T) {
 	t.Parallel()
 	at := filepath.Join(t.TempDir(), "outcome")
 	for _, c := range []struct{ told, want mcphttp.Outcome }{
+		{mcphttp.Unanswered, mcphttp.Unanswered},
 		{mcphttp.Unreachable, mcphttp.Unreachable}, {mcphttp.SignedOut, mcphttp.SignedOut},
-		{mcphttp.Reached, mcphttp.Reached}, {mcphttp.Unreachable, mcphttp.Reached}, {mcphttp.Refused, mcphttp.Reached},
+		{mcphttp.Reached, mcphttp.Reached}, {mcphttp.Unreachable, mcphttp.Reached}, {mcphttp.Refused, mcphttp.Reached}, {mcphttp.Unanswered, mcphttp.Reached},
 	} {
 		if err := keepOutcome(at, c.told); err != nil {
 			t.Fatal(err)

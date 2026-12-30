@@ -50,7 +50,7 @@ func (s *Service) accessStays(w http.ResponseWriter, r *http.Request, q AccessQu
 			"hint":   "connect it again once it is disconnected, and give the agent its access then",
 		})
 	default:
-		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
+		s.accessUnread(w, r, q.Kind, "setup_access_unread", err)
 	}
 	return false
 }

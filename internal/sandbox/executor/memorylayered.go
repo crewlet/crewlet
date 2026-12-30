@@ -36,9 +36,11 @@ type layeredFile struct {
 	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error)
 }
 
-// layeredIn is what an entry is judged by: what the launch gives its run, whether the setup's part
-// holds an entry of a key, and the text of every file of the run's, by its stored path.
+// layeredIn is what an entry is judged by: the file it is of, what the launch gives its run, whether the
+// setup's part of any such file holds an entry of a key, and the text of every file of the run's, each
+// file by its stored path.
 type layeredIn struct {
+	at    string
 	own   launchOwn
 	under func(key string) bool
 	files map[string]string
@@ -75,8 +77,14 @@ func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Pa
 // layered is what the launch rec records judges an entry of the layered file at p by, files being
 // the run's.
 func (rec memoryLaunch) layered(p string, files map[string]string) layeredIn {
-	under := rec.Under[p]
-	return layeredIn{own: rec.Own, files: files, under: func(key string) bool { return baseHolds(under, key) }}
+	return layeredIn{at: p, own: rec.Own, files: files, under: func(key string) bool {
+		for _, under := range rec.Under {
+			if baseHolds(under, key) {
+				return true
+			}
+		}
+		return false
+	}}
 }
 
 // baseHolds reports whether b, a file's base, held an entry of key.

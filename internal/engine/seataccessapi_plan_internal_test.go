@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -265,6 +266,57 @@ roles: [{name: Ada}]
 		t.Errorf("an ended read left the answer of %q, want rev-13's", got)
 	}
 	tab("rev-14", false, "gamma")
+}
+
+// A PROGRAM THAT THIS NODE HAS NOT BEGUN WITH IS NO ANSWER of the app's, as in a small node's
+// first minutes: the tab goes on saying that it is being read, and each look asks again at
+// once, until the app has answered. What it answered then stays while a later read has not
+// begun. Mutations: let it stand as a silent app's answer does; let it replace an answer.
+func TestTheAgentsTabGoesOnReadingUntilTheProgramHasBegun(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	start := time.Now()
+	var later time.Duration // changed only while nothing reads
+	e.offers.now = func() time.Time { return start.Add(later) }
+	var asked, busy atomic.Int64
+	busy.Store(2)
+	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+		asked.Add(1)
+		if busy.Add(-1) >= 0 {
+			return nil, &host.RunError{Module: "robots", Reason: host.NotReady, Why: "it has not begun", Err: context.DeadlineExceeded}
+		}
+		return map[string]any{"scope": map[string]any{"entries": []any{map[string]any{"value": "alpha"}}}}, nil
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	api := e.SeatAccessAPI(nil)
+	look := func(when string, pending bool, projects ...string) {
+		t.Helper()
+		answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config,
+			Roster: e.Company().Org, Revision: "rev-1", Shown: true})
+		if err != nil || len(answer.Options) != 1 {
+			t.Fatalf("%s the tab reads %+v (%v)", when, answer, err)
+		}
+		if got := answer.Options[0].Scope; answer.OptionsPending != pending || !slices.Equal(got, projects) {
+			t.Errorf("%s it reads pending %t with %v, want %t with %v", when, answer.OptionsPending, got, pending, projects)
+		}
+		e.offers.reads.Wait()
+	}
+
+	look("at first", true)
+	look("with a program that had not begun", true)
+	look("with one that had not begun twice", true)
+	look("once the app has answered", false, "alpha")
+
+	later = optionsTTL
+	busy.Store(1)
+	look("with an old answer", true, "alpha")
+	look("with a read of it that had not begun", true, "alpha")
+	look("once it is read again", false, "alpha")
+	if got := asked.Load(); got != 5 {
+		t.Errorf("the program was asked %d times, want 5", got)
+	}
 }
 
 // asAgents is a module that looks as the agents whose accounts can be used, with Ada and Ben on

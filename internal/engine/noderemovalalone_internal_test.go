@@ -14,7 +14,7 @@ import (
 )
 
 // THE LAST NODE LEFT, EVICTED ITSELF, IS HELPED BY A NEW ONE: it sees to no removal, says so, and a node with an empty database that joins
-// beside it takes the removal on and ends it, also where a trim left it only a snapshot to start from, which the evicted node takes once it isn't alone.
+// beside it takes the removal on and ends it, also where a trim left it only a snapshot to start from, which the evicted node takes.
 //
 // Mutations: have an evicted node offer no snapshot; have it say that its copy is out of service, which nobody can put right there.
 func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
@@ -39,20 +39,18 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 			}
 			leaves(t, aback, gone)
 			stopNode(a, aback)
-			if trimmed { // IT HOLDS NO SNAPSHOT FROM BEFORE EITHER, and takes none while it is alone.
-				leaves(t, bback, left)
-				stopNode(b, bback)
-				b, bback = bootPresent(t, &n.aged, n.cfg)
-				quietRetention(t, b) // Which may have taken one meanwhile, and takes none from here on.
-				kept, err := filepath.Glob(filepath.Join(n.aged.Store.SnapshotDirFor(), "*"))
-				if err != nil {
+			snapshots := filepath.Join(t.TempDir(), "snapshots")
+			if trimmed { // IT HOLDS NO SNAPSHOT FROM BEFORE THE TRIM: a file stands where they go. It would take one, since who left isn't
+				// evicted and counts still.
+				if err := os.WriteFile(snapshots, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				for _, path := range kept {
-					if err := os.RemoveAll(path); err != nil {
-						t.Fatal(err)
-					}
-				}
+				leaves(t, bback, left)
+				stopNode(b, bback)
+				again := n.aged
+				again.Store.SnapshotDir = snapshots
+				b, bback = bootPresent(t, &again, n.cfg)
+				quietRetention(t, b)
 			}
 
 			duty := func(e *Engine) *nodeRemovalsDuty {
@@ -93,8 +91,16 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if held, have := newestSnapshot(b.core.Load().log.snapshotDir); trimmed && have {
-				t.Fatalf("the premise: alone it holds the snapshot %+v", held)
+			if trimmed {
+				s := b.core.Load().log
+				if err := os.Remove(snapshots); err != nil {
+					t.Fatalf("the premise: before the trim it took a snapshot: %v", err)
+				}
+				waitUntil(t, snapshotTakeWithin, "a snapshot from after the trim", func() bool {
+					s.nudgeSnapshot()
+					held := s.snapshot.Load()
+					return held != nil && held.Have
+				})
 			}
 			joins := n.aged
 			joins.Node.ID, joins.Store.Path = "node-new", filepath.Join(t.TempDir(), "new", "crewlet.db")

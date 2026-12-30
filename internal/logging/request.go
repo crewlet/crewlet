@@ -55,6 +55,15 @@ func UnreadLevel(ctx context.Context) slog.Level {
 	return slog.LevelWarn
 }
 
+// UnreadFaultLevel is [UnreadLevel] for a read whose failure is this node's own fault: ERROR in
+// place of WARN, and DEBUG as there where whoever asked has gone.
+func UnreadFaultLevel(ctx context.Context) slog.Level {
+	if level := UnreadLevel(ctx); level < slog.LevelWarn {
+		return level
+	}
+	return slog.LevelError
+}
+
 // ValidRequestID reports whether id is one token of 1 to 128 bytes of letters,
 // digits and the punctuation a UUID, a trace id or base64 carries (`.`, `_`,
 // `~`, `:`, `+`, `/`, `=`, `-`): no space, quote or control byte, so it reads

@@ -616,7 +616,7 @@ export function DisconnectDialog({
           ? "Agents stop reaching your servers."
           : anyway
             ? `Agents stop working in ${name} at once, and Crewlet takes nothing more away there.`
-            : `Agents stop working in ${name}.`
+            : `Agents stop working in ${name} once the disconnect has finished.`
       }
       consequencesHeading={anyway && module ? "What stays" : "When you disconnect"}
       consequences={!module ? sshConsequences : anyway ? left : moduleConsequences}

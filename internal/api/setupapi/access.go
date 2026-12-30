@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -274,7 +276,7 @@ func (s *Service) writeAccess(w http.ResponseWriter, r *http.Request, q AccessQu
 	q.Shown = true
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
-		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
+		s.accessUnread(w, r, q.Kind, "setup_access_unread", err)
 		return
 	}
 	s.writeAnswer(w, answer)
@@ -357,7 +359,7 @@ func (s *Service) accessPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.access.Plan(r.Context(), q, seataccess.Draft{Seats: draft.Seats})
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unplanned", err)
+		s.accessUnread(w, r, kind, "setup_access_unplanned", err)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, plan)
@@ -416,7 +418,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.access.Plan(r.Context(), q, seataccess.Draft{Seats: draft.Seats})
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unplanned", err)
+		s.accessUnread(w, r, kind, "setup_access_unplanned", err)
 		return
 	}
 	if plan.StepUp && !check &&
@@ -445,7 +447,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	if check {
 		checked, checkErr := s.config.CheckSeats(r.Context(), req)
 		if checkErr != nil {
-			s.refuse(w, r, checkErr, setup.Result{})
+			s.refuse(w, r, checkErr, setup.Result{}, changed...)
 			return
 		}
 		httpjson.Write(w, http.StatusOK, accessCheck{PlanAnswer: plan,
@@ -454,7 +456,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	applied, err := s.config.ApplySeats(r.Context(), req)
 	if err != nil {
-		s.refuse(w, r, err, setup.Result{})
+		s.refuse(w, r, err, setup.Result{}, changed...)
 		return
 	}
 	// HANDLES AND LANES, NEVER VALUES: a seat's access is not a secret, and
@@ -490,7 +492,7 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 		}
 		err = answerErr
 	}
-	log.WarnContext(r.Context(), "setup_access_reread_failed", "kind", before.Kind,
+	log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_access_reread_failed", "kind", before.Kind,
 		"revision", revision, "error", err.Error(),
 		"detail", "the save landed; the answer is the tab as read before it, with the saved settings")
 	saved := before
@@ -628,7 +630,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.accessFault(w, r, kind, "setup_access_unsynced", err)
+		s.accessFault(w, r, slog.LevelError, kind, "setup_access_unsynced", err)
 		return
 	}
 	log.InfoContext(r.Context(), "setup_access_asked",
@@ -728,18 +730,26 @@ func (s *Service) accessCurrent(w http.ResponseWriter, r *http.Request,
 
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
-		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
+		s.accessUnread(w, r, q.Kind, "setup_access_unread", err)
 		return seataccess.Answer{}, false
 	}
 	return answer, true
 }
 
-// accessFault answers an error from the engine's access half: a fault in this
-// node or the store, never the caller's, so it is logged and answered as such.
-func (s *Service) accessFault(w http.ResponseWriter, r *http.Request, kind integration.Kind,
+// accessUnread is [Service.accessFault] for a read, nobody's fault where whoever asked has
+// gone: a tab that is left ends the reads it had under way.
+func (s *Service) accessUnread(w http.ResponseWriter, r *http.Request, kind integration.Kind,
 	event string, err error) {
 
-	log.ErrorContext(r.Context(), event, "kind", kind, "error", err.Error(),
+	s.accessFault(w, r, logging.UnreadFaultLevel(r.Context()), kind, event, err)
+}
+
+// accessFault answers an error from the engine's access half: a fault in this
+// node or the store, never the caller's, so it is logged and answered as such.
+func (s *Service) accessFault(w http.ResponseWriter, r *http.Request, level slog.Level,
+	kind integration.Kind, event string, err error) {
+
+	log.Log(r.Context(), level, event, "kind", kind, "error", err.Error(),
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	if errors.Is(err, ErrAccessUnavailable) {
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
@@ -824,7 +834,8 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 					})
 				return false
 			}
-			refusal := notOffered(company, lane, current.LaneName(lane), offers[lane], draft.Seats[handle][lane])
+			refusal := notOffered(company, lane, seat.Name, current.LaneName(lane), offers[lane],
+				draft.Seats[handle][lane])
 			if refusal == nil {
 				refusal = grantRefusal(current.LaneName(lane), offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
 			}
@@ -844,17 +855,16 @@ func noAgent(company *config.Company, kind integration.Kind, handle string) stri
 	return "the company has no agent " + handle + " at " + seataccess.KindNameIn(company, kind)
 }
 
-// notOffered is why want is not something o offers on company's lane, called
-// name, as a refusal naming the part of the setting it is about, or nil where it is.
+// notOffered is why want is not something o offers agent on company's lane,
+// called name, as a refusal naming the part of the setting it is about, or nil where it is.
 //
-// A LEVEL IS JUDGED ON WHAT IS LISTED: a fixed set always, and a live-listed
-// one only where it was read just now, since one the vendor did not answer for
-// is the sync's finding and no refusal on a guess. So is a scope entry
-// ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. NEITHER IS HELD AGAINST AN AGENT THAT IS OFF, which keeps what it
-// was given: judged there, one whose project is gone could not be turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
-// and a draft that sets another is refused: nothing there could mean it.
-func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
+// A LEVEL OR SCOPE ENTRY IS JUDGED ON WHAT IS LISTED: a fixed set always, a live
+// one only where read just now ([seataccess.Options.ScopeLive]); else the sync
+// finds it. An empty required scope is always refused, and so is a level left
+// out where the app lists them, having no first one to stand for it. NOTHING IS
+// HELD AGAINST AN AGENT THAT IS OFF, or one whose project is gone could not be
+// turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES.
+func notOffered(company *config.Company, lane seataccess.Lane, agent, name string, o seataccess.Options,
 	want seataccess.Desired) *seataccess.OfferRefusal {
 
 	refuse := func(field seataccess.RefusalField, detail string) *seataccess.OfferRefusal {
@@ -877,13 +887,17 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			}
 		}
 	}
+	if want.Enabled && want.Level == "" && spec.LiveLevels {
+		return refuse(seataccess.FieldLevel, "Choose "+agent+"'s access at "+name+" first.")
+	}
 	if want.Enabled && want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
 		if _, _, listed := o.Level(want.Level); !listed {
 			offered := make([]string, 0, len(o.Levels))
 			for _, level := range o.Levels {
 				offered = append(offered, level.ID+" ("+level.Name+")")
 			}
-			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %q is not one the vendor lists", o.LevelName(want.Level)))
+			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %s is not one the vendor lists",
+				seataccess.SaidName(o.LevelName(want.Level))))
 			r.Offered = offered
 			return r
 		}
@@ -920,8 +934,8 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 		// entry against the vendor instead of a refusal on a guess.
 		for _, entry := range want.Scope {
 			if !o.Reaches(entry) {
-				r := refuse(seataccess.FieldScope, fmt.Sprintf("%q is outside what the "+
-					"company's connection reaches", o.ScopeName(entry)))
+				r := refuse(seataccess.FieldScope, fmt.Sprintf("%s is outside what the "+
+					"company's connection reaches", seataccess.SaidName(o.ScopeName(entry))))
 				r.Offered = o.Scope
 				return r
 			}
@@ -938,6 +952,40 @@ func refusalFields(r seataccess.OfferRefusal) httpjson.Detail {
 		out["offered"] = r.Offered
 	}
 	return out
+}
+
+// draftFault is the one control of a draft's that a refused document is about, as the
+// `seat`, `lane` and `field` that a [seataccess.OfferRefusal] names it with, so that the tab
+// marks it: what a person typed and the document can't hold (a project's short name).
+//
+// NONE WHERE A PROBLEM IS ABOUT ANYTHING ELSE (a second control, a setting the draft left as
+// it was, the company): beside one control the words would blame it for all of them.
+func draftFault(refused error, draft []accessChange) httpjson.Detail {
+	type control struct {
+		seat  string
+		lane  seataccess.Lane
+		field seataccess.RefusalField
+	}
+	var at control
+	for i, p := range config.Problems(refused) {
+		here := control{seat: p.Seat}
+		if block := slices.Index(p.Segments, any("integrations")); block >= 0 && len(p.Segments) > block+2 {
+			lane, _ := p.Segments[block+1].(string)
+			key, _ := p.Segments[block+2].(string)
+			here.lane = seataccess.Lane(lane)
+			here.field = seataccess.FieldAt(here.lane, key)
+		}
+		if here.field == "" || (i > 0 && here != at) || !slices.ContainsFunc(draft, func(c accessChange) bool {
+			return c.handle == here.seat && c.lane == here.lane
+		}) {
+			return nil
+		}
+		at = here
+	}
+	if at.field == "" {
+		return nil
+	}
+	return httpjson.Detail{"seat": at.seat, "lane": string(at.lane), "field": string(at.field)}
 }
 
 // laneSpec is what company's lane can hold, as its vendor says; empty for one that
