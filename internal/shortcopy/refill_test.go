@@ -86,6 +86,8 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
 			"member c holds messages the leader doesn't"},
+		"this one whole, and taken for short": {held("a", 266, 1, 266), leader(held("b", 197, 70, 266)), held("c", 197, 70, 266), 0,
+			"no member that holds more"},
 		"another refill on": {with(short, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0,
 			"leaving or joining"},
 		"a member on its way in": {with(short, func(c *streamCopy) { c.moving = true }), whole, held("c", 266, 1, 266), 0,

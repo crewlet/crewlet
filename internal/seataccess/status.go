@@ -11,8 +11,11 @@ const (
 	// StatusSyncing is a lane with steps to take while a sync of its
 	// integration is running.
 	StatusSyncing LaneStatus = "syncing"
-	// StatusRefused is a lane whose last sync failed.
+	// StatusRefused is a lane whose last sync the vendor refused.
 	StatusRefused LaneStatus = "refused"
+	// StatusTryingAgain is a lane whose last sync failed on a fault that
+	// nobody was asked to put right: the next one tries again.
+	StatusTryingAgain LaneStatus = "trying_again"
 	// StatusChangedAtVendor is a lane changed at the vendor by somebody
 	// else, which the next sync restores.
 	StatusChangedAtVendor LaneStatus = "changed_at_vendor"
@@ -41,8 +44,8 @@ const (
 // LaneStatuses is every status, in the order [StatusOf] looks for them.
 func LaneStatuses() []LaneStatus {
 	return []LaneStatus{
-		StatusDeparted, StatusTurningOff, StatusUnconnected, StatusSyncing, StatusRefused, StatusChangedAtVendor,
-		StatusNeedsYou, StatusNextSync, StatusInSync, StatusOffAccountKept, StatusOff,
+		StatusDeparted, StatusTurningOff, StatusUnconnected, StatusSyncing, StatusRefused, StatusTryingAgain,
+		StatusChangedAtVendor, StatusNeedsYou, StatusNextSync, StatusInSync, StatusOffAccountKept, StatusOff,
 	}
 }
 
@@ -57,6 +60,8 @@ func (s LaneStatus) Label(vendor string) string {
 		return "Syncing"
 	case StatusRefused:
 		return "Refused"
+	case StatusTryingAgain:
+		return "Trying again"
 	case StatusChangedAtVendor:
 		return "Changed at " + vendor
 	case StatusNeedsYou:
@@ -99,6 +104,9 @@ func StatusOf(a Answer, la LaneAnswer, departed bool) LaneStatus {
 	case a.Syncing && pending:
 		return StatusSyncing
 	case la.Sync != nil && la.Sync.Outcome == OutcomeFailed:
+		if la.Sync.Error != nil && la.Sync.Error.Actor == ByCrewlet {
+			return StatusTryingAgain
+		}
 		return StatusRefused
 	case !la.Observed.ChangedByHandAt.IsZero() && pending:
 		return StatusChangedAtVendor
