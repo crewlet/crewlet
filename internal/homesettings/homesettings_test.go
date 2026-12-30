@@ -436,7 +436,7 @@ func TestAValueAFileMayEscapeIsStarredWhereItEscapesNone(t *testing.T) {
 // A SHORT VALUE OF THE RUN'S IS FOUND BY ITS QUOTES OR BY ITS KEY, one of which a typo leaves, and so no more of it is kept than of a
 // long one; what the person has under the same key, or with the same word in it, stays, and so does what stands behind it on one line.
 //
-// Mutations, each red: look by quotes alone; look by the key alone; end the value at a quote typed into it; star what the home has under
+// Mutations, each red: look by quotes alone; look by the key alone; end the value at a quote typed into it, or before a space in it; star what the home has under
 // the key, or in a longer text; take a value of one letter for the run's at the end of another; look for one in a list; star a table
 // by the key's name.
 func TestAShortValueIsStarredByItsQuotesOrItsKey(t *testing.T) {
@@ -505,6 +505,19 @@ func TestAShortValueIsStarredByItsQuotesOrItsKey(t *testing.T) {
 	now := "own = 1\nk1 = = \"v1\"\n[mcp_servers.docs.env]\nDEBUG = \"1\"\n"
 	if got, ok := Kept(Texts{Home: text(home), Launched: text(short), Now: text(now)}, codex()); !ok || string(got) != strings.Replace(now, `"1"`, `"*"`, 1) {
 		t.Errorf("one letter: Kept = %v\n%s\nwant the server's alone starred", ok, got)
+	}
+	// A SPACE IN THE VALUE, and what doesn't belong there typed over the letter before it.
+	for harness, form := range map[string]string{"codex": "[%s.docs.env]\nTOKEN = \"%s\"\nown = %s1\n", "muse-code": "{\"%s\": {\"docs\": {\"env\": {\"TOKEN\": \"%s\"}}}, \"own\": %s1}"} {
+		run, home := known(harness), "{}"
+		if run.Form == TOML {
+			home = ""
+		}
+		for now, want := range map[string]string{`Beare" 0123`: `*****" ****`, "Beare\n 0123": "*****\n ****", `Bearer" 0123`: `******" ****`, `Bearer "0123`: `*******"****`} {
+			got, ok := Kept(Texts{Home: text(home), Launched: text(fmt.Sprintf(form, run.Servers, "Bearer 0123", "")), Now: text(fmt.Sprintf(form, run.Servers, now, "= "))}, run)
+			if want = fmt.Sprintf(form, run.Servers, want, "= "); !ok || string(got) != want {
+				t.Errorf("%s, a space in it: Kept = %v\n%s\nwant\n%s", harness, ok, got, want)
+			}
+		}
 	}
 	const line = "{\"own\": 1, \"%s\": {\"docs\": {\"env\": {\"LOG_LEVEL\": \"%s\"}}}%s}"
 	run, tables := known("muse-code"), ", \"LOG_LEVEL\": {k1: 1, k2: 2}, \"LOG_LEVEL\": [1, 2], \"k3\": : 3"

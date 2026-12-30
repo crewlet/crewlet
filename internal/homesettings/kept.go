@@ -215,7 +215,7 @@ func blankShort(out, now []byte, key, text string, had map[string]bool) bool {
 			next++
 		}
 		for _, rest := range []string{rest, rest[1:]} { // typed in between, or in place of a letter
-			if bytes.HasPrefix(now[next:], []byte(rest)) {
+			if rest = strings.TrimLeft(rest, " \t"); rest != "" && bytes.HasPrefix(now[next:], []byte(rest)) {
 				stars(next, next+len(rest))
 				break
 			}
