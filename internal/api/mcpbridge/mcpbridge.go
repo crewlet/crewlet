@@ -761,7 +761,7 @@ type Options struct {
 	// Material is the fleet's keyring: tokens are signed under its active key and
 	// name it, so a rotation leaves live tokens valid. One that cannot sign is
 	// refused ([runtoken.Options]).
-	Material runtoken.Material
+	Material runtoken.Source
 
 	// Clock is the fleet's time its signer is built on, required: the
 	// engine's FleetTime(). A job's token is lifelong and reads none.

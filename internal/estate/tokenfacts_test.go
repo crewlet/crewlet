@@ -373,7 +373,7 @@ func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 		// AT THE FACTS: confirmed under their own nonce, and under no other nonce or key.
 		asked := [nonceBytes]byte{1, 2, 3}
 		_, facts := askMachineToken(t, node, machineID, fleetRing.ActiveID, asked)
-		key, held := fleetEnvelopes.verifiers.key(fleetRing.ActiveID)
+		key, held := fleetEnvelopes.verifiers.Get().key(fleetRing.ActiveID)
 		if !held {
 			t.Fatal("the fleet's envelopes hold no key for its active entry")
 		}
@@ -385,7 +385,7 @@ func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 		if got := facts.rowFor(presented, key, other).Verifier; got != "" {
 			t.Errorf("the facts under another nonce confirmed %q", got)
 		}
-		otherKey := newVerifierKeys(recordseal.OneKey("k2", "another fleet's key material"))
+		otherKey := mustEnvelopes(recordseal.OneKey("k2", "another fleet's key material")).verifiers.Get()
 		if alien, _ := otherKey.key("k2"); facts.rowFor(presented, alien, asked).Verifier != "" {
 			t.Error("the facts under another key confirmed a verifier")
 		}

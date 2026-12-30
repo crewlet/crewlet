@@ -2,8 +2,11 @@ package secrets
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/keyring"
 )
 
 func testRing(t *testing.T) Keyring {
@@ -113,6 +116,53 @@ func TestRotationKeepsOldCiphertextReadable(t *testing.T) {
 	fresh, _ := rotated.Encrypt("current", AADForVar("V"))
 	if !strings.HasPrefix(fresh, EnvelopePrefix+"k2:") {
 		t.Errorf("new value sealed under %q, want the active key", fresh)
+	}
+}
+
+// A RENEWAL REACHES THE CIPHERS THAT ARE BUILT ALREADY: a node builds each
+// once, and the fleet's keys are renewed while it runs. What they seal next is
+// under the new key, and what they sealed before still opens.
+func TestARenewalReachesTheCiphersThatAreBuiltAlready(t *testing.T) {
+	t.Parallel()
+	ring := testRing(t)
+	live := keyring.NewLive(Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": ring.Keys["k1"]}})
+	c, err := NewCipher(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := NewStreamSealer(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := c.Encrypt("legacy", AADForVar("V"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := sealAll(t, files, []byte("legacy"), []byte("aad"))
+	if c.Holds("k2") {
+		t.Fatal("the premise: the ring holds k1 alone before the renewal")
+	}
+
+	live.Replace(ring)
+	if !c.Holds("k2") {
+		t.Error("after the renewal the cipher holds no k2")
+	}
+	if got, openErr := c.Decrypt(value, AADForVar("V")); openErr != nil || got != "legacy" {
+		t.Errorf("a value sealed before the renewal opens as (%q, %v)", got, openErr)
+	}
+	if got, openErr := openAll(files, stream, []byte("aad")); openErr != nil || string(got) != "legacy" {
+		t.Errorf("a stream sealed before the renewal opens as (%q, %v)", got, openErr)
+	}
+	fresh, err := c.Encrypt("current", AADForVar("V"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := EnvelopeKeyID(fresh); id != "k2" {
+		t.Errorf("after the renewal a value is sealed under %q, want k2", id)
+	}
+	if _, id, sealErr := files.Seal(io.Discard, nil); sealErr != nil || id != "k2" || files.ActiveKeyID() != "k2" {
+		t.Errorf("after the renewal a stream is sealed under (%q, %v) and said to be under %q, want k2",
+			id, sealErr, files.ActiveKeyID())
 	}
 }
 

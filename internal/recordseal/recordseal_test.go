@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 )
 
@@ -161,6 +162,40 @@ func TestARotationVerifiesInBothDirections(t *testing.T) {
 	_, verdict := mustVerify(t, "tracker", recordseal.OneKey("k2", key2.Material)).Open(framed)
 	if verdict != recordseal.KeyUnknown {
 		t.Errorf("verdict = %q after the key was dropped, want %q", verdict, recordseal.KeyUnknown)
+	}
+}
+
+// TestARenewalReachesWhatIsBuiltAlready: a node's signers and verifiers are
+// built once, as it starts, and the fleet's keys are renewed while it runs. A
+// signer that kept the keys it was built with would go on under the old one
+// for as long as the process lived, and a verifier would refuse every record
+// under the new one.
+func TestARenewalReachesWhatIsBuiltAlready(t *testing.T) {
+	t.Parallel()
+	body := []byte(`{"kind":"task.create"}`)
+	live := keyring.NewLive(ring("k1", key1))
+	signer, err := recordseal.NewSigner("tracker", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := recordseal.NewVerifier("tracker", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := signer.Seal(body)
+
+	live.Replace(ring("k2", key1, key2))
+	after := signer.Seal(body)
+	if id := recordseal.ClaimedKeyID(after); id != "k2" {
+		t.Errorf("after the renewal a record is signed under %q, want k2", id)
+	}
+	for name, framed := range map[string][]byte{"before": before, "after": after} {
+		if _, verdict := verifier.Open(framed); verdict != recordseal.Verified {
+			t.Errorf("a record signed %s the renewal is %q, want %q", name, verdict, recordseal.Verified)
+		}
+	}
+	if ids := verifier.KeyIDs(); len(ids) != 2 {
+		t.Errorf("the verifier names %v as the keys it holds, want both", ids)
 	}
 }
 

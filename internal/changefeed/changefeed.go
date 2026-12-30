@@ -1109,7 +1109,7 @@ func keepID(src Source, rec Record) string {
 // replay re-derives every dead letter this feed's group holds, and reports whether it
 // got through them: before the feed's first delivery, and again where it did not
 // ([Feed.replayAgain]). ONCE A PROCESS, since what makes an entry readable is a newer
-// build or key, which needs a restart ([recordseal.Verifier] is built at boot).
+// build, or a key that the node's file didn't hold, and either comes with a restart.
 //
 // A FRAME is read ([DeadLetters]) only when acted on, then reopened
 // as a delivery is ([Records.Reopen]). A waking record publishes through the

@@ -33,7 +33,7 @@ const BaseURLVar = "CREWLET_MCP_BRIDGE_URL"
 // NEITHER BUILDS NOTHING, a real configuration: the route is absent and every
 // executor launch here is refused naming what is missing. hostURL alone serves
 // this node's `direct` cell; base alone, every cell.
-func Build(base string, material runtoken.Material, hostURL string, clock fleettime.Clock) (*Bridge, error) {
+func Build(base string, material runtoken.Source, hostURL string, clock fleettime.Clock) (*Bridge, error) {
 	hostURL = strings.TrimSpace(hostURL)
 	if base == "" && hostURL == "" {
 		return nil, nil

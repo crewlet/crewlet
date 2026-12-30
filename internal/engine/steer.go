@@ -113,7 +113,7 @@ type endedTurn struct {
 // record is signed under. The keyring is required on every node, so this fails
 // only on a bootstrap [config.Bootstrap.Validate] would already have refused.
 // Its guard counts the ids it holds where held binds it.
-func newSteerDesk(node string, ring recordseal.Keyring, held signedask.Meter) (*steerDesk, error) {
+func newSteerDesk(node string, ring recordseal.Source, held signedask.Meter) (*steerDesk, error) {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the steer channel's envelopes: %w", err)

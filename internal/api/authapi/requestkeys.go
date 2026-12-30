@@ -22,16 +22,16 @@ import (
 // derives (internal/runtoken's rule).
 const requestKeyDomain = "crewlet/auth/oidc-request/v1"
 
-// requestKeys are a node's request keys: the one that signs, and the key set
+// requestKeys are a ring's request keys: the one that signs, and the key set
 // [Service.IssuerKeys] publishes.
 type requestKeys struct {
 	active oidc.RequestKey
 	set    []byte
 }
 
-// newRequestKeys derives the request keys of every keyring entry, refusing a
+// deriveRequestKeys derives the request keys of every entry of m, refusing a
 // ring of more entries than [oidc.MaxRequestKeys].
-func newRequestKeys(m runtoken.Material) (*requestKeys, error) {
+func deriveRequestKeys(m runtoken.Material) (*requestKeys, error) {
 	if len(m.Keys) > oidc.MaxRequestKeys {
 		// A FILE'S KEYRING IS REFUSED AT VALIDATION: one Vault unwrapped is counted here.
 		return nil, fmt.Errorf("authapi: the keyring unwrapped from Vault (`secrets.vault`) holds %d "+
@@ -94,5 +94,5 @@ func (s *Service) IssuerKeys(w http.ResponseWriter, _ *http.Request) {
 		noIssuer(w)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, json.RawMessage(s.requests.set))
+	httpjson.Write(w, http.StatusOK, json.RawMessage(s.requests.Get().set))
 }

@@ -128,6 +128,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -191,6 +192,13 @@ type Material struct {
 	Keys []KeyMaterial
 }
 
+// Source is the fleet's keyring as it stands, which an issuer reads at each use
+// ([keyring.Source]).
+type Source = keyring.Source[Material]
+
+// Ring implements [Source]: a Material is one that never changes.
+func (m Material) Ring() (Material, uint64) { return m, 0 }
+
 // Usable reports whether this material can sign for the fleet: whether its
 // active id names one of its keys.
 func (m Material) Usable() bool {
@@ -204,11 +212,10 @@ func (m Material) Usable() bool {
 
 // Signer mints and validates tokens.
 //
-// SAFE FOR CONCURRENT USE, and holds no mutable state: a token is a function
-// of the keyring, the subject and the clock.
+// SAFE FOR CONCURRENT USE: a token is a function of the keyring as it stands,
+// the subject and the clock.
 type Signer struct {
-	activeTag string
-	keys      map[string][]byte
+	keys      *keyring.Derived[Material, DomainKeys]
 	clock     fleettime.Clock
 	allowance time.Duration
 	lifelong  bool
@@ -225,7 +232,7 @@ type Options struct {
 
 	// Material is the fleet's keyring. One that cannot sign for the fleet
 	// is refused ([ErrNoKeyring]).
-	Material Material
+	Material Source
 
 	// Clock is the fleet's time tokens are minted and judged by: an expiry
 	// is a [fleettime.Deadline], so a token another node minted is never
@@ -250,16 +257,11 @@ type Options struct {
 
 // New builds a signer, or refuses a keyring that cannot sign for the fleet.
 func New(opts Options) (*Signer, error) {
-	if !opts.Material.Usable() {
-		if len(opts.Material.Keys) == 0 {
-			return nil, fmt.Errorf("%w: secrets.keys is empty, and a %s token "+
-				"signed under a key of this process's own would be refused by "+
-				"every other node — run `crewlet secrets keygen`", ErrNoKeyring,
-				opts.Domain)
-		}
-		return nil, fmt.Errorf("%w: secrets.active_key_id %q names none of "+
-			"secrets.keys, so a %s token has no key to be signed under",
-			ErrNoKeyring, opts.Material.ActiveID, opts.Domain)
+	keys, err := keyring.Derive(opts.Material, func(ring Material) (DomainKeys, error) {
+		return signingKeys(opts.Domain, ring)
+	})
+	if err != nil {
+		return nil, err
 	}
 	if opts.Allowance < 0 {
 		return nil, fmt.Errorf("runtoken: a %s signer's allowance is %v; a token is "+
@@ -269,15 +271,23 @@ func New(opts Options) (*Signer, error) {
 		return nil, fmt.Errorf("runtoken: a %s signer's Options.Clock is unset; pass the engine's FleetTime()",
 			opts.Domain)
 	}
-	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, allowance: opts.Allowance, lifelong: opts.Lifelong}
-	for _, key := range opts.Material.Keys {
-		tag := KeyTag(opts.Domain, key.ID)
-		s.keys[tag] = DeriveKey(opts.Domain, key.ID, key.Material)
-		if key.ID == opts.Material.ActiveID {
-			s.activeTag = tag
+	return &Signer{keys: keys, clock: opts.Clock, allowance: opts.Allowance, lifelong: opts.Lifelong}, nil
+}
+
+// signingKeys is ring's keys in domain, or the refusal of a ring that cannot
+// sign for the fleet.
+func signingKeys(domain string, ring Material) (DomainKeys, error) {
+	if !ring.Usable() {
+		if len(ring.Keys) == 0 {
+			return DomainKeys{}, fmt.Errorf("%w: secrets.keys is empty, and a %s token "+
+				"signed under a key of this process's own would be refused by "+
+				"every other node — run `crewlet secrets keygen`", ErrNoKeyring, domain)
 		}
+		return DomainKeys{}, fmt.Errorf("%w: secrets.active_key_id %q names none of "+
+			"secrets.keys, so a %s token has no key to be signed under",
+			ErrNoKeyring, ring.ActiveID, domain)
 	}
-	return s, nil
+	return KeysIn(domain, ring), nil
 }
 
 // ErrSubject reports a subject [Signer.Mint] refuses: one internal/redact
@@ -334,8 +344,9 @@ func (s *Signer) mint(subject, expiry string) (string, error) {
 	if err := redactable(subject); err != nil {
 		return "", err
 	}
-	payload := version + "." + s.activeTag + "." + subject + "." + expiry
-	return payload + "." + s.sign(s.keys[s.activeTag], payload), nil
+	keys := s.keys.Get()
+	payload := version + "." + keys.Active + "." + subject + "." + expiry
+	return payload + "." + s.sign(keys.ByTag[keys.Active], payload), nil
 }
 
 // subjectEnds are the bytes internal/redact reads no run token's subject
@@ -372,42 +383,50 @@ func redactable(subject string) error {
 // a key that has been dropped is exactly as invalid as a forged one, and a
 // fallback would make the drop do nothing.
 func (s *Signer) Validate(token string) string {
+	subject, _ := s.verify(token)
+	return subject
+}
+
+// verify is the subject of a token and the key it was signed under, or neither
+// for one that [Signer.Validate] refuses.
+func (s *Signer) verify(token string) (subject string, key []byte) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 5 || parts[0] != version {
-		return ""
+		return "", nil
 	}
-	key, held := s.keys[parts[1]]
+	key, held := s.keys.Get().ByTag[parts[1]]
 	if !held {
-		return ""
+		return "", nil
 	}
 	payload := strings.Join(parts[:4], ".")
 	// CONSTANT TIME. A byte-by-byte compare leaks the signature one byte
 	// at a time to anyone who can time the endpoint, and these endpoints
 	// are deliberately reachable without other credentials.
 	if !hmac.Equal([]byte(parts[4]), []byte(s.sign(key, payload))) {
-		return ""
+		return "", nil
 	}
 	if parts[3] == lifelong {
 		if !s.lifelong {
-			return ""
+			return "", nil
 		}
-		return parts[2]
+		return parts[2], key
 	}
 	expires, ok := expiryOf(parts[3])
 	if !ok || expires.Plus(s.allowance).Passed(s.clock) {
-		return ""
+		return "", nil
 	}
-	return parts[2]
+	return parts[2], key
 }
 
 // DeriveFor is a key for label under the key that signed token, or nil for a
 // token this signer does not hold valid: the same on every node and for as long
 // as the token verifies, whichever key is active by then.
 func (s *Signer) DeriveFor(token, label string) []byte {
-	if s.Validate(token) == "" {
+	subject, key := s.verify(token)
+	if subject == "" {
 		return nil
 	}
-	mac := hmac.New(sha256.New, s.keys[strings.Split(token, ".")[1]])
+	mac := hmac.New(sha256.New, key)
 	// No token's payload begins so ([version]), so no signature is such a key.
 	mac.Write([]byte("derive|" + label))
 	return mac.Sum(nil)
@@ -457,6 +476,27 @@ func KeyTag(domain, id string) string {
 func DeriveKey(domain, id, material string) []byte {
 	sum := sha256.Sum256([]byte("key|" + domain + "|" + id + "|" + material))
 	return sum[:]
+}
+
+// DomainKeys are a ring's keys in one domain: each under the tag that names it
+// in what it signed ([KeyTag]), and the tag of the active one, empty where the
+// ring's active id names none of its keys.
+type DomainKeys struct {
+	Active string
+	ByTag  map[string][]byte
+}
+
+// KeysIn derives every key of ring in domain.
+func KeysIn(domain string, ring Material) DomainKeys {
+	out := DomainKeys{ByTag: make(map[string][]byte, len(ring.Keys))}
+	for _, key := range ring.Keys {
+		tag := KeyTag(domain, key.ID)
+		out.ByTag[tag] = DeriveKey(domain, key.ID, key.Material)
+		if key.ID == ring.ActiveID {
+			out.Active = tag
+		}
+	}
+	return out
 }
 
 // OneKey is a keyring with a single key, which is what a single-node

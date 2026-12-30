@@ -3,6 +3,7 @@ package estate
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -76,15 +77,18 @@ type verifierKeys struct {
 	keys   map[string][]byte
 }
 
-// newVerifierKeys derives every key of ring in [verifierDomain]. The ring is
-// one [NewEnvelopes] has already held to a usable shape — an id on every
-// entry and an active one among them.
-func newVerifierKeys(ring recordseal.Keyring) verifierKeys {
+// newVerifierKeys derives every key of ring in [verifierDomain], refusing one
+// with no active key among them: nothing would ask under it.
+func newVerifierKeys(ring recordseal.Keyring) (verifierKeys, error) {
 	keys := make(map[string][]byte, len(ring.Keys))
 	for _, key := range ring.Keys {
 		keys[key.ID] = runtoken.DeriveKey(verifierDomain, key.ID, key.Material)
 	}
-	return verifierKeys{active: ring.ActiveID, keys: keys}
+	if _, held := keys[ring.ActiveID]; !held {
+		return verifierKeys{}, fmt.Errorf("%w: secrets.active_key_id %q names none of secrets.keys",
+			recordseal.ErrUnsigned, ring.ActiveID)
+	}
+	return verifierKeys{active: ring.ActiveID, keys: keys}, nil
 }
 
 // key is the key the entry id derives, or false for an entry this node does
@@ -94,12 +98,8 @@ func (v verifierKeys) key(id string) ([]byte, bool) {
 	return k, held
 }
 
-// asking is the entry this node asks under — its active one — and its key, or
-// false where it holds none.
-func (v verifierKeys) asking() (string, []byte, bool) {
-	k, held := v.keys[v.active]
-	return v.active, k, held
-}
+// asking is the entry this node asks under — its active one — and its key.
+func (v verifierKeys) asking() (string, []byte) { return v.active, v.keys[v.active] }
 
 // held is every entry this node holds, sorted, for a refusal that names them.
 func (v verifierKeys) held() []string {

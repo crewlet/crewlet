@@ -186,7 +186,7 @@ type meetClaims struct {
 // newMeetClaims builds this process's half of the claim channel over the fleet
 // keyring, answering as owner by decide and release, its guard counting the
 // ids it holds where held binds it.
-func newMeetClaims(ring recordseal.Keyring, owner string,
+func newMeetClaims(ring recordseal.Source, owner string,
 	decide func(context.Context, meetClaimAsk) (meetClaimReply, error), release func([]uuid.UUID) int,
 	held signedask.Meter) (*meetClaims, error) {
 

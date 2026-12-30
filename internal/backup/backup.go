@@ -486,7 +486,7 @@ type Options struct {
 	// does, and a record this node cannot verify refuses the backup rather than
 	// being guessed at (see [objectPass.noteRecord]). A node holding no
 	// replicated estate reads no log and needs none.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
 
 	// Logs is the stream of every state-log domain this build registers
 	// (the engine's register). Required where the node holds the replicated
@@ -589,7 +589,7 @@ type Service struct {
 	tables []objstore.ReferenceTable
 	// ring is the keyring each declaring log's records are opened with
 	// ([Options.Keyring]).
-	ring recordseal.Keyring
+	ring recordseal.Source
 	// logs is every registered domain's stream ([Options.Logs]).
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
@@ -703,9 +703,13 @@ func New(opts Options) (*Service, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	ring := opts.Keyring
+	if ring == nil {
+		ring = recordseal.Keyring{}
+	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -847,11 +851,12 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	// the copy is older, and no node judges the point fresh late.
 	proved := s.clock.Proved()
 	started := s.now()
+	ring, _ := s.ring.Ring()
 	manifest := Manifest{
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
-		Keys:          keyRefs(s.ring),
+		Keys:          keyRefs(ring),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
