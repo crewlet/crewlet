@@ -4093,6 +4093,17 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// returning path closes it ([Engine.publishTurnStarted]).
 	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
 	defer abandon()
+	// unrun ends a turn that fails before its first phase, for why. Closed because
+	// opened: a start with no end reads as a turn still running or whose process
+	// died. The retry loses nothing: the redelivery is a NEW run with its own start
+	// and end (ADR-0017). Charged like any ending: a task's turn count is its
+	// attempts and its context cost is on the stream ([Engine.endSegment]).
+	unrun := func(why error) (turn.Result, error) {
+		tel.goesBack = goesBack(ctx, req, turn.Result{}, why)
+		e.endSegment(ctx, tel, runner.Spend{}, turn.Result{}, why,
+			tel.chargeFor(runner.Spend{}, turn.Result{}, why, time.Now().UTC()))
+		return turn.Result{}, why
+	}
 	// The turn's meter, before its first model call, so a window already full
 	// is held before the executor's first round rather than learned from its
 	// refusal once the vendor has billed it. Off the pinned epoch, so a
@@ -4127,8 +4138,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// runner freezes it, and the head the first launch continues and freezes for
 	// its relaunches. No launch reads it again.
 	conversation := e.readConversation(ctx, company, req, turnIdentity.Context, tel.boundary)
-	if err := conversation.goesOnFromNothing(req); err != nil {
-		return turn.Result{}, err
+	if err = conversation.goesOnFromNothing(req); err != nil {
+		return unrun(err)
 	}
 	conversation.emails = conversation.emails.With(tel.emails)
 	// AND WHAT IT BRINGS THE TURN IS IN EVERY PROMPT FROM HERE, so each of its records says so.
@@ -4180,16 +4191,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		OnPhase: func(ph phase.Phase) { status.Phase(ph.String()) },
 	})
 	if err != nil {
-		// Closed because opened: a start with no end reads as a turn still running
-		// or whose process died, so it ends as a run that failed before its first
-		// phase, the build's error as the reason. The retry loses nothing: the
-		// redelivery is a NEW run with its own start and end (ADR-0017). Charged
-		// like any ending: a task's turn count is its attempts and its context
-		// cost is on the stream ([Engine.endSegment]).
-		tel.goesBack = goesBack(ctx, req, turn.Result{}, err)
-		e.endSegment(ctx, tel, runner.Spend{}, turn.Result{}, err,
-			tel.chargeFor(runner.Spend{}, turn.Result{}, err, time.Now().UTC()))
-		return turn.Result{}, err
+		return unrun(err)
 	}
 
 	// A person may now steer it. The box closes as soon as the turn returns,
