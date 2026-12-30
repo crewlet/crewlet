@@ -474,6 +474,34 @@ func TestAnAnswerWithoutShortCopiesSaysNothingOfThem(t *testing.T) {
 	}
 }
 
+// THE ANSWERS STAY AS THEY CAME, since a server may be giving its own to another one just then.
+//
+// Mutation: write what several say of a server into the first one's answer.
+func TestWhatTheServersSayIsLeftAsItIs(t *testing.T) {
+	t.Parallel()
+	says := func(whole, short bool) shortcopy.Member {
+		return shortcopy.Member{Node: "node-b", Copies: map[string]shortcopy.Copy{"A": {Last: 100, Whole: whole, Short: short}}}
+	}
+	for name, stores := range map[string][]shortcopy.Member{
+		"whole, then short": {says(true, false), says(false, true)},
+		"short, then whole": {says(false, true), says(true, false)},
+		"both at once":      {says(true, true)},
+	} {
+		var before []shortcopy.Copy
+		for _, m := range stores {
+			before = append(before, m.Copies["A"])
+		}
+		if is := membersOf(groupOf("node-b").Peers, stores, nil).says[raftpeer.IDOf("node-b")].Copies["A"]; is.Whole || !is.Short {
+			t.Errorf("%s: the copy counts as %+v, want it short", name, is)
+		}
+		for i, m := range stores {
+			if m.Copies["A"] != before[i] {
+				t.Errorf("%s: answer %d says %+v once it was read, and said %+v", name, i+1, m.Copies["A"], before[i])
+			}
+		}
+	}
+}
+
 // WHICH COPIES ARE WHOLE ONLY A SERVER TELLS THAT HAS ONE ITSELF, so the others are asked as well where one is to be given up, until one of them
 // can tell. Where none can, or the rest say nothing, what the first said stands. AND WHERE ONE CALLS A COPY WHOLE THAT ANOTHER ONE FOUND
 // SHORT it isn't known to be whole, whoever answers first: two that are short alike take each other for whole.

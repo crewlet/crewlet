@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -119,6 +120,7 @@ func membersOf(peers []jetstream.MetaPeer, stores []shortcopy.Member, streams []
 		id := raftpeer.IDOf(m.Node)
 		first, said := out.says[id]
 		if !said {
+			m.Copies = maps.Clone(m.Copies) // What is written into below is no answer's own.
 			out.says[id] = serverStore{Member: m}
 			continue
 		}
