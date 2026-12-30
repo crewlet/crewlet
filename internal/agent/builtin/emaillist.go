@@ -206,7 +206,7 @@ func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) 
 		r := refusedBy(tools.RefusalUnavailable, waitless(), tool+" is unavailable: this node has no book of emails.")
 		return oneTalk{}, &r
 	}
-	sight, why, err := d.Past.sight(ctx, turn)
+	sight, why, err := d.Past.sight(ctx, turn, ceilingOf)
 	if err != nil {
 		return oneTalk{}, undecided(tool, "your emails", err)
 	}

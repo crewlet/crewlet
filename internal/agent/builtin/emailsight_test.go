@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -62,6 +63,36 @@ func (h *heldRows) wordsOf(run string) string {
 func emailPastOver(rows *heldRows) builtin.EmailPast {
 	return builtin.EmailPast{Holds: rows.holds, Words: rows.came, EmailRights: builtin.EmailRights{Clock: fleettime.New(nil, nil),
 		Chart: artifactChart{leads: map[string][]string{"founder": {"agent-cto", "agent-ceo"}}}}}
+}
+
+// WHICH EMAILS OF ITS AGENT'S A TURN SEES GOES BY WHOM THAT TURN WORKS FOR, WHOEVER'S CALL THE ENGINE ASKS IT IN: the
+// call that one colleague makes of its own work, which nothing bounds, asks for a turn of another that works for somebody
+// who may read none, and a call for somebody bound asks for a turn that nothing bounds.
+//
+// Mutation: decide by the ceiling that is bound to the call ([builtin.OutsideAnyTurn]), and the first sees all.
+func TestWhichEmailsATurnSeesGoesByWhomItWorksFor(t *testing.T) {
+	t.Parallel()
+	rights := emailPastOver(&heldRows{}).EmailRights
+	rights.Requesters = requesters{"founder": founderPrincipal(),
+		"ops": {Kind: iam.KindPerson, Login: "ops@example.com", Seat: "ops", Stage: iam.StageActive}}
+	for name, tc := range map[string]struct {
+		whom string
+		want executorkeep.EmailScope
+	}{
+		"its own work":                 {want: executorkeep.EmailsAll},
+		"one who leads the agent":      {whom: "founder", want: executorkeep.EmailsAll},
+		"one who doesn't, a colleague": {whom: "ops", want: executorkeep.EmailsNone},
+	} {
+		turn := turnFor(t, "agent-cto")
+		if tc.whom != "" {
+			turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: tc.whom}
+		}
+		for of, ctx := range map[string]context.Context{"by itself": t.Context(), "in a call of its own work": builtin.OutsideAnyTurn(t.Context())} {
+			if got, err := builtin.EmailSightOf(ctx, turn, rights); err != nil || got.Scope != tc.want {
+				t.Errorf("a turn for %s, asked %s, sees %+v (%v), want %s", name, of, got, err, tc.want)
+			}
+		}
+	}
 }
 
 // A RUN SAYS THAT IT HOLDS EMAILS BEFORE IT GETS ONE: its kept session has them word for word, and one

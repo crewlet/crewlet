@@ -24,24 +24,27 @@ type EmailRights struct {
 	Said SaidSince
 }
 
-// EmailSightOf is THE DECISION which of its agent's emails a turn sees: in the book (emaillist.go), and
-// in the agent's past, which holds them word for word. Every way there asks it: the session tools, the
-// follow-ups, the session a conversation goes on with, and what a launch hands a harness that searches.
-//
-// All of them in the agent's own work and a schedule's, and in work for a person who may read this
-// agent's email themselves ([authz.ActionEmailRead]). WORK THAT AN EMAIL STARTED SEES ITS OWN
-// CONVERSATION AND NO OTHER ONE, and an outsider's never does: what somebody else wrote is not theirs
-// to hear of. NOR DOES WORK THAT CAME WITH THEIR WORDS ([SaidSince.free]), since what it finds stands
-// where theirs came from. None for anybody else. An error is that it can't be told, and never one of these.
+// EmailSightOf is THE DECISION which of its agent's emails a turn sees: in the book (emaillist.go), and in the
+// agent's past, which holds them word for word, by every way there. All of them in the agent's own work and a
+// schedule's, and in work for a person who may read this agent's email themselves ([authz.ActionEmailRead]). WORK
+// THAT AN EMAIL STARTED SEES ITS OWN CONVERSATION AND NO OTHER ONE, and an outsider's never does: what somebody else
+// wrote is not theirs to hear of. NOR DOES WORK THAT CAME WITH THEIR WORDS ([SaidSince.free]), since what it finds
+// stands where theirs came from. None for anybody else. An error is that it can't be told, and never one of these.
 //
 // NOT WHETHER THE COMPANY HAS EMAIL: the past holds what was read while it had.
+//
+// BY WHOM TURN WORKS FOR ITSELF ([composeCeiling]), whoever's call the engine decides it in: a colleague's
+// call into a meet asks it for a turn of the agent that they call.
 func EmailSightOf(ctx context.Context, turn *turnctx.Turn, r EmailRights) (executorkeep.EmailSight, error) {
-	sight, _, err := r.sight(ctx, turn)
+	sight, _, err := r.sight(ctx, turn, composeCeiling)
 	return sight, err
 }
 
-// sight is [EmailSightOf] with why there is less than all, as the agent is told it.
-func (r EmailRights) sight(ctx context.Context, turn *turnctx.Turn) (_ executorkeep.EmailSight, why string, err error) {
+// sight is [EmailSightOf] with why there is less than all, as the agent is told it, by the ceiling that of
+// answers for turn: [ceilingOf] for a call of turn's own, whose decisions all read one.
+func (r EmailRights) sight(ctx context.Context, turn *turnctx.Turn, of func(context.Context, *turnctx.Turn, string,
+	Requesters) (authz.Ceiling, error)) (_ executorkeep.EmailSight, why string, err error) {
+
 	seat, err := turn.RequireSeat()
 	if err != nil {
 		return executorkeep.EmailSight{}, "", err
@@ -51,7 +54,7 @@ func (r EmailRights) sight(ctx context.Context, turn *turnctx.Turn) (_ executork
 		sees.Scope, sees.Conversation = executorkeep.EmailsOfThread, types.EmailConversation(thread)
 		return sees, "an email started this work, and in it you see that conversation and no other one.", nil
 	}
-	ceiling, err := ceilingOf(ctx, turn, seat.Handle(), r.Requesters)
+	ceiling, err := of(ctx, turn, seat.Handle(), r.Requesters)
 	switch {
 	case err != nil:
 		return executorkeep.EmailSight{}, "", err
@@ -108,7 +111,7 @@ type EmailPast struct {
 
 // sees is which of its agent's emails the turn sees in what tool shows of its past, or why tool shows nothing.
 func (p EmailPast) sees(ctx context.Context, turn *turnctx.Turn, tool string) (executorkeep.EmailSight, *tools.Result) {
-	sight, err := EmailSightOf(ctx, turn, p.EmailRights)
+	sight, _, err := p.sight(ctx, turn, ceilingOf)
 	if err != nil {
 		return executorkeep.EmailSight{}, undecided(tool, "the emails in it", err)
 	}

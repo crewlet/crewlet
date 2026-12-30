@@ -129,7 +129,8 @@ way to what a turn did with one asks it. A turn of the agent asks whom it works 
 for the emails as for its kept sessions, what a harness searches and what it planned
 ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)).
 A meet asks for the caller's work, before a colleague goes on in a session that is over
-([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)).
+([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). Each asks
+for the turn that would have the emails, whoever's call it is asked in.
 A person asks `email.read`, for the emails as for the words of the trail, and the
 assistant never has it
 ([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).
