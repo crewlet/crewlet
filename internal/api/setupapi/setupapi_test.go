@@ -177,8 +177,10 @@ type surface struct {
 	// takes down to stand for a coordination store that cannot be read.
 	plane coord.Plane
 	gate  *gatedPlane
-	// status is the fleet row every write on this surface records to.
-	status *statusStore
+	// status is the fleet row every write on this surface records to, and
+	// statuses where the config surface takes a connection's away.
+	status   *statusStore
+	statuses *connectionStatuses
 	// webhookBase and webhookBaseKey are this fixture's vendor address and
 	// the Tier A key it is read from, kept so that [surface.withPass], which
 	// rebuilds the service, hands over the same address the surface was
@@ -236,6 +238,8 @@ type configFixture struct {
 	cipher secrets.Cipher
 	plane  coord.Plane
 	gate   *gatedPlane
+	// statuses is where svc takes a connection's status away.
+	statuses *connectionStatuses
 }
 
 // gatedPlane is a fleet a case can take down: while down, the pointer cannot
@@ -300,9 +304,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 	t.Cleanup(func() { _ = db.Close() })
 	fleet := coordmemory.NewFleet()
 	gate := &gatedPlane{Plane: fleet}
-	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate}
+	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate, statuses: &connectionStatuses{Statuses: fleet}}
 	cfg, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
-		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{},
+		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{}, Statuses: f.statuses,
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
@@ -496,8 +500,9 @@ func buildSurface(t *testing.T, webhookBase, webhookBaseKey string, writers ...s
 		mux: http.NewServeMux(), config: cfg, vault: v, configs: fixture.db.Configs(),
 		cipher: fixture.cipher, plane: fixture.plane, gate: fixture.gate,
 		status: &statusStore{}, webhookBase: webhookBase, webhookBaseKey: webhookBaseKey,
-		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()},
+		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()}, statuses: fixture.statuses,
 	}
+	s.statuses.Statuses = s.status
 	externalBase := ""
 	if webhookBase != "" {
 		externalBase = fixtureExternalBase
@@ -1695,6 +1700,14 @@ func (s *statusStore) write(state integration.State) error {
 	return nil
 }
 
+// connectionStatuses is where the config surface takes a connection's status
+// away: what the case records them in, which is made after that surface.
+type connectionStatuses struct{ configapi.Statuses }
+
+func (s *statusStore) DeleteIntegrationStatus(ctx context.Context, kind string) error {
+	return s.ForgetIntegration(ctx, integration.Kind(kind))
+}
+
 func (s *statusStore) ForgetIntegration(_ context.Context, kind integration.Kind) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1760,7 +1773,7 @@ func (s *surface) withPassSink(
 	}
 	runner := setup.NewRunner(wired, nil, func() time.Time { return pinned })
 	s.mux = http.NewServeMux()
-	s.status = status
+	s.status, s.statuses.Statuses = status, status
 	s.setup = newService(t, setupapi.Options{
 		Config: s.config, Secrets: s.vault, Access: s.access,
 		Resolve:        s.vault.get,

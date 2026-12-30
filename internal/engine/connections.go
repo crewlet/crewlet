@@ -339,6 +339,11 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	if err = c.Unregister(ctx, by.asker, p.engine.LookupSecret, p.engine.ConnectionAddress(p.name, "")); err != nil {
 		return provision.Removed{}, err
 	}
+	if in.Still != nil {
+		if err = in.Still(ctx); err != nil {
+			return provision.Removed{}, err
+		}
+	}
 	names := c.Sealed("")
 	held, err := seal.store.List(ctx)
 	if err != nil {

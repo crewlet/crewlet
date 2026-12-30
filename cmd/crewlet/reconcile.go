@@ -56,7 +56,7 @@ func startReconciler(ctx context.Context, e *engine.Engine, boot *config.Bootstr
 	if err != nil {
 		return nil, fmt.Errorf("node identity: %w", err)
 	}
-	if err = seedCompany(ctx, db, keepingPlane{Plane: plane, modules: e.Modules(), cipher: cipher},
+	if err = seedCompany(ctx, db, bootPlane{Plane: plane, modules: e.Modules(), statuses: plane, cipher: cipher},
 		e.Backends().Queue, plan, cipher, nodeID, func(c *config.Company) error {
 			// THE FILE'S MODULES ARE READ HERE, its load having had only a
 			// file to go by: the engine is up, and with it the object store.
@@ -94,18 +94,20 @@ func startReconciler(ctx context.Context, e *engine.Engine, boot *config.Bootstr
 	return reconciler, nil
 }
 
-// keepingPlane has the company keep the packages of a revision's modules before
-// a boot points the fleet at it: whichever way the boot came by the revision,
-// no other node is sent for a package only this one has.
+// bootPlane does what is due before a boot points the fleet at a revision,
+// whichever way the boot came by it: the company keeps the packages of its
+// modules, so no other node is sent for one only this node has, and each
+// connection it makes starts with no status ([configapi.StartConnections]).
 //
 // NOT FOR A RESTORE, which puts back what the fleet ran already.
-type keepingPlane struct {
+type bootPlane struct {
 	coord.Plane
-	modules configapi.Modules
-	cipher  secrets.Cipher
+	modules  configapi.Modules
+	statuses configapi.Statuses
+	cipher   secrets.Cipher
 }
 
-func (p keepingPlane) Activate(ctx context.Context, r coord.ActivationRequest) (coord.Activation, error) {
+func (p bootPlane) Activate(ctx context.Context, r coord.ActivationRequest) (coord.Activation, error) {
 	if !r.Restore {
 		document, err := secrets.Open(p.cipher, r.Payload)
 		if err != nil {
@@ -118,8 +120,37 @@ func (p keepingPlane) Activate(ctx context.Context, r coord.ActivationRequest) (
 		if err := p.modules.Keep(ctx, company.Modules); err != nil {
 			return coord.Activation{}, err
 		}
+		prior, err := p.running(ctx)
+		if err != nil {
+			return coord.Activation{}, err
+		}
+		if err := configapi.StartConnections(ctx, p.statuses, prior, company); err != nil {
+			return coord.Activation{}, err
+		}
 	}
 	return p.Plane.Activate(ctx, r)
+}
+
+// running is the company the fleet runs, nil where there is none or nobody can
+// read it: what it connected is then no connection of the next one's.
+func (p bootPlane) running(ctx context.Context) (*config.Company, error) {
+	target, pointed, err := p.Target(ctx)
+	if err != nil || !pointed {
+		return nil, err
+	}
+	payload, found, err := p.Body(ctx, target)
+	if err != nil || !found {
+		return nil, err
+	}
+	document, err := secrets.Open(p.cipher, payload)
+	if err != nil {
+		return nil, nil //nolint:nilerr // sealed under a key nobody has: the override is its remedy
+	}
+	company, err := config.DecodeCompany(document)
+	if err != nil {
+		return nil, nil //nolint:nilerr // likewise
+	}
+	return company, nil
 }
 
 // reconcileHint is what a failed first reconcile tells the operator, which
