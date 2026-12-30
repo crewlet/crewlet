@@ -93,9 +93,10 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 	told := *ev
 	told.Data = &start
 	evs := []*events.Event{&told}
+	conversation := cmp.Or(start.Message.Conversation, m.Conversation)
 	if !rt.coordinator.Detach(func(life context.Context) {
 		defer release()
-		e.runMeetStart(life, handle, m, runID, evs)
+		e.runMeetStart(life, handle, m.ID, conversation, runID, evs)
 	}) {
 		release()
 		e.leaveMeetSeat(ctx, m.ID, handle, meet.ReasonUnavailable)
@@ -169,7 +170,11 @@ func (e *Engine) bindMeetClaim(ctx context.Context, rt *sandboxRuntime, m meet.M
 	if err != nil {
 		return meetBound{why: meet.ReasonUnavailable}
 	}
-	switch answer := e.meetHolder(ctx, m.ID, caller).decide(ctx, []string{handle}, nil)[0]; answer.State {
+	// WHERE THE RECORD SAYS THE SEAT IS MET, the conversation its start names.
+	p, _ := m.Participant(handle)
+	holder := e.meetHolder(m.ID, caller, map[string]string{handle: p.Session})
+	holder.recorded = true
+	switch answer := holder.decide(ctx, []string{handle}, nil)[0]; answer.State {
 	case meet.StateCalled:
 		release, err := rt.coordinator.BindMeetClaim(answer.Claim, runID)
 		if err != nil {
@@ -218,20 +223,20 @@ func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string,
 	}
 }
 
-// runMeetStart admits and runs the started turn runID of handle in m, on the
-// meet's conversation, one hop past its caller. Refused admission, or held since
+// runMeetStart admits and runs the started turn runID of handle in meet id, in the
+// conversation its start names, one hop past its caller. Refused admission, or held since
 // the call, the seat leaves the meet, and why.
 //
 // ITS CALL TOOK ITS RUN'S ROOM ALREADY, where every other turn asks for room once it has
 // one of the node's slots. So it lets the room go before it waits for a slot and asks
 // again once it has one, now or not at all: held meanwhile, that room could be what the
 // launch holding the slot waits for, and neither would ever go on.
-func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, runID string,
+func (e *Engine) runMeetStart(ctx context.Context, handle string, id uuid.UUID, conversation, runID string,
 	evs []*events.Event) {
 
 	ctx = tracing.WithRemote(ctx, triggerTrace(evs))
 	letGo := false
-	admitted, done, err := e.admitHolding(ctx, handle, m.Conversation, sandbox.ResumeAnswer, func() {
+	admitted, done, err := e.admitHolding(ctx, handle, conversation, sandbox.ResumeAnswer, func() {
 		if rt := e.sandbox.Load(); rt != nil {
 			letGo = rt.coordinator.LetRoomGo(runID)
 		}
@@ -239,7 +244,7 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	if err != nil {
 		// A REFUSAL HANDS BACK NO CONTEXT, and one refused as the node stops
 		// has its lifetime ended: the leave is written regardless.
-		e.leaveMeetSeat(context.WithoutCancel(ctx), m.ID, handle, admissionReason(err))
+		e.leaveMeetSeat(context.WithoutCancel(ctx), id, handle, admissionReason(err))
 		return
 	}
 	defer done()
@@ -248,13 +253,13 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	// hold may have come while the start was on its way or its turn waited for a
 	// node slot, and a seat under one starts no turn.
 	if v, held := meetHeld(e.conditionsFor(nil)(handle)); held {
-		e.leaveMeetSeat(ctx, m.ID, handle, cmp.Or(v.why, meet.ReasonUnavailable))
+		e.leaveMeetSeat(ctx, id, handle, cmp.Or(v.why, meet.ReasonUnavailable))
 		return
 	}
 	if letGo {
 		room, err := e.meetRunRoom(ctx, handle, runID)
 		if err != nil {
-			e.leaveMeetSeat(ctx, m.ID, handle, claimRefusal(err))
+			e.leaveMeetSeat(ctx, id, handle, claimRefusal(err))
 			return
 		}
 		defer room.Release()
@@ -265,12 +270,12 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 		WorkKey:         inbox.WorkKeyFor(evs, inbox.Ledgered),
 		WorkSince:       inbox.WorkSinceFor(evs, inbox.Ledgered),
 		TimeoutSeconds:  wallClockOf(evs),
-		ConversationKey: m.Conversation,
+		ConversationKey: conversation,
 		Depth:           depth,
 		DelegationChain: chain,
 	}
 	if _, err := e.runTurn(llm.WithSeat(ctx, handle), req); err != nil {
-		log.WarnContext(ctx, "meet_turn_failed", "seat", handle, "meet", m.ID.String(), "run_id", runID,
+		log.WarnContext(ctx, "meet_turn_failed", "seat", handle, "meet", id.String(), "run_id", runID,
 			"error", err.Error())
 	}
 }

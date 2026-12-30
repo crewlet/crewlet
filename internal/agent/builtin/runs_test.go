@@ -33,13 +33,34 @@ func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 	}, nil
 }
 
+// Sessions is a run of the seat asked for, for the caller's requester, and a session it ended
+// for another's, each on a task whose title carries the sweep's words.
+func (sweepRuns) Sessions(_ context.Context, _ *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
+	return []prompts.RunAround{
+		{Turn: "0190f3a8-0000-7000-8000-0000000000c1", Seat: seat, Stage: "running", Item: "ENG-7",
+			ItemTitle: sweepWords, SameRequester: true, Title: sweepWords, Label: provenance.ExecutorSession(seat),
+			TakesMessages: true},
+		{Turn: "0190f3a8-0000-7000-8000-0000000000c2", Seat: seat, Item: "ENG-8", ItemTitle: sweepWords,
+			Ended: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), Title: "bob's plan", ForKind: "seat", For: "bob"},
+	}, nil
+}
+
 func (sweepRuns) Wait(context.Context, string, string, string, string, string) error { return nil }
 
-// runsDesk is a desk recording the last wait, refusing as told.
+// runsDesk is a desk recording the last wait and the seat last listed, refusing as told.
 type runsDesk struct {
 	sweepRuns
 	refuse error
 	wait   []string
+	listed string
+}
+
+func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
+	d.listed = seat
+	if d.refuse != nil {
+		return nil, d.refuse
+	}
+	return d.sweepRuns.Sessions(ctx, turn, seat)
 }
 
 func (d *runsDesk) Wait(_ context.Context, turnID, job, target, reason, branch string) error {
@@ -108,6 +129,60 @@ func TestListRunsLabelsWhomARunWorksForWithNoTitle(t *testing.T) {
 	if err != nil || got.Failed || !strings.Contains(got.Output, `"works_for": "bob"`) ||
 		!strings.Contains(got.Output, `"provenance"`) {
 		t.Errorf("list_runs = %+v, %v; want the run for bob under a label", got, err)
+	}
+}
+
+// LIST_RUNS WITH A COLLEAGUE'S HANDLE ANSWERS THEIR SESSIONS: what each is on, and when one
+// ended, with what was asked of it only where it works for the caller's requester, and a
+// task's title as a name somebody wrote. A person keeps none, the caller's own seat is
+// listed without a handle, and the engine's refusal is said as it words it.
+//
+// Mutations, each red: answer the runs around the caller whatever the handle; hand over
+// another requester's words; or ask the engine about a person or the caller's own seat.
+func TestListRunsWithAHandleAnswersAColleaguesSessions(t *testing.T) {
+	t.Parallel()
+	turn, b := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	desk := &runsDesk{}
+	list := builtin.NewRunTools(desk)[0]
+	got, err := list.CallForTurn(t.Context(), turn, map[string]any{"handle": "agent-ceo"})
+	var answer struct {
+		Runs []struct {
+			Turn          string `json:"turn_id"`
+			Seat          string `json:"seat"`
+			Stage         string `json:"stage"`
+			WorkItemTitle string `json:"work_item_title"`
+			WorksFor      string `json:"works_for"`
+			Ended         string `json:"ended"`
+			Title         string `json:"title"`
+		} `json:"runs"`
+		Provenance json.RawMessage `json:"provenance"`
+	}
+	if err != nil || got.Failed || json.Unmarshal([]byte(got.Output), &answer) != nil || len(answer.Runs) != 2 ||
+		desk.listed != "agent-ceo" || len(answer.Provenance) == 0 {
+		t.Fatalf("list_runs of agent-ceo answered %s (%v), asking for %q", got.Output, err, desk.listed)
+	}
+	running, ended := answer.Runs[0], answer.Runs[1]
+	if fences := provenance.Fences(got.Output, b); len(fences) != 1 || running.Seat != "agent-ceo" ||
+		running.Stage != "running" || running.Ended != "" || running.WorkItemTitle == "" {
+		t.Errorf("their run is answered as %+v, its words in %d fences, want one", running, len(fences))
+	}
+	if ended.Stage != "ended" || ended.Ended != "2026-12-20T09:00:00Z" || ended.WorkItemTitle == "" ||
+		ended.Title != "" || ended.WorksFor != "" {
+		t.Errorf("their ended session for another requester is answered as %+v", ended)
+	}
+
+	desk.listed = ""
+	for name, handle := range map[string]string{"a person": "founder", "the caller's own seat": "agent-cto",
+		"nobody": "agent-nobody"} {
+		if got, _ := list.CallForTurn(t.Context(), turn, map[string]any{"handle": handle}); !got.Failed || desk.listed != "" {
+			t.Errorf("list_runs of %s answered %q, asking the engine for %q", name, got.Output, desk.listed)
+		}
+	}
+	desk.refuse = &builtin.RunRefused{Reason: builtin.RunRefusedUnreachable, Said: "your seat may not call them"}
+	got, _ = list.CallForTurn(t.Context(), turn, map[string]any{"handle": "agent-ceo"})
+	if tools.RefusalOf(got) != tools.RefusalForbidden || got.Output != "your seat may not call them" {
+		t.Errorf("the engine's refusal is said as %+v", got)
 	}
 }
 

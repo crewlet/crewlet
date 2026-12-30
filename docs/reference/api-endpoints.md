@@ -2037,7 +2037,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 | `GET` | `/setup/consent-sign-ins/{id}` | Where a connection's sign-in is: `{"id", "kind", "status", "detail", "started_at", "expires_at"}`, `status` `pending`, `completing`, `approved` or `failed` with `detail` saying why. `404 not_found` once it lapsed, ten minutes after it expired |
 | `DELETE` | `/setup/integrations/{kind}/consent` | Give the connection's sign-in up: Crewlet's sealed copy, its record and any sign-in in progress are deleted, and the access is revoked at the vendor only when that ends no other live one of the company's at the same authorization server. `{"kind", "revocation", "said"}`, `revocation` `revoked`, `not_offered`, `failed` or `shared`, `said` the sentence a person reads (for `shared`, how to end the access at the vendor and which other sign-in that ends). `404 not_connected` when nobody is signed in |
 | `POST` | `/setup/integrations/{kind}/provision` | Run the third-party app's provisioning pass: mint what it needs, register its webhook |
-| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took |
+| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took. `202 {"since"}` at once: what it finds is [the integration's status](#a-check-is-answered-before-the-app-is) |
 | `GET` | `/setup/integrations/{kind}/runs` | The passes THIS NODE remembers for one surface, newest first: the last ten that ended, and the one that is running. `cause` says what started each: `provision` or `check` (those two routes), `save` (the look after a save), `access` (the look after an act on one agent's access) or `loop` (the reconcile loop), with who did it in `by` for all but the last (a seat's handle, or the login of one with no seat). A pass of the loop's that found what its last one did takes that one's row, its `run_id` kept: `started_at` and `ended_at` are the last look's, and `since`, left out where one pass has the row alone, is when the first of them started. A person's always has its own. A pass that could not run has the fault in `error`, and in `problem` what it comes to in a person's words, where the engine knows, as in the status's `last_problem`. The node holding the surface's lease runs and remembers a pass in its own process, so the answer carries `scope` saying so: an empty list on a fleet where another node ran the pass is not "no passes", and how the surface stands is its [status](#get-integrations), never the newest row here |
 | `GET` | `/setup/integrations/{kind}/runs/{id}` | One pass, as the node that executed it remembers it |
 | `GET` | `/setup/integrations/{kind}/access` | Every agent seat on one integration: what the document asks (`desired`), what the vendor showed on the last sync (`observed`), the last sync, the plan the next sync takes, whether the agent's tool is live; what each lane offers now; and the integration's notice. The revision read is `revision` and the `ETag`. See [Each agent's access to an integration](#each-agents-access-to-an-integration) |
@@ -3127,15 +3127,30 @@ minting twice.
 vendor_unreached` where the app gave no answer (`detail` says it: "Atlassian
 could not be reached: the connection failed. Try again."), `503
 module_not_ready` while a module's program is still getting ready, and `500
-pass_failed` for any other fault. One that writes adds a `hint`, that nothing it
-had already done is undone. A credential the app refused fails no pass: it is
-one of the findings.
+pass_failed` for any other fault. Its `hint` says that nothing it had already
+done is undone. A credential the app refused fails no pass: it is one of the
+findings.
+
+#### A check is answered before the app is
 
 `POST /setup/integrations/{kind}/check` runs the **same pass with no sink**,
 which makes it read-only: every vendor gates its registration and minting on
 having somewhere to seal a credential, so a run without one reads and reports
-and writes nothing at the third-party app. It answers "did what I just fixed
-at the third-party app take".
+and writes nothing at the third-party app. It says whether what was just fixed
+at the third-party app took.
+
+It answers `202` before the app is asked, since an app that is silent keeps a
+pass for a minute or more. The check has ended once `reconcile.last_attempt_at`
+on the integration's row ([`GET /integrations`](#get-integrations), from any
+node), which is when the last look began, is `since` or later, and that row is
+what it found, a failure included. A check waits for another pass or a
+disconnect at work on the integration. A look that began since the check was
+asked for, or in the two seconds before, is the check, so two presses at once
+ask the app once; one that had begun earlier is not, since it may have read what
+was put right only afterwards. The check is over ten minutes after
+its answer at the latest; one that a node's stop cuts off is left to the
+reconcile loop, at once. `503 unavailable` where the status can't be read or the
+node is stopping: nothing was checked.
 
 A check **does** get the webhook address — `api.public.external_url` behind a
 [public listener](#which-listener-serves-what), `api.external_url` otherwise, and the `409
@@ -11367,7 +11382,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed, per connection to one and per product that could be connected under its own name, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed, per connection to one and per product that could be connected under its own name, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` (with `unused` `true` where only its agents have a key and none is on, so nothing was asked of the app) or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 
@@ -11377,7 +11392,7 @@ The two outcome counts are **three-valued** like the secret fields: `null` means
 
 `secret_present` and `secret_usable` are **two different facts**, and the gap between them is a silent outage.
 
-`secret_present` is a claim about the **document**: an operator wrote a secret down. Three-valued: `null` means the surface uses none (SSH receives no delivery to verify), or that nobody's address takes a delivery yet, at a connection where only an agent's own does and no agent is on; `false` means it does and none is configured, so the webhook route answers `503` to every delivery.
+`secret_present` is a claim about the **document**: an operator wrote a secret down. Three-valued: `null` means the surface uses none (SSH receives no delivery to verify), or that this node holds none of a kind nobody is asked for (one that the engine makes, a vendor brings or an agent has); `false` means that a person has to give one and none is configured, so the webhook route answers `503` to every delivery.
 
 `secret_usable` is a claim about what this process **resolved**. A secret lives in the config as a `${VAR}`, so `secret_present: true, secret_usable: false` is a route refusing every delivery while the config shows a secret and the third-party app shows a healthy hook, with nothing naming the variable. At a connection where each agent's address has a secret of its own, the bar is lower: **one** agent whose secret resolved makes the surface usable (a delivery to that agent's address would be accepted). `null` means this node cannot say (nothing has resolved yet) or the surface has no secret to resolve.
 
@@ -11393,7 +11408,7 @@ It is `null` for a surface nothing ever arrives from, SSH among them, which diff
 
 Health failures such as a revoked bot token or a mis-pasted webhook secret are invisible here: rejected deliveries are never written to the event store (verification runs before the row is logged), so a signature mismatch leaves no trace except the provider's own delivery UI.
 
-**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`; one to a [product of a module](../getting-started/configuration.md#connecting-a-modules-products) also has the product's name as `product`, and its `title` is the product's. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where only the agents have addresses. A secret the engine makes, a vendor brings or an agent holds is in no document, so `secret_present` is then whether this node holds one that can check a delivery, any one agent's where they have addresses of their own. A node that hasn't read the module's package yet answers the row without `title` and `version`.
+**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`; one to a [product of a module](../getting-started/configuration.md#connecting-a-modules-products) also has the product's name as `product`, and its `title` is the product's. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where only the agents have addresses. A secret the engine makes, a vendor brings or an agent holds is in no document and asked of nobody, so `secret_present` and `secret_usable` are then `true` where this node holds one that can check a delivery (any one agent's where they have addresses of their own) and `null` where it holds none. A node that hasn't read the module's package yet answers the row without `title` and `version`.
 
 **Health is deliberately not inferred.** An idle app and one that refuses every call are indistinguishable in the event store, so silence is reported as "no traffic seen", never healthy, never down. `traffic_known` is `false` when this node could not read the event log at all, so the zeros are absence of measurement rather than measurement of absence.
 

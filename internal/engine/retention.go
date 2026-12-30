@@ -1144,7 +1144,8 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 		return statelog.SweepDeps{}, false
 	}
 	deps := statelog.SweepDeps{
-		Domain: running.domain, Spec: running.spec, Log: running.log,
+		Domain: running.domain, Spec: running.spec,
+		Log: r.state.watchesEnd(running.log, running.domain.Name(), running.runner),
 		Ends: func(ctx context.Context) (statelog.LogEnds, error) {
 			first, last, err := running.log.Bounds(ctx)
 			return statelog.LogEnds{First: first, Last: last}, err

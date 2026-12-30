@@ -153,14 +153,13 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 	}
 }
 
-// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT
-// ([kimiRequests]): each agent's steps, the larger of its stream's and its
-// record's, and every sub-agent's; never a compaction's request, which is
-// spend. The driver says it cut the run as the count passes its cap, or as a
-// turn that would take it past opens (cutAt), never within it. A record behind
-// its stream (a compacted run's, its last step's beginning cut off) counts the
-// steps the stream shows, and nothing for its compaction. The run's Turns, the
-// calls its tokens are spread over, count every agent's compactions beside.
+// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT ([kimiRequests]): each
+// agent's steps, the larger of its stream's and its record's, and every sub-agent's; never a
+// compaction's request, which is spend. The driver says it cut the run as the count passes its
+// cap, or at the cap as the next request would be past it, whichever it reads first, and never
+// within it. A record behind its stream (a compacted run's, its last step's beginning cut off)
+// counts the steps the stream shows, and nothing for its compaction. The run's Turns, the calls
+// its tokens are spread over, count every agent's compactions beside.
 //
 // Mutation: count a compaction at any end, a sub-agent's too, leave the
 // stream's steps out of the live count, the sub-agents out of the driver's, or
@@ -174,19 +173,18 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 		stream  []byte
 		want    int
 		turns   int
-		cutAt   int
 	}{
 		{"sub-agents", map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
 			"agent-0": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
 			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
-			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 14, 14},
-		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 2, 3, 1},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 14},
+		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 2, 3},
 		{"sub-agents, one of them compacting", map[string][]byte{
 			kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
 			"agent-0": append(threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
 				[]byte(kimiSubAgentCompaction)...),
 			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
-			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 15, 14},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 15},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -208,10 +206,14 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 				if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
 					t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
 				}
-				said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.cutAt)
-				if cut := strings.Contains(stdout.String(), said); cut != (turnCap < c.want) ||
-					strings.Count(stdout.String(), `"crewlet.turn_cap"`) != map[bool]int{true: 1}[cut] {
-					t.Errorf("at a cap of %d the driver said:\n%s\nwant %s only at a cap of %d", turnCap, stdout, said, c.want-1)
+				cuts := 0
+				for _, requests := range []int{turnCap, turnCap + 1} {
+					cuts += strings.Count(stdout.String(), fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, requests))
+				}
+				want := map[bool]int{true: 1}[turnCap < c.want]
+				if cuts != want || strings.Count(stdout.String(), `"crewlet.turn_cap"`) != want {
+					t.Errorf("at a cap of %d the driver said:\n%s\nwant the run of %d requests cut %d times, at its cap or one past it",
+						turnCap, stdout, c.want, want)
 				}
 			}
 		})

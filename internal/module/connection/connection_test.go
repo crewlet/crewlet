@@ -113,6 +113,28 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	}
 }
 
+// NOBODY SIGNS IN AT A CONNECTION before an agent is on, where the company gave no key of its
+// own: what only proves an event is none. Mutation: count that, and it says that it works.
+func TestAConnectionNobodySignsInAtIsUnused(t *testing.T) {
+	t.Parallel()
+	provesToo := strings.NewReplacer("    signing_secret: {secret: true, make: token}\n", "",
+		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	const off, on = "\nroles: [{name: Ada}]\n", "\nroles: [{name: Ada, integrations: {desk: {enabled: true}}}]\n"
+	for name, c := range map[string]struct {
+		file, rest string
+		want       bool
+	}{
+		"no key and nobody on": {moduletest.Desk, "integrations: {desk: {}}" + off, true},
+		"an agent on":          {moduletest.Desk, "integrations: {desk: {}}" + on, false},
+		"a key of its own":     {moduletest.Desk, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}` + off, false},
+		"one that proves too":  {provesToo, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}` + off, false},
+	} {
+		if got := connected(t, c.file, c.rest).Unused(); got != c.want {
+			t.Errorf("%s: unused %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // AN AGENT USES A CONNECTION ONCE IT IS TURNED ON THERE, and a person never does.
 func TestWhoUsesAConnection(t *testing.T) {
 	t.Parallel()

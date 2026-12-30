@@ -342,6 +342,40 @@ func (c *Connection) WorksAsCompany(handle string) bool { return c.agents()[hand
 // it is on, and does not work as the company.
 func (c *Connection) HasOwn(handle string) bool { return c.On(handle) && !c.WorksAsCompany(handle) }
 
+// Unused reports a connection that nobody signs in at yet: no agent is on, and the company has
+// no key of its own there. NOTHING WAS ASKED OF THE VENDOR, so nothing says that it works.
+func (c *Connection) Unused() bool {
+	if !c.EachAgent() || c.signsIn() {
+		return false
+	}
+	for _, a := range c.agents() {
+		if a.on {
+			return false
+		}
+	}
+	return true
+}
+
+// signsIn reports whether the company has a key of its own there, or of what c rests on: one
+// that somebody gave, or one that is kept. What only proves an event is none.
+func (c *Connection) signsIn() bool {
+	if c == nil {
+		return false
+	}
+	signs := func(name string) bool {
+		place := "company." + name
+		return !c.proves(place) || slices.ContainsFunc(c.Module.Auths, func(a module.Auth) bool {
+			return slices.Contains(a.Places(), place)
+		})
+	}
+	return slices.ContainsFunc(c.Module.Company.Settings, func(s module.Setting) bool {
+		given := c.answers[s.Name]
+		return s.Kind == module.SettingSecret && given != nil && given != "" && signs(s.Name)
+	}) || slices.ContainsFunc(c.Module.Company.Keeps, func(k module.Keep) bool {
+		return k.Secret && signs(k.Name)
+	}) || c.Base.signsIn()
+}
+
 // Level is what the agent with this handle may do there, the module's first level where nobody
 // chose one. It is empty where the vendor has the levels and nobody chose, and for nobody's handle.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }

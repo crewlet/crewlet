@@ -521,6 +521,10 @@ func (s scrubber) apply(text string) string {
 	return s.values.Replace(text, scrubMarker)
 }
 
+// written is content, a file a seat keeps at p, as its next box gets it back: without the
+// engine's own values, nor a secret its shape gives away ([redact.Written]).
+func (s scrubber) written(p, content string) string { return redact.Written(p, s.apply(content)) }
+
 // valueStream is the by-value pass over a text that arrives in pieces, cut
 // anywhere: what it writes to w, put together, is [scrubber.apply] of the whole
 // text, however the text was cut, once Close has written the last of it. It
