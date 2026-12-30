@@ -1980,7 +1980,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 
 In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. A module whose [program](#a-modules-program) sets up its webhook leaves you no address or secret to paste. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
 
-The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The row then says who the agent signs in as, and what is left for it at the app.
+The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The form says with what: the module's first level, unless you chose another on the **Agents** tab. The row then says who the agent signs in as, and what is left for it at the app.
 
 The company's settings hold the same: a module is connected under `integrations`, beside the engine's own, with the answers to its form:
 

@@ -335,7 +335,7 @@ A **scope**:
 | `whole`, `account` | *needed* | Where one that names no entry of the scope holds, and one for the whole connection |
 | `permission`, `refusal` | | What an agent asks for one by, and how the vendor says that it lacks one |
 
-**`changes`** has a list of at most 6 steps for any of `create`, `enable`, `level`, `scope`, `grants`, `mint`, `disable`, `revoke`, `remove`, `rotate` and `retire`. Where a person makes the account, only `level`, `scope` and `grants`. A step is a sentence, or:
+**`changes`** has a list of at most 6 steps for any of `create`, `enable`, `level`, `scope`, `grants`, `mint`, `disable`, `revoke`, `remove`, `rotate` and `retire`. Where a person makes the account, only `level`, `scope` and `grants`, which the agent's form says too of a key that gives something else than turning the agent on does. A step is a sentence, or:
 
 | Key | | What it holds |
 |---|---|---|
