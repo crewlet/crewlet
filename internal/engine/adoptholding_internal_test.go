@@ -79,7 +79,7 @@ func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offere
 		t.Fatalf("the node holds the task as %q, want %q, which it alone acknowledged: it stands at %s", got, title, trackerStands(e))
 	}
 	s := e.core.Load().log
-	waitUntil(t, 20*time.Second, "the node to say which records keep it from adopting", func() bool {
+	waitUntil(t, saidWithin, "the node to say which records keep it from adopting", func() bool {
 		s.publishPositions(t.Context())
 		halt, stands := s.Domain(worklet.Domain{}.Name()).runner.Halted(time.Now())
 		return stands && halt.Cause == cause &&
