@@ -89,6 +89,8 @@ func TestANameIsFoundHoweverCodeSpellsIt(t *testing.T) {
 		"var x = \"GitHub Copilot, on GITHUB_ACTIONS\"":      "",
 		"var x = \"GitHub Copilot and GitHub\"":              "github",
 		"var x = \"a click at Google. Ads follow\"":          "",
+		"var x = \"this node's lack\"":                       "",
+		"var x = \"Slack's rows\"":                           "slack",
 		"// GitHub\nvar x = 1 /* Jira */":                    "",
 		"import \"github.com/acme/slack\"":                   "",
 		"import (\n\tjira \"x\"\n\t\"slack\"\n)\nvar x int":  "",
@@ -252,7 +254,9 @@ type word struct {
 }
 
 // wordsOf splits text where its letters end and where a capital begins a word, so that
-// GitHubApp is git, hub and app, and AWSRole is aws and role.
+// GitHubApp is git, hub and app, and AWSRole is aws and role. What an apostrophe joins to a word
+// is no word of its own, or "this node's lack" would hold an app's name. A quote before a name
+// has no letter before it.
 func wordsOf(text string) []word {
 	var out []word
 	rs := []rune(text)
@@ -260,7 +264,10 @@ func wordsOf(text string) []word {
 	for i := 0; i < len(rs); {
 		if !unicode.IsLetter(rs[i]) {
 			joined = joined && strings.ContainsRune(" _-\t", rs[i])
-			i++
+			ends := strings.ContainsRune("'’", rs[i]) && i > 0 && unicode.IsLetter(rs[i-1])
+			for i++; ends && i < len(rs) && unicode.IsLetter(rs[i]); {
+				i++
+			}
 			continue
 		}
 		end := i + 1
