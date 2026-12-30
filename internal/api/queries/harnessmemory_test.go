@@ -467,12 +467,13 @@ func (a takesAnswer) HarnessSets(ctx context.Context, handle, after string,
 
 // WHAT EVERY TAKE LEAVES OUT IS ONE LINE, A FILE AND REASON, with how many takes
 // did and the last one's turn, instant and size: a file its seat can never carry
-// does not bury the change another run lost. A line is the newest take's only
-// where that take is one of them, so none is where it left nothing out.
+// does not bury the change another run lost. AN ENTRY LEFT OUT OF A FILE IS A LINE
+// OF ITS OWN, by its name. A line is the newest take's only where that take is one
+// of them, so none is where it left nothing out.
 //
-// Mutations, each red: a line a take; join two reasons of one file; keep the
-// first take's turn or size; count a line's takes from the newest alone; call the
-// newest line the newest take's though that one left nothing out.
+// Mutations, each red: a line a take; join two reasons, or two entries, of one file;
+// keep the first take's turn or size; count a line's takes from the newest alone; call
+// the newest line the newest take's though that one left nothing out.
 func TestWhatEveryTakeLeavesOutIsOneLine(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
@@ -484,14 +485,21 @@ func TestWhatEveryTakeLeavesOutIsOneLine(t *testing.T) {
 		return executorkeep.LeftOut{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: size}
 	}
 	lost := executorkeep.LeftOut{Path: "state.sqlite", Why: executorkeep.LeftUnapplied}
-	third, second := take("t3", 0, 0, refused(3)), take("t2", time.Hour, 2, refused(2), lost)
-	first := take("t1", 2*time.Hour, 5, refused(1))
+	setting := func(name string) executorkeep.LeftOut {
+		return executorkeep.LeftOut{Path: ".claude/settings.json", Why: executorkeep.LeftOverrules, Config: true, Entry: name}
+	}
+	third, second := take("t3", 0, 0, refused(3)), take("t2", time.Hour, 2, refused(2), lost, setting("model"), setting("env.HOME"))
+	first := take("t1", 2*time.Hour, 5, refused(1), setting("env.HOME"))
 	size := int64(3)
 	line := func(newest bool) []queries.HarnessMemoryLeftOut {
 		return []queries.HarnessMemoryLeftOut{
 			{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size, Files: 1, Takes: 3, Turn: "t3", At: at,
 				Newest: newest},
 			{Path: "state.sqlite", Why: executorkeep.LeftUnapplied, Files: 1, Takes: 1, Turn: "t2", At: at.Add(-time.Hour)},
+			{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftOverrules, Files: 1, Takes: 1, Turn: "t2",
+				At: at.Add(-time.Hour)},
+			{Path: ".claude/settings.json", Entry: "env.HOME", Why: executorkeep.LeftOverrules, Files: 1, Takes: 2, Turn: "t2",
+				At: at.Add(-time.Hour)},
 			{Files: 2, Takes: 2, Turn: "t2", At: at.Add(-time.Hour)},
 		}
 	}
@@ -928,6 +936,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
 		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryLeftOut.Path": provenance.FieldName,
+		"HarnessLeftOutFile.Entry": provenance.FieldName, "HarnessMemoryLeftOut.Entry": provenance.FieldName,
 		"HarnessMemoryFile.Skill":        provenance.FieldName,
 		"HarnessMemoryUnmerged.Path":     provenance.FieldName,
 		"HarnessMemoryFile.SkillRecords": provenance.FieldName,
@@ -1017,7 +1026,7 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 		LeftOuts: []executordomain.HarnessLeftOut{{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
 				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
-				Size: 1 << 20}}, More: 1}}},
+				Size: 1 << 20}, {Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid}}, More: 1}}},
 		Unmerged: []executordomain.HarnessUnmerged{c.unmerged("CLAUDE.md", "d1")}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])

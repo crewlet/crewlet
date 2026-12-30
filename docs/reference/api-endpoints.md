@@ -7668,9 +7668,9 @@ own), on every page, empty for none.
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
       "left_outs": [
-        { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null,
-          "files": 1, "takes": 3, "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-          "newest": true } ],
+        { "path": ".claude/settings.json", "entry": "env.HTTPS_PROXY",
+          "why": "overrules_launch", "size": null, "files": 1, "takes": 3,
+          "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z", "newest": true } ],
       "unmerged": [
         { "path": "memory/release.md", "kind": "memory", "digest": "<sha-256>",
           "size": 398, "turn_id": "<turn>", "read": { "…": "as an entry's" },
@@ -7701,11 +7701,12 @@ the first eight named and the rest counted in `more_authors` (counted up to 56,
 (`outside`), and whether it read web content nothing attributes (`web`). A
 harness's `left_outs` is what its jobs' takes left out, kept on the log beside
 its files so it outlives its run and the seat's next take: one line for each
-file and reason, however many of the newest 64 takes that left anything out name
-it. Lines are in the order those takes were applied, the newest first. It is
+file, or entry of one, and reason, however many of the newest 64 takes that left
+anything out name it. Lines are in the order those takes were applied, the newest first. It is
 empty where none left anything out, and `null` where it is not known: the data
 node that answered runs a build that does not say. Each has the file's `path`,
-`why` it was left out (the reasons are [the
+the `entry` left out of a file the rest of which was taken, such as one setting
+(absent for the file), `why` it was left out (the reasons are [the
 take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), how many `takes` left it out, the last such
 take's turn (`turn_id`) and when the log recorded that take (`at`), which may be
