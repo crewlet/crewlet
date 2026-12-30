@@ -15,6 +15,7 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 	step := seataccess.Step{Op: seataccess.OpLevel, By: seataccess.ByCrewlet}
 	yours := seataccess.Step{Op: seataccess.OpLevel, By: seataccess.ByYou}
 	failed := &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed}
+	ours := &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed, Error: &seataccess.Failure{Actor: seataccess.ByCrewlet}}
 	waiting := &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting}
 	cases := []struct {
 		name              string
@@ -42,6 +43,8 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 			seataccess.StatusInSync, false, false},
 		{"refused", seataccess.LaneAnswer{Desired: on, Sync: failed, Plan: []seataccess.Step{step}},
 			false, false, seataccess.StatusRefused, false, false},
+		{"failed with nobody asked", seataccess.LaneAnswer{Desired: on, Sync: ours, Plan: []seataccess.Step{step}},
+			false, false, seataccess.StatusTryingAgain, false, false},
 		{"changed at the vendor", seataccess.LaneAnswer{Desired: on, Plan: []seataccess.Step{yours},
 			Observed: seataccess.Observed{ChangedByHandAt: time.Unix(1, 0)}}, false, false,
 			seataccess.StatusChangedAtVendor, false, false},
