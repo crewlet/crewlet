@@ -204,9 +204,7 @@ export function AccessChoices({
             onChange={(v) => onLevel(String(v))}
           />
         )}
-        {unread && !readOnly && !shut && (
-          <span className="agent-access-quiet">{unread}</span>
-        )}
+        {unread && !readOnly && !shut && <span className="agent-access-quiet">{unread}</span>}
         {editsPermissions && (
           <IconButton
             size="sm"
