@@ -299,7 +299,7 @@ func TestARelativeStorePathNamesOneBackupDirectory(t *testing.T) {
 // ceilings alone cannot tell.)
 //
 // Mutations: leave the backups out of the broker's limit, of the logs' free space
-// or of the cache's; count another node's, or those no schedule gives up; leave
+// or of the cache's, or the whole copies out of the bucket's; count another node's, or those no schedule gives up; leave
 // out what the broker itself stores, or what it keeps of whole copies.
 func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 	t.Parallel()
@@ -390,6 +390,9 @@ func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 		}
 		if got := brokerLimit(t.Context(), b); got < tib/4*3 {
 			t.Errorf("a tebibyte that the broker is done with leaves it %d bytes, want three quarters of it at least", got)
+		}
+		if got := (&Engine{boot: b, backends: &Backends{}}).newBucketTakes(t.Context()); got < tib/16*3 {
+			t.Errorf("a bucket that files go into again is given %d bytes, want a quarter of what the broker has at least", got)
 		}
 		if backups, kept := (&Engine{boot: b}).cacheVolume(t.Context()).givesWay(b.Stream.StoreDir); backups != 0 || kept != tib {
 			t.Errorf("the git cache is told of %d bytes of backups and %d of whole copies, want none and %d", backups, kept, tib)
