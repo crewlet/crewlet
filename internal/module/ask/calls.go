@@ -90,6 +90,7 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	ended := c.silence.asking(r)
 	answer, err := c.asker.Sender.Pass(ctx, passed)
 	ended(err)
+	c.silence.answered(r, answer, err)
 	no, ok := errors.AsType[*call.Error](err)
 	if err == nil || ok && no.Status != 0 {
 		c.heard.Store(true)

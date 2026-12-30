@@ -18,7 +18,12 @@ type cut struct {
 // startedAnew forgets what was seen of member's copies before its server started, where that was after
 // a crash: they come back whole or short, and are looked at from the beginning.
 func (r *record) startedAnew(member peerID) {
-	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.member == member })
+	maps.DeleteFunc(r.proofs, func(p pair, by map[peerID]proof) bool {
+		passes(by, member)
+		return p.member == member
+	})
+	delete(r.readers, member)
+	delete(r.counted, member)
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
 	r.doubts(member, r.runs[member].crashed)
