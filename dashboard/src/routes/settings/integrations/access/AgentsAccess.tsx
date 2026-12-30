@@ -1102,10 +1102,12 @@ function laneMessage({
       </Callout>
     );
   } else if (saved.sync?.outcome === "failed" && saved.sync.error) {
+    // WHAT CREWLET ACTS ON is a fault on the way, which nobody refused.
+    const ours = saved.sync.error.actor === "crewlet";
     body = (
       <Callout
-        variant="danger"
-        title={`${lane.name} refused the last sync`}
+        variant={ours ? "info" : "danger"}
+        title={ours ? "The last sync did not finish" : `${lane.name} refused the last sync`}
         action={
           <span className="agent-access-actions">
             {setup}
