@@ -34,8 +34,8 @@ type Keep struct {
 	Good bool
 }
 
-// Here is what a process is told that [Keep].Dir is called where its engine has a right of root's
-// ([StartAgain]): a link to the folder it is in, which takes no way there.
+// Here is the name of [Keep].Dir in a process whose engine has a right of root's ([StartAgain]): a
+// link to the folder it is in, whatever is closed above that.
 const Here = "/proc/self/cwd"
 
 // Footprint is what a process holds of memory ([FootprintOf]).
@@ -64,8 +64,12 @@ const noThread = "pthread_create failed"
 
 // Filtered is why a process ended before it was ready where a system call filter ended it, with
 // what there is to do. A systemd unit's does that to whoever makes a call it does not allow, unless
-// it names an error to answer with. It is nil for any other end.
+// it names an error to answer with. It is nil for any other end, and for one that nobody knows: a
+// wait that fails leaves no state.
 func Filtered(ended *os.ProcessState) error {
+	if ended == nil {
+		return nil
+	}
 	if status, _ := ended.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGSYS {
 		return nil
 	}

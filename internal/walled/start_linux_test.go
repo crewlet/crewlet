@@ -431,6 +431,24 @@ func TestAProcessHasNoRightOfRoots(t *testing.T) {
 	}
 }
 
+// AN END THAT NOBODY KNOWS IS NOT TOLD AS A FILTER'S, as that of a process which something else
+// here has waited for.
+func TestAnEndThatIsNotKnown(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "/bin/true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unix.Wait4(cmd.Process.Pid, nil, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); !errors.Is(err, unix.ECHILD) {
+		t.Fatalf("waiting for it once more came to %v, want %v", err, unix.ECHILD)
+	}
+	if err := Filtered(cmd.ProcessState); err != nil {
+		t.Errorf("it is told as %q", err)
+	}
+}
+
 // A PROCESS GETS AT THE FOLDER THAT IS LEFT TO IT, also where its engine does so by a right of
 // root's alone: it is in there before it gives that up, and is told another name for it.
 func TestAProcessGetsAtItsFolder(t *testing.T) {
