@@ -318,7 +318,7 @@ type NotificationFact struct {
 func (ExternalNotification) EventType() string { return "external_notification" }
 
 // AgentID is the seat the notification was routed to. It is the chain's last
-// resort here, since Actor already answers with the human who sent it.
+// resort here, since Actor already answers with whoever caused it.
 func (e ExternalNotification) AgentID() string { return e.Agent }
 
 // Integration is the system the message came from, and the string the dashboard
@@ -343,14 +343,14 @@ func (e ExternalNotification) TriggerOrigins() []TriggerOrigin {
 	return out
 }
 
-// IntegrationSender is the human the integration identified, when it did.
+// IntegrationSender is the id of whoever caused it ([ExternalNotification.Sender]).
 func (e ExternalNotification) IntegrationSender() string { return e.Sender }
 
 // IntegrationEventType is the integration's own name for what happened —
 // "message", "issue_commented" — not one of this catalogue's type strings.
 func (e ExternalNotification) IntegrationEventType() string { return e.SourceEventType }
 
-// Actor is the person who sent it.
+// Actor is the id of whoever caused it.
 //
 // The event carries no role, so without this the chain would report the actor
 // of an inbound comment as "notification_service.desk" — a machine name

@@ -866,7 +866,7 @@ func TestATriggersSummaryHoldsNoSecretHoweverItsCutFalls(t *testing.T) {
 	}
 }
 
-// An integration that named itself but no human must not invent one: the sender
+// An integration that named itself but no sender must not invent one: the sender
 // and source-event-type keys stay absent rather than arriving blank.
 func TestDescribeTriggerOmitsUnnamedSender(t *testing.T) {
 	t.Parallel()
