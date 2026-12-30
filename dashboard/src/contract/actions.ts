@@ -296,8 +296,8 @@ export const ACTIONS = {
     // (`choice`), words (`answer`), or both: a choice with a note. One that asked
     // several questions at once is answered with `answers`, one to a question.
     //
-    // THE QUESTION THE READER SAW (`launch_id`, the run's own on the row the
-    // screen drew) rides every answer: a run that moved on to another
+    // THE QUESTION THE READER SAW (`launch_id`, the row's own `asked_in` as the
+    // screen drew it) rides every answer: a run that moved on to another
     // question refuses it `conflict` rather than taking an answer to a
     // question nobody showed.
     args: ["turn_id", "launch_id", "choice", "answers", "answer"],
