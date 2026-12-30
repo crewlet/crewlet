@@ -359,7 +359,8 @@ func losesWhatItRead(t *testing.T, e *Engine, back *Backends, seq uint64, op str
 // NOR DOES IT GO BACK WHERE A RECORD IS GONE FROM INSIDE A LOG THAT THE SNAPSHOT ENDS BEFORE, and that only a node that has
 // stopped applied: it would read up to that place again, and ask again.
 //
-// Mutations: ask nothing of the gap; go by the gap as the last beat measured it.
+// Mutations: ask nothing of the gap; go by the gap as the last beat measured it; name the node by what the last beat found, or
+// the first gap's node for each.
 func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	n := beforeACopy(t)
 	n.node.Node.ID = "node-x"
@@ -378,37 +379,48 @@ func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	if got := adoptions(t, back); got != 0 {
 		t.Fatalf("it put its own snapshot back %d time(s), want none", got)
 	}
-	staysFor(t, logs, "from its middle", "For "+identity.Stream().Name+", the node that `statelog_records_lost`", "`applied_by`", "start it again unless it runs")
+	staysFor(t, logs, "from its middle", "For "+identity.Stream().Name+", start node-x again unless it runs")
 	lost := saidOf(t, logs, "statelog_records_lost")
 	if len(lost) == 0 || lost[len(lost)-1]["applied_by"] != "node-x" {
-		t.Fatalf("the line it leads to says %v, want node-x named", lost)
+		t.Fatalf("the line on the lost records says %v, want node-x named", lost)
 	}
 
 	// THE GAP AS IT IS NOW, not as the last beat measured it.
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	holdHeartbeat(t, s)
-	s.Domain(identity.Name()).gapThrough.Store(1)
+	gap := &s.Domain(identity.Name()).brought
+	gap.Store(&logGap{from: 1, through: 1, peer: "node-x"})
 	if err := s.helps(t.Context(), taken, nil, joinNeed{behind: []string{identity.Name()}}); err == nil {
 		t.Error("a snapshot that ends before a gap which grew since the last beat is taken for a help")
 	}
 	// NOR IS IT ONE where a beat finds, while the join waits for offers, that nobody has the lost records any more. Here it does as
-	// the join says that it asks. The line still leads to the node that applied them, for no command ends a gap.
-	gap := &s.Domain(identity.Name()).gapThrough
-	gap.Store(at + 1)
+	// the join says that it asks. The line still names the node that applied them, for no command ends a gap.
+	gap.Store(&logGap{from: at + 1, through: at + 1, peer: "node-x"})
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, writerFunc(func(line []byte) (int, error) {
 		if bytes.Contains(line, []byte("statelog_below_the_floor")) {
-			gap.Store(0)
+			gap.Store(nil)
 		}
 		return logs.Write(line)
 	}))
 	before := len(saidOf(t, logs, "statelog_own_snapshot_not_put_back"))
 	err := e.rejoin(t.Context(), s)
-	if got := adoptions(t, back); got != 0 || gap.Load() != 0 {
+	if got := adoptions(t, back); got != 0 || gap.Load() != nil {
 		t.Fatalf("its own snapshot, which ends before the gap, went back %d time(s) once the beat forgot that gap (%v)", got, err)
 	}
-	if said := saidOf(t, logs, "statelog_own_snapshot_not_put_back"); len(said) != before+1 || !strings.Contains(fmt.Sprint(said[before]["reason"]), "`applied_by`") {
+	if said := saidOf(t, logs, "statelog_own_snapshot_not_put_back"); len(said) != before+1 || !strings.Contains(fmt.Sprint(said[before]["reason"]), "start node-x again") {
 		t.Errorf("once the beat forgot the gap it says %v, want the node that applied what was lost named", said[before:])
+	}
+	// EACH LOG'S OWN NODE, where two nodes applied what two logs lost.
+	other := doclet.Domain{}
+	need := joinNeed{behind: []string{identity.Name(), other.Name()}, gaps: map[string]logGap{
+		identity.Name(): {from: 1, through: 1, peer: "node-x"}, other.Name(): {from: 1, through: 1, peer: "node-z"},
+	}}
+	ways := s.waysOn(need)
+	for log, node := range map[string]string{identity.Stream().Name: "node-x", other.Stream().Name: "node-z"} {
+		if !strings.Contains(ways, "For "+log+", start "+node+" again") {
+			t.Errorf("the way on is %q, want %s for %s", ways, node, log)
+		}
 	}
 }
 
