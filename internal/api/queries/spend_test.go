@@ -548,8 +548,8 @@ func TestANamedWindowHoldsWhatPeopleCost(t *testing.T) {
 
 // THE PER-ENTRY HALF OF SPEND IS AN ADMIN'S. Spend is everybody's question, and
 // its breakdown by `providers.llm` entry names the company's configuration,
-// which only an admin reads (as Settings, Models is): a reader holding every
-// app is answered every figure but that breakdown, told it was withheld, and
+// which only an admin reads (as on Settings › Models & Fleets): a reader holding
+// every app is answered every figure but that breakdown, told it was withheld, and
 // refused a series banded by entry, while an admin is answered both.
 //
 // Mutation: answer the rollup whole, or band the series by entry, for anybody,

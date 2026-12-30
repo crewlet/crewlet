@@ -198,8 +198,8 @@ and an answer's wait reads any instant already past as none.
 
 **The way out is the remedy #427 introduced.** The condition carries the
 `model_providers` remedy (a `caveat.Setting`), which the dashboard's link table
-resolves to Settings › Models, behind the same admin gate as that screen; a
-reader without Admin is told an admin can change the company's models.
+resolves to Settings › Models & Fleets, behind the same admin gate as that screen;
+a reader without Admin is told an admin can change the company's models.
 
 ## Why not the alternatives
 

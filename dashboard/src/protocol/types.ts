@@ -621,7 +621,7 @@ export interface Paused {
  *
  * It reaches every reader, so it names no `providers.llm` entry: which are
  * spent and which carries a seat is the company's configuration, an admin's to
- * read on Settings, Models.
+ * read on Settings › Models & Fleets.
  */
 export interface ProviderLimit {
   /** Whether the seat waits for the limit (every model refused) rather than

@@ -486,7 +486,7 @@ export default defineConfig({
       "/stream": { target: "http://localhost:8000" },
       "/config": { target: "http://localhost:8000" },
       "/secrets": { target: "http://localhost:8000" },
-      // Every model route Settings › Models writes through: a credential, a
+      // Every model route Settings › Models & Fleets writes through: a credential, a
       // test, a retry, a host login's check and a device sign-in
       // (routes/settings/models/api.ts). The models themselves are the
       // socket's questions.

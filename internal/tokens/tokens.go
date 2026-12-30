@@ -306,7 +306,7 @@ func (b *Bucket) Merge(o Bucket) {
 
 // WithoutEntries is the rollup for a reader who may not read the company's
 // configuration: every figure but the per-entry breakdown, which names the
-// company's providers.llm entries and is an admin's, as Settings, Models is.
+// company's providers.llm entries and is an admin's, as on Settings › Models & Fleets.
 // The totals and every other breakdown are the same, so nothing a reader is
 // told stops adding up. A copy: r is not changed.
 func (r Rollup) WithoutEntries() Rollup {
