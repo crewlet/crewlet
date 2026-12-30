@@ -112,9 +112,14 @@ func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []strin
 			continue
 		}
 		asks.Go(func() {
-			if out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false); err == nil {
-				gone[i] = out
+			out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false)
+			if err != nil {
+				log.WarnContext(ctx, "node_removal_eviction_unread", "node", s.nodeID, "domain", on.domain.Name(), "peers", nodes,
+					"error", err.Error(), "detail", "whether these nodes went on after they were evicted couldn't be read, so what they "+
+						"had read of this log is said to be lost with them where the log doesn't hold it")
+				return
 			}
+			gone[i] = out
 		})
 	}
 	asks.Wait()

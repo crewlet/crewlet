@@ -825,9 +825,12 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		p := went(t)
 		named(p, "while its row reads", true)
 		p.starts()
-		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before.
-		p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
-		named(p, "started again, before a beat judged its row", true)
+		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before. TEN TIMES,
+		// since whoever else judges the eviction meanwhile remembers it for all.
+		for range 10 {
+			p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
+			named(p, "started again, before a beat judged its row", true)
+		}
 		p.beats()
 		unreadRow(t, p.back, "node-x", true)
 		p.beats()
@@ -839,8 +842,8 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		if _, err := p.removesX(NodeRemovalAsk{WithoutCopies: true}); err != nil {
 			t.Fatalf("the removal with somebody's word for the loss is refused: %v", err)
 		}
-		// A NODE THAT ASKS ABOUT A LOG LEAVES THE REMOVAL TO ANOTHER ([Engine.declinesRemovals]), and here there is none. So the test ends it
-		// as one that serves does, once this node has seen that it doesn't: before that it may still end it itself.
+		// A NODE WHOSE COPY OF A LOG IS OUT OF SERVICE LEAVES THE REMOVAL TO ANOTHER ([Engine.declinesRemovals]), and here there is none. So the
+		// test ends it as one that serves does, once this node has seen that its copy is out: before that it may still end it itself.
 		waitUntil(t, time.Minute, "this node to leave the removal to another", func() bool {
 			return p.e.declinesRemovals(t.Context()).key != ""
 		})
@@ -869,16 +872,21 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 }
 
 // THAT A NODE ASKS WHAT BECOMES OF WHAT IT HAD READ OUTLIVES A START BESIDE ITS ROW UNREADABLE, so its removal takes somebody's word
-// then as before. One whose row said that it doesn't ask, or didn't say, is removed without one before that start and after it.
+// then as before, also where the node was evicted and readmitted before its row went bad. One whose row said that it doesn't ask, or
+// didn't say, is removed without one before that start and after it.
 //
-// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks.
+// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks; let
+// a readmission, which doesn't say, stand for the row there.
 func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
 	t.Parallel()
-	for name, asks := range map[string]*bool{"it asks": new(true), "it doesn't": new(false), "it doesn't say": nil} {
+	for name, tc := range map[string]struct {
+		asks *bool
+		back bool // it was evicted and readmitted before its row went bad
+	}{"it asks": {asks: new(true)}, "it doesn't": {asks: new(false)}, "it doesn't say": {}, "it asks, and was readmitted since": {new(true), true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p, want := startsBesideAPeer(t, rowRefusals[0]), asks != nil && *asks
-			p.readsTo(p.level, asks)
+			p, want := startsBesideAPeer(t, rowRefusals[0]), tc.asks != nil && *tc.asks
+			p.readsTo(p.level, tc.asks)
 			answers := func(when string) {
 				t.Helper()
 				loss, what := losesOnceDown(t, p.e, "node-x")
@@ -890,6 +898,12 @@ func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
 				}
 			}
 			answers("while its row reads")
+			if tc.back {
+				evictsX(t, p.e)
+				readmitsX(t, p.e)
+				p.beats()
+				answers("readmitted, while its row reads")
+			}
 			unreadRow(t, p.back, "node-x", true)
 			p.beats()
 			answers("once its row can't be read")
