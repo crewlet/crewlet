@@ -822,6 +822,11 @@ type Engine struct {
 	// set in [New]; nil means turns read no conversation.
 	executorHeads headReader
 
+	// executorSessions is the reads a meet finds a called seat's session by
+	// (meettopic.go): the router's, set in [New]; nil means a seat is met in the
+	// session a run of its keeps, or in the meet's own conversation.
+	executorSessions sessionReader
+
 	// abandonedLaunches are the turns whose executor launch was abandoned
 	// AFTER writing its run's record (refused by the turn's fence, or failed
 	// on its way to its box), by run id: the launch abandoned that record, so
@@ -2171,6 +2176,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// `linearizable`, so an end another node published is in the copy that
 	// answers (conversation.go).
 	e.executorHeads = e.router.ExecutorReads()
+	// So does a meet, the sessions of the seats it calls (meettopic.go).
+	e.executorSessions = e.router.ExecutorReads()
 	// A read of a box on another node's host is carried out by that node (it
 	// pauses the box a collection reads), so it is signed like every such
 	// channel (sandboxhost.go). None without a broker: that node is the whole

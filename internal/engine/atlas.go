@@ -203,17 +203,28 @@ func (e *Engine) turnReadsAtlas(ctx context.Context, company *Company, handle st
 	if seat == nil {
 		return false
 	}
-	turn := &turnctx.Turn{Seat: seat, Org: company.Org, Requester: tel.requester, WorkingFor: tel.workingFor,
-		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps, Senders: tel.senders}
-	ceiling, err := builtin.CeilingOfTurn(ctx, turn, turnRequesters{engine: e})
-	if err != nil {
-		log.WarnContext(ctx, "atlas_turn_ceiling_unread", "seat", handle, "error", err)
+	return e.turnMay(ctx, &turnctx.Turn{Seat: seat, Org: company.Org, Requester: tel.requester,
+		WorkingFor: tel.workingFor, RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps,
+		Senders: tel.senders}, authz.ActionAtlasGet, authz.Object{Kind: authz.KindAtlasEntry})
+}
+
+// turnMay reports whether turn may take action on object within whom it works for
+// (ADR-0109), as a call's gate decides it, for what the engine shows a turn itself.
+// Undecidable is false, logged.
+func (e *Engine) turnMay(ctx context.Context, turn *turnctx.Turn, action authz.Action, object authz.Object) bool {
+	if turn == nil || turn.Seat == nil || turn.Org == nil {
 		return false
 	}
-	d := authz.DecideWithinApps(ctx, turnctx.SeatPrincipal(company.Org, seat), ceiling, authz.ActionAtlasGet,
-		authz.Object{Kind: authz.KindAtlasEntry}, orgchart.Of(company.Org), e.FleetTime())
+	ceiling, err := builtin.CeilingOfTurn(ctx, turn, turnRequesters{engine: e})
+	if err != nil {
+		log.WarnContext(ctx, "turn_ceiling_unread", "seat", turn.Seat.Handle(), "action", string(action),
+			"error", err)
+		return false
+	}
+	d := authz.DecideWithinApps(ctx, turnctx.SeatPrincipal(turn.Org, turn.Seat), ceiling, action, object,
+		orgchart.Of(turn.Org), e.FleetTime())
 	if d.Unknown() {
-		log.WarnContext(ctx, "atlas_turn_undecided", "seat", handle)
+		log.WarnContext(ctx, "turn_action_undecided", "seat", turn.Seat.Handle(), "action", string(action))
 		return false
 	}
 	return d.Allowed

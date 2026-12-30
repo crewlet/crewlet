@@ -542,14 +542,18 @@ Sandbox](../concepts/code-sandbox.md#repositories-on-gitlet)).
 **Nor are the two tools for the runs around a run:** `list_runs` and
 `wait_for_run`, offered on an executor's run's surface beside
 `ask_and_wait` when its launch found other runs in flight around it, its seat's or other seats' on its work,
-including work one of the two filed or wrote
+including work one of the two filed or wrote, and `list_runs` also where the run
+may call colleagues into a meet
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
-`list_runs` takes nothing and answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
+`list_runs` answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
 `work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
 (`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
-`branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
+`branch`, `started` and `title`, the title fenced. With a colleague's `handle` it
+answers that colleague's sessions instead, for `call_meet` to name one: each also
+with its `work_item_title`, and one that ended with the `stage` `ended` and when
+it `ended`. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
@@ -570,7 +574,8 @@ once the run is ending are refused, each named; a note states no id.
 `read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
 every launch whose node holds the meet desk, `call_meet` only where the run may
 call one or another run of its seat is in flight. `call_meet` takes colleagues
-by handle in `colleagues` and the seat's own runs by turn id in `runs`. Their
+by handle in `colleagues`, each with a `turn_id` where the meet is about that session
+of theirs, and the seat's own runs by turn id in `runs`. Their
 arguments and answers are in [Meets](../concepts/meets.md#the-tools).
 
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's

@@ -32,18 +32,22 @@ func stored(t *testing.T) (*meet.Store, meet.Meet) {
 // the typed item and requester included, so a node reading another's meet
 // decides from what the writer decided.
 //
-// Mutation: drop any field from toRecord or fromRecord, and the read differs.
+// Mutation: drop any field from toRecord or fromRecord, or a called seat's session from
+// [meet.Open], and this goes red.
 func TestAMeetIsReadBackWhole(t *testing.T) {
 	t.Parallel()
 	grants := []iam.Grant{iam.GrantAdmin}
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1",
 		LaunchID: "launch-1"}, Summary: "settle it", Work: meet.Ref{Kind: named.WorkItem, ID: "t-1"},
 		Conversation: "work:task:t-1", Depth: 2,
-	}, []meet.Participant{{Seat: "eng", Needed: true, State: meet.StateCalled,
+	}, []meet.Participant{{Seat: "eng", Needed: true, State: meet.StateCalled, Session: "turn-9",
 		ClaimedBy: &meet.Claim{Node: "node-b", Epoch: 7}}, {Seat: "lead", Run: "turn-2", State: meet.StateCalled}},
 		opened)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
+	}
+	if eng, _ := m.Participant("eng"); eng.Session != "turn-9" {
+		t.Errorf("the opened meet has eng met in the session of %q, want turn-9's as called", eng.Session)
 	}
 	m.Basis = types.BasisCalledBy
 	m.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}

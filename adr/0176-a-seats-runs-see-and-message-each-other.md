@@ -33,6 +33,9 @@
   - `internal/engine.TestATurnWhoseEndIsNotLoggedYetIsTold`
   - `internal/engine.TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow`
   - `internal/engine.TestAStoppedRunIsInFlightUntilItsEndIsSaid`
+  - `internal/engine.TestARunIsShownAColleaguesSessionsAMeetCanBeAbout`
+  - `internal/engine.TestAColleaguesSessionsAreShownWithinWhatTheTurnMayRead`
+  - `internal/engine.TestAColleaguesSessionsAreRefusedWhereTheyCannotBeMet`
 - **Cost-when-tried:** with a cap above one ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)) a seat runs several runs at once, and nothing told one of the others: two could take the same work item, push the same branch or answer one person twice, each finding out only from the wreckage.
 - **Tag-status:** unreleased
 
@@ -103,3 +106,9 @@ A run that waited (on a question, a held call, another run, or a review that sen
 - **The newest sixteen, within 16,000 bytes, the rest counted**, naming no tool to read them with: `list_sessions` and `read_session` show none whose row a later turn's end took.
 
 **Reading the runs' rows instead** finds nothing: a run's row goes with its end. **Telling them since the park** misses what ended between a brief and the park, which the run was never told either.
+
+## Amendment: a run lists a colleague's sessions
+
+**`list_runs` with a colleague's handle answers that seat's sessions**, its runs in flight and the newest ten it ended with a session kept, so that a run about to call the colleague judges which of them the meet is about ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-called-seat-is-met-in-its-own-session-on-the-work)). It is offered wherever `call_meet` may call colleagues, whatever runs are around, and answers only for a seat the chart's `meet.call` row lets the caller call, and only the sessions that call could name.
+
+**Each is named by its work.** Its item and that item's title are read as whom the caller works for may read the tracker, since a title is the tracker's to show and not the session's. What was asked of a session follows whom it worked for, as every line of another seat's run does, so one of another requester that is on no item is left out: nothing of it could be judged.

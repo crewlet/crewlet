@@ -210,23 +210,23 @@ func TestAColleagueWhoseQuotaCannotBeReadIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder := r.e.meetHolder(t.Context(), uuid.New(), caller)
+	holder := r.e.meetHolder(uuid.New(), caller, nil)
 	for refused, want := range map[int]meet.Reason{
 		0: meet.ReasonNoRoom, http.StatusInternalServerError: meet.ReasonUnavailable,
 	} {
 		cluster.RefuseQuotas(refused)
 		none := declined("swe", want)
-		if answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
+		if _, answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
 			t.Errorf("with the quota's list answered %d swe stands as %+v, settled %v; want %+v", refused, answer,
 				settled, none)
 		}
-		if answer := holder.claim(t.Context(), "swe"); answer != none {
+		if answer := holder.claim(t.Context(), "swe", topicOfCall(caller, holder.conversation)); answer != none {
 			t.Errorf("with the quota's list answered %d swe's claim is answered %+v, want %+v", refused, answer, none)
 		}
 	}
 	cluster.RefuseQuotas(0)
 	cluster.SetQuotas(podQuota(1))
-	if answer, settled := holder.standing(t.Context(), "swe", ""); settled {
+	if _, answer, settled := holder.standing(t.Context(), "swe", ""); settled {
 		t.Errorf("with room in the quota swe stands as %+v, want it left to be asked", answer)
 	}
 }

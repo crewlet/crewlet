@@ -102,6 +102,10 @@ type Participant struct {
 	Reason   Reason
 	LaunchID string
 	TurnID   string
+	// Session is the turn of the seat whose session it is met in, where that is on other
+	// work than the caller's or in another conversation: a turn started for it goes on
+	// there and is charged to that work's item. Empty for the meet's own conversation.
+	Session string
 	// ClaimedBy is the holder that claimed a called seat's slot.
 	ClaimedBy *Claim
 	// Since is the seq at its latest join, which its start tells it
