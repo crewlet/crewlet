@@ -185,8 +185,8 @@ type Options struct {
 // ErrNobody is that no agent is on whose account a program could look with.
 var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
 
-// errUnread is that agents are on whose accounts it could look with, and none was read yet.
-var errUnread = errors.New("no account of an agent that is on there could be read")
+// ErrUnread is that agents are on whose accounts it could look with, and none was read yet.
+var ErrUnread = errors.New("no account of an agent that is on there could be read")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -530,7 +530,7 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	case len(may.agents) == 0 && all:
 		return may, nil, false, ErrNobody
 	case len(may.agents) == 0:
-		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, errUnread)
+		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, ErrUnread)
 	}
 	for _, handle := range may.agents {
 		agent, err := a.agent(ctx, handle)

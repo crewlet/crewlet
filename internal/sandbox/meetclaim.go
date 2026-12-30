@@ -19,9 +19,9 @@ import (
 // the turn it runs ([Coordinator.BindMeetClaim]), and that turn's launch takes
 // it over as its write's slot ([Coordinator.writingCountLocked]); a claim no
 // start binds lapses at [MeetClaimLife], and one bound and never launched is
-// given back by its binder. IT TAKES THE RUN'S ROOM TOO, now or not at all: a meet's
-// callers wait for the answer, so a seat with no room says so rather than stand in
-// line (roomline.go).
+// given back by its binder. IT TAKES THE RUN'S ROOM TOO, now or not at all: a caller waits
+// for the answer, so a seat with no room says so and stands in no line (roomline.go). One LENT
+// to a parked run is bound to it at once, for its resume to take ([Coordinator.LendMeetClaim]).
 
 // MeetClaimLife is how long a claim keeps its slot for a start that has not
 // bound it: THIRTY SECONDS. Between the claim and the start lie the claim Ask's
@@ -37,14 +37,25 @@ const MeetClaimLife = 30 * time.Second
 var ErrMeetClaimGone = errors.New("sandbox: the meet's claim is no longer held")
 
 // meetClaim is one held claim: the seat and conversation it reserves, the meet
-// it is for, the turn a start bound it to ("" until then), the lapse a start
-// stops by binding it, and the room it took for the run, nil where that needs none.
+// it is for, the turn a start bound it to ("" until then) or the parked run's it is
+// lent to, the lapse a start stops by binding it, and the room it took for the run,
+// nil where that needs none.
 type meetClaim struct {
 	handle, conversation string
 	meet                 uuid.UUID
 	turn                 string
+	lent                 bool
 	lapse                func() bool
 	room                 *RoomClaim
+}
+
+// binder is the turn of the start that bound the claim, "" where none did: no start
+// binds one lent to a run.
+func (m *meetClaim) binder() string {
+	if m.lent {
+		return ""
+	}
+	return m.turn
 }
 
 // MeetAsk is the turn a meet asks of a seat: in conversation, and needs the room its run
@@ -97,9 +108,41 @@ func (c *Coordinator) ClaimMeet(ctx context.Context, ask MeetAsk) (uuid.UUID, er
 	return id, nil
 }
 
-// ReleaseMeetClaim gives back a claim no start has bound, the caller's release
-// when a needed seat of its call could not join, and reports whether it held
-// one. A bound claim is its start's to give back.
+// LendMeetClaim reserves a slot of its seat for run, parked on a question to a person,
+// which the first message of meet carries on (meetbeside.go): the seat's room is judged
+// as the call is answered, so nothing takes it before the message lands. Refused as
+// [Coordinator.ClaimMeet] is. NO START BINDS IT: it is the call's to give back
+// ([Coordinator.ReleaseMeetClaim]) and lapses at [MeetClaimLife], after which the run is
+// judged again as the message lands. It takes no room of the node's, which a run carried
+// on stands in line for as it is relaunched. [uuid.Nil] and no error is a run that needs
+// none, holding a slot already or one another meet's call lent it.
+func (c *Coordinator) LendMeetClaim(run PendingRun, meet uuid.UUID) (uuid.UUID, error) {
+	handle := run.AgentHandle
+	if handle == "" || run.TurnID == "" || meet == uuid.Nil {
+		return uuid.Nil, errors.New("sandbox: a claim lent to a run names its seat, its turn and the meet")
+	}
+	if _, held := c.leaseOf(handle); !held {
+		return uuid.Nil, fmt.Errorf("%w: %s", ErrSeatNotHeld, handle)
+	}
+	id := uuid.New()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.slotOfLocked(run.TurnID) || c.meetClaimOfLocked(handle, run.TurnID) {
+		return uuid.Nil, nil
+	}
+	if refused := c.seatRefusalLocked(run.TurnID, handle, run.ConversationKey); refused != nil {
+		return uuid.Nil, refused
+	}
+	c.reserved[handle]++
+	claim := &meetClaim{handle: handle, conversation: run.ConversationKey, meet: meet, turn: run.TurnID, lent: true}
+	c.claims[id] = claim
+	claim.lapse = c.after(MeetClaimLife, func() { c.endMeetClaim(id, "") })
+	return id, nil
+}
+
+// ReleaseMeetClaim gives back a claim no start has bound, a run's lent one included:
+// the caller's release when a needed seat of its call could not join. It reports
+// whether it held one. A bound claim is its start's to give back.
 func (c *Coordinator) ReleaseMeetClaim(id uuid.UUID) bool {
 	return c.endMeetClaim(id, "")
 }
@@ -133,20 +176,21 @@ func (c *Coordinator) BindMeetClaim(id uuid.UUID, turn string) (release func(), 
 	}, nil
 }
 
-// endMeetClaim gives back claim id where it is held and bound to turn ("" for
-// one no start bound), freeing its slot and its conversation, and reports
-// whether it did.
+// endMeetClaim gives back claim id where it is held and a start bound it to turn, or,
+// turn "", none did, freeing its slot and its conversation, and reports whether it did.
 func (c *Coordinator) endMeetClaim(id uuid.UUID, turn string) bool {
 	c.mu.Lock()
 	claim, held := c.claims[id]
-	if !held || claim.turn != turn {
+	if !held || claim.binder() != turn {
 		c.mu.Unlock()
 		return false
 	}
 	delete(c.claims, id)
 	c.unreserveLocked(claim.handle)
 	claim.room.releaseLocked()
-	c.freed[claim.handle] = append(c.freed[claim.handle], freedKey{key: claim.conversation})
+	if claim.conversation != "" {
+		c.freed[claim.handle] = append(c.freed[claim.handle], freedKey{key: claim.conversation})
+	}
 	c.mu.Unlock()
 	c.readmitFreed(c.life, claim.handle)
 	c.Readmit(SeatFull, claim.handle)
@@ -154,12 +198,13 @@ func (c *Coordinator) endMeetClaim(id uuid.UUID, turn string) bool {
 	return true
 }
 
-// takeMeetClaimLocked takes over the claim bound to turn of handle's seat, if
+// takeMeetClaimLocked takes over the claim bound or lent to turn of handle's seat, if
 // one is, for the write that moves turn's run into [Holding]: its reservation
 // becomes the write's slot, counted once. Under mu.
 func (c *Coordinator) takeMeetClaimLocked(handle, turn string) bool {
 	for id, claim := range c.claims {
 		if claim.turn == turn && claim.handle == handle {
+			claim.lapse()
 			delete(c.claims, id)
 			return true
 		}
@@ -167,9 +212,9 @@ func (c *Coordinator) takeMeetClaimLocked(handle, turn string) bool {
 	return false
 }
 
-// meetClaimOfLocked reports whether a claim of handle's seat is bound to turn:
-// its launch is the one that claim reserved for, never refused for the room
-// it holds. Under mu.
+// meetClaimOfLocked reports whether a claim of handle's seat is bound or lent to
+// turn: its launch, or its resume, is the one that claim reserved for, never refused
+// for the room it holds. Under mu.
 func (c *Coordinator) meetClaimOfLocked(handle, turn string) bool {
 	if turn == "" {
 		return false

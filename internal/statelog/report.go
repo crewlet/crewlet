@@ -323,8 +323,9 @@ func (h Health) wrongStream(stream string) string {
 // it serves reads. A `wrong_stream` names [Health.Identity], so it reads here
 // as it did where a read or write met it; a checkpoint past an end the applier
 // has not observed yet is decided from this health's own end, as
-// [Health.Refusal] does.
-func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
+// [Health.Refusal] does. eachOwn is whether each data node follows the log from its own rows
+// ([Halt.EachOwn]): one that lacks records there goes on without them in the end, and no reanchor does.
+func (h Health) NotReady(now time.Time, stream string, eachOwn bool) *DomainRefusal {
 	code := h.Refusal(now)
 	if code == "" {
 		return nil
@@ -340,8 +341,15 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 			"be above; it clears once coordination and the broker answer"
 	case RefuseBelowFloor:
 		out.Detail = fmt.Sprintf("the record this node's applier needs next is gone "+
-			"from %s (its checkpoint is %d): it adopts a peer's snapshot, and another "+
-			"node serves meanwhile", stream, h.Position.Seq)
+			"from %s (its checkpoint is %d): it adopts another node's snapshot by itself. "+
+			"Where no node has one that it can take, ", stream, h.Position.Seq)
+		if eachOwn {
+			out.Detail += "it goes on without the missing records by itself, and " +
+				"`statelog_records_given_up` in its log says which"
+		} else {
+			out.Detail += "`crewlet retention reanchor -stream " + stream + "` on this node " +
+				"says what going on without the missing records gives up"
+		}
 	case RefuseWrongStream:
 		if h.StreamRecreated {
 			out.Causes = append(out.Causes, CauseRecreated)

@@ -48,6 +48,9 @@ type fakeScript struct {
 	Result  string `json:"result,omitempty"`
 	IsError bool   `json:"is_error,omitempty"`
 	Subtype string `json:"subtype,omitempty"`
+	// ResultLine, when set, is the result event itself, as a harness was recorded
+	// printing it, in place of the one those make.
+	ResultLine json.RawMessage `json:"result_line,omitempty"`
 	// NoResult prints no result event at all: a harness stopped before its end.
 	NoResult bool `json:"no_result,omitempty"`
 	// ResultUsage, when set, is the result event's usage in place of the
@@ -342,7 +345,9 @@ func playFake(ctx context.Context, script fakeScript, prompt []byte, stdout io.W
 	if script.Hang || script.HangUnsignalled {
 		park(script.HangUnsignalled)
 	}
-	if !script.NoResult {
+	if len(script.ResultLine) > 0 {
+		_ = out.Encode(script.ResultLine)
+	} else if !script.NoResult {
 		usage := total
 		if script.ResultUsage != nil {
 			usage = *script.ResultUsage

@@ -638,11 +638,19 @@ func (d *claudeEvents) Line(line []byte) {
 		text := wire.Result
 		wire.Result = nil
 		result := wire.result()
-		d.idled = d.ended && !result.IsError && string(wire.NumTurns) == "0" && string(text) == `""`
+		d.idled = d.ended && result.Unasked
 		d.resulted = !d.idled
 		d.ended, d.idle, d.since = true, true, false
 		if !result.succeeded() {
 			result.Result = looseString(text)
+		}
+		switch said := strings.Fields(result.unaskedWords()); {
+		case d.idled && len(said) > 0:
+			// WHAT THE ANSWER LACKS: a turn a hook refused after it, on a background
+			// command's end say, of which the model never heard.
+			d.transcript.add(activityline.Words(activityline.TagError, "a turn after the run's result never "+
+				"reached the model: "+firstLine(strings.Join(said, " "), transcriptDetailLimit)))
+		case !d.idled && !result.succeeded():
 			d.transcript.add(activityline.Words(activityline.TagError,
 				"the run ended: "+firstLine(result.failure(), transcriptDetailLimit)))
 		}

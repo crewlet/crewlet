@@ -173,6 +173,62 @@ func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
 	}
 }
 
+// rowIn is the club's sign-in row in a list of setup states.
+func rowIn(t *testing.T, state map[string]any) map[string]any {
+	t.Helper()
+	rows, _ := state["requirements"].([]any)
+	for _, r := range rows {
+		if row, _ := r.(map[string]any); row["field"] == "token" {
+			return row
+		}
+	}
+	t.Fatalf("the state has no sign-in row: %v", state["requirements"])
+	return nil
+}
+
+// EVERY ANSWER WITH A STATE SAYS THE SAME ABOUT WHO IS SIGNED IN: the list, which the
+// dashboard's form is drawn from, the single read, and the answer to a save. A grant that is
+// over is not held, and one nobody can read is null in all of them.
+// Mutation: fill the consents in one of the reads alone, and the others say that nobody is.
+func TestEveryAnswerSaysTheSameOfASignIn(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		consents *fakeConsents
+		present  bool
+		resolved any
+	}{
+		{"somebody is", &fakeConsents{held: map[integration.Kind]bool{"club": true}}, true, true},
+		{"nobody is, or it ended", &fakeConsents{}, false, false},
+		{"it cannot be read", &fakeConsents{unread: true}, false, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := clubSurface(t, c.consents)
+			answers := map[string]map[string]any{"the single read": s.state(t, "club")}
+			listed := decode(t, s.do(t, http.MethodGet, "/setup/integrations", "", nil))
+			tools, _ := listed["tools"].([]any)
+			for _, tool := range tools {
+				if one, _ := tool.(map[string]any); one["key"] == "club" {
+					answers["the list"] = one
+				}
+			}
+			saved := s.do(t, http.MethodPost, "/setup/integrations/club/inputs",
+				`{"values":{"client_id":"crewlet-2"}}`, nil)
+			if saved.Code != http.StatusCreated {
+				t.Fatalf("the save = %d %s", saved.Code, saved.Body)
+			}
+			answers["the answer to a save"], _ = decode(t, saved)["state"].(map[string]any)
+			for _, by := range []string{"the single read", "the list", "the answer to a save"} {
+				if row := rowIn(t, answers[by]); row["present"] != c.present || row["resolved"] != c.resolved {
+					t.Errorf("%s has present %v, resolved %v, want %v, %v", by, row["present"], row["resolved"],
+						c.present, c.resolved)
+				}
+			}
+		})
+	}
+}
+
 // A SIGN-IN THAT CANNOT BE READ IS NEVER "NOBODY SIGNED IN": the check answers
 // unread, so the plan neither calls a held grant missing nor takes a run's
 // word for it. Mutation: judge an unread grant as not present, and this

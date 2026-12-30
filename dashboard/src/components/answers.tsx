@@ -739,13 +739,13 @@ export function AnswerRunButton({
 
 /**
  * What the answer dialog is handed of a parked executor: a durable row, or a
- * live entry, which carries no launch.
+ * live entry, which does not name the question.
  */
 type AnsweredRun = Pick<
   ExecutorRow,
   | "agent_handle"
   | "turn_id"
-  | "launch_id"
+  | "asked_in"
   | "question"
   | "question_context"
   | "decision"
@@ -762,8 +762,8 @@ type AnsweredRun = Pick<
  * fields of one form (`AnswerQuestions`), sent together.
  *
  * READ OFF THE EXECUTOR'S DURABLE ROW where the dialog has it, because THE
- * ANSWER NAMES THE QUESTION DRAWN (`launch_id`), and the live projection a
- * seat's page draws from carries no launch: until the row is read, nothing is
+ * ANSWER NAMES THE QUESTION DRAWN (`asked_in`), and the live projection a
+ * seat's page draws from does not: until the row is read, nothing is
  * sent ([unanswerable]). An executor that has moved on to another question
  * refuses the answer `conflict`, in the engine's words, and the refusal asks
  * the durable row again, so the dialog then draws the question it asks now
@@ -811,7 +811,7 @@ function AnswerRunDialog({
     args: { choice: string } | { answer: string } | { answers: RunQuestionAnswer[] },
   ) => {
     const result = await write.run(
-      { turn_id: run.turn_id, launch_id: shown.launch_id, ...args },
+      { turn_id: run.turn_id, launch_id: shown.asked_in, ...args },
       { done: `Sent your answer to ${possessive(seat)} executor` },
     );
     if (result && (result.kind === "applied" || result.kind === "pending")) onClose();

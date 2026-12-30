@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -112,17 +113,18 @@ func (r *meetRig) atWork(t *testing.T, run sandbox.PendingRun, wrote ...types.Wr
 	return r.row(t, run.TurnID)
 }
 
-// A COLLEAGUE IS MET IN THEIR OWN SESSION ON THE WORK THE MEET IS ABOUT, the caller's, or
-// that of the session of theirs its call names. A run of theirs on it joins and takes no
-// slot, and one that read a message of its conversation is on it. One on another task is left
-// to its own work, whichever of the two commented on the other. A session they ended on it is
-// gone on with, and one new to it starts a session, each in a slot.
+// A COLLEAGUE IS MET IN THEIR OWN SESSION ON THE WORK THE MEET IS ABOUT, the caller's, or that of
+// the session of theirs its call names. A run of theirs on it joins and takes no slot, and one that
+// read a message of its conversation is on it. One on another task is left to its own work, whichever
+// of the two commented on the other. One that waits for a person's answer on it joins where none at
+// work can, a session they ended on it is gone on with, and one new to it starts one, each in a slot.
 //
 // Mutations, each red: join a run on a task that one of the two commented on; start a new
 // session where the seat ended one on the item in another conversation; go on with one in a
 // conversation at other work, or an outsider's, unasked; look for a named session's run on
-// the caller's work, or by what was written; join another run than the nearest; or leave out
-// what a run read.
+// the caller's work, or by what was written; join another run than the nearest; leave out
+// what a run read; leave a run waiting for an answer out, join it before one at work or with
+// no slot, or join one waiting for a permission.
 func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 	t.Parallel()
 	const change, seats = "gitlet:change:c1", executorkeep.WorkedForSeat
@@ -144,12 +146,14 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 	starts := func(session, on string) meetSeatAnswer {
 		return meetSeatAnswer{State: meet.StateCalled, Session: session, On: on}
 	}
+	answer, permission := sandboxtest.Question(besideAsked, sandbox.AskToRequester), asksPermission()
 	type atWork struct {
 		run sandbox.PendingRun
-		// wrote is the tasks its calls commented on, and read a conversation it read a
-		// message of.
+		// wrote is the tasks its calls commented on, read a conversation it read a
+		// message of, and waits what it is parked on, of a person.
 		wrote []string
 		read  string
+		waits sandbox.Ask
 	}
 	cases := []struct {
 		name string
@@ -158,6 +162,8 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 		// names is the turn whose session the call says the meet is about.
 		names string
 		want  meetSeatAnswer
+		// lent is that a slot is held for the run that joins.
+		lent bool
 	}{
 		{name: "new to it", want: starts("", "")},
 		{name: "at work on it in another conversation", runs: []atWork{{run: run("own", change, "1")}},
@@ -193,6 +199,29 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 		{name: "having ended one that is not kept", kept: keptSessions{kept: []executordomain.Session{bare}},
 			want: starts("", "")},
 		{name: "whose sessions cannot be read", kept: keptSessions{fails: errors.New("no answer")}, want: starts("", "")},
+
+		{name: "waiting for a person's answer on it", runs: []atWork{{run: run("asks", task("1"), "1"), waits: answer}},
+			want: joins("asks", "", ""), lent: true},
+		{name: "waiting for an answer on it, at work on it too",
+			runs: []atWork{{run: run("asks", task("1"), "1"), waits: answer}, {run: run("own", change, "1")}},
+			want: joins("own", "own", "")},
+		{name: "waiting for an answer on it, taking no message as it works on it",
+			runs: []atWork{{run: run("asks", change, "1"), waits: answer}, {run: quiet}},
+			want: joins("asks", "asks", ""), lent: true},
+		{name: "waiting for answers on it in two runs",
+			runs: []atWork{{run: run("far", change, "1"), waits: answer}, {run: run("asks", task("1"), "1"), waits: answer}},
+			want: joins("asks", "", ""), lent: true},
+		{name: "waiting for an answer on another task",
+			runs: []atWork{{run: run("asks", task("2"), "2"), waits: answer}}, want: starts("", "")},
+		{name: "waiting for a permission on it",
+			runs: []atWork{{run: run("asks", task("1"), "1"), waits: permission}},
+			want: declined("", meet.ReasonBusyOnWork)},
+		{name: "waiting for an answer on it, as many other runs at work as it may have",
+			runs: []atWork{{run: run("asks", task("1"), "1"), waits: answer}, {run: run("a", task("8"), "8")},
+				{run: run("b", task("9"), "9")}}, want: declined("", meet.ReasonAtCapacity)},
+		{name: "in the session named, waiting for an answer", names: "asks",
+			runs: []atWork{{run: run("asks", task("2"), "2"), waits: answer}},
+			want: joins("asks", "asks", "ENG-2"), lent: true},
 
 		{name: "in the running session named", runs: []atWork{{run: run("other", task("2"), "2")}}, names: "other",
 			want: joins("other", "other", "ENG-2")},
@@ -247,6 +276,9 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 				}
 				w.run.TurnID = of(w.run.TurnID)
 				row := r.atWork(t, w.run, wrote...)
+				if w.waits.Question != "" {
+					r.parksOn(t, row.TurnID, w.waits)
+				}
 				if w.read == "" {
 					continue
 				}
@@ -260,10 +292,11 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 			want := tc.want
 			want.Seat, want.TurnID, want.Session = "swe", of(want.TurnID), of(want.Session)
 			slots := 0
-			if want.State == meet.StateCalled {
+			if want.State == meet.StateCalled || tc.lent {
 				slots = 1
 			}
 
+			r.recount(t, "swe")
 			got := r.answered(t, lead, meetInvite{Seat: "swe", Session: of(tc.names)})
 			held, claim := r.reserved("swe"), got.Claim
 			got.Claim, got.Epoch, got.LaunchID = uuid.Nil, 0, ""
@@ -275,7 +308,16 @@ func TestAColleagueIsMetInTheirOwnSessionOnTheWork(t *testing.T) {
 			for _, w := range tc.runs {
 				r.ends(t, of(w.run.TurnID))
 			}
+			r.recount(t, "swe")
 		})
+	}
+}
+
+// recount has the node count handle's seat's runs off their rows, which a case wrote.
+func (r *meetRig) recount(t *testing.T, handle string) {
+	t.Helper()
+	if err := r.rt.coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: handle}); err != nil {
+		t.Fatalf("recounting %s's runs: %v", handle, err)
 	}
 }
 

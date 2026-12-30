@@ -55,6 +55,8 @@ async function open(
   disconnecting = false,
   /** What the engine answers a save of an agent's form with, where it takes none. */
   refused?: object,
+  /** An agent there has to be given a project before it can be on, and nobody chose any. */
+  held = false,
 ): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
@@ -63,7 +65,7 @@ async function open(
       return engineAnswer({ modules: [{ ...DESK, connections: ["desk"] }] }, 200);
     }
     if (path === "/setup/integrations") {
-      const desk = staffedSetup("desk", standings, levels);
+      const desk = staffedSetup("desk", standings, levels, held);
       if (plans) desk.seats = desk.seats?.map((s) => ({ ...s, requirements: [] }));
       return engineAnswer({ tools: [desk], external_url: null }, 200);
     }
@@ -209,6 +211,46 @@ test("the form of an agent that is off says at which level saving turns it on", 
   expect(document.body.textContent).not.toContain("Saving turns");
 });
 
+// WHAT THE AGENT CAN'T BE ON WITHOUT IS SAID BEFORE ANYBODY TYPES, with the way to where it is
+// chosen, and the form saves nothing until it is: not by its button, nor by Enter. A key can
+// still be tested. Mutations: draw the line of a form that can be saved; leave the button free;
+// send what Enter submits.
+test("the form of an agent with nothing to reach is held until it is chosen", async () => {
+  const first = "Choose CTO's projects on the Agents tab first";
+  const at = `${TAB}&seat=cto&edit=agent`;
+  const calls = await open(at, false, LEVELS, undefined, undefined, false, undefined, true);
+  const form = await screen.findByRole("form", { name: "Set up CTO on Acme Desk" });
+  expect(form.textContent).toContain(first);
+  expect(form.textContent).toContain(
+    "With no project chosen, CTO can't be turned on at Acme Desk.",
+  );
+  expect(form.textContent).not.toContain("To choose");
+  const way = within(form).getByRole("link", { name: "Open the Agents tab" });
+  expect(way.getAttribute("href")).toBe(`${TAB}&seat=cto`);
+
+  fireEvent.change(screen.getByLabelText("Personal token"), { target: { value: "pat-1" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Test/ }));
+  expect(await screen.findByText(/Signs in as cto@acme-desk/)).toBeTruthy();
+  const save = screen.getByRole("button", { name: "Save and turn on" });
+  expect(save.getAttribute("aria-disabled")).toBe("true");
+  expect(document.getElementById(save.getAttribute("aria-describedby")!)?.textContent).toBe(
+    `${first}.`,
+  );
+  fireEvent.click(save);
+  fireEvent.submit(form);
+  await act(async () => {});
+  expect(saves(calls)).toEqual([]);
+
+  // ONCE THE ENGINE SAYS WHAT SAVING GIVES the button is free again.
+  cleanup();
+  const free = await open(at, false, LEVELS);
+  fireEvent.change(await screen.findByLabelText("Personal token"), { target: { value: "pat-1" } });
+  const button = screen.getByRole("button", { name: "Save and turn on" });
+  expect(button.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(button);
+  await waitFor(() => expect(saves(free)).toHaveLength(1));
+});
+
 // A TOKEN THAT IS NOT WHAT SAVING GIVES is said on the form as the engine words it, and leads
 // nowhere the form does not: the place that it names is linked on the same form.
 test("a token of another level is refused on the form of an agent that is off", async () => {
@@ -225,6 +267,35 @@ test("a token of another level is refused on the form of an agent that is off", 
   expect(await screen.findByText(detail)).toBeTruthy();
   fireEvent.click(screen.getByRole("link", { name: "Agents tab" }));
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+});
+
+// WHAT THE ENGINE SAYS IN A PERSON'S WORDS IS SAID AS IT STANDS, though it names no place: under
+// its field where the form has it, and else above the form. Mutation: place a line by the
+// paths in it alone.
+test("a refused save says a person's words, each at its place", async () => {
+  const scope =
+    "Choose at least one project for CTO at Acme Desk first: an agent turned on with none can " +
+    "reach nothing there.";
+  const nickname = "Another agent at Acme Desk has this nickname.";
+  await open(`${TAB}&seat=cto&edit=agent`, false, LEVELS, undefined, undefined, false, {
+    error: "validation_error",
+    detail: `${scope}\n${nickname}`,
+    problems: [
+      { path: "roles[1].integrations.desk.scope", segments: null, kind: "missing", said: scope },
+      {
+        path: "roles[1].integrations.desk.settings.nickname",
+        segments: null,
+        kind: "conflict",
+        said: nickname,
+      },
+    ],
+  });
+  fireEvent.change(await screen.findByLabelText("Personal token"), { target: { value: "pat-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
+  expect(await screen.findByText(scope)).toBeTruthy();
+  const field = screen.getByLabelText(/^Nickname/);
+  await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+  expect(document.body.textContent).toContain(nickname);
 });
 
 test("a needed answer left empty is said on the form, and nothing is sent", async () => {

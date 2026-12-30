@@ -302,6 +302,11 @@ type ErrorMatch struct {
 	// line a run with tools prints may carry the tools' words, which no
 	// error quotes. Empty says only that the harness reported a failure.
 	Says string `yaml:"says,omitempty"`
+	// Unasked says the run asked its model nothing, so it met no limit and no
+	// refused sign-in whatever what it printed spells: no marker is read out of
+	// that, and no error quotes it, since it may hold the whole prompt, as Claude
+	// Code's result does where a hook refused it (measured on 2.1.358).
+	Unasked bool `yaml:"unasked,omitempty"`
 }
 
 // MarkerScope says WHERE a harness's failure prose can appear, and therefore

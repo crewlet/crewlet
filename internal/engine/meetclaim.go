@@ -227,15 +227,19 @@ func (e *Engine) meetHolder(id uuid.UUID, caller sandbox.PendingRun, sessions ma
 }
 
 // decide answers each seat for the call: the seat's existing run on the work, or the
-// one it gave the call to, joins; else a seat that may start a turn has a slot claimed
-// for it, unless what it said as it was asked keeps it out; else it is declined, and
-// why.
+// one it gave the call to, joins, a slot claimed for one that works no job now; else a
+// seat that may start a turn has a slot claimed for it, unless what it said as it was
+// asked keeps it out; else it is declined, and why.
 func (h meetHolder) decide(ctx context.Context, seats []string, said []meetSaid) []meetSeatAnswer {
 	out := make([]meetSeatAnswer, 0, len(seats))
 	for _, seat := range seats {
 		word := h.saidBy(seat, said)
 		topic, answer, settled := h.standing(ctx, seat, word.Run)
-		if !settled {
+		switch {
+		case settled && topic.waits.TurnID != "":
+			answer = h.lend(topic.waits, answer)
+		case settled:
+		default:
 			if why := h.keptOut(ctx, word); why != "" {
 				answer = declined(seat, why)
 			} else {
@@ -249,8 +253,9 @@ func (h meetHolder) decide(ctx context.Context, seats []string, said []meetSaid)
 
 // standing is seat's answer as it stands, with nothing claimed, given the turn of the
 // run it gave the call to, "" for none; settled is false where a turn of it may start, on
-// the work topic says. The pause, the company's hold and the posture come first, which end
-// any turn of the seat, a joined run's included.
+// the work topic says. One joined in a run that goes on from a wait has that run in topic,
+// its slot still to be claimed ([meetHolder.lend]). The pause, the company's hold and the
+// posture come first, which end any turn of the seat, a joined run's included.
 func (h meetHolder) standing(ctx context.Context, seat, given string) (topic meetTopic, answer meetSeatAnswer,
 	settled bool) {
 
@@ -272,14 +277,15 @@ func (h meetHolder) standing(ctx context.Context, seat, given string) (topic mee
 	if err != nil {
 		return no(meet.ReasonUnavailable)
 	}
-	if answer, found := h.joined(ctx, seat, topic, runs, given); found {
+	if run, found := h.joined(ctx, topic, runs, given); found {
+		topic, answer = h.joinedIn(ctx, seat, topic, run)
 		return topic, answer, true
 	}
 	topic = h.resumed(ctx, seat, topic, runs)
 	if why := h.e.meetMayStart(ctx, topic.conversation, seat); why != "" {
 		return no(why)
 	}
-	switch room, err := h.rt.coordinator.HasRoom(ctx, seat, h.e.turnNeeds(ctx, seat)); {
+	switch room, err := h.rt.coordinator.HasRoom(ctx, seat, "", h.e.turnNeeds(ctx, seat)); {
 	case err != nil:
 		sayRoomUnasked(ctx, seat, err)
 		return no(claimRefusal(err))
@@ -305,6 +311,18 @@ func (h meetHolder) claim(ctx context.Context, seat string, topic meetTopic) mee
 		topic.session, topic.conversation, topic.item)
 }
 
+// lend is answer, joined in run, which works no job now, with the slot its next one takes
+// claimed for it: the meet's first message then finds it able to go on, whatever starts
+// on the seat meanwhile ([sandbox.Coordinator.LendMeetClaim]).
+func (h meetHolder) lend(run sandbox.PendingRun, answer meetSeatAnswer) meetSeatAnswer {
+	claim, err := h.rt.coordinator.LendMeetClaim(run, h.id)
+	if err != nil {
+		return declined(answer.Seat, claimRefusal(err))
+	}
+	answer.Claim = claim
+	return answer
+}
+
 // claimRefusal is why a seat whose claim was refused with err cannot join.
 func claimRefusal(err error) meet.Reason {
 	switch {
@@ -319,11 +337,25 @@ func claimRefusal(err error) meet.Reason {
 }
 
 // meetMayStart is why a turn of seat may not start on conversation, a meet's,
-// now, "" where it may, its run's room aside: a person holding the conversation it
-// would continue, the seat's budget or models, or its runs at its cap. A meet's call
-// decides each seat by it, and so does a later message no run of the seat was there to
-// take.
+// now, "" where it may, its run's room aside: what keeps any of its runs from working
+// there ([Engine.meetMayWork]), or its runs at its cap. A meet's call decides each seat by
+// it, and so does a later message no run of the seat was there to take.
 func (e *Engine) meetMayStart(ctx context.Context, conversation, seat string) meet.Reason {
+	if why := e.meetMayWork(ctx, conversation, seat); why != "" {
+		return why
+	}
+	switch rt := e.sandbox.Load(); {
+	case rt == nil:
+		return meet.ReasonUnavailable
+	case rt.coordinator.SeatCount(seat).Full():
+		return meet.ReasonAtCapacity
+	}
+	return ""
+}
+
+// meetMayWork is why no run of seat works on in conversation now, "" where one may: a
+// person holding the conversation, or the seat's budget or models.
+func (e *Engine) meetMayWork(ctx context.Context, conversation, seat string) meet.Reason {
 	if seatID, err := e.seatID(seat); err != nil {
 		return meet.ReasonUnavailable
 	} else if _, held := e.heldConversation(ctx, seatID, seat, conversation); held {
@@ -338,11 +370,30 @@ func (e *Engine) meetMayStart(ctx context.Context, conversation, seat string) me
 		}
 		return meet.ReasonUnavailable
 	}
-	switch rt := e.sandbox.Load(); {
-	case rt == nil:
+	return ""
+}
+
+// meetMayCarryOn is why run, which works no job now, may not go on in a meet now, ""
+// where it may ([goesOnInMeet]). IT TAKES WHAT A TURN OF ITS SEAT TAKES, a slot and room
+// on the node among it, so a meet it cannot come to is told why rather than left to wait
+// for it. A slot it holds, or a call claimed for it, is its own.
+func (e *Engine) meetMayCarryOn(ctx context.Context, run sandbox.PendingRun) meet.Reason {
+	if why := e.meetMayWork(ctx, run.ConversationKey, run.AgentHandle); why != "" {
+		return why
+	}
+	rt := e.sandbox.Load()
+	if rt == nil {
 		return meet.ReasonUnavailable
-	case rt.coordinator.SeatCount(seat).Full():
-		return meet.ReasonAtCapacity
+	}
+	if err := rt.coordinator.MayCarryOn(run); err != nil {
+		return claimRefusal(err)
+	}
+	switch room, err := rt.coordinator.HasRoom(ctx, run.AgentHandle, run.TurnID, e.turnNeeds(ctx, run.AgentHandle)); {
+	case err != nil:
+		sayRoomUnasked(ctx, run.AgentHandle, err)
+		return claimRefusal(err)
+	case !room:
+		return meet.ReasonNoRoom
 	}
 	return ""
 }
@@ -367,17 +418,18 @@ func sayRoomUnasked(ctx context.Context, seat string, err error) {
 		"detail", "whether there is room for the seat's run could not be read, so it is not in the meet")
 }
 
-// joined is seat's answer where one of runs, its own, is on topic, by what the engine
-// finds ([meetHolder.near]) or by the seat's own word, given the turn it named: joined in
-// the nearest that takes a message of the caller's now ([mayJoinFor]), which starts nothing;
-// busy on the work where none does, since a second run of the seat on the same work would
-// duplicate it. found is false where no run is on it.
-func (h meetHolder) joined(ctx context.Context, seat string, topic meetTopic, runs []sandbox.PendingRun,
-	given string) (answer meetSeatAnswer, found bool) {
+// joined is the run of runs, the called seat's own, that the meet on topic is met in, by
+// what the engine finds ([meetHolder.near]) or by the seat's own word, given the turn it
+// named: the nearest that takes a message of the caller's now ([mayJoinFor]), which starts
+// nothing, else the nearest that goes on in the meet from a wait ([goesOnInMeet]). The
+// zero run is a seat busy on the work, its run there able to do neither: a second run of
+// the seat on the same work would duplicate it. found is false where no run is on it.
+func (h meetHolder) joined(ctx context.Context, topic meetTopic, runs []sandbox.PendingRun,
+	given string) (met sandbox.PendingRun, found bool) {
 
 	desk := &runsDesk{engine: h.e}
-	var best sandbox.PendingRun
-	nearest := sandbox.NotOnIt
+	var waits sandbox.PendingRun
+	taking, waiting := sandbox.NotOnIt, sandbox.NotOnIt
 	for _, run := range runs {
 		near := h.near(ctx, topic, run)
 		// WHOMEVER IT WORKS FOR, AND UNDER WHICH PERMISSIONS, as a comment on
@@ -390,18 +442,42 @@ func (h meetHolder) joined(ctx context.Context, seat string, topic meetTopic, ru
 			continue
 		}
 		found = true
-		if mayJoin && desk.takesMessages(run) && (best.TurnID == "" || near > nearest) {
-			best, nearest = run, near
+		switch {
+		case !mayJoin:
+		case desk.takesMessages(run) && (met.TurnID == "" || near > taking):
+			met, taking = run, near
+		case goesOnInMeet(run) && (waits.TurnID == "" || near > waiting):
+			waits, waiting = run, near
 		}
 	}
-	switch {
-	case !found:
-		return meetSeatAnswer{}, false
-	case best.TurnID == "":
-		return declined(seat, meet.ReasonBusyOnWork), true
+	if met.TurnID == "" {
+		met = waits
 	}
-	return h.metIn(meetSeatAnswer{Seat: seat, State: meet.StateJoined, How: meet.HowRun, LaunchID: best.LaunchID,
-		TurnID: best.TurnID}, best.TurnID, best.ConversationKey, best.WorkItem), true
+	return met, found
+}
+
+// goesOnInMeet reports whether run, which works no job now, goes on in a meet that calls
+// it: in the job sure to open next ([nextJobOpens]), or, waiting for a person, in one the
+// meet's message opens beside its question ([sandbox.PendingRun.HearsBesideQuestion]).
+func goesOnInMeet(run sandbox.PendingRun) bool { return nextJobOpens(run) || run.HearsBesideQuestion() }
+
+// joinedIn is seat's answer that it is met on t in run, which [meetHolder.joined] found,
+// and t naming it where it goes on from a wait: joined, unless that one may not go on now,
+// and busy on the work for no run.
+func (h meetHolder) joinedIn(ctx context.Context, seat string, t meetTopic, run sandbox.PendingRun) (meetTopic,
+	meetSeatAnswer) {
+
+	switch {
+	case run.TurnID == "":
+		return t, declined(seat, meet.ReasonBusyOnWork)
+	case goesOnInMeet(run):
+		if why := h.e.meetMayCarryOn(ctx, run); why != "" {
+			return t, declined(seat, why)
+		}
+		t.waits = run
+	}
+	return t, h.metIn(meetSeatAnswer{Seat: seat, State: meet.StateJoined, How: meet.HowRun, LaunchID: run.LaunchID,
+		TurnID: run.TurnID}, run.TurnID, run.ConversationKey, run.WorkItem)
 }
 
 // answer is the serve handler: one request, answered only by the incarnation

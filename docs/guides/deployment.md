@@ -6,9 +6,10 @@ binary: its event stream is a NATS JetStream server it embeds, and its store
 is two local files it creates and owns exclusively. A single host runs a whole
 company with nothing else installed.
 
-One slot changes when a deployment outgrows one node: the stream, which
-becomes either a cluster of the members the nodes already embed or a NATS
-cluster somebody else runs. This page is mostly about that path. The
+One slot is different on a fleet: the stream, which is either a cluster of the
+members the nodes embed or a NATS cluster somebody else runs. This page is mostly
+about that; [From one node to several](fleet.md#from-one-node-to-several) is about
+a company that already runs on one. The
 coordination KV lives on the stream's own broker, so reaching the leases is
 reaching the mail. A node's holds ride a connection of their own, and on an
 embedded broker the coordination store holds another beside the queue's; every
@@ -635,7 +636,8 @@ use, and no company config mentions it.
 A single host needs neither shape below. A fleet needs exactly one of them,
 because two nodes each embedding a *solo* server are two companies that
 cannot see each other: the solo server binds no socket at all, which is a
-security property as much as a convenience.
+security property as much as a convenience. A node that already ran alone
+[can't join a cluster with what it holds](fleet.md#from-one-node-to-several).
 ### Every node embeds a member of one cluster
 
 One binary, no broker to deploy. Three nodes, each naming itself, its route port and the other two:

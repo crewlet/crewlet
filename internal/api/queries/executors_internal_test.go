@@ -273,6 +273,35 @@ func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	}
 }
 
+// A QUESTION KEEPS ITS NAME AND ITS AGE THROUGH A MEET ITS RUN GOES ON IN: the row names
+// the job that asked it, which a person's half-written answer still names, and dates their
+// wait by when they got it, however often the run paused since. A question its own job parked
+// on is named by that job, and waits since its pause.
+//
+// Mutations, each red: name the question by the job the row holds; date the wait by the
+// newest pause.
+func TestAQuestionKeepsItsNameAndItsAgeThroughAMeet(t *testing.T) {
+	t.Parallel()
+	asked := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-2", Status: sandbox.StatusAwaiting, SandboxID: "box-1",
+		Question: "which branch?", AskedAt: asked, PausedAt: asked.Add(3 * time.Hour),
+		Hold: &sandbox.RunHold{Launch: "launch-2", AskedIn: "launch-1", Put: true}}
+	first := run
+	first.LaunchID, first.Hold = "launch-1", nil
+	for name, c := range map[string]struct {
+		run   sandbox.PendingRun
+		since time.Time
+	}{"after a meet": {run, asked}, "as it first parked": {first, asked.Add(3 * time.Hour)}} {
+		row := runRow(c.run, sandbox.BridgeLog{}, runOpened{})
+		if row["asked_in"] != "launch-1" || row["launch_id"] != c.run.LaunchID || row["question_waits"] != true ||
+			row["waiting_since"] != isoOrEmpty(c.since) {
+			t.Errorf("%s the row reads asked_in %v, launch_id %v, waiting %v since %v; want launch-1's question, "+
+				"waiting since %v", name, row["asked_in"], row["launch_id"], row["question_waits"], row["waiting_since"],
+				c.since)
+		}
+	}
+}
+
 // A HELD RUN'S ROW SAYS SO TO EVERYBODY, and what it is held for only to whoever
 // reads the seat's trail: a command line and a sub-agent's name are its agent's
 // words. A run held for nothing, or ending, says null.

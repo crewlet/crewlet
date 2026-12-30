@@ -68,7 +68,7 @@ export function answerFate(
     | Pick<
         ExecutorRow,
         | "status"
-        | "launch_id"
+        | "asked_in"
         | "declined_answers"
         | "answer_ids"
         | "answer_refused"
@@ -95,10 +95,10 @@ export function answerFate(
   // A REFUSAL CLOSED THE QUESTION, no answer: what the record names is a reply
   // too long for the executor to take, and drawn as somebody's answer it would
   // tell the person the executor carries on with it.
-  if (recorded.length > 0 && !ours && run.launch_id === given.launchId) {
+  if (recorded.length > 0 && !ours && run.asked_in === given.launchId) {
     return run.answer_refused ? "refused" : "superseded";
   }
-  if (run.launch_id && given.launchId && run.launch_id !== given.launchId) return "overtaken";
+  if (run.asked_in && given.launchId && run.asked_in !== given.launchId) return "overtaken";
   if (run.status === "answered") return "recorded";
   // RECORDED ON A RUN HELD OPEN, which goes on running with it: its agent is
   // given it at its box's next report (ADR-0213).

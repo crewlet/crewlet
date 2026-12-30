@@ -1048,7 +1048,15 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
-		if err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared()); err != nil {
+		if metaGroup { // Before anybody hears of this member.
+			err = startsInCluster(opts.StoreDir)
+		} else {
+			err = startsAlone(opts.StoreDir)
+		}
+		if err == nil {
+			err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared())
+		}
+		if err != nil {
 			dirLock.Release()
 			return nil, err
 		}

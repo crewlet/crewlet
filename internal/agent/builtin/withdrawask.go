@@ -177,7 +177,7 @@ func (t *withdrawAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 		return failed(WithdrawAskTool + " withdraws one thing: a question on a work item " +
 			"(`item` and `ask`) or what your executor waits on (`run`), never both."), nil
 	case run != "":
-		return t.withdrawRun(ctx, ceiling, seat, run, reason)
+		return t.withdrawRun(ctx, turn, ceiling, run, reason)
 	case item != "" && ask != "":
 		return t.withdrawQuestion(ctx, turn, workingForSeat(ceiling), item, ask, reason, args)
 	}
@@ -191,10 +191,11 @@ func (t *withdrawAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 		"`run` (what your executor waits on)."), nil
 }
 
-// withdrawRun withdraws the question or held call seat's own run waits on, as
-// that run's answer, in a turn worked for ceiling.
-func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, seat, turnID,
+// withdrawRun withdraws the question or held call a run of turn's own seat waits on, as
+// that run's answer, turn working for ceiling.
+func (t *withdrawAsk) withdrawRun(ctx context.Context, turn *turnctx.Turn, ceiling authz.Ceiling, turnID,
 	reason string) (tools.Result, error) {
+	seat := turn.Handle()
 	if t.deps.Desk == nil {
 		return unconfigured(WithdrawAskTool), nil
 	}
@@ -218,8 +219,8 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 	given := types.ExecutorAnswerGiven{
 		TurnID: run.TurnID, Agent: run.AgentID, AgentHandle: run.AgentHandle,
 		Answer: reason, AnsweredBy: seat, AnsweredByKind: string(iam.ActorAgent),
-		// THE QUESTION THIS WITHDRAWS: spent if the run moved on.
-		LaunchID: run.LaunchID,
+		// THE QUESTION THIS WITHDRAWS: spent if the run moved on from it.
+		LaunchID: run.QuestionJob(),
 	}
 	what := "question"
 	if held := run.HeldCall; held != nil {
@@ -233,16 +234,21 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 			"seat", seat, "error", err.Error())
 		outcome = statelog.OutcomeUnknown
 	}
-	carries := "once your seat is free"
-	if run.AwaitsHeldAnswer(run.LaunchID) {
-		// HELD OPEN, its work still running: told at its box's next report (ADR-0213).
-		carries = "within about half a minute, as it goes on with its work"
+	note := "The run carries on, told you withdrew it and why, once your seat is free; the person no longer sees it " +
+		"waiting."
+	switch {
+	case turn.RunID == run.TurnID:
+		// THE CALLER'S OWN, told as every held answer is, at its turn's end (ADR-0213).
+		note = "The person no longer sees it waiting. END YOUR TURN NOW: your next prompt says it is withdrawn, and " +
+			"you go on with your work, and submit it, from there."
+	case run.AwaitsHeldAnswer(run.LaunchID):
+		// HELD OPEN, its work still running: told at its box's next report.
+		note = "The run carries on, told you withdrew it and why, within about half a minute, as it goes on with its " +
+			"work; the person no longer sees it waiting."
 	}
 	result := map[string]any{
-		"withdrawn": what, "run": run.TurnID, "launch_id": run.LaunchID,
-		"outcome": string(outcome),
-		"note": "The run carries on, told you withdrew it and why, " + carries + "; " +
-			"the person no longer sees it waiting.",
+		"withdrawn": what, "run": run.TurnID, "launch_id": run.QuestionJob(),
+		"outcome": string(outcome), "note": note,
 	}
 	if answerID != uuid.Nil {
 		result["answer_id"] = answerID.String()

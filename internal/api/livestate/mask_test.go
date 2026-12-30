@@ -83,7 +83,7 @@ var sandboxFields = map[string]class{
 	"harness": status, "provider_key": config, "model": status,
 	"sandbox_id": status, "status": status,
 	"started_at": status, "audience": status, "owner": status, "paused_at": status,
-	"body_withheld": status, "launch_id": status, "question_waits": status,
+	"body_withheld": status, "launch_id": status, "asked_in": status, "question_waits": status,
 	"task": body, "question": body, "question_context": body, "decision": body, "questions": body,
 	"held_call": body,
 	"work_item": tracker,

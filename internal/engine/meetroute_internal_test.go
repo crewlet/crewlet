@@ -178,6 +178,110 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	}
 }
 
+// A RUN WAITING FOR A PERSON TAKES A COLLEAGUE'S MESSAGE BESIDE ITS QUESTION, in the meet or
+// on its work, which joins, unless another of the seat's runs there reads it now; where it may
+// not go on it leaves the meet with why. One just answered, or going on from its wait already,
+// takes it in the job that opens, and one that asks for a permission is busy on the work. Of
+// Crewlet's words it hears the close alone, as it is parked.
+//
+// Mutations, each red: leave it busy; have it take a message with no slot to go on in, or
+// ahead of the run at work; go on with Crewlet's word in an open meet, or with a last message
+// in one that is over; or carry on one that asks for a permission.
+func TestARunWaitingForAPersonTakesAMeetsMessageInTheDeliveryOrder(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	item := &types.WorkItem{ID: "t-1", Key: "ENG-1"}
+	open := meet.Meet{ID: id, Conversation: "chatlet:c1", WorkItem: item, Budget: meet.MessageBudget,
+		Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
+			{Seat: "swe", State: meet.StateJoined, TurnID: "asks"},
+			{Seat: "swe", Run: "asks", State: meet.StateJoined}}}
+	seatOnly := open
+	seatOnly.Participants = slices.Clone(open.Participants[:2])
+	over := func(m meet.Meet) meet.Meet {
+		m.ClosedAt = time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+		return m
+	}
+	asks := func(edit func(*sandbox.PendingRun)) sandbox.PendingRun {
+		run := sandbox.PendingRun{TurnID: "asks", Status: sandbox.StatusAwaiting, Question: besideAsked,
+			Meets: []uuid.UUID{id}}
+		if edit != nil {
+			edit(&run)
+		}
+		return run
+	}
+	in := asks(nil)
+	onTalk := asks(func(r *sandbox.PendingRun) { r.Meets, r.ConversationKey = nil, "chatlet:c1" })
+	onItem := asks(func(r *sandbox.PendingRun) { r.Meets, r.WorkItem = nil, item })
+	elsewhere := asks(func(r *sandbox.PendingRun) { r.Meets, r.ConversationKey = nil, "chatlet:c9" })
+	collected := asks(func(r *sandbox.PendingRun) { r.Status = sandbox.StatusResumed })
+	heard := asks(func(r *sandbox.PendingRun) { r.Status, r.WaitOver = sandbox.StatusResumed, &sandbox.WaitOver{} })
+	answered := asks(func(r *sandbox.PendingRun) {
+		r.Status, r.Answer = sandbox.StatusAnswered, &sandbox.RecordedAnswer{}
+	})
+	told := asks(func(r *sandbox.PendingRun) { r.Status, r.Answer = sandbox.StatusResumed, &sandbox.RecordedAnswer{} })
+	permission := asks(func(r *sandbox.PendingRun) { r.HeldCall = &sandbox.HeldCall{} })
+	atWork := sandbox.PendingRun{TurnID: "at-work", Status: sandbox.StatusRunning, ConversationKey: "chatlet:c1"}
+
+	beside, waits, stale := meetVerdict{act: meetBeside}, meetVerdict{act: meetWaits}, meetVerdict{act: meetStale}
+	leaves := func(why meet.Reason) meetVerdict { return meetVerdict{act: meetLeave, why: why} }
+	joining := func(v meetVerdict) meetVerdict { v.joins = true; return v }
+	for _, tc := range []struct {
+		name string
+		m    meet.Meet
+		// key is the participant the delivery is for, "swe" where empty, and from its
+		// writer, the engine where empty.
+		key, from string
+		runs      []sandbox.PendingRun
+		// why is why the run may not go on now.
+		why meet.Reason
+		// want is for the run that waits, or of its run where that is named.
+		want meetVerdict
+		run  string
+	}{
+		{name: "in the meet", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{in}, want: beside},
+		{name: "in it as a run", m: open, key: "swe/asks", from: "lead", runs: []sandbox.PendingRun{in}, want: beside},
+		{name: "called as a run, its row not there yet", m: open, key: "swe/asks", from: "lead",
+			runs: []sandbox.PendingRun{elsewhere}, want: joining(beside)},
+		{name: "in its conversation", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{onTalk}, want: joining(beside)},
+		{name: "on its item", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{onItem}, want: joining(beside)},
+		{name: "on other work", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{elsewhere},
+			want: meetVerdict{act: meetStart}, run: "none"},
+		{name: "beside one at work there", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{onItem, atWork},
+			want: joining(meetVerdict{act: meetNote}), run: "at-work"},
+		{name: "with no slot", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{in}, why: meet.ReasonAtCapacity,
+			want: leaves(meet.ReasonAtCapacity)},
+		{name: "being collected to park", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{collected}, want: beside},
+		{name: "going on with another message", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{heard}, want: waits},
+		{name: "just answered", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{answered}, want: waits},
+		{name: "just answered, with no slot", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{answered},
+			why: meet.ReasonAtCapacity, want: leaves(meet.ReasonAtCapacity)},
+		{name: "going on with its answer", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{told}, want: waits},
+		{name: "waiting for a permission", m: seatOnly, from: "lead", runs: []sandbox.PendingRun{permission},
+			want: leaves(meet.ReasonBusyOnWork), run: "none"},
+
+		{name: "Crewlet's word, in the meet", m: seatOnly, runs: []sandbox.PendingRun{in}, want: stale, run: "none"},
+		{name: "Crewlet's word, just answered", m: seatOnly, runs: []sandbox.PendingRun{answered}, want: stale, run: "none"},
+		{name: "the close, in the meet", m: over(seatOnly), runs: []sandbox.PendingRun{in}, want: beside},
+		{name: "the close, in it as a run", m: over(open), key: "swe/asks", runs: []sandbox.PendingRun{in}, want: beside},
+		{name: "the close, just answered", m: over(seatOnly), runs: []sandbox.PendingRun{answered}, want: beside},
+		{name: "the close, being collected", m: over(seatOnly), runs: []sandbox.PendingRun{collected}, want: waits},
+		{name: "a last message", m: over(seatOnly), from: "lead", runs: []sandbox.PendingRun{in}, want: stale, run: "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := meetSeat{handle: "swe", key: cmp.Or(tc.key, "swe"), conversation: tc.m.Conversation, item: tc.m.WorkItem,
+				runs: tc.runs, c: inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true},
+				takes:      func(run sandbox.PendingRun) bool { return run.Status == sandbox.StatusRunning },
+				mayCarryOn: func(sandbox.PendingRun) meet.Reason { return tc.why }}
+			got := decideMeet(tc.m, s, tc.from, func() meetVerdict { return meetVerdict{act: meetStart} })
+			if run := cmp.Or(tc.run, "asks"); got.act != tc.want.act || got.why != tc.want.why ||
+				got.joins != tc.want.joins || cmp.Or(got.run.TurnID, "none") != run {
+				t.Errorf("decided %+v, want %+v for run %s", got, tc.want, run)
+			}
+		})
+	}
+}
+
 // A SEAT MET IN A SESSION OF OTHER WORK GETS ITS MESSAGE THERE: its run on that work, in
 // its conversation or on its item, joins with the message, and one on the meet's own work
 // is no run of the seat's in this meet.
