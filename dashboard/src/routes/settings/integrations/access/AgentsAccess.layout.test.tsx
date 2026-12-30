@@ -254,7 +254,7 @@ test.each([1440, 390])(
     const edit = document.querySelector<HTMLElement>(
       `[aria-label="Edit QA's Harbor repositories"]`,
     )!;
-    const line = edit.parentElement!;
+    const line = edit.closest<HTMLElement>(".agent-access-choice")!;
     const chip = line.querySelector<HTMLElement>(`[title="${LONG}"]`)!;
     const count = line.querySelector<HTMLElement>(".crewlet-list-overflow")!;
     expect(count.textContent).toBe("+2 more repositories");
@@ -283,8 +283,9 @@ function colourOf(token: string): string {
 }
 
 // WHAT THE ENGINE REFUSED IS SEEN, in the row and again in the dialog that changes it. The app's
-// sheet comes after this screen's, so beside `.t-caption` the words were as grey as a hint.
-// Mutation: put `t-caption` back on either.
+// sheet comes after this screen's, so beside `.t-caption` the words were as grey as a hint, and
+// the button that opens the choice looked like every other. Mutation: put `t-caption` back on
+// either, or leave the button's ring out.
 test.each([684, 390])("a refused choice says why in the error colour at %ipx", async (width) => {
   const why = "Choose at least one project for sre: an agent in no project can reach nothing";
   vi.spyOn(accessApi, "plan").mockRejectedValue(
@@ -308,7 +309,15 @@ test.each([684, 390])("a refused choice says why in the error colour at %ipx", a
   const danger = colourOf("--color-feedback-danger-ink");
   expect(danger).not.toBe(colourOf("--color-text-tertiary"));
   expect(getComputedStyle(said).color).toBe(danger);
-  document.querySelector<HTMLElement>(`[aria-label="Edit SRE's Acme Cloud projects"]`)!.click();
+  const edit = document.querySelector<HTMLElement>(
+    `[aria-label="Edit SRE's Acme Cloud projects"]`,
+  )!;
+  const ring = getComputedStyle(edit.parentElement!);
+  expect(ring.outlineStyle).toBe("solid");
+  expect(ring.outlineColor).toBe(colourOf("--color-feedback-danger"));
+  const [button, ringed] = [edit, edit.parentElement!].map((el) => el.getBoundingClientRect());
+  expect([ringed!.width, ringed!.height]).toEqual([button!.width, button!.height]);
+  edit.click();
   await laidOut();
   const again = document.querySelector<HTMLElement>('[role="dialog"] [role="alert"]')!;
   expect(again.textContent).toBe(`${why}.`);

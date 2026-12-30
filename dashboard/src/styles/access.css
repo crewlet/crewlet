@@ -103,6 +103,18 @@
   min-width: 0;
   max-width: 24rem;
 }
+/* The button that opens a choice. A refused one wears a ring where the button's
+   own border is, as the kit's button has no look for it: an outline, so forced
+   colours keep it. */
+.agent-access-opener {
+  display: flex;
+  flex: none;
+  border-radius: var(--radius-md);
+}
+.agent-access-opener[data-refused] {
+  outline: 1px solid var(--color-feedback-danger);
+  outline-offset: -1px;
+}
 /* A sentence that is pressed, so it wraps where a button's label would not. */
 .agent-access .agent-access-lead {
   white-space: normal;
