@@ -459,7 +459,7 @@ func TestAShortValueIsStarredByItsQuotesOrItsKey(t *testing.T) {
 				"a quote typed in":     {"LOG_LEVEL = \"in\"fo\"\n", "LOG_LEVEL = \"**\"**\"\n"},
 				"a quote for a letter": {"LOG_LEVEL = \"i\"fo\"\n", "LOG_LEVEL = \"*\"**\"\n"},
 				"a line's end in it":   {"LOG_LEVEL = \"in\r\n  fo\"\n", "LOG_LEVEL = \"**\r\n  **\"\n"},
-				"the key misspelt":     {"LOG_LEVLE = \"info\"\n", "LOG_LEVLE = \"****\"\n"},
+				"the key misspelt":     {"LOG_LEVXEL = \"info\"\n", "LOG_LEVXEL = \"****\"\n"},
 				"no key, one quote":    {"LOG_info\"\n", "LOG_****\"\n"},
 			}},
 		"muse-code": {
@@ -474,7 +474,7 @@ func TestAShortValueIsStarredByItsQuotesOrItsKey(t *testing.T) {
 				"a letter less":        {"\"LOG_LEVEL\": \"ino\"", "\"LOG_LEVEL\": \"***\""},
 				"a quote typed in":     {"\"LOG_LEVEL\": \"in\"fo\"", "\"LOG_LEVEL\": \"**\"**\""},
 				"a line's end in it":   {"\"LOG_LEVEL\": \"in\nfo\"", "\"LOG_LEVEL\": \"**\n**\""},
-				"the key misspelt":     {"\"LOG_LEVLE\": \"info\"", "\"LOG_LEVLE\": \"****\""},
+				"the key misspelt":     {"\"LOG_LEVXEL\": \"info\"", "\"LOG_LEVXEL\": \"****\""},
 				"no quote at the key":  {"\"LOG_LEVEL: \"inxfo\"", "\"LOG_LEVEL: \"*****\""},
 				"a quote for a letter": {"\"LOG_LEVEL\": \"i\"fo\"", "\"LOG_LEVEL\": \"*\"**\""},
 			}},
