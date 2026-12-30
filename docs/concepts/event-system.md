@@ -614,6 +614,9 @@ backup_requested           # a POST /backup that began copying: dir, whether
 fleet_settings_changed     # a change of what the whole fleet has one value of,
                            # refused ones included: each setting with what it was
                            # and is to be, the outcome and the refusal
+object_store_given_up      # an object store that is gone for good, so that the
+                           # company's files go on without it, refused ones
+                           # included: which one, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
                            # change its settings, removed from the fleet or had back,
                            # refused orders included: which node

@@ -225,6 +225,8 @@ type Service struct {
 	// grants is the engine's hold on each MCP server's OAuth grant
 	// ([Options.Grants]).
 	grants Grants
+	// statuses is what is recorded of each connection ([Options.Statuses]).
+	statuses Statuses
 }
 
 // Secrets is the company's credential store as a removal reads and writes it:
@@ -395,6 +397,11 @@ type Options struct {
 	// Grants is the engine's hold on each MCP server's OAuth grant: what a
 	// removal of the server revokes. Required.
 	Grants Grants
+
+	// Statuses is where the fleet records what became of each connection,
+	// taken away with a connection that ends and before one is made.
+	// Required.
+	Statuses Statuses
 }
 
 // errFleetUnread is no word on what the whole fleet's settings read ([Options.FleetReads]).
@@ -440,6 +447,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("configapi: Options.Secrets is required: removing an " +
 			"MCP server deletes the stored values only it read, and those live in " +
 			"the fleet's credential store")
+	case opts.Statuses == nil:
+		return nil, errors.New("configapi: Options.Statuses is required: a connection that " +
+			"ends takes its status with it, and one made anew under its name never inherits " +
+			"it, a disconnect that was asked for included")
 	case opts.Clock.IsZero():
 		return nil, errors.New("configapi: Options.Clock is required: a step-up proof is " +
 			"judged on the fleet's time; pass the engine's FleetTime()")
@@ -468,6 +479,7 @@ func New(opts Options) (*Service, error) {
 			}
 			return refs, nil
 		},
+		statuses: opts.Statuses,
 	}
 	if s.raises == nil {
 		s.raises = failClosedRaises
@@ -1202,6 +1214,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	var withheld *WithheldError
 	var withheldUnread *WithheldUnreadError
 	switch {
+	case RefuseStatusKept(w, err, nil):
 	// THE CREDENTIAL'S REFUSAL FIRST, as [Service.prepare] decides it: a
 	// managed document refuses whoever is asking before anything they sent
 	// is judged, so no other refusal can be answered in its place.

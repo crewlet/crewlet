@@ -80,6 +80,12 @@ type TeardownInput struct {
 	// company's own document or store records the write under. A step that only
 	// removes things at the third-party app has nothing here to record.
 	By iam.Actor
+
+	// Still is asked before a step deletes what is sealed under the
+	// connection's name, which is a new one's once this one has ended: its
+	// error ends the teardown ([integration.TeardownRequest.Still]). Nil asks
+	// nobody.
+	Still func(context.Context) error
 }
 
 // PassInput is what a pass is given.
@@ -461,9 +467,9 @@ func (r *Runner) run(ctx context.Context, pass Pass, in PassInput, id string) (R
 // leaving the collision reachable: the duty lease stops two NODES but not two
 // goroutines here ([coord.Backend.TryAcquire] renews for the current owner,
 // and it is absent on a single-node install), the in-process claim the
-// reverse. It covers the writes ABOUT a surface too: status rows are
-// last-write-wins ([coord.Integrations]), so recording an outcome takes this
-// hold; no hold, no write. The returned context carries [PassDeadline], derived
+// reverse. It covers the writes ABOUT a surface too: recording an
+// outcome takes this hold; no hold, no write. Only a status being taken away,
+// with the connection it is of, waits for none ([integration.ErrMoved]). The returned context carries [PassDeadline], derived
 // from the CALLER's. held is false when somebody has it; context and release
 // are non-nil exactly when held is true. An error is not "idle".
 func (r *Runner) Hold(

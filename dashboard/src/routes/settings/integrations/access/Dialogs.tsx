@@ -99,6 +99,7 @@ import {
   reviewWords,
   scopeApplies,
   scopeChoices,
+  scopeGone,
   type ScopeChoice,
   scopeWords,
   takesAccessAway,
@@ -740,7 +741,11 @@ export function ScopeDialog({
     list.map((c) => ({
       value: c.value,
       label: c.label,
-      ...(lane.scope_details?.[c.value] ? { detail: lane.scope_details[c.value] } : {}),
+      ...(scopeGone(lane, c.value)
+        ? { detail: "No longer there" }
+        : lane.scope_details?.[c.value]
+          ? { detail: lane.scope_details[c.value] }
+          : {}),
       ...(c.label !== c.value ? { id: c.value } : {}),
       ...(lane.scope_groups?.[c.value] ? { group: lane.scope_groups[c.value] } : {}),
     }));

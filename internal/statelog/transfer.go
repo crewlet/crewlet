@@ -147,6 +147,10 @@ type Offer struct {
 	// answer, which a joiner takes as a no. It spares a transfer: the artefact, which can be
 	// older than those rows, is asked itself before it is installed.
 	Holds map[string]bool `json:"holds,omitempty"`
+
+	// Left is, on a decline, the logs that no longer go on from the artefact the donor holds
+	// ([DonorDeps.Left]). Empty is a donor that holds none.
+	Left []string `json:"left,omitempty"`
 }
 
 // lacks is the logs of which this offer isn't shown to hold what the joiner's rows do:
@@ -296,6 +300,12 @@ type DonorDeps struct {
 	// to donate: a function, because the newest artefact changes under it.
 	Newest func() (Manifest, bool)
 
+	// Left names the logs that no longer go on from an artefact ([StandingOfCopy]), which is
+	// then declined with them: no joiner could use it, and the next one may be on its way.
+	// ASKED AT EVERY ASK, since a verdict that is kept outlives a restore; a log that can't be
+	// read isn't named, and the answer comes well inside [OfferWindow]. Nil is never.
+	Left func(context.Context, Manifest) []string
+
 	// Path answers where an artefact's bytes are, given its manifest.
 	Path func(Manifest) string
 
@@ -426,8 +436,12 @@ func (d *Donor) Serve(ctx context.Context) error {
 	closed := nc.StatusChanged(nats.CLOSED)
 	defer nc.RemoveStatusListener(closed)
 
+	// EACH ASK BY ITSELF: a subscription hands over one message at a time, and joiners that
+	// ask together would each wait out the logs of those before it ([DonorDeps.Left]).
+	answering, stopAnswering := context.WithCancel(ctx)
+	defer stopAnswering()
 	offers, err := nc.Subscribe(SubjectOffer, func(msg *nats.Msg) {
-		d.answerOffer(ctx, msg)
+		go d.answerOffer(answering, msg)
 	})
 	if err != nil {
 		return fmt.Errorf("statelog: listen for offer requests: %w", err)
@@ -532,7 +546,7 @@ func (d *Donor) confirmListening(ctx context.Context, nc *nats.Conn) error {
 func (d *Donor) Serving() bool { return d.serving.Load() }
 
 // answerOffer replies with this node's artefact, or with a decline when it
-// holds none.
+// holds none, or one that a log no longer goes on from.
 //
 // A DECLINE RATHER THAN SILENCE: a joiner that knows whom to expect stops once
 // each has answered ([CollectOffers]), and silence looks like a donor that has
@@ -545,7 +559,11 @@ func (d *Donor) Serving() bool { return d.serving.Load() }
 // to judge ([Offer.Usable]), and so is a question nobody here could answer.
 func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 	answer := Offer{Donor: d.deps.NodeID}
-	if m, ok := d.deps.Newest(); ok {
+	m, ok := d.deps.Newest()
+	if ok && d.deps.Left != nil {
+		answer.Left = d.deps.Left(ctx, m)
+	}
+	if ok && len(answer.Left) == 0 {
 		answer.Manifest, answer.Fetch = m, d.FetchSubject()
 		var req OfferRequest
 		err := json.Unmarshal(msg.Data, &req)
@@ -567,6 +585,9 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",
 			"node", d.deps.NodeID, "error", err.Error())
 		return
+	}
+	if ctx.Err() != nil {
+		return // the donor has ended, and its connection with it
 	}
 	if err := msg.Respond(body); err != nil {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",
@@ -731,13 +752,13 @@ func CollectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 // coordination read, which run first would add a slow store's time ahead of
 // the window on a node refusing every read and write while it joins. A
 // listing still running at the window's close is abandoned; one that fails or
-// names nobody leaves the window to decide. declined is every donor that answered
+// names nobody leaves the window to decide. declined is every answer of a donor
 // with nothing to offer.
 //
 // expect must return once its context ends: the collection waits for it, and
 // nothing a collection starts outlives the call.
 func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window time.Duration,
-	expect func(context.Context) ([]string, error)) (offers []Offer, declined []string, err error) {
+	expect func(context.Context) ([]string, error)) (offers, declined []Offer, err error) {
 	// A CALLER THAT HAS ALREADY GIVEN UP ASKS NOBODY: a request published
 	// now is one every donor answers for a joiner that will not read it.
 	if err = ctx.Err(); err != nil {
@@ -805,7 +826,7 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 		answered[o.Donor] = true
 		delete(waiting, o.Donor)
 		if o.Declined() {
-			declined = append(declined, o.Donor)
+			declined = append(declined, o)
 		} else {
 			offers = append(offers, o)
 		}

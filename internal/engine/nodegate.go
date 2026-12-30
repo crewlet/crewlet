@@ -217,6 +217,9 @@ type ReadmissionUnjudged struct {
 	// log doesn't show either: a trim or a restore took the record.
 	Behind bool
 
+	// RowUnread is that the node's own row can't be read, which says where it stands.
+	RowUnread bool
+
 	Err error
 }
 
@@ -234,6 +237,10 @@ func (e *ReadmissionUnjudged) Unwrap() error { return e.Err }
 // what couldn't be judged, naming the log where one was being read, without
 // the read that failed, which the log keeps.
 func (e *ReadmissionUnjudged) Tell() string {
+	if e.RowUnread {
+		return fmt.Sprintf("couldn't judge whether %[1]s can be counted again, because %[1]s's row in the "+
+			"positions register can't be read, so nothing was written", e.Node)
+	}
 	if e.Log == "" {
 		return fmt.Sprintf("couldn't judge whether %s can be counted again, "+
 			"because this node couldn't read the fleet's positions or floors, so "+
@@ -253,6 +260,14 @@ func (e *ReadmissionUnjudged) Tell() string {
 // here or through another node, which reads the same inputs from its own
 // connection and its own copy.
 func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
+	if e.RowUnread {
+		return statelog.GateRemedy{
+			Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateOtherNode},
+			Detail: fmt.Sprintf("nobody can tell where %[1]s stands until its row reads again. Start %[1]s if it is "+
+				"down, which writes that row again. If it runs already, it is a newer build than this node: upgrade "+
+				"this one, or ask a node of that build. Then ask again", e.Node),
+		}
+	}
 	if e.Behind {
 		return statelog.GateRemedy{
 			Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateOtherNode},
@@ -286,7 +301,8 @@ type GateResult struct {
 }
 
 // ReadKnown is when a node last reported how far it had read, zero where the register has no row of it, and whether that
-// couldn't be read. AFTER A RESTORE the register is the copy's too: a node that didn't start since has an old row or none.
+// row can't be read now: Report is then what this node knows the row to have last said, zero where it knows of nothing.
+// AFTER A RESTORE the register is the copy's too: a node that didn't start since has an old row or none.
 type ReadKnown struct {
 	Report time.Time
 	Unread bool

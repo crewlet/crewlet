@@ -1,6 +1,6 @@
 /**
  * The drawing of an organization's nodes, shared by the two charts of one
- * company: the live org chart (Company › Org chart) and the org builder
+ * company: the live org chart (Company › Structure) and the org builder
  * (Structure).
  *
  * ONE DRAWING, TWO SOURCES. The builder draws a draft somebody is editing and
