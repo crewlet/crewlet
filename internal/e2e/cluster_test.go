@@ -229,7 +229,7 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 			// failure is carried back rather than raised here — a
 			// FailNow from another goroutine ends that goroutine and
 			// leaves the test running with a nil member.
-			c.nodes[i], stops[i], errs[i] = buildMember(ctx, t, &boots[i], i, hook, c.outside.of(i))
+			c.nodes[i], stops[i], errs[i] = buildMemberOn(ctx, t, &boots[i], i, hook, c.outside.of(i))
 		}()
 	}
 	wg.Wait()
@@ -405,7 +405,12 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 	return boot, nil
 }
 
-// buildMember brings up member i of the fleet on the bootstrap
+// buildMember is [buildMemberOn] for a member whose agents' email meets nobody.
+func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string) (*node, teardown, error) {
+	return buildMemberOn(ctx, t, boot, i, hook, nil)
+}
+
+// buildMemberOn brings up member i of the fleet on the bootstrap
 // [memberBootstrap] assembled for it, its code cache execing hook as its
 // proc-receive hook, and its agents' email on the internet of mail.
 //
@@ -415,7 +420,7 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 // It runs on a member's own goroutine ([startMeshOnce]), so nothing in it may
 // fail the test: whatever could is done before, on the test's goroutine, and
 // handed in.
-func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string,
+func buildMemberOn(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string,
 	mail *engine.MailWorld) (*node, teardown, error) {
 
 	// THE TEARDOWN IS RETURNED, NOT REGISTERED WITH t.Cleanup, because an

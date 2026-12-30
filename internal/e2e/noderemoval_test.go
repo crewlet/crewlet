@@ -82,7 +82,7 @@ func claimANodeIsTakenOutAndHadBack(t *testing.T, c *cluster) {
 	}
 
 	started := func() (*node, teardown, error) {
-		return buildMember(t.Context(), t, &c.boots[goes], goes, gitlettest.HookCommand(t), c.outside.of(goes))
+		return buildMember(t.Context(), t, &c.boots[goes], goes, gitlettest.HookCommand(t))
 	}
 	_, begun, err := started()
 	stopAll([]teardown{begun})
