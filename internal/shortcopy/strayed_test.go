@@ -235,6 +235,9 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 		"it holds fewer for a minute, and each look is given up": {shown: true, happens: func(m *mender) {
 			finds(m, idOf("b"), 0, 1, 2)
 		}},
+		"a look finds that again after a minute, and still goes on": {happens: func(m *mender) {
+			finds(m, idOf("b"), 0, 1)
+		}},
 		"so does this member's, as a person is told": {shown: true, happens: func(m *mender) {
 			for i := range int(lookEvery/relookEvery) + 1 {
 				finds(m, m.w.record.self, float64(i)*relookEvery.Minutes())
