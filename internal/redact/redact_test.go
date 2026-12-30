@@ -48,6 +48,7 @@ func TestEveryKnownShapeIsReplaced(t *testing.T) {
 		"password: hunter2":                                               "password",
 		"PASSWORD=hunter2":                                                "password",
 		"pwd = hunter2":                                                   "password",
+		"https://tom:hunter2@git.example.com":                             "url-password",
 	}
 	for secret, want := range cases {
 		text := "before " + secret + " after"

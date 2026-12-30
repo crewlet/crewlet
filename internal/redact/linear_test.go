@@ -110,6 +110,28 @@ func TestALineOfManyPasswordKeysIsLinear(t *testing.T) {
 	}
 }
 
+// A LONG ADDRESS COSTS WHAT ITS BYTES COST, whatever in it could end its
+// password: addresses of 60 KiB, of `@`s, of a password's key's name or of
+// markers, are read in what those of 1 KiB are ([withinFactor]). Each is read to
+// its end once ([addressPassword]).
+//
+// Mutation: read an address on to its end from each key's name in it, and a long
+// one of them costs many times what the short ones do.
+func TestALongAddressIsLinear(t *testing.T) {
+	t.Parallel()
+	addresses := func(piece string, size int) string {
+		address := "https://tom:" + strings.Repeat(piece, size/len(piece)) + "@h/\n"
+		return strings.Repeat(address, 512<<10/len(address))
+	}
+	for name, piece := range map[string]string{"signs that end one": "@", "a key's name": "pwd", "markers": passwordMarker} {
+		short, long := addresses(piece, 1<<10), addresses(piece, 60<<10)
+		if ok, shortCost, longCost := withinFactor(func(text string) { _ = Secrets(text) }, short, long, 3); !ok {
+			t.Errorf("%s: %v in addresses of 60 KiB against %v in ones of 1 KiB: each reads the address again",
+				name, longCost, shortCost)
+		}
+	}
+}
+
 // keysBefore is group written 1024 times at the start of a line and 256 KiB of
 // filler after it, in lines of lineBytes: the keys' own line goes on for
 // lineBytes of it.

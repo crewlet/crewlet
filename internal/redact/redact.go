@@ -3,23 +3,23 @@
 // cloned repo's URL with its token, a harness echoing its key, a command whose
 // ${VAR} was resolved before it ran.
 //
-// There is deliberately only one of these: a second copy is how a surface ends
-// up redacting a token shape its neighbour already knows about. It imports
-// nothing of the engine but internal/plainjson, a standard-library leaf, so
-// internal/logging, internal/secrets and internal/config can depend on it.
+// There is deliberately only one of these: a second copy is how a surface
+// misses a shape its neighbour knows. It imports nothing of the engine but
+// internal/plainjson, a standard-library leaf, so internal/logging,
+// internal/secrets and internal/config can depend on it.
 //
 // The patterns are a DENYLIST OF KNOWN CREDENTIAL SHAPES, which bounds what
 // this can promise: it catches the vendor prefixes, the engine's own per-run
-// and machine tokens, a JSON Web Token and the key formats below, not an
-// arbitrary opaque secret. A session's credential is a shape too where its vendor gives it one
-// — an AWS session's access key id (`ASIA`), a Google access token (`ya29.`).
-// An AWS session's secret access key and session token have no shape
-// of their own, so each is read as a password is, by the key AWS writes it
-// under ([awsSecretKeys]): printed under one, it is taken out on every
-// surface; printed bare, under none, it is published. Over several lines,
-// the first meets the key line's test ([awsLines]): a short placeholder shows
-// in every form. It is the last line, not the first: the first is not
-// putting a credential in the text.
+// and machine tokens, a JSON Web Token, the key formats below and an address's
+// password ([addressRule]), not an arbitrary opaque secret. A session's
+// credential is a shape too where its vendor gives it one: an AWS session's
+// access key id (`ASIA`), a Google access token (`ya29.`). An AWS session's
+// secret access key and session token have no shape of their own, so each is
+// read as a password is, by the key AWS writes it under ([awsSecretKeys]):
+// printed under one, it is taken out on every surface; printed bare, under
+// none, it is published. Over several lines, the first meets the key line's
+// test ([awsLines]): a short placeholder shows in every form. It is the last
+// line, not the first: the first is not putting a credential in the text.
 //
 // A value the caller KNOWS is secret needs no shape: [Known] finds it.
 //
@@ -43,11 +43,10 @@
 // a line too long or a run of holds no credential's format writes, it TRAILS
 // ([Stream.Trailing]): its stages get all it holds and is written, and it
 // shows what they decide, never refusing for it, Close writing the rest. It
-// never settles again: Settled at a later point turns on all the text from
-// the point it let go, since its readers carry the password rule's sequence
-// along a line of any length and read across what an earlier rule replaced,
-// where [LookBack]'s exactness ends, so nothing it still holds shows a later
-// point settled.
+// never settles again: its readers carry the password rule's sequence along a
+// line of any length and read across what an earlier rule replaced, where
+// [LookBack]'s exactness ends, so nothing it still holds shows a later point
+// settled.
 //
 // # How far a rule reads
 //
@@ -67,7 +66,8 @@
 //     matched, if at all, from an `eyJ` inside its header from which they
 //     fit, the head before it published;
 //   - an SSH certificate with more than MaxReach of whitespace before its
-//     body, and an AWS secret's value further than that from its key;
+//     body, an AWS secret's value further than that from its key, and an
+//     address's password that ends as far from its `://`;
 //   - a password's value further than MaxReach from where its key begins, on
 //     its line or below it, or on a line that ends further than that under a
 //     wrapping's suffix;
@@ -101,16 +101,14 @@
 //
 // # A text that arrives in pieces
 //
-// [Stream] redacts a text written to it in pieces in one pass and BOUNDED
-// MEMORY, whatever the text, and writes, put together, exactly what [Secrets]
-// returns for the whole however it is cut, or refuses it (below): a whole
-// PDF's base64 on one line of a transcript is redacted in what a few hundred
-// KiB a pass hold. It runs the passes Secrets makes, the keys' blocks and then
-// each rule in order, as STAGES, each reading what the one before it wrote and
-// deciding with the code Secrets decides with ([rule.decide], [keyReading]),
-// so the two answer alike. Each stage is streamed over its own input in a
-// window of MaxReach either side of a step, deciding a window once it holds a
-// step past where it resumes or the text has ended, and trusting a decision
+// [Stream] redacts a text written to it in pieces in BOUNDED MEMORY, whatever
+// the text, and writes, put together, exactly what [Secrets] returns for the
+// whole however it is cut, or refuses it (below). It runs the passes Secrets
+// makes, the keys' blocks and then each rule in order, as STAGES, each reading
+// what the one before it wrote and deciding with the code Secrets decides with
+// ([rule.decide], [keyReading]). Each stage is streamed over its own input in
+// a window of MaxReach either side of a step, deciding a window once it holds
+// a step past where it resumes or the text has ended, and trusting a decision
 // only where the window holds all it read. The stages are handed the text a
 // piece at a time at its own offsets, so what each holds is the text's alone,
 // and writes are cut at any byte.
@@ -125,7 +123,7 @@
 // as written, holding markers that stand for more of it than a step, or one
 // still being read, decides up to the last marker it holds, since no token's
 // or AWS secret's read crosses a marker's `[` ([ruleStage.markerToStepAt]);
-// the password's reader, whose reads do, excepted.
+// the password's reader, whose reads do, and an address being read excepted.
 //
 // The keys' blocks read what the rules claim in the text as written
 // ([claims]), so the rules run twice: ahead of the keys' stage over that text,
@@ -137,12 +135,12 @@
 // A STREAM'S MEMORY IS ITS STAGES' WINDOWS, WHATEVER THE TEXT. A rule's stage
 // holds MaxReach behind where it resumes and a step past it, about 290 KiB, in
 // one buffer it reads in place; the keys' stage four blocks' reach and a step,
-// and, waiting on its claims, at most the claims' lag, about 5.3 MiB. That is
-// at most about 23 MiB of text, and about 38 MiB of the edits, values and
+// and, waiting on its claims, at most the claims' lag, about 6.2 MiB. That is
+// at most about 25 MiB of text, and about 60 MiB of the edits, values and
 // claims beside it, where a text is markers end to end. So a stream allocates
 // its buffers, about 16 MiB, and past them under a quarter of a byte a byte of
-// a session or a PDF, a few where passwords are dense. Tests hold each. A live
-// stream also holds its text past the settled point, [liveHeldBytes] at most.
+// a session or a PDF, a few where passwords are dense. A live stream also
+// holds its text past the settled point, [liveHeldBytes] at most.
 //
 // A STREAM KEPT BETWEEN WRITES PARKS ([Stream.Park]): each stage keeps only
 // what it holds ([Stream.Retained]), and its buffers serve the next write
@@ -163,11 +161,12 @@
 // A text gets that only where a key's block is read beside such a claim with a
 // run of about the lag after it: a password's key on a line that ends in a
 // key's END, the run straight after its value's line; one on a key's BEGIN
-// line or the line after it, the run as its value's line or a few lines
-// below; a password's key, its value's line and a key's END on three lines
-// under a gutter; a password's key or more between an armour and the run; or
-// armours among long tokens each with a password's key after it. None is a
-// credential's format; below its own hold a stream refuses more.
+// line or the line after it, the run as its value's line or a few lines below;
+// a password's key, its value's line and a key's END on three lines under a
+// gutter; a password's key or more between an armour and the run; armours
+// among long tokens each with a password's key after it; or a key and an
+// address on its BEGIN's line, the user like its piece, the password the run.
+// None is a credential's format; below its own hold a stream refuses more.
 // Whether a text is refused never turns on how it is cut, and an ordinary text
 // decides no window early.
 //
@@ -175,7 +174,7 @@
 //
 // [NewPieceStream] tells its writer what each piece it writes copies or
 // replaced, so a reader can keep part of a text from the rules it reads past
-// (ADR-0073's amendment "a payload-like run is kept from the shape rules").
+// (ADR-0073, "a payload-like run is kept from the shape rules").
 //
 // # A key's block beside a password
 //
@@ -279,14 +278,14 @@
 // [escapeStep]. THE RULE LEANS TO HIDE: replaced markup costs formatting,
 // markup taken for a value shows it. What neither finds is published:
 //
-//   - a value under a quoted key whose name is more than a name — letters,
-//     digits, `_`, `-` and `.` — such as `{"Admin Password": "x"}`
-//     ([quotedElsewhere]);
+//   - an address's password that holds an unescaped `/`, `?`, `#`, quote or
+//     space, or whose `://` is escaped (`https:\/\/`);
+//   - a value under a quoted key whose name is more than letters, digits, `_`,
+//     `-` and `.`, such as `{"Admin Password": "x"}` ([quotedElsewhere]);
 //   - a value `printf '%s\n'` writes a line at a time, every line broken at
 //     the escaped break in its own prefix;
 //   - a value under a blank line of a wrapping that lost the tab or the space
-//     after its gutter — nl's number, a log's timestamp — which is read as the
-//     value;
+//     after its gutter (nl's number, a log's timestamp), read as the value;
 //   - a value shaped like the word the key's line opens with, a space after
 //     it on both (`pass2 next` under `pass1 Retype password:`), read as the
 //     gutter;
@@ -407,7 +406,8 @@ type rule struct {
 	// spellings, the whole one with what of its close a token's class holds,
 	// ending where the text does: what of a key a token's match can end in
 	// ([keyCut]); and keyAt, for one whose pattern RE2 runs, that pattern
-	// held to begin where it is tried. Nil for a token's rule.
+	// held to begin where it is tried. Nil for a token's rule, and for an
+	// address's, which is read after no key ([addressRule]).
 	keyHead, keyAt *regexp.Regexp
 }
 
@@ -833,15 +833,15 @@ func armourAt[T textual](text T, i int) bool {
 // rules are applied in order, which matters where one shape prefixes another
 // (sk-proj- before sk-) or can HOLD another: the run token first, the machine
 // token, a Google access token, a JSON Web Token ([runTokenPattern],
-// [machineTokenPattern], [googleTokenPattern], [jwtPattern]). AN AWS SESSION'S SECRETS ARE VALUES read
-// after a key ([awsSecretKeys]): AFTER EVERY TOKEN, so a vendor's key written
+// [machineTokenPattern], [googleTokenPattern], [jwtPattern]). AN AWS SESSION'S
+// SECRETS ARE VALUES read after a key ([awsSecretKeys]), and AN ADDRESS'S
+// PASSWORD after its user ([addressRule]): AFTER EVERY TOKEN, so a vendor's key
 // straight after a value is taken whole first, and BEFORE THE PASSWORD'S RULE
-// ([passwordInput]). RE2 keeps matching linear whatever the pattern; every rule
-// opens with a literal it skips ahead on, or is [keyed]. BUILT AT FIRST USE,
-// NOT AT INIT: Gitlet's push hook is this binary and pays every init for a
-// process that redacts nothing, and a bounded repeat compiles large. A PRIVATE
-// KEY IS NOT A RULE: it spans lines and may not have ended yet, so [keyBlocks]
-// finds it before every rule, and a token in a key's body goes with the block.
+// ([passwordInput]). Every rule opens with a literal RE2 skips ahead on, or is
+// [keyed]. BUILT AT FIRST USE, NOT AT INIT: Gitlet's push hook is this binary
+// and pays every init for a process that redacts nothing. A PRIVATE KEY IS NOT
+// A RULE: it spans lines and may not have ended yet, so [keyBlocks] finds it
+// before every rule, and a token in a key's body goes with the block.
 var rules = sync.OnceValue(func() []rule {
 	table := []rule{
 		token(runTokenPattern, "run-token").bounded(&boundFunc{runTokenWithin[string], runTokenWithin[[]byte]}),
@@ -885,6 +885,7 @@ var rules = sync.OnceValue(func() []rule {
 	for _, k := range awsSecretKeys {
 		table = append(table, awsSecret(k.key, k.what))
 	}
+	table = append(table, addressRule().valued(addressMarker, &valueFunc{addressValue[string], addressValue[[]byte]}))
 	password := passwordRule().valued(passwordMarker, &valueFunc{passwordValue[string], passwordValue[[]byte]})
 	password.read = true
 	password.keyHead = keyHeadOf("(?i)", passwordKeys)
@@ -3974,12 +3975,13 @@ func valueEnd[T textual](text T, at int, c *lineStarts) int {
 
 // valueStop reports whether a password's value read up to i ends at i
 // ([valueEnd]): a space, an armour, a marker, or an escaped break the value
-// does not run on across.
+// does not run on across. NOT AT AN ADDRESS'S MARKER ([addressMarker]), or
+// `password=postgres://app:x@db/y` would show what follows it.
 func valueStop[T textual](text T, i int, starts *lineStarts) bool {
 	switch c := text[i]; {
 	case valueSpace(c):
 		return true
-	case c == '-' && armourAt(text, i), c == '[' && tHasPrefix(text[i:], Marker):
+	case c == '-' && armourAt(text, i), c == '[' && tHasPrefix(text[i:], Marker) && !tHasPrefix(text[i:], addressMarker):
 		return true
 	case c == '\\':
 		n := escapedBreakAt(text, i)
@@ -4198,8 +4200,9 @@ func separatorEnd[T textual](text T, start, end int) int {
 // passwordInput is text as the password's rule reads it in [Secrets]: its keys'
 // blocks — spans, [keyBlocks] — and everything the rules before the
 // password's replace by their markers, in their order: every token, and every
-// AWS secret's value ([awsSecretKeys]), which holds no escaped line break and
-// so is one marker, as a token is ([rule.write]).
+// AWS secret's value ([awsSecretKeys]) and address's password ([addressRule]),
+// which hold no escaped line break and so are one marker, as a token is
+// ([rule.write]).
 //
 // READ AS THE RULE READS IT, because a marker decides a read: a line a key's
 // block was replaced on ends in the wrapping's suffix where the raw line did
@@ -4332,6 +4335,7 @@ func (w written) at(i int) int {
 type keyed struct {
 	words    []string
 	firsts   string         // every rune a word opens with, folds included
+	literal  string         // the one word there is, where no case folds a rune of it
 	widest   int            // the most bytes a word takes, written in any case
 	pattern  *regexp.Regexp // the pattern, as it reads anywhere in a text
 	anchored *regexp.Regexp // the same pattern, held to begin where it is tried
@@ -4357,7 +4361,10 @@ func keyedOn(words []string, after string) *keyed {
 	regexp.MustCompile(after)
 	quoted := make([]string, len(words))
 	var firsts []rune
-	widest := 0
+	widest, literal := 0, ""
+	if len(words) == 1 && strings.IndexFunc(words[0], func(r rune) bool { return unicode.SimpleFold(r) != r }) < 0 {
+		literal = words[0]
+	}
 	for i, word := range words {
 		if word == "" {
 			panic("redact: a keyed pattern's word is empty, so every place in a text would be one")
@@ -4389,6 +4396,7 @@ func keyedOn(words []string, after string) *keyed {
 	return &keyed{
 		words:    slices.Clone(words),
 		firsts:   string(firsts),
+		literal:  literal,
 		widest:   widest,
 		pattern:  regexp.MustCompile(source),
 		anchored: regexp.MustCompile(`^(?:` + source + `)`),
@@ -4414,6 +4422,14 @@ func (k *keyed) valued(with string, value *valueFunc) rule {
 func (k *keyed) begins(text string, from int) int { return keyedBegins(k, text, from) }
 
 func keyedBegins[T textual](k *keyed, text T, from int) int {
+	if k.literal != "" {
+		// Looked for whole, since a text can be full of its first byte: a
+		// `:` opens every value of a JSON log.
+		if i := tIndex(text[from:], k.literal); i >= 0 {
+			return from + i
+		}
+		return -1
+	}
 	return keyedBeginsBefore(k, text, from, len(text))
 }
 
@@ -4839,8 +4855,8 @@ func MarkersAround(text string, at int) (begin, end int, inside bool) {
 // writtenMarkerLen is how long the marker this pass writes that s opens with
 // is — [Marker], a kind's name in lowercase letters and dashes, and the bracket
 // closing it — or 0 where s opens with none.
-func writtenMarkerLen(s string) int {
-	if !strings.HasPrefix(s, Marker) {
+func writtenMarkerLen[T textual](s T) int {
+	if !tHasPrefix(s, Marker) {
 		return 0
 	}
 	for i := len(Marker); i < len(s); i++ {
@@ -6033,12 +6049,13 @@ func fragment(run string) bool {
 // rule left of one it replaced some of is that run still ([claims.glued]).
 type claims[O offset] struct {
 	text string
-	// tokens are the tokens' ranges, an AWS secret's value among them, and
-	// passwords where each password's key begins, its separator ends, its
-	// value begins and ends, and its seams ([aValue]: the gutter's end, the
-	// ending's start and the opening's end, each or 0), and where each AWS
-	// secret's key begins and its separator ends ([claimed]): the whole
-	// text's, which [claims.build] indexes.
+	// tokens are the tokens' ranges, an AWS secret's value and an address's
+	// password among them, and passwords where each password's key begins,
+	// its separator ends, its value begins and ends, and its seams ([aValue]:
+	// the gutter's end, the ending's start and the opening's end, each or 0),
+	// and where each AWS secret's key or address's `://` begins and its
+	// separator, or the `:` after its user, ends ([claimed]): the whole text's,
+	// which [claims.build] indexes.
 	tokens    [][2]int
 	passwords [][12]int
 	// runs are the stretches of a key's last run a password's value was
@@ -6154,6 +6171,24 @@ func (c *claims[O]) names(start, end int) bool {
 	c.load()
 	c.asked(start, end)
 	return c.covers(start, end, false) && !c.checksum(start, end)
+}
+
+// namedWhole reports whether all of text[start:end] lies in one key and its
+// separator: an address's user, which can be as wide as a key's line. A key's
+// body on one line ends before it ([uncutRuns]), or the password after it
+// would stand under no name.
+func (c *claims[O]) namedWhole(start, end int) bool {
+	c.load()
+	c.asked(start, end)
+	for _, l := range c.lists {
+		n := c.keysBefore(l, start)
+		for j := c.wordsReaching(l, start, n, true); j < n; j++ {
+			if w := l.word(j); c.takes(&w, start, end, false) && c.end(w[1]) >= end {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checksum reports whether all that names any of text[start:end] is one
@@ -6281,8 +6316,8 @@ func (c *claims[O]) cut(p [12]int) bool {
 
 // build indexes the whole text's tokens and passwords as one list
 // ([claimList]): the passwords in the order of their keys, which
-// [claims.apart] and [claims.shortOfValues] search, an AWS secret's claimed
-// apart, and the tokens in the order they begin.
+// [claims.apart] and [claims.shortOfValues] search, an AWS secret's and an
+// address's claimed apart, and the tokens in the order they begin.
 func (c *claims[O]) build() {
 	slices.SortFunc(c.passwords, func(a, b [12]int) int { return cmp.Compare(a[0], b[0]) })
 	tokens := slices.Clone(c.tokens)
@@ -6852,13 +6887,13 @@ func promptAt(line string) int {
 func claimed(text string) (tokens [][2]int, passwords [][12]int, runs [][2]int) {
 	w := passwordInput(text, nil)
 	tokens = mergeSpans(slices.Clone(w.spans))
-	// An AWS secret's key and separator are claimed among the passwords', as
-	// what names a value: its value is claimed as a token's is, a marker in
-	// the text the passwords are read in, but its key is no token's, and a key
-	// run into its value (`SessionToken=` before its base64) is one run with
-	// the value as written and another beside the value's marker, which a
-	// second pass would read as a key's text where the first read a claimed
-	// run.
+	// An AWS secret's key and separator, and an address's `://` and user, are
+	// claimed among the passwords', as what names a value: the value is claimed
+	// as a token's is, a marker in the text the passwords are read in, but its
+	// key is no token's, and a key run into its value (`SessionToken=` before
+	// its base64) is one run with the value as written and another beside the
+	// value's marker, which a second pass would read as a key's text where the
+	// first read a claimed run.
 	for _, r := range rules() {
 		if r.keyed == passwordRule() {
 			break
@@ -7242,6 +7277,9 @@ func uncutRuns[O offset](s string, at int, c *claims[O]) (bool, int) {
 				return true, l
 			}
 			return true, j
+		}
+		if c.namedWhole(at+start, at+j) {
+			break
 		}
 		long, end, i = true, j, j
 	}

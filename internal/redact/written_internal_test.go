@@ -38,7 +38,7 @@ func TestAPasswordInAFileIsHidden(t *testing.T) {
 				secret = "hunter2"
 			}
 			hidden := Written(name, line)
-			if strings.Contains(hidden, secret) || !strings.Contains(hidden, passwordMarker) {
+			if strings.Contains(hidden, secret) || !strings.Contains(hidden, passwordMarker) && !strings.Contains(hidden, addressMarker) {
 				t.Errorf("%s: %s\nis kept as\n%s", name, line, hidden)
 			}
 			for _, beside := range kept[name] {
@@ -56,6 +56,14 @@ func TestAPasswordInAFileIsHidden(t *testing.T) {
 func namesItsPassword() map[string][]string {
 	return fileLines(map[string]string{
 		"x.sh": `
+git clone "https://x-access-token:$TOKEN@git.example.com/o/r"
+git clone https://$USER:${TOKEN}@git.example.com/o/r
+export DATABASE_URL=postgres://app:${DB_PASS:?set it}@db.example.com/x
+export DATABASE_URL="postgres://$DB_USER:${DB_PASS:-}@db.example.com/x"
+curl -x "http://$PROXY_USER:$(pass)@proxy.example.com:3128" https://example.com
+sed -E 's|://[^:]+:[^@]+@|://***:***@|' urls.txt
+sed 's|://.*:.*@|://|' urls.txt
+npm config set registry http://localhost:4873
 export PASSWORD=$REPORT_PASSWORD
 PGPASSWORD="$DB_PASS" psql -h db
 PASSWORD="$(cat "$HOME/.pw")"
@@ -124,6 +132,14 @@ PASSWORD=${line#PASSWORD=}
 case "$1" in --password=*) PASSWORD="${1#*=}" ;; esac
 `,
 		"x.py": `
+url = f"postgres://{user}:{password}@{host}/x"
+url = f"postgres://{user}:{quote_plus(password)}@{host}/x"
+url = "postgres://%s:%s@%s/x" % (user, password, host)
+url = "postgres://{}:{}@{}/x".format(user, password, host)
+url = "postgres://%(user)s:%(password)s@%(host)s/x" % given
+url = re.sub(r"://\S+:\S+@", "://", url)
+url = "https://user:password@example.com"
+url = "https://user:<password>@example.com"
 password = os.environ["SMTP_PASSWORD"]
 password = os.environ.get("SMTP_PASSWORD", "")
 password = os.environ.get("SMTP_PASSWORD","")
@@ -200,6 +216,8 @@ password = line[len("PASSWORD="):]
 raise TypeError("password: expected text")
 `,
 		"x.js": `
+const url = §https://${user}:${encodeURIComponent(password)}@${host}/x§;
+const url = §https://${process.env.X_USER}:${process.env.X_PASS}@example.com§;
 const password = process.env.DB_PASSWORD;
   password: process.env.DB_PASSWORD,
   password: process.env.DB_PASSWORD ?? "",
@@ -252,6 +270,11 @@ Password string §json:"password"§
   "password": "op://vault/item/password",
 `,
 		"x.yaml": `
+url: postgres://app:${DB_PASSWORD}@db.example.com/x
+url: "postgres://app:{{db_password}}@db.example.com/x"
+url: https://${{ secrets.USER }}:${{ secrets.TOKEN }}@git.example.com/o/r
+url: postgres://app:DB_PASSWORD@db.example.com/x
+image: docker://alpine:3.19@sha256:0123456789abcdef
 password: ${{ secrets.DB_PASSWORD }}
 password: <%= ENV["DB_PASSWORD"] %>
 password: '${DB_PASSWORD}'
@@ -291,6 +314,8 @@ password: password,
 puts "password=#{password}"
 `,
 		"x.php": `
+$dsn = "mysql://$user:$pass@$host/x";
+$dsn = "mysql://{$user}:{$pass}@{$host}/x";
 $password = $_ENV['DB_PASSWORD'];
 $password = getenv('DB_PASSWORD');
 $this->password = $password;
@@ -331,6 +356,14 @@ const password = process.env.DB_PW;
 func holdsItsPassword() map[string][]string {
 	return fileLines(map[string]string{
 		"x.sh": `
+git clone https://tom:hunter2@git.example.com/o/r
+export DATABASE_URL="postgres://app:hunter2@db.example.com/x"
+export DATABASE_URL=postgres://app:${DB_PASS:-hunter2}@db.example.com/x
+curl https://$USER:hunter2@example.com
+curl https://tom:$A-hunter2@example.com
+curl https://tom:x${A}@example.com¦x${A}
+curl https://tom:mypassword@example.com¦mypassword
+curl https://admin:vault@example.com¦:vault
 PASSWORD=hunter2
 PASSWORD="hunter2" run
 password='$ecret1'¦$ecret1
@@ -366,6 +399,8 @@ PASSWORD=[hunter2]
 PASSWORD=.*hunter2
 `,
 		"x.py": `
+url = f"postgres://{user}:hunter2@{host}/x"
+url = "postgres://postgres:hunter2@localhost:5432/x"
 password = "hunter2"
 password="hunter2",
 password = 'hunter2 x'
@@ -402,6 +437,7 @@ password := []byte("hunter2")
   "password": 12345678,¦12345678
 `,
 		"x.yaml": `
+url: postgres://app:hunter2@db.example.com/x
 password: hunter2
 password: "hunter2"
 password: supersecret¦supersecret

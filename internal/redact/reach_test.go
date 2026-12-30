@@ -204,6 +204,26 @@ func TestAnAWSSecretsSeparatorIsReadToMaxReach(t *testing.T) {
 	}
 }
 
+// AN ADDRESS'S PASSWORD IS READ TO MaxReach FROM ITS `://`: one whose `@` is the last byte within it
+// is hidden, whether the user or the password runs that long, and one whose `@` stands a byte
+// further on is as written, as where the text ends before it.
+//
+// Mutation: read an address a byte further or less far, or to its end, and a row turns.
+func TestAnAddressesPasswordIsReadToMaxReach(t *testing.T) {
+	t.Parallel()
+	x := func(n int) string { return strings.Repeat("x", n) }
+	const rest = "@git.example.com/a\n"
+	password, user := "https://tom:"+x(reach-len("://tom:@")), "https://"+x(reach-len("://:pass@"))
+	for name, c := range map[string]struct{ text, want string }{
+		"a password that ends at the bound": {password + rest, "https://tom:" + urlPassword + rest},
+		"a password a byte longer":          {password + "x" + rest, password + "x" + rest},
+		"a user before one at the bound":    {user + ":pass" + rest, user + ":" + urlPassword + rest},
+		"a user a byte longer":              {user + "x:pass" + rest, user + "x:pass" + rest},
+	} {
+		atTheBound(t, name, c.text, c.want)
+	}
+}
+
 // A PASSWORD'S KEY IS ONE WHERE ITS SEPARATOR BEGINS WITHIN MaxReach OF IT,
 // and a key with none yet waits for one no longer than that, since a word can
 // be a key on a separator lines later. A line ending in `pwd` with a separator

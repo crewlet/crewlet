@@ -92,7 +92,7 @@ func (q *chunkedQueue[T, H]) bytes() int {
 	return len(q.chunks)*sizeOf[queueChunk[T, H]]() + capBytes(q.chunks)
 }
 
-// claimWord is a password's or an AWS secret's claim in a claims index, in
+// claimWord is a password's, an AWS secret's or an address's claim in a claims index, in
 // twelve bytes where its places are int32: its key's place, and where its
 // separator ends and its value begins and ends past the key ([wordOpen] while
 // still to come), and what it holds beside it ([sideNeeds]).

@@ -27,6 +27,7 @@ func TestAKeyedScanFindsWhatItsPatternFinds(t *testing.T) {
 		"the pending password key":    pendingKey(),
 		"a password's prompt":         passwordPrompt(),
 		"words folding outside ASCII": keyedOn([]string{"key", "ſecret", "sk"}, `\s*=\S+`),
+		"an address's user":           addressRule(),
 	} {
 		atEnd := k == pendingKey() || k == passwordPrompt()
 		t.Run(name, func(t *testing.T) {
@@ -36,6 +37,8 @@ func TestAKeyedScanFindsWhatItsPatternFinds(t *testing.T) {
 				// What closes a key and what its separator is written with,
 				// and the names and the words a quote can close it after.
 				`"`, "'", "`", "*", "_", ">", "-", "/", "db",
+				// What an address's password ends at, and is not one by.
+				"@", "[", "]", "?", "#", "8080", "${A}",
 			}
 			for _, word := range k.words {
 				pieces = append(pieces, spellings(word)...)

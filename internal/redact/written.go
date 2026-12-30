@@ -25,7 +25,12 @@ func Written(name, text string) string {
 	table := rules()
 	last := len(table) - 1 // the password's, after every other
 	for _, r := range table[:last] {
-		text = r.apply(text)
+		var keep func(from, to int) (int, bool)
+		if r.keyed == addressRule() {
+			whole := text
+			keep = func(from, to int) (int, bool) { return to, addressed().MatchString(whole[from:to]) }
+		}
+		text = r.applyBut(text, keep)
 	}
 	lang := languageOf(name, text)
 	j := &judged{text: text, lang: lang, code: codeReader{text: text, opens: lang.opens}}
@@ -405,6 +410,23 @@ var references = sync.OnceValue(func() *regexp.Regexp {
 			refSaid+refEnd,
 		),
 	) + `)`)
+})
+
+// addressed is what stands in an address for a password and is none, whole: variables and places,
+// one after another; a command's output, a template's expression, or a place in angle brackets;
+// the name of a password's variable; and signs alone, as a mask and a search's pattern write them.
+// Any other word is the password there, of whatever sentence.
+var addressed = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:` + strings.Join([]string{
+		`(?:\{?` + refVar + `\}?[-:@._+]*)+`,
+		`\$\{(?:` + refName + `|[0-9@*]):?(?:\?[^}]*|[-=+](?:\$\{?` + refName + `\}?)?)\}`,
+		`\$\([^()]*\)`,
+		`\$?\{\{[^{}]*\}\}`,
+		`<[A-Za-z][A-Za-z0-9_-]*>`,
+		`(?i:password|passwd|pwd|your[-_](?:[a-z]+[-_])*(?:passw(?:or)?d|pwd))`,
+		`_*(?:[A-Z][A-Z0-9]*_+)+(?:PASSW(?:OR)?D|PWD)(?:_+[A-Z]+)*_*`,
+		`(?:[^A-Za-z0-9]|\\{1,2}[SwWds]|\{[0-9]+,?[0-9]*\})*`,
+	}, "|") + `)$`)
 })
 
 // lookup is a call that finds a value by the name it is handed, with no other string but one
