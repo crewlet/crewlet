@@ -342,18 +342,19 @@ func TestACompanyThatKeepsNoSessionsMeetsInTheMeetsOwnConversation(t *testing.T)
 
 // A SESSION THAT CAME TO HOLD AN EMAIL AFTER THE CALL HAD LOOKED KEEPS ITS SEAT OUT, once its run is over: the turn
 // would go on in it. A run at work is met whatever it holds, and in the meet's own conversation a turn starts as any
-// does there, which goes on with what it may see ([Engine.goesOnWith]). Where that can't be told the seat is out for now.
+// does there, which goes on with what it may see ([Engine.goesOnWith]). Work for somebody whose seat the company has
+// given up sees no email, and that is certain.
 //
 // Mutations, each red: start the seat in the session named, or say it is met there; keep out a run at work for its
-// emails; judge the meet's own conversation as another; or say of a sight that can't be told that the session is over.
+// emails; judge the meet's own conversation as another; or take a seat that is gone for one that can't be looked up.
 func TestASeatStartsInNoSessionThatCameToHoldAnEmail(t *testing.T) {
 	t.Parallel()
 	own := worklet.ItemConversation("1")
 	r := newMeetRig(t)
 	waitHeld(t, r.e, "swe")
 	lead := r.atWork(t, sandbox.PendingRun{TurnID: "lead-on-task", AgentHandle: "lead", ConversationKey: own, WorkItem: taskItem("1")})
-	unknown := lead
-	unknown.WorkingFor = asSeat("ada") // whom this node can't look up
+	forGone := lead
+	forGone.WorkingFor = asSeat("gone")
 	r.atWork(t, sandbox.PendingRun{TurnID: "reads", AgentHandle: "swe", ConversationKey: "chat:b", WorkItem: taskItem("2"),
 		Emails: hersThread})
 	joined := meetSeatAnswer{Seat: "swe", State: meet.StateJoined, How: meet.HowRun, TurnID: "reads", Session: "reads", On: "ENG-2"}
@@ -366,7 +367,7 @@ func TestASeatStartsInNoSessionThatCameToHoldAnEmail(t *testing.T) {
 		"in another conversation":         {caller: lead, named: "old", in: "chat:a", settled: true, want: declined("swe", meet.ReasonEnded)},
 		"in the meet's own conversation":  {caller: lead, named: "old", in: own},
 		"at work in another conversation": {caller: lead, named: "reads", in: "chat:a", settled: true, want: joined},
-		"for somebody unknown":            {caller: unknown, named: "old", in: "chat:a", settled: true, want: declined("swe", meet.ReasonUnavailable)},
+		"for somebody who has left":       {caller: forGone, named: "old", in: "chat:a", settled: true, want: declined("swe", meet.ReasonEnded)},
 	} {
 		r.e.executorSessions = keptSessions{kept: []executordomain.Session{lastSession(tc.in, "1", forLead, hersThread)}}
 		topic, got, settled := r.e.meetHolder(uuid.New(), tc.caller, map[string]string{"swe": tc.named}).standing(t.Context(), "swe", "")
@@ -377,26 +378,72 @@ func TestASeatStartsInNoSessionThatCameToHoldAnEmail(t *testing.T) {
 	}
 }
 
-// WHERE IT CAN'T BE TOLD WHAT THE WORK MAY SEE NOTHING IS SAID OF A SESSION: the call that names one has its seat
-// unavailable for now, not a turn that was never theirs, and one that names none joins in the meet's own conversation.
+// WHERE IT CAN'T BE TOLD WHICH EMAILS THE WORK MAY SEE, NOTHING IS SAID OF A SESSION THAT HOLDS ONE: whoever a call that
+// names it is about is unavailable for now, not told of as if that turn had never been theirs or as if it were over, and
+// neither a call that names none nor a list finds it. EVERY OTHER SESSION IS NAMED, FOUND AND LISTED AS EVER, and so is a run
+// at work: none of that is in question in a company without email, whoever can't be looked up. Whose seat the company has
+// given up is no such case, and sees none for certain.
 //
-// Mutation: read a sight that can't be told as one of no emails, and the call is refused.
+// Mutations, each red: read a sight that can't be told as one of no emails, and the call is refused; have it fail the call,
+// the search or the list whatever a session holds; or take a seat that is gone for one that can't be looked up.
 func TestACallIsToldNothingOfASessionThatCantBeJudged(t *testing.T) {
 	t.Parallel()
-	r := newMeetRig(t)
-	waitHeld(t, r.e, "swe")
-	lead := r.atWork(t, sandbox.PendingRun{TurnID: "lead-on-task", AgentHandle: "lead", ConversationKey: worklet.ItemConversation("1"),
-		WorkItem: taskItem("1"), WorkingFor: asSeat("ada")}) // whom this node can't look up
-	r.e.executorSessions = keptSessions{kept: []executordomain.Session{lastSession("chat:a", "1", forLead, hersThread)}}
-	answers := map[string]meetSeatAnswer{}
-	if err := r.e.checkMeetSessions(t.Context(), lead, []meetInvite{{Seat: "swe", Session: "old"}}, answers, false); err != nil ||
-		answers["swe"] != declined("swe", meet.ReasonUnavailable) {
-		t.Errorf("the call that names it has %+v (%v), want swe unavailable", answers, err)
+	r, _ := sessionsRig(t)
+	mail, plain := qaEnded("mail", "chat:a", "1", "cto"), qaEnded("plain", "chat:b", "1", "cto")
+	mail.Emails = hersThread
+	r.e.executorSessions = keptSessions{kept: []executordomain.Session{mail, plain}}
+	r.launchOn(t, "at-work", "qa", "cto", "3", "chat:c")
+	names := func(caller sandbox.PendingRun, turn string) (meetSeatAnswer, error) {
+		answers := map[string]meetSeatAnswer{}
+		err := r.e.checkMeetSessions(t.Context(), caller, []meetInvite{{Seat: "qa", Session: turn}}, answers, false)
+		return answers["qa"], err
 	}
-	got := r.answered(t, lead, meetInvite{Seat: "swe"})
-	r.e.releaseMeetClaims([]uuid.UUID{got.Claim})
-	if got.State != meet.StateCalled || got.Session != "" {
-		t.Errorf("the call that names none has %+v, want swe started in the meet's own conversation", got)
+	for whom, tc := range map[string]struct {
+		mail    meetSeatAnswer // what the call that names the one with an email has of qa
+		refused bool           // or that the call is refused
+		apart   meet.Reason    // why no turn of qa's starts in it, where the call was made before
+	}{
+		"ada":  {mail: declined("qa", meet.ReasonUnavailable), apart: meet.ReasonUnavailable}, // whom this node can't look up
+		"gone": {refused: true, apart: meet.ReasonEnded},
+	} {
+		turn := "for-" + whom
+		r.begin(t, sandbox.PendingRun{TurnID: turn, AgentHandle: "swe", Role: "SWE", Harness: "claude-code", Requester: whom,
+			WorkingFor: asSeat(whom), WorkItem: taskItem("1"), ConversationKey: "chat:" + whom, CreatedAt: time.Now().UTC()})
+		caller := mustRow(t, r.store, turn)
+		got, err := names(caller, "mail")
+		if refused, ok := errors.AsType[*meetRunRefused](err); got != tc.mail || ok != tc.refused || err != nil && !ok ||
+			ok && !strings.Contains(refused.said, "qa has no session by the turn id") {
+			t.Errorf("for %s: the call that names the session with an email has %+v (%v), want %+v, refused %v", whom, got, err, tc.mail, tc.refused)
+		}
+		if got, err := names(caller, "plain"); err != nil || got != (meetSeatAnswer{}) {
+			t.Errorf("for %s: the call that names the one without has %+v (%v), want nothing against it", whom, got, err)
+		}
+		h := r.e.meetHolder(uuid.New(), caller, nil)
+		for _, s := range []executordomain.Session{mail, plain} {
+			named, want := sessionKept(s, taskItem("1")), meet.Reason("")
+			if s.Turn == "mail" {
+				want = tc.apart
+			}
+			if why := h.keptApart(t.Context(), "qa", meetTopic{conversation: s.ConversationKey, named: &named}); why != want {
+				t.Errorf("for %s: a turn is kept from starting in %s for %q, want %q", whom, s.Turn, why, want)
+			}
+		}
+		if on := h.resumed(t.Context(), "qa", topicOfCall(caller, h.conversation), nil); on.session != "plain" {
+			t.Errorf("for %s: a call that names none finds %q, want the newest that holds no email", whom, on.session)
+		}
+		chart := r.e.Company().Org
+		listed, err := r.desk.Sessions(builtin.OutsideAnyTurn(t.Context()),
+			&turnctx.Turn{RunID: turn, Seat: chart.SeatByHandle("swe"), Org: chart, Requester: whom}, "qa")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var turns []string
+		for _, s := range listed {
+			turns = append(turns, s.Turn)
+		}
+		if want := []string{"at-work", "plain"}; !slices.Equal(turns, want) {
+			t.Errorf("for %s: the list has %q, want %q", whom, turns, want)
+		}
 	}
 }
 
@@ -500,12 +547,13 @@ func TestAMessageStartsNoTurnInASessionKeptApart(t *testing.T) {
 
 // A RUN IS LISTED ONLY THE ENDED SESSIONS OF A COLLEAGUE'S THAT A MEET FOR ITS WORK MAY GO ON IN, in each conversation the
 // newest of those: none that read an email it may not see, or wrote one for somebody else, none in an email's
-// conversation, and none with an outsider's words that its own work came without. A RUN AT WORK IS LISTED WHATEVER IT
-// HOLDS, until its end is decided. Of one that holds emails it is told where it stands and nothing that was asked.
+// conversation, and none with an outsider's words that its own work came without, BUT IN ITS OWN CONVERSATION, where the
+// meet goes on with what any turn there does. A RUN AT WORK IS LISTED WHATEVER IT HOLDS, until its end is decided. Of one
+// that holds emails it is told where it stands and nothing that was asked.
 //
-// Mutations, each red: list what [meetSight.opens] refuses, or by what the asking run may see itself; pass a conversation
-// by for its newest session; judge a run at work by its emails, or one whose end is decided as at work; or title a session
-// that holds an email.
+// Mutations, each red: list what [meetSight.opens] refuses, or by what the asking run may see itself; judge the run's own
+// conversation as another; pass a conversation by for its newest session; judge a run at work by its emails, or one whose
+// end is decided as at work; or title a session that holds an email.
 func TestARunIsListedNoSessionThatItsMeetMayNotGoOnIn(t *testing.T) {
 	t.Parallel()
 	r, turn := sessionsRig(t)
@@ -531,6 +579,7 @@ func TestARunIsListedNoSessionThatItsMeetMayNotGoOnIn(t *testing.T) {
 		holding(qaEnded("read", "chat:d", "7", "cto"), "", hersThread),
 		holding(qaEnded("mail", hersThread, "8", "cto"), "", executorkeep.EmailWritten),
 		holding(qaEnded("hers", "chat:e", "9", "cto"), hersThread, ""),
+		holding(qaEnded("hers-here", "chatlet:c1", "12", "cto"), hersThread, ""),
 		holding(qaEnded("hers-newer", "chat:f", "10", "cto"), hersThread, ""),
 		holding(qaEnded("older", "chat:f", "10", "cto"), "", "")}}
 	got, err := r.desk.Sessions(builtin.OutsideAnyTurn(t.Context()), turn, "qa")
@@ -542,7 +591,7 @@ func TestARunIsListedNoSessionThatItsMeetMayNotGoOnIn(t *testing.T) {
 		said = append(said, s.Turn+" on "+s.Item+": "+s.Title)
 	}
 	if want := []string{"reads on ENG-3: ", "plain on ENG-4: the words of plain", "wrote on ENG-5: ",
-		"older on ENG-10: the words of older"}; !slices.Equal(said, want) {
+		"hers-here on ENG-12: the words of hers-here", "older on ENG-10: the words of older"}; !slices.Equal(said, want) {
 		t.Errorf("run-a is shown %q of qa's, want %q", said, want)
 	}
 }

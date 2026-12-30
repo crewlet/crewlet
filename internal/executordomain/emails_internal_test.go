@@ -15,7 +15,8 @@ var everyEmail = executorkeep.EmailSight{Scope: executorkeep.EmailsAll}
 // THE STATEMENT AND THE CODE HOLD ONE RULE OF WHAT A TURN SEES: the pages leave a row out in SQL, and every other
 // read asks [executorkeep.EmailSight.Shows]. Two rules that differ on one word show a session by one way in that the
 // other hides. Over every word a row may hold, a newer build's among them, and every bound, none at all included.
-// SO DO THE TWO OF WHAT A TURN GOES ON WITH ([HeadSight]), over whom each worked for, and over whose words came with it.
+// SO DO THE TWO OF WHAT A TURN GOES ON WITH ([HeadSight]), over whom each worked for, and over whose words came with it;
+// and the two of what a meet's turn does ([MeetSight]), over the conversation it is in.
 //
 // Mutation: drop any one branch of SeenSQL, or answer a sight without a scope as no bound, or compare a name without
 // its kind in one of [HeadSight]'s two, or whose words without who is an outsider themselves, and a pair differs.
@@ -34,6 +35,8 @@ func TestTheStatementShowsWhatTheCodeShows(t *testing.T) {
 	statement := `SELECT ` + executorkeep.SeenSQL("turn_id", "emails") + ` FROM (SELECT ? AS turn_id, ? AS emails)`
 	goesOn := `SELECT ` + goesOnSQL("") + ` FROM (SELECT ? AS turn_id, ? AS emails, ? AS worked_for_kind, ? AS worked_for,
 		? AS worked_for_words)`
+	meets := `SELECT ` + meetsSQL + ` FROM (SELECT ? AS conversation_key, ? AS turn_id, ? AS emails, ? AS worked_for_kind,
+		? AS worked_for, ? AS worked_for_words)`
 	came := []executorkeep.WorkedFor{{}, {Kind: "mayor"}}
 	for _, kind := range []executorkeep.WorkedForKind{executorkeep.WorkedForOwn, executorkeep.WorkedForSeat, executorkeep.WorkedForStranger,
 		executorkeep.WorkedForOutsider} {
@@ -77,6 +80,24 @@ func TestTheStatementShowsWhatTheCodeShows(t *testing.T) {
 				}
 				if want := seen.Shows("t-1", "", &was); shown != want {
 					t.Errorf("work for %+v after a turn for %+v: the statement says %v and the code %v", next, was, shown, want)
+				}
+			}
+		}
+		// AND WHAT A MEET'S TURN GOES ON WITH, by whose conversation it is: each of the two bounds may show it or not.
+		none := HeadSight{Emails: executorkeep.EmailSight{Scope: executorkeep.EmailsNone}}
+		every := HeadSight{Emails: everyEmail}
+		for _, own := range []string{"", "chat:a", bob} {
+			for _, in := range []string{"", "chat:a", "chat:b", bob, carol, "emails", "email"} {
+				for _, sight := range []MeetSight{{Own: own, There: every, Elsewhere: none}, {Own: own, There: none, Elsewhere: every},
+					{Own: own, There: every, Elsewhere: every}} {
+					if err := tx.QueryRowContext(t.Context(), meets, append(sight.args(), in, "t-1", bob,
+						string(executorkeep.WorkedForSeat), "bob", "")...).Scan(&shown); err != nil {
+						return err
+					}
+					was := &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}
+					if want := sight.GoesOn(in, "t-1", bob, was); shown != want {
+						t.Errorf("a meet of %q over a turn in %q, bound by %+v: the statement says %v and the code %v", own, in, sight, shown, want)
+					}
 				}
 			}
 		}

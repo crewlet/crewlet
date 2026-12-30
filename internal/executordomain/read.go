@@ -1155,7 +1155,7 @@ func (r *Reader) session(ctx context.Context, handle, turn string, sight executo
 			return readErr
 		}
 		out = &one[0]
-		heads, readErr := headsOf(ctx, tx, handle, one, sight, HeadSight{})
+		heads, readErr := headsOf(ctx, tx, handle, one, sight)
 		head = heads[out.ConversationKey]
 		return readErr
 	})
@@ -1178,10 +1178,9 @@ func (r *Reader) session(ctx context.Context, handle, turn string, sight executo
 //
 // One seek per conversation, in the caller's transaction: never a head chosen
 // among the rows in hand, since a conversation's head may be on no page. ONE THAT
-// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of. next is the
-// bound of the turn whose head it is, zero for the conversation's own.
+// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of.
 func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
-	sight executorkeep.EmailSight, next HeadSight) (map[string]string, error) {
+	sight executorkeep.EmailSight) (map[string]string, error) {
 	var out map[string]string
 	for _, s := range sessions {
 		if s.ConversationKey == "" {
@@ -1190,7 +1189,7 @@ func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
 		if _, read := out[s.ConversationKey]; read {
 			continue
 		}
-		head, err := headOf(ctx, tx, handle, s.ConversationKey, next)
+		head, err := headOf(ctx, tx, handle, s.ConversationKey, HeadSight{})
 		if err != nil {
 			return nil, err
 		}
@@ -1246,17 +1245,7 @@ func pageArgs(handle string, after int64, sight executorkeep.EmailSight, limit i
 // skip or repeat a row that moved between two pages.
 func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 	fresh statelog.Freshness) (Page, error) {
-	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, HeadSight{}, fresh)
-}
-
-// SessionsFor is [Reader.Sessions] whose heads are the sessions that a turn which next bounds goes on with, one
-// for each conversation: the newest of one may be a session that turn is not shown.
-func (r *Reader) SessionsFor(ctx context.Context, handle, cursor string, limit int, next HeadSight,
-	fresh statelog.Freshness) (Page, error) {
-	if err := checkSight(next.Emails); err != nil {
-		return Page{}, err
-	}
-	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, next, fresh)
+	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, fresh)
 }
 
 // SeenSessions is [Reader.Sessions] for a turn of the seat, which sees what sight says of its agent's
@@ -1267,11 +1256,11 @@ func (r *Reader) SeenSessions(ctx context.Context, handle, cursor string, limit 
 	if err := checkSight(sight); err != nil {
 		return Page{}, err
 	}
-	return r.sessions(ctx, handle, cursor, limit, sight, HeadSight{}, fresh)
+	return r.sessions(ctx, handle, cursor, limit, sight, fresh)
 }
 
 func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
-	next HeadSight, fresh statelog.Freshness) (Page, error) {
+	fresh statelog.Freshness) (Page, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
 		return Page{}, err
@@ -1289,25 +1278,9 @@ func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int,
 	var out Page
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = Page{}
-		rows, queryErr := tx.QueryContext(ctx, pageStatement, pageArgs(handle, after, sight, limit+1)...)
-		if queryErr != nil {
-			return queryErr
-		}
-		var (
-			read  []Session
-			begun []int64
-		)
-		for rows.Next() {
-			var first int64
-			s, scanErr := scanSession(trailing{rows, &first})
-			if scanErr != nil {
-				_ = rows.Close()
-				return scanErr
-			}
-			read, begun = append(read, s), append(begun, first)
-		}
-		if closeErr := errors.Join(rows.Err(), rows.Close()); closeErr != nil {
-			return closeErr
+		read, begun, readErr := sessionsBegun(ctx, tx, pageStatement, pageArgs(handle, after, sight, limit+1)...)
+		if readErr != nil {
+			return readErr
 		}
 		// HELD TO ITS BYTES WITH ITS MEDIA AND ITS SUMMARY, which are read once
 		// the page's rows are closed: a row is what the answer carries of it.
@@ -1335,7 +1308,7 @@ func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int,
 			out.Next = strconv.FormatInt(begun[len(out.Sessions)-1], 10)
 		}
 		var headErr error
-		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight, next)
+		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight)
 		return headErr
 	})
 	if err != nil {
@@ -1353,12 +1326,14 @@ type trailing struct {
 
 func (t trailing) Scan(dest ...any) error { return t.rows.Scan(append(dest, t.last)...) }
 
+// pastEveryRow is the cursor of a first page: a packed position is below 2^63.
+const pastEveryRow = 1<<63 - 1
+
 // parseCursor reads a page cursor: the position the previous page's last row
-// began at, or past every position for an empty one.
+// began at, or [pastEveryRow] for an empty one.
 func parseCursor(cursor string) (int64, error) {
 	if cursor == "" {
-		// PAST EVERY POSITION: a packed position is below 2^63.
-		return 1<<63 - 1, nil
+		return pastEveryRow, nil
 	}
 	after, err := strconv.ParseInt(cursor, 10, 64)
 	if err != nil || after <= 0 {

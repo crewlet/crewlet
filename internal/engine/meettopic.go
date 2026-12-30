@@ -91,48 +91,59 @@ func sessionKept(s executordomain.Session, item *types.WorkItem) seatSession {
 // meetSight is which sessions of a seat a meet may be about: what the call, the list a run
 // chooses one from and every message that may start a turn go by.
 type meetSight struct {
-	// whom is whom the meet's work is for, and own the meet's own conversation.
+	// whom is whom the meet's work is for.
 	whom types.WorkingFor
-	own  string
-	// there is what a turn of the seat for that work goes on with in the meet's own
-	// conversation, AS ANY TURN THAT STARTS IN IT, and elsewhere what one that the meet starts
-	// in another does ([goesOnElsewhere]).
-	there, elsewhere executordomain.HeadSight
+	// over is which of them that are over a turn goes on with that the meet starts: in the meet's
+	// own conversation AS ANY TURN THAT STARTS IN IT, and in another as [goesOnElsewhere] says.
+	over executordomain.MeetSight
+	// untold is why nobody can tell now which of the seat's emails the meet's work may see, nil
+	// where that is known. OVER THEN SHOWS NONE, so it still says which it goes on with of the
+	// sessions that hold no email, all of them in a company without one.
+	untold error
 }
 
 // meetSight is which of seat's sessions a meet for whom, whose own conversation is own, may be
 // about. ONE THAT NAMES NOBODY is a stranger's there: a run with no carrier is its seat's own
-// work, which sees all. An error is that it can't be told, and never that it may be about none.
-func (e *Engine) meetSight(ctx context.Context, seat string, whom *types.WorkingFor, own string) (meetSight, error) {
+// work, which sees all. Work for a seat that the company no longer has sees no email.
+func (e *Engine) meetSight(ctx context.Context, seat string, whom *types.WorkingFor, own string) meetSight {
 	works := whomOf(whom)
 	run := sandbox.PendingRun{AgentHandle: seat, WorkingFor: &works}
+	out := meetSight{whom: works}
 	emails, err := builtin.EmailSightOf(ctx, e.turnOfRow(run), e.emailRights())
 	if err != nil {
-		return meetSight{}, fmt.Errorf("engine: which emails of %s's a meet's work may see can't be told: %w", seat, err)
+		emails = executorkeep.EmailSight{Scope: executorkeep.EmailsNone}
+		if !errors.Is(err, errNoSuchSeat) {
+			out.untold = fmt.Errorf("engine: which emails of %s's a meet's work may see can't be told: %w", seat, err)
+			log.WarnContext(ctx, "meet_emails_undecided", "seat", seat, "error", err.Error(), "detail", "whether the "+
+				"meet's work may see the seat's emails can't be told now, so no session that holds one is offered for it")
+		}
 	}
 	there := headSight(emails, run)
-	return meetSight{whom: works, own: own, there: there, elsewhere: goesOnElsewhere(there, run)}, nil
+	out.over = executordomain.MeetSight{Own: own, There: there, Elsewhere: goesOnElsewhere(there, run)}
+	return out
 }
 
 // opens reports whether the meet may be about s. A run at work is met wherever the two may
-// talk ([mayMeet]), since it keeps its own permissions and says what it judges.
-func (m meetSight) opens(s seatSession) bool {
+// talk ([mayMeet]), since it keeps its own permissions and says what it judges. An error is that
+// it can't be told ([meetSight.goesOn]).
+func (m meetSight) opens(s seatSession) (bool, error) {
 	if s.ended {
 		return m.goesOn(s)
 	}
-	return mayMeet(m.whom, s.works)
+	return mayMeet(m.whom, s.works), nil
 }
 
-// goesOn reports whether a turn that the meet starts may go on with s once no run of it is in
-// flight. IT THEN HAS ALL THAT STANDS IN THE SESSION, so only where the meet's work may see what
-// that holds of its agent's emails, and in another conversation than the meet's own only where
-// the session's work came with the same outsider's words. And there in no email's, which every
-// turn in it sees, whoever it is for (internal/agent/builtin's EmailSightOf).
-func (m meetSight) goesOn(s seatSession) bool {
-	if s.conversation == m.own {
-		return m.there.Shows(s.turn, s.emails, s.worked)
+// goesOn reports whether a turn that the meet starts goes on with s once no run of it is in flight
+// ([executordomain.MeetSight]). An error is that it can't be told, AND ONLY OF ONE THAT HOLDS
+// EMAILS AND WOULD FIT WITHOUT THEM.
+func (m meetSight) goesOn(s seatSession) (bool, error) {
+	switch {
+	case m.over.GoesOn(s.conversation, s.turn, s.emails, s.worked):
+		return true, nil
+	case m.untold != nil && m.over.GoesOn(s.conversation, s.turn, executorkeep.EmailNone, s.worked):
+		return false, m.untold
 	}
-	return !types.InEmail(s.conversation) && m.elsewhere.Shows(s.turn, s.emails, s.worked)
+	return false, nil
 }
 
 // sessionReader is what a meet reads of the sessions a seat keeps on the executor log:
@@ -140,8 +151,8 @@ func (m meetSight) goesOn(s seatSession) bool {
 type sessionReader interface {
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
-	SessionsFor(ctx context.Context, handle, cursor string, limit int, next executordomain.HeadSight,
-		fresh statelog.Freshness) (executordomain.Page, error)
+	SessionsFor(ctx context.Context, ask executordomain.SessionsForAsk,
+		fresh statelog.Freshness) ([]executordomain.Session, error)
 	EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
 		fresh statelog.Freshness) (executordomain.EndedSince, error)
 }
@@ -249,8 +260,10 @@ func (h meetHolder) topicOf(ctx context.Context, seat string) (meetTopic, error)
 	return t, nil
 }
 
-// sight is which sessions of seat's the meet may be about.
-func (h meetHolder) sight(ctx context.Context, seat string) (meetSight, error) {
+// sight is which sessions of seat's the meet may be about, within the time that reads have.
+func (h meetHolder) sight(ctx context.Context, seat string) meetSight {
+	ctx, cancel := context.WithDeadline(ctx, h.readBy)
+	defer cancel()
 	return h.e.meetSight(ctx, seat, sandbox.WorksFor(h.caller), h.conversation)
 }
 
@@ -262,14 +275,13 @@ func (h meetHolder) keptApart(ctx context.Context, seat string, t meetTopic) mee
 	if t.named == nil || t.conversation == h.conversation {
 		return ""
 	}
-	sight, err := h.sight(ctx, seat)
-	switch {
+	switch may, err := h.sight(ctx, seat).goesOn(*t.named); {
 	case err != nil:
 		log.WarnContext(ctx, "meet_session_unread", "seat", seat, "meet", h.id.String(), "error", err.Error(),
 			"detail", "whether the meet's work may go on in the session the call names can't be told, so the seat is "+
 				"not in the meet")
 		return meet.ReasonUnavailable
-	case !sight.goesOn(*t.named):
+	case !may:
 		return meet.ReasonEnded
 	}
 	return ""
@@ -291,9 +303,9 @@ func (h meetHolder) near(ctx context.Context, t meetTopic, run sandbox.PendingRu
 }
 
 // resumed is t in the session a turn of seat's goes on with, none of its runs being on t. OF THOSE
-// THAT THE MEET'S WORK MAY GO ON IN ANYWHERE ([meetSight.elsewhere]) it is the meet's own
-// conversation where the seat has worked in it, however long ago, else the newest it keeps of
-// those it ended on t's item. t as it is where there is none, or the company keeps none, whose turn
+// THAT THE MEET'S WORK MAY GO ON IN ANYWHERE ([executordomain.MeetSight]) it is the meet's own
+// conversation where the seat has worked in it, however long ago, else the newest it keeps on t's
+// item in another. t as it is where there is none, or the company keeps none, whose turn
 // goes on with what it may see of the meet's own conversation or starts a session; where the call
 // named one; and where the record says where the seat is met already. A read that fails leaves the
 // meet's own conversation, and says so.
@@ -303,11 +315,15 @@ func (h meetHolder) resumed(ctx context.Context, seat string, t meetTopic, runs 
 	}
 	ctx, cancel := context.WithDeadline(ctx, h.readBy)
 	defer cancel()
-	sight, err := h.sight(ctx, seat)
-	var ended executordomain.EndedSince
-	if err == nil {
-		ended, err = h.e.executorSessions.EndedSince(ctx, executordomain.EndedSinceAsk{Handle: seat,
-			ConversationKey: h.conversation, WorkItem: t.on.Item, Seen: sight.elsewhere}, executordomain.RelaunchRead())
+	over := h.sight(ctx, seat).over
+	taken := append(h.e.worksIn(ctx, runs), h.conversation)
+	var kept []executordomain.Session
+	// ANY THAT ENDED IN THE MEET'S OWN CONVERSATION, or read a message of it: a turn there goes on with that session.
+	there, err := h.e.executorSessions.EndedSince(ctx, executordomain.EndedSinceAsk{Handle: seat,
+		ConversationKey: h.conversation, Seen: over.Elsewhere}, executordomain.RelaunchRead())
+	if err == nil && there.Total == 0 {
+		kept, err = h.e.executorSessions.SessionsFor(ctx, executordomain.SessionsForAsk{Handle: seat, Sight: over,
+			Item: t.on.Item, Limit: len(taken) + 1}, executordomain.RelaunchRead())
 	}
 	if err != nil {
 		log.WarnContext(ctx, "meet_sessions_unread", "seat", seat, "meet", h.id.String(), "error", err.Error(),
@@ -315,30 +331,23 @@ func (h meetHolder) resumed(ctx context.Context, seat string, t meetTopic, runs 
 				"so it is met in the meet's own")
 		return t
 	}
-	var found *executordomain.Session
-	for _, s := range slices.Backward(ended.Turns) {
-		if s.ConversationKey == h.conversation || s.WorkItem != t.on.Item {
-			// IN THE MEET'S OWN CONVERSATION, or having read a message of it: a turn there
-			// goes on with that session.
-			return t
-		}
-		if found == nil && s.HasObject() && sight.goesOn(sessionKept(s, t.item)) &&
-			!h.worksIn(ctx, s.ConversationKey, runs) {
-			found = &s
+	for _, s := range kept {
+		if !slices.Contains(taken, s.ConversationKey) {
+			return meetTopic{session: s.Turn, conversation: s.ConversationKey, item: t.item, on: t.on}
 		}
 	}
-	if found == nil {
-		return t
-	}
-	return meetTopic{session: found.Turn, conversation: found.ConversationKey, item: t.item, on: t.on}
+	return t
 }
 
-// worksIn reports whether one of runs works in conversation or read a message of it, on
-// other work by now: the seat may start no other run there.
-func (h meetHolder) worksIn(ctx context.Context, conversation string, runs []sandbox.PendingRun) bool {
-	return slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		return run.ConversationKey == conversation || slices.Contains(h.e.runSteers.served(ctx, run), conversation)
-	})
+// worksIn is every conversation that one of runs, a seat's in flight, works in or read a message
+// of, on other work by now: the seat may start no other run there.
+func (e *Engine) worksIn(ctx context.Context, runs []sandbox.PendingRun) []string {
+	var out []string
+	for _, run := range runs {
+		out = append(append(out, run.ConversationKey), e.runSteers.served(ctx, run)...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // metIn is a, naming the session seat is met in where that is in another conversation than
@@ -368,10 +377,10 @@ func (e *Engine) metWork(ctx context.Context, m meet.Meet, p meet.Participant) (
 			p.Seat, err)
 	}
 	if s.ended {
-		switch sight, err := e.meetSight(ctx, p.Seat, m.WorkingFor, m.Conversation); {
+		switch may, err := e.meetSight(ctx, p.Seat, m.WorkingFor, m.Conversation).goesOn(s); {
 		case err != nil:
 			return m.Conversation, m.WorkItem, err
-		case !sight.goesOn(s):
+		case !may:
 			return m.Conversation, m.WorkItem, errSessionApart
 		}
 	}
@@ -462,13 +471,11 @@ func (e *Engine) sessionRefused(ctx context.Context, caller sandbox.PendingRun, 
 			". Leave `turn_id` out, or go on without it.", nil
 	}
 	// The meet has no id yet, and nothing is over in a conversation of its own.
-	sight, err := e.meetSight(ctx, in.Seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
-	switch {
-	case err != nil:
+	sight := e.meetSight(ctx, in.Seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
+	switch may, err := sight.goesOn(s); {
+	case may || err != nil:
 		return "", err
-	case sight.goesOn(s):
-		return "", nil
-	case !sight.there.ShowsEmails(s.turn, s.emails, s.worked):
+	case !sight.over.There.ShowsEmails(s.turn, s.emails, s.worked):
 		return unknown, nil
 	}
 	return "The session of " + in.Seat + "'s turn " + in.Session + " is over, and your work may not go on in it: " +

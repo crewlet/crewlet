@@ -33,7 +33,7 @@ const maxSeatSessions = 10
 
 // Sessions is seat's sessions that turn's run may name for a meet, newest first: its runs in
 // flight, then the last it ended that a turn of the meet can go on with, one for each
-// conversation. Left out: one a meet of the run's may not be about ([meetSight.opens]), an ended
+// conversation. Left out: one a meet of the run's may not be about ([meetSight]), an ended
 // one in a conversation that a run of the seat works in now, and one the run can be told nothing of.
 func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
 	fail := func(err error) ([]prompts.RunAround, error) {
@@ -60,11 +60,8 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	if err != nil {
 		return fail(err)
 	}
-	sight, err := d.engine.meetSight(ctx, seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
-	if err != nil {
-		return fail(err)
-	}
-	ended, err := d.endedSessions(ctx, seat, runs, sight.elsewhere)
+	sight := d.engine.meetSight(ctx, seat, sandbox.WorksFor(caller), meetConversation(caller, uuid.Nil))
+	ended, err := d.endedSessions(ctx, caller, seat, runs, sight.over)
 	if err != nil {
 		return fail(err)
 	}
@@ -84,7 +81,8 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	})
 	out := []prompts.RunAround{}
 	for _, run := range runs {
-		if sandbox.StageOf(run) == "" || !sight.opens(sessionOfRun(run)) {
+		// One that nobody can judge now is left out, as [Engine.meetSight] says in the log.
+		if may, err := sight.opens(sessionOfRun(run)); sandbox.StageOf(run) == "" || err != nil || !may {
 			continue
 		}
 		line := d.aroundOf(caller, run)
@@ -94,14 +92,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 		}
 		out = append(out, line)
 	}
-	shown := 0
 	for _, s := range ended {
-		if shown == maxSeatSessions {
-			break
-		}
-		if !sight.opens(sessionKept(s, nil)) {
-			continue
-		}
 		item, title := items(s.WorkItem)
 		line := endedAround(caller, s, item)
 		if line.Item == "" && line.Title == "" {
@@ -110,35 +101,32 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 		line.Relation = relationIn(caller, sandbox.PendingRun{AgentHandle: s.Handle, TurnID: s.Turn,
 			ConversationKey: s.ConversationKey, WorkItem: item}, on, tree)
 		line.ItemTitle = title
-		out, shown = append(out, line), shown+1
+		out = append(out, line)
 	}
 	d.count(ctx, runToolList, runListed, turn.RunID, seat, nil)
 	return out, nil
 }
 
-// endedSessions is the sessions seat ended that a turn of it which next bounds can go on with,
-// newest begun first: each what it goes on with in its conversation, whose session is kept, in no
+// endedSessions is the last [maxSeatSessions] sessions seat ended that a turn of it can go on
+// with which a meet of caller's starts ([executordomain.MeetSight]), newest begun first: in no
 // conversation that one of runs, the seat's own, works in or read a message of. None where the
 // company keeps no session.
-func (d *runsDesk) endedSessions(ctx context.Context, seat string, runs []sandbox.PendingRun,
-	next executordomain.HeadSight) ([]executordomain.Session, error) {
+func (d *runsDesk) endedSessions(ctx context.Context, caller sandbox.PendingRun, seat string,
+	runs []sandbox.PendingRun, over executordomain.MeetSight) ([]executordomain.Session, error) {
 
 	if d.engine.executorSessions == nil || !keepsSessions(d.engine.Company()) {
 		return nil, nil
 	}
-	page, err := d.engine.executorSessions.SessionsFor(ctx, seat, "", executordomain.MaxPageSize, next,
+	taken := d.engine.worksIn(ctx, runs)
+	// ONE MORE FOR EACH CONVERSATION AT WORK, of which the log answers one session at most.
+	ended, err := d.engine.executorSessions.SessionsFor(ctx, executordomain.SessionsForAsk{Handle: seat, Sight: over,
+		Works: sandbox.RequesterEnded(caller), Limit: maxSeatSessions + len(taken)},
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
 	if err != nil {
 		return nil, err
 	}
-	var held []string
-	for _, run := range runs {
-		held = append(append(held, run.ConversationKey), d.engine.runSteers.served(ctx, run)...)
-	}
-	return slices.DeleteFunc(page.Sessions, func(s executordomain.Session) bool {
-		return !s.Ended() || !s.HasObject() || s.ConversationKey == "" ||
-			page.Heads[s.ConversationKey] != s.Turn || slices.Contains(held, s.ConversationKey)
-	}), nil
+	ended = slices.DeleteFunc(ended, func(s executordomain.Session) bool { return slices.Contains(taken, s.ConversationKey) })
+	return ended[:min(len(ended), maxSeatSessions)], nil
 }
 
 // endedAround is s, a session a colleague of caller's ended, charged to item, as caller's

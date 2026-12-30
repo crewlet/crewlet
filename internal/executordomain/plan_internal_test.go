@@ -296,6 +296,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
 		// A SEAT'S PAGE, the latest begun first.
+		"the sessions that a meet may be about": inOrder(seatIdx, sessionsForStatement, sessionsForArgs(SessionsForAsk{
+			Handle: seat, Sight: MeetSight{Own: key}, Item: "worklet:task/1"}, pastEveryRow)...),
 		"a seat's page": inOrder(seatIdx, pageStatement, pageArgs(seat, 1<<62,
 			executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: turn}, DefaultPageSize+1)...),
 

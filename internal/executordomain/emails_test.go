@@ -310,12 +310,12 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 // A TURN THAT A MEET STARTS IN ANOTHER CONVERSATION GOES ON WITH NONE THAT CAME WITH OTHER WORDS from outside the
 // company than its own work ([executordomain.HeadSight.CameWith]), HOWEVER MUCH NEWER THAT IS: it takes the newest that
 // came with the same, and is neither told of the others nor counts them. So for one of another conversation that answered
-// here, for what a run hears that ended since, whose row another took too, and for the heads that a page names. An
+// here, for what a run hears that ended since, whose row another took too, and for the sessions a meet may be about. An
 // outsider's own turn is nobody else's, and one whose end could not say is nobody's. A turn that this conversation itself
 // woke has no such bound.
 //
 // Mutations, each red: leave the words out of goesOnSQL or of cameWith, or out of what EndedSince reads of a turn; take
-// an outsider's own for one with their words; or name a page's heads by the conversations' own.
+// an outsider's own for one with their words; or offer a meet a session that its conversation does not go on with.
 func TestATurnStartedElsewhereGoesOnOnlyFromWorkWithTheSameWords(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -328,7 +328,7 @@ func TestATurnStartedElsewhereGoesOnOnlyFromWorkWithTheSameWords(t *testing.T) {
 		c.ReadThrough = n.waiter.Reached()
 		n.recorded(c)
 		if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
-			ConversationKey: conversation, WorkedFor: worked, Served: served,
+			ConversationKey: conversation, WorkedFor: worked, Served: served, WorkItem: "worklet:task/1",
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}}); err != nil {
 			t.Fatal(err)
 		}
@@ -346,15 +346,20 @@ func TestATurnStartedElsewhereGoesOnOnlyFromWorkWithTheSameWords(t *testing.T) {
 		came executorkeep.WorkedFor
 		// line is the turns of the conversation that it goes on from, in the order they ended.
 		line []string
+		// offered is the sessions of all three conversations that a meet for it may be about, the latest begun first: each
+		// the one that its own conversation goes on with, so none of a turn's that another is gone on with before.
+		offered []string
 	}{
 		{"one that the conversation woke", executorkeep.WorkedFor{}, []string{"clean", "unsaid", "with bob's", "bob's own",
-			"clean, served", "with carol's, served"}},
-		{"work with nobody's words", executorkeep.WorkedFor{Kind: seat, Name: "dana"}, []string{"clean", "clean, served"}},
-		{"work with bob's words", executorkeep.WorkedFor{Kind: seat, WordsOf: bobsThread}, []string{"with bob's"}},
-		{"work with carol's words", executorkeep.WorkedFor{Kind: seat, WordsOf: carolsThread}, []string{"with carol's, served"}},
-		{"bob's own", executorkeep.WorkedFor{Kind: outsider, WordsOf: bobsThread}, []string{"bob's own"}},
-		{"carol's own", executorkeep.WorkedFor{Kind: outsider, WordsOf: carolsThread}, nil},
-		{"an outsider's of no thread", executorkeep.WorkedFor{Kind: outsider}, nil},
+			"clean, served", "with carol's, served"}, []string{"with carol's, served", "clean, served"}},
+		{"work with nobody's words", executorkeep.WorkedFor{Kind: seat, Name: "dana"}, []string{"clean", "clean, served"},
+			[]string{"clean, served"}},
+		{"work with bob's words", executorkeep.WorkedFor{Kind: seat, WordsOf: bobsThread}, []string{"with bob's"}, []string{"with bob's"}},
+		{"work with carol's words", executorkeep.WorkedFor{Kind: seat, WordsOf: carolsThread}, []string{"with carol's, served"},
+			[]string{"with carol's, served"}},
+		{"bob's own", executorkeep.WorkedFor{Kind: outsider, WordsOf: bobsThread}, []string{"bob's own"}, []string{"bob's own"}},
+		{"carol's own", executorkeep.WorkedFor{Kind: outsider, WordsOf: carolsThread}, nil, nil},
+		{"an outsider's of no thread", executorkeep.WorkedFor{Kind: outsider}, nil, nil},
 	} {
 		seen := executordomain.HeadSight{Emails: allEmails, CameWith: tc.came}
 		named := func(sessions ...executordomain.Session) (out []string) {
@@ -379,20 +384,11 @@ func TestATurnStartedElsewhereGoesOnOnlyFromWorkWithTheSameWords(t *testing.T) {
 		if told := named(since.Turns...); err != nil || !slices.Equal(told, tc.line) || since.Total != len(tc.line) {
 			t.Errorf("%s hears that %q ended since, %d in all (%v), want %q", tc.name, told, since.Total, err, tc.line)
 		}
-		page, err := n.reader().SessionsFor(t.Context(), "ana", "", 0, seen, stale)
-		if err != nil || len(page.Sessions) != len(names) {
-			t.Fatalf("%s: a page has %d sessions (%v), want all %d", tc.name, len(page.Sessions), err, len(names))
+		kept, err := n.reader().SessionsFor(t.Context(), executordomain.SessionsForAsk{Handle: "ana", Limit: len(names),
+			Sight: executordomain.MeetSight{Own: "chat:m", There: executordomain.HeadSight{Emails: allEmails}, Elsewhere: seen}}, stale)
+		if offered := named(kept...); err != nil || !slices.Equal(offered, tc.offered) {
+			t.Errorf("a meet for %s may be about %q (%v), want %q", tc.name, offered, err, tc.offered)
 		}
-		head := ""
-		if len(tc.line) > 0 {
-			head = tc.line[len(tc.line)-1]
-		}
-		if got := names[page.Heads["chat:a"]]; got != head {
-			t.Errorf("%s: the page names %q as the conversation's head, want %q", tc.name, got, head)
-		}
-	}
-	if _, err := n.reader().SessionsFor(t.Context(), "ana", "", 0, executordomain.HeadSight{}, stale); !errors.Is(err, executordomain.ErrInvalid) {
-		t.Errorf("a page for a turn that names no bound is answered (%v), want it refused", err)
 	}
 
 	// TAKEN: what is kept of a turn whose row the next one's end took says whose words came with it too.

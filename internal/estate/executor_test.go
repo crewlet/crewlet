@@ -267,6 +267,13 @@ var headSight = executordomain.HeadSight{Emails: sightOf,
 	WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "dana"},
 	CameWith: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, WordsOf: sightOf.Conversation}}
 
+// meetsAsk is what a meet asks of a seat's sessions, with every field set.
+var meetsAsk = executordomain.SessionsForAsk{Handle: "swe", Item: "worklet:task/7", Limit: 5,
+	Sight: executordomain.MeetSight{Own: conversation, There: executordomain.HeadSight{Emails: sightOf,
+		WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential, Name: "ada"},
+		CameWith: executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential}}, Elsewhere: headSight},
+	Works: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "dana", WordsOf: sightOf.Conversation}}
+
 func (l *logbook) SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
 	fresh statelog.Freshness) (executordomain.Head, error) {
 	if seen != headSight {
@@ -346,14 +353,13 @@ func (l *logbook) SeenSessions(ctx context.Context, handle, cursor string, limit
 	return page, err
 }
 
-func (l *logbook) SessionsFor(ctx context.Context, handle, cursor string, limit int, next executordomain.HeadSight,
-	fresh statelog.Freshness) (executordomain.Page, error) {
-	if next != headSight {
-		return executordomain.Page{}, fmt.Errorf("asked for %+v, want %+v", next, headSight)
+func (l *logbook) SessionsFor(_ context.Context, ask executordomain.SessionsForAsk,
+	fresh statelog.Freshness) ([]executordomain.Session, error) {
+	l.asked("sessions_for", fresh)
+	if ask != meetsAsk {
+		return nil, fmt.Errorf("asked for %+v, want %+v", ask, meetsAsk)
 	}
-	page, err := l.Sessions(ctx, handle, cursor, limit, fresh)
-	page.Next = "next/" + page.Next
-	return page, err
+	return []executordomain.Session{sessionOf(ask.Handle, liveTurn, conversation), sessionOf(ask.Handle, endedTurn, conversation)}, nil
 }
 
 func (l *logbook) Sessions(_ context.Context, handle, cursor string, limit int,
@@ -899,21 +905,22 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereSeenPage, err := here.SeenSessions(ctx, "swe", "c", 5, sightOf, prefix)
 	sameHere(t, "a turn's read of a page", seenPage, hereSeenPage, err)
 	whole(t, "a next turn's bound", headSight)
-	nextPage, err := reads.SessionsFor(ctx, "swe", "c", 5, headSight, prefix)
-	if err != nil || nextPage.Next != "next/c+5" {
-		t.Errorf("a page for a next turn = (%+v, %v), want its bound crossed whole", nextPage, err)
+	whole(t, "a meet's ask", meetsAsk)
+	whole(t, "a meet's bound", meetsAsk.Sight)
+	offered, err := reads.SessionsFor(ctx, meetsAsk, prefix)
+	if err != nil || len(offered) != 2 {
+		t.Errorf("the sessions a meet may be about = (%+v, %v), want its ask crossed whole", offered, err)
 	}
-	hereNextPage, err := here.SessionsFor(ctx, "swe", "c", 5, headSight, prefix)
-	sameHere(t, "a page for a next turn", nextPage, hereNextPage, err)
+	hereOffered, err := here.SessionsFor(ctx, meetsAsk, prefix)
+	sameHere(t, "the sessions a meet may be about", offered, hereOffered, err)
 	for _, none := range []executorkeep.EmailSight{{}, {Turn: liveTurn}} {
 		_, one := reads.SeenSession(ctx, "swe", liveTurn, none, sessionLevel)
 		_, many := reads.SeenSessions(ctx, "swe", "c", 5, none, prefix)
 		_, line := reads.SeenHead(ctx, "swe", conversation, executordomain.HeadSight{Emails: none}, linearizable)
-		_, next := reads.SessionsFor(ctx, "swe", "c", 5, executordomain.HeadSight{Emails: none}, prefix)
 		if !errors.Is(one, executordomain.ErrInvalid) || !errors.Is(many, executordomain.ErrInvalid) ||
-			!errors.Is(line, executordomain.ErrInvalid) || !errors.Is(next, executordomain.ErrInvalid) {
-			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v, %v, %v): on the wire it is a person's",
-				none, one, many, line, next)
+			!errors.Is(line, executordomain.ErrInvalid) {
+			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v, %v): on the wire it is a person's",
+				none, one, many, line)
 		}
 	}
 

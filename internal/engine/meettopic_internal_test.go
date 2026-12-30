@@ -52,20 +52,27 @@ func (k keptSessions) Session(_ context.Context, handle, turn string, _ statelog
 	return executordomain.SessionRead{}, executordomain.ErrNotFound
 }
 
-func (k keptSessions) SessionsFor(_ context.Context, handle, _ string, _ int, next executordomain.HeadSight,
-	_ statelog.Freshness) (executordomain.Page, error) {
+// SessionsFor answers of each conversation the newest that ask's meet goes on with, as the log does
+// (internal/executordomain's TestAMeetIsOfferedTheSessionsThatItMayBeAbout).
+func (k keptSessions) SessionsFor(_ context.Context, ask executordomain.SessionsForAsk, _ statelog.Freshness) (
+	[]executordomain.Session, error) {
 
-	page := executordomain.Page{Heads: map[string]string{}}
+	var out []executordomain.Session
+	headed := map[string]bool{}
 	for _, s := range k.kept {
-		if s.Handle != handle {
+		if s.Handle != ask.Handle || !s.Ended() || !s.HasObject() || headed[s.ConversationKey] ||
+			!ask.Sight.GoesOn(s.ConversationKey, s.Turn, s.Emails, s.WorkedFor) {
 			continue
 		}
-		page.Sessions = append(page.Sessions, s)
-		if _, headed := page.Heads[s.ConversationKey]; !headed && s.ConversationKey != "" && next.Shows(s.Turn, s.Emails, s.WorkedFor) {
-			page.Heads[s.ConversationKey] = s.Turn
+		headed[s.ConversationKey] = true
+		theirs := s.WorkedFor != nil && (s.WorkedFor.Name != "" && s.WorkedFor.Name == ask.Works.Name && s.WorkedFor.Kind == ask.Works.Kind ||
+			s.WorkedFor.Kind == executorkeep.WorkedForOwn && ask.Works.Kind == executorkeep.WorkedForSeat && ask.Works.Name == s.Handle)
+		tells := s.WorkItem != "" || theirs && s.Emails == executorkeep.EmailNone && s.AskExcerpt != ""
+		if ask.Item != "" && s.WorkItem == ask.Item || ask.Item == "" && tells {
+			out = append(out, s)
 		}
 	}
-	return page, k.fails
+	return out[:min(len(out), ask.Limit)], k.fails
 }
 
 func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinceAsk, _ statelog.Freshness) (
@@ -73,11 +80,12 @@ func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinc
 
 	var out executordomain.EndedSince
 	for _, s := range slices.Backward(k.kept) {
-		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || s.WorkItem == ask.WorkItem) &&
+		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || ask.WorkItem != "" && s.WorkItem == ask.WorkItem) &&
 			ask.Seen.Shows(s.Turn, s.Emails, s.WorkedFor) {
 			out.Turns = append(out.Turns, s)
 		}
 	}
+	out.Total = len(out.Turns)
 	return out, k.fails
 }
 

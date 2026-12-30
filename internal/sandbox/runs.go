@@ -131,19 +131,24 @@ func SameRequester(a, b PendingRun) bool {
 // for, as [SameRequester] compares two runs. Never for a run held to a pin: an end does not
 // say which pin its turn was under.
 func SameRequesterAs(run PendingRun, seat string, worked *executorkeep.WorkedFor) bool {
-	if worked == nil || run.WorkingFor.Pin() != nil {
+	who := RequesterEnded(run)
+	switch {
+	case worked == nil || who.Name == "":
 		return false
+	case worked.Kind == executorkeep.WorkedForOwn:
+		return who == executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: seat}
 	}
+	return worked.Kind == who.Kind && worked.Name == who.Name
+}
+
+// RequesterEnded is whom run works for as the end of a turn for the very same names them, A SEAT'S
+// OWN WORK BY ITS SEAT ([SameRequesterAs]): the zero value where no end could.
+func RequesterEnded(run PendingRun) executorkeep.WorkedFor {
 	p := requesterOf(run)
-	switch worked.Kind {
-	case executorkeep.WorkedForOwn:
-		return p == principal{kind: principalSeat, id: seat}
-	case executorkeep.WorkedForSeat:
-		return p == principal{kind: principalSeat, id: worked.Name}
-	case executorkeep.WorkedForCredential:
-		return p == principal{kind: principalCredential, id: worked.Name}
+	if run.WorkingFor.Pin() != nil || p.kind != principalSeat && p.kind != principalCredential {
+		return executorkeep.WorkedFor{}
 	}
-	return false
+	return executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
 }
 
 // PinApart reports whether a and b work for one requester under two pins: not
