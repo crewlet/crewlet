@@ -436,10 +436,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// permission refuses on it; the read's error goes no further.
 	//
 	// ONE NODE'S ROW THAT CAN'T BE READ HIDES THAT NODE ALONE: the others count as ever, or the force flag would
-	// give up what they hold without a word.
-	rows, unread, readErr := c.log.fleet.ReadablePositions(ctx)
-	in.UnreadRows = slices.DeleteFunc(slices.Clone(unread), func(node string) bool { return node == self })
-	last := c.log.lastSaid(unread)
+	// give up what they hold without a word. ITS NODE COUNTS BY WHAT IT LAST SAID, as a heartbeat judges it, or a log
+	// refused over that would have nothing to re-anchor. It may have read more since, which the force flag accepts.
+	register, readErr := c.log.registerNow(ctx)
+	in.UnreadRows = register.hidden(self)
+	rows := register.judged()
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
@@ -545,7 +546,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	gone := func(ctx context.Context, nodes ...string) (map[string]bool, error) {
 		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
 	}
-	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr != nil || slices.Contains(unread, self), self)
+	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr != nil || slices.Contains(register.unread, self), self)
 	furthest := c.log.furthestRead(running.domain, own.Domains[domain].Stood, in.StreamCreatedAt)
 	stood := furthest.Stood
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
@@ -596,7 +597,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 
 	if readErr == nil {
-		in.RegisterReadable = len(unread) == 0
+		in.RegisterReadable = len(register.unread) == 0
 		highest := in.Generation // of in.Highest
 		for _, row := range rows {
 			if row.NodeID == self || evicted[row.NodeID] {
@@ -665,10 +666,6 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			}
 		}
 	}
-	if err = c.log.abandonUnread(ctx, running, &in, last, past, openers, evicted); err != nil {
-		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the nodes whose rows can't be read are evicted "+
-			"from %s couldn't be read", stream)
-	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
 	if err = c.log.weighEvictions(ctx, running, &in, rows, past, openers, evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which peers of %s were evicted couldn't be read", stream)
@@ -700,7 +697,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which of the other nodes run couldn't be read, and where one "+
 			"serves %s no generation is opened", stream)
 	}
-	if err = in.Weigh(ctx, running.log, standingPeers(rows, domain, self, in.StreamCreatedAt, runs, evicted), openers,
+	// WHO SERVES IT NOW no row says that can't be read now.
+	if err = in.Weigh(ctx, running.log, standingPeers(register.read, domain, self, in.StreamCreatedAt, runs, evicted), openers,
 		evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
@@ -711,33 +709,6 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"through couldn't be read, and a node of one it leaves out would wait for a decision made here", stream)
 	}
 	return in, nil
-}
-
-// abandonUnread abandons each generation that an evicted node stood in as this node last read its row, one of last, which can't be
-// read now. AS THE BEAT JUDGES IT: it refuses this log over that generation, and its refusal sends to this reanchor. A node that
-// isn't evicted counts by its row alone, which the permission asks about.
-func (s *stateLog) abandonUnread(ctx context.Context, running *runningLog, in *statelog.ReanchorInputs, last []coord.NodePositions,
-	past pastRows, openers map[uint32]string, evicted map[string]bool) error {
-
-	ahead := map[string]uint32{}
-	for _, row := range last {
-		if at, runs := row.Domains[running.domain.Name()]; runs && row.NodeID != in.Node && past.passed(at) {
-			ahead[row.NodeID] = at.Generation
-		}
-	}
-	gone, err := s.goneOver(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ahead)),
-		statelog.Register{Passing: true, Unread: true}, 0)
-	if err != nil {
-		return err
-	}
-	maps.Copy(gone, evicted)
-	for node, generation := range ahead {
-		if gone[node] {
-			in.AbandonStood(generation, openers, gone)
-			in.GonePeers = append(in.GonePeers, node)
-		}
-	}
-	return nil
 }
 
 // ownRow is node's last row in the register, of rows, or asked for alone where its isn't known to be among them: unlisted.

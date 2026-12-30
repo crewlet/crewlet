@@ -64,10 +64,6 @@ type Register struct {
 	// evictions this node made since would count for nothing.
 	Passing bool
 	Over    uint32
-
-	// Unread is that who passes takes a row that can't be read as this node last read it, and names its node for the operator to
-	// accept. Without it such a row keeps a reanchor from saying who is gone, since it would go past what that row may hold.
-	Unread bool
 }
 
 // PeerGone is [Standings.Gone] of one node, as a reanchor over an open generation asks it
@@ -93,7 +89,8 @@ type NodeGate struct {
 // answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
 // the eviction was written by the peer or readmits it; by the register, [unchanged].
 // ANYTHING ELSE SAYS NO: evicting it again is the way on, one eviction too many at worst, never a
-// write given up unasked.
+// write given up unasked. A ROW THAT CAN'T BE READ says nothing either way, and a reanchor names its
+// node for the operator to accept what it may hide ([ReanchorInputs.UnreadRows]).
 func (s *Standings) Gone(ctx context.Context, node string, reg Register, below uint64) (bool, error) {
 	if !s.gated {
 		return false, nil
@@ -112,7 +109,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		return false, nil
 	}
 	row, err := reg.Stands(ctx, node)
-	unread := errors.Is(err, coord.ErrPositionsUnreadable) && (!reg.Passing || reg.Unread)
+	unread := errors.Is(err, coord.ErrPositionsUnreadable)
 	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
 	}

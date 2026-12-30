@@ -183,7 +183,7 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 	if err := store.positions.Purge(ctx, coord.PositionKey(unread[0])); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.Positions(ctx)
+	got, _, err := store.ReadablePositions(ctx)
 	if err != nil || len(got) != len(rows) {
 		t.Fatalf("the register holds %+v (%v), want a row for each of %d nodes", got, err, len(rows))
 	}
@@ -245,9 +245,9 @@ func TestThePositionRegisterSurvivesASweepThatExpiresEverythingElse(t *testing.T
 			"what did NOT expire: (%v, %v)", got, err)
 	}
 
-	rows, err := s.Positions(ctx)
+	rows, _, err := s.ReadablePositions(ctx)
 	if err != nil {
-		t.Fatalf("Positions: %v", err)
+		t.Fatalf("ReadablePositions: %v", err)
 	}
 	row, found := rowFor(rows, "node-a")
 	if !found {

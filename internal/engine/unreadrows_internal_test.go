@@ -206,10 +206,8 @@ func TestANodeStartsBesideAPeersRowItCantRead(t *testing.T) {
 				if asks := slices.Contains(need.passed, running.domain.Name()); err != nil || asks != (tc.opened && !tc.evicted && kind != "no row") {
 					t.Errorf("the node asks for a snapshot of that generation: %v (%v)", asks, err)
 				}
-				if tc.opened && tc.evicted && kind != "no row" { // the way on it names is refused over that row, and says what helps
-					if _, err := again.ReanchorStatus(t.Context(), running.spec.Name); err == nil || !strings.Contains(toldOrError(err), "Start node-x") {
-						t.Errorf("a reanchor beside that row says %v, want whose it is and what writes it again", err)
-					}
+				if tc.opened && tc.evicted && kind != "no row" { // the way on that the refusal names works beside that row
+					goesPastX(t, "started beside it", again)
 				}
 			})
 		}
@@ -845,11 +843,6 @@ func (c *countedRegister) count(ctx context.Context, of *atomic.Int64) {
 	}
 }
 
-func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	c.count(ctx, &c.lists)
-	return c.sharedFleet.Positions(ctx)
-}
-
 func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	c.count(ctx, &c.lists)
 	return c.sharedFleet.ReadablePositions(ctx)
@@ -1413,7 +1406,7 @@ func TestEmailGoesOnOverALossThatNoRowNamesUntilOneDoes(t *testing.T) {
 // Had back, it is one whose row can't be read again.
 //
 // Mutations: judge no removal beside such a row; take its node for one that no log counts, or for one that surely has all of the data; say
-// nothing of what it last said; keep that once the removal is over.
+// nothing of what it last said; keep that once the removal is over, for the node or for its reanchor.
 func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 	t.Parallel()
 	for name, newer := range map[string]bool{"a damaged row": false, "a newer build's": true} {
@@ -1490,6 +1483,9 @@ func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 				t.Errorf("the removal is over, and the logs of %v haven't let go of node-x", missing)
 			}
 			knows("once it is over", false)
+			if in, _, err := e.reanchorInputsWithin(t.Context(), s.Domain(worklet.Domain{}.Name()), 0); err != nil || !in.RegisterReadable || len(in.UnreadRows) > 0 {
+				t.Errorf("the removal is over, and a reanchor still asks about the rows of %v (%v)", in.UnreadRows, err)
+			}
 
 			if _, err := e.NodeRemovals().Readmit(t.Context(), "node-x", ada); err != nil {
 				t.Fatal(err)
