@@ -48,15 +48,15 @@ func refusesSetting(t *testing.T, req sandbox.RunRequest, ons []string, settings
 // WHAT A LAUNCH GIVES ITS RUN NO SETTING OF A SEAT'S DECIDES, OR TAKES AWAY: how it signs in and which
 // model answers, its effort and its turns, its permission mode, its own server, skills, hooks, memory
 // and instructions, and the places in its box. EVERYTHING ELSE IS THE SEAT'S, as it is a person's: its
-// hooks, its rules, its other variables, a value that says what the launch's does not. Each measured on
-// 2.1.358.
+// hooks, its rules, its plugins, its other variables, a value that says what the launch's does not. Each
+// measured on 2.1.358.
 //
 // Mutations, each red: drop any one rule of claudeSettingRefused, claudeDecides, claudeMisshapen or
 // claudeRunsAs; drop a name of claudeHomeEnv; hold a cloud's names while its route is off; refuse a
 // variable for the beginning of its name; hold every server of the launch, or only those it hands.
 func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 	t.Parallel()
-	const overrules, invalid, never = executorkeep.LeftOverrules, executorkeep.LeftInvalid, executorkeep.LeftNeverCarried
+	const overrules, invalid = executorkeep.LeftOverrules, executorkeep.LeftInvalid
 	for why, refused := range map[executorkeep.LeftOutReason][]string{
 		overrules: {
 			`{"apiKeyHelper":"echo k"}`, `{"customHeadersHelper":"echo h"}`, `{"forceLoginMethod":"console"}`,
@@ -71,10 +71,11 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 			`{"sandbox":{"enabled":true,"failIfUnavailable":true}}`,
 			`{"agent":"reader"}`, `{"agent":"s:eyes"}`, `{"agent":"eyes"}`, `{"agent":"Explore"}`, `{"agent":"odd"}`,
 			`{"env":{"MCP_TIMEOUT":"50"}}`, `{"env":{"MCP_TIMEOUT":"50s"}}`, `{"env":{"MCP_TIMEOUT":-1}}`,
+			`{"enabledPlugins":{"crewlet@inline":false}}`,
 		},
 		invalid: {`{"env":["A"]}`, `{"permissions":"x"}`, `{"hooks":[]}`, `{"hooks":{"Stop":{}}}`,
-			`{"permissions":{"allow":"Bash"}}`, `{"permissions":{"deny":[5]}}`, `{"permissions":{"additionalDirectories":[{}]}}`},
-		never: {`{"enabledPlugins":{"p@m":true}}`, `{"enabledPlugins":["p@m"]}`, `{"extraKnownMarketplaces":{"m":{}}}`},
+			`{"permissions":{"allow":"Bash"}}`, `{"permissions":{"deny":[5]}}`, `{"permissions":{"additionalDirectories":[{}]}}`,
+			`{"enabledPlugins":["p@m"]}`, `{"pluginConfigs":"x"}`, `{"extraKnownMarketplaces":null}`},
 		"": {
 			`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}`, `{"hooks":{"Stop":[5]}}`,
 			`{"permissions":{"deny":["Bash(rm *)"]}}`, `{"permissions":{"deny":["mcp__tracker"]}}`, `{"permissions":{"ask":["*"]}}`,
@@ -87,6 +88,8 @@ func TestWhatALaunchGivesItsRunNoSettingDecides(t *testing.T) {
 			`{"env":{"ANTHROPIC_MODEL":"haiku"}}`, `{"env":{"ANTHROPIC_DEFAULT_MODEL":"haiku"}}`, `{"env":{"AWS_PROFILE":"dev"}}`,
 			`{"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"haiku"}}`, `{"env":{"MAX_THINKING_TOKENS":"0"}}`,
 			`{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/opt/audit"}}`,
+			`{"enabledPlugins":{"p@m":true}}`, `{"enabledPlugins":{"p@m":false}}`, `{"pluginConfigs":{"p@m":{"options":{"level":3}}}}`,
+			`{"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"example/plugins"}}}}`,
 		},
 	} {
 		for _, settings := range refused {

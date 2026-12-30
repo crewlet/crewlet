@@ -61,10 +61,7 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 		}
 	}
 	for key := range settings {
-		switch {
-		case key == "enabledPlugins" || key == "extraKnownMarketplaces":
-			return executorkeep.LeftNeverCarried, "is of plugins, which are not kept"
-		case slices.Contains(claudeSignInHeld().Keys, key), key == "customHeadersHelper", strings.HasPrefix(key, "forceLogin"):
+		if slices.Contains(claudeSignInHeld().Keys, key) || key == "customHeadersHelper" || strings.HasPrefix(key, "forceLogin") {
 			return executorkeep.LeftOverrules, "sets " + key + ", which decides how the run signs in"
 		}
 	}
@@ -110,12 +107,13 @@ func claudeDecides(name, value string, in layeredIn) string {
 
 // claudeMisshapen is why settings, a file of the one setting of key ([executorkeep.ClaudeSettings]),
 // hold none Claude Code reads there, "" where they may: what it keeps settings in is an object, an
-// event's hooks and the rules of a kind are a list each, and a rule is text.
+// event's hooks and the rules of a kind are a list each, and a rule is text. ONE KEPT IN THE PLACE OF
+// SUCH AN OBJECT would take every other setting of it out of the file they are joined into.
 func claudeMisshapen(key string, settings map[string]json.RawMessage) string {
 	within, member, apart := strings.Cut(key, ".")
 	member, _, listed := strings.Cut(member, "/")
 	switch {
-	case !apart && slices.Contains([]string{"env", "permissions", "hooks"}, within):
+	case !apart && executorkeep.HoldsClaudeSettings(within):
 		return "is no object"
 	case within == "hooks" && !listed:
 		return "is no list of hooks"
