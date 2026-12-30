@@ -275,7 +275,7 @@ type ReanchorInputs struct {
 	OwnTail *LostRecord
 
 	// ReadOn is the evicted nodes that count again once they were started and have read on ([WhoHolds]).
-	ReadOn []string
+	ReadOn []ReadsOn
 
 	// TailGivenUp is who gave these rows up as they are, so that this node takes a snapshot without them by itself. Zero without an
 	// OwnTail.

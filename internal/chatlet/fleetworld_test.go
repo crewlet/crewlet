@@ -1380,7 +1380,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err != nil {
 		return in, err
 	}
-	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(), &in, said, facts.Gone); err != nil {
+	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
+		statelog.LogPlaces{Log: w.log, Trim: w.trimWord()}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {

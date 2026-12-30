@@ -1989,6 +1989,78 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+// ONE THAT ENDS WHERE A TRIM DID READS ON, as the trim leaves it: it waited for that node until its eviction. The answer says so, and
+// a, once started, does what the answer said. Where the trim's row doesn't say which record it took last, or can't be read, the answer
+// says what that leaves open, with both ways. One that ends further down never reads on.
+//
+// Mutations: say that only the replaced database keeps it; send b to wait for one that ends below the trim; say nothing of what a
+// silent row leaves open, or of one that can't be read.
+func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
+	t.Parallel()
+	const waits, only, lack, unknown = "once it has read on it counts again, and the answer then offers its snapshot",
+		"only this node's replaced database, put back, keeps it", "so they may lack some of what it took", "nothing says now whether"
+	for name, tc := range map[string]struct {
+		further      uint64 // how many records past a's end the trim took
+		silent, down bool
+		says, not    []string
+	}{
+		"the trim's row names it":             {0, false, false, []string{waits}, []string{only, lack, unknown}},
+		"the trim's row doesn't say which":    {0, true, false, []string{waits, lack, only}, []string{unknown}},
+		"the trim's row can't be read":        {0, false, true, []string{unknown, "Ask again in a minute", "If it can't, " + only}, []string{waits, lack}},
+		"the trim went one record further on": {1, false, false, []string{"If there's no such node, " + only}, []string{waits, lack, unknown}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := 1; room <= 3; room++ {
+				a.opensRoom(room)
+			}
+			b.sync()
+			b.lostTo(5)
+			a.build()
+			a.adoptsFrom("b")
+			b.opensRoom(6)
+			a.sync()
+			b.sync()
+			w.onlyRuns("b")
+			w.quiet["a"] = true
+			for range tc.further { // the trim leaves the eviction
+				b.opensRoom(10)
+			}
+			b.takes("a", false)
+			for room := 11; room <= 13; room++ {
+				b.opensRoom(room)
+			}
+			b.sync()
+			w.floorSilent = tc.silent
+			w.trimmedTo(a.stands().seq + 1 + tc.further)
+			b.replaced(nil)
+			w.floorDown = tc.down
+			said := b.asksUnflagged()
+			b.says(said, append([]string{`"a" is evicted`}, tc.says...)...)
+			for _, not := range tc.not {
+				if strings.Contains(said, not) {
+					w.fails("b is told %q, which doesn't hold here: %s", not, said)
+				}
+			}
+			w.floorDown = false
+			delete(w.quiet, "a")
+			w.onlyRuns("a", "b")
+			a.build()
+			a.sync()
+			if tc.further > 0 {
+				if a.up() {
+					w.fails("a goes on over a record that it never read")
+				}
+				return
+			}
+			b.adoptsFrom("a")
+			w.holdsRooms(b, 1, 2, 3, 5, 6, 11, 12, 13)
+		})
+	}
+}
+
 // AN EVICTED NODE THAT MAY HOLD WHAT THESE ROWS LACK IS NAMED, with its readmission: whether it was seen in the generation these rows
 // go on over or was evicted before that was opened. It gives nothing up that counts, so the flag goes on without it. THE READMISSION IS
 // NAMED WHERE IT LANDS: here while the log still holds what these rows read next, and on another node once a trim took that. With no

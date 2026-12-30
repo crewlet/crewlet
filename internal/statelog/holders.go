@@ -73,14 +73,18 @@ type LostHolder struct {
 // WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
 // holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]), or these rows' own last
 // record ([ReanchorInputs.OwnTail]). register is every other node's row, whoever is evicted, db these rows, and gone as [WhoGaveUp]
-// takes it.
-func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db store.ReplicatedReader, log StandingLog,
+// takes it. places judges where the rows of an evicted one stand ([ReanchorInputs.ReadOn]).
+func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db store.ReplicatedReader, log StandingLog, places LogPlaces,
 	in *ReanchorInputs, register []RegisterRow, gone func(ctx context.Context, node string) (bool, error)) error {
 
 	if !in.ClaimsIdentity {
 		return nil // every node re-anchors its own copy of such a log
 	}
 	in.Others = register
+	var err error
+	if in.ReadOn, err = in.readOn(ctx, places); err != nil {
+		return err
+	}
 	records, err := openersOn(ctx, d, spec, enc, log, 0)
 	if err != nil {
 		return err
@@ -109,9 +113,6 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	onLog := func(ctx context.Context, held HeldRecord) (bool, error) {
 		return HoldsRecord(ctx, log, held.Seq, held.StoredAt)
-	}
-	if in.ReadOn, err = in.readOn(ctx, onLog); err != nil {
-		return err
 	}
 	count := &lostCount{d: d, spec: spec, db: db, log: log, in: in}
 	if f := in.Followed; f != nil && len(f.Lost) > 0 {
@@ -471,37 +472,99 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 	if in.Followed != nil && in.Followed.Readmitted {
 		keeps = "only this node's replaced database, if there is one, put back, keeps it."
 	}
-	left := " If there's no such node, " + keeps
-	if on := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool { return !slices.Contains(in.ReadOn, node) }); len(on) > 0 {
-		left = fmt.Sprintf(" If there's no such node, re-run a minute after %s started: once it has read on it counts again, and the answer "+
-			"then offers its snapshot.", words.Or(on))
-		if len(on) < len(nodes) {
-			left += " Of what the others hold, " + keeps
-		}
-	}
+	left := " If there's no such node, " + in.leftOf(nodes, keeps)
 	return joint + "readmit it" + verb + other + ", since this node's rows can't, and re-run." + left
 }
 
-// readOn is each evicted node whose rows stand in the generation these go on over and can read on: the log holds THE RECORD THEY END AT
-// and what comes next. SUCH A NODE COUNTS AGAIN ONCE IT READ ON, though it's evicted: its row then isn't the one that its eviction
-// names ([Standings.Gone]). One that ends at a record the log lost stays where it is, however far the log goes since.
-func (in ReanchorInputs) readOn(ctx context.Context, onLog func(context.Context, HeldRecord) (bool, error)) (nodes []string, err error) {
-	for _, row := range in.Others {
-		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Held.Generation != in.Followed.Generation ||
-			!SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) || !Replayable(row.Held.Seq, in.FirstSeq) {
-			continue
-		}
-		there := row.Held.nothing()
-		if !there {
-			if there, err = onLog(ctx, row.Held); err != nil {
-				return nil, fmt.Errorf("statelog: read whether %s can read on: %w", row.Node, err)
+// leftOf is what is left to do about nodes where none can readmit them, keeps being what the replaced database is good for: whoever
+// can read on counts again by itself. WHERE THE TRIM'S ROW LEAVES THAT OPEN, the answer says so and names both ways.
+func (in ReanchorInputs) leftOf(nodes []string, keeps string) string {
+	var on, untold, unread []string
+	var cause error
+	for _, r := range in.ReadOn {
+		switch {
+		case !slices.Contains(nodes, r.Node):
+		case r.Unread != nil:
+			unread, cause = append(unread, r.Node), r.Unread
+		default:
+			on = append(on, r.Node)
+			if r.Untold {
+				untold = append(untold, r.Node)
 			}
 		}
-		if there {
-			nodes = append(nodes, row.Node)
+	}
+	if len(on)+len(unread) == 0 {
+		return keeps
+	}
+	var left string
+	if len(on) > 0 {
+		left = fmt.Sprintf("re-run a minute after %s started: once it has read on it counts again, and the answer then offers its "+
+			"snapshot.", words.Or(on))
+	}
+	if len(untold) > 0 {
+		left += fmt.Sprintf(" The trim's row doesn't say whether it took the record that the rows of %s end at or another one, so they "+
+			"may lack some of what it took. For that, %s", words.Or(untold), keeps)
+	}
+	if len(unread) > 0 {
+		if len(on) > 0 {
+			left += " But "
+		}
+		left += fmt.Sprintf("nothing says now whether %s can read on, since what the trim took couldn't be read. %s. If it can, it "+
+			"counts again once it was started and has read on. If it can't, %s", words.Or(unread),
+			askAgain(damagedFloor(in.Stream, cause)), keeps)
+	}
+	if len(on)+len(unread) < len(nodes) {
+		left += " Of what the others hold, " + keeps
+	}
+	return left
+}
+
+// ReadsOn is an evicted node that counts again once it was started and has read on. Untold is that its rows may lack some of what a
+// trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). Unread is why what the
+// trim took couldn't be read, and then nobody knows whether it can.
+type ReadsOn struct {
+	Node   string
+	Untold bool
+	Unread error
+}
+
+// LogPlaces is what the place of rows on a log is judged by: the log, and what a trim took of it.
+type LogPlaces struct {
+	Log  CheckpointLog
+	Trim TrimWord
+}
+
+// readOn is each evicted node whose rows stand in the generation these go on over and can read on, JUDGED AS THAT NODE JUDGES THEM AT ITS
+// START ([compareRecord]), so by what a trim took of the log too. SUCH A NODE COUNTS AGAIN ONCE IT READ ON, though it's evicted: its row
+// then isn't the one that its eviction names ([Standings.Gone]). One that ends at a record the log lost stays where it is, however far
+// the log goes since.
+func (in ReanchorInputs) readOn(ctx context.Context, places LogPlaces) (on []ReadsOn, err error) {
+	for _, row := range in.Others {
+		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Held.Generation != in.Followed.Generation ||
+			!SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) || !Replayable(row.Held.Seq, in.FirstSeq) ||
+			pastEnd(row.Held.Seq, in.LastSeq) {
+			continue
+		}
+		reads, asked := ReadsOn{Node: row.Node}, places.Trim
+		if places.Trim.Of != nil {
+			asked.Of = func(ctx context.Context, created time.Time, last uint64) (gone Removed, err error) {
+				gone, err = places.Trim.Of(ctx, created, last)
+				reads.Unread = err
+				return gone, err
+			}
+		}
+		check, _, judgeErr := compareRecord(ctx, places.Log, Checkpoint{
+			At:      Position{Stream: in.Stream, Generation: row.Held.Generation, Seq: row.Held.Seq},
+			KeyedTo: row.Held.StreamCreatedAt, StoredAt: row.Held.StoredAt,
+		}, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, asked)
+		if judgeErr != nil && reads.Unread == nil {
+			return nil, fmt.Errorf("statelog: read whether %s can read on: %w", row.Node, judgeErr)
+		}
+		if reads.Untold = judgeErr == nil && check == checkpointUntold; reads.Unread != nil || reads.Untold || check == checkpointSettled {
+			on = append(on, reads)
 		}
 	}
-	return nodes, nil
+	return on, nil
 }
 
 // readTheTrimmed is who counts and had read as far as what a trim took of the generation these rows go on over, though it was never
