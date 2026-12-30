@@ -684,3 +684,74 @@ i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 		})
 	}
 }
+
+// THE SEAT'S SERVERS GO INTO THE STATE THE RUN READS, under every shell a box may have, found before its script
+// first runs there and after alike: the home's own, or one the folder holds in that one's place, the older name
+// first, as Claude Code takes them. One in a person's folder, or behind a link the script did not make, is none
+// of the box's.
+//
+// Mutations, each red: look in the folder alone; take a link there for the script's; take a person's state;
+// call a folder that is a link within the home a person's.
+func TestTheServersGoIntoTheStateTheRunReads(t *testing.T) {
+	t.Parallel()
+	in := func(rel string) func(t *testing.T, paths Paths, linked string) {
+		return func(t *testing.T, paths Paths, _ string) { putAt(t, paths.Home+"/"+rel, "{}") }
+	}
+	theirs := func(rel string) func(t *testing.T, paths Paths, linked string) {
+		return func(t *testing.T, paths Paths, linked string) {
+			putAt(t, linked+"/"+cmp.Or(rel, "CLAUDE.md"), "{}")
+			link(t, linked, paths.ClaudeConfigDir())
+		}
+	}
+	for name, tc := range map[string]struct {
+		lies func(t *testing.T, paths Paths, linked string)
+		side homeSide
+		at   string // under the home, where the box's
+	}{
+		"no state":                     {in("x"), homeInside, ".claude.json"},
+		"the home's":                   {in(".claude.json"), homeInside, ".claude.json"},
+		"a folder with none":           {in(".claude/settings.json"), homeInside, ".claude.json"},
+		"the folder's":                 {in(".claude/.claude.json"), homeInside, ".claude/.claude.json"},
+		"the folder's, the older name": {in(".claude/.config.json"), homeInside, ".claude/.config.json"},
+		"a folder linked in the home": {func(t *testing.T, paths Paths, _ string) {
+			putAt(t, paths.Home+"/dotfiles/claude/x", "")
+			link(t, "dotfiles/claude", paths.ClaudeConfigDir())
+		}, homeInside, ".claude.json"},
+		"the home's, a link": {func(t *testing.T, paths Paths, linked string) { link(t, linked+"/s.json", paths.ClaudeState()) }, homeLinked, ""},
+		"the folder's, a link elsewhere": {func(t *testing.T, paths Paths, linked string) {
+			in(".claude/x")(t, paths, linked)
+			link(t, linked+"/s.json", paths.ClaudeConfigDir()+"/.claude.json")
+		}, homeLinked, ""},
+		"a person's folder with none":     {theirs(""), homeInside, ".claude.json"},
+		"a person's":                      {theirs(".claude.json"), homeOutside, ""},
+		"a person's, the older name":      {theirs(".config.json"), homeOutside, ""},
+		"a folder that leads nowhere":     {func(t *testing.T, paths Paths, linked string) { link(t, linked+"/none", paths.ClaudeConfigDir()) }, homeUnknown, ""},
+		"a directory in the home's place": {in(".claude.json/x"), homeUnknown, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inEveryBoxShell(t, func(t *testing.T, argv []string) {
+				_, plain, _ := memoryBox(t)
+				box := underShellBox{homeBox: asHomeBox(plain), argv: argv}
+				paths, want := Paths{Home: t.TempDir()}, ""
+				tc.lies(t, paths, filepath.Join(t.TempDir(), "claude"))
+				if tc.at != "" {
+					want = paths.Home + "/" + tc.at
+				}
+				for _, when := range []string{"before", "after"} {
+					at, side, err := claudeStateAt(t.Context(), box, paths)
+					if err != nil || side != tc.side || at != want {
+						t.Errorf("%s the script the state is %q, on side %v (%v), want %q on %v", when, at, side, err, want, tc.side)
+					}
+					if tc.side == homeUnknown {
+						return // no run starts there
+					}
+					dirs, _ := claudeSettled(t, argv, paths, true)
+					if reads := dirs[strings.LastIndex(dirs, "|")+1:]; want != "" && reads != want {
+						t.Errorf("the run reads %s, and its servers go into %s", reads, want)
+					}
+				}
+			})
+		})
+	}
+}
