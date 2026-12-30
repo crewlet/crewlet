@@ -107,6 +107,7 @@ func TestASetThatIsRenewedNoLongerEndsAtItsLook(t *testing.T) {
 func TestWhatIsSetAsideEndsAtTheLook(t *testing.T) {
 	t.Parallel()
 	m, own, storeDir, msgs := wholeSince(t, nil)
+	inDoubt(t, m)
 	goesOn(t, filepath.Join(msgs, "2.blk"), " and a removal")
 	if err := os.Remove(filepath.Join(msgs, "2.blk")); err != nil {
 		t.Fatal(err)
@@ -328,6 +329,7 @@ func TestMessagesThatWentWithoutTheirBlockAreKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		looks(t, m, own, nil, next) // By now the set has three.
+		inDoubt(t, m)
 		goesOn(t, filepath.Join(msgs, "3.blk"), " and a removal")
 		at := next.Add(lookEvery)
 		now := func(x *streamCopy) { x.msgs, x.first, x.last = c.msgs, c.first, c.last }

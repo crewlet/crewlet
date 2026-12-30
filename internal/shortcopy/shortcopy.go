@@ -720,6 +720,10 @@ type record struct {
 	names   names
 	runs    map[peerID]run
 	differs map[pair]difference
+	// parted is the copies that a look found to differ from this member's, until it is over, and strayed the streams of which one may
+	// have lost messages since all were last whole ([record.parts]).
+	parted  map[pair]parting
+	strayed map[string]bool
 	handed  map[pair]handed
 	// asks is how often a stream's election may still ask again, and lagged the streams of which another
 	// member was, since everyone was last asked, for lagging behind.
@@ -987,7 +991,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]bool{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -1036,6 +1040,11 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 				r.weighAnew(stream)
 			}
 			continue
+		}
+		if v.missing > 0 {
+			r.parts(p, r.self, now)
+		} else if beside(theirs, mine, r.before[stream]).missing > 0 {
+			r.parts(p, p.member, now)
 		}
 		if !v.unsure {
 			r.heard[p] = true
@@ -1347,6 +1356,8 @@ func (r *record) forget(own map[string]streamCopy) {
 // drop forgets what was found of the copies gone names.
 func (r *record) drop(gone func(stream string) bool) {
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.parted, func(p pair, _ parting) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.strayed, func(stream string, _ bool) bool { return gone(stream) })
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.judged, func(p pair, _ bool) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.mending, func(p pair, _ time.Time) bool { return gone(p.stream) })

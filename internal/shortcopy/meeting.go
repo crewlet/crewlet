@@ -69,8 +69,19 @@ func readersIn(info *server.JSInfo) map[string]string {
 //
 // UNDER THE SAME READERS: what a removed one leaves behind each member drops by itself, not by the log.
 func (c streamCopy) meets(other streamCopy) bool {
-	return c.group == other.group && c.place != place{} && c.place == other.place && c.readers != "" && c.readers == other.readers &&
-		c.msgs == other.msgs && c.first == other.first && c.last == other.last
+	return c.level(other) && c.msgs == other.msgs && c.first == other.first && c.last == other.last
+}
+
+// level is whether both were counted behind the same entry, so that they are alike or one lacks something. A mailbox's under the
+// same readers.
+func (c streamCopy) level(other streamCopy) bool {
+	return c.group == other.group && c.place != place{} && c.place == other.place && (!c.dropsOnAcks || c.readers != "" && c.readers == other.readers)
+}
+
+// alike is whether they are level and neither lacks anything. WHERE A STREAM'S MESSAGES EXPIRE each member drops them by its
+// own clock, not by the log, so there two may differ by those ([judge]).
+func (c streamCopy) alike(other streamCopy) bool {
+	return c.meets(other) || c.level(other) && !c.dropsOnAcks && c.keepsFor > 0 && judge(c, other).whole() && judge(other, c).whole()
 }
 
 // doubt is how little member's copy of stream may be trusted to be whole: not at all where it was found short, and less
@@ -243,11 +254,12 @@ func (r *record) lacks(stream string, member peerID) bool {
 	return r.told(pair{stream, member}) == copyLacking
 }
 
-// asksPlaces is the raft groups of the mailboxes for which member's answer is one of the two that a closer look now
-// compares.
+// asksPlaces is the raft groups of the streams for which member's answer is one of the two that a closer look now
+// compares: the mailboxes, and what a look found to differ.
 func (r *record) asksPlaces(member peerID, now time.Time) (groups []string) {
 	for stream, members := range r.groups {
-		if mine := r.own[stream]; !slices.Contains(members, member) || !mine.dropsOnAcks || mine.group == "" {
+		mine := r.own[stream]
+		if _, parted := r.parted[pair{stream, member}]; !slices.Contains(members, member) || !mine.dropsOnAcks && !parted || mine.group == "" {
 			continue
 		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) {
 			groups = append(groups, mine.group)

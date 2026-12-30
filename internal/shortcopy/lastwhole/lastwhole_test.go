@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -338,7 +339,7 @@ func TestASetOutlastsItsNote(t *testing.T) {
 	s.renew(s.open(), Copy{Group: "G", At: noon})
 	s.must(os.WriteFile(filepath.Join(s.dir, Dir, noteFile), []byte("{"), 0o600))
 	sets, err := Open(s.dir)
-	if c, kept := sets.Of("S"); err == nil || !kept || c != (Copy{}) {
+	if c, kept := sets.Of("S"); err == nil || !kept || !reflect.DeepEqual(c, Copy{}) {
 		t.Errorf("read as %+v, kept %v (%v), want a set that nothing is known of, and an error", c, kept, err)
 	}
 	s.wantsAnyway(sets, map[string]string{"1.blk": "one"})
@@ -349,5 +350,49 @@ func (s store) wantsAnyway(sets *Sets, want map[string]string) {
 	names, _, err := BlocksIn(sets.Blocks("S"))
 	if err != nil || len(names) != len(want) {
 		s.t.Errorf("the set holds %q (%v), want %q", names, err, want)
+	}
+}
+
+// A DOUBT STAYS UNTIL THE SET IS RENEWED, also through a restart, and WHAT WAS HEARD IS WRITTEN ONCE, not at each look every few seconds.
+//
+// Mutation: go by the last word; write no doubt that comes alone; or write at each look.
+func TestWhatWasHeardSinceIsWrittenOnceAndStays(t *testing.T) {
+	t.Parallel()
+	s := newStore(t, map[string]string{"1.blk": "one"})
+	s.renew(s.open(), Copy{Group: "G", At: noon, Runs: map[string]string{"a": "a1", "b": "b1"}})
+	sets, note := s.open(), filepath.Join(s.dir, Dir, noteFile)
+	sets.Follow("another", map[string]string{"a": "a1"}, true)
+	restarted := map[string]string{"a": "a1", "b": "b2"}
+	for _, c := range []struct {
+		heard         string
+		runs          map[string]string
+		doubt         bool
+		writes, stays bool
+	}{
+		{"nothing new", map[string]string{"a": "a1", "b": "b1"}, false, false, false},
+		{"a restart", restarted, false, true, false},
+		{"a doubt", restarted, true, true, true},
+		{"the same doubt", restarted, true, false, true},
+		{"none any more", restarted, false, false, true},
+	} {
+		before, err := os.Stat(note)
+		s.must(err)
+		sets.Follow("S", c.runs, c.doubt)
+		s.must(sets.Note())
+		after, err := os.Stat(note)
+		s.must(err)
+		if writes := !os.SameFile(before, after); writes != c.writes {
+			t.Errorf("%s: the note is written %t, want %t", c.heard, writes, c.writes)
+		}
+		if of, _ := s.open().Of("S"); of.Doubt != c.stays || !maps.Equal(of.Runs, c.runs) {
+			t.Errorf("%s: the next run reads %+v, want these runs and a doubt %t", c.heard, of, c.stays)
+		}
+	}
+	if of, kept := s.open().Of("another"); kept {
+		t.Errorf("a stream without a set has got the note %+v", of)
+	}
+	s.renew(sets, Copy{Group: "G", At: noon.Add(time.Minute), Runs: restarted})
+	if of, _ := s.open().Of("S"); of.Doubt {
+		t.Error("the renewed set is in doubt still")
 	}
 }

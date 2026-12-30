@@ -38,6 +38,15 @@
 // is so for ([Sets.Gone]) and judges why, or keeps them elsewhere first (internal/shortcopy). A message
 // can go while its block stays, which the counts alone tell ([Copy.Dropped]).
 //
+// AFTER AN ORDINARY RESTART THERE IS NOTHING TO JUDGE. A copy gets short by a crash, by a file lost, by a store that isn't the one it
+// was, or by a leader that is short itself, which takes one of the others first. So a set notes the run of each member's server, which
+// says after which run's clean stop it began, and is IN DOUBT from the first sign of such a loss until it is renewed ([Copy.Doubt]).
+// With none, whoever led had a whole copy, and what the others dropped was read, replaced or expired.
+//
+// TWO COUNTS THAT DIFFER ARE SUCH A SIGN, however soon they are alike again: once the short member leads, the others drop what it lacks.
+// Whole copies in use differ too, at up to one look in ten, so both are counted again until that was behind one entry of their log, and it is
+// a sign unless they are alike there, and the one that held fewer didn't begin to lead before (internal/shortcopy, record.parts).
+//
 // On a node that started alone no look finds that, and all goes after three days from the first such start
 // (internal/shortcopy), or sooner for want of room. The days begin anew once the node was down for more than an
 // hour, as those of a refilled copy's old blocks do: one that is off every night keeps all until the room is needed.
@@ -105,6 +114,10 @@ type Copy struct {
 	Leader string    `json:"leader"`
 	Server string    `json:"server"`
 	Led    time.Time `json:"led"`
+	// Runs is each member's server, by the id of its start: the one at that look, or one that began since after the clean stop of the
+	// one before, as far as this member heard. Doubt is whether a copy may have lost messages since for all that is known.
+	Runs  map[string]string `json:"runs"`
+	Doubt bool              `json:"doubt,omitempty"`
 	// Messages is how many it held, from the sequence First to Last.
 	Messages uint64 `json:"messages"`
 	First    uint64 `json:"first"`
@@ -459,6 +472,17 @@ func (s *Sets) Regroup(stream, group string) {
 		c.Group = group
 		s.of[stream], s.noted = c, false
 	}
+}
+
+// Follow notes on stream's set who runs each member now, and whether that leaves it in doubt ([Copy.Doubt]), which it stays until
+// it is renewed.
+func (s *Sets) Follow(stream string, runs map[string]string, doubt bool) {
+	c, kept := s.of[stream]
+	if !kept || (c.Doubt || !doubt) && maps.Equal(c.Runs, runs) {
+		return
+	}
+	c.Runs, c.Doubt = runs, c.Doubt || doubt
+	s.of[stream], s.noted = c, false
 }
 
 // GiveUp removes all blocks of stream's set, which lacks them until it is renewed ([Copy.Lacks]). c is what it is to be of

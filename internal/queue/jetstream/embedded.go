@@ -969,10 +969,10 @@ func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, cluste
 		return err
 	}
 	defer guest.Close()
-	clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+	last := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
 		return joinToAsk(ctx, cfg, guest)
 	})
-	shortcopy.Begun(opts.Metadata, clean, time.Now())
+	shortcopy.Begun(opts.Metadata, last, time.Now())
 	return nil
 }
 
@@ -1053,7 +1053,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 			return nil, err
 		}
 	} else if scratch != "" {
-		shortcopy.Begun(opts.Metadata, true, time.Now()) // Its store is new.
+		shortcopy.Begun(opts.Metadata, shortcopy.Ended{Clean: true}, time.Now()) // Its store is new.
 	}
 
 	// The death is made before what can declare it: the logger and a leaf's

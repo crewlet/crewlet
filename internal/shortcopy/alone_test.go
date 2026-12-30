@@ -201,6 +201,7 @@ func TestANodeBackInItsFleetGoesOnWithItsSets(t *testing.T) {
 	if got := inside(t, filepath.Join(storeDir, lastwhole.Dir, "S", blocksDir)); !slices.Equal(got, []string{"1.blk", "2.blk"}) {
 		t.Fatalf("back in its fleet it starts with %q of the set, want both blocks", got)
 	}
+	m.w.record.runs[m.w.record.self] = run{server: "a3"} // After the one alone, of which no list tells.
 	back := menderOf(m.w.record, storeDir)
 	back.w.ns, back.ends = m.w.ns, before(200)
 	back.w.LeaveFree(func() (int64, error) { return 0, nil })

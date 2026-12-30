@@ -274,6 +274,7 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 	k.open(w.storeDir)
 	errs := []error{m.followsStreams(ctx, own, now)}
 	w.mu.Lock()
+	w.marks(now)
 	all := w.record.allWhole(own, k, m.ends, now)
 	w.mu.Unlock()
 	errs = append(errs, m.makesRoom(all, own, now), m.settles(all, now))
@@ -311,18 +312,136 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 			k.letters[stream] = *is.letters
 		}
 	}
-	err := errors.Join(append(errs, k.sets.Note())...)
-	if err != nil && !k.failed {
-		log.Warn("whole_copies_unkept", "error", err, "detail", "the blocks of this member's whole copies get no second name, so a copy "+
-			"that is cut down to a short one's leaves nothing behind; tried again in a few seconds")
-	}
-	k.failed = err != nil
+	k.says(errors.Join(append(errs, k.sets.Note())...))
 	if untold.Streams > 0 {
 		log.Info("whole_copies_set_aside", "streams", untold.Streams, "bytes", untold.Bytes, "dir", filepath.Join(w.storeDir, AsideDir),
 			"detail", "the broker dropped messages of these streams while a member was away or another one began to lead, and nobody can tell "+
 				"whether all of them were read or replaced. The blocks that held them stay until every copy has been whole for three days")
 	}
 	m.counts(now)
+}
+
+// marks notes on each set what this member heard since it was renewed after which a copy may have lost messages, though the next
+// looks find all alike ([lastwhole.Copy.Doubt]). w.mu is held.
+//
+//   - A START AFTER ANYTHING BUT THE CLEAN STOP OF THE RUN KNOWN HERE: a crash, a block file gone, a new store or an older one put
+//     back, or a run in between that this member didn't hear of.
+//   - A MEMBER THAT ANSWERS AGAIN on the run it had, so it or this one was cut off.
+//   - TWO COPIES THAT DIFFER, for however short a time ([record.parts]).
+func (w *Watch) marks(now time.Time) {
+	k, r := &w.wholes, w.record
+	r.givesUp(now)
+	for _, stream := range k.sets.Streams() {
+		of, _ := k.sets.Of(stream)
+		runs, doubt := maps.Clone(of.Runs), r.strayed[stream] || r.saysShort(stream) && !r.looksOn(stream)
+		for member, run := range of.Runs {
+			is, said := r.runs[peerID(member)], r.said[peerID(member)]
+			if is.server == "" || peerID(member) != r.self && said.server != is.server {
+				continue // Not heard yet.
+			}
+			doubt = doubt || run != is.server && (run != is.after || is.differed(stream)) || said.since.After(said.came) && said.since.After(k.at[stream])
+			runs[member] = is.server
+		}
+		k.sets.Follow(stream, runs, doubt)
+	}
+}
+
+// marksLast is that for what came since the last look, on a member that stops: the next run knows nothing of it.
+func (w *Watch) marksLast() {
+	if w.storeDir == "" {
+		return
+	}
+	w.wholes.open(w.storeDir)
+	w.mu.Lock()
+	w.marks(time.Now())
+	w.mu.Unlock()
+	w.wholes.says(w.wholes.sets.Note())
+}
+
+// parting is two copies of a stream that differed at a look, this member's and another's, until both are counted behind one entry: since
+// when, the other member's run, which of the two held fewer, and how often they differed there too.
+type parting struct {
+	at     time.Time
+	server string
+	fewer  []peerID
+	apart  int
+}
+
+// readsApart is how often a mailbox's copies differ behind one entry before one of them lacks letters. WHAT WAS READ GOES BY THE LOGS OF
+// ITS READERS, not by the mailbox's, so one member may still have a letter there: measured on whole copies at 33 letters a second, at 9
+// of 158 such counts, by one letter each time. Three in a row, a quarter of a second apart, are one in five thousand.
+const readsApart = 3
+
+// parts notes that p's copy and this member's differ, and that member holds fewer. THAT SAYS NOTHING YET while the stream is written or
+// read, since one member drops a message a moment before the other does: measured on whole copies at 33 letters a second, one look
+// in ten, and one in 850 on a bucket. So the look goes on ([record.itself]) until both were counted behind the same entry of their
+// log, where they are alike or one lacks something.
+func (r *record) parts(p pair, member peerID, now time.Time) {
+	d, open := r.parted[p]
+	if !open {
+		d.at, d.server = now, r.said[p.member].server
+	}
+	d.fewer = append(d.fewer, member)
+	r.parted[p] = d
+}
+
+// strays ends that look at p's copy with one of the two in doubt: whoever leads steps over what its member's copy lacks, and once the
+// others dropped that too no look tells it.
+func (r *record) strays(p pair) {
+	r.strayed[p.stream] = true
+	delete(r.parted, p)
+}
+
+// levels ends it where the two were counted behind one entry, of a mailbox where they were alike or differed [readsApart] times. WHAT
+// ONE LOOK SAID OF ANY OTHER STREAM goes with it, which says short at once where a mailbox's has to stand ([record.fullest]).
+func (r *record) levels(p pair, alike bool, now time.Time) {
+	d, open := r.parted[p]
+	switch d.apart++; {
+	case !open:
+		return
+	case d.server != r.said[p.member].server, !alike && (!r.mailbox(p) || d.apart == readsApart):
+		r.strays(p)
+		return
+	case !alike:
+		r.parted[p] = d
+		return
+	}
+	delete(r.parted, p)
+	if !r.own[p.stream].dropsOnAcks && r.mends(p, false, now) {
+		delete(r.differs, p)
+		if r.told(p) == copyLacking && !r.runs[p.member].crashed {
+			r.weighed(p, copyWhole, lack{})
+		}
+	}
+}
+
+// levelling is whether that look at p's copy goes on still.
+func (r *record) levelling(p pair, now time.Time) bool {
+	d, open := r.parted[p]
+	return open && now.Sub(d.at) < closeFor
+}
+
+// leads has two copies of stream strayed where member, which held fewer, begins to lead it or a reader before that look is over.
+func (r *record) leads(stream string, member peerID) {
+	for p, d := range r.parted {
+		if p.stream == stream && slices.Contains(d.fewer, member) {
+			r.strays(p)
+		}
+	}
+}
+
+// givesUp ends every such look that goes on for longer than it may, as where the stream is too busy. Nothing can tell any more.
+func (r *record) givesUp(now time.Time) {
+	for p, d := range r.parted {
+		if now.Sub(d.at) > closeFor+closeGap {
+			r.strays(p)
+		}
+	}
+}
+
+// looksOn is whether such a look at stream goes on.
+func (r *record) looksOn(stream string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.parted)), func(p pair) bool { return p.stream == stream })
 }
 
 // looksAtNone is what is left to do for the sets where the server doesn't tell of its streams, as once it has switched them off:
@@ -336,6 +455,15 @@ func (m *mender) settlesByFiles(now time.Time) error {
 	k := &m.w.wholes
 	k.open(m.w.storeDir)
 	return errors.Join(m.makesRoom(nil, nil, now), m.settles(nil, now), k.sets.Note())
+}
+
+// says logs once that the sets couldn't be renewed, or their note not written.
+func (k *wholes) says(err error) {
+	if err != nil && !k.failed {
+		logging.Get("shortcopy").Warn("whole_copies_unkept", "error", err, "detail", "the blocks of this member's whole copies get no second name, "+
+			"or it isn't noted what they are of, so a copy that is cut down to a short one's may leave nothing behind; tried again in a few seconds")
+	}
+	k.failed = err != nil
 }
 
 // unreadWholes says once that such a look failed.
@@ -451,7 +579,7 @@ func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now t
 			continue
 		}
 		leader, _ := leading(r.copiesOf(stream, own, now))
-		if state != groupWhole || held && !r.staysWhole(stream, leader.members) {
+		if state != groupWhole || held && !r.staysWhole(stream, leader.members) || r.looksOn(stream) {
 			continue
 		}
 		runs := r.runsOf(leader.members)
@@ -468,7 +596,11 @@ func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now t
 			mine = leader
 		}
 		c := wholeCopy{members: leader.members, runs: runs, held: held, replaces: leader.replaces, Copy: lastwhole.Copy{Group: leader.group, Created: mine.created, At: now.UTC(),
-			Leader: string(leader.member), Server: leader.server, Led: leader.ledSince, Messages: mine.msgs, First: mine.first, Last: mine.last}}
+			Runs: map[string]string{}, Leader: string(leader.member), Server: leader.server, Led: leader.ledSince, Messages: mine.msgs, First: mine.first, Last: mine.last}}
+		for member, run := range runs {
+			c.Runs[string(member)] = run.server
+		}
+		delete(r.strayed, stream)
 		if leader.dropsOnAcks {
 			c.letters = &letters{starts: map[peerID]string{}}
 			for member, of := range r.copiesOf(stream, own, now) {
@@ -494,7 +626,9 @@ func (r *record) saysShort(stream string) bool {
 func (r *record) runsOf(members []peerID) map[peerID]heardRun {
 	out := map[peerID]heardRun{}
 	for _, member := range members {
-		out[member] = heardRun{server: r.said[member].server, since: r.said[member].since}
+		if out[member] = (heardRun{server: r.said[member].server, since: r.said[member].since}); member == r.self {
+			out[member] = heardRun{server: r.runs[member].server}
+		}
 	}
 	return out
 }
@@ -513,6 +647,8 @@ func (r *record) staysWhole(stream string, members []peerID) bool {
 // they are is, without a look at what the blocks held.
 //
 //   - ANOTHER STREAM OF THAT NAME: somebody deleted this one, or put a backup in its place.
+//   - NO COPY IN DOUBT SINCE THEN, and the members it had ([Watch.marks]): whoever led had a whole copy, so what it had the others
+//     drop was read, replaced, expired or over a limit.
 //   - THE SAME LEADER SINCE BEFORE THEN ([lastwhole.Copy.SameLead]): its copy was whole, so what it dropped had expired,
 //     was replaced or was over a limit.
 //   - A MAILBOX'S LETTERS are dropped by whoever leads the consumers, each of which steps over what its member's
@@ -523,6 +659,9 @@ func (k *wholes) accounted(stream string, was lastwhole.Copy, is wholeCopy) bool
 		return false // Of what, nobody noted.
 	}
 	if (streamCopy{group: is.Group, created: is.Created}).remade(was.Group, was.Created) {
+		return true
+	}
+	if !was.Doubt && maps.Equal(was.Runs, is.Runs) {
 		return true
 	}
 	if is.letters == nil {

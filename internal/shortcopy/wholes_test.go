@@ -29,6 +29,8 @@ type reads struct {
 	leaders map[string]string
 }
 
+func (reads) Name() string { return "a" }
+
 func (r reads) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	s := server.StreamDetail{Name: "S"}
 	for name, leads := range r.leaders {
@@ -55,6 +57,7 @@ func wholeSince(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string
 	first := noon.Add(-lookEvery)
 	r, own := threeCopies(of("a"), b, of("c"), first)
 	m = menderOf(r, storeDir)
+	r.runs[r.self] = run{server: "a1"}
 	m.w.ns = reads{leaders: map[string]string{"r": "b"}}
 	m.w.LeaveFree(func() (int64, error) { return 0, nil })
 	m.ends = before(200)
@@ -90,7 +93,18 @@ func ledBy(name, server string, since time.Time) func(member string, said *repor
 	}
 }
 
-// hears has every other member of m's report again at now, as change leaves it.
+// inDoubt marks the set of S as one of which a copy may have lost messages since.
+func inDoubt(t *testing.T, m *mender) {
+	t.Helper()
+	of, kept := m.w.wholes.sets.Of("S")
+	if !kept {
+		t.Fatal("premise: there is no set")
+	}
+	m.w.wholes.sets.Follow("S", of.Runs, true)
+}
+
+// hears has every other member of m's report again at now, as change leaves it. One on another start says of no clean stop before
+// that, unless its run is there already.
 func hears(m *mender, now time.Time, change func(member string, said *report)) {
 	for _, name := range []string{"b", "c"} {
 		said := m.w.record.said[idOf(name)]
@@ -100,6 +114,9 @@ func hears(m *mender, now time.Time, change func(member string, said *report)) {
 		}
 		if c, holds := said.copies["S"]; holds {
 			said.server = c.server // One answer has both.
+		}
+		if m.w.record.runs[idOf(name)].server != said.server {
+			m.w.record.runs[idOf(name)] = run{server: said.server}
 		}
 		m.w.record.said[idOf(name)] = said
 	}
@@ -183,6 +200,8 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 //
 // Mutation: go by the leader's name alone, by its server's start alone, or by how long it has led; go by the group; take a
 // mailbox for a log; forget what a consumer's leader or a server's start was; or let every block go.
+//
+// ALL WITH A COPY IN DOUBT, for else nothing is ([TestAnOrdinaryRestartSetsNothingAside]).
 func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 	t.Parallel()
 	next, led := noon.Add(lookEvery), noon.Add(-time.Hour)
@@ -226,6 +245,7 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 		"a mailbox, by a run of this member that is new": {is: mailbox, kept: true, change: func(m *mender) { m.w.wholes = wholes{} }},
 	} {
 		m, own, storeDir, msgs := wholeSince(t, c.is)
+		inDoubt(t, m)
 		hears(m, next, nil)
 		if c.change != nil {
 			c.change(m)
@@ -273,6 +293,7 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 		},
 	} {
 		m, own, storeDir, msgs := wholeSince(t, nil)
+		inDoubt(t, m)
 		next := noon.Add(lookEvery)
 		hears(m, next, ledBy("c", "", next.Add(-time.Second)))
 		if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
@@ -658,6 +679,7 @@ func TestBlocksThatCantBeSetAsideStay(t *testing.T) {
 	next := noon.Add(lookEvery)
 	for name, inTheWay := range map[string]string{"none can": "", "the second part can't": filepath.Join("S", next.Add(time.Millisecond).Format("20060102T150405.000Z"), "file")} {
 		m, own, storeDir, msgs := wholeSince(t, nil)
+		inDoubt(t, m)
 		at := filepath.Join(storeDir, AsideDir, inTheWay)
 		if err := errors.Join(os.Remove(filepath.Join(msgs, "1.blk")), os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, nil, 0o600)); err != nil {
 			t.Fatal(err)
