@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -643,10 +644,10 @@ func TestASaveMadeFromAFileCutShortKeepsWhatThatHad(t *testing.T) {
 	}
 }
 
-// A TEXT THAT DOES NOT COUNT IS KEPT IN THE HOME WHERE ITS DIRECTORY TAKES NO NEW FILE, and named; where neither does,
-// NOTHING CHANGES, the answer saying which file stays and why: it stands nowhere else.
+// A TEXT THAT DOES NOT COUNT IS KEPT IN THE HOME WHERE ITS DIRECTORY TAKES NO NEW FILE of its name, and named; where neither does,
+// NOTHING CHANGES, the answer saying which file stays, why, and what would help: it stands nowhere else.
 //
-// Mutations, each red: answer as if it were kept; keep it in the home whatever failed; look nowhere but beside the file.
+// Mutations, each red: answer as if it were kept; go on for a closed directory alone; look nowhere but beside the file.
 func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("run the suite as a user of its own: nothing is closed to root")
@@ -665,7 +666,7 @@ func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
 		"a link's earlier save":      {now: first + "b = 1\n", over: "a = 3\nc = \n", later: "a = 4\nb = 1\n", kept: []string{"a = 3\nc = \n"}, code: exitSettingsOut},
 		"a save made from a half":    {own: long, now: "a = 1\nz = 1", over: "a = 1\nk = 2\nz = 1\n", kept: []string{"a = 1\nz = 1", long}, code: exitSettingsOver},
 	} {
-		for what, why := range map[string]string{"open": "", "closed": "permission denied", "open, the file's directory too": "file name too long"} {
+		for what, held := range map[string]bool{"open": false, "closed": true, "open, the file's directory too": false} {
 			t.Run(name+", the home "+what, func(t *testing.T) {
 				own := first
 				if tc.own != "" {
@@ -674,7 +675,7 @@ func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
 				ran := own + "b = 1\n"
 				dir := t.TempDir()
 				beside, home, records := dir+"/beside", dir+"/home", dir+"/records/copy"
-				file, held := beside+"/config.toml", home+"/copy"
+				file, copied := beside+"/config.toml", home+"/copy"
 				if strings.HasSuffix(what, "too") { // it takes a new file, but none of the name one is kept by
 					file = beside + "/" + strings.Repeat("c", 240)
 				}
@@ -702,12 +703,13 @@ func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
 				}
 				var stderr bytes.Buffer
 				code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", home, "-base", records, "-kept", records,
-					"-none", records + ".none", "-now", records + ".now", "-mine", held + settingsMine, "-file", file, "-say", file, "-out", records + ".out"}, nil, nil, nil, &stderr)
-				said, kept := stderr.String(), keptBy(t, held)
-				if why != "" {
+					"-none", records + ".none", "-now", records + ".now", "-mine", copied + settingsMine, "-file", file, "-say", file, "-out", records + ".out"}, nil, nil, nil, &stderr)
+				said, kept := stderr.String(), keptBy(t, copied)
+				if held {
 					if !once || code != exitSettingsHeld || len(kept) != 0 || readSettings(records+".out") != readSettings(dir+"/missing") ||
-						!strings.HasPrefix(said, "crewlet: "+file+" was not put back: "+beside+"/") || !strings.Contains(said, why) || strings.Count(said, "crewlet: ") != 1 {
-						t.Errorf("it answered %d, keeping %q and saying %q, want nothing changed, and the file and why", code, kept, said)
+						!strings.HasPrefix(said, "crewlet: "+file+" was not put back: "+beside+"/") || !strings.Contains(said, " and "+copied+settingsKept) ||
+						strings.Count(said, "(permission denied)") < 2 || !strings.Contains(said, "a directory that is there and takes a new file") || strings.Count(said, "crewlet: ") != 1 {
+						t.Errorf("it answered %d, keeping %q and saying %q, want nothing changed, and the file, why and what helps", code, kept, said)
 					}
 					return
 				}
@@ -723,6 +725,130 @@ func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A TEXT SAVED OVER A LINK IS KEPT BESIDE THAT, ELSE BESIDE THE SETTINGS FILE, ELSE IN THE HOME, whatever stands against each
+// place, and the next look names the same one. No directory is made for it.
+//
+// Mutations, each red: leave the settings file's own directory out; or the home; ask them in another order.
+func TestATextSavedOverALinkIsKeptAtTheFirstPlaceThatTakesIt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	const own, slip = "a = 1\n", "a = 3\nc = \n"
+	shut := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // a directory that takes no new file
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // the test's own directory
+	}
+	for name, c := range map[string]struct {
+		link   func(t *testing.T, dir string) // what becomes of the link's directory
+		closed bool                           // the settings file's takes no new file
+		want   string
+	}{
+		"beside the link": {func(*testing.T, string) {}, false, "link"},
+		"gone":            {func(t *testing.T, dir string) { drop(t, dir) }, false, "file"},
+		"a file in its place": {func(t *testing.T, dir string) {
+			drop(t, dir)
+			writeSettings(t, dir, "mine")
+		}, false, "file"},
+		"closed":                {shut, false, "file"},
+		"gone, the file's shut": {func(t *testing.T, dir string) { drop(t, dir) }, true, "home"},
+		"both closed":           {shut, true, "home"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			records := dir + "/records/copy"
+			places := map[string]string{"link": dir + "/link/config.toml", "file": dir + "/file/config.toml", "home": dir + "/home/copy"}
+			over := records + settingsRan + "/" + settingsOver + "1/"
+			for at, text := range map[string]string{records: own, records + ".now": own + "b = 1\n", records + settingsRan + "/from": own, records + settingsRan + "/launched": own + "b = 1\n",
+				over + "path": places["link"] + "\n", over + "text": slip, over + "launched": own + "b = 1\n", over + "from": own,
+				places["link"]: slip, places["file"]: own + "b = 1\n", places["home"]: own} {
+				writeSettings(t, at, text)
+			}
+			c.link(t, dir+"/link")
+			was, _ := os.Stat(dir + "/link")
+			if c.closed {
+				shut(t, dir+"/file")
+			}
+			for range 2 {
+				var stderr bytes.Buffer
+				code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir + "/home", "-base", records, "-kept", records,
+					"-none", records + ".none", "-now", records + ".now", "-mine", places["home"] + settingsMine, "-file", places["file"], "-say", places["file"], "-out", records + ".out"}, nil, nil, nil, &stderr)
+				said := stderr.String()
+				if !once || code != exitSettingsStood {
+					t.Fatalf("it answered %d saying %q, want %d", code, said, exitSettingsStood)
+				}
+				for place, at := range places {
+					kept := keptBy(t, at)
+					if place != c.want && len(kept) == 0 {
+						continue
+					}
+					if place != c.want || len(kept) != 1 || readSettings(kept[0]) != slip || !strings.Contains(said, kept[0]) || strings.Contains(said, "until this box is removed") != (place == "home") {
+						t.Errorf("by the %s are %q, want the text beside the %s alone, named; said %q", place, kept, c.want, said)
+					}
+				}
+			}
+			if is, _ := os.Stat(dir + "/link"); (is == nil) != (was == nil) || is != nil && is.IsDir() != was.IsDir() {
+				t.Error("a directory was made where theirs had gone")
+			}
+		})
+	}
+}
+
+// drop takes the directory at dir away.
+func drop(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A PLACE WITH NO ROOM ENDS THE SEARCH, though a later one would take the text, and what is said asks for room; any other failure goes on.
+//
+// Mutations, each red: go on past a full disk; past a full quota; stop at any failure.
+func TestATextWaitsForRoomWhereADiskIsFull(t *testing.T) {
+	const link, file, home = "/link/c.toml", "/file/c.toml", "/home/copy"
+	for name, c := range map[string]struct {
+		fails map[string]error
+		asked []string
+		kept  string
+		room  bool
+	}{
+		"the first full":              {map[string]error{link: syscall.ENOSPC}, []string{link}, "", true},
+		"the quota used up":           {map[string]error{link: syscall.EDQUOT}, []string{link}, "", true},
+		"the second full":             {map[string]error{link: syscall.ENOENT, file: syscall.ENOSPC}, []string{link, file}, "", true},
+		"an error nobody thought of":  {map[string]error{link: syscall.EIO, file: syscall.ENAMETOOLONG}, []string{link, file, home}, home, false},
+		"each failing, none for room": {map[string]error{link: syscall.ENOENT, file: syscall.EROFS, home: syscall.EACCES}, []string{link, file, home}, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			at, _, err := keeping{file, home}.place(link, []byte("text"), func(path string, _ []byte) (string, bool, error) {
+				asked = append(asked, path)
+				if c.fails[path] != nil { // as a write that failed says it, what it began not removed either
+					return path, false, errors.Join(&os.PathError{Op: "write", Path: path, Err: c.fails[path]}, &os.PathError{Op: "remove", Path: path, Err: syscall.EBUSY})
+				}
+				return path, false, nil
+			})
+			if at != c.kept || !slices.Equal(asked, c.asked) || (err == nil) != (c.kept != "") {
+				t.Fatalf("it is kept at %q, asked %q (%v), want %q, asked %q", at, asked, err, c.kept, c.asked)
+			}
+			if err == nil {
+				return
+			}
+			said := strings.Join((&unkept{file, link, err}).said(), "")
+			if strings.Contains(said, "Make room") != c.room || strings.Contains(said, "a directory that is there") == c.room {
+				t.Errorf("it says %q, want it to ask for room: %t", said, c.room)
+			}
+			for _, path := range asked {
+				if !strings.Contains(said, path+" ("+c.fails[path].Error()+")") {
+					t.Errorf("it says %q, want %s and why", said, path)
+				}
+			}
+		})
 	}
 }
 

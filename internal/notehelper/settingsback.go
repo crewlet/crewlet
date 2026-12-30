@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/crewlet/crewlet/internal/homesettings"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // What settings-back answers beside [exitDone], the held copy standing as it is: the
@@ -470,7 +471,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		if lacks := run.Short(whole, now, back.Text); len(lacks) > 0 {
 			aside, wholeErr := keep.text(f.file, run, whole, whole)
 			if wholeErr != nil {
-				none := &unkept{f.file, aside.at, f.file, wholeErr}
+				none := &unkept{f.file, f.file, wholeErr}
 				return exitSettingsHeld, none.said(), none
 			}
 			said[told] = strings.Replace(said[told], settingsGivenBack, fmt.Sprintf(
@@ -552,7 +553,7 @@ func unheard(keep keeping, run homesettings.Run, saves []overText, back homesett
 		}
 		aside, keptErr := keep.text(file, run, save.texts.Home, save.texts.Home)
 		if keptErr != nil {
-			none := &unkept{file, aside.at, file, keptErr}
+			none := &unkept{file, file, keptErr}
 			return none.said(), none
 		}
 		said = append(said, fmt.Sprintf("%s was saved from a text older than another change of the same, and counts: %s. %s with that other change is %s%s", save.name(), entriesNamed(before), file, aside.named, aside.starred))
@@ -601,11 +602,11 @@ func unheard(keep keeping, run homesettings.Run, saves []overText, back homesett
 	return said, nil
 }
 
-// unkept is a text of the file at path, not to be the settings file's, that has no place at: NOTHING IS TO CHANGE THEN, since it
+// unkept is a text of the file at path, not to be the settings file's, that has no place: NOTHING IS TO CHANGE THEN, since it
 // stands nowhere else, and the next look tries again.
 type unkept struct {
-	file, at, path string
-	err            error
+	file, path string
+	err        error
 }
 
 func (u *unkept) Error() string {
@@ -613,14 +614,41 @@ func (u *unkept) Error() string {
 }
 func (u *unkept) Unwrap() error { return u.err }
 
-// said is what to say of it.
+// said is what to say of it: where it was to be kept, why it is not, and what would help.
 func (u *unkept) said() []string {
-	why := u.err
-	if one, ok := errors.AsType[*os.PathError](why); ok {
-		why = one.Err
+	at, help := []words.Said{words.Said(u.err.Error())}, ""
+	if none, ok := errors.AsType[*noPlace](u.err); ok {
+		at, help = none.said(), ". It is kept once one of those is in a directory that is there and takes a new file"
+		if none.full() {
+			help = ". Make room on that disk, or in your quota"
+		}
 	}
-	return []string{fmt.Sprintf("%s was not put back: %s, where what was saved at %s is to be kept, could not be written (%v), so it stays as it is and is looked at again. Look whether the disk is full, or that directory takes no new file", u.file, u.at, u.path, why)}
+	return []string{fmt.Sprintf("%s was not put back: %s, where what was saved at %s is to be kept, could not be written, so it stays as it is and is looked at again%s", u.file, words.And(at), u.path, help)}
 }
+
+// noPlace is each place a text was to be kept at, in their order, and why it is not there.
+type noPlace struct{ tried []error }
+
+func (n *noPlace) Error() string   { return words.And(n.said()) }
+func (n *noPlace) Unwrap() []error { return n.tried }
+
+// full is whether the last one had no room.
+func (n *noPlace) full() bool { return noRoom(n.tried[len(n.tried)-1]) }
+
+func (n *noPlace) said() (at []words.Said) {
+	for _, err := range n.tried {
+		one, ok := errors.AsType[*os.PathError](err)
+		if !ok {
+			at = append(at, words.Said(err.Error()))
+			continue
+		}
+		at = append(at, words.Said(fmt.Sprintf("%s (%v)", one.Path, one.Err)))
+	}
+	return at
+}
+
+// noRoom is whether err is a disk's, or a quota's, that is full.
+func noRoom(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 
 // lacking is what to say of what one of saves changed, back has, and one nearer the home's path lacks, or has as it was: SOMEBODY MAY
 // HAVE SET IT BACK THERE, which looks the same as a save from an older text, so it stays.
@@ -989,7 +1017,7 @@ func (k keeping) save(save overText, run homesettings.Run, say string) ([]string
 	}
 	aside, err := k.text(k.file, run, save.texts.Now, homesettings.Text{Bytes: text, Exists: true})
 	if err != nil {
-		none := &unkept{k.file, aside.at, save.path, err}
+		none := &unkept{k.file, save.path, err}
 		return none.said(), none
 	}
 	return []string{say + ". What " + save.path + " had is " + aside.named + settingsLess + aside.starred}, nil
@@ -1008,17 +1036,16 @@ func (k keeping) asItStands(path string, run homesettings.Run, t homesettings.Te
 	aside, err := k.text(path, run, t.Now, homesettings.Text{Bytes: text, Exists: true})
 	switch {
 	case err != nil:
-		return "", &unkept{k.file, aside.at, path, err}
+		return "", &unkept{k.file, path, err}
 	case aside.before:
 		return why + ". What stood there is " + aside.named + aside.starred, nil
 	}
 	return why + ". What stood there is " + aside.named + settingsLess + aside.starred, nil
 }
 
-// keeping is where a text of the settings file that is not to be its own is kept: beside it, or, WHERE THAT DIRECTORY TAKES NO NEW
-// FILE, beside home, the run's own copy in the box's home, as the put-back does with a file of such a directory itself. The
-// file's own directory, closed during the run, never gets here: the put-back's lock beside the file fails first. That of a
-// link a file was saved over does.
+// keeping is where a text of the settings file that is not to be its own is kept ([keeping.place]): file is that file, home the
+// run's own copy of it in the box's home. The file's own directory, closed during the run, never gets here: the put-back's lock
+// beside the file fails first.
 type keeping struct{ file, home string }
 
 // asideText is a text kept: where, that place as it is said, whether it stood there already, and what to say of values starred out.
@@ -1033,7 +1060,7 @@ type asideText struct {
 func (k keeping) text(path string, run homesettings.Run, was, text homesettings.Text) (asideText, error) {
 	kept, some, err := run.Starred(was, text, run.Unplaced)
 	if err != nil {
-		return asideText{at: path + settingsKept}, err
+		return asideText{}, err
 	}
 	aside := asideText{text: kept.Bytes}
 	if some {
@@ -1042,17 +1069,35 @@ func (k keeping) text(path string, run homesettings.Run, was, text homesettings.
 			aside.starred = ", every value starred out and the names alone left, yours too, as it does not read and nothing tells whose they are"
 		}
 	}
-	aside.at, aside.before, err = setAside(path, kept.Bytes)
-	aside.named = aside.at
-	if k.home == "" || !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
+	at, before, err := k.place(path, kept.Bytes, setAside)
+	if err != nil {
 		return aside, err
 	}
-	spare, had, spareErr := setAside(k.home, kept.Bytes)
-	if spareErr != nil {
-		return aside, err
+	if aside.at, aside.named, aside.before = at, at, before; k.home != "" && strings.HasPrefix(at, k.home+settingsKept) {
+		aside.named += ", until this box is removed"
 	}
-	aside.at, aside.named, aside.before = spare, spare+", until this box is removed", had
 	return aside, nil
+}
+
+// place has text kept beside path, else beside the settings file, else beside the run's copy in the box's home: WHATEVER FAILS AT ONE,
+// THE NEXT IS TRIED, since a directory that is gone, or closed, stays so and would hold the file for good. It is never made again.
+// ALONE A PLACE WITH NO ROOM ENDS IT, though a later one may have some: room comes back by itself, and what the box's home keeps goes
+// with the box.
+func (k keeping) place(path string, text []byte, keep func(path string, text []byte) (string, bool, error)) (string, bool, error) {
+	none := &noPlace{}
+	for i, beside := range []string{path, k.file, k.home} {
+		if beside == "" || i == 1 && beside == path {
+			continue
+		}
+		at, before, err := keep(beside, text)
+		if err == nil {
+			return at, before, nil
+		}
+		if none.tried = append(none.tried, err); noRoom(err) {
+			break
+		}
+	}
+	return "", false, none
 }
 
 // setAside keeps text beside path, for its owner alone, at one place however often it is asked: before says it was there.

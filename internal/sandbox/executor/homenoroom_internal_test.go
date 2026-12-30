@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -144,5 +145,90 @@ func TestAChangedTextInAClosedDirectoryIsKeptInTheHomeOrLeft(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A LINK A FILE WAS SAVED OVER, ITS DIRECTORY GONE SINCE, HOLDS NO RUN UP, nor a home that shares the settings file: a text that no
+// longer reads is kept beside that file then, named, the file given back, and nothing made where the directory was.
+//
+// Mutation, red: look for a place beside the link's path and in the box's home alone.
+func TestASaveOverALinkWhoseDirectoryIsGoneStopsNoRun(t *testing.T) {
+	t.Parallel()
+	helper := hostNoteHelper(t)
+	const own, theirs = "a = 1\n", "a = 5\nb = \n"
+	const server = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%d123456789abcdef.c2VhdA\"\n"
+	for name, c := range map[string]struct {
+		goes  func(h *placedHome, dir string)
+		early bool // the third run starts before the second ends
+	}{
+		"gone":                            {goes: func(h *placedHome, dir string) { h.do(os.RemoveAll(dir)) }},
+		"gone, another run starting":      {goes: func(h *placedHome, dir string) { h.do(os.RemoveAll(dir)) }, early: true},
+		"gone with what it lay in":        {goes: func(h *placedHome, dir string) { h.do(os.RemoveAll(filepath.Dir(dir))) }},
+		"a file in the directory's place": {goes: func(h *placedHome, dir string) { h.do(os.RemoveAll(dir)); putAt(h.t, dir, "mine\n") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+				putAt(t, h.target, own)
+				program := t.TempDir() + "/helper"
+				writeHostProgram(t, program, helper, 0o700)
+				var runs [3]homeSettings
+				for i := range runs {
+					box := fmt.Sprintf("box%d", i)
+					h.live = fmt.Sprintf("%s/home%d/.tool/config.toml", root, i)
+					linkTo(t, h.target, h.live)
+					runs[i] = h.settingsOf(box, root+"/holds/"+box+"/config.toml")
+					runs[i].harness, runs[i].helper = "codex", program
+				}
+				said := "" // by every step from the directory's going on
+				does := func(cmd, what string, i int) {
+					code, words := h.runs(cmd)
+					if said += words; code != 0 {
+						t.Fatalf("the %s of run %d exited %d saying %q", what, i+1, code, words)
+					}
+				}
+				starts := func(i int) {
+					s, p := runs[i], Paths{Home: root + "/" + runs[i].box, Box: runs[i].box}
+					does(holdHomeShell(s.live, s.held, s.box, s.settle()), "hold", i)
+					putAt(t, p.LaunchedSettings(), own+fmt.Sprintf(server, i))
+					does(launchedStands(s, p)+"ownhome", "launch", i)
+				}
+				ends := func(i int) { does(runs[i].putBack(), "end", i) }
+				starts(0)
+				starts(1)
+				h.savedOver(runs[0].live, theirs+fmt.Sprintf(server, 0))
+				ends(0)
+				dir := filepath.Dir(runs[0].live)
+				c.goes(h, dir)
+				was, _ := os.Stat(dir)
+				said = ""
+				if c.early {
+					starts(2)
+				}
+				ends(1)
+				if !c.early {
+					if readAt(h.target) != own {
+						t.Fatalf("with no run left the file reads %q, want their own; said %q", readAt(h.target), said)
+					}
+					starts(2)
+				}
+				ends(2)
+				if readAt(h.target) != own {
+					t.Errorf("the file reads %q, want their own; said %q", readAt(h.target), said)
+				}
+				beside, err := filepath.Glob(h.target + heldAside + "-*")
+				if h.do(err); len(beside) != 1 || !strings.HasPrefix(readAt(beside[0]), theirs) || strings.Contains(readAt(beside[0]), "0123456789") || !strings.Contains(said, beside[0]) {
+					t.Errorf("beside the file are %q, want theirs without the run's token, named; said %q", beside, said)
+				}
+				if is, _ := os.Stat(dir); (is == nil) != (was == nil) || is != nil && is.IsDir() {
+					t.Errorf("a directory was made where theirs had gone")
+				}
+			})
+		})
 	}
 }
