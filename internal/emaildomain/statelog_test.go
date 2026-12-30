@@ -29,6 +29,8 @@ func TestTheEmailDomainIsACertifiedDomain(t *testing.T) {
 			Applier: emaildomain.NewApplier(nil),
 			Record:  emaildomain.Record{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the tables ship in the replicated estate's own migration.
 			Encode:        encodeSuiteRecord,
 			Carrying:      carryingSuiteRecord,

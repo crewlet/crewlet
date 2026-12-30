@@ -37,16 +37,18 @@ import { href } from "~/app/router.tsx";
 import { DatabaseGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { RelatedRow } from "~/app/frame/RelatedRow.tsx";
+import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { FLEET_POLL_MS } from "./useFleet.ts";
 
-import { fmtBytes, fmtCount, fmtSetting, plural, tsKey } from "~/lib/format.ts";
+import { fmtBytes, fmtCount, fmtDate, fmtSetting, plural, tsKey } from "~/lib/format.ts";
 import {
   OBJECT_AUDIT_INTERVAL_SECONDS,
   OBJECT_COLLECT_INTERVAL_SECONDS,
 } from "~/contract/fleet.ts";
+import { backendSummary, BROKER } from "~/lib/fleetFiles.ts";
 import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 import type {
@@ -54,26 +56,9 @@ import type {
   ObjectAudit,
   ObjectCollect,
   ObjectFindings,
+  ObjectsHeld,
   ReportedObjects,
 } from "~/protocol/index.ts";
-
-/** The store that is a bucket of the fleet's own broker. */
-const BROKER = "nats";
-
-/**
- * The store, in words: the fleet's own bucket, or the S3 bucket the identity
- * names.
- */
-export function backendSummary(backend: string): string {
-  // REPLICATED LIKE THE STREAM: the bucket is a stream of the fleet's broker,
-  // kept in as many copies as every other one (`stream.replicas`). Named by
-  // what it does for the reader, never by the broker it is built on; the key
-  // that sets it is behind the row's copy control.
-  if (backend === BROKER) return "Inside the fleet, copied like the rest of its data";
-  if (backend.startsWith("s3:")) return `S3 bucket ${backend.slice("s3:".length)}`;
-  // A store a newer engine names: shown as it is rather than guessed at.
-  return backend;
-}
 
 /**
  * What a collection did, in a line.
@@ -84,12 +69,14 @@ export function backendSummary(backend: string): string {
  */
 export function collectSummary(c: ObjectCollect): string {
   if (c.error) return `Stopped: ${c.error}`;
-  if (c.completed && !c.skipped && c.deleted === 0 && c.abandoned === 0) {
+  if (c.completed && !c.skipped && c.deleted === 0 && c.abandoned === 0 && c.kept === 0) {
     return c.listed === 0
       ? "Nothing is stored yet, so there was nothing to remove"
       : `Nothing to remove among ${plural(c.listed, "stored object")}`;
   }
-  const deleted = `Removed ${plural(c.deleted, "object")} no file uses`;
+  const deleted = c.held
+    ? `Kept ${plural(c.kept, "object")} no file uses`
+    : `Removed ${plural(c.deleted, "object")} no file uses`;
   const of = `of ${fmtCount(c.listed)} stored (${fmtCount(c.aged)} past the day's grace)`;
   // A PASS THAT STOPPED JUDGING KEEPS ITS COUNTS: what it deleted before it
   // met an estate it could not read whole is gone, and saying "deleted
@@ -126,6 +113,28 @@ export function auditRow(a: ObjectAudit): string {
   if (!a.found) return a.error ? `Stopped: ${a.error}` : "";
   const found = auditSummary(a.found);
   return a.error && a.at > a.found.at ? `${found} (a later audit stopped: ${a.error})` : found;
+}
+
+/** Why nothing is deleted while another company's collector works in the same place, or did not long ago. */
+function HeldUp({ held }: { held: ObjectsHeld }) {
+  if (held.beside) {
+    return (
+      <Callout variant="warning" role="status" title="Another company uses the same storage">
+        It may be a copy of this one, and was last there <AgoTime value={held.left} />. Neither
+        deletes any files until one of them has a bucket or a prefix of its own.
+      </Callout>
+    );
+  }
+  return (
+    <Callout
+      variant="info"
+      role="status"
+      title={`No files are deleted until ${fmtDate(held.until)}`}
+    >
+      Another company used this storage until {fmtDate(held.left)}, or this one did before it was
+      restored from a backup. What no file here uses may still be needed there.
+    </Callout>
+  );
 }
 
 /** One row of the passes grid. */
@@ -387,6 +396,11 @@ export function FileStorage({ objects, now }: { objects?: FleetObjects; now: num
                 }))}
               />
             </Callout>
+          </Card.Body>
+        )}
+        {reported.collect?.held && (
+          <Card.Body padding="md">
+            <HeldUp held={reported.collect.held} />
           </Card.Body>
         )}
         {reported.collect?.sweep_error && (

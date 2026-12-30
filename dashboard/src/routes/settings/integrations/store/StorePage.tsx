@@ -8,7 +8,6 @@ import {
   Button,
   Callout,
   CatalogTile,
-  EmptyState,
   FilterChip,
   FilterChipGroup,
   Input,
@@ -17,6 +16,7 @@ import {
 } from "@crewlethq/ui";
 import { SearchGlyph } from "@crewlethq/icons/glyphs";
 import { MODULE_CATEGORIES, headingOf, orderOf } from "./categories.ts";
+import { searched } from "./search.ts";
 
 /** One thing to pick. */
 export interface Offer {
@@ -33,17 +33,18 @@ export interface Offer {
   status?: CatalogTileStatus | undefined;
 }
 
-/** What the store shows for a search and a category, the page's order kept. */
-export function found(offers: readonly Offer[], words: string, category: string): Offer[] {
-  const asked = words.toLowerCase().split(/\s+/).filter(Boolean);
-  return offers
-    .filter((o) => {
-      const parts = [o, ...(o.products ?? [])];
-      if (category && !parts.some((p) => p.category === category)) return false;
-      const said = parts.map((p) => `${p.title} ${p.summary} ${headingOf(p.category)}`).join(" ");
-      return asked.every((word) => `${said} ${o.publisher ?? ""}`.toLowerCase().includes(word));
-    })
+/** An offer as a search shows it. */
+export interface Found extends Offer {
+  /** The product it was found by, where its own title doesn't say why it is here. */
+  by?: string | undefined;
+}
+
+/** What the store shows for a search and a category, the page's order kept ([searched]). */
+export function found(offers: readonly Offer[], words: string, category: string): Found[] {
+  const within = offers
+    .filter((o) => !category || [o, ...(o.products ?? [])].some((p) => p.category === category))
     .sort((a, b) => orderOf(a.category) - orderOf(b.category));
+  return searched(within, words).map(({ it, by }) => ({ ...it, by }));
 }
 
 export function StorePage({
@@ -69,7 +70,10 @@ export function StorePage({
 }) {
   const [words, setWords] = useState("");
   const [category, setCategory] = useState("");
-  const shown = found(offers, words, category);
+  const matching = found(offers, words, category);
+  // A SEARCH THAT FINDS NOTHING STILL SHOWS WHAT THERE IS: the list is short
+  // enough to look through, and an empty page says only that a word was wrong.
+  const shown = matching.length > 0 ? matching : found(offers, "", category);
   const add = (label: string) => (
     <Button
       variant="ghost"
@@ -123,33 +127,32 @@ export function StorePage({
           </FilterChip>
         ))}
       </FilterChipGroup>
-      {shown.length > 0 ? (
-        <TileGrid as="ul">
-          {shown.map((o) => (
-            <CatalogTile
-              key={o.key}
-              as="li"
-              mark={o.mark}
-              title={
-                <>
-                  <a className="int-tile-link" href={o.href}>
-                    {o.title}
-                  </a>
-                  {o.publisher && <span className="int-tile-by"> by {o.publisher}</span>}
-                </>
-              }
-              description={o.summary}
-              status={o.status}
-            />
-          ))}
-        </TileGrid>
-      ) : (
-        <EmptyState
-          size="compact"
-          title="Nothing matches"
-          description="Try other words, or another category."
-        />
+      {matching.length === 0 && (
+        <p role="status">
+          Nothing matches “{words.trim()}”. Here is everything
+          {category ? ` under ${headingOf(category)}` : " there is"}.
+        </p>
       )}
+      <TileGrid as="ul">
+        {shown.map((o) => (
+          <CatalogTile
+            key={o.key}
+            as="li"
+            mark={o.mark}
+            title={
+              <>
+                <a className="int-tile-link" href={o.href}>
+                  {o.title}
+                </a>
+                {o.publisher && <span className="int-tile-by"> by {o.publisher}</span>}
+              </>
+            }
+            description={o.summary}
+            status={o.status}
+            meta={o.by && `With ${o.by}`}
+          />
+        ))}
+      </TileGrid>
       <p className="int-store-foot">
         {off ? "Only what comes with Crewlet is offered here." : "Not here?"}{" "}
         {add("Add one from an address or a file")}

@@ -182,6 +182,8 @@ type Only struct {
 type Shape struct {
 	Pattern *regexp.Regexp
 	Says    string
+	// source is the pattern as written, its flags before it ([Shape.InBrowser]).
+	source string
 }
 
 // parts are the names of the pattern's groups, each a place of its own.
@@ -257,6 +259,11 @@ type Keep struct {
 
 	// By is [ByProgram] where a request of the program's brings it.
 	By By
+
+	// Shape is what one that the program brings looks like, by a pattern alone, whose named
+	// groups are values of their own: a vendor's answer has a whole address where a name is
+	// wanted. Nil for one that is taken as it is.
+	Shape *Shape
 
 	// Once says that the vendor gives it out a single time, so that it stays sealed while the
 	// agent is off. Only an agent's secret that the program brings may say so.
@@ -480,6 +487,18 @@ func (a at) setting(name string, half half) Setting {
 	return s
 }
 
+// Answers are all that a choice or a switch can be answered with, and nil for any other kind.
+func (s Setting) Answers() []string {
+	if s.Kind == SettingToggle {
+		return []string{"true", "false"}
+	}
+	var out []string
+	for _, o := range s.Options {
+		out = append(out, o.Value)
+	}
+	return out
+}
+
 // has reports whether value is one of the options.
 func (s Setting) has(value string) bool {
 	return slices.ContainsFunc(s.Options, func(o Option) bool { return o.Value == value })
@@ -524,26 +543,29 @@ func (a at) shape() *Shape { return a.shapeIn("") }
 func (a at) shapeIn(flags string) *Shape {
 	var s Shape
 	a.object(keys{
-		"pattern": func(v at) {
-			p := v.phrase(maxPattern)
-			if p == "" {
-				return
-			}
-			// Held whole, so an author who leaves out the anchors has not
-			// let a value through that only contains a good one.
-			re, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
-			if err != nil {
-				v.fail("is no pattern: %s", err)
-				return
-			}
-			s.Pattern = re
-		},
-		"says": func(v at) { s.Says = v.phrase(maxLabel) },
+		"pattern": func(v at) { s.Pattern, s.source = v.pattern(flags) },
+		"says":    func(v at) { s.Says = v.phrase(maxLabel) },
 	}, "pattern", "says")
 	if s.Pattern == nil {
 		return nil
 	}
 	return &s
+}
+
+// pattern is one that a value is held to whole, so an author who leaves out the anchors
+// has not let one through that only contains a good one. source is it as it is written,
+// without those ([Shape.InBrowser]).
+func (a at) pattern(flags string) (whole *regexp.Regexp, source string) {
+	p := a.phrase(maxPattern)
+	if p == "" {
+		return nil, ""
+	}
+	whole, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
+	if err != nil {
+		a.fail("is no pattern: %s", err)
+		return nil, ""
+	}
+	return whole, flags + `(?:` + p + `)`
 }
 
 func (a at) keep(name string, half half) Keep {
@@ -558,6 +580,13 @@ func (a at) keep(name string, half half) Keep {
 		"make":   func(v at) { k.Make = oneOf(v, Makes) },
 		"issued": func(v at) { k.Issued = v.issued(half) },
 		"by":     func(v at) { by, k.By = v, oneOf(v, Bys) },
+		"pattern": func(v at) {
+			k.Shape = &Shape{}
+			k.Shape.Pattern, k.Shape.source = v.pattern("")
+			if k.Shape.Pattern != nil && len(k.Shape.parts()) == 0 {
+				v.fail("names no part of the value, which is all it is for: write one as (?P<name>…)")
+			}
+		},
 	}
 	if half == agentHalf {
 		known["once"] = func(v at) { k.Once = v.flag() }
@@ -585,6 +614,8 @@ func (a at) keep(name string, half half) Keep {
 		a.fail("is made by the engine or issued by the vendor, not both")
 	case (k.Make != "" || k.Issued != nil) && !k.Secret:
 		a.fail("is a credential: write secret: true")
+	case k.Shape != nil && (k.By != ByProgram || k.Secret):
+		a.fail("has a pattern, which is for a value that the program brings and that is no secret")
 	case k.Once && !k.Brought():
 		a.fail("is given out once, which only a secret that the program brings can be: write secret: true and by: %s", ByProgram)
 	}

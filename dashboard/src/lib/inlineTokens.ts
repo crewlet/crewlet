@@ -115,18 +115,17 @@ import { MAX_LOGIN, SEAT_HANDLE } from "~/contract/identity.ts";
 import type { LinkHost } from "~/contract/integrations.ts";
 import { REPO_NAME, REPO_NAME_MAX_BYTES } from "~/contract/code.ts";
 import type { NamedRef } from "~/protocol/index.ts";
-import { addressOf, segments, under } from "./addressPath.ts";
+import { addressOf, under } from "./addressPath.ts";
 import {
   codeHostOwners,
   codeHosts,
   drawnPage,
   pageAt,
-  PUBLIC_HOSTS,
   standsBelow,
   type LinkedApp,
   type ReferenceSign,
 } from "./codeHosts.ts";
-import { appRecord } from "./appRecords.ts";
+import { appAt, appRecord } from "./appRecords.ts";
 import { overlapsAny, writtenOutSpans } from "./writtenOut.ts";
 
 /** One token of a run, as [at, end) and what it is. */
@@ -646,22 +645,16 @@ function shortAddress(url: URL): string {
   return shown.length > ADDRESS_LABEL_MAX ? `${shown.slice(0, ADDRESS_LABEL_MAX - 1)}…` : shown;
 }
 
-/** A host at a domain or under it, on a dot: `acme.slack.com` is Slack's, `slack.com.evil.test` is not. */
-function atDomain(host: string, domain: string): boolean {
-  const h = host.toLowerCase();
-  return h === domain || h.endsWith(`.${domain}`);
-}
-
 /** An address that names nothing we read: its host and path, after its app's mark. */
 function hostAndPath(app: LinkedApp | null, url: URL): LinkDescription {
   return { app, label: shortAddress(url), code: false, canonical: null, place: null };
 }
 
 /**
- * A page of a code host's, the company's own before the public ones: the
- * reference it is, linked where the repository is the company's
- * (`lib/codeHosts.ts`), and its host and path where it is any other page there,
- * or one of an app that stands below the code host ([standsBelow]).
+ * A page of one of the company's code hosts: the reference it is, linked where
+ * the repository is the company's (`lib/codeHosts.ts`), and its host and path
+ * where it is any other page there, or one of an app that stands below the code
+ * host ([standsBelow]).
  */
 function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | null {
   const company = hosts.flatMap((row) =>
@@ -671,8 +664,7 @@ function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | n
     }),
   );
   const own = company.flatMap(({ host, below }) => (below === null ? [host] : []));
-  const all = [...own, ...PUBLIC_HOSTS];
-  for (const host of all) {
+  for (const host of own) {
     const page = pageAt(host, url);
     if (page === null) continue;
     const { label, href, sign } = drawnPage(host, page);
@@ -684,63 +676,10 @@ function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | n
       place: { path: page.path.toLowerCase(), number: sign === "#" ? page.id : null },
     };
   }
-  const at = all.find((host) => under(url, host.url) !== null);
+  const at = own.find((host) => under(url, host.url) !== null);
   if (at !== undefined) return hostAndPath(at.app, url);
   const app = company.find(({ below }) => below !== null)?.below?.app;
-  return app ? hostAndPath({ name: app.title, vendor: null, logo: app.logo }, url) : null;
-}
-
-const SLACK: LinkedApp = { name: "Slack", vendor: "slack" };
-
-/** One of the apps on an Atlassian site, or the site itself. */
-const atlassian = (name: "Jira" | "Confluence" | "Atlassian"): LinkedApp => ({
-  name,
-  vendor: "atlassian",
-});
-
-/**
- * A Slack address: what it is in the workspace it names. NEVER REBUILT: a
- * workspace is a subdomain anybody can register, so no Slack address is the
- * company's own by its host.
- */
-function describeSlack(url: URL): LinkDescription {
-  const team = url.hostname.split(".")[0] ?? "";
-  const parts = segments(url.pathname);
-  if (parts[0] === "archives" && parts[1] && team !== "app") {
-    const what = parts[2]?.startsWith("p") ? "Message" : "Channel";
-    const label = `${what} in ${team}`;
-    return { app: SLACK, label, code: false, canonical: null, place: null };
-  }
-  return hostAndPath(SLACK, url);
-}
-
-/**
- * An address on an Atlassian site: an issue by its key, a page by its space and
- * id, with the site said after it.
- *
- * A SITE IS NOBODY'S IN PARTICULAR: anyone can register `*.atlassian.net`, so a
- * key alone after the mark would speak for a site nobody here vouches for. NEVER
- * A PAGE BY ITS TITLE, which is the writer's words in the address. The company's
- * own site is a module's, read before this (`lib/appRecords.ts`).
- */
-function describeAtlassian(url: URL): LinkDescription {
-  const parts = segments(url.pathname);
-  const on = (app: LinkedApp, label: string): LinkDescription => ({
-    app,
-    label: `${label} (${url.host})`,
-    code: false,
-    canonical: null,
-    place: null,
-  });
-  const key = parts[parts.indexOf("browse") + 1];
-  if (parts.includes("browse") && key && /^[A-Z][A-Z0-9]*-\d+$/u.test(key))
-    return on(atlassian("Jira"), key);
-  const [spaces, space, pages, id] = parts[0] === "wiki" ? parts.slice(1) : parts;
-  if (spaces === "spaces" && pages === "pages" && space && id)
-    if (/^~?[A-Za-z0-9]+$/u.test(space) && /^\d+$/u.test(id))
-      return on(atlassian("Confluence"), `${space} page ${id}`);
-  const wiki = ["wiki", "spaces", "display"].some((part) => parts.includes(part));
-  return hostAndPath(atlassian(wiki ? "Confluence" : "Atlassian"), url);
+  return app ? hostAndPath({ name: app.title, logo: app.logo }, url) : null;
 }
 
 /**
@@ -749,11 +688,10 @@ function describeAtlassian(url: URL): LinkDescription {
  * rebuilt as on the company's own host ([LinkDescription.canonical]).
  *
  * THE HOST DECIDES, never a label: a link reading "github.com/x" that goes
- * elsewhere is drawn as where it goes. A host is an app's when it is one the
- * company configured for it (`link_hosts`, with its path prefix), the app's
- * public host exactly, or a host under the app's own
- * domain on a dot boundary (`*.slack.com`, `*.atlassian.net`). Null for an
- * address that is not a safe web address at all.
+ * elsewhere is drawn as where it goes. It is an app's only where the company
+ * connected that app and is there (`link_hosts`, with its path prefix); any
+ * other is its host and path. Null for an address that is not a safe web
+ * address at all.
  */
 export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescription | null {
   const href = safeHref(raw);
@@ -761,7 +699,7 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   const url = addressOf(href);
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
 
-  // AN ITEM OR A PAGE BEFORE A CODE HOST, whose any other address is its host and
+  // AN ITEM, A PAGE OR A MESSAGE BEFORE A CODE HOST, whose any other address is its host and
   // path: one app may be both.
   const record = appRecord(url, hosts);
   if (record !== null) {
@@ -770,10 +708,7 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   }
   const code = describeCode(url, hosts);
   if (code !== null) return code;
-  if (atDomain(url.hostname, "slack.com")) return describeSlack(url);
-
-  if (atDomain(url.hostname, "atlassian.net")) return describeAtlassian(url);
-  return hostAndPath(null, url);
+  return hostAndPath(appAt(url, hosts), url);
 }
 
 /**

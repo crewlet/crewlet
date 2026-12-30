@@ -1,6 +1,7 @@
 package configapi_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -55,6 +58,74 @@ var modelValues = map[string]string{
 	"CLAUDE_CODE_OAUTH_TOKEN": "fake-token-0001", "ANTHROPIC_API_KEY": "fake-key-0002",
 	"WORK_KEY": "fake-work-0003", "CREWLET_LLM_CLI_WORK_CREDENTIALS": "fake-bundle-0004",
 	"CREWLET_LLM_CLI_SPARE_CREDENTIALS": "fake-bundle-0005",
+}
+
+// WHAT THE WHOLE FLEET'S SETTINGS READ IS READ TOO: the credentials of the bucket that the company's files are in. They are in the index
+// beside what the document reads, before there is a document as well, and no removal offers or deletes one. Where nobody can tell what
+// they read, nobody is told that nothing reads a value.
+//
+// Mutations, each red: leave them out of the index, or of its tag; answer 404 while they are all there is; offer one with a removal, or
+// delete it; take no answer for nothing, in the index, in a removal's check or in the removal.
+func TestWhatTheWholeFleetsSettingsReadIsReadToo(t *testing.T) {
+	t.Parallel()
+	const secretKey = "store.objects.s3.secret_access_key"
+	fleet, unread := []config.Reference{{Path: secretKey, Name: "FILES_KEY"}}, error(nil)
+	s := newSurfaceWith(t, func(o *configapi.Options) {
+		o.FleetReads = func(context.Context) ([]config.Reference, error) { return fleet, unread }
+	})
+	index := func(tag string) (int, string, string) {
+		t.Helper()
+		res := s.do(t, http.MethodGet, "/config/references", "", map[string]string{"If-None-Match": tag})
+		return res.Code, res.Header().Get("ETag"), strings.TrimSpace(res.Body.String())
+	}
+	if code, _, body := index(""); code != http.StatusOK || body != `{"references":[{"path":"`+secretKey+`","name":"FILES_KEY"}],"revision":null}` {
+		t.Errorf("with no document yet the index is %d %s", code, body)
+	}
+
+	s.seed(t, serverRemovalDoc)
+	for name, value := range storedValues {
+		if err := s.secrets.Set(t.Context(), name, value, secrets.Author{Name: "test", Kind: string(iam.ActorOperator)},
+			secrets.SourceAPI, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, tag, body := index("")
+	if code != http.StatusOK || !strings.Contains(body, `"name":"LINEAR_ORG"`) || !strings.Contains(body, `{"path":"`+secretKey+`","name":"FILES_KEY"}`) {
+		t.Errorf("the index is %d %s", code, body)
+	}
+	if code, _, _ = index(tag); code != http.StatusNotModified {
+		t.Errorf("the index that somebody has already is answered with %d", code)
+	}
+	// THE SAME DOCUMENT, and the fleet reads another by now.
+	fleet = []config.Reference{{Path: secretKey, Name: "LINEAR_ORG"}}
+	if code, _, body = index(tag); code != http.StatusOK || strings.Contains(body, "FILES_KEY") {
+		t.Errorf("after a change of the fleet's settings the index is %d %s", code, body)
+	}
+
+	_, checked := removeServer(t, s, "linear", "?dry_run=true", `{"clear": true}`, nil)
+	of, _ := checked["dependants"].(map[string]any)
+	if got, want := jsonOf(t, of["secrets"])+jsonOf(t, of["kept_secrets"]), `["PM_LINEAR"]`+
+		`[{"name":"LINEAR_ORG","read_by":["`+secretKey+`"]},{"name":"SHARED_TOKEN","read_by":["mcp_servers[1].env.SHARED_TOKEN"]}]`; got != want {
+		t.Errorf("a removal offers and keeps\n %s, want\n %s", got, want)
+	}
+	const remove = `{"clear": true, "delete_secrets": ["LINEAR_ORG"], "_summary": "remove linear"}`
+	code, removed := removeServer(t, s, "linear", "", remove, nil)
+	if got, want := jsonOf(t, removed["secrets"]), `[{"name":"LINEAR_ORG","outcome":"kept","read_by":["`+secretKey+`"]}]`; code != http.StatusCreated ||
+		got != want || !s.stored(t, "LINEAR_ORG") {
+		t.Errorf("the removal is answered with %d and %s, want %s", code, got, want)
+	}
+
+	unread = coord.ErrUnavailable
+	if code, _, body = index(""); code != http.StatusServiceUnavailable {
+		t.Errorf("with no word from the fleet the index is %d %s", code, body)
+	}
+	if code, checked = removeServer(t, s, "search", "?dry_run=true", `{"clear": true}`, nil); code != http.StatusServiceUnavailable {
+		t.Errorf("with no word from the fleet a removal's check is %d %v", code, checked)
+	}
+	code, removed = removeServer(t, s, "search", "", `{"clear": true, "delete_secrets": ["SEARCH_KEY"], "_summary": "remove search"}`, nil)
+	if got := jsonOf(t, removed["secrets"]); code != http.StatusCreated || got != `[{"name":"SEARCH_KEY","outcome":"failed"}]` || !s.stored(t, "SEARCH_KEY") {
+		t.Errorf("with no word from the fleet a removal is answered with %d and %s", code, got)
+	}
 }
 
 // modelSecretsSurface is a surface running modelSecretsDoc with its values stored.

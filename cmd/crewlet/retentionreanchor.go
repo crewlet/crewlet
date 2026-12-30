@@ -96,6 +96,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
 		Elsewhere  string                `json:"read_elsewhere"`
+		LeavesOut  string                `json:"leaves_out"`
+		GivesBack  string                `json:"gives_back"`
 		OwnCopy    bool                  `json:"own_copy"`
 		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
@@ -161,6 +163,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 				flags += " -force"
 			}
 		}
+		if status.LeavesOut != "" {
+			fmt.Fprintf(stdout, "%s.\n\n", status.LeavesOut)
+		}
+		if status.GivesBack != "" {
+			fmt.Fprintf(stdout, "%s.\n\n", status.GivesBack)
+		}
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
 			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,
 			status.Stream, instant, flags)
@@ -187,6 +195,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Unread     []string              `json:"rows_unread"`
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
+		VoidOf     []string              `json:"void_writers"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
 		ServedBy   []string              `json:"served_by"`
 		WaitOn     []string              `json:"writes_wait_on"`
@@ -287,8 +296,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		if answer.Evicted > 0 {
 			skips = words.Count(answer.Evicted, "record", "records")
 		}
-		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up; the newest was %s.\n",
-			skips, *answer.NewestVoid)
+		fmt.Fprintf(stdout, "It also skips %s by evicted nodes (%s). Evicting them gave up all that only they had, what they "+
+			"wrote before the eviction too; the newest was %s.\n", skips, words.And(answer.VoidOf), *answer.NewestVoid)
 	}
 	if gone := answer.Refused; gone != nil {
 		least := ""

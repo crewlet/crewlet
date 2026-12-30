@@ -21,6 +21,7 @@ import {
 const setting = (path: string, over: Partial<NodeSetting> = {}): NodeSetting => ({
   path,
   class: "open",
+  person: over.class === "person",
   type: "integer",
   minimum: null,
   maximum: null,
@@ -206,6 +207,7 @@ describe("where the page is found after a change", () => {
   const move = (path: string, after: unknown): NodeSettingMove => ({
     path,
     class: "person",
+    person: true,
     after,
   });
   const runs = (values: Record<string, unknown>) =>

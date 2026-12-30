@@ -33,9 +33,11 @@ func openedOn(t *testing.T, r *assistanttest.Rig, node string) uuid.UUID {
 // A TURN WHOSE RUNNER WAS THIS NODE AND IS GONE IS ANSWERED FROM THE
 // TRANSCRIPT AND CLOSED INTERRUPTED, ONCE: the stream draws the snapshot, the
 // interrupt's error and the end, and a second stream reads the end recorded.
+// The error offers to ask again: nobody runs the question otherwise.
 //
-// Mutation: answer the snapshot alone (as for a turn running elsewhere) and
-// the conversation stays locked on a turn nobody runs.
+// Mutations: answer the snapshot alone (as for a turn running elsewhere) and
+// the conversation stays locked on a turn nobody runs; send an error that can't
+// be tried again.
 func TestAStreamOfATurnThisNodeLostClosesItInterrupted(t *testing.T) {
 	t.Parallel()
 	f := assistanttest.NewRig(t, evals.RigOptions{})
@@ -45,9 +47,9 @@ func TestAStreamOfATurnThisNodeLostClosesItInterrupted(t *testing.T) {
 		got[1] != wire.EventError || got[2] != wire.EventDone {
 		t.Fatalf("the stream drew %v, want the snapshot, the interrupt and the end", got)
 	}
-	if frames[1].Error.Code != wire.ErrorTurnInterrupted ||
+	if frames[1].Error.Code != wire.ErrorTurnInterrupted || !frames[1].Error.Retryable ||
 		frames[2].Done.State != wire.TurnInterrupted {
-		t.Errorf("the turn ended %s with %s", frames[2].Done.State, frames[1].Error.Code)
+		t.Errorf("the turn ended %s with %+v, want it interrupted and offered again", frames[2].Done.State, frames[1].Error)
 	}
 	again := evals.Last(f.Follow(turn, 0), wire.EventDone)
 	if again == nil || again.Done.State != wire.TurnInterrupted || f.Store.Closes(turn) != 1 {

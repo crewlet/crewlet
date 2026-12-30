@@ -79,7 +79,8 @@ func (c *Connection) unsettled(agent, why string) integration.Finding {
 func (c *Connection) subject(agent string) string { return cmp.Or(agent, "integrations."+c.Name) }
 
 // Unregister has the module's program take the webhook away that it registered at
-// address, where it did. A connection whose setup nobody finished has none.
+// address, where it did. A connection whose setup nobody finished has none. One that stays
+// is told in a person's words ([integration.Plain]).
 func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Lookup, address string) error {
 	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) {
 		return nil
@@ -90,12 +91,14 @@ func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Look
 	if none, err := c.unfinished(ctx, read, asker.Sender); err != nil || none {
 		return err
 	}
+	app := c.Module.Title
 	answer, err := asker.RemoveWebhook(ctx, ask.Agent{}, address)
 	if err != nil {
-		return err
+		return integration.Because(app+"'s webhook may still be there", c.told(err))
 	}
 	if r := answer.Refused; r != nil {
-		return fmt.Errorf("%s: its webhook is still there: %s. %s", c.Name, unstopped(r.Said), c.todo(r.Remedy))
+		says := app + "'s webhook is still there: " + unstopped(r.Said) + ". " + c.todo(r.Remedy)
+		return &integration.Plain{Says: says + ", then disconnect again.", Err: errors.New(says)}
 	}
 	return nil
 }
@@ -192,7 +195,7 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	}
 	partly := false
 	for _, f := range answer.Found {
-		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + "."})
+		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + ".", ActionURL: f.URL})
 		// WHAT THE PASS WOULD NOT CALL READY IS NOT "WORKS" HERE: a key that is refused
 		// beside one that is taken, or a right that is short.
 		phase, _ := f.Kind.Verdict()
@@ -254,7 +257,7 @@ func (c *Connection) undecided(why string) setup.Verdict {
 // no is a program's word that the vendor won't.
 func (c *Connection) no(r *ask.Refused) setup.Verdict {
 	return setup.Refused(c.Module.Title+" does not work with this.",
-		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + "."})
+		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + ".", ActionURL: r.URL})
 }
 
 // triedAs is [Connection.tried] for the form of an agent, of whose account the program

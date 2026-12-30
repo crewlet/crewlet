@@ -1148,7 +1148,7 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 			line += " -" + name
 			continue
 		}
-		line += " -" + name + " " + shellWord(again.Get(name))
+		line += " -" + name + " " + shellword.Word(again.Get(name))
 	}
 	fmt.Fprintf(p.w, "\nmore: %s\n", line)
 }
@@ -1156,22 +1156,6 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 // iamBoolParams are the query parameters a bool flag sets, which a next-page
 // line names bare: `-all true` would be read as `-all` and a stray argument.
 var iamBoolParams = map[string]bool{"all": true}
-
-// shellWord quotes a value for a line an operator pastes into a shell, and
-// leaves one with nothing a shell would read specially as it is.
-func shellWord(value string) string {
-	special := func(r rune) bool {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return false
-		}
-		return !strings.ContainsRune("-_.:@+/=,%", r)
-	}
-	if value != "" && strings.IndexFunc(value, special) < 0 {
-		return value
-	}
-	return shellword.Quote(value)
-}
 
 // personName is what to show where a name would go.
 //

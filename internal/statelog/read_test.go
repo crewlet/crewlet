@@ -1042,6 +1042,7 @@ func TestARefusalWaitingCannotClearIsNeverToldToComeBack(t *testing.T) {
 		{statelog.ReasonDeleted, false},
 		{statelog.ReasonAbandoned, false},
 		{statelog.ReasonOvertaken, false},
+		{statelog.ReasonRowLost, false},
 		{statelog.ReasonLogFull, false},
 		{statelog.ReasonRecordTooLarge, false},
 		{statelog.ReasonBrokerRefused, false},

@@ -46,6 +46,9 @@ type holdRoute struct {
 	// seen, where set before the run, is called with each report and its number,
 	// from 1, before it is answered.
 	seen func(n int, r heldReportBody)
+	// judge, where set before the run, answers each report in place of answers:
+	// for a case whose number of reports is not its own to fix.
+	judge func(r heldReportBody) string
 }
 
 func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
@@ -59,9 +62,15 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 		h.mu.Lock()
 		h.ages = append(h.ages, ages)
 		h.reports = append(h.reports, report)
-		answer := answers[min(len(h.reports), len(answers))-1]
+		var answer string
+		if h.judge == nil {
+			answer = answers[min(len(h.reports), len(answers))-1]
+		}
 		beat, n := h.beat, len(h.reports)
 		h.mu.Unlock()
+		if h.judge != nil {
+			answer = h.judge(report)
+		}
 		if h.seen != nil {
 			h.seen(n, report)
 		}

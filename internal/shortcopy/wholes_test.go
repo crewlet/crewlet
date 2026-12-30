@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
@@ -362,7 +363,7 @@ func TestASetIsSeenToOnceAMinute(t *testing.T) {
 	t.Parallel()
 	m, own, _, _ := wholeSince(t, nil)
 	asks := 0
-	m.w.streams = askedStreams{asks: &asks}
+	m.w.streams = askedStreams{noStreams{err: errors.New("refused")}, &asks}
 	look := func(at time.Time, copies bool) lastwhole.Copy {
 		hears(m, at, func(_ string, said *report) {
 			if !copies {
@@ -391,13 +392,13 @@ func TestASetIsSeenToOnceAMinute(t *testing.T) {
 
 // askedStreams counts how often it is asked for a stream, and refuses, which nobody asks again.
 type askedStreams struct {
-	jetstream.JetStream
+	noStreams
 	asks *int
 }
 
-func (s askedStreams) Stream(context.Context, string) (jetstream.Stream, error) {
+func (s askedStreams) RequestWithContext(ctx context.Context, subject string, body []byte) (*nats.Msg, error) {
 	*s.asks++
-	return nil, errors.New("refused")
+	return s.noStreams.RequestWithContext(ctx, subject, body)
 }
 
 // A STREAM THAT THIS MEMBER HOLDS NO MORE leaves no set, whoever holds it now, and one that is deleted neither.

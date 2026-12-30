@@ -27,10 +27,10 @@ func bindBucket(ctx context.Context, t *testing.T, js jetstream.JetStream, bucke
 }
 
 // streamOf is the info of the stream named name as its leader answered it
-// ([jsprovision.LookupStream]).
+// ([jsapi.LookupStream]).
 func streamOf(ctx context.Context, t *testing.T, js jetstream.JetStream, name string) *jetstream.StreamInfo {
 	t.Helper()
-	info, err := jsprovision.LookupStream(ctx, js, name)
+	info, err := jsapi.LookupStream(ctx, js, name)
 	if err != nil || info.Cluster == nil {
 		t.Fatalf("stream %s's info: (%v, %v)", name, info, err)
 	}

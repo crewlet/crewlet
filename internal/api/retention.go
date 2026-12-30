@@ -437,6 +437,12 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.ReadElsewhere != "" {
 		answer["read_elsewhere"] = view.ReadElsewhere
 	}
+	if view.LeavesOut != "" {
+		answer["leaves_out"] = view.LeavesOut
+	}
+	if view.GivesBack != "" {
+		answer["gives_back"] = view.GivesBack
+	}
 	if view.OwnCopy {
 		answer["own_copy"] = true
 	}
@@ -508,7 +514,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	if plan.NewestVoid != nil {
 		// NOBODY WAS ASKED, since evicting its writer gave it up, so the answer is what says it.
-		answer["newest_void"] = plan.NewestVoid
+		answer["newest_void"], answer["void_writers"] = plan.NewestVoid, plan.VoidWriters
 	}
 	if plan.Refused != nil {
 		answer["refused_behind"] = plan.Refused

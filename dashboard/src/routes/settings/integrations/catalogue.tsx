@@ -48,7 +48,6 @@ import { href, useNavigator } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import {
   fmtAt,
-  fmtDate,
   fmtDateTime,
   inTime,
   plural,
@@ -80,6 +79,7 @@ import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
+import { WordForWord } from "../VerdictResult.tsx";
 import { startedBy } from "./passStart.ts";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
@@ -214,6 +214,19 @@ export function soonestOf(
 /** Whether an app sends events to the surface a row is of: not where the row has no path for any. */
 export const takesEvents = (row: IntegrationRow | undefined): boolean => row?.inbound_path !== null;
 
+const HOUR_MS = 3_600_000;
+
+/** How far back a count goes, in whole days, or hours where it is less than one day. */
+function within(since: string, now: number): string {
+  const hours = Math.max(1, Math.round((now - Date.parse(since)) / HOUR_MS));
+  const [n, unit] = hours < 24 ? [hours, "hour"] : [Math.round(hours / 24), "day"];
+  return n === 1 ? `in the last ${unit}` : `in the last ${plural(n, unit)}`;
+}
+
+/** When the loop last looked at an integration, or null where it has not yet. */
+export const lastCheckOf = (entry: Entry, rows: Map<string, IntegrationRow>): string | null =>
+  latestOf(presentSurfaces(entry, rows), (r) => r.reconcile?.last_attempt_at);
+
 /**
  * The facts one integration answers, in one order.
  *
@@ -244,13 +257,15 @@ export function integrationFacts(
   traffic: { known: boolean; since?: string | null },
 ): Fact[] {
   const present = presentSurfaces(entry, rows);
-  const last = latestOf(present, (r) => r.reconcile?.last_attempt_at);
+  const last = lastCheckOf(entry, rows);
   const next = soonestOf(present, (r) => r.reconcile?.next_attempt_at);
-  const covered = !traffic.known
-    ? "this node could not read its event log"
-    : traffic.since
-      ? `since ${fmtDate(traffic.since)}`
-      : undefined;
+  const covered = !traffic.known ? (
+    "this node could not read its event log"
+  ) : traffic.since ? (
+    // HOW LONG THE COUNT GOES BACK, never a day: a day before the app was
+    // connected reads as a connection that was silent since.
+    <Clocked text={(now) => within(traffic.since!, now)} />
+  ) : undefined;
   const counted = (pick: (row: IntegrationRow) => number | null | undefined): number | null =>
     traffic.known ? total(present, pick) : null;
   const coalesced = counted((r) => r.coalesced);
@@ -785,7 +800,10 @@ export function useSetup(): {
 }
 
 /**
- * Why a disconnect this tool has already been asked for has not finished.
+ * Why a disconnect this tool has already been asked for has not finished, in a
+ * person's words where the engine has them. A fault nobody knows the meaning of
+ * is on the tool's page, word for word; what the settings refused is its paths,
+ * which the question marks.
  *
  * Empty when it is not disconnecting, or when it is and nothing has failed
  * yet — a teardown in flight is not a teardown stuck, and offering the way
@@ -796,11 +814,16 @@ export function stuckDisconnecting(entry: Entry, rows: Map<string, IntegrationRo
   for (const surface of entry.surfaces) {
     const reconcile = rows.get(surface.key)?.reconcile;
     if (reconcile?.disconnecting && reconcile.last_error) {
-      return reconcile.last_error;
+      if (reconcile.teardown_held_by === "settings") return reconcile.last_error;
+      return reconcile.last_problem || HELD_BY_A_FAULT;
     }
   }
   return "";
 }
+
+/** What is said of a disconnect held by a fault that the engine has no words for. */
+export const HELD_BY_A_FAULT =
+  "Something went wrong on the way, and Crewlet tries again by itself.";
 
 /**
  * What holds a disconnect [stuckDisconnecting] reports: `settings` where the
@@ -1183,7 +1206,7 @@ function passState(run: SetupRun): { glyph: string; label: string; tone: Tone; t
         glyph: "✕",
         label: "failed",
         tone: "danger",
-        title: run.error || "This pass failed",
+        title: run.problem || run.error || "This pass failed",
       };
     case "done": {
       const phase = run.report?.phase ?? "";
@@ -1227,7 +1250,8 @@ function passMs(run: SetupRun): number | null {
 function concludedLine(run: SetupRun): string {
   // THE FAULT FIRST. A pass that could not run has no report to classify, and
   // the engine's sentence is the whole of what happened.
-  if (run.error) return run.error;
+  const fault = run.problem || run.error;
+  if (fault) return fault;
   if (run.report?.detail) return run.report.detail;
   if (run.state === "running") return "still running";
   const found = run.findings?.length ?? 0;
@@ -1483,6 +1507,7 @@ function PassDetail({
   const state = passState(run);
   const start = startedBy(run, seat);
   const findings = run.findings ?? [];
+  const fault = run.problem || run.error;
   return (
     <div className="int-row-note">
       <div className="int-row-note-text">
@@ -1499,9 +1524,10 @@ function PassDetail({
             Each of Crewlet’s passes since {fmtDateTime(run.since)} found the same.
           </span>
         )}
-        {/* THE FAULT, WHERE THERE IS ONE. A pass that could not run has no
-            findings to show and the engine's sentence is the whole answer. */}
-        {run.error && <p className="int-note-problem">{run.error}</p>}
+        {/* THE FAULT, WHERE THERE IS ONE, and never beside "nothing outstanding":
+            a pass that could not run looked at nothing. */}
+        {fault && <p className="int-note-problem">{fault}</p>}
+        {run.problem && run.error && <WordForWord said={run.error} />}
         {findings.length > 0 ? (
           <ul className="col int-findings">
             {findings.map((finding, at) => (
@@ -1520,11 +1546,13 @@ function PassDetail({
             ))}
           </ul>
         ) : (
-          <span className="int-row-note-when">
-            {run.state === "running"
-              ? "Nothing outstanding so far."
-              : "This pass found nothing outstanding."}
-          </span>
+          !fault && (
+            <span className="int-row-note-when">
+              {run.state === "running"
+                ? "Nothing outstanding so far."
+                : "This pass found nothing outstanding."}
+            </span>
+          )
         )}
       </div>
     </div>

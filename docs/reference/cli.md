@@ -1619,7 +1619,7 @@ It prints the store the files are in (the fleet's NATS bucket `OBJ_crewlet_files
 or an S3 bucket with endpoint, bucket and prefix), the node that ran the last
 passes of the `object-collector` duty, and one line per pass:
 
-- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`), or that [kept some past the day](../concepts/object-store.md#unfinished-uploads), is a line of its own beneath.
+- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`), or that [kept some past the day](../concepts/object-store.md#unfinished-uploads), is a line of its own beneath, as is [another company's collector](../concepts/object-store.md#another-company-in-the-same-place) at the same store, for whose sake nothing is deleted: how many objects stay, and what ends it.
 - **Last audit**: from the last audit to run to its end: files the company's rows name, files the store does not hold (**missing**), files held at the wrong size or digest or as nothing readable (**damaged**), and files it failed twice to answer for while answering for the rest (**unanswered**). An audit that failed after it is said beneath, never in its place. When any file cannot be read it lists them (the file, which of the three was found, its object's key; the first hundred by name, and how many more) to restore from a [backup](../guides/backup.md) or upload again.
 
 Before the collector has finished a pass (on a new fleet, in the minute or so
@@ -1634,9 +1634,9 @@ is what pages for it.
 ### `crewlet objects migrate`
 
 Moves the company's files from the fleet's NATS bucket to an S3-compatible
-bucket ([Moving the files to a
-bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) is the whole
-procedure). It asks a **data node**
+bucket, with a pause of the whole company at the end. [`crewlet fleet
+set`](../concepts/object-store.md#moving-the-files-to-a-bucket) moves them
+without one. It asks a **data node**
 ([`POST /objects/migrate`](api-endpoints.md#post-objectsmigrate)), because only
 the engine reads the objects, the records naming them and the coordination
 record the move ends with.
@@ -2003,7 +2003,7 @@ purge of web requested (0192f6c1-…, at CREWLET_CODE_LOG@1:4821)
   until it is served and after, the purged objects are still held by:
     the caches of git-2, git-1, until each syncs past the purge
     every backup taken before the purge commits keeps the purged objects for as long as the backup is kept, and on the nats object store every backup taken before the store deletes them, since its snapshot of the bucket carries every byte the bucket holds. The repository's detail names the instant the purge committed.
-    the object store keeps them for 24 hours after the purge commits, until the retired packs' sweep and the store's next collection take them, and a versioned S3 bucket for as long as its own rules keep a deleted object's noncurrent version.
+    the object store keeps them for 24 hours after the purge commits, until the retired packs' sweep and the store's next collection take them. A bucket that another company may keep files in holds them until it is collected again, and a versioned S3 bucket for as long as its own rules keep a deleted object's noncurrent version.
   `crewlet gitlet status -repo web` shows the request until it is served
 ```
 
@@ -2111,7 +2111,7 @@ crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
-**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
 
 ## `crewlet fleet set`
 
@@ -2123,7 +2123,7 @@ crewlet fleet set <setting>=<value> … [-check] [-wait] [<config.yaml>] [-api U
 
 [Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
 
-A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text. A size in bytes may have a unit, as in `stream.tracker_log_max_bytes=16GiB`, and is printed with one. Every setting stands before the flags.
+A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text, and so is what a setting that is text gets, but for `null` and what is in quotes. A size in bytes may have a unit, as in `stream.tracker_log_max_bytes=16GiB`, and is printed with one. Every setting stands before the flags.
 
 It prints what each setting was and is, then whatever the change makes worth knowing.
 
@@ -2137,7 +2137,7 @@ It prints what each setting was and is, then whatever the change makes worth kno
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
 
-**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, printing each step. It fails where somebody sets another value meanwhile. It also ends once nothing has come nearer for 30 minutes, and at once where all that is left waits for a log to hold less, but the fleet goes on.
+**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, or all files are there, printing each step. It fails where somebody sets another value meanwhile. It also ends once nothing has come nearer for 30 minutes, and at once where all that is left waits for a log to hold less, but the fleet goes on.
 
 ## `crewlet fleet log`
 

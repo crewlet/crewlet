@@ -4260,6 +4260,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	return res, err
 }
 
+// halfOf is ctx with half of the time that it has left, and as it is where it has no deadline.
+func halfOf(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, set := ctx.Deadline()
+	if !set {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/2)
+}
+
 // nodeStatus is what this node advertises about itself on every heartbeat:
 // the live core its presence carries. Its MCP, model and runner rows and what
 // it runs on ride its status record instead ([Engine.statusRecordRows]). Read
@@ -4284,19 +4293,31 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// only), so an operator asking why a fresh node holds no seats sees the
 	// answer in the fleet view. Not a readiness signal
 	// ([coord.NodeStatus.AppliersReady]).
-	for _, loop := range e.StateLogStatus(ctx) {
+	//
+	// IN HALF THE BUDGET: a log that has no leader answers nothing until then, and may
+	// not take the rest of what this node says of itself with it.
+	reading, cancel := halfOf(ctx)
+	defer cancel()
+	told := false
+	for _, loop := range e.StateLogStatus(reading) {
 		status.AppliersTotal++
 		if loop.Ready {
 			status.AppliersReady++
 		}
+		told = told || !loop.Unread
 	}
-	// A domain read the budget cut short counts as not ready, so a count taken
-	// past the deadline understates a healthy node and cannot say which rows the
-	// deadline reached. Checked once the reads are done: it may refuse a count
-	// that finished right at the deadline and never publishes one that did not.
-	if err := ctx.Err(); err != nil {
+	// A domain read that was cut short counts as not ready. Beside one that was read,
+	// READY OR NOT, that is so: the broker answers, and that log can't tell. With none
+	// read it would understate a healthy node, whose broker is slow. Checked once the
+	// reads are done: it may refuse a count that finished right at the deadline and
+	// never publishes one that did not.
+	cut := ctx.Err()
+	if cut == nil && !told {
+		cut = reading.Err()
+	}
+	if cut != nil {
 		return coord.NodeStatus{}, fmt.Errorf("node status: the beat's budget ended "+
-			"while the replication positions were being read: %w", err)
+			"while the replication positions were being read: %w", cut)
 	}
 	// What is firing here, off the tracker the health envelope reads
 	// ([Engine.Alarms]): the evaluation the gauge and alarm log lines were fed,
