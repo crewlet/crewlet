@@ -437,24 +437,36 @@ func (f *Followed) held(in ReanchorInputs) string {
 	if way := in.eachWaySaid(); way != "" {
 		said = append(said, way+".")
 	}
-	if len(back) > 0 {
-		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, %s", words.And(back),
-			in.readmitting(back, "readmit it here", "")))
+	for _, nodes := range in.byGate(back) {
+		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, %s", words.And(nodes),
+			in.readmitting(nodes, "readmit it here", "")))
 	}
 	said = append(said, comeBack(away)...)
-	if len(out) > 0 {
+	for _, nodes := range in.byGate(out) {
 		is, it := "is evicted. If it", "it"
-		if len(out) > 1 {
+		if len(nodes) > 1 {
 			is, it = "are evicted. If one", "that one"
 		}
-		said = append(said, fmt.Sprintf("%s %s can come back, start it FIRST%s", words.And(out), is,
-			in.readmitting(out, ", wait a minute, so that this node has seen "+it+", and readmit it", " and ")))
+		said = append(said, fmt.Sprintf("%s %s can come back, start it FIRST%s", words.And(nodes), is,
+			in.readmitting(nodes, ", wait a minute, so that this node has seen "+it+", and readmit it", " and ")))
 	}
 	return strings.Join(said, " ")
 }
 
-// readmitting is how one of nodes is readmitted before a re-run: here as here says, or, after joint, ELSEWHERE WHERE NO GATE FROM THESE ROWS LANDS
-// ([ReanchorInputs.evicts]), with what is left where no other node can. A node with no rows can only while the log holds its beginning.
+// byGate is nodes in the ones about whom a gate from these rows lands ([ReanchorInputs.evicts]) and the ones about whom none does,
+// without an empty one: BEHIND A TRIM'S FLOOR THAT GOES BY THE NODE, so each hears its own way.
+func (in ReanchorInputs) byGate(nodes []string) (groups [][]string) {
+	for _, lands := range []bool{true, false} {
+		if group := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool { return in.evicts(node) != lands }); len(group) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	return groups
+}
+
+// readmitting is how one of nodes, a group of [ReanchorInputs.byGate], is readmitted before a re-run: here as here says, or, after
+// joint, ELSEWHERE WHERE NO GATE FROM THESE ROWS LANDS, with what is left where no other node can. A node with no rows can only
+// while the log holds its beginning.
 func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string {
 	node := "<node>"
 	if len(nodes) == 1 {
@@ -463,7 +475,7 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 	verb := fmt.Sprintf(" (`crewlet retention readmit %s -confirm %s`)", node, node)
 	const other = " on another node that isn't evicted and follows the log"
 	switch {
-	case slices.ContainsFunc(nodes, in.evicts):
+	case in.evicts(nodes[0]):
 		return here + verb + ", and re-run."
 	case in.FirstSeq <= 1:
 		return joint + "readmit it" + verb + other + ", or on a new data node with an empty database, since this node's rows can't, and re-run."

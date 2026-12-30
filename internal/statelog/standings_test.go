@@ -217,6 +217,50 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	}
 }
 
+// NOR DOES AN EVICTION LET A REANCHOR PAST A PEER THAT READ WHAT THE LOG LOST SINCE, in the generation it goes on over: nobody had given
+// that up. It does past one that holds nothing of the kind. The rows read records 1 and 2 of another line than the log's, whose
+// records are each stored half a second later, and a read's barrier last.
+//
+// Mutations: ask about one whose record the log holds; whose place a trim took; whose record these rows hold; of another generation;
+// about what it held at its eviction; ask where no reanchor does.
+func TestAReanchorAsksAboutWhatAnEvictedPeerReadSince(t *testing.T) {
+	t.Parallel()
+	at := func(gen uint32, seq uint64, after time.Duration) statelog.PeerStands {
+		return statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: gen, Seq: seq, StoredAt: reanchorCreated.Add(after)}
+	}
+	before, lost := at(3, 1, time.Second), at(3, 3, 3200*time.Millisecond)
+	for name, tc := range map[string]struct {
+		had, row statelog.PeerStands // as its eviction names it, and now
+		trim     []uint64
+		serves   bool // nobody re-anchors
+		gone     bool
+	}{
+		"it read what the log lost":             {had: before, row: lost},
+		"the same, and no reanchor asks":        {had: before, row: lost, serves: true, gone: true},
+		"it had read that at its eviction":      {had: lost, row: lost, gone: true},
+		"the log holds its record":              {had: before, row: at(3, 3, 3500*time.Millisecond), gone: true},
+		"a trim took its place":                 {had: before, row: lost, trim: []uint64{1, 2, 3}, gone: true},
+		"these rows hold its record":            {had: before, row: at(3, 2, 2*time.Second), gone: true},
+		"what it read is of another generation": {had: before, row: at(2, 3, 3200*time.Millisecond), gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			other := gateLine{writer: "node-a", gen: 3, plain: true}
+			log := gateLogLate(500*time.Millisecond, other, other, other,
+				gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: &tc.had})
+			log.forget(tc.trim...)
+			rows := rowsAt(t, 3, reanchorCreated, 2) // up to the trim, or no eviction above it counts
+			placeCursor(t, rows, probeDDL)           // what else says which records they hold
+			s := standingsOn(t, listingProbe{}, log, rows.Reader())
+			gone, err := s.Gone(t.Context(), "node-b", statelog.Register{Passing: !tc.serves, Walks: &statelog.GoneWalks{},
+				Stands: func(context.Context, string) (statelog.PeerStands, error) { return tc.row, nil }}, 0)
+			if err != nil || gone != tc.gone {
+				t.Errorf("%s: node-b is gone: %v (%v), want %v", name, gone, err, tc.gone)
+			}
+		})
+	}
+}
+
 // A RESTORE GIVES THE SEQUENCES READ BEFORE IT TO OTHER RECORDS, so what was read of the log
 // says nothing of them: the peer wrote below where the last question ended.
 //

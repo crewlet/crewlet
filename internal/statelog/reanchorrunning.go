@@ -420,7 +420,8 @@ func (in ReanchorInputs) apart() error {
 // within one, whose rows reach further went through it, or that node's own answer says that they parted ([ReanchorInputs.parted]).
 func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	t := in.OwnTail
-	if at := in.standing(node); t == nil || at == nil || at.Generation <= in.Generation {
+	stands := in.standing(node)
+	if t == nil || stands == nil && !slices.Contains(in.ReanchoredPeers, node) || stands != nil && stands.Generation <= in.Generation {
 		return nil, false
 	}
 	at := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })

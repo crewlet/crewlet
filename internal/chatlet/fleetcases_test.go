@@ -585,9 +585,11 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 
 // A NODE LEFT BEHIND EVICTS THE PEER THAT WENT PAST IT, though that peer evicted it first: going
 // on past that peer makes void what it said. An eviction from before the peer's move holds: the
-// node's gate then applies nowhere, whoever goes on, and it's told so though it read neither.
+// node's gate then applies nowhere, whoever goes on, and it's told so though it read neither. NOR DOES WHAT IT WROTE SINCE KEEP ANYBODY:
+// c goes past d, whose rows hold what they held when c evicted it.
 //
-// Mutations: judge the gate by the whole log, the peer's word of its writer included; ask the log nothing about the writer.
+// Mutations: judge the gate by the whole log, the peer's word of its writer included; ask the log nothing about the writer; count what
+// d had read by its eviction as read since.
 func TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")

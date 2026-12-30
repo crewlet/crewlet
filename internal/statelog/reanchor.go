@@ -754,6 +754,43 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 		"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
 }
 
+// evictedBefore is refusal, which may be nil, saying of each evicted node further along why this doesn't count: it read on since, and
+// NOBODY HAD GIVEN THAT UP when it was evicted. Its rows go on only once it's readmitted, so that is the first step to them.
+func (in ReanchorInputs) evictedBefore(refusal error) error {
+	ahead := in.further()
+	var told *Telling
+	var nodes []string
+	for _, row := range in.Others {
+		if row.Evicted && slices.ContainsFunc(ahead, func(p AheadPeer) bool { return p.Node == row.Node }) {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	if len(nodes) == 0 || !errors.As(refusal, &told) {
+		return refusal
+	}
+	said := strings.TrimSuffix(told.Say, ".")
+	for _, group := range in.byGate(nodes) {
+		is, it, its, named := "is evicted, but it", "it", "its", group[0]
+		if len(group) > 1 {
+			is, it, its, named = "are evicted, but they", "one of them", "their", "<node>"
+		}
+		where, up := "", fmt.Sprintf("stop %s and evict %s again", it, it)
+		if !in.evicts(group[0]) { // NOR DOES A READMISSION from here land, by the same rule
+			where = ". That takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
+			if in.FirstSeq <= 1 {
+				where += "start a data node under another id with an empty database for it"
+			} else { // an empty one can't read on either
+				where += "those rows can't go on, so keep a copy of that database"
+			}
+			up = fmt.Sprintf("stop %s and re-run with the force flag", it)
+		}
+		said += fmt.Sprintf(". %s %s read on since, and that eviction gives up nothing of what came after it. To go on with %s rows, "+
+			"readmit %s FIRST (`crewlet retention readmit %s -confirm %s`)%s. To give them up, %s", words.And(group), is, its, it,
+			named, named, where, up)
+	}
+	return &Telling{Say: said, Err: told.Err}
+}
+
 // evictAgain is what an operator does about a peer whose eviction no longer counts.
 func evictAgain(peer string) string {
 	return fmt.Sprintf("If its rows go on, adopt them. If it's to go for good, stop it, evict it again (`crewlet "+
@@ -1593,6 +1630,10 @@ func (in ReanchorInputs) heldFurther() error {
 // surpassed is the refusal of a reanchor here while a peer's rows hold history that the log and these
 // rows don't, nil where none does.
 func (in ReanchorInputs) surpassed() error {
+	return in.evictedBefore(in.surpassedBy())
+}
+
+func (in ReanchorInputs) surpassedBy() error {
 	ahead := in.further()
 	if len(ahead) == 0 {
 		return nil
@@ -1696,7 +1737,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	// WHICH CASE, BEFORE THE FLEET: a stream holding every record the rows
 	// are missing leaves no guard below anything to weigh.
 	which, cursor, err := in.Case()
-	if refusal := in.apart(); refusal != nil {
+	if refusal := in.evictedBefore(in.apart()); refusal != nil {
 		return ReanchorPlan{}, refusal // the rest would send each to the other
 	}
 	if err != nil {

@@ -148,7 +148,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		}
 		stood = last.names
 	}
-	past, err := s.past(ctx, node, row, stood)
+	past, err := s.past(ctx, node, row, stood, reg.Passing)
 	if err != nil || !past {
 		return err == nil, err
 	}
@@ -193,10 +193,12 @@ func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && 
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
 // a register that lost the row can't take that back, or by a generation record of its that
-// they haven't settled.
-func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands) (bool, error) {
+// they haven't settled. For a reanchor also one that has READ WHAT THE LOG LOST since, in the same
+// generation ([Standings.readLost]): its eviction was no consent to lose what came after it, and was
+// one to lose what the node held by then ([unchanged]).
+func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands, passing bool) (bool, error) {
 	own := s.cp.At.Generation
-	created, _, _, err := s.gates.log.Span(ctx)
+	created, first, _, err := s.gates.log.Span(ctx)
 	if err != nil {
 		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
 	}
@@ -219,6 +221,11 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	if further(row) || stood != nil && further(*stood) {
 		return true, nil
 	}
+	if passing && s.held && !s.rebuilt && !unchanged(stood, row) && IdentityOf(row.StreamCreatedAt, created, true) == StreamSame {
+		if lost, lostErr := s.readLost(ctx, node, row, first); lost || lostErr != nil {
+			return lost, lostErr
+		}
+	}
 	gates, err := s.folded(ctx)
 	if err != nil || gates == nil {
 		return false, err
@@ -229,6 +236,20 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 		}
 	}
 	return false, nil
+}
+
+// readLost is whether row stands on a record of these rows' own generation that the log lost, and
+// that they aren't shown to hold ([RowsHold]). NOT ONE THAT THE LOG HOLDS, which is a healthy evicted
+// node's, nor one that a trim may have taken, which shows no loss.
+func (s *Standings) readLost(ctx context.Context, node string, row PeerStands, first uint64) (bool, error) {
+	if row.Generation != s.cp.At.Generation || row.Seq < first {
+		return false, nil
+	}
+	if on, err := HoldsRecord(ctx, s.gates.log, row.Seq, row.StoredAt); on || err != nil {
+		return false, err
+	}
+	held, err := s.holds(ctx, GivenUp{Node: node, Generation: row.Generation, Seq: row.Seq, StoredAt: row.StoredAt})
+	return held != HeldThere && err == nil, err
 }
 
 // rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.

@@ -364,6 +364,9 @@ type fleetRoom struct {
 	seq            uint64
 	created        time.Time
 	applied, given bool
+	// lost is that a restore took it off the log, and answered how many gates had been accepted by then.
+	lost     bool
+	answered int
 	// shown is the generation records written from rows that held it, and by whom.
 	shown []fleetShown
 }
@@ -1920,6 +1923,13 @@ func alikeUpTo(a, b []fleetRecord) int {
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	was := slices.Clone(w.log.recs)
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
+	for _, room := range w.rooms {
+		on := slices.ContainsFunc(recs, func(rec fleetRecord) bool { return rec.id == room.op })
+		if !on && !room.lost {
+			room.answered = len(w.accepted)
+		}
+		room.lost = !on
+	}
 	created, _ := w.log.CreatedAt(w.t.Context())
 	if !w.floorStays && sameLog(w.floor.created, created) {
 		w.floors = slices.DeleteFunc(w.floors, func(f fleetFloor) bool {
