@@ -146,18 +146,11 @@ func (s storeSaid) meanwhile() string {
 // FILES HAVE EACH, since a node's settings say nothing of a stream that is there. One whose other copies were
 // still being made is among them.
 func heldOnce(dir string) ([]string, error) {
-	accounts, err := dirsIn(filepath.Join(dir, server.JetStreamStoreDir))
+	streams, err := streamsIn(dir)
 	if err != nil {
 		return nil, err
 	}
-	var streams, once []string
-	for _, account := range accounts {
-		in, err := dirsIn(filepath.Join(account, "streams"))
-		if err != nil {
-			return nil, err
-		}
-		streams = append(streams, in...)
-	}
+	var once []string
 	for _, stream := range streams {
 		raw, err := os.ReadFile(filepath.Join(stream, server.JetStreamMetaFile)) //nolint:gosec // the node's own store directory
 		if errors.Is(err, fs.ErrNotExist) {

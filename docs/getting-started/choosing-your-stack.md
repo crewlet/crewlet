@@ -41,7 +41,7 @@ Configure several named entries and pick per role (`role.llm`), plus a cheap mod
 
 **There is none to choose.** The engine is one binary: it embeds a NATS JetStream server as its event stream, and owns two local files as its store. One host runs a whole company in development and production.
 
-Two slots change once a deployment outgrows one node:
+Two slots differ between one node and a fleet. A company that already runs on one node [moves with a backup](../guides/fleet.md#from-one-node-to-several), not by changing them:
 
 | Slot | Options |
 |---|---|

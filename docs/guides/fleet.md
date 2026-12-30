@@ -255,6 +255,52 @@ the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
+### From one node to several
+
+**The embedded broker of a node that ran alone can't become a member of a cluster
+with what it holds.** A cluster goes by its own list of streams, which knows none
+of them: it would delete them, or make empty ones in their place. So a node that
+last ran alone, and has streams in its `stream.store_dir`, doesn't start with
+`stream.cluster` set. It says so and changes nothing. Take the block out again,
+and it goes on as before.
+
+**A member that ran alone meanwhile doesn't start in its cluster either**: what it
+did alone would stand in its copies where the others have something else. To have it
+back:
+
+1. While it still runs alone, copy out by hand what somebody needs of what it did
+   alone: nothing brings that into the others' logs.
+2. Stop it. Give it a new `stream.store_dir` and a new `store.replicated_path`, and
+   leave `store.path` as it is: its [own history](backup.md#what-state-exists-and-where)
+   is there alone. Keep the old ones, which alone have what it did alone.
+3. Start it as a member. It copies what the others hold.
+4. If it wrote to a log while it was alone, it remembers records that the others don't
+   have, and [asks about each such log](retention.md#a-log-that-ends-before-what-this-node-had-read)
+   before it serves it. `crewlet retention status` there names them, and `crewlet
+   retention reanchor -stream <log> -discard` answers one. **That gives up for good
+   what was written to this log on it alone**: on the tracker's the tasks, on the
+   chat's the messages, on the code log the pushes.
+
+A company on one node moves to several over an external NATS server:
+
+1. Set up [the server or cluster](deployment.md#an-external-nats-server).
+2. [Back the node up](backup.md) and stop it right after: what the company does
+   later isn't in the backup.
+3. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`. The
+   old files stay as they are, and with the old Tier A the node still starts on
+   them. Never run both: they are the same company twice.
+4. [Restore the backup](backup.md#restoring) on that node and start it.
+5. Start the other nodes, each with an id of its own, an empty database and the
+   same `secrets.keys`. They take the company from the first.
+6. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
+   [its copies](node-settings.md#settings-of-the-whole-fleet).
+
+**Changing `stream.type` alone doesn't move the company either.** The streams stay
+in `stream.store_dir`, and the external server has none of them.
+
+A new company that is to run on three embedded members starts with all three.
+
 ### A new member counts once the group has taken it in
 
 A new fleet's metadata group doesn't begin with every member in it. The nodes

@@ -573,10 +573,12 @@ aws s3 sync objects/ s3://acme-files/crewlet/
   `crewlet.code.cache.chained` climbs back as maintainers publish; nothing
   alarms meanwhile.
 
-**Stream half:** for an external cluster, `nats stream restore` per snapshot;
-for embedded, restore into a fresh `stream.store_dir` on a node started for
-that purpose. Restore every snapshot, except the one a restore into a [new
-bucket](#restoring-into-a-new-bucket) leaves out. Then:
+**Stream half:** `nats stream restore` per snapshot, onto an external cluster
+with at least as many servers as a stream has copies. Restore every snapshot,
+except the one a restore into a [new bucket](#restoring-into-a-new-bucket) leaves
+out. **Embedded members take no snapshot by hand**: only the engine starts their
+broker, and it makes empty streams there at once. What does go back onto them is
+a [cold copy](#the-cold-backup-runbook), the files of every member. Then:
 
 - **Restore whole estates together, then cold-start the whole fleet.** Fencing
   epochs and the activation pointer must never move backwards while any live
