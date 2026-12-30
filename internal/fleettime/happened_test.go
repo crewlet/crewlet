@@ -364,3 +364,40 @@ func TestAStartIsSurelyAfterAnEventOnlyPastBothErrors(t *testing.T) {
 		}
 	}
 }
+
+// A WAIT FOR THE MEASURE THAT NUMBERS GO BY ends at the beat that brings it, one no closer than an
+// event would take included, and at its context where none does. Where nothing will bring one it ends at once.
+//
+// Mutations: hold the measure to an event's cap, and the second beat's is none; take the signal after
+// the reading, and a beat between the two is missed.
+func TestAWaitForTheNumbersMeasure(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		wait := func(name string, c fleettime.Clock, want bool, after time.Duration) {
+			t.Helper()
+			ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+			defer stop()
+			start := time.Now()
+			if got := c.AwaitNumbers(ctx); got != want || time.Since(start) != after {
+				t.Errorf("%s: %v after %v, want %v after %v", name, got, time.Since(start), want, after)
+			}
+		}
+		src := newSource(0, 0, false)
+		go func() {
+			time.Sleep(10 * time.Second)
+			src.beat(0, 0, false)
+			time.Sleep(10 * time.Second)
+			src.beat(time.Second, 10*fleettime.WindowClockErr, true)
+		}()
+		wait("measured at the second beat", src.clock(when).WithinAtMost(fleettime.WindowClockErr), true, 20*time.Second)
+		wait("measured before", src.clock(when), true, 0)
+		wait("never measured", newSource(0, 0, false).clock(when), false, 30*time.Second)
+		wait("no fleet", fleettime.New(time.Now, nil), true, 0)
+		wait("pinned", newSource(0, 0, false).clock(when).Pinned(), false, 0)
+		missed := newSource(0, 0, false)
+		wait("measured right after the reading", fleettime.New(time.Now, func() (time.Duration, time.Duration, bool) {
+			defer missed.beat(0, 0, true)
+			return missed.offset()
+		}).WithMeasured(missed.signal), true, 0)
+	})
+}

@@ -1248,41 +1248,86 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 	if err != nil {
 		return Ended{}, err
 	}
-	var current uint64
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) (err error) {
 		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
+		if epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
-			V: DocumentVersion, Epoch: current + 1,
+			V: DocumentVersion, Epoch: epoch,
 		})
 		return err
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: current + 1}
-	if result.Collapsed {
-		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
-	}
-	return ended, err
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(personID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			r, decodeErr := DecodeRevocation(mutation)
+			return r.Epoch, decodeErr
+		}))}, err
 }
 
-// standsAt is the counter an end asked for again states: what read finds in these
-// rows NOW. The ledger answers a repeat before its decide ([statelog.Result.Collapsed]),
-// so decided comes from a round nothing published, or from none.
+// moved is the counter an end states, by where its answer came from.
+type moved struct {
+	// before and mine are what this call's own decide read and moved it to, zero where none ran.
+	before, mine uint64
+
+	// now reads it from these rows, and of from the mutation of the record that moved it.
+	now func(context.Context, *sql.Tx) (uint64, error)
+	of  func(mutation []byte) (uint64, error)
+}
+
+// standsAt is the counter the end that result answers moved to. OF ONE ASKED FOR AGAIN
+// ([statelog.Result.Collapsed]) this call decided nothing that landed: it is what these rows hold NOW,
+// and where they may not hold the record yet, what that says.
 //
-// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and
-// what was opened since is not below it. Rows that can't be read leave decided,
-// which is at most what the landed record moved to.
-func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx) (uint64, error)) uint64 {
-	var now uint64
-	if err := w.db.Read(ctx, func(tx *sql.Tx) (err error) {
-		now, err = read(tx)
-		return err
-	}); err != nil {
-		return decided
+// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and what was opened since
+// is not below it. Where the rows can't be read it is what the decide read, at most what the landed record
+// moved to; where a pending record can't, what this call would have moved it to, since a number below the
+// record's would leave those it ended signed in on a node that never gets it.
+func (w *Writer) standsAt(ctx context.Context, result statelog.Result, m moved) uint64 {
+	if !result.Collapsed {
+		return m.mine
 	}
-	return max(now, decided)
+	stands := m.before
+	_ = w.db.Read(ctx, func(tx *sql.Tx) error {
+		now, err := m.now(ctx, tx)
+		stands = max(stands, now)
+		return err
+	})
+	if result.Outcome != statelog.OutcomePending {
+		return stands
+	}
+	to, err := w.movedBy(ctx, result.Position, m.of)
+	if err != nil {
+		to = m.mine
+	}
+	return max(stands, to)
+}
+
+// movedBy is the counter that the record at `at` moved to, read by of from its mutation.
+func (w *Writer) movedBy(ctx context.Context, at statelog.Position, of func([]byte) (uint64, error)) (uint64, error) {
+	body, found, err := w.publisher.Written(ctx, at)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, errors.New("iamdomain: the log no longer holds the record")
+	}
+	rec, err := Decode(body)
+	if err != nil {
+		return 0, err
+	}
+	return of(rec.Mutation)
+}
+
+// epochMoved is [moved] of personID's revocation epoch.
+func epochMoved(personID string, before, mine uint64, of func([]byte) (uint64, error)) moved {
+	return moved{before: before, mine: mine, of: of,
+		now: func(ctx context.Context, tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) }}
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1295,16 +1340,8 @@ func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx
 // ([Writer.mayAdminister]; internal/authz's row also asks a person present and
 // a recent proof). A Tier A token is no machine token, so the restore
 // runbook's CLI step runs when nobody can sign in. The generation is stated on
-// the record for [Writer.Revoke]'s reason.
-func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
-	statelog.Result, error) {
-
-	ended, err := w.invalidateAll(ctx, opID, reason)
-	return ended.Result, err
-}
-
-// invalidateAll is [Writer.InvalidateAll] with the generation it moved to.
-func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
+// the record for [Writer.Revoke]'s reason, and answered.
+func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
 	if err := w.mayAdminister(OpInvalidate); err != nil {
 		return Ended{}, err
 	}
@@ -1320,12 +1357,15 @@ func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended,
 		return Ended{}, err
 	}
 	var current, generation uint64
+	var measured bool
 	decide := func(tx *sql.Tx) (err error) {
-		// NEVER BUMPED IS ZERO, so the first bump lands at 1.
+		// NEVER BUMPED IS ZERO, which every bump lands above.
 		if current, err = generationOf(ctx, tx); err != nil {
 			return err
 		}
-		generation = current + 1
+		if generation, measured, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		rec.Mutation, err = EncodeInvalidation(Invalidation{
 			Generation: generation, By: w.Actor,
 		})
@@ -1337,11 +1377,12 @@ func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended,
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	ended := Ended{Result: result, Generation: generation}
-	if result.Collapsed {
-		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
-	}
-	return ended, err
+	return Ended{Result: result, Unmeasured: !measured && !result.Collapsed,
+		Generation: w.standsAt(ctx, result, moved{before: current, mine: generation, now: generationOf,
+			of: func(mutation []byte) (uint64, error) {
+				i, decodeErr := DecodeInvalidation(mutation)
+				return i.Generation, decodeErr
+			}})}, err
 }
 
 // SetStage moves a person between enrolment stages.
@@ -1379,7 +1420,9 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 			if current, err = epochOf(ctx, tx, personID); err != nil {
 				return err
 			}
-			change.Epoch = current + 1
+			if change.Epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
+				return err
+			}
 		}
 		epoch = change.Epoch
 		rec.Mutation, err = EncodeStatus(change)
@@ -1387,10 +1430,11 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	if result.Collapsed {
-		epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
-	}
-	return Ended{Result: result, Epoch: epoch}, err
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(personID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			s, decodeErr := DecodeStatus(mutation)
+			return s.Epoch, decodeErr
+		}))}, err
 }
 
 // Remove is the one operation here with no inverse, and it rides the DIRECTORY
@@ -1596,6 +1640,18 @@ func generationOf(ctx context.Context, tx *sql.Tx) (uint64, error) {
 		return 0, fmt.Errorf("iamdomain: read the session generation: %w", err)
 	}
 	return uint64(generation), nil
+}
+
+// numberPast is the next number of an epoch or the generation, read inside a
+// decide. A node that has not measured its clock is held to the newest record
+// these rows applied ([fleettime.Clock.NumberPast]).
+func (w *Writer) numberPast(ctx context.Context, tx *sql.Tx, last uint64) (next uint64, measured bool, err error) {
+	applied, err := statelog.NewestIn(ctx, tx, Domain{}.Stream().Name)
+	if err != nil {
+		return 0, false, err
+	}
+	next, measured = w.Fleet.NumberPast(last, applied)
+	return next, measured, nil
 }
 
 // countersOf is a person's [Counters], read inside a decide.
@@ -2876,7 +2932,7 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 	if err != nil {
 		return Ended{}, err
 	}
-	var current uint64
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) error {
 		person, err := heldPerson(ctx, tx, in.PersonID)
 		if err != nil {
@@ -2896,6 +2952,9 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 			}
 		}
 		current = counters.Epoch
+		if epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		now := w.Now()
 		kept := make([]Credential, 0, len(person.Credentials)+1)
 		for _, c := range RevokeResetLinks(person.Credentials, now) {
@@ -2917,17 +2976,17 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 			return err
 		}
 		rec.Mutation, err = EncodePasswordChange(PasswordChange{
-			V: DocumentVersion, Person: person, Epoch: current + 1,
+			V: DocumentVersion, Person: person, Epoch: epoch,
 		})
 		return err
 	}
 	result, unwritten := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: current + 1}
-	if result.Collapsed {
-		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
-	}
-	return ended, unwritten
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(in.PersonID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			c, err := DecodePasswordChange(mutation)
+			return c.Epoch, err
+		}))}, unwritten
 }
 
 // RevokeResetLinks answers a copy of held with every outstanding reset link
