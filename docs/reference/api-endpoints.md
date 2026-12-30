@@ -9133,7 +9133,9 @@ re-activated so every node stops the server, which then needs a sign-in.
 `revocation` is `revoked`, `not_offered` where the vendor publishes no
 revocation endpoint (the grant is forgotten here and lapses there), or
 `failed` where the vendor could not be asked or refused, `said` carrying its
-words; the grant is forgotten here whatever it answered. A server nobody is
+words; the grant is forgotten here whatever it answered. Only the sign-in there
+was when the request came is given up: one that somebody makes while the vendor
+is asked stands, and one under way by then no longer finishes. A server nobody is
 signed in to is `404 not_found`. **Takes `secrets.write`**, as the start does,
 and is one `mcp_server_acted` with the action `sign_out`. Removing the server
 (`DELETE /config/mcp-servers/{name}`) gives its grant up the same way.
