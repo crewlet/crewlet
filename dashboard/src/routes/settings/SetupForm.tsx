@@ -61,6 +61,7 @@ import {
   Disclosure,
   FormField,
   InlineCode,
+  Link,
   Tag,
   useToast,
   ValueField,
@@ -84,6 +85,7 @@ import type {
   SetupToolState,
   SetupVerdict,
 } from "~/protocol/index.ts";
+import type { ConfigProblem } from "~/protocol/types.ts";
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
@@ -612,6 +614,11 @@ export function SetupForm({
     ? !agent.enrolled
     : sections.length > 0 && sections.every((section) => !section.tool.configured);
 
+  // WHAT HAS TO BE CHOSEN ON THE AGENTS TAB FIRST, for an agent that can't be on
+  // without it: the engine would refuse the save, so it is not offered.
+  const turnsOn = agent?.module?.turns_on;
+  const first = turnsOn?.held ? `Choose ${turnsOn.choose} on the Agents tab first` : undefined;
+
   // WHOSE THE FORM IS, in its heading and in what a save says.
   const called = alone ? `${alone.name} on ${title}` : title;
 
@@ -1058,15 +1065,20 @@ export function SetupForm({
 
   /**
    * A joined config refusal split into the lines a field on the form answers
-   * (by the config path the line names) and the rest.
+   * (by the config path the line names) and the rest. A line in a person's words
+   * names none, and its problem says where it is.
    */
-  function placeRefusal(said: string): { fields: Record<string, string>; rest: string } {
+  function placeRefusal(
+    said: string,
+    problems: readonly ConfigProblem[],
+  ): { fields: Record<string, string>; rest: string } {
     const drawn = onForm();
     const fields: Record<string, string> = {};
     const rest: string[] = [];
     for (const line of said.split("\n")) {
       if (line.trim() === "") continue;
-      const named = paths(line);
+      const worded = problems.filter((p) => p.said === line).map((p) => p.path);
+      const named = [...paths(line), ...worded];
       const hit = drawn.find(({ r }) =>
         named.some((p) => p === r.config_path || p.endsWith("." + r.config_path)),
       );
@@ -1075,8 +1087,11 @@ export function SetupForm({
         continue;
       }
       // The engine's line is `path kind: detail`; the field keeps the detail.
-      const text = line
-        .slice(line.indexOf(hit.r.config_path) + hit.r.config_path.length)
+      const text = (
+        worded.length > 0
+          ? line
+          : line.slice(line.indexOf(hit.r.config_path) + hit.r.config_path.length)
+      )
         .replace(/^[:\s]+/, "")
         .replace(/^[a-z ]+?:\s*/, "")
         .replace(/^required:\s*/, "");
@@ -1147,6 +1162,7 @@ export function SetupForm({
   }
 
   async function submit(): Promise<void> {
+    if (first) return;
     setBusy(true);
     setError("");
     setFixAt("");
@@ -1313,7 +1329,10 @@ export function SetupForm({
         // A LINE NAMING A FIELD ON THE FORM GOES UNDER THAT FIELD, in the
         // form's words where the engine says it is missing; the rest stays
         // in the banner, where a reader still sees every problem.
-        const placed = placeRefusal(said);
+        const placed = placeRefusal(
+          said,
+          Array.isArray(err.body.problems) ? (err.body.problems as ConfigProblem[]) : [],
+        );
         if (Object.keys(placed.fields).length > 0) {
           setFieldErrors(placed.fields);
           revealFields(Object.keys(placed.fields));
@@ -1400,14 +1419,25 @@ export function SetupForm({
             ))}
             {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
             choose by: that is the Agents tab's, with its review. */}
-            {alone && agent?.module?.turns_on && (
+            {alone && agent && turnsOn && !first && (
               <p className="int-form-intro">
-                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                {turnsOn.says} To choose {turnsOn.choose}, open the{" "}
                 <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
                   Agents tab
                 </a>{" "}
                 first.
               </p>
+            )}
+            {alone && agent && turnsOn && first && (
+              <Callout
+                variant="warning"
+                title={first}
+                action={
+                  <Link href={agentAddress(alone.tool.key, agent.handle)}>Open the Agents tab</Link>
+                }
+              >
+                <span>{turnsOn.says}</span>
+              </Callout>
             )}
             <NeedsFirst steps={steps} />
             {manual.map((section) => (
@@ -1519,7 +1549,12 @@ export function SetupForm({
           >
             Cancel
           </Button>
-          <Button variant="primary" type="submit" disabled={busy}>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={busy}
+            disabledReason={first && `${first}.`}
+          >
             {busy
               ? connecting && !alone
                 ? "Connecting"
