@@ -3245,7 +3245,8 @@ Each seat lane's `status` is the lane as one word, computed by the engine so the
 - `turning_off`: the agent is on, or has steps to take, and the integration is [being disconnected](#disconnecting), which the answer's own `disconnecting` says too.
 - `unconnected`: the agent is on, and SSH is absent, off or without its certificate authority, which the answer's own `unconnected` says too. The agent has no access until it is connected.
 - `syncing`: steps to take while a sync of the integration runs.
-- `refused`: the last sync failed.
+- `refused`: the vendor refused the last sync.
+- `trying_again`: the last sync failed on a fault that nobody has to put right; the next one tries again.
 - `changed_at_vendor`: somebody changed the account at the vendor; the next sync restores it.
 - `needs_you`: a step only a person takes, or a sync that ended waiting on one.
 - `next_sync`: steps the next sync takes.
