@@ -887,7 +887,7 @@ func (h *history) claim(server int, m email.Message, by string) bool {
 // whoever waits for it can't be reached.
 func (h *history) isOver(m email.Message) {
 	after, there := h.find(m.ID)
-	if m.State == email.StateWaiting && (!there || slices.Contains([]email.State{email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped}, after.State)) {
+	if h.before[m.ID].State == email.StateWaiting && (!there || slices.Contains([]email.State{email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped}, after.State)) {
 		h.sentRow(m.ID).over = true
 	}
 }
