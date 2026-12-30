@@ -247,10 +247,10 @@ func TestACopyThatLostFilesIsKnownUntilEveryoneWasCompared(t *testing.T) {
 
 // A MAILBOX'S COPY THAT PLAYS ITS RAFT LOG AGAIN SHOWS THE LETTERS OF ITS LOST FILE for a
 // second, then drops them: the alarm stands meanwhile, whether the copy was known from the last
-// run or found by this one, until it has been whole for a minute.
+// run or found by this one, until it has been whole for a minute and was proven to be.
 func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 	t.Parallel()
-	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
+	mailbox := func(c *streamCopy) { c.dropsOnAcks, c.place, c.readers = true, place{1, 300}, "r" }
 	short, whole, full := with(held("a", 197, 70, 266), mailbox), with(held("a", 266, 1, 266), mailbox), with(held("b", 266, 1, 266), mailbox)
 	for name, before := range map[string]func(*record){
 		"known": func(r *record) {
@@ -266,7 +266,7 @@ func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 			at   time.Duration
 			mine streamCopy
 			want int
-		}{{0, whole, 1}, {time.Second, short, 1}, {2 * time.Second, whole, 1}, {lookEvery, whole, 1}, {lookEvery + 2*time.Second, whole, 0}} {
+		}{{0, atWork(whole), 1}, {time.Second, short, 1}, {2 * time.Second, whole, 1}, {lookEvery, whole, 1}, {lookEvery + 2*time.Second, whole, 0}} {
 			r.look(copies(look.mine, false), copies(full, true), noon.Add(look.at))
 			got := r.short(noon)
 			if len(got) != look.want || look.want > 0 && !got[0].Since.Equal(noon.Add(-time.Hour)) {
