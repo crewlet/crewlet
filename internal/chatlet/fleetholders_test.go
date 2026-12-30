@@ -2,6 +2,7 @@ package chatlet_test
 
 import (
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"regexp"
@@ -19,7 +20,8 @@ import (
 //   - NOBODY LOSES A ROOM UNNAMED: an answer named each node that held what goes with its rows.
 //   - NOBODY GOES PAST A NODE THAT RUNS but where the question named all that this one alone holds ([fleetWorld.namedAll]).
 //   - NOTHING ON THE LOG GOES VOID UNCOUNTED: the refusal had what an eviction then cost ([fleetNode.evictsAsTold]).
-//   - SOMEBODY ALWAYS GETS THROUGH by doing what the refusals say ([fleetWorld.somebodyGoesOn]).
+//   - SOMEBODY ALWAYS GETS THROUGH by doing what the refusals say ([fleetWorld.somebodyGoesOn]), and the way over a node's own
+//     rows that an answer offers leads on ([fleetWorld.choiceLeadsOn]).
 //   - ONE LIST FOR EVERYBODY: two asked at once name the same holders, and don't send their operators to each other.
 //
 // Mutations: name who stood in the newest generation alone; go by a peer's generation, not by its rows; send each operator to
@@ -135,6 +137,7 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 		}
 		if flags == [2]bool{} {
 			n.w.flagsAreNamed(n, n.w.facts, err)
+			n.w.choiceLeadsOn(n, err)
 		}
 		said += err.Error() + "\n"
 	}
@@ -145,6 +148,42 @@ var sendsTo = regexp.MustCompile("(?:re-anchor on|run the verb on) `?\"?(n[0-9])
 
 // leavesTheChoice is an answer that names both ways, and not one that its operator is sent.
 var leavesTheChoice = regexp.MustCompile("[Ee]ach way loses something|To keep them, stop this node and re-anchor on")
+
+// stopsFirst and evictsFirst are the step that such an answer asks for before the verb is run here again, each with whom.
+var (
+	stopsFirst  = regexp.MustCompile(`stop ("[^.]*?"),? (?:and )?re-run here`)
+	evictsFirst = regexp.MustCompile("evict (\"[^`]*?\") (?:each )?on ")
+)
+
+// choiceLeadsOn fails where refused leaves its operator the choice and the way over n's rows is none: the flags are still refused
+// once those it names are stopped, or evicted, as it says. FROM THE VERY SAME FACTS where it names no such step.
+func (w *fleetWorld) choiceLeadsOn(n *fleetNode, refused error) {
+	w.t.Helper()
+	said := refused.Error()
+	if !leavesTheChoice.MatchString(said) {
+		return
+	}
+	runs, evicts := maps.Clone(w.runs), slices.Clone(n.evicts)
+	defer func() { w.runs, n.evicts = runs, evicts }()
+	named := func(step *regexp.Regexp, m *fleetNode) bool {
+		first := step.FindStringSubmatch(said)
+		return first != nil && m != n && strings.Contains(first[1], strconv.Quote(m.id))
+	}
+	for _, m := range w.nodes {
+		if w.runs[m.id] && named(stopsFirst, m) {
+			w.runs[m.id] = false
+		} else if named(evictsFirst, m) {
+			n.evicts = append(n.evicts, m.id)
+		}
+	}
+	in, err := n.inputs(w.t.Context())
+	w.must(err)
+	w.sees(&in)
+	guard := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Force: true, Discard: true}
+	if _, err := statelog.PermitReanchor(in, guard); err != nil {
+		w.fails("%s is left the choice, and its own way is refused (running %v, evicted %v): %v\nIt was told: %s", n.id, w.runs, n.evicts, err, said)
+	}
+}
 
 // tellsWhoHolds asks every node that can't go on, and then one of them goes on.
 func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
@@ -162,6 +201,7 @@ func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
 		w.sees(&in)
 		if _, refused := statelog.PermitReanchor(in, unflagged); refused != nil {
 			w.flagsAreNamed(n, in, refused)
+			w.choiceLeadsOn(n, refused)
 			if to := sendsTo.FindStringSubmatch(refused.Error()); to != nil && !leavesTheChoice.MatchString(refused.Error()) {
 				sent[n.id] = to[1]
 			}
