@@ -66,7 +66,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 	copiesBlocks(storeDir, roomLeft) // What others need there, nobody knows yet.
 	unread(removeState(storeDir, aloneFile))
 	unread(finishHalves(storeDir))
-	kept, err := setAsideIn(storeDir, func(string) bool { return true }, time.Now())
+	kept, err := setAsideIn(storeDir, nil, func(string) bool { return true }, time.Now())
 	unread(err)
 	short, err := readKnown(storeDir)
 	unread(err)

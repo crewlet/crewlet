@@ -55,8 +55,13 @@ const (
 	// outage, in which nobody looks for what is missing.
 	awayFor = time.Hour
 
-	// noteEvery is how often the note follows the looks: what a restart loses of
-	// them has to stay well within awayFor.
+	// looksFile, in a member's store directory, holds what the looks found of each
+	// directory below AsideDir ([looked]): one file, since after a rolling restart there
+	// are hundreds of those, and it follows the looks.
+	looksFile = "set-aside.json"
+
+	// noteEvery is how often it does: what a restart loses of them has to stay well
+	// within awayFor.
 	noteEvery = awayFor / 6
 )
 
@@ -102,17 +107,21 @@ type aside struct {
 	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
 	// ([finishHalves]).
 	Emptying bool `json:"emptying,omitempty"`
-	// Whole is since when the looks found the stream's group whole, Seen the last
-	// one that did.
-	Whole time.Time `json:"whole"`
-	Seen  time.Time `json:"seen"`
+	looked
 
 	dir string
 	// used is whether the server still keeps the copy ([aside.left]).
 	used bool
-	// noted is Seen as the note has it.
-	noted time.Time
 }
+
+// looked is since when the looks found a stream's group whole, and the last one that did.
+type looked struct {
+	Whole time.Time `json:"whole"`
+	Seen  time.Time `json:"seen"`
+}
+
+// name is a's in [looksFile].
+func (a *aside) name() string { return filepath.Join(a.Stream, filepath.Base(a.dir)) }
 
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
@@ -181,11 +190,7 @@ func (a *aside) note() error {
 	if err != nil {
 		return err
 	}
-	if err := hostbox.ReplaceFile(filepath.Join(a.dir, noteFile), bytes.NewReader(body)); err != nil {
-		return err
-	}
-	a.noted = a.Seen
-	return nil
+	return hostbox.ReplaceFile(filepath.Join(a.dir, noteFile), bytes.NewReader(body))
 }
 
 // inUse is whether the server at storeDir still keeps the copy these blocks are
@@ -331,7 +336,10 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 // copy the server still uses, unless its stream is lowered. Until then what the
 // last try sent may still let that copy go. A directory without a note is somebody
 // else's. Only the one that sets aside may call it, or judges in its place ([mender.tidies]).
-func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
+//
+// ONE OF BEFORE, by directory, that no copy is on its way for is answered as it was, since its note says no more from
+// then on: a look every few seconds took 0.3 s to read those of 300.
+func setAsideIn(storeDir string, before map[string]*aside, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
 	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
 	if err != nil {
 		return nil, err
@@ -339,6 +347,10 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 	var out []*aside
 	var errs []error
 	for _, dir := range dirs {
+		if was := before[dir]; was != nil && was.Outcome != outcomeOpen && !was.used {
+			out = append(out, was)
+			continue
+		}
 		a := &aside{dir: dir}
 		if strings.HasSuffix(dir, unfinished) {
 			errs = append(errs, a.remove())
@@ -355,7 +367,6 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 			errs = append(errs, err)
 			continue
 		}
-		a.noted = a.Seen
 		if a.used && !lowered(a.Stream) && now.Sub(a.At).Abs() >= againAfter {
 			errs = append(errs, a.discard(storeDir))
 			continue

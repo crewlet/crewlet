@@ -113,7 +113,7 @@ func TestWhatIsSetAsideEndsAtTheLook(t *testing.T) {
 	}
 	next := noon.Add(lookEvery)
 	looks(t, m, own, ledBy("c", "", next.Add(-time.Second)), next)
-	aside, err := setAsideIn(storeDir, never, next)
+	aside, err := setAsideIn(storeDir, nil, never, next)
 	if err != nil || len(aside) != 1 {
 		t.Fatalf("set aside are %+v (%v), want the block that another leader had the server drop", aside, err)
 	}
@@ -186,7 +186,7 @@ func TestAStartLeavesOthersTheirRoom(t *testing.T) {
 		aside int
 	}{{0, []string{"1.blk", "2.blk"}, 2}, {1 << 62, nil, 1}} {
 		copiesBlocks(storeDir, c.leave)
-		left, err := setAsideIn(storeDir, never, noon)
+		left, err := setAsideIn(storeDir, nil, never, noon)
 		if got := inside(t, m.w.wholes.sets.Blocks("S")); err != nil || !slices.Equal(got, c.sets) || len(left) != c.aside {
 			t.Errorf("where others need %d bytes a start leaves the set %q, and %+v aside (%v), want %q and %d", c.leave, got, left, err, c.sets, c.aside)
 		}
@@ -318,7 +318,7 @@ func TestMessagesThatWentWithoutTheirBlockAreKept(t *testing.T) {
 		if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(at) {
 			t.Fatalf("%s: premise: the set is of %s, want it renewed at %s", name, of.At, at)
 		}
-		aside, err := setAsideIn(storeDir, never, at)
+		aside, err := setAsideIn(storeDir, nil, never, at)
 		if err != nil || len(aside) != min(len(c.kept), 1) {
 			t.Errorf("%s: set aside are %+v (%v), want %q", name, aside, err, c.kept)
 			continue

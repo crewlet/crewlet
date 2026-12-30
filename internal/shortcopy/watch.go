@@ -194,7 +194,7 @@ func (w *Watch) recall() error {
 		return nil
 	}
 	short, err := readKnown(w.storeDir)
-	kept, keptErr := setAsideIn(w.storeDir, func(string) bool { return true }, time.Now())
+	kept, keptErr := setAsideIn(w.storeDir, nil, func(string) bool { return true }, time.Now())
 	w.noted = maps.Clone(short)
 	w.record.recall(short, kept)
 	return errors.Join(err, keptErr)

@@ -104,6 +104,11 @@ type mender struct {
 	heard time.Time
 	// warned is when the room the old blocks take was last warned about.
 	warned time.Time
+	// aside is what the look before found set aside, by directory, looks what the looks found of each until then, by its name,
+	// and looksNoted when the disk was last told ([looksFile]).
+	aside      map[string]*aside
+	looks      map[string]looked
+	looksNoted time.Time
 	// untold is the old blocks that are no copy's taken anew ([outcomeUntold]), by stream.
 	untold map[string][]*aside
 }
@@ -1029,7 +1034,7 @@ func (m *mender) raiseLeft(ctx context.Context, own map[string]streamCopy, now t
 // this member included.
 func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.Time) (map[string][]*aside, error) {
 	log := logging.Get("shortcopy")
-	all, err := setAsideIn(m.w.storeDir, func(stream string) bool { return own[stream].lowered }, now)
+	all, err := m.setAside(own, now)
 	if err != nil {
 		log.Warn("stream_blocks_unread", "error", err, "detail", "what is set aside on this member can't be read or cleaned up; tried again in a few seconds")
 	}
@@ -1050,7 +1055,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		case now.Sub(since) < lookEvery:
 			state = groupUnknown // Whole copies differ for a moment too.
 		}
-		was, open := a.Whole, a.Outcome == outcomeOpen && !a.used
+		open := a.Outcome == outcomeOpen && !a.used
 		if open {
 			a.Outcome = m.outcome(a, state, own, now)
 		}
@@ -1063,14 +1068,17 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 				into[a.Stream] = append(into[a.Stream], a)
 				continue
 			}
+			delete(m.aside, a.dir)
 			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
 				"detail", "every copy of the stream has been whole for three days, so the blocks this member set aside are gone")
 			continue
 		}
 		into[a.Stream] = append(into[a.Stream], a)
-		if !a.Whole.Equal(was) || a.Seen.Sub(a.noted) >= noteEvery || open && a.Outcome != outcomeOpen {
+		if open && a.Outcome != outcomeOpen {
 			if noteErr := a.note(); noteErr != nil {
 				log.Warn("stream_blocks_unread", "stream", a.Stream, "error", noteErr)
+				again := *a
+				again.Outcome, m.aside[a.dir] = outcomeOpen, &again // Judged at the next look too, until its note says so.
 			}
 		}
 	}
@@ -1086,6 +1094,9 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.mu.Unlock()
 	m.w.remember()
 	m.untold = untold
+	if noteErr := m.notesLooks(err == nil, now); noteErr != nil {
+		log.Warn("stream_blocks_unread", "error", noteErr)
+	}
 	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now
@@ -1094,6 +1105,49 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	return out, err
+}
+
+// setAside is [setAsideIn] with what the looks found of each until now. What a last run found and can't be read counts anew.
+func (m *mender) setAside(own map[string]streamCopy, now time.Time) ([]*aside, error) {
+	all, err := setAsideIn(m.w.storeDir, m.aside, func(stream string) bool { return own[stream].lowered }, now)
+	if m.looks == nil {
+		m.looks = map[string]looked{}
+		err = errors.Join(err, readState(m.w.storeDir, looksFile, &m.looks))
+	}
+	m.aside = map[string]*aside{}
+	for _, a := range all {
+		a.looked = m.looks[a.name()]
+		m.aside[a.dir] = a
+	}
+	return all, err
+}
+
+// notesLooks keeps what this look found of all that is set aside, on the disk too where that is news: since when a group is
+// whole, or that it still is [noteEvery] after the last time. all is whether the look could read all of it.
+func (m *mender) notesLooks(all bool, now time.Time) error {
+	looks := map[string]looked{}
+	if !all {
+		looks = maps.Clone(m.looks)
+	}
+	for _, a := range m.aside {
+		looks[a.name()] = a.looked
+	}
+	news := !maps.EqualFunc(looks, m.looks, func(a, b looked) bool { return a.Whole.Equal(b.Whole) })
+	m.looks = looks
+	if !news && (len(looks) == 0 || now.Sub(m.looksNoted) < noteEvery) {
+		return nil
+	}
+	m.looksNoted = time.Time{} // Tried again at the next look, unless this one can.
+	var err error
+	if len(looks) == 0 {
+		err = removeState(m.w.storeDir, looksFile)
+	} else {
+		err = writeState(m.w.storeDir, looksFile, looks)
+	}
+	if err == nil {
+		m.looksNoted = now
+	}
+	return err
 }
 
 // settle drops what was known of copies that are being filled, and of ones that the

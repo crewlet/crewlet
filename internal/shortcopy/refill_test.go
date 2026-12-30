@@ -522,7 +522,7 @@ func TestACopyOnItsWayIsSeenWholeWhereNobodyRefills(t *testing.T) {
 			if got := w.Short(); (len(got) > 0) != (c.want == outcomeOpen) {
 				t.Errorf("%s: reported as %+v after three looks", name, got)
 			}
-			if kept, err := setAsideIn(storeDir, never, noon); err != nil || len(kept) != 1 || kept[0].Outcome != c.want {
+			if kept, err := setAsideIn(storeDir, nil, never, noon); err != nil || len(kept) != 1 || kept[0].Outcome != c.want {
 				t.Errorf("%s: noted as %+v (%v), want %q", name, kept, err, c.want)
 			}
 		})
@@ -714,7 +714,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 		if filling := m.filling(); filling != "" {
 			t.Errorf("%s: %s still holds up the next refill", name, filling)
 		}
-		if again, err := setAsideIn(storeDir, never, at(2*time.Hour)); err != nil || len(again) != 1 || again[0].Outcome != c.want {
+		if again, err := setAsideIn(storeDir, nil, never, at(2*time.Hour)); err != nil || len(again) != 1 || again[0].Outcome != c.want {
 			t.Errorf("%s: the note in %s says %+v (%v), want %q", name, a.dir, again, err, c.want)
 		}
 	}

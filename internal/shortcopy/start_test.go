@@ -281,7 +281,7 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 	if len(left) > 0 || there(msgs) || there(filepath.Dir(log)) {
 		t.Fatalf("left short: %+v; blocks still there: %t, log: %t", left, there(msgs), there(filepath.Dir(log)))
 	}
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("kept %d copies (%v), want one", len(kept), err)
 	}
@@ -437,7 +437,7 @@ func TestALogThatCannotFollowItsBlocksStaysForGood(t *testing.T) {
 	asideWithin(t, storeDir, filepath.Dir(log))
 	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
 		map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if len(left) > 0 || err != nil || len(kept) != 1 || there(msgs) || !there(log) || !there(filepath.Join(kept[0].dir, blocksDir, "1.blk")) {
 		t.Fatalf("left short: %+v; set aside: %+v (%v); blocks there: %t, log: %t", left, kept, err, there(msgs), there(log))
 	}
@@ -561,7 +561,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 		if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Since: noon, Members: groupIs(nil)}, noon); err != nil {
 			t.Fatal(err)
 		}
-		kept, err := setAsideIn(storeDir, never, noon)
+		kept, err := setAsideIn(storeDir, nil, never, noon)
 		if err != nil || len(kept) != 1 || !kept[0].used {
 			t.Fatalf("kept %+v (%v), want one still in use", kept, err)
 		}
@@ -581,7 +581,7 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +590,7 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 		t.Errorf("the start is told %+v of a copy of 197 messages", k)
 	}
 	left := fill(storeDir, idOf("a"), map[string]known{"S": k}, kept, map[string]found{"S": {may: true}}, noon)
-	now, err := setAsideIn(storeDir, never, noon)
+	now, err := setAsideIn(storeDir, nil, never, noon)
 	if len(left) > 0 || err != nil || len(now) != 1 || now[0].dir == begun.dir || !there(filepath.Join(now[0].dir, blocksDir, "1.blk")) {
 		t.Errorf("left short: %+v; set aside: %+v (%v)", left, now, err)
 	}

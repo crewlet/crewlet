@@ -234,7 +234,7 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		looks(t, m, own, nil, next, next.Add(lookEvery)) // Two, for a server that started since.
-		aside, err := setAsideIn(storeDir, never, next)
+		aside, err := setAsideIn(storeDir, nil, never, next)
 		if err != nil || len(aside) > 1 || (len(aside) == 1) != c.kept {
 			t.Errorf("%s: set aside are %+v (%v), want some %v", name, aside, err, c.kept)
 			continue
@@ -310,7 +310,7 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 		if said, short := m.w.SetAside(), m.w.Short(); len(said)+len(short) > 0 {
 			t.Errorf("%s: told of as a copy's old blocks %+v, or as short %+v", name, said, short)
 		}
-		aside, err := setAsideIn(storeDir, never, at)
+		aside, err := setAsideIn(storeDir, nil, never, at)
 		if err != nil || (len(aside) == 0) != (full != nil) {
 			t.Fatalf("%s: set aside are %+v (%v)", name, aside, err)
 		}
@@ -346,14 +346,14 @@ func TestAStartEmptiesACopyAfterOrdinaryRestarts(t *testing.T) {
 		}, at)
 		at = at.Add(lookEvery)
 		looks(t, m, own, nil, at)
-		if kept, err := setAsideIn(storeDir, never, at); err != nil || len(kept) != i+1 {
+		if kept, err := setAsideIn(storeDir, nil, never, at); err != nil || len(kept) != i+1 {
 			t.Fatalf("premise: after %d restarts of the leader set aside are %+v (%v)", i+1, kept, err)
 		}
 	}
 	if err := os.Remove(filepath.Join(msgs, "3.blk")); err != nil { // While this member is stopped.
 		t.Fatal(err)
 	}
-	kept, err := setAsideIn(storeDir, never, at)
+	kept, err := setAsideIn(storeDir, nil, never, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestAStartEmptiesACopyAfterOrdinaryRestarts(t *testing.T) {
 	if len(left) > 0 || there(msgs) {
 		t.Errorf("left short: %+v; its blocks are still there: %t", left, there(msgs))
 	}
-	if now, err := setAsideIn(storeDir, never, at.Add(lookEvery)); err != nil || len(now) != 3 {
+	if now, err := setAsideIn(storeDir, nil, never, at.Add(lookEvery)); err != nil || len(now) != 3 {
 		t.Errorf("set aside are %+v (%v), want the emptied copy beside the two", now, err)
 	}
 }
@@ -469,7 +469,7 @@ func TestASetGoesWithTheCopy(t *testing.T) {
 	m.ends.next()
 	m.renews(t.Context(), own, next)
 	looks(t, m, own, nil, next.Add(lookEvery)) // By others than those of before, so it takes a second one.
-	if aside, err := setAsideIn(storeDir, never, next); err != nil || len(aside) > 0 {
+	if aside, err := setAsideIn(storeDir, nil, never, next); err != nil || len(aside) > 0 {
 		t.Errorf("set aside are %+v (%v), want nothing under the leader of then", aside, err)
 	}
 	if got := m.w.wholes.sets.Streams(); len(got) > 0 {
@@ -612,7 +612,7 @@ func TestWhatAWrongLookLetPassIsSetAside(t *testing.T) {
 		}
 		m.w.ns = reads{leaders: map[string]string{"r": reader}}
 		looks(t, m, own, holds(100, 100), noon.Add(2*lookEvery), noon.Add(3*lookEvery), noon.Add(4*lookEvery))
-		aside, err := setAsideIn(storeDir, never, noon)
+		aside, err := setAsideIn(storeDir, nil, never, noon)
 		if err != nil || len(aside) != 2 || aside[0].Gap || !aside[1].Gap {
 			t.Fatalf("%s: set aside are %+v (%v), want the block with the letters that c lacked, and beside it what may have some", name, aside, err)
 		}
