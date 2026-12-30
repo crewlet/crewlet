@@ -58,7 +58,6 @@ import {
   Button,
   Callout,
   CodeBlock,
-  ConfirmModal,
   Disclosure,
   FormField,
   InlineCode,
@@ -75,6 +74,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { useAfterPress } from "~/lib/afterPress.ts";
 import { useLeaveGuard } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { isWholeReference } from "~/lib/references.ts";
 import { movedFrom } from "./moved.ts";
 import { wrongForm } from "./wrongForm.ts";
