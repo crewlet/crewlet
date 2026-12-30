@@ -86,7 +86,18 @@ const (
 // Accounts has the program read what each member has at the vendor. Each of them is
 // in the answer. A vendor that refuses all of it is a [*Refused].
 func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
-	may := allowed{records: true, within: ShareOf(ctx, accountsWithin)}
+	return a.accounts(ctx, members, ShareOf(ctx, accountsWithin))
+}
+
+// Account is [Asker.Accounts] of one member, for somebody at a form who waits for that alone:
+// it has all of their time, and a pass keeps half of its own for what it changes.
+func (a *Asker) Account(ctx context.Context, m Member) (*Seen, error) {
+	all, err := a.accounts(ctx, []Member{m}, testWithin)
+	return all[m.Handle], err
+}
+
+func (a *Asker) accounts(ctx context.Context, members []Member, within time.Duration) (map[string]*Seen, error) {
+	may := allowed{records: true, within: within}
 	asked, err := a.question(ctx, DoAccounts, may.within)
 	if err != nil {
 		return nil, err
