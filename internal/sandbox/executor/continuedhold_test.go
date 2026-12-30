@@ -77,8 +77,10 @@ func routedUnderEitherToken(t *testing.T, runner *executor.Runner, route string,
 		switch {
 		case strings.Contains(cmd, "uname -sm"): // which picks the box's note helper
 			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-		case strings.Contains(cmd, "for mfp in"): // where the harness starts, by which its notes' place goes
-			return sandbox.ExecResult{Stdout: shellword.LoginAnswer("R" + sandbox.DefaultHome + "/work\x00")}, nil
+		case strings.Contains(cmd, "mr=$(pwd -P)"): // where the harness starts, by which its notes' place goes
+			// Its settings files are staged beside that: there are none.
+			err := fake.WriteFile(t.Context(), executor.PathsFor(fake).WorkDir()+"/harness-memory-settings", []byte("."))
+			return sandbox.ExecResult{Stdout: shellword.LoginAnswer("R" + sandbox.DefaultHome + "/work\x00")}, err
 		}
 		return sandbox.ExecResult{}, nil
 	}

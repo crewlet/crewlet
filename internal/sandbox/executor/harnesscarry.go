@@ -1742,8 +1742,8 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
-		p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
-		p.codexRememberedControl()}
+		p.memorySettingsRead(), p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(),
+		p.codexRememberedAnswer(), p.codexRememberedControl()}
 }
 
 // setAsideRecord moves the box's record of its last launch's memory aside, for the revert
