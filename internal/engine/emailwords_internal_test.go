@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -26,6 +29,8 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -424,6 +429,37 @@ func TestASeatWhoseStartedTurnFailedLeavesTheMeet(t *testing.T) {
 				t.Errorf("swe, whose turn had no run, is %s %q, want left %q", p.State, p.Reason, why)
 			}
 		})
+	}
+}
+
+// THE MEET IS TOLD WHAT FAILED A STARTED TURN, since by that the others know whether to call the seat again: its budget or its
+// models' limit, that a person stopped it, or the pause or hold behind that where there is one.
+//
+// Mutations, each red: tell of every stopped turn as of a paused seat; or of the budget or the limit as of any failure.
+func TestTheMeetIsToldWhatFailedAStartedTurn(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	limit := &llm.Error{Kind: llm.KindRateLimit, RetryAt: time.Now().Add(time.Hour), Err: errors.New("spent")}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want meet.Reason
+	}{
+		{"somebody stopped it", turn.ErrStoppedByPerson, meet.ReasonStopped},
+		{"nothing to go on from", errSessionApart, meet.ReasonEnded},
+		{"its budget is used up", &toolloop.BudgetError{Scope: "company"}, meet.ReasonOutOfBudget},
+		{"every model is at its limit", &chain.Error{Attempted: []string{"a"}, Failures: []error{limit}, Err: limit}, meet.ReasonModelsAtLimit},
+		{"one of its models is", &chain.Error{Attempted: []string{"a", "b"}, Failures: []error{limit, errors.New("down")}, Err: limit},
+			meet.ReasonUnavailable},
+		{"no machine would start", errors.New("no box"), meet.ReasonUnavailable},
+	} {
+		if got := r.e.failedReason("swe", fmt.Errorf("engine: start the turn: %w", tc.err)); got != tc.want {
+			t.Errorf("%s: swe leaves for %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	r.pause(t, "swe")
+	if got := r.e.failedReason("swe", turn.ErrStoppedByPerson); got != meet.ReasonPaused {
+		t.Errorf("swe, whom somebody paused, leaves for %q, want %q", got, meet.ReasonPaused)
 	}
 }
 

@@ -10,11 +10,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -280,15 +282,28 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, id uuid.UUID, 
 			"error", err.Error())
 		// ITS START IS SPENT, and a turn that had no run yet has no ending that has the seat leave
 		// ([Engine.leaveRunMeets]): the others would wait for it until the idle close.
-		why := meet.ReasonUnavailable
-		switch {
-		case turn.Stopped(err): // by a pause, which takes the seat out of its meets too ([Engine.leaveHeldMeets])
-			why = meet.ReasonPaused
-		case errors.Is(err, errSessionApart):
-			why = meet.ReasonEnded
-		}
-		e.leaveMeetOf(context.WithoutCancel(ctx), id, handle, runID, why)
+		e.leaveMeetOf(context.WithoutCancel(ctx), id, handle, runID, e.failedReason(handle, err))
 	}
+}
+
+// failedReason is why handle, whose started turn failed for err, leaves the meet: ONE THAT WAS
+// STOPPED BY THE HOLD ON ITS SEAT, where there is one, as a hold has any seat leave, else as one
+// whose run somebody stopped. Its launch asks for more room than its admission did, so that can
+// find the budget or the models' limit reached where [admissionReason] found neither.
+func (e *Engine) failedReason(handle string, err error) meet.Reason {
+	switch {
+	case turn.Stopped(err):
+		held, _ := meetHeld(e.conditionsFor(nil)(handle))
+		return cmp.Or(held.why, meet.ReasonStopped)
+	case errors.Is(err, errSessionApart):
+		return meet.ReasonEnded
+	case errors.Is(err, toolloop.ErrBudgetExhausted):
+		return meet.ReasonOutOfBudget
+	}
+	if _, limited := chain.Limited(err); limited {
+		return meet.ReasonModelsAtLimit
+	}
+	return meet.ReasonUnavailable
 }
 
 // admissionReason is why a started turn's admission refused it, as the meet
