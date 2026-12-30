@@ -219,16 +219,22 @@ func linkOf(v setup.Verdict) string {
 }
 
 // left is what a teardown would have deleted with the connection, by name: what
-// the engine kept for it, and all that is its agents'.
-func (s ToolState) left() []string {
+// the engine kept for it, and all that is its agents'. named is the secrets among
+// them, which work at the app until somebody revokes them there. The rest is in
+// plain: what a check found, an ID say, which nobody needs to clean up by.
+func (s ToolState) left() (named, plain []string) {
 	if s.Module == nil {
-		return nil
+		return nil, nil
 	}
-	var out []string
 	add := func(kept []connection.Kept) {
 		for _, k := range kept {
-			if k.Present {
-				out = append(out, k.SecretName)
+			switch {
+			case !k.Present:
+			// ONLY A VALUE THAT IS NEITHER SECRET NOR MADE IS ANSWERED ([connection.Kept]).
+			case k.Value != "":
+				plain = append(plain, k.SecretName)
+			default:
+				named = append(named, k.SecretName)
 			}
 		}
 	}
@@ -237,11 +243,11 @@ func (s ToolState) left() []string {
 		add(seat.Module.Kept)
 		for _, r := range seat.Requirements {
 			if r.SealedOnly && r.Present {
-				out = append(out, r.SecretName)
+				named = append(named, r.SecretName)
 			}
 		}
 	}
-	return out
+	return named, plain
 }
 
 // installed is the module the state is of a connection to, "" for a surface this

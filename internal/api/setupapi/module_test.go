@@ -413,6 +413,7 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 		s := installed(t, "")
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
 		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs"
+		s.vault.values["MODULE_DESK__TEAM"] = "Acme"
 		return s
 	}
 	orphans := func(res *httptest.ResponseRecorder) []string {
@@ -439,6 +440,13 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 	res = s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if got := orphans(res); res.Code != http.StatusOK || !slices.Equal(got, []string{"MODULE_DESK__KEY", "MODULE_DESK__SIGNING_SECRET"}) {
 		t.Errorf("a forced disconnect answered %d and names %q", res.Code, got)
+	}
+	// What a check found is no credential, so it goes rather than staying for nobody.
+	if _, there := s.vault.get("MODULE_DESK__TEAM"); there {
+		t.Error("the value a check found stays after a forced disconnect")
+	}
+	if _, there := s.vault.get("MODULE_DESK__SIGNING_SECRET"); !there {
+		t.Error("a secret is deleted, which somebody has to revoke at the app first")
 	}
 	if s.block(t, "desk") != nil {
 		t.Error("the block is still there")

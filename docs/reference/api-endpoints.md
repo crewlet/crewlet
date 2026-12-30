@@ -3086,8 +3086,9 @@ under the seat's own name). The dashboard shows the list rather than closing.
 > engine made and every agent's own are deleted, so only the company's own are
 > named. It waits until every agent is off at the app, or its account removed
 > with `remove_seats`; `last_problem` names those that aren't, and why. A forced
-> disconnect waits for none and deletes only the tokens that the engine renews
-> itself, which no list of secrets shows. It names all the others.
+> disconnect waits for none. It deletes the tokens that the engine renews itself,
+> which no list of secrets shows, and what a check found that is no secret, an ID
+> say. It names all the others.
 
 Refusals: `503 surface_busy` when a reconcile tick or an operator's own pass is
 writing at this surface right now, under its own code because it is a race:
