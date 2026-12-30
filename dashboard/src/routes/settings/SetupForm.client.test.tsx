@@ -354,7 +354,7 @@ test("another address asks for the stored key again", async () => {
   expect(said()).toContain(again);
   expect(screen.getByText("Engineer then signs in there too.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await Promise.resolve();
+  await screen.findByText("One answer is not filled in yet.");
   expect(wrote).not.toHaveBeenCalled();
   fireEvent.change(address, { target: { value: "https://old.example.com" } });
   expect(said()).not.toContain(again);
