@@ -354,7 +354,7 @@ func (w *Watch) askLogs(start string, groups []string) {
 	var err error
 	for _, group := range groups {
 		if err == nil {
-			err = askLog(w.system, start, w.answers+logSaid, group)
+			err = askLog(w.system, start, w.answers, logSaid, group)
 		}
 	}
 	if err == nil {

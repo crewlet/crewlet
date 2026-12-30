@@ -260,7 +260,7 @@ func (q question) said() bool { return q.theirs != nil && len(q.to) == len(q.gro
 func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
 	places := func() error {
 		for _, group := range q.groups {
-			if err := askLog(system, whom, inbox+placeSaid, group); err != nil {
+			if err := askLog(system, whom, inbox, placeSaid, group); err != nil {
 				return err
 			}
 		}

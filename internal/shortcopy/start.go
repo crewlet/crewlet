@@ -369,8 +369,8 @@ func (l raftLog) runs() bool { return l.State != "" && l.State != server.Closed.
 
 // askLog asks whom about group, and logIn reads the answer to that, whose subject has the group's name behind said: the
 // name, and what the server from says of it. False is an answer to another question, or one that says nothing.
-func askLog(system *nats.Conn, whom, reply, group string) error {
-	return askServer(system, logsAsked, whom, reply+group,
+func askLog(system *nats.Conn, whom, inbox, said, group string) error {
+	return askServer(system, logsAsked, whom, inbox+said+group,
 		server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
 }
 
@@ -448,7 +448,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 	}
 	for _, k := range short {
 		if err == nil {
-			err = askLog(system, everyServer, in, k.Group)
+			err = askLog(system, everyServer, in, logSaid, k.Group)
 		}
 	}
 	for err == nil && !got.all(self, short) {

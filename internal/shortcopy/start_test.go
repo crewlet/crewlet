@@ -2,7 +2,9 @@ package shortcopy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -251,6 +253,31 @@ func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 	_, c := got.copies[idOf("c")]
 	if b || !c || len(got.copies) != 1 || !got.off[idOf("b")] || got.off[idOf("c")] || len(got.off) != 2 || got.names.member(idOf("b")) != "member b" {
 		t.Errorf("took %+v", got)
+	}
+}
+
+// THE ANSWER ON A LOG REACHES THE LOOK THAT ASKED FOR IT, or no copy is ever filled at a start: without it every leader
+// seems just elected.
+//
+// Mutation: ask for the answer under a subject that the look doesn't listen for.
+func TestAStartHearsWhereTheLogsStand(t *testing.T) {
+	t.Parallel()
+	system, _ := systemOf(t)
+	from := &server.ServerInfo{Name: "b", ID: "B"}
+	sub, err := system.Subscribe(fmt.Sprintf(logsAsked, "*"), func(m *nats.Msg) {
+		body, _ := json.Marshal(groupSays(from, "S-1", server.Leader.String()))
+		_ = m.Respond(body)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	got, err := look(t.Context(), system, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, names{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := got.logs[idOf("b")]["S-1"]; log.State != server.Leader.String() {
+		t.Errorf("the look heard %+v of the logs, want b leading", got.logs)
 	}
 }
 
