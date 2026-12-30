@@ -24,7 +24,23 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-func init() { probe = probeTheWalls }
+func init() {
+	probe = probeTheWalls
+	if len(os.Args) > 1 && os.Args[1] == "filtered" {
+		filtered()
+	}
+}
+
+// filtered is a worker that is ended at its first call, as a filter around the engine can do.
+func filtered() {
+	runtime.LockOSThread()
+	kills := unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		panic(err)
+	}
+	panic(unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER,
+		uintptr(unsafe.Pointer(&unix.SockFprog{Len: 1, Filter: &kills})), 0, 0))
+}
 
 // otherNumbers is the bit in the second number that a call has on amd64, x32's
 // (__X32_SYSCALL_BIT), and 0 where a call has one.
@@ -380,6 +396,22 @@ func TestAWorkerThatRootStarts(t *testing.T) {
 	}
 	close(v.pass)
 	wantAnswer(t, <-run, `"asked"`)
+}
+
+// WHAT A FILTER AROUND THE ENGINE ENDS IS TOLD AS THAT, with what there is to do, whichever of the
+// two kinds it is.
+func TestAWorkerThatAFilterEnds(t *testing.T) {
+	for _, compile := range []bool{true, false} {
+		h := alone(t)
+		h.command = func(args []string) *exec.Cmd {
+			if compiles(args) != compile {
+				return workerProcess(args)
+			}
+			return exec.Command(os.Args[0], "filtered")
+		}
+		_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
+		wantReason(t, err, Unloadable, "a system call filter ended its process: one around the engine has to allow the call")
+	}
 }
 
 // WHERE A MACHINE HAS NO MEMORY LEFT, the kernel ends a worker before the engine. And it

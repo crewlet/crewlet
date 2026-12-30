@@ -61,6 +61,10 @@ func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 		return ErrNoLock
 	}
 	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, dir)...), os.Environ())
+	if errors.Is(err, unix.EACCES) {
+		self, _ := os.Readlink(sandbox.SelfExe())
+		err = fmt.Errorf("%w: %s has to be root's own, or executable for everybody (chmod a+x)", err, self)
+	}
 	return fmt.Errorf("starting itself again, with no right of root's: %w", err)
 }
 

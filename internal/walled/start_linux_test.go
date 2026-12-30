@@ -19,6 +19,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // impostors are processes that are not what they were started as, by the names they start
@@ -87,7 +89,7 @@ func init() {
 	}
 	standIns["contained"], standIns["without Landlock"] = contained, withoutLandlock
 	standIns["ends threads"], standIns["first thread"] = endsThreads, firstThread
-	standIns["entitled"], standIns["keeper"] = entitledEngine, keeper
+	standIns["entitled"], standIns["keeper"], standIns["closed"] = entitledEngine, keeper, closed
 	standIns["lays"] = func() {
 		if _, clear, err := lay(context.Background()); err != nil {
 			fmt.Println(err)
@@ -188,6 +190,15 @@ func keeper() {
 		err = StartAgain(Keep{Dir: os.Args[2]}, func(_, dir string) []string { return []string{"keeper", dir, "again"} })
 	}
 	fmt.Printf("%q in %s (%v)\n", b, os.Args[2], err)
+}
+
+// closed starts itself again from a binary that nobody may execute by then, as somebody else's can
+// be to root that has given up its rights, and says what came of it.
+func closed() {
+	if err := os.Chmod(os.Args[0], 0); err != nil {
+		panic(err)
+	}
+	fmt.Print(StartAgain(Keep{}, func(string, string) []string { return []string{"first thread"} }))
 }
 
 // rights are those of root's that the threads of a process have, each set of them once.
@@ -382,9 +393,9 @@ func saidAs(t *testing.T, uid int, rights []uintptr, args ...string) string {
 	return string(said)
 }
 
-// A PROCESS HAS NONE OF ROOT'S RIGHTS, whoever its engine runs as, or there is no process. One
-// whose engine has none does not ask to give them up: a service's filter can end whoever does
-// (SystemCallFilter=~@privileged).
+// A PROCESS HAS NONE OF ROOT'S RIGHTS, whoever its engine runs as, or there is no process, and why
+// is said. One whose engine has none does not ask to give them up: a service's filter can end
+// whoever does (SystemCallFilter=~@privileged).
 func TestAProcessHasNoRightOfRoots(t *testing.T) {
 	const none = "CapAmb: 0000000000000000, CapEff: 0000000000000000, CapInh: 0000000000000000, CapPrm: 0000000000000000"
 	const starting = "starting crewlet %s behind its walls: "
@@ -400,6 +411,9 @@ func TestAProcessHasNoRightOfRoots(t *testing.T) {
 		{0, nil, "many", allow, none},
 		{0, nil, "many", refuse, fmt.Sprintf(starting, "many") +
 			"giving up root's rights, for which a filter around the engine has to let it call capset: operation not permitted"},
+		{aUser, []uintptr{unix.CAP_NET_BIND_SERVICE}, "many", unix.SECCOMP_RET_KILL_PROCESS, fmt.Sprintf(starting, "many") +
+			"a system call filter ended its process: one around the engine has to allow the call that the kernel's audit log names " +
+			"(capset, where the engine has a right of root's)"},
 		{0, nil, "keeps its rights", allow, fmt.Sprintf(starting, "keeps its rights") +
 			"the lock on this process does not hold: a thread of it has rights of root's (Linux " + release() + ")"},
 	} {
@@ -442,6 +456,23 @@ func TestAProcessGetsAtItsFolder(t *testing.T) {
 		t.Logf("this machine gives root of a user namespace no such right: %s", said)
 	} else if said != "" && said != roots {
 		t.Errorf("root's process came to %q below a closed folder, want %q", said, roots)
+	}
+}
+
+// A BINARY THAT A PROCESS MAY NOT START AGAIN IS NAMED, with what there is to do.
+func TestABinaryThatIsClosed(t *testing.T) {
+	b, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "crewlet")
+	if err := programtest.WriteFile(binary, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := "starting itself again, with no right of root's: permission denied: " + binary +
+		" has to be root's own, or executable for everybody (chmod a+x)"
+	if said, err := exec.CommandContext(t.Context(), binary, "closed").Output(); err != nil || string(said) != want {
+		t.Errorf("starting it again came to %q (%v), want %q", said, err, want)
 	}
 }
 

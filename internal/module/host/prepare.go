@@ -277,7 +277,7 @@ func (h *Host) compileOn(ctx context.Context, p Program, dir string, cpus int) (
 	}
 	_, _ = io.Copy(io.Discard, out)
 	err = cmd.Wait()
-	switch inTime := timer.Stop(); {
+	switch inTime, filtered := timer.Stop(), walled.Filtered(cmd.ProcessState); {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
 	case why != "":
@@ -286,6 +286,8 @@ func (h *Host) compileOn(ctx context.Context, p Program, dir string, cpus int) (
 		return false, unloadable("", "it was not compiled within %s", h.limits.compiling)
 	case err != nil && walled.OutOfMemory(said.String()):
 		return true, unloadable("", "compiling it takes more than the %d MiB a node has for that", h.limits.compile>>20)
+	case filtered != nil:
+		return false, unloadable("", "%v", filtered)
 	case err != nil:
 		return false, unloadable(said.String(), "compiling it ended with %v", err)
 	}

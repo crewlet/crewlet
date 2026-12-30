@@ -163,6 +163,9 @@ func (p *Process) unready(ctx context.Context, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("it was not ready within %s", p.starting)
 	case errors.Is(err, errSilent), errors.Is(err, errGone):
+		if filtered := Filtered(p.cmd.ProcessState); filtered != nil {
+			return filtered
+		}
 		first, _, _ := strings.Cut(p.said.String(), "\n")
 		// %v, since an [EndError] is taken for a job's.
 		return fmt.Errorf("it ended before it was ready: %v: %q", end, first) //nolint:errorlint // on purpose

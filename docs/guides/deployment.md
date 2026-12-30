@@ -2632,7 +2632,7 @@ Linux lets only root open a port below 1024, and other mail servers come to 25 a
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
 
-The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it.
+The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it. Where root runs the engine they give up all of its rights, so the binary has to be root's own or executable for everybody (`chmod a+x`).
 
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 
