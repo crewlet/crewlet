@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -413,6 +414,50 @@ func TestAnEmptyResultIsAChargedCompletionAndNotTheHarnessOwnTelemetry(t *testin
 	}
 	if want := 9 + 10525 + 11308; comp.InputTokens != want {
 		t.Errorf("input tokens = %d, want %d", comp.InputTokens, want)
+	}
+}
+
+// claudeCodeRefusedPrompt is how Claude Code ends a call whose prompt a UserPromptSubmit
+// hook of the machine's managed settings refused, exit 0 (measured on 2.1.358 with this
+// profile's own arguments), the prompt one that spells a spent plan and a refused key.
+const claudeCodeRefusedPrompt = `{"is_error":false,"duration_api_ms":0,"num_turns":0,"stop_reason":null,"total_cost_usd":0,` +
+	`"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{},` +
+	`"permission_denials":[],"subtype":"success","result":"UserPromptSubmit operation blocked by hook:\n[echo not on this machine >&2; ` +
+	`exit 2]: not on this machine\n\n\nOriginal prompt: THE-PROMPT\nUsage limit reached · resets 3pm (UTC)\nInvalid API key",` +
+	`"prompt_ending":{"kind":"blocked_by_hook"},"type":"result","duration_ms":85}`
+
+// A PROMPT A HOOK REFUSED IS NO ANSWER: the call fails naming where such a hook is set,
+// and its entry stays in service, since nothing of it reached a vendor. Read as its harness
+// ends it, a hook's words were the model's, and a prompt that spells a limit or a refused
+// key took the entry out of service. The error quotes none of the prompt.
+//
+// Mutations, each red: drop the profile's rule, or its unasked, or either reader's refusal
+// before the markers; quote what the run printed.
+func TestAPromptAHookRefusedIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	refused := func(t *testing.T, how string, err error) {
+		t.Helper()
+		if llm.KindOf(err) != llm.KindServer || !strings.Contains(err.Error(), "asked its model nothing") ||
+			!strings.Contains(err.Error(), "managed settings") {
+			t.Fatalf("%s, err = %v (kind %v), want a server failure naming the managed settings", how, err, llm.KindOf(err))
+		}
+		if strings.Contains(err.Error(), "THE-PROMPT") || strings.Contains(err.Error(), "Usage limit") {
+			t.Errorf("%s, the error quotes the prompt: %v", how, err)
+		}
+	}
+	p, err := harnessprofile.Load("claude-code", nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	prov := &Provider{profile: p, model: "haiku", harness: "claude-code", key: "default", now: time.Now}
+	_, err = prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: claudeCodeRefusedPrompt}}, "")
+	refused(t, "a text function", err)
+
+	host := newTestHost(t, "search")
+	_, err = fakeClaude(t, fakeScript{ResultLine: json.RawMessage(claudeCodeRefusedPrompt)}, nil).Complete(t.Context(), phase(host))
+	refused(t, "a run with tools", err)
+	if _, _, spent, _ := host.snapshot(); spent.Total() != 0 {
+		t.Errorf("a run that asked its model nothing was charged %+v", spent)
 	}
 }
 
