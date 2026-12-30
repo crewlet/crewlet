@@ -378,7 +378,7 @@ func (b *unreadable) Body(ctx context.Context, id uuid.UUID) (email.Body, error)
 
 // WHAT ANOTHER SERVER HAS HANDLED WAITS FOR NOTHING HERE, though the last step on it here came to nothing: its agent
 // was woken by that one, or the receiver has told that one to come again. One that both come to nothing with is heard
-// from each of them, though the claim of either puts the next step off, and one that a step here is under way on waits
+// from each of them, though the claims of one put the next step off, and one that a step here is under way on waits
 // on, whatever the receiver said before.
 //
 // Mutations, each red: have it wait for as long as its row is still for the lane; have it wait no more as soon as
@@ -411,19 +411,24 @@ func TestWhatAnotherServerHandledWaitsForNothingHere(t *testing.T) {
 			t.Fatalf("premise: the second server woke %d agents", len(woken))
 		}
 
+		// THE FIRST ONE COMES TO NOTHING WITH THE NEXT EMAIL before another one is there: it claims none that it can't
+		// read, and of two that look at the same moment it would hear of this one only where it is faster.
+		b.e.stopEmail()
 		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error {
 			takesAMoment(ctx)
 			return errors.New("its program broke off")
 		})
 		w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		c := w.starts("node-c")
 		w.sleeps(statelog.EmailLateAlarm + emailEvery)
-		for _, s := range w.servers {
-			if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait for the check that lets them leave, the first of them for 31m") {
-				t.Errorf("half an hour after both servers began to come to nothing %s says %q", s.e.selfNode(), detail)
+		for _, s := range []*mailLoop{a, c} {
+			if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait for the check that lets them leave, the first of them for 3") {
+				t.Errorf("half an hour after both servers came to nothing with an email %s says %q", s.e.selfNode(), detail)
 			}
 		}
 
-		b.e.stopEmail()
+		c.e.stopEmail()
 		w.sleeps(3 * time.Hour) // by when the email that the receiver put off has been due here again
 		was := a.waiting()["deliveries"]
 		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
