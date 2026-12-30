@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -689,14 +690,15 @@ func (s *CallSeal) SealArguments(turnID string, h HeldCall, args map[string]any)
 }
 
 // OpenArguments opens held call h's arguments, as run turnID's row carries it,
-// redacted as values ([redact.Args]): what every reader is shown but those
+// redacted as values ([redact.Args]) and as a record keeps a call to its tool
+// ([kept.Arguments]): what every reader is shown but those
 // [CallSeal.OpenRawArguments] names.
 func (s *CallSeal) OpenArguments(turnID string, h HeldCall) (map[string]any, error) {
 	args, err := s.OpenRawArguments(turnID, h)
 	if err != nil {
 		return nil, err
 	}
-	return redact.Args(args), nil
+	return kept.Arguments(h.Tool, redact.Args(args)), nil
 }
 
 // OpenArgumentsFor opens run's held call's arguments for one reader, by THE ONE

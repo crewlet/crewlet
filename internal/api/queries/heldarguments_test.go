@@ -9,8 +9,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -65,22 +68,23 @@ func heldSeal(t *testing.T) *sandbox.CallSeal {
 }
 
 // readsAsSent checks one reader's view of a held call's body: the token as
-// sent where sent, else a marker in its place.
-func readsAsSent(t *testing.T, name, body, token string, sent bool) {
+// sent where sent, else marker in its place.
+func readsAsSent(t *testing.T, name, body, token, marker string, sent bool) {
 	t.Helper()
 	switch {
 	case sent && !strings.Contains(body, token):
 		t.Errorf("%s reads %q, want the arguments as sent", name, body)
-	case !sent && (strings.Contains(body, token) || !strings.Contains(body, redact.Marker)):
-		t.Errorf("%s reads %q, want the token as a marker", name, body)
+	case !sent && (strings.Contains(body, token) || !strings.Contains(body, marker)):
+		t.Errorf("%s reads %q, want %q for the token", name, body, marker)
 	}
 }
 
 // AN EXECUTOR ROW SHOWS A HELD CALL'S ARGUMENTS AS SENT ONLY TO WHO MAY ANSWER
-// IT WHILE IT WAITS: an administrator reads an operate command's token while
-// it waits; the seat's lead, who reads its trail and may not answer an operate
-// command, reads a marker; and once it is being made or answered the
-// administrator reads a marker too.
+// IT WHILE IT WAITS: an administrator, and an approver the company names, who
+// reads no other part of the seat's trail, read an operate command while it
+// waits; the seat's lead, who reads its trail and may not answer an operate
+// command, reads that it is not kept there; and so does the administrator once
+// it is being made or answered.
 //
 // Mutation: drop either arm of [sandbox.CallSeal.OpenArgumentsFor]'s rule, or
 // open the row's arguments for a reader who may answer whatever the board
@@ -100,13 +104,17 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		sent bool
 	}{
 		{"an administrator, who may answer it, while it waits", admin, waiting, true},
+		{"an approver the company names, while it waits", asSeat(t, "ops-lead"), waiting, true},
 		{"the seat's lead, who may not answer it, while it waits", asSeat(t, "lead"), waiting, false},
 		{"an administrator once it is being made", admin, calling, false},
 		{"an administrator once it is answered", admin, answered, false},
 	} {
 		r := queries.NewRegistry()
 		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{c.run}, HeldCalls: seal,
-			Chart: leadsChart{lead: "lead", report: "swe"}})
+			Chart: leadsChart{lead: "lead", report: "swe"},
+			Company: func() (*config.Company, *org.Organization) {
+				return &config.Company{Integrations: config.Integrations{SSH: &config.SSH{Approvers: []string{"ops-lead"}}}}, nil
+			}})
 		got, err := r.Answer(c.ctx, "executors", nil)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -114,7 +122,7 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		rows := got.(map[string]any)["runs"].([]any)
 		args, _ := rows[0].(map[string]any)["held_arguments"].(map[string]any)
 		body, _ := args["body"].(string)
-		readsAsSent(t, c.name, body, token, c.sent)
+		readsAsSent(t, c.name, body, token, kept.Unrecorded, c.sent)
 	}
 }
 
@@ -156,7 +164,7 @@ func TestTheStatusAnswerListsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileI
 	admin := listed(person(iam.StageActive, iam.GrantAdmin))
 	agent := listed(iam.Principal{ID: uuid.New(), Login: "ops", Seat: "ops", Kind: iam.KindSeat,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)})
-	readsAsSent(t, "an administrator, who may answer it, while it waits", admin["t-waiting"], token, true)
-	readsAsSent(t, "an agent holding admin, who may not answer it, while it waits", agent["t-waiting"], token, false)
-	readsAsSent(t, "an administrator once it is answered", admin["t-answered"], token, false)
+	readsAsSent(t, "an administrator, who may answer it, while it waits", admin["t-waiting"], token, redact.Marker, true)
+	readsAsSent(t, "an agent holding admin, who may not answer it, while it waits", agent["t-waiting"], token, redact.Marker, false)
+	readsAsSent(t, "an administrator once it is answered", admin["t-answered"], token, redact.Marker, false)
 }

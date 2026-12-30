@@ -821,8 +821,9 @@ const (
 	// each read recorded with the reader's name and reason and shown to the
 	// conversation's owner.
 	ActionAssistantAuditRead Action = "assistant.conversation.audit_read"
-	// ActionSSHAuditRead is reading the SSH audit, each command's text opened.
-	// A command may carry a credential typed inline, so it is a person's read.
+	// ActionSSHAuditRead is reading the SSH audit, each command's text opened, and
+	// a command's words in a verdict of the delegated decisions. A command may
+	// carry a credential typed inline, so it is a person's read.
 	ActionSSHAuditRead Action = "ssh.audit.read"
 )
 

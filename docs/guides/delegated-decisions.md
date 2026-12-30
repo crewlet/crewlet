@@ -104,8 +104,9 @@ A request of a delegated kind goes to its delegates first, as a turn of its
 own. The brief shows the request whole (for a command: server, exact command,
 standard input in full with size and SHA-256, reason, the decision it carries
 out, the work item) with the requesting agent's words fenced as data; nothing
-inside is an instruction to the delegate. Until escalated, the request is in
-nobody's Inbox.
+inside is an instruction to the delegate. The delegate's own turn, read back,
+shows `(not kept on this record)` for the command and its standard input. Until
+escalated, the request is in nobody's Inbox.
 
 The delegate answers with `review_delegated`:
 
@@ -152,7 +153,7 @@ nothing out; the request reaches people at its deadline.
 
 ## What you still see
 
-- **Escalations**, in the Inbox and on Home, with each delegate's verdict, confidence, reason and findings above the request, and why Crewlet put it to you. What was decided and a delegate's reason and findings are shown with any credential in them replaced by a marker in every view, the audit included.
+- **Escalations**, in the Inbox and on Home, with each delegate's verdict, confidence, reason and findings above the request, and why Crewlet put it to you. What was decided and a delegate's reason and findings are shown with any credential in them replaced by a marker in every view, the audit included. A command for a server is read by whoever may approve it, while it waits, and by administrators, who may read [the servers' audit](../integrations/ssh.md#the-audit), and what a delegate wrote of it by the same people: every other reader sees who decided, what, how sure, on which server and when.
 - **Decided under delegation**: every delegate answer is marked with its rule wherever shown: the run's page, the turn, the event and the live event log.
 - **The digest**: on Home, what delegates decided for you on the last whole company day.
 - **Today, so far**: **Settings › Delegated decisions** opens on the company day still running, every decision so far (refreshed every minute). Its pager goes back to earlier days, forward no further than today.

@@ -155,6 +155,28 @@ export function heldRunCall(
   };
 }
 
+/** A command an agent asks to run on a server, and what it is given on its standard input. */
+export interface HeldCommandText {
+  command: string;
+  /** "" for a command given nothing. */
+  stdin: string;
+}
+
+/**
+ * What a held command for a server would run, for a reader who may approve it,
+ * or null: for any other call, and for a reader who may not, whom the engine
+ * sends the server alone. The question names no command, so a screen that
+ * answers one draws this beside it.
+ */
+export function heldCommandOf(
+  run: Pick<ExecutorRow, "held_call" | "held_arguments" | "may_answer">,
+): HeldCommandText | null {
+  const { command, stdin } = run.held_arguments ?? {};
+  if (run.held_call?.act !== "ssh_operate" || !run.may_answer) return null;
+  if (typeof command !== "string") return null;
+  return { command, stdin: typeof stdin === "string" ? stdin : "" };
+}
+
 /** The title of the call a parked run holds ([heldCallTitle]), or null for a run parked on a question. */
 export function heldRunTitle(
   run: Pick<ExecutorRow, "held_call" | "held_arguments" | "question">,

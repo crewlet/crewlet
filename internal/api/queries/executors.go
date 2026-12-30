@@ -494,6 +494,10 @@ const (
 	// is put to — asked it whatever their reach to the seat that asked, and
 	// unable to answer what they were not shown.
 	runQuestion
+	// runConsent is the body, and also shown to whoever may answer the
+	// question ([runanswer.May]), whatever their reach to the seat: what an
+	// answer consents to.
+	runConsent
 	// runTracker is the tracker's: a work item, shown to whoever holds it.
 	runTracker
 	// runConfig is the company's configuration: which `providers.llm` entry
@@ -535,7 +539,7 @@ var runKeys = map[string]runShown{
 	"decision":            runQuestion,
 	"questions":           runQuestion, // the several it asks at once, in a decision's place
 	"held_call":           runQuestion, // the tool and server a held call names, never its arguments
-	"held_arguments":      runBody,     // what the held call would send: the seat's trail
+	"held_arguments":      runConsent,  // what the held call would send: the seat's trail, and its approvers'
 	"audience":            runStatus,
 	"audience_handles":    runStatus,
 	"audience_fallback":   runStatus,
@@ -603,6 +607,10 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 			if !readsQuestion(run, r) {
 				delete(row, key)
 			}
+		case runConsent:
+			if !body && !waiting.MayAnswer {
+				delete(row, key)
+			}
 		case runTracker:
 			if !r.Tracker {
 				delete(row, key)
@@ -668,17 +676,19 @@ func shownHold(run sandbox.PendingRun, body bool) *runHold {
 
 // runOpened is what a row reads out of a run's seals ([Sources.opened]): who
 // gave its recorded answer, and the arguments of a call it holds for a
-// person's approval, as its reader is shown them.
+// person's approval, as its reader is shown them; and whether that reader may
+// answer it.
 type runOpened struct {
 	answeredBy string
 	held       map[string]any
+	mayAnswer  bool
 }
 
 // opened is what run's seals open to on this node for a reader who may, or may
 // not, answer it ([runanswer.May]): empty where a seal does not open here, as
 // each reader of one answers it.
 func (s Sources) opened(run sandbox.PendingRun, mayAnswer bool) runOpened {
-	return runOpened{answeredBy: s.answeredBy(run), held: s.heldArguments(run, mayAnswer)}
+	return runOpened{answeredBy: s.answeredBy(run), held: s.heldArguments(run, mayAnswer), mayAnswer: mayAnswer}
 }
 
 // heldArguments is the arguments of the call run holds for a person's
@@ -934,10 +944,11 @@ func withBrowser(run sandbox.PendingRun, row map[string]any) map[string]any {
 // withHeld adds the call a run holds for a person's approval to its row
 // (ADR-0077): `held_call`, the call its question is about, which the audience
 // reads with the question, and `held_arguments`, what the call would send,
-// opened from their seal (null where it does not open here), which only a
-// reader of the seat's trail reads: an administrator or the seat's lead. Both
-// ABSENT on a run that holds none. The arguments are shown as sent only to who
-// may answer the call while it waits ([sandbox.CallSeal.OpenArgumentsFor]).
+// opened from their seal (null where it does not open here), which a reader of
+// the seat's trail reads (an administrator or the seat's lead) and whoever may
+// answer the call. Both ABSENT on a run that holds none. The arguments are
+// shown as sent only to who may answer the call while it waits
+// ([sandbox.CallSeal.OpenArgumentsFor]).
 func withHeld(run sandbox.PendingRun, opened runOpened, row map[string]any) map[string]any {
 	if held := run.HeldCall; held != nil {
 		row["held_call"] = map[string]any{
@@ -949,7 +960,7 @@ func withHeld(run sandbox.PendingRun, opened runOpened, row map[string]any) map[
 			// WHAT IT IS FOR, and the delegates it went to first: their
 			// answers and why it reached people, which an escalation's
 			// card shows before the call itself (ADR-0125).
-			"act": held.Act, "delegation": delegationOf(held.Delegation),
+			"act": held.Act, "delegation": delegationOf(held, opened.mayAnswer),
 			// WHEN A GROWTH ACT LAPSES unanswered, "" for a call that waits
 			// until answered (ADR-0171).
 			"lapses_at": isoOrEmpty(held.LapsesAt.Shown()),
@@ -960,15 +971,24 @@ func withHeld(run sandbox.PendingRun, opened runOpened, row map[string]any) map[
 }
 
 // delegationOf is a held call's delegation as the board carries it, or an
-// untyped nil, sent as null, for a call put to people at once.
-func delegationOf(d *sandbox.HeldDelegation) any {
+// untyped nil, sent as null, for a call put to people at once. WHAT A DELEGATE
+// WROTE OF A COMMAND FOR A SERVER can repeat it, so it is shown as the command
+// is, to whoever may answer the call: any other reader is told who answered,
+// what and how sure, and that the words are not shown.
+func delegationOf(held *sandbox.HeldCall, mayAnswer bool) any {
+	d := held.Delegation
 	if d == nil {
 		return nil
 	}
+	withheld := held.Act == string(delegated.KindSSHOperate) && !mayAnswer
 	given := make([]map[string]any, 0, len(d.Given))
 	for _, g := range d.Given {
+		if withheld {
+			g.Reason, g.Findings = "", nil
+		}
 		given = append(given, map[string]any{"by": g.By, "verdict": g.Verdict, "confidence": g.Confidence,
-			"reason": g.Reason, "findings": nonNilStrings(g.Findings), "at": isoOrEmpty(g.At)})
+			"reason": g.Reason, "findings": nonNilStrings(g.Findings), "words_withheld": withheld,
+			"at": isoOrEmpty(g.At)})
 	}
 	out := map[string]any{"rule": d.Rule, "delegates": nonNilStrings(d.Delegates), "given": given,
 		"escalated": nil}

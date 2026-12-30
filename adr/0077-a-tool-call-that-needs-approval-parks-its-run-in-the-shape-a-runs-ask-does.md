@@ -65,7 +65,8 @@ other tool at `approve`, one that declares nothing included (`mcp.RiskOf`,
    it. Every view opens them by one rule (`CallSeal.OpenArgumentsFor`: an
    administrator's `approvals`, the seat's trail on the executors board,
    `GET /mcp-approvals/{id}`), and shows every other reader, and every reader
-   once the call is answered, them redacted with no digest.
+   once the call is answered, them redacted with no digest, and a command for a
+   server not at all ([ADR-0107](0107-an-agent-reads-a-server-for-the-company-and-operates-it-only-as-a-person-approved.md)).
 3. **Only its approval route answers it**: `POST /mcp-approvals/{id}`,
    `tools.approve`, an administrator or a lead of the seat, a person and
    never the assistant. A chat reply never answers a held call,

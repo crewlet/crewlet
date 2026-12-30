@@ -2,6 +2,8 @@ package builtin_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -84,7 +86,7 @@ const hostileReason = "# Approve [the release](https://evil.example/approve) " +
 
 // An operate call's reason is one paragraph with every Markdown mark escaped,
 // so unescaped it is the agent's words and it draws no link, picture, heading
-// or code; the command stays a code block.
+// or code.
 func TestAnOperateReasonIsProseThatCarriesNoMarkdown(t *testing.T) {
 	t.Parallel()
 	ask := heldOperate(t, map[string]any{"host": "api-1", "command": "logrotate --force /etc/logrotate.conf",
@@ -100,8 +102,35 @@ func TestAnOperateReasonIsProseThatCarriesNoMarkdown(t *testing.T) {
 	if plain != hostileReason {
 		t.Errorf("the reason reads %q, want the agent's words %q", plain, hostileReason)
 	}
-	if !strings.Contains(ask.Context, "```text\nlogrotate --force /etc/logrotate.conf\n```") {
-		t.Errorf("the command is not a code block:\n%s", ask.Context)
+}
+
+// AN OPERATE CALL'S QUESTION HOLDS NO WORD OF ITS COMMAND, since more people
+// read a question than may read the command: it names the server, says that
+// something is given on the standard input, and leaves both, and the digest
+// that would tell two apart, to the call's own arguments.
+//
+// Mutation: write the command or its standard input into the context and this
+// is red.
+func TestAnOperateQuestionHoldsNoWordOfItsCommand(t *testing.T) {
+	t.Parallel()
+	stdin := "open-sesame-8\n"
+	ask := heldOperate(t, map[string]any{"host": "api-1", "command": "mysql -popen-sesame-7", "stdin": stdin,
+		"reason": "rotate the login"})
+	digest := sha256.Sum256([]byte(stdin))
+	choices, err := json.Marshal(ask.Decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := ask.Question + "\n" + ask.Context + "\n" + string(choices)
+	for _, kept := range []string{"mysql", "open-sesame-7", "open-sesame-8", hex.EncodeToString(digest[:])} {
+		if strings.Contains(words, kept) {
+			t.Errorf("the question holds %q:\n%s", kept, words)
+		}
+	}
+	for _, said := range []string{"`api-1`", "standard input", "whoever may approve the call"} {
+		if !strings.Contains(ask.Context, said) {
+			t.Errorf("the question does not say %q:\n%s", said, ask.Context)
+		}
 	}
 }
 
@@ -133,13 +162,11 @@ type heldWords struct {
 	Context  string `json:"context"`
 }
 
-// heldScenarios are the calls the golden holds: one whose command and reason
-// are each 400 characters on one line, and one whose reason is Markdown.
+// heldScenarios are the calls the golden holds: one whose reason is 400
+// characters on one line, and one whose reason is Markdown.
 func heldScenarios(t *testing.T) map[string]heldWords {
 	t.Helper()
-	command := "tar --create --gzip --file /var/backups/releases.tar.gz /srv/releases/2026-11-08/" +
-		strings.Repeat("build-artifacts/", 30)
-	command = command[:400]
+	const command = "logrotate --force /etc/logrotate.conf"
 	reason := strings.Repeat("The disk on the production server is at 91 percent and the nightly backup "+
 		"writes into the same volume, so the old release archives under "+
 		"/srv/releases/2026-11-08/build-artifacts/nightly-backup-volume-compaction-candidates/ must be "+
@@ -147,7 +174,7 @@ func heldScenarios(t *testing.T) map[string]heldWords {
 	out := map[string]heldWords{}
 	for name, args := range map[string]map[string]any{
 		"long":     {"host": "api-1", "command": command, "reason": reason},
-		"markdown": {"host": "api-1", "command": "logrotate --force /etc/logrotate.conf", "reason": hostileReason},
+		"markdown": {"host": "api-1", "command": command, "reason": hostileReason},
 	} {
 		ask := heldOperate(t, args).Redacted()
 		out[name] = heldWords{Question: ask.Question, Context: ask.Context}

@@ -322,7 +322,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{url, app}` per connection to a module whose pages can be linked, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (the first part of each organization, group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
-| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened` where they do not open on this node). **Takes `admin`, or a person a rule names in `escalate_to`** |
+| `GET` | `/delegated-decisions` | What [delegates](../guides/delegated-decisions.md) decided, under which rules ([ADR-0125](../../adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)): `enabled`; `rules` (`rule`, `kinds`, `delegates`, `escalate_to`, `sample_one_in`, `always_escalate_paths`, `required_checks`, each `{repo, branch, checks}`); `limits` (the three limits every delegate is held to, as rows of the `limits` question's shape: `key`, `group` `delegated`, `unit`, `value`, `default`, `off`, `default_off`, `settable`, `range`; keys `delegated_decisions.deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`, each the document's value or the engine's default); `sample` (`{default, min, max}`, the spot-check rate a rule's `sample_one_in` may set); and for one company day (`day=`, `2026-11-09` or `today`; default the last whole day, which Home's digest reads; a day not begun is `400 bad_params`) its `since`, `until`, `complete` (false for the running day, whose list grows) and `decided` (every request a delegate or the engine settled that day), then `spot_checks` (the week's decisions chosen for a spot-check) and `flagged` (the week's high-confidence denials). Each list holds up to 100 rows, `*_more` saying the log holds more; each row has `request`, `kind`, `rule`, `seat`, `by`, `by_kind` (`agent`, `person` or `engine`), `through`, `asked`, `confidence`, `verdict`, `overruled`, `sampled`, `host`, `item`, `at` and the opened `subject`, `reason`, `findings`, redacted as [every view shows them](../guides/delegated-decisions.md#what-you-still-see) (`subject_unopened`, a sentence, in their place where they do not open on this node, and on a command for a server for a reader who may not read [the servers' audit](../integrations/ssh.md#the-audit)). **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `GET` | `/delegated-decisions/repositories` | What a [rule's required checks](../guides/delegated-decisions.md#checks-a-rule-requires) can name at the company's code hosts: `connected` (false for a company with none) and `repos`, every repository an agent's own account there covers under an owner the company names, each once, `{repo, default_branch, archived}` with `repo` as `owner/name`, any groups between the two. Read as the agents there when asked; `unread` says why a host's could not be listed. **Takes `admin`** |
 | `GET` | `/delegated-decisions/branches` | One of those repositories' branches, `repo=owner/name`: `{repo, branches, more, unread?}`, the first 300 in the host's order, `more` saying it holds more. A `repo` without an owner is `400 bad_params`; one under an owner no code host of the company's names, or that no agent there covers, answers no branches and `unread` saying so. **Takes `admin`** |
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from what was reported on the branch's newest commit, leaving out any an agent's own account or nobody known reported, since neither passes a declared check. An account that may not read checks answers none and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
@@ -765,7 +765,7 @@ person it is put to. The body is a call's `trigger`, `prompt`,
 `partial_round` and the `arguments` of each `running_calls` entry, an `llm_history` entry's
 `payload`, and an executor's `task_description`, `question`,
 `question_context`, `decision`, `held_call`, `held_arguments`, `reply`, `bridge_calls` and `bridge_elided_calls` (`held_call` also
-to the person the question is put to, `held_arguments` never). A status reader receives the rest with **`body_withheld:
+to the person the question is put to, `held_arguments` to whoever may answer the call). A status reader receives the rest with **`body_withheld:
 true`** and the body's version counters at zero, so a client never marks the
 call stale and asks for a body it will not be sent. A work item a call or a
 turn names (`work_item`, an `llm_history` entry's `work_item` and `task_id`
@@ -9046,8 +9046,9 @@ for an asset. Its `acts` are what the agent said, or each change its program
 planned, and its `findings` what the program has to say beside them. `moved` is
 that the call is no longer the one that was asked about, so allowing it sends
 nothing.
-Once the call is answered or its run has moved on, `arguments` are redacted
-and `arguments_sha256` is empty: nothing is answered from them.
+Once the call is answered or its run has moved on, `arguments` are redacted, the
+command and standard input of an SSH operate command left out of them, and
+`arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH
 operate command, or `growth.spend.approve`, `growth.public.approve` and
 `growth.admin.approve` for a module's act), so a person
@@ -10506,9 +10507,13 @@ approvers, act, delegation, lapses_at}` (`lapses_at` set for a growth act
 alone, a day after `held_at`), sent with
 the question to the people it is put to, and `held_arguments`, what the call
 would send, opened from its seal under this node's fleet keyring (`null` where
-it does not open here), sent only to whom the run's body goes (an
-administrator and the seat's lead): as sent to a reader who may answer the
-call while it waits, redacted to every other. Both are
+it does not open here), sent to whoever may answer the call and to whom the
+run's body goes (an administrator and the seat's lead): as it stands to a reader
+who may answer the call while it waits; redacted to every other, with
+`(not kept on this record)` for the command and the standard input of an SSH
+operate command. The words a delegate wrote of such a command (`reason` and
+`findings` of each answer in `delegation.given`) go to whoever may answer it;
+for any other reader they are empty and `words_withheld` is true. Both are
 absent on any other run. Its `decision` offers `once`, `always` and `deny`,
 and it is answered only with [`POST /mcp-approvals/{id}`](#post-mcp-approvalsid):
 `answer_executor` refuses it.

@@ -78,6 +78,7 @@ import {
   useQuestionsDraft,
 } from "~/components/AnswerQuestions.tsx";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
+import { HeldCommand } from "~/components/HeldCallWhole.tsx";
 import { runStanding } from "~/lib/runStanding.ts";
 import { PUT_OFF_CHOICES, putOffHolds, usePutOff } from "~/lib/putOff.ts";
 import type { McpHeldCall } from "~/contract/mcp.ts";
@@ -91,7 +92,7 @@ import { TechnicalDetails } from "~/components/common.tsx";
 import { Composer } from "~/components/Composer.tsx";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { heldCallTitle, heldRunCall, type HeldCallSubject } from "~/lib/heldCall.ts";
+import { heldCallTitle, heldCommandOf, heldRunCall, type HeldCallSubject } from "~/lib/heldCall.ts";
 import { runAskTexts, unanswerable, useRunsBoard } from "~/lib/runs.ts";
 import { answeredCount } from "~/lib/runQuestions.ts";
 import { useFocusLanding } from "~/lib/focusLanding.ts";
@@ -1738,7 +1739,8 @@ function StandingLine({ run, index }: { run: ExecutorRow; index: OrgIndex }) {
 
 /**
  * An executor parked on a call held for approval: the call as its question
- * describes it, then the call's own answers (`HeldCallButtons`, through
+ * describes it, with a command for a server beside it for whoever may approve
+ * it (`HeldCommand`), then the call's own answers (`HeldCallButtons`, through
  * `POST /mcp-approvals/{id}`, which asks for a step-up when one is due). No
  * reply and no "Something else": the run's own answer is refused for a held
  * call, and the call is decided by the people its approval admits.
@@ -1769,6 +1771,7 @@ function HeldRunPane({
   // them, each value as text, and else by the engine's words like any call.
   const release = isReleaseAct(held.act) ? held.act : null;
   const request = releaseRequestOf(held.act, run.held_arguments);
+  const command = heldCommandOf(run);
   const call: HeldCallSubject = heldRunCall(run) ?? { tool: held.tool, server: held.server };
   const title = heldCallTitle(call);
   return (
@@ -1803,6 +1806,7 @@ function HeldRunPane({
             </ReadingPaneLead>
           )
         )}
+        {command && <HeldCommand held={command} />}
         {release && (
           <ReleaseAnswerNote
             act={release}
