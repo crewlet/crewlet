@@ -1151,12 +1151,8 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 }
 
 // waitAdvice is where to watch what a refusal's `wait` waits on — keyed on the
-// REFUSAL, never on the verb, because three refusals send it and each waits on
-// something else: an eviction's on the node being gone, a readmission's on
-// the node catching up, and either gesture's `not_publishing` on that node
-// leaving maintenance mode. Keyed on the verb, a gesture refused
-// `not_publishing` was told to watch a lease or a position that had nothing to
-// do with it.
+// REFUSAL, never on the verb, because each waits on something else: an
+// eviction's on the node being gone, a readmission's on the node catching up.
 //
 // Nothing for a refusal this build does not know: the node's own hint above
 // the line still says what it waits on, and a guess here would contradict it.
@@ -1169,9 +1165,6 @@ func waitAdvice(refusal string) string {
 		return "its SEQ in `crewlet retention status`, at the domain's own GEN, " +
 			"says when it has caught up, and `crewlet retention snapshots` whether " +
 			"a peer can donate one; then run this again"
-	case "not_publishing":
-		return "it is in maintenance mode: once it has been restarted into normal " +
-			"mode, run this again"
 	}
 	return ""
 }

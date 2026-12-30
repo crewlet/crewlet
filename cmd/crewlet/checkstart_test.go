@@ -48,7 +48,6 @@ func TestACheckRefusesWhatTheStartWould(t *testing.T) {
 		"opposite":       {"-config", good, "-company", company, "-import-company", company},
 		"external_url":   {"-config", good, "-company", company, "-api-port", "8080"},
 		"-dev-principal": {"-config", good, "-company", company, "-dev-principal", "ada:b"},
-		"asleep":         {"-config", good, "-company", company, "-mode", "asleep"},
 		"not a node id":  {"-config", writeFile(t, dir, "unnamed.yaml", strings.TrimPrefix(whole, named)), "-company", company},
 	} {
 		t.Run(want, func(t *testing.T) {

@@ -309,7 +309,6 @@ publishes](../concepts/control-plane.md#what-a-booting-node-publishes).
 | `-debug` | Shorthand for `-log-level debug`; wins if both are given. It only *raises*: to quieten a file that sets `logging.level: debug`, pass `-log-level info`. It makes the **engine** verbose, not the embedded broker: nats-server's debug output is `stream.debug` in Tier A, off by default (it is per internal-client and the engine's coordination reads produce a constant stream). The broker's warnings and errors reach the log at either setting. |
 | `-api-host HOST` | Bind address, overriding `api.host` |
 | `-api-port PORT` | Bind port, overriding `api.port`. With the `ingress` role it carries the whole HTTP surface (less the routes `api.public.port` moves to its own listener); without it, only the [probes](api-endpoints.md#probes-on-a-node-without-ingress) `/health` and `/ready`, since an executor run's tool calls reach a seat on such a node through an `ingress` node's bridge. `0` serves **no HTTP at all** (no dashboard, REST, webhook endpoint or probe), so every integration goes deaf and no orchestrator can probe the node; leaving the flag off is not the same as `0`. Any other port is bound as the node starts, before it opens its store, so a port somebody holds fails the run at once; until the node serves, it answers what a [starting node](api-endpoints.md#while-a-node-is-starting) answers. Either flag is refused when it contradicts the file's other listeners: `0` beneath an `api.public.port`, or a port another listener binds on the same address. Also refused: a port on an ingress node whose file has no `api:` block (a node serving the API must state `api.external_url`, `api.auth.admin` and a token). |
-| `-mode MODE` | `maintenance`: start for [moving the company's files](../concepts/object-store.md#moving-the-files-to-a-bucket) rather than for service, with the broker and nothing that writes: [maintenance mode](../concepts/object-store.md#maintenance-mode) says what the node then serves. Leave it off for a node in service. A [restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) ordered with a mode overrides it for that one start. |
 | `-roles ROLE[,ROLE...]` | What this node runs, overriding `node.roles`: `data` (hold the company's durable state), `gitlet` (serve the company's git repositories where it sets `code.backend: gitlet`; needs `ingress`), `ingress` (serve the HTTP API and its webhooks), `mail` (take and send the agents' email where the company has it on; needs `data`), `seats` (claim seat leases and run agents), `workers` (the company-wide singleton duties). Default: all six, one process running a whole company. An unknown name is **rejected rather than dropped** (a typo would give a node that runs nothing and reports itself healthy). The flag applies after the file validates, so what the roles require of the file is checked again: dropping `data` from a node whose store is not `store.scratch` is refused, naming the setting. Roles decide what a node serves and which duties it holds; `data` alone decides which state logs it applies: every data node applies every state log (identity directory, chat and code log included), and a node without `data` applies none and reaches the estate through one that does; see [what a satellite holds](../guides/satellite-nodes.md#what-a-satellite-holds). See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data). |
 | `-check` | Start nothing, and say whether this start would be one: [Checking a start](#checking-a-start) |
 | `-dev-principal LOGIN` | **Development only.** Resolve every request that presents no credential to `dev:LOGIN`, carrying every app, and `admin` only where `api.auth.admin` is `serve`. It is what `api.auth.disabled` should have been, and it is **refused** unless *both* hold: `api.host` binds a loopback address, and the binary is a development build. See below. |
@@ -425,8 +424,8 @@ changes only on a restart, so once per start is the whole record.
 
 **After every Tier A refusal, and into the log file.** The lines are written
 once the document, with every flag folded in, has passed every Tier A rule (a
-refusal names the flags given) and once `-dev-principal` and `-mode` have been
-checked, so no warning is printed beside a refusal. They are written after the
+refusal names the flags given) and once `-dev-principal` has been checked, so
+no warning is printed beside a refusal. They are written after the
 log file named by `logging.file.path` or `-log-file` is open, so they are in
 it, unlike `config_reference_unresolved`, which comes out while the document is
 still being read, before any file exists (see
@@ -2012,7 +2011,7 @@ The empty value comes first so the address has this helper alone: git hands a cr
 ## `crewlet fleet restart` and `crewlet fleet drain`
 
 ```
-crewlet fleet restart <node> [-mode MODE] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet restart <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ```
 
@@ -2020,7 +2019,6 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 
 | Flag | |
 |---|---|
-| `-mode MODE` | What the node's next start runs as, for that start alone: `normal` or `maintenance` ([maintenance mode](../concepts/object-store.md#maintenance-mode)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
 | `-force` | Go although another node is away, the broker needs this one, its copies of some streams [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), or it wouldn't start again. A forced restart starts such copies again at once, and what only they hold can be lost, so copy the node's `stream.store_dir` first. It counts for the copies that had stopped by then, and prints a warning |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
@@ -2044,12 +2042,12 @@ crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ## `crewlet fleet start`
 
 ```
-crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet start <node> [-wait] [<config.yaml>] [-api URL]
 ```
 
-Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for, or after a stop as its command line says.
+Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-wait` is [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s.
 
-**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
+**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where the node was told to drain: only a restart has it take work again.
 
 ## `crewlet fleet remove`
 
@@ -2354,7 +2352,7 @@ crewlet chatlet channels|read|post|search|erase|prune|retention
 
 The company's own chat from a shell: the
 [`chat.backend: chatlet`](../concepts/chatlet.md) axis. On a company whose chat is
-a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
+a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
 [`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.
@@ -2801,9 +2799,6 @@ floor or a log's first surviving sequence could not be read, or the fleet has
 re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
 again, on this node or through another (`-api <that node>`).
-Either gesture on a node in
-[maintenance mode](../concepts/object-store.md#maintenance-mode) is refused `409 not_publishing`
-before anything is judged: run it again once the node is back in normal mode.
 
 The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops
