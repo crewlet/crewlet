@@ -27,7 +27,9 @@ import (
 // an ordinary one of the box's.
 
 // scopeDirs is each directory of row's scopes, absolute, in a box whose placed scopes
-// places names: for a keyed one its key's, and the one its keys lie in.
+// places names: for a keyed one its key's, and the one its keys lie in. Not one around
+// others, which a launch judges by itself ([memoryStore.scopeSides]): a person's
+// `~/.claude` that is a link costs the folder, never the memory below it.
 func (row memoryStore) scopeDirs(paths Paths, places map[string]string) []string {
 	var out []string
 	for _, s := range row.Scopes {
@@ -40,6 +42,9 @@ func (row memoryStore) scopeDirs(paths Paths, places map[string]string) []string
 // in a box whose placed scopes places names ([memoryStore.scopeDirs]).
 func (s memoryScope) dirs(root string, places map[string]string) []string {
 	var out []string
+	if s.Around != nil {
+		return out
+	}
 	if s.Place == nil {
 		out = append(out, path.Join(root, s.at()))
 	}

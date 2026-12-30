@@ -91,6 +91,10 @@ type rig struct {
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
 	homeSkills string
+	// ownFiles is what a run writes for itself in its harness's own folder, by path below the
+	// home, holding [ownWord] and [ownAgent], for a harness whose folder is the seat's
+	// ([fact.bringsWhatItWrote]).
+	ownFiles map[string]string
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -209,6 +213,8 @@ var rigs = map[string]rig{
 		leavesAgent: &handing{tool: "Agent", brief: "prompt", args: map[string]any{"description": leftName,
 			"subagent_type": "general-purpose", "run_in_background": true}},
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
+		ownFiles: map[string]string{".claude/CLAUDE.md": ownRule + "\n",
+			".claude/agents/" + ownAgent + ".md": "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it.\n"},
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",

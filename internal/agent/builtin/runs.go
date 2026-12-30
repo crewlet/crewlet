@@ -34,9 +34,10 @@ const (
 // RunsDesk is the engine's view of the runs around an executor's run
 // (internal/engine's runsDesk). Declared here, by the consumer.
 type RunsDesk interface {
-	// Around is every other run in flight around turnID's run, in the order
-	// they started. An error is a store that could not say.
-	Around(ctx context.Context, turnID string) ([]prompts.RunAround, error)
+	// Around is every other run in flight around turn's: its seat's, then other seats'
+	// on its work, then those on other parts of its goal, each in the order they
+	// started. An error is a store that could not say.
+	Around(ctx context.Context, turn *turnctx.Turn) ([]prompts.RunAround, error)
 
 	// Sessions is the sessions of another seat's that turn's run may name for a meet, each
 	// newest first: its runs in flight, then the last it ended. A [*RunRefused] is a seat
@@ -167,9 +168,10 @@ func (t *listRuns) Name() string { return ListRunsTool }
 
 func (t *listRuns) Description() string {
 	return "List the other runs in flight near this one: your seat's, and other seats' on the same or a linked " +
-		"work item, in the same conversation, or on work one of you filed or wrote. Each says how it relates to " +
-		"yours (`relation`) and where it stands. Use it before you duplicate or collide with another run's " +
-		"work, then `" + WaitForRunTool + "` where yours has to come after."
+		"work item, in the same conversation, on work one of you filed or wrote, or on another part of the same " +
+		"top-level item. Each says how it relates to yours (`relation`) and where it stands. Use it before you " +
+		"duplicate or collide with another run's work, then `" + WaitForRunTool + "` where yours has to come " +
+		"after."
 }
 
 func (t *listRuns) Parameters() map[string]any {
@@ -187,8 +189,9 @@ func (t *listRuns) Call(ctx context.Context, args map[string]any) (tools.Result,
 // its own.
 const listedEnded = "ended"
 
-// listedRun is one run as `list_runs` answers it. WorkItemTitle and Ended are a
-// colleague's sessions' alone, absent where there is none to say.
+// listedRun is one run as `list_runs` answers it. Ended is a colleague's sessions' alone,
+// and WorkItemTitle theirs and that of a run on another part of the caller's goal, each
+// absent where there is none to say.
 type listedRun struct {
 	Turn             string `json:"turn_id"`
 	Seat             string `json:"seat"`
@@ -259,7 +262,7 @@ func (t *listRuns) asked(ctx context.Context, turn *turnctx.Turn, handle string)
 	*tools.Result) {
 
 	if handle == "" {
-		around, err := t.desk.Around(ctx, turn.RunID)
+		around, err := t.desk.Around(ctx, turn)
 		if err != nil {
 			r := readFailure(ctx, ListRunsTool, err)
 			return nil, &r
