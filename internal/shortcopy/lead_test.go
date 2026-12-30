@@ -55,9 +55,9 @@ func calledWhole(r *record) string {
 // leader is there until it has answered, and what was met before it ends where its copy doesn't count as whole. Where a leader
 // can't be named, each member may be it.
 //
-// Mutations: go on with what was met; call a copy whole before the leader has answered, or have one vouch for another; go by the leader's name where a term went by
-// unseen, or where the name stays; wait for one that gives no answer; take one that may have been cut down for whole; or wait a
-// minute for the leader's answer.
+// Mutations: go on with what was met; call a copy whole before the leader has answered, or have one vouch for another; let a stop
+// go by a look before it; go by the leader's name where a term went by unseen, or where the name stays; wait for one that gives no
+// answer; take one that may have been cut down for whole; or wait a minute for the leader's answer.
 func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -115,6 +115,13 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 			t.Errorf("%s: %q are called whole once all that answer have", name, whole)
 		}
 	}
+	r, c, at := ledFleet(), pair{"S", idOf("c")}, noon.Add(relookEvery)
+	r.cut[c], r.runs[idOf("b")] = cut{once: true}, run{crashed: true, began: at}
+	seemed := r.seemsWhole(c)
+	hearsFrom(r, ledBy(mail("a", 990), 2, "b"), "b", "2", at)
+	if seems := r.seemsWhole(c); !seemed || seems {
+		t.Errorf("a stop goes by the one look at c's copy: %t, and still once a leader in doubt may have cut that down: %t", seemed, seems)
+	}
 }
 
 // A NAME THAT COMES LATER IS JUDGED THEN. A member that votes knows the new term before it knows who won it, and one that has just
@@ -166,6 +173,11 @@ func TestACopyThatMayBeCutIsWholeAfterTwoMeetings(t *testing.T) {
 			r.said[b] = report{at: noon.Add(-lookEvery), copies: r.said[b].copies, server: "1"}
 			r.said[c.member] = report{at: noon, came: noon, copies: r.said[c.member].copies, before: r.said[c.member].copies, server: "1"}
 			r.doubts(b, true) // b crashed, and c started after it was last heard.
+		},
+		"it started beside one that was found whole at one look alone": func(r *record) {
+			r.notes(versus{c, r.self}, proof{since: noon.Add(-staysFor), last: noon})
+			r.cut[pair{"S", b}] = cut{once: true}
+			r.startedAnew(c.member)
 		},
 		"it is made for the first time": func(r *record) {
 			delete(r.full["S"], c.member)
@@ -250,6 +262,7 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 		"it is gone":                            {whole: true},
 		"and all came back from a crash before": {before: func(r *record) { r.runs[r.self], r.runs[idOf("c")] = run{crashed: true}, run{crashed: true} }, whole: true},
 		"its copy was refilled since":           {then: says("S", led+time.Second)},
+		"it was before this member knew it led": {then: says("S", 2*time.Second)},
 		"some of its copies were":               {then: says("", led+time.Second)},
 		"it was refilled before it led":         {then: says("S", -time.Hour), whole: true},
 		"another stream's was since":            {then: says("T", led+time.Second), whole: true},
@@ -304,6 +317,18 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 		}
 		if whole := r.surely("S", r.self); whole != tc.whole {
 			t.Errorf("%s: three minutes on this member calls its own copy whole: %t, want %t", name, whole, tc.whole)
+		}
+	}
+	for answers, want := range map[time.Duration]bool{relookEvery: true, 2*lookEvery + relookEvery: false} {
+		r, at, mine := ledFleet(), noon.Add(led), copies(ledBy(mail("a", 990), 2, "b"), false)
+		r.newLeads(mine, at)
+		r.runs[idOf("b")] = run{crashed: true, began: at}
+		for m, server := range map[string]string{"b": "2", "c": "1"} {
+			r.hears(idOf(m), server, copies(mail(m, 990), false), at.Add(answers))
+		}
+		r.newLeads(mine, at.Add(answers+time.Second))
+		if spared := r.needsNot("S", r.self, idOf("b")); spared != want {
+			t.Errorf("all answer %s after it led: b's copy needn't be met: %t, want %t", answers, spared, want)
 		}
 	}
 }
