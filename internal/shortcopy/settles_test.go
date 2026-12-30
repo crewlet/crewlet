@@ -56,10 +56,12 @@ func TestASetThatIsRenewedNoLongerEndsAtItsLook(t *testing.T) {
 		"a member is away": away,
 		"its server has its streams switched off": func(m *mender, _ map[string]streamCopy, at time.Time) {
 			m.w.ns = ownCopy{switchedOff}
+			m.heard = at // So it asks nobody, whose answers would have another time.
 			m.mend(t.Context(), at)
 		},
 		"so has that of one that refills nothing": func(m *mender, _ map[string]streamCopy, at time.Time) {
 			m.w.ns = ownCopy{switchedOff}
+			m.heard = at // So it asks nobody, whose answers would have another time.
 			m.tidies(t.Context(), at)
 		},
 	} {
@@ -143,6 +145,7 @@ func TestSetsGiveWayAtEveryLook(t *testing.T) {
 		"its server has its streams switched off": func(m *mender, _ map[string]streamCopy, at time.Time) {
 			was := m.w.ns
 			m.w.ns = ownCopy{switchedOff}
+			m.heard = at // So it asks nobody, whose answers would have another time.
 			m.mend(t.Context(), at)
 			m.w.ns = was
 		},

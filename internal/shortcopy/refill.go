@@ -100,10 +100,8 @@ type mender struct {
 	// aside stream's group was first seen short.
 	lowered, short map[string]time.Time
 	ends           ends
-	// heard is when everyone was last asked for a judgement here, keeping whether
-	// old blocks were kept at the last look.
-	heard   time.Time
-	keeping bool
+	// heard is when everyone was last asked for a judgement here.
+	heard time.Time
 	// warned is when the room the old blocks take was last warned about.
 	warned time.Time
 	// untold is the old blocks that are no copy's taken anew ([outcomeUntold]), by stream.
@@ -336,10 +334,11 @@ func (m *mender) filling() string {
 }
 
 // asks is whether to judge by new answers: always while a copy is short or filling, and
-// once a minute for what is set aside. The answers to the watch's own question can be as
-// old as the ends they are held against, and a stream in use would seldom look whole.
+// once a minute for what is set aside and what whole copies hold ([mender.renews]). The answers
+// to the watch's own question can be as old as the ends they are held against, and seconds older
+// than what this member reads of its own copy, so a stream in use would seldom look whole.
 func (m *mender) asks(short bool, now time.Time) bool {
-	return short || m.keeping && now.Sub(m.heard) >= lookEvery
+	return short || now.Sub(m.heard) >= lookEvery
 }
 
 // hear asks every member for its counts and waits for the answers ([record.awaits]), those
@@ -1086,7 +1085,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()
-	m.untold, m.keeping = untold, len(out)+len(untold) > 0
+	m.untold = untold
 	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now

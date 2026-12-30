@@ -557,21 +557,20 @@ func TestADeletedStreamLacksNothing(t *testing.T) {
 }
 
 // Everyone is asked anew for what a judgement needs: at each look while a copy is short or
-// filling, once a minute while old blocks are kept, and never for nothing.
+// filling, and once a minute for what is kept of whole copies.
 func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		short, keeping bool
-		after          time.Duration
-		want           bool
+		short bool
+		after time.Duration
+		want  bool
 	}{
-		"nothing to judge":    {after: time.Hour},
-		"short":               {short: true, want: true},
-		"keeping, just asked": {keeping: true, after: lookEvery - time.Second},
-		"keeping":             {keeping: true, after: lookEvery, want: true},
+		"short":        {short: true, want: true},
+		"just asked":   {after: lookEvery - time.Second},
+		"a minute ago": {after: lookEvery, want: true},
 	} {
 		m := newMender(nil)
-		m.heard, m.keeping = noon, c.keeping
+		m.heard = noon
 		if got := m.asks(c.short, noon.Add(c.after)); got != c.want {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
@@ -606,8 +605,8 @@ func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 		m.ends.next()
 		kept, _ := m.keep(t.Context(), own, noon.Add(at))
 		_, err := os.Stat(a.dir)
-		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want || m.keeping != want {
-			t.Fatalf("after %s: there %t, reported %t, keeping %t; want %t", at, err == nil, kept["S"] != nil, m.keeping, want)
+		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want {
+			t.Fatalf("after %s: there %t, reported %t; want %t", at, err == nil, kept["S"] != nil, want)
 		}
 		if said := m.w.SetAside(); (len(said) == 1 && said[0].Dir == a.dir) != (kept["S"] != nil) {
 			t.Fatalf("after %s: %+v is said to be kept, and %t is", at, said, kept["S"] != nil)
