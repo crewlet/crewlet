@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -514,6 +515,7 @@ func TestAReadmissionOutdatesWhatARowSaidBeforeIt(t *testing.T) {
 type awayRegister struct {
 	sharedFleet
 	away, unlisted atomic.Bool
+	leaves         atomic.Pointer[context.CancelFunc] // whoever asks for node-x's row goes away meanwhile
 }
 
 func (r *awayRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
@@ -524,6 +526,12 @@ func (r *awayRegister) ReadablePositions(ctx context.Context) ([]coord.NodePosit
 }
 
 func (r *awayRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
+	if leave := r.leaves.Load(); node == "node-x" && leave != nil {
+		(*leave)()
+		if err := ctx.Err(); err != nil { // and not the node's own beat
+			return coord.NodePositions{}, false, err
+		}
+	}
 	if node == "node-x" && r.away.Load() {
 		return coord.NodePositions{}, false, errors.New("the register doesn't answer")
 	}
@@ -869,6 +877,50 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		p.beats()
 		named(p, "evicted again", false)
 	})
+}
+
+// WHAT KEEPS A REMOVAL FROM KNOWING WHETHER A NODE WENT ON IS SAID AS IT CHANGES, since the duty looks again within seconds. Nothing is
+// said, or taken for passed, where whoever asked went away.
+//
+// Mutations: say it at every ask; say that somebody went away; say nothing once it is read again.
+//
+// NOT PARALLEL: it reads the process's log.
+func TestAnEvictionThatCannotBeJudgedIsLoggedWhenThatChanges(t *testing.T) {
+	p := startsBesideAPeer(t, rowRefusals[1])
+	p.readsTo(p.level, nil)
+	evictsX(t, p.e)
+	p.beats()
+	s, err := p.e.stateLogOf()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+	asks := func(ctx context.Context) (said []string) {
+		before := len(logs.records(t))
+		p.e.standingEvictions(ctx, s, []string{"node-x"})
+		for _, r := range logs.records(t)[before:] {
+			if msg, _ := r["msg"].(string); strings.HasPrefix(msg, "node_removal_eviction_") {
+				said = append(said, msg)
+			}
+		}
+		return said
+	}
+	leaves := func() []string {
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		p.register.leaves.Store(&leave)
+		defer p.register.leaves.Store(nil)
+		return asks(ctx)
+	}
+	got := [][]string{asks(t.Context()), leaves()}
+	p.register.away.Store(true)
+	got = append(got, asks(t.Context()), asks(t.Context()), leaves(), asks(t.Context()))
+	p.register.away.Store(false)
+	got = append(got, asks(t.Context()), asks(t.Context()))
+	unread, again := []string{"node_removal_eviction_unread"}, []string{"node_removal_eviction_read_again"}
+	if want := [][]string{nil, nil, unread, nil, nil, nil, again, nil}; !reflect.DeepEqual(got, want) {
+		t.Errorf("eight asks logged %q, want %q", got, want)
+	}
 }
 
 // THAT A NODE ASKS WHAT BECOMES OF WHAT IT HAD READ OUTLIVES A START BESIDE ITS ROW UNREADABLE, so its removal takes somebody's word

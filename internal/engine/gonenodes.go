@@ -104,25 +104,31 @@ func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 // what its node had read is held to the log and named.
 func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []string) logEvictions {
 	evicted, running := e.readEvictions(ctx), s.running()
-	gone := make([]map[string]bool, len(running))
+	gone, failed, asked := make([]map[string]bool, len(running)), make([]error, len(running)), false
 	var asks sync.WaitGroup
 	for i, on := range running {
 		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()][id] })
 		if len(nodes) == 0 {
 			continue
 		}
+		asked = true
 		asks.Go(func() {
 			out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false)
 			if err != nil {
-				log.WarnContext(ctx, "node_removal_eviction_unread", "node", s.nodeID, "domain", on.domain.Name(), "peers", nodes,
-					"error", err.Error(), "detail", "whether these nodes went on after they were evicted couldn't be read, so what they "+
-						"had read of this log is said to be lost with them where the log doesn't hold it")
+				failed[i] = fmt.Errorf("%s: %w", on.domain.Name(), err)
 				return
 			}
 			gone[i] = out
 		})
 	}
 	asks.Wait()
+	if err := errors.Join(failed...); asked && !errors.Is(err, context.Canceled) { // or whoever asked went away
+		s.evictionsRead.Lock()
+		s.evictionsSaid = sayFailing(ctx, s.evictionsSaid, err, "node_removal_eviction_unread", "node_removal_eviction_read_again",
+			"whether a node went on after these logs evicted it couldn't be read, so what it had read of them counts as lost with it "+
+				"where they don't hold it")
+		s.evictionsRead.Unlock()
+	}
 	stand := make(logEvictions, len(running))
 	for i, on := range running {
 		stand[on.domain.Name()] = gone[i]

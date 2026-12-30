@@ -284,6 +284,9 @@ type stateLog struct {
 
 	// against is which eviction of a peer its row spoke against, as it last read.
 	against statelog.SpokeAgainst
+	// evictionsSaid is what a removal's last look couldn't read of that, as it was logged ([Engine.standingEvictions]).
+	evictionsRead sync.Mutex
+	evictionsSaid string
 
 	// lostEmail is what the log of emails lost, and whether this node writes it (lostemail.go).
 	lostEmail lostEmail
