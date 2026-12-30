@@ -2037,7 +2037,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 | `GET` | `/setup/consent-sign-ins/{id}` | Where a connection's sign-in is: `{"id", "kind", "status", "detail", "started_at", "expires_at"}`, `status` `pending`, `completing`, `approved` or `failed` with `detail` saying why. `404 not_found` once it lapsed, ten minutes after it expired |
 | `DELETE` | `/setup/integrations/{kind}/consent` | Give the connection's sign-in up: Crewlet's sealed copy, its record and any sign-in in progress are deleted, and the access is revoked at the vendor only when that ends no other live one of the company's at the same authorization server. `{"kind", "revocation", "said"}`, `revocation` `revoked`, `not_offered`, `failed` or `shared`, `said` the sentence a person reads (for `shared`, how to end the access at the vendor and which other sign-in that ends). `404 not_connected` when nobody is signed in |
 | `POST` | `/setup/integrations/{kind}/provision` | Run the third-party app's provisioning pass: mint what it needs, register its webhook |
-| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took |
+| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took. `202 {"since"}` at once: what it finds is [the integration's status](#a-check-is-answered-before-the-app-is) |
 | `GET` | `/setup/integrations/{kind}/runs` | The passes THIS NODE remembers for one surface, newest first: the last ten that ended, and the one that is running. `cause` says what started each: `provision` or `check` (those two routes), `save` (the look after a save), `access` (the look after an act on one agent's access) or `loop` (the reconcile loop), with who did it in `by` for all but the last (a seat's handle, or the login of one with no seat). A pass of the loop's that found what its last one did takes that one's row, its `run_id` kept: `started_at` and `ended_at` are the last look's, and `since`, left out where one pass has the row alone, is when the first of them started. A person's always has its own. A pass that could not run has the fault in `error`, and in `problem` what it comes to in a person's words, where the engine knows, as in the status's `last_problem`. The node holding the surface's lease runs and remembers a pass in its own process, so the answer carries `scope` saying so: an empty list on a fleet where another node ran the pass is not "no passes", and how the surface stands is its [status](#get-integrations), never the newest row here |
 | `GET` | `/setup/integrations/{kind}/runs/{id}` | One pass, as the node that executed it remembers it |
 | `GET` | `/setup/integrations/{kind}/access` | Every agent seat on one integration: what the document asks (`desired`), what the vendor showed on the last sync (`observed`), the last sync, the plan the next sync takes, whether the agent's tool is live; what each lane offers now; and the integration's notice. The revision read is `revision` and the `ETag`. See [Each agent's access to an integration](#each-agents-access-to-an-integration) |
@@ -2910,7 +2910,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 - **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
 - **What an agent signs in with is checked before it is saved**, as [`verify`](#checking-a-credential-before-it-is-stored) checks it. One the app refuses, one of an account with another level, scope or extra permission than the agent has here or is turned on with, and one that another agent or the company signs in with is `400 invalid_input` at its `field`; an app that gives no answer is `502 invalid_input`. Nothing is stored either way.
 - **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted. Where the module can end one at the app, the engine does so then, and when another takes its place: until the app has answered it is kept as `MODULE_STRIPE__RETIRED__SRE`, which no agent's box reads.
-- **`module`** holds the agent's own `steps`, `announce` and `kept`. For an agent that is off it also has `turns_on`, where the module gives agents a level, a scope or permissions: what a save of this form turns the agent on with, as one sentence (`says`: `Saving turns SRE on at Read.`), and what of that is chosen on the integration's Agents tab first (`choose`: `another level`). Where nobody chose a level, that is the module's first.
+- **`module`** holds the agent's own `steps`, `announce` and `kept`. For an agent that is off it also has `turns_on`, where the module gives agents a level, a scope or permissions: what a save of this form turns the agent on with, as one sentence (`says`: `Saving turns SRE on at Read.`), and what of that is chosen on the integration's Agents tab first (`choose`: `another level`). Where nobody chose a level, that is the module's first. A level or a scope entry that only the vendor names has the name it had last.
 
 [`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
 
@@ -3076,6 +3076,8 @@ same form again connects.
 carries the teardown out for them: the revision that drops the block and the sealed values the teardown
 deletes are recorded under that party, exactly as on the `force` path, not under the loop's own `reconcile loop` of kind `system`.
 
+**Asked again, a disconnect is what was asked last**, `remove_seats` included. The surface's reconcile row carries `remove_seats` as it stands, so asking for the same again can say the same.
+
 Either way the sealed credentials are **named, not deleted**, in
 `orphaned_secrets`: one an operator may share with another deployment is not
 for a disconnect to decide. `crewlet secrets unset` is the deliberate path.
@@ -3127,15 +3129,30 @@ minting twice.
 vendor_unreached` where the app gave no answer (`detail` says it: "Atlassian
 could not be reached: the connection failed. Try again."), `503
 module_not_ready` while a module's program is still getting ready, and `500
-pass_failed` for any other fault. One that writes adds a `hint`, that nothing it
-had already done is undone. A credential the app refused fails no pass: it is
-one of the findings.
+pass_failed` for any other fault. Its `hint` says that nothing it had already
+done is undone. A credential the app refused fails no pass: it is one of the
+findings.
+
+#### A check is answered before the app is
 
 `POST /setup/integrations/{kind}/check` runs the **same pass with no sink**,
 which makes it read-only: every vendor gates its registration and minting on
 having somewhere to seal a credential, so a run without one reads and reports
-and writes nothing at the third-party app. It answers "did what I just fixed
-at the third-party app take".
+and writes nothing at the third-party app. It says whether what was just fixed
+at the third-party app took.
+
+It answers `202` before the app is asked, since an app that is silent keeps a
+pass for a minute or more. The check has ended once `reconcile.last_attempt_at`
+on the integration's row ([`GET /integrations`](#get-integrations), from any
+node), which is when the last look began, is `since` or later, and that row is
+what it found, a failure included. A check waits for another pass or a
+disconnect at work on the integration. A look that began since the check was
+asked for, or in the two seconds before, is the check, so two presses at once
+ask the app once; one that had begun earlier is not, since it may have read what
+was put right only afterwards. The check is over ten minutes after
+its answer at the latest; one that a node's stop cuts off is left to the
+reconcile loop, at once. `503 unavailable` where the status can't be read or the
+node is stopping: nothing was checked.
 
 A check **does** get the webhook address — `api.public.external_url` behind a
 [public listener](#which-listener-serves-what), `api.external_url` otherwise, and the `409
@@ -3282,8 +3299,9 @@ While the integration is [being disconnected](#disconnecting) its app is not ask
 Fields of an `options` entry:
 
 - An entry whose vendor did not answer just now carries no levels: which of its levels administers is unknown, so a turn-on or a change of level on that lane asks the step-up a raise does, and the next read asks the vendor again.
+- `unlisted_levels`: levels that `levels` does not list, each `{id, name, note}` by the name Crewlet has for it: one an agent has that is gone at the vendor, or each one while the vendor does not answer. They are to be read, never offered: a save is judged on `levels` alone. An agent's scope entries that `scope` does not list are named in `scope_names` in the same way.
 - `read_at`: when the entry was read from the vendor, kept for the minute that read is reused; absent on an entry drawn without one.
-- `scoped`: the lane is scoped, whatever its list holds. `scope` is the entries the company's connection reaches, or `scope_open` where the company does not narrow it: any entry the vendor accepts is within reach, and `scope` then holds what the vendor listed to choose from, possibly nothing. `scope_names` names an entry where the vendor names one apart from its id, and `scope_details` gives the vendor's second identifier for one (an app's bundle ID); `scope_live` says the list is known: written in the company document, or read from the vendor just now. An entry without it could not be read, so its empty `scope` says nothing about the reach. Where the company document's list replaced `scope`, `scope_document` is set and `scope_listed` holds what the connection listed itself. The sync judges a seat's scope by this same reach.
+- `scoped`: the lane is scoped, whatever its list holds. `scope` is the entries the company's connection reaches, or `scope_open` where the company does not narrow it: any entry the vendor accepts is within reach, and `scope` then holds what the vendor listed to choose from, possibly nothing. `scope_names` names an entry where the vendor names one apart from its id, and `scope_details` gives the vendor's second identifier for one (an app's bundle ID). An entry that a person types has to match `scope_typed` whole, a pattern for a browser's `RegExp` with the `u` flag; `scope_format` is that rule in words, and stands alone where only the save judges it. `scope_live` says the list is known: written in the company document, or read from the vendor just now. An entry without it could not be read, so its empty `scope` says nothing about the reach. Where the company document's list replaced `scope`, `scope_document` is set and `scope_listed` holds what the connection listed itself. The sync judges a seat's scope by this same reach.
 - `scope_required`: the agent, once on, must name at least one scope entry.
 - `spend_accounts`: the accounts whose spending the company may cap, each `{id, name, currency}`, `name` and `currency` absent where the vendor gives none, on the entry of an installed module whose agents may ask to spend. `spend_unlisted` is why they could not be listed just now, in words to show; an account can be typed all the same.
 - `rotatable`: a person can ask for a credential on the lane to be rotated.
@@ -7620,8 +7638,8 @@ audit.
 
 ### `GET /agents/{id}/memory/harness`
 
-What the seat's harnesses keep between turns: the memory, skill and
-instruction files the engine restores into each run's box ([Where a seat's harness
+What the seat's harnesses keep between turns: the memory, skill, instruction
+and configuration files the engine restores into each run's box ([Where a seat's harness
 files are kept](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept)). Also the
 `seat_harness_memory` query, which takes `{id, cursor}`. A seat's trail, so it
 takes `audit.seat.read` (the seat's lead, or `admin`). Read through the
@@ -7664,8 +7682,9 @@ own), on every page, empty for none.
 
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
-next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split; `binary` marks a
+next. A file's `kind` is `memory`, `skill`, `instructions` or `config` ([what its
+harness wrote for itself](../concepts/code-sandbox.md#what-a-claude-code-run-writes-for-itself));
+its `format` is how its harness's entries are split; `binary` marks a
 database its harness keeps, carried whole and never shown as text. A skill's file names the
 nearest directory above it with a `SKILL.md`, never the folder all the skills stand in,
 (`skill`) and the files a delete of that skill takes its record out of

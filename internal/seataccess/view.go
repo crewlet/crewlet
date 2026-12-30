@@ -153,7 +153,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 	case len(offer.Permissions) > 0:
 		out.Grant = permissionWords(offer, want.Permissions)
 	case want.Level != "":
-		out.Grant = levelName(offer, want.Level)
+		out.Grant = offer.LevelName(want.Level)
 	default:
 		out.Grant = "On"
 	}
@@ -169,7 +169,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 			out.Unused = unusedWords(offer, want.Permissions, have.Ceiling)
 		}
 	case have.Level != "":
-		out.Holds = levelName(offer, have.Level)
+		out.Holds = offer.LevelName(have.Level)
 	}
 	if want.Enabled && (offer.Scoped || len(want.Scope) > 0) {
 		out.Scope = scopeWords(offer, want.Scope)
@@ -214,7 +214,7 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 		var missing []string
 		for _, entry := range la.Desired.Scope {
 			if !slices.Contains(listed, entry) {
-				missing = append(missing, entry)
+				missing = append(missing, offer.ScopeName(entry))
 			}
 		}
 		if len(missing) > 0 {
@@ -262,15 +262,6 @@ func unusedWords(offer Options, grant, ceiling Permissions) string {
 	return strings.Join(parts, ", ")
 }
 
-// levelName is a stored level by the vendor's name for it, or its id where the
-// offer names none.
-func levelName(offer Options, id string) string {
-	if level, _, ok := offer.Level(id); ok {
-		return level.Name
-	}
-	return id
-}
-
 // scopeWords is a scope by the vendor's names, or the vendor's default reach.
 func scopeWords(offer Options, scope []string) string {
 	if len(scope) == 0 {
@@ -278,10 +269,7 @@ func scopeWords(offer Options, scope []string) string {
 	}
 	named := make([]string, 0, len(scope))
 	for _, entry := range scope {
-		if name := strings.TrimSpace(offer.ScopeNames[entry]); name != "" {
-			entry = name
-		}
-		named = append(named, entry)
+		named = append(named, offer.ScopeName(entry))
 	}
 	return strings.Join(named, ", ")
 }

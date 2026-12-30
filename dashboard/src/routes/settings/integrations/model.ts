@@ -29,11 +29,13 @@ import {
   type OrgServices,
 } from "~/lib/services.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
+import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { asSentence } from "~/lib/format.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
+import type { SetupCheckAsked } from "~/contract/setup.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
@@ -41,6 +43,7 @@ import {
   actionFor,
   advisory,
   credentialFindings,
+  credentialFix,
   disconnectOrder,
   formBlocked,
   rosterOf,
@@ -49,6 +52,7 @@ import {
   stuckOn,
   total,
   useSetup,
+  type CredentialFix,
   type TileAction,
 } from "./catalogue.tsx";
 import {
@@ -60,6 +64,7 @@ import {
   type EntryState,
   type Present,
 } from "./entries.ts";
+import { useLooked } from "./looks.ts";
 import { useInstalled } from "./store/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
@@ -134,7 +139,7 @@ export interface SeatRow {
 }
 
 /** What opening the connect flow is for. */
-export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
+export type Intent = "connect" | "continue" | "rotate" | "signin" | "settings" | "agents";
 
 /** Who the next move belongs to. */
 export type Owner = "you" | "crewlet";
@@ -309,8 +314,13 @@ export interface Model {
   trafficKnown: boolean;
   trafficSince: string | null;
   avatarOf: (handle: string) => AgentAvatar | null;
-  /** Asks the loop to look at the app now. A refusal says why, and whether it is a pass already at work. */
+  /**
+   * Asks for a look at the app now, and ends once its rows hold what that found, or
+   * with why there is nothing to wait for.
+   */
   check: (tool: Tool) => Promise<CheckRefusal | null>;
+  /** The apps being checked, by their own key. */
+  checking: ReadonlySet<string>;
   /** What the disconnect dialog needs for one tool. */
   dropFor: (tool: Tool) => DropPlan;
   watch: () => void;
@@ -318,7 +328,7 @@ export interface Model {
 
 export interface CheckRefusal {
   words: string;
-  /** A look at the app is under way, so the words are over once it has ended. */
+  /** The app may still be looked at, so the words are over once it has been. */
   running: boolean;
 }
 
@@ -328,10 +338,12 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
+  /** The disconnect that runs also removes the accounts Crewlet made. */
+  removing: boolean;
   /** A person entered a key or a token, which stays under Secrets. */
   keys: boolean;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
-  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  module?: { address: boolean; events: boolean; agents?: "gave" | "made" | undefined } | undefined;
 }
 
 /**
@@ -374,16 +386,47 @@ const KIND_WORDS: Record<string, string> = {
   grant_short: "An agent has less access than it needs",
 };
 
+/** The same of what somebody signed in for. */
+const SIGN_IN_WORDS: Record<string, string> = {
+  credential_rejected: "The company's sign-in was refused",
+  credential_expiring: "The company's sign-in ends soon",
+  credential_missing: "Nobody is signed in for the company",
+  grant_short: "The company's sign-in allows too little",
+};
+
+/** The control a finding of `key` has on its own page, or undefined where none there answers it. */
+function fixOf(
+  key: string,
+  f: ReconcileFinding,
+  answer: CredentialFix | null,
+  asked: readonly SetupRequirement[],
+): Issue["fix"] {
+  if (answer?.by === "key") return { label: "Replace key", intent: "rotate" };
+  // WHAT COMES BEFORE A SIGN-IN IS SAID BESIDE ITS BUTTON, which is where this leads.
+  if (answer)
+    return {
+      label: f.kind === "credential_missing" ? "Sign in" : "Sign in again",
+      intent: "signin",
+    };
+  if (f.kind === "credential_missing" && !f.subject)
+    return { label: "Add the key", intent: "continue" };
+  // A NO TO WHAT THE FORM HOLDS where no key is what was refused, and the vendor has no page for it.
+  const about = f.subject === `integrations.${key}` && ROTATE_FINDINGS.has(f.kind);
+  return about && asked.length > 0 && !f.action_url
+    ? { label: "Open settings", intent: "settings" }
+    : undefined;
+}
+
 /**
  * The issues a tool raises, each with its fix: the reconcile loop's own
  * findings in the engine's own words, never an advisory, each paired with the
  * one control that answers it.
  *
- * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
- * replace or add. A wait on a person has its control on the agent's own row
- * (the engine marks it `seat`), and one at the vendor its link; "Create app"
- * was offered for every wait at a code host, a permission to accept included, and
- * opened the settings form.
+ * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE FINDING: a key to
+ * replace or add, or a sign-in. A wait on a person has its control on the
+ * agent's own row (the engine marks it `seat`), and one at the vendor its link;
+ * "Create app" was offered for every wait at a code host, a permission to
+ * accept included, and opened the settings form.
  */
 function issuesOf(
   entry: Entry,
@@ -399,14 +442,8 @@ function issuesOf(
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
-      // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
-      const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
       const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
-      let fix: Issue["fix"];
-      if (at) fix = undefined;
-      else if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
-      else if (f.kind === "credential_missing" && !f.subject)
-        fix = { label: "Add the key", intent: "continue" };
+      const answer = credentialFix(p.surface.key, f, asked);
       out.push({
         key: `${p.surface.key}:${f.kind}:${f.subject ?? ""}`,
         kind: f.kind,
@@ -414,17 +451,18 @@ function issuesOf(
         problem: asSentence(
           f.detail ||
             (f.kind === "credential_rejected" ? (p.row.reconcile?.detail ?? "") : "") ||
-            KIND_WORDS[f.kind] ||
+            (answer?.by === "signin" ? SIGN_IN_WORDS : KIND_WORDS)[f.kind] ||
             f.kind.replace(/_/g, " "),
         ),
         remedy:
           (f.remedy ? asSentence(f.remedy) : undefined) ??
-          (f.kind === "credential_rejected"
+          (f.kind === "credential_rejected" && answer?.by === "key"
             ? `Make a new key at ${entry.name}, then paste it here. Nothing else changes.`
             : undefined),
         owner,
-        fix,
-        ...(key ? { keyAt: key.config_path } : {}),
+        fix: at ? undefined : fixOf(p.surface.key, f, answer, asked),
+        // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
+        ...(answer?.by === "key" && answer.row ? { keyAt: answer.row.config_path } : {}),
         ...(at ? { at } : {}),
         external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
@@ -722,7 +760,10 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const sections = sectionsFor(entry, what.setup);
   const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
-  const credentials = credentialFindings(present);
+  const credentials = credentialFindings(
+    present,
+    setupTools.flatMap((t) => t.requirements),
+  );
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
   const restsOn = entry.module?.base;
   const issues = configured
@@ -779,8 +820,10 @@ export function useIntegrations(): Model {
     [index],
   );
   const [settling, setSettling] = useState(false);
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set<string>());
   const read = useQuery("integrations", undefined, {
-    pollMs: settling ? 4_000 : 60_000,
+    // A CHECK IS FOLLOWED AS A SYNC IS, for as long as it takes.
+    pollMs: checking.size > 0 ? SYNC_POLL_MS : settling ? 4_000 : 60_000,
     refetchOnFocus: true,
   });
   const { loading, error, refusal, refetch } = read;
@@ -822,6 +865,7 @@ export function useIntegrations(): Model {
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
+  const looked = useLooked(rows);
   const check = useCallback(
     async (tool: Tool): Promise<CheckRefusal | null> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
@@ -829,28 +873,41 @@ export function useIntegrations(): Model {
       const kinds = tool.entry.surfaces
         .filter((s) => setup.byKey.get(s.key)?.can_provision)
         .map((s) => s.key);
+      setChecking((now) => new Set(now).add(tool.entry.key));
+      const looks: Promise<boolean>[] = [];
+      let refused: CheckRefusal | null = null;
       try {
-        for (const kind of kinds)
-          await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        return null;
+        for (const kind of kinds) {
+          const asked = (await rest.post(
+            `/setup/integrations/${pathSegment(kind)}/check`,
+          )) as SetupCheckAsked;
+          looks.push(looked(kind, asked.since));
+        }
       } catch (err) {
-        // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
-        // no longer waited for.
-        const running =
-          err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
-        // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
-        const words =
-          err instanceof RestError && !err.unanswered
-            ? err.detail || err.sentence || "Refused."
-            : refusalText(err);
-        return { words, running };
+        refused = {
+          // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
+          words:
+            err instanceof RestError && !err.unanswered
+              ? err.detail || err.sentence || "Refused."
+              : refusalText(err),
+          running: err instanceof RestError && err.unanswered,
+        };
+      }
+      try {
+        const ends = await Promise.all(looks);
+        if (refused || ends.every(Boolean)) return refused;
+        return {
+          words: `This check didn’t finish. Crewlet looks at ${tool.entry.name} again by itself.`,
+          running: true,
+        };
       } finally {
-        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
-        // found: left unread, that stands under this one's answer as if it were its own.
+        setChecking((now) => new Set([...now].filter((key) => key !== tool.entry.key)));
+        // THE FORM'S HALF AND THE MODULES ARE READ AGAIN TOO, which the look may have
+        // moved, and the rows of a check that was refused.
         watch();
       }
     },
-    [setup.byKey, watch],
+    [setup.byKey, looked, watch],
   );
 
   const dropFor = useCallback(
@@ -859,6 +916,7 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
+      removing: tool.entry.surfaces.some((s) => rows.get(s.key)?.reconcile?.remove_seats === true),
       keys: tool.sections.some((s) =>
         s.tool.requirements.some((r) => r.kind === "secret" && r.present),
       ),
@@ -866,6 +924,8 @@ export function useIntegrations(): Model {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
         ),
+        // ONLY WHERE THE ENGINE NAMES A PATH, never where this node can't say.
+        events: tool.entry.surfaces.some((s) => !!rows.get(s.key)?.inbound_path),
         agents: accountsOf(tool.sections.flatMap((s) => s.tool.seats ?? [])),
       },
     }),
@@ -892,6 +952,7 @@ export function useIntegrations(): Model {
     trafficSince: data?.traffic_since ?? null,
     avatarOf,
     check,
+    checking,
     dropFor,
     watch,
   };

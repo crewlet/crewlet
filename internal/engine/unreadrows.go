@@ -195,8 +195,8 @@ type readmissionAsk func(ctx context.Context, domain statelog.Domain, from *jets
 // this node knows of that row is from before the readmission ([statelog.Readmission.Outdates]), and has this node go by that from then on.
 // The gate read the row a moment before it wrote the record, so this is what the row said then, of whichever machine has the id
 // now. ALSO OF A ROW THAT THIS NODE KNOWS NOTHING OF: it never read that one, or forgot it over a restart, as one that refused
-// nothing while its node was evicted. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all
-// are asked at once.
+// nothing while its node was evicted. The record says for it how far the node had ever read, and that its log diverged. A log
+// that doesn't answer changes nothing until it does, and keeps no other waiting: all are asked at once.
 //
 // ONLY BESIDE A ROW THAT CAN'T BE READ: two requests for each log that keeps evictions and each such node.
 func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstream.DomainLog, register registerRows,

@@ -1297,6 +1297,140 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 	}
 }
 
+// A FILE SET ASIDE IS FOR ITS OWNER ALONE TO READ, however open the one it was, each way one is.
+//
+// Mutations, each red: close it on no one of those ways.
+func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
+	t.Parallel()
+	const later = "the person's, later\n"
+	unheld := func(h *placedHome) {
+		for _, end := range []string{"", heldNone, ".d"} {
+			h.do(os.RemoveAll(h.holds + heldShared + end))
+		}
+	}
+	// saved is a file with text, open to all, written before or after the run was last seen alive.
+	saved := func(h *placedHome, text string, after time.Duration) {
+		putAt(h.t, h.live, text)
+		h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // the mode the case is about
+		seen := time.Now().Truncate(time.Second)
+		h.aliveAt(seen)
+		h.do(os.Chtimes(h.live, time.Time{}, seen.Add(after)))
+	}
+	closed := func(h *placedHome) {
+		dir := filepath.Dir(h.live)
+		h.do(os.Chmod(dir, 0o500))                       //nolint:gosec // the test's own directory
+		h.t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // the test's own directory
+	}
+	for name, c := range map[string]struct {
+		layout, kept string
+		does         func(h *placedHome)
+	}{
+		"what the run left": {"a file", placedRuns, func(h *placedHome) { unheld(h); saved(h, placedRuns, -5*time.Second) }},
+		"what the run left, the directory closed": {"a file", placedRuns, func(h *placedHome) {
+			unheld(h)
+			saved(h, placedRuns, -5*time.Second)
+			closed(h)
+		}},
+		"the text from before the run": {"a file", placedOwn, func(h *placedHome) { unheld(h); saved(h, later, 5*time.Second) }},
+		"the text from before the run, the directory closed": {"a file", placedOwn, func(h *placedHome) {
+			unheld(h)
+			saved(h, later, 5*time.Second)
+			closed(h)
+		}},
+		"a copy with no record of its place": {"a file", placedOwn, func(h *placedHome) {
+			records, err := filepath.Glob(h.held + ".*")
+			h.do(err)
+			for _, at := range records {
+				h.do(os.Remove(at))
+			}
+		}},
+		"what stands where the link lay": {"a link", later, func(h *placedHome) {
+			h.do(os.Remove(h.live))
+			saved(h, later, 5*time.Second)
+		}},
+		"what a put-back cut short had moved": {"a file", later, func(h *placedHome) {
+			putAt(h.t, h.live+heldAside, later)
+			putAt(h.t, h.held+heldMoved, h.live+"\n"+h.live+heldAside+"\n")
+		}},
+		"a piece of a put-back cut short": {"a file", placedOwn[:5], func(h *placedHome) {
+			putAt(h.t, h.live, placedOwn[:5])
+			putAt(h.t, h.held+heldBegun, ":"+inodeOf(h.t, h.live))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newPlacedHome(t, argv, c.layout)
+				h.aged()
+				c.does(h)
+				for _, at := range []string{h.held, h.live, h.live + heldAside} {
+					if is, err := os.Lstat(at); err == nil && is.Mode().IsRegular() {
+						h.do(os.Chmod(at, 0o644)) //nolint:gosec // the mode the case is about
+					}
+				}
+				said, kept := h.over(true), h.kept()
+				at := kept[c.kept]
+				if at == "" || !strings.Contains(said, at) {
+					t.Fatalf("kept is %q, want %q kept and named; said %q", kept, c.kept, said)
+				}
+				if is, err := os.Stat(at); err != nil || is.Mode().Perm() != 0o600 {
+					t.Errorf("%s has the mode %v (%v), want it its owner's alone", at, is.Mode(), err)
+				}
+			})
+		})
+	}
+}
+
+// ONLY A FILE SET ASIDE IS CLOSED TO OTHERS: one that goes back to its place has the mode it had there, where a
+// put-back could not set it aside after all, or stopped as it gave one back.
+//
+// Mutations, each red: close the held copy before it is moved; name the second name of a file given back.
+func TestAFileGivenBackKeepsItsMode(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(h *placedHome){
+		"not set aside after all": func(h *placedHome) {
+			dir, holds := filepath.Dir(h.live), filepath.Dir(h.held)
+			h.do(os.RemoveAll(dir))
+			putAt(h.t, dir, "a file in its place\n")
+			h.do(os.Chmod(holds, 0o500)) //nolint:gosec // the test's own directory
+			code, said := h.runs(h.putBack(false))
+			h.do(os.Chmod(holds, 0o700)) //nolint:gosec // the test's own directory
+			if code == 0 {
+				h.t.Fatalf("the put-back into a closed directory passed, saying %q", said)
+			}
+			h.do(os.Remove(dir))
+			h.do(os.MkdirAll(dir, 0o700))
+		},
+		"given back by a link": func(h *placedHome) {
+			h.do(os.Link(h.live, h.live+heldAside))
+			putAt(h.t, h.held+heldMoved, h.live+"\n"+h.live+heldAside+"\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: argv, root: root, own: placedOwn, live: root + "/home/.tool/settings.json", held: root + "/box/held.json"}
+				h.target, h.holds = h.live, h.live
+				putAt(t, h.live, placedOwn)
+				h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // the mode the case is about
+				h.runsWhole(holdHomeShell(h.live, h.held, "box", ""))
+				does(h)
+				said := h.over(true)
+				if is, err := os.Stat(h.live); err != nil || is.Mode().Perm() != 0o644 || readAt(h.live) != placedOwn {
+					t.Errorf("%s is %q with the mode %v (%v), want it as it was; said %q", h.live, readAt(h.live), is, err, said)
+				}
+				if kept := h.kept(); len(kept) != 0 {
+					t.Errorf("kept is %q beside the file given back; said %q", kept, said)
+				}
+			})
+		})
+	}
+}
+
 // A DIRECTORY THAT CANNOT BE LOOKED INTO IS NOT ONE THAT IS GONE: the person's copy stays
 // held, which is said and fails no launch, and goes back once it is open. So too where the
 // record of its place is lost, and with it, for a copy held as the run's own, every word of
@@ -3161,9 +3295,9 @@ func (h *placedHome) overDead(by string) string {
 // whatever step it comes, whether the box's next clear, a look or another run's hold gives it back:
 // each asks again what it moves aside, or is about to write over, whether that changed since. So
 // does the hold of a link leading nowhere of what stands there last, up to its last question, and
-// that run's end then leaves the save.
+// that run's end then leaves the save. One kept is its owner's alone to read.
 //
-// Mutations, each red: go by the first look where a file is removed, where it is written as it
+// Mutations, each red: leave one that is only named as open as it was; go by the first look where a file is removed, where it is written as it
 // stands, where that is the piece of a put-back cut short, where a link goes back over a file that
 // read as the person's own, or where a link made way that a file has replaced since; hold a path
 // as the link it was; hold what stands where a dead run's link was just made again as that run's.
@@ -3213,7 +3347,7 @@ func TestASaveWithinAPutBackIsNeverLostUnsaid(t *testing.T) {
 				if c.by != "clear" {
 					cmd = h.overDead(c.by)
 				}
-				codes, said, started := whileAt(t, h.argv, n, cmd, "printf '%s' "+shellword.Quote(saved)+" > "+at+".new && mv -f "+at+".new "+at, false)
+				codes, said, started := whileAt(t, h.argv, n, cmd, "printf '%s' "+shellword.Quote(saved)+" > "+at+".new && chmod 644 "+at+".new && mv -f "+at+".new "+at, false)
 				if steps = started; n > steps {
 					break
 				}
@@ -3227,7 +3361,10 @@ func TestASaveWithinAPutBackIsNeverLostUnsaid(t *testing.T) {
 					}
 					said[0] += end
 				}
-				_, kept := h.kept()[saved]
+				aside, kept := h.kept()[saved]
+				if is, err := os.Stat(aside); kept && (err != nil || is.Mode().Perm() != 0o600) {
+					t.Errorf("saved as program %d of %d started, %s has the mode %v (%v), want it its owner's alone", n, steps, aside, is.Mode(), err)
+				}
 				if !kept && readAt(at) != saved && readAt(two) != saved && !strings.Contains(said[0], gone) {
 					t.Fatalf("saved as program %d of %d started, exited %v: the file reads %q and nothing says the save is gone: %q", n, steps, codes, readAt(at), said[0])
 				}

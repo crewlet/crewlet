@@ -8,6 +8,7 @@
 import "~/test/layout.tsx";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Button } from "@crewlethq/ui";
@@ -90,4 +91,49 @@ test("a refused primary action keeps the dialog's foot on one row, at its end", 
   expect(refused.approve.top).toBe(refused.cancel.top);
   expect(refused.approve.left).toBeGreaterThan(refused.cancel.right);
   expect(refused.approve.right).toBe(calm.approve.right);
+});
+
+// NOTHING TO SAY IS NO BAND: the place for an answer made the kit draw a body, and it stood
+// empty between the head's rule and the foot's. Mutation: leave the body drawn.
+test("a dialog with nothing in its body has its foot right under its head", async () => {
+  await page.viewport(1440, 900);
+  const gap = (body: ReactNode, outcome?: ReactNode) => {
+    const host = document.createElement("div");
+    host.dataset.host = "";
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() =>
+      root!.render(
+        <Modal
+          open
+          title="Remove Stripe?"
+          subtitle="You can install it again."
+          onClose={() => {}}
+          footer={<Button>Remove</Button>}
+          outcome={outcome}
+        >
+          {body}
+        </Modal>,
+      ),
+    );
+    const box = (part: string) => document.querySelector(`.crewlet-modal__${part}`)!;
+    const head = box("header").getBoundingClientRect();
+    const foot = box("footer").getBoundingClientRect();
+    const rule = parseFloat(getComputedStyle(box("footer")).borderTopWidth);
+    flushSync(() => root!.unmount());
+    root = null;
+    host.remove();
+    return { room: Math.round(foot.top - head.bottom), rule };
+  };
+  const said = (
+    <div className="ceiling-status">
+      <span>Saving…</span>
+    </div>
+  );
+  expect(gap(undefined)).toEqual({ room: 0, rule: 0 });
+  expect(gap(<div className="int-dialog" />)).toEqual({ room: 0, rule: 0 });
+  for (const full of [gap("Looks good."), gap(<p>Looks good.</p>), gap(undefined, said)]) {
+    expect(full.room).toBeGreaterThan(16);
+    expect(full.rule).toBe(1);
+  }
 });

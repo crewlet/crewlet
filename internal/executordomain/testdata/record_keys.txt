@@ -215,6 +215,7 @@ executorkeep.LeftOutReason delivered
 executorkeep.LeftOutReason evicted
 executorkeep.LeftOutReason held_by_seat
 executorkeep.LeftOutReason holds_harness_files
+executorkeep.LeftOutReason holds_secret
 executorkeep.LeftOutReason in_checkout
 executorkeep.LeftOutReason never_carried
 executorkeep.LeftOutReason no_room
@@ -359,6 +360,7 @@ statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
+statelog.PeerStands.row
 statelog.PeerStands.said_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
@@ -374,6 +376,13 @@ statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
+statelog.RowSaid.asks
+statelog.RowSaid.log_diverged
+statelog.RowSaid.stood
+statelog.RowStood.generation
+statelog.RowStood.seq
+statelog.RowStood.stored_at
+statelog.RowStood.stream_created_at
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id

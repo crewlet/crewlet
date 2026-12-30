@@ -316,6 +316,11 @@ func (w Work) TurnPlaces(ctx context.Context, runs []string,
 	return call(ctx, w.r, opTurnPlaces, nil, turnPlacesArgs{Runs: runs, Fresh: fresh})
 }
 
+// SameTree answers which of a set of tasks are under the same top-level task as one.
+func (w Work) SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+	return call(ctx, w.r, opSameTree, nil, q)
+}
+
 // WorkWriter is the tracker's write side, acting as one party.
 type WorkWriter struct {
 	r     *Router

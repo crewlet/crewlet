@@ -335,6 +335,26 @@ func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testi
 	}
 }
 
+// A ROW THAT HAS ITS NODE NOWHERE SPEAKS AGAINST NO EVICTION, whatever it says that the node had read once: it is as one that is gone.
+//
+// Mutation: go by all that the row says.
+func TestARowWithoutAPlaceSpeaksAgainstNoEviction(t *testing.T) {
+	t.Parallel()
+	stood := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 1, StoredAt: reanchorCreated.Add(time.Second)}
+	evicted := gateLog(gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: &stood})
+	row, rowErr := statelog.PeerStands{Row: &statelog.RowSaid{Stood: statelog.RowStood{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 9}}}, error(nil)
+	register := statelog.Register{Walks: &statelog.GoneWalks{}, Against: &statelog.SpokeAgainst{},
+		Stands: func(context.Context, string) (statelog.PeerStands, error) { return row, rowErr }}
+	s := standingsOn(t, listingProbe{}, evicted, rowsAt(t, 0, reanchorCreated, 0).Reader())
+	if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone {
+		t.Fatalf("the premise: beside a row that has it nowhere node-b, which stood past these rows, is gone: %v (%v)", gone, err)
+	}
+	row, rowErr = statelog.PeerStands{}, coord.ErrPositionsUnreadable
+	if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || !gone {
+		t.Errorf("once that row can't be read node-b is gone: %v (%v), want its eviction to stand", gone, err)
+	}
+}
+
 // WHAT A REANCHOR TOOK OVER UNREAD IS NAMED BY THE ROWS, record by record, so that no clock
 // decides it: these stand past an eviction the broker stored after everything they read. The
 // list is part of the rows, so a node that takes them answers the same.

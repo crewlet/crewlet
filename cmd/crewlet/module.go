@@ -329,15 +329,15 @@ func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 		section(w, says(moduleasks.LineProgram), []string{"It reaches nothing but the addresses this integration sends requests to. " +
 			"The engine sends each request for it, and signs in there itself."})
 	}
-	about := "It turns the account off or deletes it with the agent. Where you choose what the agent may do there, " +
-		"it changes the account too."
+	about := "It turns that access off, or takes it away with the agent. Where you choose what the agent may do there, " +
+		"it changes that too."
 	switch {
 	case now.Accounts && now.AccountsChosen:
 		section(w, says(moduleasks.LineChosen), []string{"The others work there with your company's account.", about})
 	case now.Accounts:
 		section(w, says(moduleasks.LineAccounts), []string{about})
 	case now.AccountsChosen:
-		section(w, says(moduleasks.LineAsCompany), []string{"An agent whose account you never chose moves to it from its own, " +
+		section(w, says(moduleasks.LineAsCompany), []string{"An agent whose access you never chose moves to it from its own, " +
 			"which is turned off and kept."})
 	}
 	var permissions []string

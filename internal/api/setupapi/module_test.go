@@ -3,6 +3,7 @@ package setupapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -467,6 +468,7 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	})
 	mount(t, s.mux, s.setup, s.config)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", "", nil)
+	s.setup.ChecksEnded()
 	if res.Code/100 != 2 || len(pass.calls) != 1 || pass.calls[0].Sink != nil {
 		t.Fatalf("it answered %d after %+v: %s", res.Code, pass.calls, res.Body)
 	}
@@ -694,6 +696,30 @@ func TestWhoHasAFormOfItsOwnAtAModule(t *testing.T) {
 		if got := fmt.Sprint(handles); got != want {
 			t.Errorf("with the package %s, %s have a form of their own, want %s", digest[:12], got, want)
 		}
+	}
+}
+
+// THE FORM OF AN AGENT THAT IS OFF NAMES WHAT SAVING IT TURNS IT ON FOR as the vendor called it
+// last, which the module's file has not. A ledger that can't be read costs it the name alone.
+//
+// Mutation: leave the connection without the names, and it says the id.
+func TestTheFormOfAnAgentThatIsOffNamesWhatItReaches(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, pastedDigest, `{"enabled": true`, `{"scope": ["p1"], "enabled": false`).Replace(robotsCompany))
+	s.access.lastNamed = seataccess.Options{ScopeNames: map[string]string{"p1": "Storefront"}}
+	says := func() string {
+		form, _ := seat(t, s.state(t, "robots"), "sre-lead")["module"].(map[string]any)
+		on, _ := form["turns_on"].(map[string]any)
+		said, _ := on["says"].(string)
+		return said
+	}
+	if got := says(); !strings.HasSuffix(got, " for Storefront.") {
+		t.Errorf("its form says %q", got)
+	}
+	s.access.lastNamed, s.access.answerErr = seataccess.Options{}, errors.New("the ledger did not answer")
+	if got := says(); !strings.HasSuffix(got, " for p1.") {
+		t.Errorf("with the ledger unread its form says %q", got)
 	}
 }
 

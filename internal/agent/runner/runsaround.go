@@ -16,7 +16,7 @@ func (r *Runner) runsAround(ctx context.Context) []prompts.RunAround {
 	if r.cfg.Runs == nil || r.cfg.Turn.RunID == "" {
 		return nil
 	}
-	around, err := r.cfg.Runs.Around(ctx, r.cfg.Turn.RunID)
+	around, err := r.cfg.Runs.Around(ctx, r.cfg.Turn.Context)
 	if err != nil {
 		log.WarnContext(ctx, "executor_runs_around_unread", "turn_id", r.cfg.Turn.RunID, "error", err.Error(),
 			"detail", "the runs in flight around this run could not be read, so its brief lists none and it "+

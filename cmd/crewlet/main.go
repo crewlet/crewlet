@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
+	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
@@ -1594,6 +1595,9 @@ type httpSurface struct {
 	// auth is the sign-in surface, whose post-answer work (a stale
 	// password's rewrite) must stop before the engine its writes go to.
 	auth *authapi.Service
+	// setup is the setup surface, whose checks outlive the requests that asked
+	// for them and must give their integrations back before the engine goes.
+	setup *setupapi.Service
 	// runs and turns read the durable run record and the turn record back
 	// over the projection every interval; they write into it, so stop before
 	// the app.
@@ -1707,6 +1711,10 @@ func (s *httpSurface) stop(ctx context.Context, log *slog.Logger) {
 	// the same grace.
 	if s.auth != nil {
 		s.auth.Stop(grace)
+	}
+	// Likewise the checks of an integration that people asked for.
+	if s.setup != nil {
+		s.setup.Stop(grace)
 	}
 	log.InfoContext(ctx, "api_stopped")
 }
@@ -2503,6 +2511,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 
 	surface := &httpSurface{
 		app: app, projector: projector, runs: runs, turns: turns, seeding: seeding, auth: humans.SignIn,
+		setup:    setupSurface,
 		drainGit: app.DrainGit, assistant: assistantSvc, bridge: e.Bridge(),
 	}
 	// The public listener was bound by the rule the app serves one by
