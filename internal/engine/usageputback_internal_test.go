@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -184,7 +185,7 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 		back.Close(context.Background())
 	}
 	d := stageRestoredBroker(t)
-	loseAlarmsOfA(t, d)
+	loseAlarmsOfA(t, d, readUnasked()...)
 
 	// B'S TAIL, on a broker of its own that starts from the same copy.
 	alone := d.b
@@ -192,6 +193,7 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 	b, back := bootNode(t, &alone, d.cfg)
 	quietRetention(t, b) // which writes an alarm after some seconds, and B rightly keeps rows that alone hold one
 	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, b))
+	readsEndOf(t, b, emaildomain.Domain{}.Name())
 	for i := range lost {
 		putDay(t, b, fmt.Sprintf("only-%d", i), turnsOfTail)
 	}
