@@ -239,7 +239,7 @@ func (s *stateLog) waysOn(need joinNeed) string {
 	var gaps, others []words.Said
 	for _, name := range slices.Concat(need.behind, need.passed) {
 		running := s.Domain(name)
-		if running.gapThrough.Load() > 0 {
+		if max(running.gapThrough.Load(), need.gaps[name]) > 0 {
 			gaps = append(gaps, words.Said(running.spec.Name))
 			continue
 		}

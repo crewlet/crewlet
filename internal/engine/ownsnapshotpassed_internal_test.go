@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -389,15 +392,23 @@ func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	if err := s.helps(t.Context(), taken, nil, joinNeed{behind: []string{identity.Name()}}); err == nil {
 		t.Error("a snapshot that ends before a gap which grew since the last beat is taken for a help")
 	}
-	// NOR IS IT ONE where a beat finds, while the join waits for offers, that nobody has the lost records any more.
-	s.Domain(identity.Name()).gapThrough.Store(at + 1)
-	const asks = "statelog_below_the_floor"
-	before, ended := len(saidOf(t, logs, asks)), make(chan error, 1)
-	go func() { ended <- e.rejoin(t.Context(), s) }()
-	waitUntil(t, 60*time.Second, "the join to ask for a snapshot", func() bool { return len(saidOf(t, logs, asks)) > before })
-	s.Domain(identity.Name()).gapThrough.Store(0)
-	if err := <-ended; adoptions(t, back) != 0 {
-		t.Errorf("its own snapshot, which ends before the gap, went back once the beat forgot that gap (%v)", err)
+	// NOR IS IT ONE where a beat finds, while the join waits for offers, that nobody has the lost records any more. Here it does as
+	// the join says that it asks. The line still leads to the node that applied them, for no command ends a gap.
+	gap := &s.Domain(identity.Name()).gapThrough
+	gap.Store(at + 1)
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, writerFunc(func(line []byte) (int, error) {
+		if bytes.Contains(line, []byte("statelog_below_the_floor")) {
+			gap.Store(0)
+		}
+		return logs.Write(line)
+	}))
+	before := len(saidOf(t, logs, "statelog_own_snapshot_not_put_back"))
+	err := e.rejoin(t.Context(), s)
+	if got := adoptions(t, back); got != 0 || gap.Load() != 0 {
+		t.Fatalf("its own snapshot, which ends before the gap, went back %d time(s) once the beat forgot that gap (%v)", got, err)
+	}
+	if said := saidOf(t, logs, "statelog_own_snapshot_not_put_back"); len(said) != before+1 || !strings.Contains(fmt.Sprint(said[before]["reason"]), "`applied_by`") {
+		t.Errorf("once the beat forgot the gap it says %v, want the node that applied what was lost named", said[before:])
 	}
 }
 
