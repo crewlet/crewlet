@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -1182,6 +1183,71 @@ func TestAStartThatFailsIsTold(t *testing.T) {
 				t.Errorf("told %q, wanted %q", told, c.want)
 			}
 		})
+	}
+}
+
+// A STREAM CUT SHORT IS TAKEN UP IN THE SESSION IT BELONGS TO: the new one's own beginning in that, and a call's of the session before
+// in the one before, whichever the relay is in by then.
+//
+// Mutations, each red: take either up in the session the relay is in.
+func TestAStreamIsTakenUpInItsOwnSession(t *testing.T) {
+	var mu sync.Mutex
+	begun, resumed := 0, map[string]string{}
+	again := make(chan struct{})
+	h := relayTo(t, scripted(func(w http.ResponseWriter, q *http.Request, a asked) {
+		mu.Lock()
+		if a.method == "initialize" {
+			begun++
+		}
+		nth, in, after := begun, a.header.Get("Mcp-Session-Id"), a.header.Get("Last-Event-ID")
+		if a.http == http.MethodGet && after != "" {
+			resumed[after] = in
+		}
+		mu.Unlock()
+		stream := func(text string) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, text)
+			w.(http.Flusher).Flush()
+		}
+		switch {
+		case a.method == "initialize" && nth == 2:
+			w.Header().Set("Mcp-Session-Id", "two")
+			stream("id: begin\nretry: 1\ndata: \n\n")
+		case after == "begin":
+			stream("data: " + agreed + "\n\n")
+		case after == "call":
+			stream(`data: {"jsonrpc":"2.0","id":5,"result":{}}` + "\n\n")
+		case usual(w, a, "one"):
+		case a.id == "5":
+			stream("id: call\nretry: 1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+			select {
+			case <-again:
+			case <-q.Context().Done():
+			}
+		case in == "one":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, a.id)
+		}
+	}))
+	h.begin()
+	h.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"x"}}`)
+	if m := h.hear(); m["method"] != "notifications/progress" {
+		t.Fatalf("heard %v first", m)
+	}
+	h.say(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"x"}}`)
+	if m := h.hear(); m["id"] != 6.0 || m["result"] == nil {
+		t.Errorf("heard %v, wanted the answer of the call that began another session", m)
+	}
+	close(again)
+	if m := h.hear(); m["id"] != 5.0 || m["result"] == nil {
+		t.Errorf("heard %v, wanted the answer that was cut short", m)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := map[string]string{"begin": "two", "call": "one"}; !maps.Equal(resumed, want) {
+		t.Errorf("the streams were taken up in %v, want %v", resumed, want)
 	}
 }
 

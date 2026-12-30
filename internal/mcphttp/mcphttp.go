@@ -627,11 +627,11 @@ var errUnbegun = errors.New("it ended the session and did not begin another in t
 var errForgotten = errors.New("the server ended the session")
 
 // request is one to the server, with what the transport states of the session
-// over what the company set. m is nil for one without a message.
-func (r *Relay) request(ctx context.Context, in *session, method string, line []byte, m *message) (*http.Request, string, error) {
+// over what the company set, and what it states. m is nil for one without a message.
+func (r *Relay) request(ctx context.Context, in *session, method string, line []byte, m *message) (*http.Request, session, error) {
 	q, err := http.NewRequestWithContext(ctx, method, r.server.URL, bytes.NewReader(line))
 	if err != nil {
-		return nil, "", err
+		return nil, session{}, err
 	}
 	q.Header.Set("Accept", "text/event-stream")
 	for name, value := range r.server.Headers {
@@ -661,7 +661,7 @@ func (r *Relay) request(ctx context.Context, in *session, method string, line []
 	if id != "" {
 		q.Header.Set("Mcp-Session-Id", id)
 	}
-	return q, id, nil
+	return q, session{id, version}, nil
 }
 
 // post sends line, the message m, and gives what comes back to give: the
@@ -672,7 +672,7 @@ func (r *Relay) post(ctx context.Context, line []byte, m message, give func([]by
 
 // postIn is [Relay.post] in the session in, which an `initialize` fills.
 func (r *Relay) postIn(ctx context.Context, in *session, line []byte, m message, give func([]byte)) error {
-	q, id, err := r.request(ctx, in, http.MethodPost, line, &m)
+	q, of, err := r.request(ctx, in, http.MethodPost, line, &m)
 	if err != nil {
 		return err
 	}
@@ -682,11 +682,12 @@ func (r *Relay) postIn(ctx context.Context, in *session, line []byte, m message,
 	}
 	defer func() { _ = a.Body.Close() }()
 	if a.StatusCode/100 != 2 {
-		return r.refused(a, m, id, give)
+		return r.refused(a, m, of.id, give)
 	}
 	if m.Method == "initialize" {
+		of.id = a.Header.Get("Mcp-Session-Id")
 		r.mu.Lock()
-		in.id = a.Header.Get("Mcp-Session-Id")
+		in.id = of.id
 		r.mu.Unlock()
 	}
 	answered, denied := !m.asks(), false
@@ -712,7 +713,7 @@ func (r *Relay) postIn(ctx context.Context, in *session, line []byte, m message,
 		if len(bytes.TrimSpace(text)) > 0 {
 			hear(text)
 		}
-	} else if err = r.follow(ctx, a.Body, hear, func() bool { return answered }); err != nil {
+	} else if err = r.follow(ctx, &of, a.Body, hear, func() bool { return answered }); err != nil {
 		return err
 	}
 	switch {
@@ -781,7 +782,7 @@ func (r *Relay) listen(ctx context.Context) {
 			renewed := r.renewed
 			r.mu.Unlock()
 			opened := time.Now()
-			a, err := r.get(ctx, after)
+			a, err := r.get(ctx, &r.at, after)
 			switch {
 			case err == nil && streamed(a):
 				_ = events(a.Body, func(e event) { // however it ended, it is opened again
@@ -814,9 +815,9 @@ func (r *Relay) listen(ctx context.Context) {
 	})
 }
 
-// get asks for a stream: the session's standing one, or after an event the rest of the one it was in.
-func (r *Relay) get(ctx context.Context, after string) (*http.Response, error) {
-	q, _, err := r.request(ctx, &r.at, http.MethodGet, nil, nil)
+// get asks for a stream of the session in: its standing one, or after an event the rest of the one that was in.
+func (r *Relay) get(ctx context.Context, in *session, after string) (*http.Response, error) {
+	q, _, err := r.request(ctx, in, http.MethodGet, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -841,8 +842,8 @@ func (r *Relay) end(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
-	q, id, err := r.request(ctx, &r.at, http.MethodDelete, nil, nil)
-	if err != nil || id == "" {
+	q, of, err := r.request(ctx, &r.at, http.MethodDelete, nil, nil)
+	if err != nil || of.id == "" {
 		return
 	}
 	if a, err := r.client.Do(q); err == nil {
