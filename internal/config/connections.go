@@ -425,12 +425,18 @@ const (
 	maxScopeEntry = 256
 )
 
-// scopeRequired is [SeatScopeRequired], with what a connected module says of itself.
-func (c *Company) scopeRequired(lane string) bool {
-	if d, ofModule := c.Connected(lane); ofModule {
-		return d.Reach() != nil && d.Reach().Required
+// scopeRequired is [SeatScopeRequired], with what a connected module says of itself, and how a
+// person reads it: the app's name, and what one entry is.
+func (c *Company) scopeRequired(lane string) (app, one string, required bool) {
+	d, ofModule := c.Connected(lane)
+	if !ofModule {
+		return "SSH", "host", SeatScopeRequired(lane)
 	}
-	return SeatScopeRequired(lane)
+	reach := d.Reach()
+	if reach == nil || !reach.Required {
+		return "", "", false
+	}
+	return module.ConnectionName(d.Title, c.ConnectionOf(lane), lane), reach.One, true
 }
 
 // judgeLevel holds an agent's level to those its module has. One whose program lists

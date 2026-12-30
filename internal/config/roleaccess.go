@@ -66,17 +66,21 @@ func SeatScopeRequired(lane string) bool {
 var scopeRequiredLanes = []string{"ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
-// where required says the lane needs one.
-func checkScopeChosen(p *problems, here Path, role *Role, lane string, required func(string) bool) {
-	if !required(lane) {
+// where required says the lane needs one, and what the app and an entry are called.
+func checkScopeChosen(p *problems, here Path, role *Role, lane string,
+	required func(string) (app, one string, required bool)) {
+
+	app, one, needed := required(lane)
+	if !needed {
 		return
 	}
 	key, entries := role.SeatScope(lane)
 	if len(entries) > 0 {
 		return
 	}
-	p.add(at(here, key), ErrMissing, "required: choose at least one entry for this agent at %s. "+
-		"An agent turned on with none can reach nothing", lane)
+	p.addSaying(at(here, key), ErrMissing,
+		"Choose at least one "+one+" for "+role.Name+" at "+app+" first: an agent turned on with none can reach nothing there.",
+		"required: choose at least one entry for this agent at %s. An agent turned on with none can reach nothing", lane)
 }
 
 // seatLanes is every lane the seat may hold a block for: the engine's own, then
