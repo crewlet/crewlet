@@ -38,8 +38,12 @@ type Others struct {
 	// then, so what is said of it is likely, and never sure ([closeFor]).
 	Likely []string
 	// Elsewhere is the streams of Lacking that yet another member writes and holds as whole as this
-	// one does, by what it answered just now: what the lacking copies lack doesn't go with this member.
+	// one does, by what it answered just now: what the lacking copies lack doesn't go with this member. A mailbox's
+	// has to be proven ([record.countsWhole]).
 	Elsewhere []string
+	// Unproven is the members, by stream of Lacking, whose copies would be that but were found alike at one look alone, where
+	// Elsewhere doesn't have the stream: they are once they were found so again, half a minute later.
+	Unproven map[string][]string
 	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
 	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
 	Uncompared map[string][]string
@@ -158,11 +162,18 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	}
 	slices.SortFunc(out.Settling, func(a, b Settling) int { return strings.Compare(a.Member, b.Member) })
 	for _, p := range lacks {
-		if !slices.Contains(out.Elsewhere, p.stream) && slices.ContainsFunc(own[p.stream].members, func(m peerID) bool { return c.whole[pair{p.stream, m}] }) {
+		if !slices.Contains(out.Elsewhere, p.stream) && slices.ContainsFunc(own[p.stream].members, func(m peerID) bool { return r.hasIt(c, pair{p.stream, m}) }) {
 			out.Elsewhere = append(out.Elsewhere, p.stream)
 		}
 	}
 	slices.Sort(out.Elsewhere)
+	var unproven []pair
+	for p, whole := range c.whole {
+		if whole && len(out.Lacking[p.stream]) > 0 && !slices.Contains(out.Elsewhere, p.stream) {
+			unproven = append(unproven, p)
+		}
+	}
+	out.Unproven = r.names.byStream(unproven)
 	for stream := range out.Lacking {
 		if own[stream].dropsOnAcks {
 			out.Likely = append(out.Likely, stream)
@@ -263,6 +274,13 @@ type comparison struct {
 	// unsure and still are the last look's copies of which nobody told whether they are written, and
 	// those that stand still, and lacking the ones in doubt that the closer looks found short ([record.inDoubt]).
 	unsure, still, lacking []pair
+}
+
+// hasIt is whether the copy p names holds what another lacks, by c. A MAILBOX'S THAT WAS FOUND ALIKE AT ONE LOOK MAY BE AS SHORT, for
+// the short one may have made it or cut it down, and while mail comes two that differ look alike now and then. This member's
+// copy would be cut down to them once it is back.
+func (r *record) hasIt(c comparison, p pair) bool {
+	return c.whole[p] && (!r.mailbox(p) || r.countsWhole(p))
 }
 
 // membersOf is whose copies pairs are, each once.

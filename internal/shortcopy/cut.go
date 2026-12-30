@@ -15,7 +15,7 @@ type cut struct {
 	told bool
 	// once is that no start and no leader may have cut it down, but that it was found whole at one look alone, as any copy is
 	// first. It vouches for none until it met one twice, for a short leader may have made it. A STOP GOES BY THE ONE LOOK
-	// ([record.seemsWhole]), since what it takes away comes back.
+	// ([record.seemsWhole]) while no copy is known to be short. Else what is stopped may come back cut down ([record.hasIt]).
 	once bool
 }
 

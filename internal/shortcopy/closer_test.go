@@ -391,6 +391,7 @@ func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 					}
 					return map[string]report{"b": {copies: copies(mail("b", 990), false)}, "c": {copies: copies(c, false)}}
 				})
+				w.record.weighed(pair{"S", idOf("b")}, copyWhole, lack{}) // It was found alike twice.
 				w.record.runs[idOf("c")] = run{crashed: crashed, began: time.Now()}
 				for _, at := range []time.Duration{0, 6 * time.Second, settledFor + time.Second} {
 					time.Sleep(at)
