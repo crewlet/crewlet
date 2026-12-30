@@ -814,6 +814,30 @@ test("an app being disconnected offers no Disconnect until something holds it", 
   expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
 });
 
+// WHAT THE PAGE KNOWS OF A HELD DISCONNECT IS IN ITS QUESTION: that the app sends events to
+// Crewlet's address, and that the accounts were to go too, which asking again keeps to.
+// Mutation: open the question on the connection alone.
+test("a held disconnect's question knows what was asked for", async () => {
+  const seen = structuredClone(answer);
+  Object.assign(seen.integrations[0]!, {
+    inbound_path: "/webhooks/acme_ads",
+    reconcile: {
+      phase: "disconnecting",
+      disconnecting: true,
+      remove_seats: true,
+      last_error: "dial tcp: connection refused",
+      teardown_held_by: "vendor",
+    },
+  });
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { integrations: seen });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect anyway" }));
+  expect(await screen.findByText(/^Acme Ads may keep sending events until you/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const sent = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(JSON.parse(String(sent()[0]![1]!.body))).toEqual({ remove_seats: true, force: false });
+});
+
 // A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
 // what the check before it had found. Mutation: read the page again only after a success,
 // and the earlier check's finding stands below this one's answer.

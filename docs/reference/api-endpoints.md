@@ -3076,6 +3076,8 @@ same form again connects.
 carries the teardown out for them: the revision that drops the block and the sealed values the teardown
 deletes are recorded under that party, exactly as on the `force` path, not under the loop's own `reconcile loop` of kind `system`.
 
+**Asked again, a disconnect is what was asked last**, `remove_seats` included. The surface's reconcile row carries `remove_seats` as it stands, so asking for the same again can say the same.
+
 Either way the sealed credentials are **named, not deleted**, in
 `orphaned_secrets`: one an operator may share with another deployment is not
 for a disconnect to decide. `crewlet secrets unset` is the deliberate path.

@@ -497,12 +497,17 @@ function Disconnecting({
       kinds={plan.kinds}
       stuck={plan.stuck || undefined}
       stuckOn={plan.stuckOn || undefined}
+      removing={plan.removing}
       keys={plan.keys}
       jobs={useJobsHeldBy(plan.kinds)}
       module={plan.module}
       servers={useServersListed(plan.kinds.includes("ssh"))}
-      // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it.
-      accounts={useAccountsThere(plan.module?.agents === "made" ? plan.kinds[0] : undefined)}
+      // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it. An app that
+      // holds the disconnect has nothing done to its accounts any more, so none is asked for.
+      accounts={useAccountsThere(
+        plan.module?.agents === "made" ? plan.kinds[0] : undefined,
+        plan.stuckOn !== "vendor",
+      )}
       onClose={onClose}
       onDone={onDone}
     />

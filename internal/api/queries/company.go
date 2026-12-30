@@ -641,10 +641,12 @@ func reconcileRow(state integration.State) map[string]any {
 		// needs to know a disconnect was asked for even on a build whose
 		// phase vocabulary it does not share.
 		"disconnecting": state.TearingDown(),
-		"outcome":       string(state.Outcome),
-		"attempts":      state.Attempts,
-		"last_error":    state.LastError,
-		"last_problem":  state.LastProblem,
+		// WHAT WAS CHOSEN WITH IT, so asking for it again asks for the same.
+		"remove_seats": state.RemoveSeats,
+		"outcome":      string(state.Outcome),
+		"attempts":     state.Attempts,
+		"last_error":   state.LastError,
+		"last_problem": state.LastProblem,
 		// THE APP GAVE NO ANSWER, as a value: a screen that read it out of the
 		// fault's words would lose it with the next wording.
 		"unreached": state.Unreached,
