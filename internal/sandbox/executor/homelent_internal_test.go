@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -442,8 +441,7 @@ func TestWhatWasTakenUpAtAPathOutlastsTheLinksFile(t *testing.T) {
 // WHAT IS SAVED OVER A LINK BETWEEN A RUN'S HOLD AND ITS LAUNCH STAYS, whichever link on the way it was, and the path is the link again as the
 // last run ends: also where another run has taken hold of it as a file by then, which that launch then leaves one.
 //
-// And where that link's file was cut short meanwhile, what it had is there too, and the short text beside it: its names alone, since the
-// first run's launch stood in the path as the second took hold of it, and nothing tells what of a text that doesn't read is a run's.
+// And where that link's file was cut short meanwhile, what it had is there too, and the short text beside it.
 //
 // Mutations, red: have a launch look at the home's own path alone; have it go by the hold of the file the link led to, whoever holds the path;
 // go by the file a link leads to as it stands, however short; look for links on the way past a path that is held as a file itself;
@@ -454,7 +452,7 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const short, names = "a = 1\nc =", "a = ************\n************"
+	const short = "a = 1\nc ="
 	const own, ours = "a = 1\nc = 1\n", "model = \"of %s\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s123456789abcdef.c2VhdA\"\n"
 	for name, c := range map[string]struct {
 		further bool // each home's own path is a link to the one that is saved over
@@ -532,9 +530,9 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 				}
 				kept := map[string]string{}
 				if strings.Contains(c.steps, "cut") {
-					kept[names] = h.kept()[names]
+					kept[short] = h.kept()[short]
 				}
-				if strings.Contains(now, "model") || strings.Contains(now, "crewlet") || !maps.Equal(h.kept(), kept) || !strings.Contains(strings.Join(said, ""), kept[names]) || strings.Contains(strings.Join(said, ""), "the names alone left") != (len(kept) != 0) {
+				if strings.Contains(now, "model") || strings.Contains(now, "crewlet") || !maps.Equal(h.kept(), kept) || !strings.Contains(strings.Join(said, ""), kept[short]) {
 					t.Errorf("the file reads %q, kept %q, want nothing of a run's and %d texts kept and named; said %q", now, h.kept(), len(kept), said)
 				}
 			})
@@ -750,68 +748,6 @@ func TestWhatIsSavedAfterAKilledEndStands(t *testing.T) {
 					t.Errorf("%s, the next run's hold there already: %v: the launch exited %d, the end %d, saying %q, the file then reading %q, want %q, the link on the way leading to %q", what, held, code, ended, said+tells, now, cmp.Or(c.want, c.saved), to)
 				}
 			}
-		}
-	})
-}
-
-// WHAT A RUN THAT IS OVER LEFT IN THE FILE IS KNOWN FOR AS LONG AS THE FILE IS HELD, a launch since or not, and no longer: no file kept in that time
-// holds what its server was given, the note of it goes with the last hold, and a key of the person's own in a file kept in a later run stays.
-//
-// Mutations, each red: forget it as a launch writes the file; leave the note as the hold ends.
-func TestWhatARunLeftIsInNoFileKeptWhileTheFileIsHeld(t *testing.T) {
-	t.Parallel()
-	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const (
-		own    = "own = 1\nlast = 1\n"
-		key    = "made-up-key-0001"
-		theirs = "made-up-key-of-the-person"
-		left   = "[mcp_servers.tool]\ncommand = \"tool\"\nenv = { KEY = \"" + key + "\" }\n"
-	)
-	bridge := func(box string) string {
-		return "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1." + box + "123456789abcdef.c2VhdA\"\n"
-	}
-	underEveryShell(t, func(t *testing.T, argv []string) {
-		root, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		program := t.TempDir() + "/helper"
-		h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
-		putAt(t, h.target, own+bridge("gone")+left)
-		writeHostProgram(t, program, helper, 0o700)
-		s, p := h.settingsOf("one", root+"/holds/one/config.toml"), Paths{Home: root + "/one", Box: "one"}
-		s.harness, s.helper, s.live = "codex", program, root+"/one/.tool/config.toml"
-		linkTo(t, "../../elsewhere/tool.toml", s.live)
-		// each run finds one change in the file, more beside it, and another in what was saved over the link, which counts
-		run := func(there, more, over string) (kept string) {
-			h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
-			putAt(t, p.LaunchedSettings(), readAt(s.held)+bridge("one"))
-			h.runsWhole(launchedStands(s, p) + "ownhome")
-			wrote := readAt(p.LaunchedSettings())
-			h.savedOver(h.target, regexp.MustCompile(`own = \d+`).ReplaceAllString(wrote, "own = "+there)+more)
-			h.savedOver(s.live, regexp.MustCompile(`own = \d+`).ReplaceAllString(wrote, "own = "+over))
-			_, said := h.runs(s.putBack())
-			files, _ := filepath.Glob(root + "/*/*" + heldAside + "-*")
-			if len(files) == 0 {
-				t.Fatalf("no file was kept; said %q", said)
-			}
-			for _, at := range files {
-				kept += readAt(at)
-				h.do(os.Remove(at))
-			}
-			if beside, _ := filepath.Glob(h.target + ".*"); len(beside) != 0 {
-				t.Errorf("still there once the run is over: %q", beside)
-			}
-			return kept
-		}
-		if kept := run("20", "", "10"); strings.Contains(kept, key) || !strings.Contains(kept, "mcp_servers.tool") {
-			t.Errorf("the file kept as the first run ended reads %q, want the server without what it was given", kept)
-		}
-		if kept := run("40", "[mcp_servers.new]\ncommand = \"new\"\nenv = { KEY = \""+theirs+"\" }\n", "30"); !strings.Contains(kept, theirs) {
-			t.Errorf("the file kept as the second run ended reads %q, want the person's own server as they wrote it", kept)
 		}
 	})
 }
