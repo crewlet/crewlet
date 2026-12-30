@@ -33,7 +33,8 @@ func sizeAt(path string, bytes uint64) string {
 // is about its own stream alone, and the bucket has none once it is closed.
 //
 // Mutations: write what holds too much; hold it to all of the size, or to all but the reserve; let one that grows wait; write
-// another stream; have the files' closed bucket count; say of one that waits for something else that it holds too much.
+// another stream; have the files' closed bucket count, or the one that rests until they go there again; say of one that waits for something else
+// that it holds too much.
 func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -54,6 +55,7 @@ func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 		"the files' bucket, with room":       {bucketSize, natsobj.Stream, 4 * gib, bucket - 10, 2 * gib, false, ""},
 		"the files' bucket, holding more":    {bucketSize, natsobj.Stream, 4 * gib, bucket + 10, 2 * gib, false, "1.6 GiB"},
 		"the bucket of files that have gone": {bucketSize, natsobj.Stream, 4 * gib, 100, 2 * gib, true, ""},
+		"the bucket that waits for files":    {bucketSize, natsobj.Stream, natsobj.AtRest, 0, 2 * gib, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -62,9 +64,9 @@ func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 			w.streams["OTHER"].MaxBytes = 8 * gib
 			f := w.holder("node-a")
 			w.wants(sizeAt(tc.path, tc.to))
-			written := fmt.Sprintf("%s=%d", tc.stream, tc.to)
+			written, none := fmt.Sprintf("%s=%d", tc.stream, tc.to), tc.sealed || tc.is == natsobj.AtRest
 			switch {
-			case tc.sealed:
+			case none:
 				w.looks(f, tc.path, "0 of 0 have null")
 			case tc.waits != "":
 				said := fmt.Sprintf("0 of 1 have %d: %q holds too much, and comes down to that once it holds less than %s", tc.is, tc.stream, tc.waits)
@@ -81,7 +83,7 @@ func TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle(t *testing.T) {
 			default:
 				w.looks(f, tc.path, fmt.Sprintf("0 of 1 have %d", tc.is), written)
 			}
-			if !tc.sealed {
+			if !none {
 				w.looks(f, tc.path, fmt.Sprintf("1 of 1 have %d", tc.to))
 			}
 		})
@@ -203,7 +205,7 @@ func (q *oneStreamQueue) RoomOnce(string, int64) (int64, bool, error) {
 //
 // Mutations: say nothing of any of these, or say it of a size that fits; judge the room by all of the size rather than by what
 // it has more of, or for one copy where the stream has three; judge a stream that is made smaller by the room, or one that is
-// closed.
+// closed; leave the bucket out that has no room for files yet.
 func TestWhatASizeBringsIsSaidBeforehand(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -240,6 +242,9 @@ func TestWhatASizeBringsIsSaidBeforehand(t *testing.T) {
 		"a first limit, with no room for it": {trackerSize, trackerLog, oneStreamQueue{stream: jetstream.FleetStream{Bytes: 100, Copies: 1},
 			budget: server(20*gib, 17*gib), left: 2 * gib}, 8 * gib,
 			"the broker has room for 3 GiB more, so 3 GiB is the most that " + trackerLog + " can be: " + inMemory},
+		"the files' bucket, which rests": {bucketSize, natsobj.Stream, oneStreamQueue{stream: jetstream.FleetStream{MaxBytes: natsobj.AtRest, Copies: 1},
+			budget: server(20*gib, 16*gib), left: 2 * gib}, 8 * gib,
+			"the broker has room for 4 GiB more, so 4097 MiB is the most that " + natsobj.Stream + " can be: " + inMemory},
 		"larger, and little is left for the rest": {bucketSize, natsobj.Stream, oneStreamQueue{stream: jetstream.FleetStream{MaxBytes: 4 * gib, Copies: 1},
 			budget: server(20*gib, 16*gib), left: gib / 2}, 8 * gib,
 			"it leaves 512 MiB of this node's broker for all that has no size of its own, such as what waits for the agents and what the " +
@@ -279,7 +284,7 @@ func TestWhatASizeBringsIsSaidBeforehand(t *testing.T) {
 // and leave free, and which is left too little for what has no size of its own.
 //
 // Mutations: judge each size as if it were alone, or in the order that they are listed in; count what one leaves free that holds too much
-// to be made smaller; ask this node's broker alone.
+// to be made smaller; ask this node's broker alone; pass over the files' bucket where it rests, which has no room by then, or have it take none.
 func TestASizeIsJudgedByEachServersRoom(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -292,6 +297,7 @@ func TestASizeIsJudgedByEachServersRoom(t *testing.T) {
 	for name, tc := range map[string]struct {
 		tracker, usage uint64 // how large each is to get, in GiB, of which it has 4
 		holds          uint64 // how many GiB the tracker's holds
+		bucket         uint64 // how large the files' bucket is to get, which rests, 0 where nobody says
 		limit          int64  // how many node-b may store
 		want           string
 	}{
@@ -305,19 +311,27 @@ func TestASizeIsJudgedByEachServersRoom(t *testing.T) {
 		"little is left for the rest": {tracker: 8, usage: 4, limit: 12, want: trackerSize + ": it leaves 0 bytes of node-b's broker for all that " +
 			"has no size of its own, such as what waits for the agents and what the nodes agree on, which are to have 1 GiB: give " +
 			"`stream.store_max_bytes` more first"},
+		"no room for the files' bucket": {tracker: 4, usage: 4, bucket: 8, limit: 12, want: tight(bucketSize, natsobj.Stream, 8, "room for 4 GiB more")},
+		"room for what takes less first": {tracker: 8, usage: 4, bucket: 8, limit: 19,
+			want: tight(bucketSize, natsobj.Stream, 8, "room for 7 GiB more")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, e := serversOf(t, three)
-			own := map[string]shortcopy.Copy{trackerLog: {MaxBytes: 4 * gib, Whole: true}, usageLog: {MaxBytes: 4 * gib, Whole: true}}
+			own := map[string]shortcopy.Copy{trackerLog: {MaxBytes: 4 * gib, Whole: true}, usageLog: {MaxBytes: 4 * gib, Whole: true},
+				natsobj.Stream: {MaxBytes: natsobj.AtRest, Whole: true}}
 			e.backends.broker.(*fakeMember).stores = []shortcopy.Member{{Node: "node-a", Limit: -1, Copies: own},
 				{Node: "node-b", Limit: tc.limit * gib, Reserved: 8 * gib, Copies: own}, {Node: "node-c", Limit: 90 * gib, Reserved: 8 * gib, Copies: own}}
 			e.backends.Queue = &listedQueue{EventQueue: e.backends.Queue, streams: []jetstream.FleetStream{
 				{Name: trackerLog, Copies: 3, Sure: 3, MaxBytes: 4 * gib, Bytes: tc.holds * gib, On: peersOf(three...)},
-				{Name: usageLog, Copies: 3, Sure: 3, MaxBytes: 4 * gib, On: peersOf(three...)}}}
+				{Name: usageLog, Copies: 3, Sure: 3, MaxBytes: 4 * gib, On: peersOf(three...)},
+				{Name: natsobj.Stream, Copies: 3, Sure: 3, MaxBytes: natsobj.AtRest, On: peersOf(three...)}}}
 			e.boot = &config.Bootstrap{}
-			ask := fleetAsks(fmt.Sprintf(`{"stream":{"tracker_log_max_bytes":%d,"usage_log_max_bytes":%d}}`, tc.tracker*gib, tc.usage*gib))
-			if out, err := e.FleetSettings().Change(t.Context(), ask); err != nil || warned(out.Warnings) != tc.want {
+			ask := fmt.Sprintf(`{"stream":{"tracker_log_max_bytes":%d,"usage_log_max_bytes":%d}`, tc.tracker*gib, tc.usage*gib)
+			if tc.bucket > 0 {
+				ask += fmt.Sprintf(`,"store":{"objects":{"nats_max_bytes":%d}}`, tc.bucket*gib)
+			}
+			if out, err := e.FleetSettings().Change(t.Context(), fleetAsks(ask+"}")); err != nil || warned(out.Warnings) != tc.want {
 				t.Errorf("it ends with %v and warns\n%q, want\n%q", err, warned(out.Warnings), tc.want)
 			}
 		})

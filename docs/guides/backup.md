@@ -271,7 +271,8 @@ to another store while the company works, and backups go on meanwhile:
   backup on `s3` does, and leaves `OBJ_crewlet_files` out. One that had begun to take them with
   the streams is refused as the first new file goes elsewhere (`503 objects_moved`): take it
   again. The node's own schedule does, five minutes later.
-- **Delete the old bucket only after the first backup on the new store** has finished.
+- **Delete a provider's bucket only after the first backup on the new store** has finished.
+  What the files left in the fleet's own is deleted by itself, a day later.
 - **A backup from before is restored to where the node's own file says**, like any other
   ([Restoring](#restoring)), and not to where the files went after it.
 
