@@ -77,6 +77,8 @@ export interface SetupRequirement {
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
   resolved_value?: string;
+  /** What a person does before they can sign in at a `consent`, absent once they can. */
+  before?: string;
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
   /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
