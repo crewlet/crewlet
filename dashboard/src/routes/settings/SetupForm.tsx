@@ -1677,7 +1677,7 @@ export function SetupForm({
             kind={section.tool.key}
             label={r.label}
             optional={!r.required}
-            signedIn={r.present}
+            signedIn={r.resolved === null ? null : r.present}
             first={
               r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
             }
@@ -2009,7 +2009,8 @@ export function ConsentSignIn({
   label: string;
   /** Marked as the kit marks an optional field, never in the label's words. */
   optional: boolean;
-  signedIn: boolean;
+  /** Whether somebody is, null where the engine could not read it: never told as nobody. */
+  signedIn: boolean | null;
   /** What a person does before they can: the vendor is told what is saved, not what is typed. */
   first?: string;
   help: ReactNode;
@@ -2050,6 +2051,11 @@ export function ConsentSignIn({
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
+        {signedIn === null && !first && (
+          <span className="t-caption">
+            Crewlet can’t tell just now whether somebody is signed in.
+          </span>
+        )}
         {/* IN PLAIN SIGHT: a reason that only pointing at the button shows is one most never read. */}
         {first && <span className="t-caption">{first}.</span>}
       </div>

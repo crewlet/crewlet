@@ -120,14 +120,23 @@ func (c *Connection) converge(ctx context.Context, p Pass) ([]integration.Findin
 		// can't tell half a form from one that does not work.
 		return findings, nil
 	}
+	var signIn []integration.Finding
 	if len(left) == 0 {
 		found, stands, err := c.signedIn(ctx, p)
-		if findings = append(findings, found...); err != nil || !stands {
-			return findings, err
+		if err != nil || !stands {
+			return append(findings, found...), err
 		}
+		signIn = found
 	}
 	checked, err := c.check(ctx, p)
 	no := refuses(checked)
+	if (err != nil || no) && !refuses(signIn) && len(left) == 0 {
+		// WHAT THE VENDOR TOOK BACK BEFORE ITS TIME shows only once it refuses a request.
+		if found, _, unread := c.signedIn(ctx, p); unread == nil && refuses(found) {
+			return append(findings, found...), nil
+		}
+	}
+	findings = append(findings, signIn...)
 	if slices.ContainsFunc(findings, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort }) {
 		// WHAT NOBODY ALLOWED IS WHY THE VENDOR SAYS NO, and is told once.
 		checked = slices.DeleteFunc(checked, func(f integration.Finding) bool { return f.Title == signInMayNot })

@@ -29,8 +29,11 @@ func TestALandingPageAllowsExactlyItsOwnInlineBlocks(t *testing.T) {
 	// nothing from it, and a store per arrival was an open each of a real
 	// database for pages that never touch one.
 	db := edgeStore(t)
+	dashboard := "https://crewlet.example.com"
 	arrive := func(query string) *httptest.ResponseRecorder {
-		return mcpLanding(t, newEdgeOn(t, db, func(o *webhooks.Options) { o.OAuthSignIns = &scriptedSignIns{} }), query)
+		return mcpLanding(t, newEdgeOn(t, db, func(o *webhooks.Options) {
+			o.OAuthSignIns, o.Dashboard = &scriptedSignIns{}, dashboard
+		}), query)
 	}
 	for _, page := range []struct {
 		name     string
@@ -39,6 +42,7 @@ func TestALandingPageAllowsExactlyItsOwnInlineBlocks(t *testing.T) {
 		{"mcp-oauth", map[string]*httptest.ResponseRecorder{
 			"a server's sign-in":       arrive("code=abc&state=good"),
 			"an integration's sign-in": arrive("code=abc&state=integration"),
+			"an integration's refusal": arrive("code=abc&state=refused+at+mall"),
 			"the vendor's refusal":     arrive("error=access_denied&state=good"),
 			"a direct visit":           arrive(""),
 			"hostile markup":           arrive("code=<style>*{}</style>&state=good"),
