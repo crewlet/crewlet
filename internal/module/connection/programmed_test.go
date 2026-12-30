@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -28,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
 
 // robot is one account at the robots' vendor, which is marked with whom it is for.
@@ -1246,26 +1249,18 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			t.Parallel()
 			var asked ask.AccountsQuestion
 			seen, fails := c.seen, c.err
-			robots := httpxtest.InProcess(t, answers(http.StatusOK, `{}`))
-			asks := func(of *connection.Connection, _ *call.Caller, stored connection.Stored) (*ask.Asker, error) {
-				sender, err := call.New(call.Options{Definition: of.Module, Connection: of.Name, Stored: stored, HTTP: robots})
-				if err != nil {
-					return nil, err
+			asks := robotsAsk(httpxtest.InProcess(t, answers(http.StatusOK, `{}`)), func(ctx context.Context, q asktest.Question) (any, error) {
+				if !c.apart {
+					if _, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "agent"); err != nil {
+						return nil, err
+					}
 				}
-				return ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
-					Runner: asktest.Program{"accounts": func(ctx context.Context, q asktest.Question) (any, error) {
-						if !c.apart {
-							if _, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "agent"); err != nil {
-								return nil, err
-							}
-						}
-						answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
-						if errors.As(fails, &answer.Refused) {
-							return answer, q.Into(&asked)
-						}
-						return answer, errors.Join(q.Into(&asked), fails)
-					}}})
-			}
+				answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
+				if errors.As(fails, &answer.Refused) {
+					return answer, q.Into(&asked)
+				}
+				return answer, errors.Join(q.Into(&asked), fails)
+			})
 			of := connected(t, moduletest.Pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
 				"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}}]\n")
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, connection.Means{Asker: asks})(t.Context(), setup.Check{
@@ -1282,6 +1277,130 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			}
 		})
 	}
+}
+
+// robotsAsk has accounts answer for the robots' program, which reaches the vendor by way.
+func robotsAsk(
+	way *http.Client, accounts func(context.Context, asktest.Question) (any, error),
+) func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+	return func(of *connection.Connection, _ *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+		sender, err := call.New(call.Options{Definition: of.Module, Connection: of.Name, Stored: stored, HTTP: way})
+		if err != nil {
+			return nil, err
+		}
+		return ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
+			Runner: asktest.Program{"accounts": accounts}})
+	}
+}
+
+// robotsForm is what the Test of Ada's form at the robots' says, where a person makes the robot
+// with typed in it.
+func robotsForm(t *testing.T, typed map[string]string, by connection.Means) setup.Verdict {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), setup.VerifyBudget)
+	defer cancel()
+	of := connected(t, moduletest.Pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
+		"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build}}}]\n")
+	verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, by)(ctx, setup.Check{
+		Field: "token", Value: func(field string) string { return typed[field] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := slices.Collect(maps.Values(typed))
+	setuptest.Said(t, "the test", verdict, secrets...)
+	return verdict
+}
+
+// TestAnAgentsTestSaysThatTheVendorIsOutOfReach holds an agent's form to the sentence of the
+// company's, whatever its program makes of a vendor that does not answer: the engine's words,
+// words of its own, or that nobody is there. Mutation: lay what failed on the module.
+func TestAnAgentsTestSaysThatTheVendorIsOutOfReach(t *testing.T) {
+	t.Parallel()
+	const me, raw = "https://api.robots.example.com/v1/me", "GET https://api.robots.example.com/v1/me: no answer: dial tcp: connection refused"
+	const away = "unreachable: Acme Robots could not be reached: the connection was refused or timed out. Nothing was saved. Try again. | said: "
+	const slow = "unreachable: Acme Robots did not answer within 10s. Nothing was saved. Try again. | said: "
+	const module = "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: "
+	const own = "Robots is away."
+	repeats := func(err error) *ask.Seen { return &ask.Seen{Failed: "reading the robot: " + err.Error()} }
+	failed := func(error) *ask.Seen { return &ask.Seen{Failed: own} }
+	nobody := func(error) *ask.Seen { return &ask.Seen{} }
+	for name, c := range map[string]struct {
+		answers int                   // how many requests the vendor answers first
+		hangs   bool                  // the next one is taken and never answered
+		says    func(error) *ask.Seen // what the program makes of that
+		want    string
+	}{
+		"it repeats what it was told": {says: repeats, want: away + "reading the robot: " + raw},
+		"it has words of its own":     {says: failed, want: away + own},
+		"it says nothing of her":      {says: func(error) *ask.Seen { return nil }, want: away + "the integration's program said nothing about its account"},
+		"it finds nobody":             {says: nobody, want: away + raw},
+		"it finds nobody after an answer": {answers: 1, says: nobody,
+			want: "refused: Acme Robots has no account for this."},
+		"it breaks off later":               {answers: 1, says: repeats, want: away + "reading the robot: " + raw},
+		"it fails for something else later": {answers: 1, says: failed, want: module + own},
+		"it hangs":                          {hangs: true, says: failed, want: slow + own},
+		"it hangs and finds nobody":         {hangs: true, says: nobody, want: slow + "GET " + me + ": no answer: context deadline exceeded"},
+		"it hangs later":                    {answers: 1, hangs: true, says: failed, want: slow + own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				over := make(chan struct{})
+				defer close(over)
+				left := c.answers
+				vendor := httpxtest.InProcess(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if left--; left < 0 {
+						<-over
+					}
+					fmt.Fprint(w, `{}`)
+				}))
+				if !c.hangs {
+					vendor = &http.Client{Transport: &breaks{after: c.answers, to: vendor.Transport}}
+				}
+				asks := robotsAsk(vendor, func(ctx context.Context, q asktest.Question) (any, error) {
+					var asked ask.AccountsQuestion
+					if err := q.Into(&asked); err != nil {
+						return nil, err
+					}
+					if got := asked.Until.Sub(asked.Now); got != setup.VerifyBudget {
+						t.Errorf("the program is given %s of the form's %s", got, setup.VerifyBudget)
+					}
+					// A PROGRAM GIVES UP IN TIME TO SAY SO, as the SDK has it do.
+					ctx, stop := context.WithCancel(ctx)
+					defer stop()
+					time.AfterFunc(9*time.Second, stop)
+					for range c.answers {
+						if _, err := q.Get(ctx, me, "agent"); err != nil {
+							return nil, err
+						}
+					}
+					_, err := q.Get(ctx, me, "agent")
+					if err == nil {
+						return nil, errors.New("the vendor answered")
+					}
+					return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": c.says(err)}}, nil
+				})
+				got := shown(robotsForm(t,
+					map[string]string{"token": "typed-token"}, connection.Means{Asker: asks}))
+				if got != c.want {
+					t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+				}
+			})
+		})
+	}
+}
+
+// breaks is a way to a vendor that nobody is at any longer once so many requests went it.
+type breaks struct {
+	after int
+	to    http.RoundTripper
+}
+
+func (b *breaks) RoundTrip(r *http.Request) (*http.Response, error) {
+	if b.after--; b.after < 0 {
+		return shut{}.RoundTrip(r)
+	}
+	return b.to.RoundTrip(r)
 }
 
 // AN ACCOUNT A PERSON MADE IS READ BY THE PROGRAM and changed by the person.

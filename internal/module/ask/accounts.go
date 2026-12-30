@@ -63,8 +63,7 @@ type Seen struct {
 	Refused *Refused `json:"refused,omitempty"`
 	Failed  string   `json:"failed,omitempty" untrusted:"fence"`
 
-	// Heard is what the run that said so heard of the vendor, of any agent, and empty where
-	// it says of none that it is there.
+	// Heard is what the run that said so heard of the vendor, of any agent.
 	Heard Heard `json:"-"`
 }
 
@@ -123,9 +122,7 @@ func (a *Asker) accounts(ctx context.Context, members []Member, within time.Dura
 		if out[m.Handle] = answer.Agents[m.Handle]; out[m.Handle] == nil {
 			out[m.Handle] = &Seen{Failed: "the integration's program said nothing about its account"}
 		}
-		if out[m.Handle].There {
-			out[m.Handle].Heard = *may.heard
-		}
+		out[m.Handle].Heard = *may.heard
 	}
 	return out, nil
 }

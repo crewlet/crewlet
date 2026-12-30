@@ -270,9 +270,12 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 	case seen.Refused != nil:
 		return c.untold(seen.Refused)
 	case seen.Failed != "":
+		if no := seen.Heard.Behind(seen.Failed); no != nil {
+			return c.outOfReach(no, seen.Failed), nil
+		}
 		return c.undecided(seen.Failed), nil
 	case !seen.There:
-		return setup.Refused(app + " has no account for this."), nil
+		return c.nobody(seen.Heard), nil
 	case !seen.On:
 		return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
 	}
@@ -284,6 +287,15 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 		details = append(details, setup.Expiry(seen.Ends, time.Now())...)
 	}
 	return c.accepted(seen.Heard, "Nothing to test yet. Crewlet asks "+app+" once this agent works there.", details), nil
+}
+
+// nobody is a program's word that the vendor has no account for what an agent's form holds. It
+// counts for nothing where the vendor did not answer.
+func (c *Connection) nobody(heard ask.Heard) setup.Verdict {
+	if !heard.Anything && heard.Silent != nil {
+		return c.outOfReach(heard.Silent, heard.Silent.Error())
+	}
+	return setup.Refused(c.Module.Title + " has no account for this.")
 }
 
 // other refuses an account that may do something else at the vendor than its agent is to
