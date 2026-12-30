@@ -83,8 +83,8 @@ func hostNoteHelper(t *testing.T) []byte {
 }
 
 // A SETTINGS FILE IN A DIRECTORY THAT TAKES NO NEW FILE: closed as the run began, a text that no longer reads is kept in the
-// box's home, named, and the file given back; closed during the run, everything stays, and the log says which file and why,
-// until a look finds the directory open again. By the home's own path and by a link to it.
+// box's home, named, and the file given back; closed during the run, everything stays, its end and the
+// next launch from that home fail saying which file and why, until a look finds the directory open again. By the home's own path and by a link to it.
 //
 // Mutation, red: look for a place beside the file alone.
 func TestAChangedTextInAClosedDirectoryIsKeptInTheHomeOrLeft(t *testing.T) {
@@ -125,10 +125,12 @@ func TestAChangedTextInAClosedDirectoryIsKeptInTheHomeOrLeft(t *testing.T) {
 					putAt(t, h.target, theirs+server)
 					if during {
 						mode(0o500)
-						code, said := h.runs(s.putBack())
-						if code == 0 || readAt(h.target) != theirs+server || len(h.kept()) != 0 || !strings.Contains(said, s.live+" was not put back: "+h.target) ||
-							!strings.Contains(said, "could not be written") || !strings.Contains(said, "looked at again") {
-							t.Fatalf("closed during the run, its end exited %d saying %q, the file reading %q, want all as it stood, and the file and why", code, said, readAt(h.target))
+						for who, look := range map[string]string{"its end": s.putBack(), "the next launch's clear": "che=1 chl=1; " + s.putBack()} {
+							code, said := h.runs(look)
+							if code == 0 || readAt(h.target) != theirs+server || len(h.kept()) != 0 || !strings.Contains(said, s.live+" was not put back: "+h.target) ||
+								!strings.Contains(said, "could not be written") || !strings.Contains(said, "looked at again") {
+								t.Fatalf("closed during the run, %s exited %d saying %q, the file reading %q, want all as it stood, and the file and why", who, code, said, readAt(h.target))
+							}
 						}
 						mode(0o700)
 					}
