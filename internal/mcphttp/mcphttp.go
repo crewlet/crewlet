@@ -388,7 +388,7 @@ func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan
 		if !came(ctx, begun) {
 			return
 		}
-		r.sendFor(ctx, line, m, c.dropped.Load, func(text []byte) {
+		r.sendFor(ctx, whole, line, m, c.dropped.Load, func(text []byte) {
 			var said message
 			_ = json.Unmarshal(text, &said)
 			if said.answers(m.ID) && !c.answered.CompareAndSwap(false, true) {
@@ -444,18 +444,20 @@ func (r *Relay) giveUp(ctx context.Context, c *call, line []byte) {
 
 // send posts line and hands on what the server says to it.
 func (r *Relay) send(ctx context.Context, line []byte, m message) {
-	r.sendFor(ctx, line, m, func() bool { return false }, r.give)
+	r.sendFor(ctx, ctx, line, m, func() bool { return false }, r.give)
 }
 
 // sendFor is [Relay.send] with every message for the harness handed to give, and
-// line not sent again once it is dropped.
-func (r *Relay) sendFor(ctx context.Context, line []byte, m message, dropped func() bool, give func([]byte)) {
+// line not sent again once it is dropped. A FORGOTTEN SESSION IS BEGUN AGAIN UNDER
+// whole, the relay's own context: every later message needs it, and line's ctx
+// ends with a call given up.
+func (r *Relay) sendFor(ctx, whole context.Context, line []byte, m message, dropped func() bool, give func([]byte)) {
 	r.mu.Lock()
 	session := r.session
 	r.mu.Unlock()
 	err := r.post(ctx, line, m, give)
 	if errors.Is(err, errForgotten) {
-		if err = r.renew(ctx, session); err == nil && !dropped() {
+		if err = r.renew(whole, session); err == nil && !dropped() {
 			err = r.post(ctx, line, m, give)
 		}
 	}

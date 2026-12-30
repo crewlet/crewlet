@@ -355,6 +355,70 @@ func TestACallGivenUpIsOver(t *testing.T) {
 	}
 }
 
+// A SESSION BEGUN AGAIN IS BEGUN WHOLE though the call that met it forgotten is
+// given up meanwhile: a server may refuse every later message until it hears that
+// the session is initialized.
+//
+// Mutation: begin it again under the call's own context.
+func TestAGivenUpCallCutsNoNewSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var seen []string
+		begun := 0
+		relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com"}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
+			var body []byte
+			if q.Body != nil {
+				body, _ = io.ReadAll(q.Body)
+			}
+			text, session := string(body), q.Header.Get("Mcp-Session-Id")
+			mu.Lock()
+			defer mu.Unlock()
+			answer := func(status int, text string) (*http.Response, error) {
+				return &http.Response{StatusCode: status, Request: q, Body: io.NopCloser(strings.NewReader(text)),
+					Header: http.Header{"Content-Type": {"application/json"}, "Mcp-Session-Id": {fmt.Sprintf("s-%d", begun)}}}, nil
+			}
+			switch {
+			case q.Method == http.MethodGet:
+				return answer(http.StatusMethodNotAllowed, "")
+			case strings.Contains(text, `"initialize"`):
+				begun++
+				return answer(http.StatusOK, agreed)
+			case strings.Contains(text, "notifications/initialized") && session == "s-2":
+				mu.Unlock()
+				select {
+				case <-time.After(10 * time.Second):
+				case <-q.Context().Done():
+				}
+				mu.Lock()
+				if q.Context().Err() != nil {
+					return nil, q.Context().Err()
+				}
+				seen = append(seen, "initialized")
+			case strings.Contains(text, "tools/call"):
+				httptrace.ContextClientTrace(q.Context()).WroteRequest(httptrace.WroteRequestInfo{})
+				return answer(http.StatusNotFound, "")
+			case strings.Contains(text, "cancelled"):
+				seen = append(seen, "cancel in "+session)
+			}
+			return answer(http.StatusAccepted, "")
+		})}, func(mcphttp.Outcome) {})
+		in, out := io.Pipe()
+		done := make(chan error, 1)
+		go func() { done <- relay.Run(t.Context(), in, io.Discard) }()
+		_, _ = io.WriteString(out, hello+"\n"+ready+"\n"+`{"jsonrpc":"2.0","id":7,"method":"tools/call"}`+"\n")
+		synctest.Wait()
+		_, _ = io.WriteString(out, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`+"\n")
+		time.Sleep(time.Minute)
+		_ = out.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		if want := []string{"cancel in s-2", "initialized"}; !slices.Equal(seen, want) {
+			t.Errorf("the server heard %q, want %q", seen, want)
+		}
+	})
+}
+
 // A HARNESS THAT READS NO MORE HOLDS THE END for two seconds, no longer.
 //
 // Mutation: wait for every message to be written.
