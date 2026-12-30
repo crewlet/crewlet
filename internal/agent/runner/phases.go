@@ -283,8 +283,8 @@ type RunAsk interface {
 // RunsAround is the runs in flight around an executor's run and the tools it
 // sees them with ([Config.Runs]). Declared here, by the consumer.
 type RunsAround interface {
-	// Around is every other run in flight around turnID's run.
-	Around(ctx context.Context, turnID string) ([]prompts.RunAround, error)
+	// Around is every other run in flight around turn's.
+	Around(ctx context.Context, turn *turnctx.Turn) ([]prompts.RunAround, error)
 
 	// Tools is the tools the run is offered while Around finds any, `list_runs` too
 	// where its turn may call colleagues into a meet ([Meets.MayCall]).
