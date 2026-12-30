@@ -135,18 +135,7 @@ func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *je
 func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
 	artefact statelog.DomainPosition) logWeighed {
 
-	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	if !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
-		return logWeighed{}
-	}
-	stats, err := l.Stats(ctx)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	lost, err := s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	lost, err := s.onlyInRows(ctx, domain, l, artefact)
 	switch {
 	case err != nil:
 		return logWeighed{unread: err}
@@ -155,6 +144,21 @@ func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *j
 			"artefact's, at %d, do not, so adopting it could lose the last copy", lost, artefact.Seq)}
 	}
 	return logWeighed{}
+}
+
+// onlyInRows is what this node's rows applied of l past where artefact stops, and the log lost since; nil for none.
+func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	artefact statelog.DomainPosition) (*statelog.LostRows, error) {
+
+	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+	if err != nil || !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return nil, err
+	}
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
 }
 
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on

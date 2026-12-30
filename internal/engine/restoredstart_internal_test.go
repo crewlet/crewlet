@@ -591,7 +591,7 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				if err := s.helps(t.Context(), copied, nil, asks); err != nil {
 					t.Fatalf("its own snapshot is refused as no help: %v", err)
 				}
-				// BY WHERE ITS ROWS GO ON FROM, and what can't be read is no help.
+				// BY WHERE ITS ROWS GO ON FROM, and what can't be read is no help, nor said to lose nothing.
 				start := map[string]statelog.Placement{usageName: {KeyedTo: stats.CreatedAt}}
 				if err := s.helps(t.Context(), copied, start, asks); err == nil {
 					t.Fatal("a snapshot whose rows go on from the start of a trimmed log is taken for a help")
@@ -600,6 +600,9 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				cancel()
 				if err := s.helps(ended, copied, nil, asks); err == nil || !strings.Contains(err.Error(), "couldn't be read") {
 					t.Fatalf("with nothing readable, whether its snapshot helps is answered as %v", err)
+				}
+				if err := s.losesNothing(ended, copied, ""); err == nil {
+					t.Fatal("with nothing readable its snapshot is said to lose nothing")
 				}
 				return
 			}

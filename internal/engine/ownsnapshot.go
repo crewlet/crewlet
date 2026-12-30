@@ -144,7 +144,7 @@ func (e *Engine) putsBack(ctx context.Context, s *stateLog, conn *nats.Conn, own
 
 // goesBackAlone puts this node's newest snapshot back without anybody's word, where a join over need ended as found with
 // none to take and no other data node runs: nobody else's is on its way, and until then the node lacks what its logs no
-// longer hold. NOTHING IS LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot
+// longer hold. NOTHING IS LOST BY IT ([stateLog.losesNothing]), and nothing decided: each log that ends before the snapshot
 // still waits for its reanchor. It answers what the join came to, every applier halted.
 //
 // WHERE ANOTHER ONE RUNS IT IS THE OPERATOR'S TO SAY ([Engine.AdoptOwnSnapshot]): rows that hold more than a log make the
@@ -177,6 +177,9 @@ func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutco
 		}
 		if unfit == nil {
 			unfit = s.helps(ctx, taken, from, need)
+		}
+		if unfit == nil {
+			unfit = s.losesNothing(ctx, taken, s.waysOn(need))
 		}
 		if unfit != nil {
 			return nil, unfit
@@ -297,6 +300,28 @@ func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelo
 	return "", nil
 }
 
+// losesNothing refuses to go back to taken where this node's rows hold records past it that their log lost from between
+// two it holds, as a peer's snapshot is refused there ([stateLog.weighOnRows]): neither the log nor the snapshot brings
+// them back. instead is what else can be done. IT RECOMMENDS NEITHER, since each gives something up.
+func (s *stateLog) losesNothing(ctx context.Context, taken statelog.Manifest, instead string) error {
+	var only []words.Said
+	for _, running := range s.running() {
+		at := taken.Domains[running.domain.Name()]
+		lost, err := s.onlyInRows(ctx, running.domain, running.log, at)
+		if err != nil {
+			return fmt.Errorf("engine: read whether this node's rows alone still hold records that %s lost: %w", running.spec.Name, err)
+		}
+		if lost != nil {
+			only = append(only, words.Said(fmt.Sprintf("%s, where the snapshot ends at %d", lost, at.Seq)))
+		}
+	}
+	if len(only) == 0 {
+		return nil
+	}
+	return &statelog.Telling{Say: "this node's rows hold the last copy that it knows of what a log lost: " + words.And(only) +
+		". Going back would lose that for good, so the snapshot stays where it is. " + instead}
+}
+
 // afterOwn is what a join that ended as o came to where putting this node's own snapshot back failed with err: a fault of
 // this node's own is one as it is over a peer's, and any other failure left the rows and the join's answer as they were.
 func (o joinOutcome) afterOwn(err error) joinOutcome {
@@ -333,14 +358,22 @@ func (e *Engine) runsAlone(ctx context.Context, self string) error {
 }
 
 // ownSnapshotFits is [statelog.OwnSnapshotFits], its refusal with the way on: a peer whose rows reach as far as the
-// snapshot does, else the log as it is.
+// snapshot does, else the log as it is; and [stateLog.losesNothing].
 func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, taken statelog.Manifest,
 	logs map[string]statelog.OwnLog) (map[string]statelog.Placement, error) {
 
 	places, err := statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
+	if err == nil {
+		if err = s.losesNothing(ctx, taken, fmt.Sprintf("A reanchor of %s from the rows as they are gives up what only the "+
+			"snapshot holds of that log instead: `crewlet retention reanchor -stream %s` says what that is before it changes "+
+			"anything", running.spec.Name, running.spec.Name)); err != nil {
+			return nil, err
+		}
+		return places, nil
+	}
 	why, told := statelog.Tell(err)
 	if !told {
-		return places, err
+		return nil, err
 	}
 	stream, name := running.spec.Name, running.domain.Name()
 	on := fmt.Sprintf("Go on from the log: `crewlet retention reanchor -stream %s` names what is lost by that and gives it up "+

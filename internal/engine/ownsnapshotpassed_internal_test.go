@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -223,12 +225,14 @@ func refusalOf(t *testing.T, e *Engine, domain statelog.Domain) string {
 //
 // Mutations: put it back whatever asks; stay where any log isn't helped; look at the generation alone.
 func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
-	staged, early := passedWhileAlone(t, "after-its-snapshot")
+	const after = "after-its-snapshot"
+	staged, early := passedWhileAlone(t, after)
 	taken, have := newestSnapshot(staged.aged.Store.SnapshotDirFor())
 	if !have {
 		t.Fatal("the premise: the node has a snapshot of its own")
 	}
-	tracker, identity := worklet.Domain{}, iamdomain.Domain{}
+	tracker, identity, docs := worklet.Domain{}, iamdomain.Domain{}, doclet.Domain{}
+	reads := func(d statelog.Domain) uint64 { return taken.Domains[d.Name()].Seq }
 
 	// NOTHING IS HELPED: it stays, asks less and less often, and its other logs go on. What the status names ends it.
 	t.Run("re-anchored past it", func(t *testing.T) {
@@ -283,7 +287,7 @@ func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
 		n := staged.agedTwin(t)
 		n.hasRowsOf(t, early)
 		logs := captureLogs(t)
-		e, back := bootNodeWith(t, &n.aged, n.cfg, func(b *Backends) { cutsTo(t, b, identity, taken.Domains[identity.Name()].Seq) })
+		e, back := bootNodeWith(t, &n.aged, n.cfg, func(b *Backends) { cutsTo(t, b, identity, reads(identity)) })
 		quietRetention(t, e)
 		asksOnBeats(t, e, logs, 3)
 		if got := adoptions(t, back); got != 1 {
@@ -291,6 +295,51 @@ func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
 		}
 		staysFor(t, logs, tracker.Stream().Name)
 	})
+
+	// ONE LOG IS HELPED, AND ANOTHER WOULD LOSE BY IT: its rows hold a record that the identity log lost since, and the
+	// snapshot ends before that one. Nobody could bring it back.
+	t.Run("and its rows hold the last copy", func(t *testing.T) {
+		n := staged.agedTwin(t)
+		n.hasRowsOf(t, early)
+		logs := captureLogs(t)
+		beside := &besideNodes{}
+		e, back := bootNodeWith(t, &n.aged, n.cfg, func(b *Backends) {
+			beside.Backend = b.Coord
+			b.Coord = beside
+			beside.starts(t)
+			cutsTo(t, b, docs, reads(docs))
+		})
+		quietRetention(t, e)
+		losesWhatItRead(t, e, back, reads(identity)+1, after)
+		beside.stops(t)
+		asksOnBeats(t, e, logs, 2)
+		if got, held := adoptions(t, back), identityWrites(t, e)[after]; got != 0 || held != 1 {
+			t.Fatalf("it put its own snapshot back %d time(s), and its rows hold the lost record %d time(s), want none and once", got, held)
+		}
+		staysFor(t, logs, identity.Stream().Name, "last copy", "stays where it is")
+		// THE LOG THAT WAITS HAS ANOTHER WAY ON, and the line leads to it.
+		staysFor(t, logs, docs.Stream().Name, "`crewlet retention status`")
+		if said, way := refusalOf(t, e, docs), "crewlet retention reanchor -stream "+docs.Stream().Name; !strings.Contains(said, way) {
+			t.Errorf("the status says %s, want %q in it", said, way)
+		}
+		view, err := e.ReanchorStatus(t.Context(), docs.Stream().Name)
+		if err != nil || view.Case == "" || !strings.Contains(view.LeavesOut, "lost its first records") {
+			t.Errorf("a reanchor of %s is offered as %+v (%v), want it to say what is given up", docs.Stream().Name, view, err)
+		}
+	})
+}
+
+// losesWhatItRead is the identity log losing the record at seq, which op wrote, once e's rows hold it and more.
+func losesWhatItRead(t *testing.T, e *Engine, back *Backends, seq uint64, op string) {
+	t.Helper()
+	running := e.core.Load().log.Domain(iamdomain.Domain{}.Name())
+	waitUntil(t, 60*time.Second, "the identity log to be read to its end", func() bool {
+		return running.runner.Drained() && running.runner.Committed().Seq > seq
+	})
+	losesTheRecordAt(t, back, running.domain, seq)
+	if held := identityWrites(t, e)[op]; held != 1 || adoptions(t, back) != 0 {
+		t.Fatalf("the premise: the rows hold that record %d time(s), and it adopted %d", held, adoptions(t, back))
+	}
 }
 
 // NOR DOES IT GO BACK WHERE A RECORD IS GONE FROM INSIDE A LOG THAT THE SNAPSHOT ENDS BEFORE, and that only a node that has
@@ -328,5 +377,39 @@ func TestALoneNodeLeavesASnapshotThatEndsBeforeAGap(t *testing.T) {
 	s.Domain(identity.Name()).gapThrough.Store(1)
 	if err := s.helps(t.Context(), taken, nil, joinNeed{behind: []string{identity.Name()}}); err == nil {
 		t.Error("a snapshot that ends before a gap which grew since the last beat is taken for a help")
+	}
+}
+
+// NOR DOES THE COMMAND PUT IT BACK OVER ROWS THAT HOLD THE LAST COPY of a record another log lost. It names that record, and
+// what the other way on gives up instead, and recommends neither.
+//
+// Mutation: ask the command nothing of the rows.
+func TestTheCommandKeepsRowsThatHoldTheLastCopy(t *testing.T) {
+	const after = "after-its-snapshot"
+	n := readsPastACopy(t)
+	runsWriting(t, &n.node, n.cfg, after)
+	n.trackerBack(t)
+	n.drops(t, false)
+	taken, have := newestSnapshot(n.node.Store.SnapshotDirFor())
+	at := taken.Domains[iamdomain.Domain{}.Name()].Seq
+	e, back := bootNode(t, &n.node, n.cfg)
+	quietRetention(t, e)
+	quietHeartbeat(e.core.Load().log)
+	losesWhatItRead(t, e, back, at+1, after)
+	stream := worklet.Domain{}.Stream().Name
+	view, err := e.ReanchorStatus(t.Context(), stream)
+	if err != nil || !have {
+		t.Fatalf("the premise: %v, and a snapshot: %v", err, have)
+	}
+	_, err = e.AdoptOwnSnapshot(t.Context(), OwnSnapshotRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if got, held := adoptions(t, back), identityWrites(t, e)[after]; got != 0 || held != 1 {
+		t.Errorf("the command put it back %d time(s), and the rows hold the lost record %d time(s), want none and once", got, held)
+	}
+	why, told := statelog.Tell(err)
+	for _, part := range []string{fmt.Sprintf("record %d of %s", at+1, iamdomain.Domain{}.Stream().Name), "last copy", "stays where it is",
+		"gives up what only the snapshot holds", "crewlet retention reanchor -stream " + stream} {
+		if !told || !strings.Contains(why, part) {
+			t.Errorf("the command says %q (%v), want %q in it", why, err, part)
+		}
 	}
 }
