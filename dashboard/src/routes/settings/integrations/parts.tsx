@@ -198,8 +198,9 @@ function Subjects({ about }: { about: About }) {
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
- * else in a list across apps sends the reader to the app's page.
+ * control; a fix at the connection this one rests on opens that one's page; a
+ * fix only the vendor takes goes there ("Fix on GitHub"); anything else in a
+ * list across apps sends the reader to the app's page.
  */
 export function IssueRow({
   tool,
@@ -238,6 +239,14 @@ export function IssueRow({
         aria-label={actionName(issue.fix.label, tool.entry.name)}
       >
         {issue.fix.label}
+      </ButtonLink>
+    ) : issue.at ? (
+      <ButtonLink
+        size="small"
+        variant={variant}
+        href={href(["company", "integrations", issue.at.key])}
+      >
+        Open {issue.at.name}
       </ButtonLink>
     ) : issue.external ? (
       <FixAtVendor app={tool.entry.name} href={issue.external} variant={variant} />

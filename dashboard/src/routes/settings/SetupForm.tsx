@@ -100,7 +100,7 @@ import {
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
-import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
+import { fillTemplate, midSentence, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
@@ -182,6 +182,9 @@ function fieldRefusal(err: RestError): { path: string; said: string } | undefine
   }
   return undefined;
 }
+
+/** The languages of a text that prints its answer as it runs (`module.Language.Prints`). */
+const SCRIPTS: ReadonlySet<string> = new Set(["sh", "sql"]);
 
 /**
  * A field's words: its hint, then More and the check note behind a disclosure.
@@ -1525,12 +1528,15 @@ export function SetupForm({
    * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
    * follows the box. But a reference is not an address: `${ACCOUNT_ID}`
    * names the account rather than being it, so the path takes what the
-   * engine reads for it.
+   * engine reads for it. And a value in the wrong form is none yet: the words
+   * keep their example, and a link waits, until it is right.
    */
   function addressed(section: SetupSection, field: string, settled?: string): string {
     if (settled !== undefined) return placed(section, field, settled);
     const typed = (values[refKey(section, field)] ?? "").trim();
-    return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+    const asked = siblingOf(section, field);
+    if (isWholeReference(typed)) return asked?.resolved_value ?? "";
+    return asked && wrongForm(asked, typed) ? "" : typed;
   }
 
   /** A section's words with their places filled in. */
@@ -1605,7 +1611,9 @@ export function SetupForm({
             label={r.label}
             optional={!r.required}
             signedIn={r.present}
-            first={section.tool.configured ? undefined : `Connect ${section.name} first`}
+            first={
+              r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
+            }
             help={help}
           />
         ) : r.kind === "redirect" ? (
@@ -1713,16 +1721,21 @@ export function SetupForm({
     // A LIVE BLOCK FOLLOWS WHAT IS TYPED, so a change never waits on a save;
     // after a run, the new block is still to run again.
     if (shown.live) {
+      const called = midSentence(r.label);
       return (
         <>
           {changed.length > 0 && printed?.present && (
-            <Callout variant="warning" title="This block changed" live="polite">
-              {`You changed ${listed(changed)}. Run the new block, then paste its new last line into ${printed.label}.`}
+            <Callout variant="warning" title={`The ${called} changed`} live="polite">
+              {`You changed ${listed(changed)}. ` +
+                (SCRIPTS.has(shown.language)
+                  ? `Run the new ${called}, then paste its new last line into ${printed.label}.`
+                  : `Paste the new ${called} at ${section.name}, then check ${printed.label}.`)}
             </Callout>
           )}
           <LiveBlock
             kind={section.tool.key}
             field={r.field}
+            called={called}
             view={shown}
             typed={typedIn(section, shown.drawn_from ?? [])}
             to={to}
@@ -1956,6 +1969,8 @@ export function ConsentSignIn({
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
+        {/* IN PLAIN SIGHT: a reason that only pointing at the button shows is one most never read. */}
+        {first && <span className="t-caption">{first}.</span>}
       </div>
       {refused && <Callout variant="danger">{refused}</Callout>}
     </FormField>

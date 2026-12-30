@@ -68,10 +68,13 @@ export type FieldOf = (field: string) => SetupRequirement | undefined;
  */
 function unanswered(r: SetupRequirement | undefined): string {
   if (!r) return "";
-  if (r.example) return r.example;
-  const label = r.label.trim();
-  // An acronym keeps its capitals ("API key"), as the engine says a field's name.
-  return `the ${/^.[A-Z]/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`;
+  return r.example || `the ${midSentence(r.label)}`;
+}
+
+/** A field's label inside a sentence. An acronym keeps its capitals ("API key"), as in the engine's. */
+export function midSentence(label: string): string {
+  const said = label.trim();
+  return /^.[A-Z]/.test(said) ? said : said.charAt(0).toLowerCase() + said.slice(1);
 }
 
 /** The fields `text` leaves places for, in order. */

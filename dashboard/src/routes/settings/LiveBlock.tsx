@@ -76,6 +76,7 @@ type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 export function LiveBlock({
   kind,
   field,
+  called,
   view,
   typed,
   to,
@@ -83,6 +84,8 @@ export function LiveBlock({
 }: {
   kind: string;
   field: string;
+  /** What the form calls it, as a sentence names it: "setup script", "public key". */
+  called: string;
   view: SetupPublicView;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
@@ -143,10 +146,14 @@ export function LiveBlock({
       clearTimeout(timer);
     };
   }, [kind, field, asked]);
-  if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
+  if (!drawn) return <Callout variant="neutral" title={`Writing the ${called}…`} live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
-      <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />
+      <Callout
+        variant="neutral"
+        title={`Fix the answer above to see the ${called}`}
+        live="polite"
+      />
     ) : (
       <Callout variant="neutral" title="Not written yet" live="polite">
         {drawn.note}
