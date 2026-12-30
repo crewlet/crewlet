@@ -1358,7 +1358,7 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		// raw frame would read every record as nobody's.
 		Records:   statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
 		Standings: appendTo,
-		Peers:     s.standsOn(domain),
+		Peers:     s.lastStandsOn(domain),
 		// The rules its reanchors void records by, the runner's own, so a
 		// write they dropped is refused under them.
 		Voids: runner,
@@ -1774,9 +1774,12 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
 		return unjudged("", errors.New("this node reads no positions register, so it "+
 			"cannot tell where the node stands against the trim floor"))
 	}
-	register, err := s.fleet.Positions(ctx)
+	register, unread, err := s.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return unjudged("", fmt.Errorf("read the positions register: %w", err))
+	}
+	if slices.Contains(unread, nodeID) { // another's says nothing of this one
+		return &ReadmissionUnjudged{Node: nodeID, RowUnread: true, Err: coord.ErrPositionsUnreadable}
 	}
 	// Each log's floor is its own: one unread refuses the readmission naming
 	// that log ([ReadmissionUnjudged.Log]).
@@ -2705,10 +2708,10 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 			return nil, fmt.Errorf("list the live data nodes: %w", err)
 		}
 		// No register, no rows: nobody a row could add.
-		var rows []coord.NodePositions
+		var rows, unread []coord.NodePositions
 		var stored coord.StoreNow[coord.InPositions]
 		if s.fleet != nil {
-			if rows, err = s.fleet.Positions(ctx); err != nil {
+			if rows, unread, err = readRegister(ctx, s.fleet); err != nil {
 				return nil, fmt.Errorf("read the positions register: %w", err)
 			}
 			// AFTER THE ROWS, so no row reads older than it is.
@@ -2717,7 +2720,7 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 			}
 		}
 		own := s.donor.Load()
-		return joinDonors(stored, s.nodeID, own != nil && own.Serving(), live, rows), nil
+		return joinDonors(stored, s.nodeID, own != nil && own.Serving(), live, rows, unread), nil
 	}
 }
 
@@ -2726,21 +2729,27 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 // ([statelog.CollectOffers]). Sorted, so one fleet is one expectation:
 //
 //   - every live data node, each running a donor (its row may lag a beat);
-//   - every node whose row the register took within [donorRowFresh] of now,
-//     on its own clock, and names an artefact, whatever its presence: a draining node gives
-//     presence up first but serves its donor until its state log stops, and
-//     in a rolling upgrade it likely holds the newest artefact;
-//   - this node only when its own donor serves (ownServing): the boot's join
-//     runs before any donor starts and would wait the whole window on itself.
+//   - every node whose row the register took within [donorRowFresh] of now, on its own clock, and names an artefact, whatever
+//     its presence: a draining node gives presence up first but serves its donor until its state log stops, and in a rolling
+//     upgrade it likely holds the newest artefact. One whose row can't be read (unread) may name one;
+//   - this node only when its own donor serves (ownServing): the boot's join runs before any donor starts and would wait on itself.
 func joinDonors(now coord.StoreNow[coord.InPositions], own string, ownServing bool,
-	live []statelog.Presence, rows []coord.NodePositions) []string {
+	live []statelog.Presence, rows, unread []coord.NodePositions) []string {
 
 	named := make(map[string]bool, len(live)+len(rows)+1)
 	for _, p := range live {
 		named[p.NodeID] = true
 	}
+	fresh := func(row coord.NodePositions) bool {
+		return row.StoredAt.IsZero() || !row.StoredAt.StoodFor(now, donorRowFresh)
+	}
 	for _, row := range rows {
-		if namesArtefact(row) && (row.StoredAt.IsZero() || !row.StoredAt.StoodFor(now, donorRowFresh)) {
+		if namesArtefact(row) && fresh(row) {
+			named[row.NodeID] = true
+		}
+	}
+	for _, row := range unread {
+		if fresh(row) {
 			named[row.NodeID] = true
 		}
 	}

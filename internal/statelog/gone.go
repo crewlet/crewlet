@@ -24,9 +24,13 @@ type PeerStands struct {
 	StoredAt       time.Time `json:"stored_at,omitzero"`
 	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
+	// SaidAt is when the node wrote the row this is read off, where that row could no longer be read: ITS LAST WORD AND NOT WHERE
+	// IT STANDS, since it may have gone further. Zero for a row that read.
+	SaidAt time.Time `json:"said_at,omitzero"`
 }
 
-// Same is whether both are one standing, by the sequences and the broker's instants.
+// Same is whether both are one standing, by the sequences and the broker's instants, whichever way each was read.
 func (p PeerStands) Same(other PeerStands) bool {
 	return p.Generation == other.Generation && p.Seq == other.Seq && p.OpenerSeq == other.OpenerSeq &&
 		sameInstant(p.StreamCreatedAt, other.StreamCreatedAt) && sameInstant(p.StoredAt, other.StoredAt) &&

@@ -2572,7 +2572,8 @@ number: rows of the deleted one print `left`, and to a node with such rows every
 `ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
-an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
+an older copy, with how far each node's rows reach on it and which reach furthest. A node whose row can't be
+read shows `?` there, and nobody is named the furthest beside it. The block is absent when
 there is none, and leaves out the usage log, which each node re-anchors for
 itself. `RESERVE` is the top of the ceiling every log but the usage log keeps
 for gate records ([the gate

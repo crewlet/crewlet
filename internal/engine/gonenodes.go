@@ -20,18 +20,18 @@ import (
 // row is that node's own, shown and never judged. A node that is live without the estate is
 // there, and what still counts it is the broker listing's and the trim's to say. ONE THAT
 // SOMEBODY REMOVED IS NONE OF THESE until they have it back: its removal sees to what counts
-// it ([NodeRemovals]).
-//
-// ANYTHING UNREAD IS AN ERROR, never a node left out or put in: a caller that took a
-// failed read for "nobody is gone" would close what it said of one that is.
+// it ([NodeRemovals]). One whose row can't be read is told like any other. ANYTHING ELSE
+// UNREAD IS AN ERROR, never a node left out or put in: a caller that took a failed read for
+// "nobody is gone" would close what it said of one that is.
 func (e *Engine) GoneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil, errors.New("engine: this node has no coordination store to tell which nodes are gone")
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	rows, unread, err := readRegister(ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the positions register: %w", err)
 	}
+	rows = withUnread(rows, unread)
 	now, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the positions register's clock: %w", err)

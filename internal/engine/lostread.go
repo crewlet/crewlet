@@ -346,14 +346,20 @@ func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain,
 
 // readPast is what node had read of each log that the log doesn't hold, by its row in the register: what an eviction of
 // it gives up. Nothing of a log whose trim passed the record, which nobody lost. report is when the node wrote that row,
-// zero where the register has none.
+// zero where the register has none. OF A ROW THAT CAN'T BE READ it is what that row last said, where this node knows it,
+// beside the error: the node may have read more since.
 func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]statelog.HeldRecord, report time.Time, err error) {
 	if s.fleet == nil {
 		return nil, time.Time{}, nil
 	}
-	row, found, err := s.fleet.PositionsOf(ctx, node)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("engine: read %s's row of the positions register: %w", node, err)
+	row, found, unread := s.fleet.PositionsOf(ctx, node)
+	if unread != nil {
+		unread = fmt.Errorf("engine: read %s's row of the positions register: %w", node, unread)
+		last := s.lastSaid([]string{node})
+		if !errors.Is(unread, coord.ErrPositionsUnreadable) || len(last) == 0 {
+			return nil, time.Time{}, unread
+		}
+		row, found = last[0], true
 	}
 	if !found {
 		return nil, time.Time{}, nil
@@ -369,7 +375,7 @@ func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]s
 			past[name] = read
 		}
 	}
-	return past, row.At.UTC(), nil
+	return past, row.At.UTC(), unread
 }
 
 // readLeft is what a node's row says of more that it had read of a log than that holds.

@@ -6239,10 +6239,11 @@ replica block.
 records some node's rows hold, as after a broker restored from an older copy, on
 a log that claims identity. It lists each node that counts for the choice of
 where to re-anchor: `node_id`, `seq` (its position), `rows` (`within` the log,
-`past_end`, `other_history` or `other_stream`) and `furthest`, true for the one
-whose rows reach furthest of those the log lost. `read` is how far the node had
-read, where its rows hold less now, as after its database was replaced. While a
-node's `read` is past the rows that reach furthest, no node is `furthest`.
+`past_end`, `other_history`, `other_stream`, or `unread` where the node's row in
+the register can't be read) and `furthest`, true for the one whose rows reach
+furthest of those the log lost. `read` is how far the node had read, where its
+rows hold less now, as after its database was replaced. While a node's `read` is
+past the rows that reach furthest, or a node is `unread`, no node is `furthest`.
 
 **`left_out`** is present where the answering node left out records because they
 [build on what a reanchor gave up](../guides/retention.md#what-goes-with-a-decided-loss).
@@ -6272,6 +6273,11 @@ distinguishable from one with no sequence to give.
 `register_readable` keeps an empty `nodes` block honest: "this fleet has no
 nodes" cannot happen, while "coordination could not be listed" happens during
 exactly the outage somebody is running this in.
+
+**`row_unreadable`** is present on a node whose row in the positions register this node
+can't read, damaged or written by a newer build. It has no `at` and no `domains`, and
+every log that hasn't let go of it counts it
+([what ends that](../guides/retention.md#a-node-whose-row-cant-be-read)).
 
 **Each node row says where its node is.** `live` is that it holds a presence
 lease, so it takes work. **`away`** is present while it takes none and still runs,
@@ -6420,7 +6426,7 @@ Each entry is one log's own answer. `outcome` is the write's [three-valued outco
 
 An `unknown` entry may carry **`"unvouched": true`**: this node's operation ledger may have lost the row the operation needs (minted before the ledger's sweep reached it), so the node published nothing, cannot tell whether the record landed, and the same request here answers the same every time. It offers `other_node` rather than `retry_same_op`: send the same request with the same `op_id` through a node whose ledger reaches back that far.
 
-An eviction's entry carries **`gives_up`**, a sentence, where the node's row in the register names a record that this log doesn't hold: what the node alone had read there is given up with it. It carries one too where that row can't be read and showed, as it last read, that the node had gone on after an earlier eviction: what it wrote since is given up. An eviction that some log took carries a `gives_up` of its own beside `complete`: when the node wrote that row, or that the register has none or couldn't be read. What the row doesn't say is given up too.
+An eviction's entry carries **`gives_up`**, a sentence, where the node's row in the register names a record that this log doesn't hold: what the node alone had read there is given up with it. It carries one too where that row can't be read and showed, as it last read, that the node had gone on after an earlier eviction: what it wrote since is given up. An eviction that some log took carries a `gives_up` of its own beside `complete`: when the node wrote that row, or that the register has none. Of a row that can't be read it goes by as much as the answering node knows of what that row last said, and says when that was, or that nothing is known. What the row doesn't say is given up too.
 
 A log the gesture did not finish also carries **`actions`** (what to do, in order) and **`hint`** (why); both are absent on a log that holds its record, but for a `pending` one that [was built again under this node's rows](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again): its `hint` says that this node applies the record once you re-anchor that log. The actions are a closed set a client switches on, and `hint` names no client's controls: `crewlet retention evict` renders an action as its own flags and the dashboard's evict dialog as its own buttons (never `-force` beside a screen with no such flag). Every refusal answer above carries `actions` beside its `hint` and the `op_id` the request was sent under, so `retry_same_op` on `503 eviction_unjudged` is the same request with that `op_id`. Nothing was written under it, so a fresh one is equally safe.
 

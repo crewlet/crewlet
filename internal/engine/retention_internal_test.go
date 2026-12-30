@@ -1416,7 +1416,7 @@ func TestABackupFromBeforeAReanchorStandsForNoLaterOne(t *testing.T) {
 		t.Errorf("beside a peer's older copy of the log as it is the term says %+v", got)
 	}
 	// WHERE THE FLEET'S GENERATION IS UNREAD no copy is skipped for being ahead of it.
-	present, upTo := r.presentGenerations(t.Context(), s.running(), s.statsNow(), nil, readFloorsOf(t.Context(), nil, registeredNames()))
+	present, upTo := r.presentGenerations(t.Context(), s.running(), s.statsNow(), registerRows{}, readFloorsOf(t.Context(), nil, registeredNames()))
 	if name := tracker.domain.Name(); present[name] != was || upTo[name] != statelog.MaxGeneration {
 		t.Errorf("with every floor unread the log is at %d and counts copies up to %d, want %d and every one", present[name], upTo[name], was)
 	}
@@ -1780,6 +1780,8 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		first  uint64 // where the log begins afterwards
 
 		was, now uint64 // where that node's row stood as the tick listed them and stands now, zero for no row
+
+		before, since bool // that row can't be read as the tick listed them, and now
 	}{
 		"none":                {first: 4},
 		"put since":           {holdAt: 1, first: 1},
@@ -1792,6 +1794,11 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		"its node read on":                         {was: 1, now: 5, first: 4},
 		// IT WENT BACK TO ROWS FROM BEFORE A RESTORE: where they stand says nothing of what they lack.
 		"put and released, and its rows end past the log": {now: 1_000, first: 1},
+		// WHERE THAT NODE STANDS NOW NOBODY CAN TELL, so it may have gone back. One whose row the tick couldn't read
+		// either is the tick's own to count, which wouldn't have got here beside it but for its eviction.
+		"its node's row can't be read since": {was: 5, now: 5, since: true, first: 1},
+		"its node's row couldn't be read":    {was: 5, now: 5, before: true, since: true, first: 4},
+		"its node's row reads again":         {was: 5, now: 1, before: true, first: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1818,11 +1825,19 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			hides := func(is bool) {
+				r.fleet = e.backends.Fleet
+				if is {
+					r.fleet = rowUnread{e.backends.Fleet, "node-holder"}
+				}
+			}
 			stands(c.was)
-			if shared.positions, err = r.fleet.Positions(ctx); err != nil {
+			hides(c.before)
+			if shared.positions, shared.unread, err = r.fleet.ReadablePositions(ctx); err != nil {
 				t.Fatal(err)
 			}
 			stands(c.now)
+			hides(c.since)
 			if c.holdAt > 0 {
 				if err = r.fleet.PutHold(ctx, coord.TrimHold{Owner: "node-holder/join", Reason: "a join",
 					Streams: map[string]coord.Position{stream: {Stream: stream, Generation: generation, Seq: c.holdAt}}}); err != nil {

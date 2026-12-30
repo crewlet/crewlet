@@ -526,6 +526,28 @@ There are two ways a floor cannot be read:
   removes the key. The engine writes neither shape, so something else wrote the
   row, and it stays until a client of the bucket removes it.
 
+### A node whose row can't be read
+
+Each node keeps one row in the `crewlet_statelog_positions` bucket that says where it stands
+on every log. A row can be damaged, or written by a newer build in a form this one doesn't
+know. Every other node's row goes on counting as it is. The node whose row it is **counts on
+every log that hasn't evicted it, at no known place**:
+
+- **No log is trimmed.** The `applied` term is unknown and names the node. It doesn't go by
+  what the row last said, since a node can go back to an older copy of its rows and need
+  those records again.
+- `crewlet retention status` shows the node with `row can't be read` in place of its
+  figures, and the retention answer marks it `row_unreadable`.
+- The node can't be readmitted while its row can't be read. Another node can.
+
+Whichever of these fits ends it:
+
+- **The node is down**: start it once. It writes its row as it starts.
+- **It runs a newer build than the node you ask**: upgrade that one.
+- **It is gone for good**: `crewlet retention evict <node> -confirm <node>`. The eviction
+  doesn't need the row, and the trim stops counting the node a fence window later, as after
+  any [eviction](#eviction).
+
 ### Anchors below the log are removed by a record
 
 Every node keeps, per object, the position of the last record it consumed on
