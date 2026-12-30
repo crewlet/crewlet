@@ -59,10 +59,13 @@ func (c lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRo
 	}
 	went := wentThrough(rows, s.Held.Generation, c.in.StreamCreatedAt)
 	for _, r := range rows {
-		if !slices.Contains(went, r.Opened) || r.Seq > 0 && r.Seq < first {
-			continue // or a trim took it
+		if !slices.Contains(went, r.Opened) {
+			continue
 		}
 		there, holdsErr := HoldsRecord(ctx, c.log, r.Seq, r.StoredAt)
+		if !there && holdsErr == nil && r.Seq > 0 && r.Seq < first {
+			there, holdsErr = c.trimmed(ctx, r, first)
+		}
 		if holdsErr != nil {
 			return 0, false, holdsErr
 		}
@@ -80,6 +83,22 @@ func (c lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRo
 		}
 	}
 	return s.Held.Seq + 1 - min(from, s.Held.Seq+1), !sure, nil
+}
+
+// trimmed is whether a trim took the record of r, which lay below first. NOT WHERE THE LOG'S FIRST RECORD IS OLDER: the log came
+// back from a copy that never held r's.
+func (c lostCount) trimmed(ctx context.Context, r ReanchoredRows, first uint64) (bool, error) {
+	for at := first; at <= c.in.LastSeq; at++ { // past what was erased, or can't be opened here
+		_, _, stored, there, err := c.log.At(ctx, at)
+		switch {
+		case errors.Is(err, ErrRecordUnverified) || errors.Is(err, ErrRecordTampered) || err == nil && !there:
+		case err != nil:
+			return false, fmt.Errorf("statelog: read how old the first record of %s is, at sequence %d: %w", c.spec.Name, at, err)
+		default:
+			return !r.StoredAt.IsZero() && !stored.Truncate(identityResolution).Before(r.StoredAt.Truncate(identityResolution)), nil
+		}
+	}
+	return false, nil
 }
 
 // noYounger is the last record of the log, up to held's place, that is no younger than held.
@@ -148,19 +167,4 @@ func (c lostCount) writesRows(ctx context.Context, seq uint64) (bool, error) {
 	}
 	env, err := c.d.Envelope(payload)
 	return err == nil && !frameworkRecord(env.Subject.Kind), nil
-}
-
-// tailGivenUp is who re-anchored this log and gave these rows up as they are, so that this node takes a snapshot without them by
-// itself. NOT WHO IS EVICTED SINCE: its generation is abandoned, and decided nothing.
-func tailGivenUp(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
-	in ReanchorInputs, cp Checkpoint) ([]string, error) {
-
-	newest, found, err := NewestConsumed(ctx, db, d)
-	if err != nil || !found {
-		return nil, err
-	}
-	writers, err := DecidedBy(ctx, d, spec, enc, log, in.Node, cp, newest)
-	return slices.DeleteFunc(writers, func(node string) bool {
-		return slices.ContainsFunc(in.Others, func(row RegisterRow) bool { return row.Node == node && row.Evicted })
-	}), err
 }

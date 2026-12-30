@@ -157,7 +157,8 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 //
 // Mutations: count from the first data record they lacked alone; count that record alone; count from the log's first record after a
 // trim; stop at a place that was erased; take another log's records for this one's; go by the instants alone where an earlier
-// reanchor's record is gone; take one a trim took, or a deleted log's, for gone; trust what a reanchor lacked on a log that is gone;
+// reanchor's record is gone; take one a trim took, or a deleted log's, for gone; take every one below the log's first record for trimmed; stop at an erased
+// one; trust what a reanchor lacked on a log that is gone;
 // take a barrier for the rows' own.
 func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 	t.Parallel()
@@ -183,7 +184,8 @@ func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 		log[seq] = HeldRecord{StoredAt: log[seq].StoredAt, Generation: 1} // which is how [kindsDomain] tells it
 		return log
 	}
-	gone := ReanchoredRows{Opened: 1, Seq: 3, StoredAt: was(3).Add(time.Minute)}
+	gone := ReanchoredRows{Opened: 1, Seq: 3, StoredAt: was(3).Add(time.Minute)} // younger than all that the log holds
+	trimmed := ReanchoredRows{Opened: 1, Seq: 3, StoredAt: was(3)}
 	since := ReanchoredRows{Opened: 2, From: 1, Held: HeldRecord{StreamCreatedAt: live.Add(-time.Hour), Generation: 1, Seq: 9}, Seq: 1, StoredAt: was(1)}
 	for name, tc := range map[string]struct {
 		log         generationsLog
@@ -208,7 +210,13 @@ func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 		"a longer copy came back over the record of an earlier reanchor": {log: log(7, 6), last: 6, lacked: 7,
 			before: []ReanchoredRows{gone}, want: 5, says: "at least 5 records up to record 7"},
 		"a trim took the record of an earlier reanchor": {log: log(7, 6, 1, 2, 3), first: 4, last: 6, lacked: 7,
-			before: []ReanchoredRows{gone}, want: 1, says: "record 7 of generation"},
+			before: []ReanchoredRows{trimmed}, want: 1, says: "record 7 of generation"},
+		"a longer copy that begins past the record of an earlier reanchor": {log: log(7, 6, 1, 2, 3), first: 4, last: 6, lacked: 7,
+			before: []ReanchoredRows{gone}, want: 5, says: "at least 5 records up to record 7"},
+		"the same, and its first record was erased": {log: log(7, 6, 1, 2, 3, 4), first: 4, last: 6, lacked: 7,
+			before: []ReanchoredRows{gone}, want: 5, says: "at least 5 records up to record 7"},
+		"a trim took it, and the next record was erased": {log: log(7, 6, 1, 2, 3, 4), first: 4, last: 6, lacked: 7,
+			before: []ReanchoredRows{trimmed}, want: 1, says: "record 7 of generation"},
 		"an earlier reanchor was of a deleted log": {log: log(7, 6), last: 6, lacked: 7,
 			before: []ReanchoredRows{since, gone}, want: 1, says: "record 7 of generation"},
 		"what they lacked was read off a log that is gone": {log: log(7, 6), last: 6, lacked: 2, openerGone: true, want: 1,

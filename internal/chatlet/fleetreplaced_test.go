@@ -465,12 +465,22 @@ func TestAReplacedNodeGoesPastThePeerThatReadmittedIt(t *testing.T) {
 
 // THE SAME WHERE THE PEER OPENED THE GENERATION, so that being readmitted there is all that says
 // this node was in it: it wrote nothing there, and its rows lack what the peer's held. Passed over,
-// that generation would be void, and b's room with it.
+// that generation would be void, and b's room with it. WHERE ITS ROW SAYS NOTHING of it, nobody can tell whether its database was
+// replaced too, and the question says that.
 //
-// Mutation: go by what this node wrote there alone.
+// Mutations: go by what this node wrote there alone; leave its replaced database out where only the readmission shows it.
 func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	t.Parallel()
-	for name, quiet := range map[string]bool{"its row says so too": false, "its heartbeats stayed away": true} {
+	const readmitted = "Nothing shows whether its database was replaced too. If it was, stop this node, put the replaced one back"
+	for name, tc := range map[string]struct {
+		quiet string // since when its heartbeats stay away
+		says  []string
+	}{
+		"its row says so too": {"never", []string{"database was replaced since generation 1"}},
+		"its heartbeats stayed away, and its row had read further than the copy": {"its readmission",
+			[]string{"database was replaced since generation 1"}},
+		"its heartbeats stayed away since the copy": {"the copy", []string{"this node was readmitted since generation 1", readmitted}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
@@ -478,6 +488,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			a.opensRoom(1)
 			a.sync()
 			kept := a.copied()
+			w.quiet["a"] = tc.quiet == "the copy"
 			a.opensRoom(2)
 			a.sync()
 			b.sync()
@@ -485,7 +496,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			b.takes("a", false)
 			b.goesOn(false)
 			b.takes("a", true)
-			w.quiet["a"] = quiet
+			w.quiet["a"] = tc.quiet != "never"
 			a.adopts(b)
 			op := b.opensRoom(3)
 			a.sync()
@@ -495,7 +506,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			w.nodes = []*fleetNode{a}
 			a.replaced(kept)
 			a.takes("b", false)
-			a.staysOutUnasked("FINAL", "database was replaced since generation 1")
+			a.staysOutUnasked(append(tc.says, "FINAL")...)
 			a.goesOn(true)
 			if at := a.stands(); at.gen != stood+1 || !a.holdsOp(op) || !a.rows()["b"] {
 				w.fails("a stands at %d, holds b's room %v and b evicted %v, want %d and both", at.gen, a.holdsOp(op), a.rows()["b"], stood+1)

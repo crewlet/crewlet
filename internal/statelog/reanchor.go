@@ -274,8 +274,9 @@ type ReanchorInputs struct {
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
 	OwnTail *LostRecord
 
-	// TailGivenUp is who gave these rows up as they are when it re-anchored this log ([DecidedBy]), none without an OwnTail.
-	TailGivenUp []string
+	// TailGivenUp is who gave these rows up as they are, so that this node takes a snapshot without them by itself. Zero without an
+	// OwnTail.
+	TailGivenUp RowsGivenUp
 
 	// Others is every other node's row, one that stands evicted included.
 	Others []RegisterRow
@@ -705,12 +706,13 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 				"other node is left, re-run with the force flag, which gives up nothing."
 		}
 		adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself while one is there to give", snapshot)
-		if own := in.tailBeside(in.ReanchoredPeers); own != nil && len(in.TailGivenUp) == 0 {
-			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". To take it all the same, stop this node. Then " +
+		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
+			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". " + in.Followed.putsBack() +
+				" To take the snapshot all the same, stop this node. Then " +
 				EvictOrMoveAside + ". " + AsksOnce
 		} else if own != nil {
 			adopt = fmt.Sprintf("Adopt %s: this node does so by itself while one is there to give. That gives up %s, as was decided "+
-				"when %s re-anchored", snapshot, own, words.And(in.TailGivenUp))
+				"%s", snapshot, own, in.TailGivenUp.said())
 		}
 		return refuseReanchor("%s rows of generation %d of %s or a later one, and %s since that was opened. %s. A peer that's gone "+
 			"for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation, in.Stream, in.Followed.behind(), adopt,

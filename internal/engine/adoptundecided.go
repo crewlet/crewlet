@@ -199,7 +199,7 @@ func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *je
 
 // asksFor is the newest record of the rows at cp, which a donor has to hold before this node
 // adopts over the reanchor to generation fleet, nil where there is none or an operator
-// decided about them: by a reanchor ([statelog.DecidedBy]), or by evicting this node.
+// decided about them ([statelog.WhoGaveUp]).
 func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
 	cp statelog.Checkpoint, fleet uint32) (*statelog.AskedRecord, error) {
 
@@ -216,23 +216,13 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 		return nil, err
 	}
 	standing, spec := statelog.StandingOf(log, verifier), domain.Stream()
-	out, err := s.evictedForGood(ctx, domain, spec, standing)
-	if err != nil || out {
+	decided, err := statelog.WhoGaveUp(ctx, domain, spec, enc, s.estate().Reader(), standing, s.nodeID, cp, newest,
+		func(ctx context.Context, node string) (bool, error) {
+			gone, goneErr := s.goneOn(ctx, domain, spec, standing, []string{node}, false)
+			return gone[node], goneErr
+		})
+	if err != nil || decided.Made() {
 		return nil, err
-	}
-	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest)
-	if err != nil {
-		return nil, err
-	}
-	// A record of a node since evicted decides nothing: its generation is abandoned.
-	evicted, err := s.goneOn(ctx, domain, spec, standing, writers, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, writer := range writers {
-		if !evicted[writer] {
-			return nil, nil
-		}
 	}
 	asked := statelog.AskedRecord{ConsumedRecord: newest}
 	if newest.Generation > 0 {
@@ -243,41 +233,18 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	return &asked, nil
 }
 
-// evictedForGood is whether an eviction of this node is in force, which gives its rows up.
-//
-// NOT ONE THESE ROWS HOLD THE READMISSION OF: a restore can take the readmission off the
-// log and leave the eviction, and what was written since is what the restore lost.
+// evictedForGood is [statelog.Standings.EvictedForGood] of this node.
 func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
 	standing statelog.StandingLog) (bool, error) {
 
-	evicted, err := s.evictedOn(ctx, domain, spec, standing, []string{s.nodeID})
-	if err != nil || !evicted[s.nodeID] {
-		return false, err
+	if !domain.ClaimsIdentity() {
+		return false, nil
 	}
 	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
 	if err != nil {
 		return false, err
 	}
-	at, err := standings.EvictedAt(ctx, s.nodeID)
-	if err != nil || at.IsZero() {
-		// The rows alone know of it, and of no readmission.
-		return err == nil, err
-	}
-	lister, lists := domain.(evictionLister)
-	if !lists {
-		return true, nil
-	}
-	rows, err := lister.Evictions(ctx, s.estate().Reader())
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows {
-		// The row keeps microseconds, so the same eviction is a little older there.
-		if row.NodeID == s.nodeID && row.Back && (at.Before(row.At) || statelog.SameRecord(at, row.At)) {
-			return false, nil
-		}
-	}
-	return true, nil
+	return standings.EvictedForGood(ctx, s.nodeID)
 }
 
 // notHeld is the records asked about on the logs named, as an operator reads them. A log

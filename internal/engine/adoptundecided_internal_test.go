@@ -432,6 +432,97 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	}
 }
 
+// WHAT THE REANCHOR SAYS THIS NODE DOES BY ITSELF IS WHAT THE JOIN DOES, over the one store and log that both read: nobody decided,
+// a reanchor named its rows, whoever made that is evicted since, while it ran or for good, and the node is evicted itself.
+//
+// Mutations: judge the reanchor's writer by its row's eviction alone, on either side; leave this node's own eviction out on either.
+func TestTheReanchorSaysWhatTheJoinWillDo(t *testing.T) {
+	t.Parallel()
+	const byY, evicted = "node-y", "evicted"
+	for name, tc := range map[string]struct {
+		named, evictsY, ran, evicted bool
+		want                         string // who decided, "" for nobody
+	}{
+		"nobody decided":                        {},
+		"a reanchor named its rows":             {named: true, want: byY},
+		"and its node was evicted while it ran": {named: true, evictsY: true, ran: true, want: byY},
+		"and its node is gone":                  {named: true, evictsY: true},
+		"this node is evicted":                  {evicted: true, want: evicted},
+		"it is evicted, and so is who named it": {named: true, evictsY: true, evicted: true, want: evicted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running := s.Domain(worklet.Domain{}.Name())
+			quietHeartbeat(s)
+			from := running.runner.Committed().Generation
+			stored := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+			mine := statelog.GivenUp{Node: s.nodeID, Generation: from, Seq: 900, StoredAt: stored}
+			var given []statelog.GivenUp
+			if tc.named {
+				given = append(given, mine)
+			}
+			// Before the rows are said to end off the log, so that the applier has stopped at it by then.
+			appendGeneration(t, running, from+1, []uint32{from}, byY, nil, given...)
+			waitUntil(t, 20*time.Second, "the applier to stop at the later generation", func() bool {
+				_, stopped := running.runner.Halted(time.Now())
+				return stopped
+			})
+			if tc.evictsY {
+				appendEviction(t, running, "op-evict-y", byY)
+			}
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read the log's end: %v", err)
+			}
+			if tc.ran { // its row goes on past the eviction, which names no place
+				if err = e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: byY, Domains: map[string]coord.DomainPosition{
+					running.domain.Name(): {StreamCreatedAt: stats.CreatedAt, Generation: from + 1, Seq: stats.LastSeq, CheckpointStoredAt: stored},
+				}}); err != nil {
+					t.Fatalf("write %s's row: %v", byY, err)
+				}
+			}
+			if tc.evicted {
+				appendEviction(t, running, "op-evict", s.nodeID)
+			}
+			cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: stored}
+			if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, stored_at)
+					VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
+					stream_created_at = excluded.stream_created_at, stored_at = excluded.stored_at`, running.spec.Name, cp.At.Generation, cp.At.Seq,
+					store.EncodeTime(stats.CreatedAt), store.EncodeTime(stored), store.EncodeTime(stored)); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+					running.spec.Name, cp.At.Packed(), store.EncodeTime(stored))
+				return err
+			}); err != nil {
+				t.Fatalf("have the rows end off the log: %v", err)
+			}
+
+			asked, err := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
+			if err != nil {
+				t.Fatalf("ask as the join does: %v", err)
+			}
+			in, err := e.reanchorInputs(t.Context(), running)
+			if err != nil {
+				t.Fatalf("read what a reanchor needs: %v", err)
+			}
+			if in.OwnTail == nil {
+				t.Fatal("the premise: the reanchor sees no record of this node's own that the log lacks")
+			}
+			said := strings.Join(in.TailGivenUp.By, " ")
+			if in.TailGivenUp.Evicted {
+				said = evicted
+			}
+			if adopts := asked == nil; adopts != (tc.want != "") || said != tc.want {
+				t.Errorf("the join adopts by itself: %v, and the reanchor says that was decided by %q, want %q", adopts, said, tc.want)
+			}
+		})
+	}
+}
+
 // THE LOG SAYS WHO DECIDED, where it still holds all the rows do. A reanchor whose rows went
 // through a node's generation decided about every record below its own, so nobody has to be
 // asked. It says nothing where its rows did not, though they stood at one of that number

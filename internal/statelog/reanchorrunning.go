@@ -611,12 +611,12 @@ func (in ReanchorInputs) pastRunning() error {
 	if len(gives) > 0 {
 		way = fmt.Sprintf("This node takes a snapshot of %s by itself, which loses nothing, so there's nothing to re-anchor here",
 			words.And(gives))
-		if own := in.tailBeside(gives); own != nil && len(in.TailGivenUp) == 0 {
+		if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 			way = fmt.Sprintf("This node's rows hold %s, which %s may lack, so it takes no snapshot of theirs by itself. Run the verb "+
 				"without a flag: its answer says how each is kept", own, words.And(gives))
 		} else if own != nil {
 			way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here. That gives up %s, as "+
-				"was decided when %s re-anchored", words.And(gives), own, words.And(in.TailGivenUp))
+				"was decided %s", words.And(gives), own, in.TailGivenUp.said())
 		}
 	}
 	return refuseReanchor("%s, and this reanchor of %s would go past %s: what only %s rows hold would be gone, on "+

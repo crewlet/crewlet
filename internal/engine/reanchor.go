@@ -712,7 +712,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 	others, err := c.log.othersOn(ctx, running, register, self, runs)
 	if err == nil {
-		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(), &in, others)
+		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(), &in, others,
+			facts.Gone)
 	}
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+

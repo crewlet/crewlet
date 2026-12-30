@@ -304,7 +304,7 @@ type Followed struct {
 	Unread bool
 
 	// Readmitted is that this node had a part in it by its readmission alone: its rows are older since it stood evicted as that was
-	// opened, and nobody replaced its database.
+	// opened. NOTHING SHOWS WHETHER ITS DATABASE WAS REPLACED SINCE, where its row in the register says of no more than these hold.
 	Readmitted bool
 
 	// Lacks is, where Off, the first record below Cursor that writes rows and these don't hold. THE
@@ -446,6 +446,13 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 	return f.Wrote(gen) || found && !word.evicts && word.gen == gen
 }
 
+// readPast is whether a node that stood where its row says had read more than rows at cp did of the same log, so that they aren't the
+// ones it had. ONE THAT SAYS NO MORE SHOWS NOTHING: a node that was only readmitted leaves the same row as one whose database was
+// replaced and whose heartbeats stayed away since the copy, so neither may be said ([Followed.putsBack]).
+func readPast(stood coord.StoodIn, cp Checkpoint) bool {
+	return SameRecord(stood.StreamCreatedAt, cp.KeyedTo) && stood.Generation == cp.At.Generation && stood.Seq > cp.At.Seq
+}
+
 // FollowOf is the generation of the log these rows go on into, or open the next one over
 // ([Followed.Differs]), nil where there is none: none is past them that this node had a part in,
 // whoever opened it, or that an evicted node opened, its record says nothing of its rows, the reanchor that opened it
@@ -518,7 +525,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		switch {
 		case r.writer == in.Node || facts.belongs(gates, subject, r.gen) || stood:
 			part, unread = newest, false
-			readmitted = r.writer != in.Node && !facts.Wrote(r.gen) && !stood && !facts.Unread
+			readmitted = r.writer != in.Node && !facts.Wrote(r.gen) && !stood && !facts.Unread && !readPast(facts.Stood, cp)
 		case facts.Unread:
 			part, unread = newest, true
 		}
@@ -1039,14 +1046,10 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if nodes := in.stopsFirst(); len(nodes) > 0 {
 		stop = "stop " + words.And(nodes) + " first, and "
 	}
-	keeps := " " + putBack + "."
-	if f.Readmitted {
-		keeps = "" // no database is missing
-	}
 	return refuseReanchor("%s since generation %d of %s was opened.%s%s The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: %sre-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
-		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), keeps, in.Position, in.Generation, f.missing(in),
+		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), " "+f.putsBack(), in.Position, in.Generation, f.missing(in),
 		f.held(in), stop, f.also())
 }
 
@@ -1056,6 +1059,15 @@ func (f *Followed) behind() string {
 		return "this node was readmitted"
 	}
 	return "this node's database was replaced"
+}
+
+// putsBack is the way that loses nothing, as far as anything shows that there is one.
+func (f *Followed) putsBack() string {
+	if f.Readmitted {
+		return "Nothing shows whether its database was replaced too. If it was, stop this node, put the replaced one back and start it again, " +
+			"which loses nothing."
+	}
+	return putBack + "."
 }
 
 // also is which other logs the replaced database held.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -71,9 +72,10 @@ type LostHolder struct {
 
 // WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
 // holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]), or these rows' own last
-// record ([ReanchorInputs.OwnTail]). register is every other node's row, whoever is evicted, and db these rows.
-func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
-	in *ReanchorInputs, register []RegisterRow) error {
+// record ([ReanchorInputs.OwnTail]). register is every other node's row, whoever is evicted, db these rows, and gone as [WhoGaveUp]
+// takes it.
+func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db store.ReplicatedReader, log StandingLog,
+	in *ReanchorInputs, register []RegisterRow, gone func(ctx context.Context, node string) (bool, error)) error {
 
 	if !in.ClaimsIdentity {
 		return nil // every node re-anchors its own copy of such a log
@@ -143,8 +145,14 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if t.Records, t.AtLeast, err = count.of(ctx, ReanchoredRows{Held: t.Held}, rows, true); err != nil {
 			return err
 		}
-		if in.TailGivenUp, err = tailGivenUp(ctx, d, spec, enc, db, log, *in, cp); err != nil {
-			return err
+		newest, found, newestErr := NewestConsumed(ctx, db, d)
+		if newestErr != nil {
+			return newestErr
+		}
+		if found {
+			if in.TailGivenUp, err = WhoGaveUp(ctx, d, spec, enc, db, log, in.Node, cp, newest, gone); err != nil {
+				return err
+			}
 		}
 	}
 	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
@@ -426,14 +434,58 @@ func (f *Followed) held(in ReanchorInputs) string {
 		said = append(said, way+".")
 	}
 	if len(back) > 0 {
-		node := "<node>"
-		if len(back) == 1 {
-			node = back[0]
-		}
-		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, readmit it here (`crewlet retention "+
-			"readmit %s -confirm %s`) and re-run.", words.And(back), node, node))
+		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, %s", words.And(back),
+			in.readmitting(back, "readmit it here", "")))
 	}
-	return strings.Join(append(said, comeBack(away, out)...), " ")
+	said = append(said, comeBack(away)...)
+	if len(out) > 0 {
+		is, it := "is evicted. If it", "it"
+		if len(out) > 1 {
+			is, it = "are evicted. If one", "that one"
+		}
+		said = append(said, fmt.Sprintf("%s %s can come back, start it FIRST%s", words.And(out), is,
+			in.readmitting(out, ", wait a minute, so that this node has seen "+it+", and readmit it", " and ")))
+	}
+	return strings.Join(said, " ")
+}
+
+// readmitting is how one of nodes is readmitted before a re-run: here as here says, or, after joint, ELSEWHERE WHERE NO GATE FROM THESE ROWS LANDS
+// ([ReanchorInputs.evicts]), with what is left where no other node can. A node with no rows can only while the log holds its beginning.
+func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string {
+	node := "<node>"
+	if len(nodes) == 1 {
+		node = nodes[0]
+	}
+	verb := fmt.Sprintf(" (`crewlet retention readmit %s -confirm %s`)", node, node)
+	const other = " on another node that isn't evicted and follows the log"
+	switch {
+	case slices.ContainsFunc(nodes, in.evicts):
+		return here + verb + ", and re-run."
+	case in.FirstSeq <= 1:
+		return joint + "readmit it" + verb + other + ", or on a new data node with an empty database, since this node's rows can't, and re-run."
+	}
+	keeps := "only this node's replaced database, put back, keeps it."
+	if in.Followed != nil && in.Followed.Readmitted {
+		keeps = "only this node's replaced database, if there is one, put back, keeps it."
+	}
+	left := " If there's no such node, " + keeps
+	if on := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool { return !in.readsOn(node) }); len(on) > 0 {
+		left = fmt.Sprintf(" If there's no such node, re-run a minute after %s started: once it has read on it counts again, and the answer "+
+			"then offers its snapshot.", words.Or(on))
+		if len(on) < len(nodes) {
+			left += " Of what the others hold, " + keeps
+		}
+	}
+	return joint + "readmit it" + verb + other + ", since this node's rows can't, and re-run." + left
+}
+
+// readsOn is whether node's rows stand in the generation these go on over and the log holds what they read next. SUCH A NODE COUNTS
+// AGAIN ONCE IT READ ON, though it's evicted: its row then isn't the one that its eviction names ([Standings.Gone]).
+func (in ReanchorInputs) readsOn(node string) bool {
+	return in.Followed != nil && slices.ContainsFunc(in.Others, func(row RegisterRow) bool {
+		return row.Node == node && !row.Unread && !row.Rowless && row.Held.Generation == in.Followed.Generation &&
+			SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) && Replayable(row.Held.Seq, in.FirstSeq)
+	})
 }
 
 // readTheTrimmed is who counts and had read as far as what a trim took of the generation these rows go on over, though it was never
@@ -489,24 +541,14 @@ func (f *Followed) seenThere(had []RegisterRow, named func(node string)) string 
 	return fmt.Sprintf("%s stood in that generation, so their rows may still hold what the trim removed.", words.And(f.Holders))
 }
 
-// comeBack is what to do first about the nodes that may hold it and don't run, and those that are evicted.
-func comeBack(away, evicted []string) (said []string) {
+// comeBack is what to do first about the nodes that may hold it and don't run.
+func comeBack(away []string) []string {
 	const then = "re-run in a minute: the answer then says which rows to go on with"
 	switch len(away) {
 	case 0:
+		return nil
 	case 1:
-		said = append(said, fmt.Sprintf("%s isn't seen running. If it can come back, start it FIRST and %s.", words.And(away), then))
-	default:
-		said = append(said, fmt.Sprintf("%s aren't seen running. If one can come back, start it FIRST and %s.", words.And(away), then))
+		return []string{fmt.Sprintf("%s isn't seen running. If it can come back, start it FIRST and %s.", words.And(away), then)}
 	}
-	switch len(evicted) {
-	case 0:
-	case 1:
-		said = append(said, fmt.Sprintf("%s is evicted. If it can come back, start it FIRST, %s, and re-run.", words.And(evicted),
-			thenReadmit(evicted[0])))
-	default:
-		said = append(said, fmt.Sprintf("%s are evicted. If one can come back, start it FIRST, %s, and re-run.", words.And(evicted),
-			thenReadmit("<node>")))
-	}
-	return said
+	return []string{fmt.Sprintf("%s aren't seen running. If one can come back, start it FIRST and %s.", words.And(away), then)}
 }
