@@ -188,12 +188,12 @@ func (m *usedMail) allWhole(t *testing.T) bool {
 // neverWhole asks member asker about the mailbox's copy on back, which lost a block, until it is found short. No answer up to then may
 // call it whole, nor may asker's word on who holds what, by which copies are moved ([js.Server.Stores]).
 //
-// WHERE THE SHORT ONE LED AS ASKER STARTED, asker's copy is as short and can't find it so. Then it is asked until back's logs are
-// proven, which takes the half minute in which two copies that are alike prove each other, and a few times more.
+// WHERE THE SHORT ONE LED AS ASKER STARTED, asker's copy is as short and can't find it so. Then it is asked until it finds either one
+// short, which it does once the whole one leads. Two that are alike have had the half minute by then in which they prove each other.
 func (m *usedMail) neverWhole(t *testing.T, asker, back int) {
 	t.Helper()
-	name, asks, after := m.c.Configs[back].ServerName, m.c.Client(t, asker), 0
-	eventually(t, 3*time.Minute, name+"'s copy to be found short, or its other ones whole", func() bool {
+	name, asks := m.c.Configs[back].ServerName, m.c.Client(t, asker)
+	eventually(t, 10*time.Minute, name+"'s copy to be found short, or its own by the one that asks", func() bool {
 		got, err := asks.OthersLack(t.Context())
 		if _, heard := got.Heard[raftpeer.IDOf(name)]; err != nil || !heard {
 			return false
@@ -208,15 +208,13 @@ func (m *usedMail) neverWhole(t *testing.T, asker, back int) {
 			return false
 		}
 		for _, is := range stores {
-			if (is.Node == name || alike && is.Node == m.c.Configs[asker].ServerName) && is.Copies[m.stream].Whole {
+			own := is.Node == m.c.Configs[asker].ServerName
+			if (is.Node == name || alike && own) && is.Copies[m.stream].Whole {
 				t.Fatalf("%s says that %s holds all of the mailbox: %s", m.c.Configs[asker].ServerName, is.Node, m.held(t))
 			}
+			lacks = lacks || own && is.Copies[m.stream].Short
 		}
-		delete(got.Uncompared, m.stream)
-		if alike && len(got.Uncompared) == 0 {
-			after++
-		}
-		return lacks || after > 5
+		return lacks
 	})
 }
 
@@ -357,6 +355,8 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 	const whole, back, other = 0, 1, 2
 	m, leads := twoShort(t, back, other)
 	c := m.c
+	// THE MAIL STAYS HEAVY FOR THIS, which makes it take some minutes. With light mail the whole copy leads after one, and that ends
+	// the step before two that are alike have proven each other: a wrong answer would never be seen.
 	m.neverWhole(t, other, back)
 
 	m.heavy.Store(false)
