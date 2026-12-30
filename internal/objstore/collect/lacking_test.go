@@ -13,10 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// lacking is the files whose objects in lacks by h's rows and more, and whether every row was read.
+// lacking is the files whose objects in lacks by h's rows and more, one that it only didn't answer for with a question mark, and whether every row was
+// read.
 func (h *harness) lacking(in objstore.Backend, more ...Source) (files []string, whole bool) {
 	h.t.Helper()
-	whole, err := append(References{h.source}, more...).Lacking(h.t.Context(), in, func(ref objstore.Reference) error {
+	whole, err := append(References{h.source}, more...).Lacking(h.t.Context(), in, func(ref objstore.Reference, open bool) error {
+		if open {
+			ref.NamedBy += "?"
+		}
 		files = append(files, ref.NamedBy)
 		return nil
 	})
@@ -30,7 +34,8 @@ func (h *harness) lacking(in objstore.Backend, more ...Source) (files []string, 
 // WHAT A STORE LACKS OF ALL THAT THE ROWS NAME IS HANDED ON: what it doesn't hold, what it holds otherwise than the row says, and what it
 // doesn't answer for, whichever way it can be asked. What only its listing leaves out it has. An object that several rows name is one.
 //
-// Mutations: go by the listing alone; leave out what it holds otherwise, or what it doesn't answer for; hand an object on for each row.
+// Mutations: go by the listing alone; leave out what it holds otherwise, or what it doesn't answer for; say that it answered for that; hand an object on
+// for each row.
 func TestWhatAStoreLacksOfWhatTheRowsName(t *testing.T) {
 	t.Parallel()
 	for how, made := range map[string]func(t *testing.T) (h *harness, in objstore.Backend, hide func(name string)){
@@ -69,7 +74,7 @@ func TestWhatAStoreLacksOfWhatTheRowsName(t *testing.T) {
 				return nil
 			}
 			files, whole := h.lacking(in, again)
-			if want := []string{"ENG/bent.md", "ENG/lost.md", "ENG/silent.md"}; !whole || !slices.Equal(files, want) {
+			if want := []string{"ENG/bent.md", "ENG/lost.md", "ENG/silent.md?"}; !whole || !slices.Equal(files, want) {
 				t.Errorf("the store lacks %q, with every row read: %v; want %q", files, whole, want)
 			}
 		})
@@ -108,7 +113,10 @@ func TestWhatAStoreLacksOfWhatTheRecordsName(t *testing.T) {
 	}
 	var lacks []objstore.Reference
 	whole, err := References{rows, Records("waiting", named), Records("again", named)}.Lacking(t.Context(), h.backend,
-		func(ref objstore.Reference) error {
+		func(ref objstore.Reference, open bool) error {
+			if open {
+				t.Errorf("%s is said to have got no answer", ref.Object.Key)
+			}
 			lacks = append(lacks, ref)
 			return nil
 		})
@@ -127,7 +135,7 @@ func TestWhatAStoreLacksOfWhatTheRecordsName(t *testing.T) {
 	}
 	silent := errors.New("the coordination store is away")
 	if _, err = (References{h.source, Records("waiting", func(context.Context) ([]objstore.Key, error) { return nil, silent })}).Lacking(
-		t.Context(), h.backend, func(objstore.Reference) error { return nil }); !errors.Is(err, silent) {
+		t.Context(), h.backend, func(objstore.Reference, bool) error { return nil }); !errors.Is(err, silent) {
 		t.Errorf("without a word from the records it answers %v", err)
 	}
 }
@@ -146,7 +154,7 @@ func TestWhatAStoreLacksIsNeverGuessed(t *testing.T) {
 		t.Errorf("with rows that this node can't read the store lacks %q, with every row read: %v", files, whole)
 	}
 	h.source.barrierErr = errors.New("the log has no leader")
-	_, err := References{h.source}.Lacking(t.Context(), h.backend, func(ref objstore.Reference) error {
+	_, err := References{h.source}.Lacking(t.Context(), h.backend, func(ref objstore.Reference, _ bool) error {
 		t.Errorf("%s was handed on", ref.NamedBy)
 		return nil
 	})
@@ -180,7 +188,7 @@ func TestWhoeverIsHandedWhatIsLackingMayEndIt(t *testing.T) {
 	)
 	go func() {
 		defer close(ended)
-		whole, err = References{h.source}.Lacking(t.Context(), h.backend, func(objstore.Reference) error {
+		whole, err = References{h.source}.Lacking(t.Context(), h.backend, func(objstore.Reference, bool) error {
 			handed++
 			return over
 		})

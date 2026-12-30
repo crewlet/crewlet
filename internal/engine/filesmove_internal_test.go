@@ -1176,7 +1176,7 @@ func TestWhatThisNodeCantReadIsSaidOfTheFiles(t *testing.T) {
 		"no word of the others": {refs: collect.References{&namedNothing{}}, err: silent},
 	} {
 		rows := filesRows{tc.refs, func(context.Context) (string, error) { return tc.unseen, tc.err }}
-		says, err := rows.Lacking(t.Context(), memobj.New(), func(objstore.Reference) error { return nil })
+		says, err := rows.Lacking(t.Context(), memobj.New(), func(objstore.Reference, bool) error { return nil })
 		if says != tc.says || !errors.Is(err, tc.err) {
 			t.Errorf("%s: it says %q, %v; want %q, %v", name, says, err, tc.says, tc.err)
 		}

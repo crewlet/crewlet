@@ -27,7 +27,10 @@ func recordOf(said string) coord.ObjectBackends {
 	r.In = entry(in)
 	for name := range strings.SplitSeq(also, ", ") {
 		if name != "" {
-			r.Also = append(r.Also, entry(name))
+			name, givenUp := strings.CutSuffix(name, "!")
+			b := entry(name)
+			b.GivenUp = givenUp
+			r.Also = append(r.Also, b)
 		}
 	}
 	return r
@@ -82,17 +85,27 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 	failed := func(r move.Report, err error, ago time.Duration) *move.Passed {
 		return &move.Passed{Version: 7, Report: r, Err: err, Ended: noon.Add(-ago)}
 	}
+	unanswered := func(store string) *move.Passed {
+		return &move.Passed{Version: 7, Err: errDenied, Silent: store, Ended: noon}
+	}
+	// open is a pass that brought all but what the store called a, which was given up, left open to it as to the others that asked before it.
+	open := func(asked int, ago time.Duration) *move.Passed {
+		return &move.Passed{Version: 7, Report: move.Report{Proven: true, Open: errDenied}, Open: "a", Asked: asked, Ended: noon.Add(-ago)}
+	}
+	const twice, once = "a, which was given up, is asked 2 more times for what it hasn't given back: access denied",
+		"a, which was given up, is asked 1 more time for what it hasn't given back: access denied"
 	for name, tc := range map[string]struct {
 		is, wish string
 		b        *whereabouts.State // what the second of two nodes says, that it goes by the record where a case says nothing
 		silent   bool               // it says nothing
-		without  []string
 		hinders  string
 		passed   *move.Passed
 		writes   string
 		pass     bool
+		last     bool // it is the last to ask a store that was given up
 		waits    string
 		goesBy   bool
+		store    string // the one whose answers they wait for
 	}{
 		// To another store.
 		"they are there":                {is: "a", wish: "a"},
@@ -147,11 +160,24 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 			move.Again), pass: true, waits: "whether every file is there can't be told: node-c runs a log of a newer build"},
 
 		// Without a store that somebody gave up.
-		"given up before a pass":     {is: "b, a (closed)", wish: "b", without: []string{"a"}, pass: true},
-		"given up after it":          {is: "b, a (closed)", wish: "b", without: []string{"a"}, passed: failed(move.Report{}, errDenied, 0), writes: "b"},
-		"one of two is given up":     {is: "c, b, a (closed)", wish: "c", without: []string{"b"}, passed: failed(move.Report{}, errDenied, 0), writes: "c, a (closed)"},
-		"given up and nothing lost":  {is: "c, b, a (closed)", wish: "c", without: []string{"b"}, passed: done(7), writes: "c"},
-		"where they are is given up": {is: "b, a (closed)", wish: "b", without: []string{"b"}, passed: failed(move.Report{}, errDenied, 0), waits: "the files can't be copied: access denied"},
+		"a store that doesn't answer":    {is: "b, a (closed)", wish: "b", passed: unanswered("a"), waits: "the files can't be copied: access denied", store: "a"},
+		"given up, and one puts there":   {is: "b, a!", wish: "b", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were", goesBy: true},
+		"given up before a pass":         {is: "b, a! (closed)", wish: "b", pass: true},
+		"given up, and it gave all back": {is: "b, a! (closed)", wish: "b", passed: done(7), writes: "b"},
+		"it left some open":              {is: "b, a! (closed)", wish: "b", passed: open(1, move.Again-1), waits: twice, goesBy: true},
+		"and is asked again":             {is: "b, a! (closed)", wish: "b", passed: open(1, move.Again), pass: true, waits: twice, goesBy: true},
+		"it left some open again":        {is: "b, a! (closed)", wish: "b", passed: open(2, move.Again-1), waits: once, goesBy: true},
+		"and is asked for the last time": {is: "b, a! (closed)", wish: "b", passed: open(2, move.Again), pass: true, last: true, waits: once, goesBy: true},
+		"the last pass, made again": {is: "b, a! (closed)", wish: "b", passed: &move.Passed{Version: 7, Err: errDenied, Asked: 2, Ended: noon.Add(-move.Again)},
+			pass: true, last: true, waits: "the files can't be copied: access denied"},
+		"it left some open, and others failed": {is: "b, a! (closed)", wish: "b", passed: failed(move.Report{Open: errDenied, Proven: true,
+			Failed: lacks(1, "", errDenied)}, nil, 0), waits: `"files/x" couldn't be copied: access denied`},
+		"it left some open, and rows can't be read": {is: "b, a! (closed)", wish: "b", passed: failed(move.Report{Open: errDenied, Unread: "node-c's log"}, nil, 0),
+			waits: "whether every file is there can't be told: node-c's log"},
+		"one of two is given up":  {is: "c, b, a! (closed)", wish: "c", passed: unanswered("b"), waits: "the files can't be copied: access denied", store: "b"},
+		"given up, and wanted":    {is: "b, a! (closed)", wish: "a", writes: "b, a (closed)"},
+		"both are given up":       {is: "c, b!, a! (closed)", wish: "c", passed: open(1, 0), waits: twice, goesBy: true},
+		"it waits for more first": {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: unanswered("a"), waits: `node-b can't use c: access denied`},
 
 		// Somebody who changes their mind.
 		"back":                           {is: "b, a", wish: "a", writes: "a, b"},
@@ -176,7 +202,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 				b = hears()
 			}
 			record := recordOf(tc.is)
-			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Without: tc.without, Hinders: tc.hinders, Name: nameOf, Passed: tc.passed, Now: noon,
+			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Hinders: tc.hinders, Name: nameOf, Passed: tc.passed, Now: noon,
 				Nodes: []move.Node{{Name: "node-a", Says: hears()}, {Name: "node-b", Says: b}}})
 			if err != nil {
 				t.Fatal(err)
@@ -188,9 +214,9 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 					t.Errorf("it is written over version %d, want the one it was read at", step.Write.Version)
 				}
 			}
-			if writes != tc.writes || step.Pass != tc.pass || step.Waits != tc.waits || step.GoesBy != tc.goesBy {
-				t.Errorf("what comes next is to write %q, a pass %v, and %q, which goes by: %v\nwant %q, %v and %q, %v",
-					writes, step.Pass, step.Waits, step.GoesBy, tc.writes, tc.pass, tc.waits, tc.goesBy)
+			if writes != tc.writes || step.Pass != tc.pass || step.Last != tc.last || step.Waits != tc.waits || step.GoesBy != tc.goesBy || step.Silent != tc.store {
+				t.Errorf("what comes next is to write %q, a pass %v (the last: %v), and %q (of %q), which goes by: %v\nwant %q, %v (%v) and %q (%q), %v",
+					writes, step.Pass, step.Last, step.Waits, step.Silent, step.GoesBy, tc.writes, tc.pass, tc.last, tc.waits, tc.store, tc.goesBy)
 			}
 			if !reflect.DeepEqual(record, recordOf(tc.is)) {
 				t.Errorf("the look's own record says %q afterwards", saidOf(record))
@@ -243,33 +269,66 @@ func TestAStoreReachedInAnotherWayIsTheSame(t *testing.T) {
 	}
 }
 
+// ONLY A STORE THAT THE FILES ARE ON THEIR WAY OUT OF IS GIVEN UP, by its name: neither the one that new ones go into, or are to, nor one that this
+// build can't read. All else that the record says stays, and the record that was read as it was.
+//
+// Mutations: give up whichever has the name; take what can't be read for it; write into the record that was read.
+func TestOnlyAStoreThatIsLeftIsGivenUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ is, store, writes string }{
+		{"b, a", "a", "b, a!"},
+		{"c, b, a (closed)", "b", "c, b!, a (closed)"},
+		{"b, a > c (closed)", "a", "b, a! > c (closed)"},
+		{"b, a! (closed)", "a", "b, a! (closed)"},
+		{"b, a", "b", ""},
+		{"b, a > c", "c", ""},
+		{"b, a", "d", ""},
+		{"b", "a", ""},
+	} {
+		record := recordOf(tc.is)
+		without, left := move.GiveUp(record, tc.store, nameOf)
+		if writes := saidOf(without); left != (tc.writes != "") || left && writes != tc.writes || without.Version != record.Version {
+			t.Errorf("%s given up while the record says %q: %q, %v; want %q", tc.store, tc.is, writes, left, tc.writes)
+		}
+		if !reflect.DeepEqual(record, recordOf(tc.is)) {
+			t.Errorf("the record that was read says %q afterwards, want %q", saidOf(record), tc.is)
+		}
+	}
+	record := recordOf("b, a")
+	record.Also = append(record.Also, unknown)
+	if without, left := move.GiveUp(record, string(unknown.Settings), readable); left {
+		t.Errorf("one that this build can't read was given up: %+v", without)
+	}
+}
+
+// unknown is a store of a later build, and readable [nameOf] of one that this build knows.
+var unknown = coord.ObjectBackend{Settings: json.RawMessage(`{"later":true}`)}
+
+func readable(b coord.ObjectBackend) (string, error) {
+	name, err := nameOf(b)
+	if err == nil && name == "" {
+		err = errors.New("no store that this build knows")
+	}
+	return name, err
+}
+
 // WHAT CAN'T BE READ MOVES NOTHING: a wish that this build doesn't know, and nodes of which nobody knows whether they run. A store of a later
-// build among those that are left is named by all that the record says of it.
+// build that the files are in is named by all that the record says of it.
 //
 // Mutations: take a wish that can't be read for a new store; take it that no node is in the way where none is known.
 func TestNothingMovesOnAGuess(t *testing.T) {
 	t.Parallel()
-	unknown := coord.ObjectBackend{Settings: json.RawMessage(`{"later":true}`)}
-	read := func(b coord.ObjectBackend) (string, error) {
-		name, err := nameOf(b)
-		if err == nil && name == "" {
-			err = errors.New("no store that this build knows")
-		}
-		return name, err
-	}
 	nodes := []move.Node{{Name: "node-a", Says: hears()}}
-	if step, err := move.Next(move.Look{Record: recordOf("a"), Wish: unknown, Name: read, Nodes: nodes, Now: noon}); err == nil {
+	if step, err := move.Next(move.Look{Record: recordOf("a"), Wish: unknown, Name: readable, Nodes: nodes, Now: noon}); err == nil {
 		t.Errorf("toward a store that it can't read: %+v", step)
 	}
-	if step, err := move.Next(move.Look{Record: recordOf("a > b"), Wish: entry("b"), Name: read, Now: noon}); err == nil {
+	if step, err := move.Next(move.Look{Record: recordOf("a > b"), Wish: entry("b"), Name: readable, Now: noon}); err == nil {
 		t.Errorf("with no node known to run: %+v", step)
 	}
-	record := recordOf("b, a (closed)")
-	record.Also = append(record.Also, unknown)
-	given := move.Look{Record: record, Wish: entry("b"), Name: read, Nodes: nodes, Now: noon, Without: []string{`{"later":true}`},
-		Passed: &move.Passed{Version: record.Version, Err: errDenied, Ended: noon}}
-	step, err := move.Next(given)
-	if err != nil || step.Write == nil || saidOf(*step.Write) != "b, a (closed)" {
-		t.Errorf("with that one given up: %+v, %v", step, err)
+	record := recordOf("c, b, a (closed)")
+	record.In = unknown
+	step, err := move.Next(move.Look{Record: record, Wish: entry("d"), Name: readable, Nodes: nodes, Now: noon})
+	if err != nil || !step.Pass || !strings.HasSuffix(step.Waits, `all go into {"later":true} first`) {
+		t.Errorf("out of one that it can't read: %+v, %v", step, err)
 	}
 }

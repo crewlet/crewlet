@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -605,6 +606,19 @@ func TestATearingDownSurfaceIsTornDownRatherThanReconciled(t *testing.T) {
 	// is recorded under them rather than the loop that carried it out.
 	if d.by != asker {
 		t.Errorf("the teardown was handed %+v, want whoever asked: %+v", d.by, asker)
+	}
+}
+
+// A TEARDOWN WHOSE CONNECTION ENDED ANOTHER WAY RECORDS NOTHING: neither that it failed nor that
+// it finished, since the status under its name is a new connection's.
+func TestATeardownThatIsOverRecordsNothing(t *testing.T) {
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	row := AskTeardown(State{}, KindSSH, true, iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator})
+	store := newStore(row)
+	d := &fakeDisconnector{err: fmt.Errorf("the block stays: %w", ErrMoved)}
+	at(t, now, store, nil, Registration{Reconciler: &fakeReconciler{kind: KindSSH}, Disconnector: d}).Tick(t.Context())
+	if d.count() != 1 || !store.has(KindSSH) || !reflect.DeepEqual(store.get(t, KindSSH), row) {
+		t.Errorf("a teardown that is over, run %d times, left %+v", d.count(), store.rows)
 	}
 }
 

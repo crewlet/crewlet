@@ -462,12 +462,12 @@ func TestFindingsTheirStatusDoesNotNameReadAsUnread(t *testing.T) {
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	status, _, err := fleet.IntegrationStatus(ctx, "wiki")
+	status, version, err := fleet.IntegrationStatus(ctx, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := []byte(`[{"kind":"grant_short","subject":"cto"}]`)
-	if err := fleet.RecordIntegrationPass(ctx, "wiki", status, other); err != nil {
+	if _, err := fleet.RecordIntegrationPass(ctx, "wiki", status, other, version); err != nil {
 		t.Fatal(err)
 	}
 	shown, err := store.LoadIntegrationsWithFindings(ctx)
@@ -508,6 +508,9 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	if _, found, _ := fleet.IntegrationFindingsOf(ctx, "wiki"); !found {
 		t.Fatal("a status written alone dropped the findings it names")
 	}
+	if read, _, err = store.LoadIntegration(ctx, "wiki"); err != nil {
+		t.Fatal(err)
+	}
 	asked := AskTeardown(read, "wiki", false, iam.Actor{Name: "ana", Kind: iam.ActorOperator})
 	if err := store.RecordPass(ctx, asked); err != nil {
 		t.Fatalf("RecordPass: %v", err)
@@ -520,7 +523,7 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	}
 	// A RECORD NO STATUS NAMES, as a write that failed between its two
 	// keys leaves one, goes with the next pass that found nothing.
-	if err := fleet.RecordIntegrationPass(ctx, "desk", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
+	if _, err := fleet.RecordIntegrationPass(ctx, "desk", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`), 0); err != nil {
 		t.Fatal(err)
 	}
 	unnamed, _, err := store.LoadIntegration(ctx, "desk")

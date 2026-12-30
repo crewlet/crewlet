@@ -517,6 +517,8 @@ func TestEachSnapshotAnswerWaitsUntilItCanChange(t *testing.T) {
 			snapshotHeld{}, 3, 8 * time.Second, 4},
 		{"a lagging node backs off as a booting one does", day, skip(statelog.SkipLagging),
 			snapshotHeld{}, 1, 2 * time.Second, 2},
+		{"rows no heartbeat has judged yet are asked about again as soon", day, skip(statelog.SkipUnjudged),
+			snapshotHeld{}, 0, time.Second, 1},
 		{"the doubling settles on the ceiling", day, skip(statelog.SkipSoleNode),
 			snapshotHeld{}, 40, snapshotSkipRetry, 41},
 		{"a skip that waits on an operator retries flat", day,
@@ -1037,5 +1039,29 @@ func TestAReasonFromAnotherHistoryIsForgotten(t *testing.T) {
 	s.forgetSkip()
 	if held := s.snapshot.Load(); held.Skip != "" || !held.Have || held.Manifest.Artifact != "held" {
 		t.Errorf("the node holds %+v, want its artefact and no reason", *held)
+	}
+}
+
+// A HEALTH THAT CAN'T BE READ STILL SAYS WHAT THE PROCESS KNOWS: that nobody has judged the rows a
+// swap put in place. A take skipped as `unhydrated` alone would hide it. And what a take asks after
+// its copy says it too, with no log to ask.
+//
+// Mutations: answer the empty health; leave the mark out of what the process knows.
+func TestAnUnreadableHealthStillSaysTheRowsAreUnjudged(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, name := e.core.Load().log, worklet.Domain{}.Name()
+	tracker := s.registered()[name]
+	if known := tracker.Known(); known.Unjudged || tracker.Health().Unjudged {
+		t.Fatalf("the control, rows of the node's own: %+v", known)
+	}
+	e.Stop(context.Background())
+	s.Domain(name).unjudged.Store(true)
+	if health := tracker.Health(); health.Drained || health.LastSeq != nil || !health.Unjudged {
+		t.Errorf("the health of a stopped node is %+v, want an unreadable one that says the rows are unjudged", health)
+	}
+	if known := tracker.Known(); !known.Unjudged {
+		t.Errorf("the process knows %+v, want it to say that the rows are unjudged", known)
 	}
 }
