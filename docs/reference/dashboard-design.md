@@ -3060,10 +3060,10 @@ holds. A phase card's footer prints it the same way, saying which on its title.
 **A chip must not repeat the sentence beside it.** The trigger's summary is
 built by the vendor's own summariser and already opens with who wrote it
 ("Message from Ana: …", by the name the company knows them by, and somebody it
-doesn't know [by their account](../concepts/event-system.md#a-modules-event-wakes-agents)),
-so a sender chip was the same fact twice, and two chips plus a link after one
-line of prose is a hedge, not a header. Only the integration stays: the one thing
-the sentence does not reliably carry.
+doesn't know [by their account](../concepts/event-system.md#a-modules-event-wakes-agents)
+or their email address), so a sender chip was the same fact twice, and two chips
+plus a link after one line of prose is a hedge, not a header. Only the
+integration stays: the one thing the sentence does not reliably carry.
 
 ### A link is a colour, and its hover is a step within the text rungs
 
