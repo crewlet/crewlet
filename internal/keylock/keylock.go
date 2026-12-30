@@ -1,5 +1,5 @@
 // Package keylock lets one at a time work on each thing: a lock for each key, which whoever waits for it
-// gives up with his context.
+// gives up with their context.
 //
 // A [sync.Mutex] can't be given up, so a caller that has left would still wait behind a slow holder. And one
 // mutex for each key has to be forgotten again some time, or a process that runs for a year keeps one for
@@ -17,8 +17,8 @@ type Lock[K comparable] struct {
 	held map[K]chan struct{} // closed once its key is free
 }
 
-// Take waits until nobody holds key and takes it, for as long as ctx lasts, whose error is the only one. A free
-// key is taken whatever ctx is. Whoever has it calls release, once.
+// Take takes key once nobody holds it, and waits for that as long as ctx lasts, whose error is the only one. A
+// free key is taken whatever ctx is, and stays taken until release is called, once, whatever becomes of ctx.
 //
 // NOBODY IS IN LINE: of those who wait any may be the next.
 func (l *Lock[K]) Take(ctx context.Context, key K) (release func(), err error) {

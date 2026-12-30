@@ -47,9 +47,10 @@ func TestOneAtATimeHoldsAKey(t *testing.T) {
 	})
 }
 
-// WHOEVER HAS LEFT WAITS NO LONGER, and takes the key from nobody.
+// WHOEVER HAS LEFT WAITS NO LONGER, and takes the key from nobody. A key that they hold stays theirs until
+// they give it back.
 //
-// Mutation: wait whatever the context is, or leave the key taken.
+// Mutation: wait whatever the context is, leave the key taken, or free it as the context ends.
 func TestWhoeverHasLeftWaitsNoLonger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var l Lock[int]
@@ -67,6 +68,10 @@ func TestWhoeverHasLeftWaitsNoLonger(t *testing.T) {
 		if release, err = l.Take(ctx, 1); err != nil {
 			t.Errorf("a free key is refused with %v", err)
 			return
+		}
+		synctest.Wait()
+		if _, err = l.Take(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a key is handed out before whoever left gave it back: %v", err)
 		}
 		release()
 	})
