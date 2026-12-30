@@ -823,11 +823,17 @@ test("Review changes past a failed test asks first, and the save asks no more", 
 //
 // Mutation: read no product's name, and `jira` finds nothing.
 test("a search of the catalogue finds its servers and the store's integrations", async () => {
-  const listed = (name: string, title: string, summary: string, products: string[]) => ({
+  const listed = (
+    name: string,
+    title: string,
+    category: string,
+    summary: string,
+    products: string[],
+  ) => ({
     name,
     title,
     summary,
-    category: "code",
+    category,
     publisher: "crewlet",
     logo: "",
     readme: "",
@@ -843,8 +849,8 @@ test("a search of the catalogue finds its servers and the store's integrations",
           problem: "",
           read_at: null,
           modules: [
-            listed("acme_forge", "Acme Forge", "Code and pull requests", []),
-            listed("acme_suite", "Acme Suite", "Work and pages", ["Jira"]),
+            listed("acme_forge", "Acme Forge", "code", "Code and pull requests", []),
+            listed("acme_suite", "Acme Suite", "work", "Work and pages", ["Jira"]),
           ],
         },
         200,

@@ -192,7 +192,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
 	}
-	if _, err := registry.ParseReference(from); err != nil {
+	if _, err := registry.ParsePinned(from); err != nil {
 		return offer, fmt.Errorf("there is no file %s here, and as an address %w", from, err)
 	}
 	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from, "as": as}, &offer)

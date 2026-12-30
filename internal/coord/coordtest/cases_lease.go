@@ -10,23 +10,22 @@ import (
 // monotonic for the resource's LIFETIME, a lapsed lease is re-acquired rather
 // than renewed, and owner names a process incarnation.
 var leaseCases = []testCase{
-	{"acquire_unclaimed_starts_at_epoch_one", func(h *harness) {
+	{"a_first_claim_mints_an_epoch_above_none", func(h *harness) {
+		// Zero is a write under no lease, which no fence holds back.
 		lease := h.claim("seat:ceo", coord.AcquireOptions{Owner: "node-a", TTL: LongTTL})
-		if lease.Epoch != 1 {
-			h.t.Fatalf("first claim minted epoch %d, want 1", lease.Epoch)
+		if lease.Epoch <= 0 {
+			h.t.Fatalf("first claim minted epoch %d, want one above zero", lease.Epoch)
 		}
 	}},
 
 	{"epochs_are_per_resource", func(h *harness) {
-		// The counter fences writes on ONE resource. Sharing it across
-		// resources would make every seat claim in the fleet advance
-		// every other seat's token, so a node that renewed nothing
-		// would still see its own epoch age out from under it.
+		// The counter fences writes on ONE resource: another's claims
+		// leave this holder's token as it was, or a node that lost
+		// nothing would see its own epoch age out from under it.
 		ceo := h.claim("seat:ceo", coord.AcquireOptions{Owner: "node-a", TTL: LongTTL})
-		cto := h.claim("seat:cto", coord.AcquireOptions{Owner: "node-b", TTL: LongTTL})
-		if ceo.Epoch != 1 || cto.Epoch != 1 {
-			h.t.Fatalf("epochs %d/%d, want each resource to start its own counter at 1",
-				ceo.Epoch, cto.Epoch)
+		h.claim("seat:cto", coord.AcquireOptions{Owner: "node-b", TTL: LongTTL})
+		if ok := h.renew("seat:ceo", "node-a", ceo.Epoch, LongTTL); !ok {
+			h.t.Fatalf("the holder of seat:ceo at epoch %d no longer holds it once seat:cto was claimed", ceo.Epoch)
 		}
 	}},
 

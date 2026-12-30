@@ -69,6 +69,7 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
+import { UpdateNote } from "./store/UpdateNote.tsx";
 import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
@@ -227,7 +228,7 @@ export function AppPane({
   // for a pass at work is over once a later check stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
-  const access = useAccess(tool.configured ? tool.entry.key : null);
+  const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
@@ -418,6 +419,7 @@ export function AppPane({
   return (
     <>
       {header}
+      <UpdateNote installed={model.modules.data?.modules.find((m) => m.name === module?.name)} />
       {another && module && (
         <AnotherDialog
           to={{ module: module.name }}

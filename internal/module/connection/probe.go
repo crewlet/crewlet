@@ -206,9 +206,8 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 			return setup.Verdict{}, fault
 		}
 		if agent != "" {
-			member := ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(who.want)}
-			all, no := asker.Accounts(ctx, []ask.Member{member})
-			return c.triedAs(all[agent], no, who.want)
+			seen, no := asker.Account(ctx, ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(who.want)})
+			return c.triedAs(agent, seen, no, value, read)
 		}
 		return c.tried(asker.Company(ctx, nil))
 	}
