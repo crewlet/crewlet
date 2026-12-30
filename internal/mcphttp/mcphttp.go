@@ -574,6 +574,10 @@ func (r *Relay) renew(ctx context.Context, was string) error {
 			if errors.Is(context.Cause(ctx), errUnbegun) {
 				return errUnbegun
 			}
+			var no refusal
+			if errors.As(err, &no) { // told to nobody here, so the call it is for still needs its answer
+				return unrenewed{refusal{status: no.status}}
+			}
 			return err
 		}
 	}
@@ -597,6 +601,20 @@ type refusal struct {
 func (e refusal) Error() string {
 	return "it answered " + strings.TrimSpace(strconv.Itoa(e.status)+" "+http.StatusText(e.status))
 }
+
+// unrenewed is a server's no to a session begun again, which the harness has not heard.
+type unrenewed struct{ no refusal }
+
+func (e unrenewed) Error() string {
+	const why = "it ended the session and refused to begin another"
+	if e.no.status/100 == 2 {
+		return why // an error of its own under a status that says nothing of it
+	}
+	return why + ": " + e.no.Error()
+}
+
+// Unwrap is the refusal, for its status.
+func (e unrenewed) Unwrap() error { return e.no }
 
 // handshake is how long a session may take to begin again: what Codex and Kimi
 // Code give one they begin themselves (measured on 0.180.0 and 2.11.1).

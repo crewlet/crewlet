@@ -1047,6 +1047,101 @@ func TestAForgottenSessionIsBegunAgain(t *testing.T) {
 	}
 }
 
+// A SERVER THAT REFUSES TO BEGIN THE SESSION AGAIN leaves each call that needed it, and
+// each that waited behind it, with one answer, which says so without the server's own
+// words, meant for the beginning. The next call begins it anew.
+//
+// Mutation: take what the beginning was refused with for the call's answer.
+func TestACallWhoseNewSessionIsRefusedIsAnswered(t *testing.T) {
+	const why = `{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"no, ` + madeUp + `"}}`
+	for name, c := range map[string]struct {
+		status     int
+		body, said string
+	}{
+		"by its status":            {http.StatusServiceUnavailable, "", ": it answered 503 Service Unavailable"},
+		"with an error":            {http.StatusBadRequest, why, ": it answered 400 Bad Request"},
+		"with an error, no id":     {http.StatusUnauthorized, strings.Replace(why, `"id":1,`, "", 1), ": it answered 401 Unauthorized"},
+		"with an error for answer": {http.StatusOK, why, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var heard bytes.Buffer
+				var mu sync.Mutex
+				begun, up, refuse := 0, false, make(chan struct{})
+				relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com"}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
+					var a struct {
+						Method string
+						ID     json.RawMessage
+					}
+					if q.Body != nil {
+						_ = json.NewDecoder(q.Body).Decode(&a)
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					if a.Method == "initialize" {
+						if begun++; begun == 2 { // until both calls wait
+							mu.Unlock()
+							<-refuse
+							mu.Lock()
+						}
+					}
+					status, text := http.StatusAccepted, ""
+					switch in := q.Header.Get("Mcp-Session-Id"); {
+					case q.Method == http.MethodGet:
+						status = http.StatusMethodNotAllowed
+					case a.Method == "initialize" && begun > 1 && !up:
+						status, text = c.status, c.body
+					case a.Method == "initialize":
+						status, text = http.StatusOK, agreed
+					case a.Method == "tools/call" && in == "s-1":
+						status = http.StatusNotFound
+					case a.Method == "tools/call":
+						status, text = http.StatusOK, `{"jsonrpc":"2.0","id":`+string(a.ID)+`,"result":{}}`
+					}
+					return &http.Response{StatusCode: status, Request: q, Body: io.NopCloser(strings.NewReader(text)),
+						Header: http.Header{"Content-Type": {"application/json"}, "Mcp-Session-Id": {fmt.Sprintf("s-%d", begun)}}}, nil
+				})}, func(mcphttp.Outcome) {})
+				in, out := io.Pipe()
+				done := make(chan error, 1)
+				go func() { done <- relay.Run(t.Context(), in, &heard) }()
+				say := func(line string) string {
+					heard.Reset()
+					_, _ = io.WriteString(out, line+"\n")
+					synctest.Wait()
+					return heard.String()
+				}
+				say(hello)
+				say(ready)
+				say(`{"jsonrpc":"2.0","id":5,"method":"tools/call"}`)
+				if got := say(`{"jsonrpc":"2.0","id":6,"method":"tools/call"}`); got != "" {
+					t.Errorf("heard %q before the server refused", got)
+				}
+				close(refuse)
+				synctest.Wait()
+				got := heard.String()
+				for _, id := range []string{"5", "6"} {
+					if strings.Count(got, `"id":`+id+`,"error"`) != 1 {
+						t.Errorf("call %s has not one answer: heard\n%s", id, got)
+					}
+				}
+				if strings.Count(got, "\n") != 2 || strings.Count(got, "refused to begin another"+c.said+`"`) != 2 || strings.Contains(got, madeUp) {
+					t.Errorf("heard\n%s\nwanted twice that no other session was begun%s", got, c.said)
+				}
+				mu.Lock()
+				up = true
+				mu.Unlock()
+				if got = say(`{"jsonrpc":"2.0","id":7,"method":"tools/call"}`); !strings.Contains(got, `"id":7,"result"`) {
+					t.Errorf("the next call heard %q, wanted its answer", got)
+				}
+				_ = out.Close()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+		})
+	}
+}
+
 // HOW A START WENT is told by its kind, and the harness hears an error for
 // each, with no value of the company's in it.
 func TestAStartThatFailsIsTold(t *testing.T) {
