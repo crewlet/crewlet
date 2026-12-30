@@ -30,7 +30,7 @@ import {
   PrincipalAvatar,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";

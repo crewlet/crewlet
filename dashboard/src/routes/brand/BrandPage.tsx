@@ -63,7 +63,8 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
-import { KeyedRefused, Refused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   EllipsisGlyph,
   ExternalLinkGlyph,

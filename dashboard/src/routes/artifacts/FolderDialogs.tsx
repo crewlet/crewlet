@@ -22,7 +22,8 @@
 import { useState } from "react";
 import { ArtifactAccessGlyph, Button, ChoiceList, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused, Refused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useNavigator } from "~/app/router.tsx";
 import { artifactFolderPath } from "~/app/routes.ts";

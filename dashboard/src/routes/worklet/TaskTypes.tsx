@@ -24,7 +24,7 @@ import { Button, Callout, FormField, Input, Tag, useToast } from "@crewlethq/ui"
 import { PlusGlyph, SlidersVerticalGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { needsWords } from "~/lib/access.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { useConnection } from "~/lib/store-hooks.ts";

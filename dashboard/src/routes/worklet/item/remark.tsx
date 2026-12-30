@@ -28,7 +28,7 @@
 import { useState, type ReactNode } from "react";
 import { Button, Composer, Text, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { PencilGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { ownsRemark, useViewer } from "~/lib/viewer.ts";

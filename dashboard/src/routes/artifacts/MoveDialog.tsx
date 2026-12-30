@@ -46,7 +46,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, Combobox, useToast, type ComboboxOption } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused, Refused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   FolderGlyph,
   FolderPlusGlyph,

@@ -38,7 +38,7 @@ import {
   type ComboboxOption,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import {
   FolderInputGlyph,
   HashGlyph,

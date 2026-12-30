@@ -32,7 +32,7 @@ import {
 } from "@crewlethq/ui";
 import { FormRefused } from "~/components/FormRefused.tsx";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { PencilGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";

@@ -48,7 +48,7 @@ import {
   type DataGridColumn,
 } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
-import { KeyedRefused } from "./Refused.tsx";
+import { KeyedRefused } from "./KeyedRefused.tsx";
 import { FormRefused, useMarkedFields } from "./FormRefused.tsx";
 import { BanGlyph, KeyGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 

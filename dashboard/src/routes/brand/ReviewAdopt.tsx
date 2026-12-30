@@ -13,7 +13,7 @@
 import { useMemo } from "react";
 import { Skeleton, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { adoptBrand } from "~/lib/brand/api.ts";

@@ -11,7 +11,7 @@
 import { useState } from "react";
 import { Button, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { KeyedRefused } from "~/components/Refused.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { useKeyedGesture, type KeyedRequest } from "~/lib/keyedWrite.ts";
 
 export function RenameDialog({

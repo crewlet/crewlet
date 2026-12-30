@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { KeyedRefused, Refused } from "./Refused.tsx";
+import { KeyedRefused } from "./KeyedRefused.tsx";
+import { Refused } from "./Refused.tsx";
 import { ConfigRefused } from "./ConfigRefused.tsx";
 
 afterEach(cleanup);
