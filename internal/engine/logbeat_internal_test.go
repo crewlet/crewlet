@@ -179,7 +179,7 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 			t.Errorf("whom %s evicted is unread in the report: %v, want %v", d.Domain, d.EvictionsUnreadable, want)
 		}
 	}
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
