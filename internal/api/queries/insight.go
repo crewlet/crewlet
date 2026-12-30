@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -167,7 +168,7 @@ func (s Sources) attemptsOf(ctx context.Context, id string,
 		At:        at,
 	})
 	if err != nil {
-		log.WarnContext(ctx, "turn_attempts_unavailable", "turn", id,
+		log.Log(ctx, logging.UnreadLevel(ctx), "turn_attempts_unavailable", "turn", id,
 			"work_key", key, "error", err)
 		return key, []store.Turn{}
 	}

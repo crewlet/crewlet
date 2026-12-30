@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -434,7 +435,7 @@ func (s Sources) audienceOf(ctx context.Context, asked string) (string, error) {
 	case err != nil:
 		// THE DIRECTORY'S OWN WORDS GO TO THE LOG: they name the seat a
 		// login is bound to, and this error is what a caller is answered.
-		log.WarnContext(ctx, "queries_audience_undecidable", "name", asked,
+		log.Log(ctx, logging.UnreadLevel(ctx), "queries_audience_undecidable", "name", asked,
 			"error", err.Error())
 		return "", fmt.Errorf("%w: this node cannot say whose record %q is yet",
 			ErrUnavailable, asked)

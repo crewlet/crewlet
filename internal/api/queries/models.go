@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -573,7 +574,7 @@ func (s Sources) modelUsage(ctx context.Context) map[string]ModelUsage {
 	if err != nil {
 		// A usage read that failed is no reason to withhold every model's
 		// condition: the rest of the answer stands and usage reads empty.
-		log.WarnContext(ctx, "llm_entries_usage_unread", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "llm_entries_usage_unread", "error", err)
 		return out
 	}
 	for _, row := range rollup.ByProvider {

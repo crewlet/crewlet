@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -113,7 +114,7 @@ func (s Sources) lookServers(ctx context.Context, findings []advisor.Lookable) [
 	}
 	leases, err := s.Coord.ListLive(ctx, coord.ClassNode)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_look_servers_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_look_servers_unread", "error", err.Error())
 	}
 	for _, lease := range leases {
 		if id := nameIn(coord.ClassNode, lease.Resource); !slices.Contains(ids, id) {
