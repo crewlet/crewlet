@@ -135,9 +135,9 @@ type Answer struct {
 	Options []Options `json:"options"`
 
 	// OptionsPending is that the app has not said yet what it offers, and is
-	// being asked: [Answer.Options] are what was last read, or what stands
-	// without the app, and a later read has its answer.
-	OptionsPending bool `json:"options_pending,omitempty"`
+	// being asked now: [Answer.Options] are what was last read, or hold nothing
+	// of the app's, and a later read has its answer.
+	OptionsPending bool `json:"options_pending"`
 
 	Seats []SeatAnswer `json:"seats"`
 }

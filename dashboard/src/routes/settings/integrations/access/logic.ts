@@ -43,6 +43,8 @@ export interface Lane extends AccessOptions {
   key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
+  /** The app is being asked what it offers now. */
+  reading?: boolean;
 }
 
 /** What the next sync does with what an agent that is off was signed in with ([AccessOptions.signed_in]). */
@@ -61,7 +63,14 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
     // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
     name: laneWords({ ...o, key: o.lane }).name || answer.name,
     levels: o.levels ?? [],
+    reading: answer.options_pending,
   }));
+}
+
+/** Why a lane that has roles offers none to choose from, or null where it offers some. */
+export function levelsUnread(lane: Lane): string | null {
+  if (!lane.levelled || lane.levels.length > 0 || lane.permissions) return null;
+  return lane.reading ? "Reading the roles" : "Crewlet could not read the roles";
 }
 
 /** The menu heading over a lane's levels: where the list was read from. */
@@ -475,7 +484,10 @@ export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeU
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
   const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
-  if (!lane.scope_live) return { words: `Crewlet could not read your ${noun}` };
+  if (!lane.scope_live)
+    return {
+      words: lane.reading ? `Reading your ${noun}` : `Crewlet could not read your ${noun}`,
+    };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
   const link = words?.noneLink;
   return link

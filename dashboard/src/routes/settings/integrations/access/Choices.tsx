@@ -28,6 +28,7 @@ import {
   goneWords,
   levelName,
   levelsHeading,
+  levelsUnread,
   permissionCount,
   permissionWords,
   scopeLabel,
@@ -42,6 +43,7 @@ import { laneWords } from "./words.ts";
 export function hasChoices(lane: Lane): boolean {
   return (
     (choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions !== undefined)) ||
+    levelsUnread(lane) !== null ||
     Boolean(lane.scoped && laneWords(lane).scope) ||
     lane.grants !== undefined
   );
@@ -179,11 +181,14 @@ export function AccessChoices({
   const held = want.scope ?? [];
   const gone = goneWords(lane, held);
   const items: [string, ReactNode][] = [];
-  if (!scopeOnly && choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions))
+  const unread = levelsUnread(lane);
+  if (!scopeOnly && choosesAccess(lane) && (lane.levels.length > 0 || lane.permissions || unread))
     items.push([
       "Access",
       <span key="access" id={choiceId("level")} className="agent-access-choice">
-        {readOnly || lane.levels.length === 0 ? (
+        {unread ? (
+          <span className="agent-access-quiet">{unread}</span>
+        ) : readOnly || lane.levels.length === 0 ? (
           <AccessHeld lane={lane} want={want} />
         ) : (
           <Select

@@ -40,6 +40,7 @@ import {
   sameDesired,
   scopeChoices,
   scopeUnavailable,
+  levelsUnread,
   scopeWords,
   statusOf,
   takesAccessAway,
@@ -493,7 +494,19 @@ test("an empty server list links to adding one, only once the list was read", ()
   expect(scopeUnavailable({ ...none, scope_live: false }, [])).toEqual({
     words: "Crewlet could not read your servers",
   });
+  expect(scopeUnavailable({ ...none, scope_live: false, reading: true }, [])).toEqual({
+    words: "Reading your servers",
+  });
   expect(scopeUnavailable(SSH_LANE, [])).toBeNull();
+});
+
+// ROLES THE APP HOLDS AND HAS NOT SAID are said to be read, or unread, never left out.
+test("a lane whose roles are not read says so", () => {
+  const unread: Lane = { ...SSH_LANE, levelled: true, levels: [], permissions: undefined };
+  expect(levelsUnread({ ...unread, reading: true })).toBe("Reading the roles");
+  expect(levelsUnread(unread)).toBe("Crewlet could not read the roles");
+  expect(levelsUnread({ ...unread, levelled: false })).toBeNull();
+  expect(levelsUnread(SSH_LANE)).toBeNull();
 });
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader

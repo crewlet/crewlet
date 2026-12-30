@@ -132,28 +132,39 @@ roles: [{name: Ada}]
 	}
 }
 
-// THE AGENTS TAB DOES NOT WAIT FOR WHAT THE APP OFFERS: it answers with the agents at once, saying
-// the offer is still being read, and a later read has it. Another revision shows what was last
-// read while it is read again. Whatever judges a change waits.
+// THE AGENTS TAB DOES NOT WAIT FOR WHAT THE APP OFFERS: it answers with the agents at once and says
+// the offer is being read, while one read of the connection runs for every tab. A read that ends
+// without an answer ends that word. Once read, a later tab has it without waiting, and another
+// revision shows it while it is read again.
 //
-// Mutation: read the offer as a write does, and the first answer is not pending; show only this
-// revision's, and the next one has no levels.
+// Mutation: read the offer as a write does, and the first answer waits; start a read for each
+// asking, and the app is asked twice; show only this revision's, and the next one has no levels.
 func TestTheAgentsTabDoesNotWaitForWhatTheAppOffers(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	var gate atomic.Pointer[chan struct{}]
+	var (
+		asked atomic.Int32
+		gate  atomic.Pointer[chan struct{}]
+		fails atomic.Bool
+	)
 	closed := func() chan struct{} {
 		c := make(chan struct{})
 		gate.Store(&c)
 		return c
 	}
 	release := closed()
+	fails.Store(true)
 	(&standInHost{Program: asktest.Program{"options": func(ctx context.Context, _ asktest.Question) (any, error) {
+		asked.Add(1)
 		select {
 		case <-*gate.Load():
 		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return map[string]any{}, ctx.Err()
+		if fails.Load() {
+			return nil, errors.New("the robots do not answer")
+		}
+		return map[string]any{}, nil
 	}}}).on(e)
 	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
 roles: [{name: Ada}]
@@ -168,13 +179,27 @@ roles: [{name: Ada}]
 		}
 		return answer
 	}
-	if got := tab("rev-1"); !got.OptionsPending || len(got.Options[0].Levels) != 0 {
-		t.Errorf("with the app silent the offer is pending %t with %d levels", got.OptionsPending, len(got.Options[0].Levels))
+	for _, which := range []string{"a first tab", "a second beside it"} {
+		if got := tab("rev-1"); !got.OptionsPending || len(got.Options[0].Levels) != 0 {
+			t.Errorf("%s with the app silent: pending %t with %d levels", which, got.OptionsPending, len(got.Options[0].Levels))
+		}
+	}
+	eventually(t, "the app is asked", func() bool { return asked.Load() > 0 })
+	if got := asked.Load(); got != 1 {
+		t.Errorf("two tabs asked the app %d times, want one read", got)
 	}
 	close(release)
-	eventually(t, "the tab has what the app offers", func() bool { return !tab("rev-1").OptionsPending })
-	if got := tab("rev-1"); len(got.Options[0].Levels) != 3 {
-		t.Errorf("once the app answered it offers %+v", got.Options)
+	eventually(t, "the read that failed ends the word", func() bool { return !tab("rev-1").OptionsPending })
+	if got := tab("rev-1"); len(got.Options[0].Levels) != 0 {
+		t.Errorf("unread, it offers %+v", got.Options)
+	}
+
+	fails.Store(false)
+	eventually(t, "a later tab's read has what the app offers", func() bool { return len(tab("rev-1").Options[0].Levels) == 3 })
+	before := asked.Load()
+	if got := tab("rev-1"); got.OptionsPending || len(got.Options[0].Levels) != 3 || asked.Load() != before {
+		t.Errorf("read once, the next tab is pending %t with %d levels, the app asked again %t",
+			got.OptionsPending, len(got.Options[0].Levels), asked.Load() != before)
 	}
 	release = closed()
 	if got := tab("rev-2"); !got.OptionsPending || len(got.Options[0].Levels) != 3 {
