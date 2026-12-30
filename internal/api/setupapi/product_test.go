@@ -133,7 +133,8 @@ func TestWhatProductsRestOnStays(t *testing.T) {
 		res := s.do(t, http.MethodDelete, "/setup/integrations/suite", body, nil)
 		said := decode(t, res)
 		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "Acme Suite can't be disconnected") ||
-			!strings.Contains(fmt.Sprint(said["detail"]), "Acme Ads") || !strings.Contains(fmt.Sprint(said["hint"]), `"suite_ads"`) {
+			!strings.Contains(fmt.Sprint(said["detail"]), "Acme Ads") || !strings.Contains(fmt.Sprint(said["hint"]), "Acme Ads") ||
+			strings.Contains(fmt.Sprint(said["hint"]), "suite_ads") {
 			t.Errorf("a disconnect with %q answered %d: %s", body, res.Code, res.Body)
 		}
 		if row := s.status.states["suite"]; row.TearingDown() || s.block(t, "suite") == nil {
