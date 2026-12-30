@@ -32,10 +32,13 @@ type pendingEntry struct {
 // commit counts p, the transcript's next entry, and keeps it on the page where
 // the page holds it, answering errTranscriptPage, the cut said, once the page
 // is full. THE FIRST ENTRY OF A PAGE IS ALWAYS KEPT: one entry is bounded on its
-// own, and a page that could not hold it would be a page no read gets past.
+// own, and a page that could not hold it would be a page no read gets past. A
+// call goes onto it as a record keeps one ([transcriptBuilder.recorded]), here
+// where every harness's reader has named its tool.
 func (b *transcriptBuilder) commit(p pendingEntry) error {
 	ordinal := b.seen
 	b.seen++
+	p = b.recorded(p)
 	switch {
 	case ordinal < b.from:
 		return nil

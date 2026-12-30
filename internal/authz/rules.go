@@ -541,11 +541,11 @@ const (
 	// ActionSSHRead runs an allowlisted read command on one of the agent's SSH
 	// hosts (the server's gate holds the allowlist); an agent's alone by its
 	// SSH grant, in its own run.
-	ActionSSHRead Action = "ssh_read"
+	ActionSSHRead Action = toolname.SSHRead
 	// ActionSSHOperate asks to run any command on an SSH host, held for a
 	// person's approval every time (ADR-0077); an agent's alone by its operate
 	// grant, in its own run.
-	ActionSSHOperate Action = "ssh_operate"
+	ActionSSHOperate Action = toolname.SSHOperate
 	// ActionReviewDelegated answers a request delegated to an agent seat:
 	// allow, escalate or deny (ADR-0125). A delegate's alone, by the grant an
 	// enabled delegated-decisions rule gives it, in its own run.

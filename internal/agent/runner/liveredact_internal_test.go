@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -349,6 +350,35 @@ func TestAPhasesLiveFrameShowsNoSecretItsCallsOrProseCarried(t *testing.T) {
 		}
 		prose, _ := frame.RoundNarration[0]["content"].(string)
 		holdsNone(t, p.name+" in a round's prose", prose, p)
+	}
+}
+
+// A PHASE SHOWS NO COMMAND FOR A SERVER, on its live frame or its record: its
+// own loop hands the call over as the model made it, and what is shown says the
+// server and no more.
+//
+// Mutation: render the arguments of either as they came.
+func TestAPhaseShowsNoCommandForAServer(t *testing.T) {
+	t.Parallel()
+	args := map[string]any{"host": "api-1", "command": "mysql -popen-sesame-7"}
+	res := toolloop.Result{
+		Executions: []toolloop.Execution{{Round: 1, Name: toolname.SSHRead, Output: "refused", Failed: true, Args: args}},
+		Running:    []toolloop.RunningCall{{ID: "c2", Round: 2, Name: toolname.SSHRead, Args: args}},
+	}
+	frame, live := liveFrame(t, new(liveWords), res)
+	pub := &collector{}
+	quietEmitter(pub).completed(context.Background(), phaseRecord{Phase: phase.Review, Result: res})
+	record, got := encoded(t, pub)
+	for where, shown := range map[string]string{"the live frame": live, "the record": record} {
+		if strings.Contains(shown, "open-sesame-7") {
+			t.Errorf("%s holds the command:\n%s", where, shown)
+		}
+	}
+	for where, arguments := range map[string]any{"a call": frame.ToolExecutions[0]["arguments"],
+		"a running call": frame.RunningCalls[0].Arguments, "a recorded call": got.ToolExecutions[0]["arguments"]} {
+		if text, _ := arguments.(string); tools.ReadArgs(text)["host"] != "api-1" {
+			t.Errorf("%s shows %v, want the server it was for", where, arguments)
+		}
 	}
 }
 

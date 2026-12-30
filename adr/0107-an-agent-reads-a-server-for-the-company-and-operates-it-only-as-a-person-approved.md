@@ -20,6 +20,11 @@
   - `internal/engine.TestTurningSSHOffStopsIssuanceAtOnce`
   - `internal/ssh.TestAHeldOperateCallApprovedOnceRunsOnce`
   - `internal/ssh.TestNoOperateMaterialReachesABox`
+  - `internal/agent/builtin.TestNoRecordOfATurnHoldsACommandForAServer`
+  - `internal/agent/builtin.TestEveryToolThatTakesACommandLeavesItOutOfItsRecord`
+  - `internal/api/mcpbridge.TestARunsLogHoldsNoCommandForAServer`
+  - `internal/sandbox/executor.TestARunsTranscriptHoldsNoCommandForAServer`
+  - `internal/sandbox/executor.TestAKeptSessionReadBackShowsNoCommandForAServer`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -64,6 +69,16 @@ call's recorded result keep its size and digest alone. The seat's own kept
 session transcript holds what the agent read, since it is the agent's working
 memory; it is readable only by administrators and the seat's lead, and that is
 accepted.
+
+**A command's text is kept by the servers' audit alone.** A credential typed
+into one stands in it, and a turn, a run and a session are read by more people
+than the audit is. So every record of a call to a tool for a server leaves the
+command and its standard input out, whatever their size and before anything is
+written: it keeps the server, an operate command's reason and how the call
+ended, and no digest, which would confirm a guess (`internal/kept`). A session
+read back is shown so too, while the harness's own file keeps the call for the
+run that goes on from it. What an agent writes of a command in its own words is
+its prose, and stays.
 
 ## Why the obvious alternative is wrong
 

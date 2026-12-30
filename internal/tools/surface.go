@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
@@ -703,9 +704,16 @@ func invokedOutcome(failed bool) string {
 	return "ok"
 }
 
+// record lists c, its arguments as a record keeps them ([kept.Arguments]).
 func (s *Surface) record(c Call) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recordLocked(c)
+}
+
+// recordLocked is [Surface.record], under mu.
+func (s *Surface) recordLocked(c Call) {
+	c.Args = kept.Arguments(c.Name, c.Args)
 	s.called = append(s.called, c)
 }
 

@@ -10584,7 +10584,9 @@ by a string marker such as `(1.0 MiB not kept on the run's record, digest
 was not kept. `args_bytes` and `output_bytes` are set only on such a call, to
 the size in bytes of the whole arguments and the whole output, and absent where
 the log keeps the call whole: decide "partly kept" by them, never by
-reading a marker. `args` and `output` are served redacted, the log itself kept
+reading a marker. A [command for a server](../integrations/ssh.md#the-agents-tools)
+is kept on no log at any size: its value is `(not kept on this record)`, with no
+`args_bytes`. `args` and `output` are served redacted, the log itself kept
 as the run's harness was handed it: `args` value by value, still one JSON
 object, `args_bytes` still the logged arguments' whole size, and an output the
 log cut as the redaction of its opening's complete lines, its `output_bytes`
