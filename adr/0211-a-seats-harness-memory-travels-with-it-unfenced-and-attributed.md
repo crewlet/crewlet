@@ -159,6 +159,10 @@
   - `internal/sandbox/executor.TestAConfigurationFileWithASecretIsLeftOutWhole`
   - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
   - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
+  - `internal/executorkeep.TestASeatsNotesKeepRoomInItsSet`
+  - `internal/executordomain.TestASkillIsKeptWholeOrNotAtAll`
+  - `internal/sandbox/executor.TestASkillARunLinkedInIsTakenAsItsFiles`
+  - `internal/sandbox/executor.TestALinkedSkillIsReadOnlyWhereItCanBeTheSeats`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -437,7 +441,8 @@ those are judged together:
   keeps the line it was stored with, never the turn's.
 - **A skill is one entry.** Where another change met any file of it, one the
   turn left alone included, all of it stands as stored: one run's `SKILL.md`
-  beside another's script is a skill neither wrote.
+  beside another's script is a skill neither wrote. So it does where the set has
+  room for some of its files alone.
 
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the
@@ -730,7 +735,15 @@ of the machine.
 the seat's files are there. So one that is a link, or holds more than a launch
 lists, is left alone and named, where any other shared directory fails the launch
 or costs the box; no file of it that was not kept holds back what the turn
-removed; and its files take half of the set at most, after the notes and skills.
+removed; and its files take half of the set at most, or three quarters with the
+seat's skills, so what one command installs leaves the notes their room.
+
+**A skill a run linked in is taken as the files behind the link.** An installer
+keeps a skill once and links it into each harness's folder, so to pass a link over
+is to lose what the run installed. Only a take reads through one, and only where it
+leads to files that may be the seat's: not into a repository's checkout, out of the
+home, or to a harness's own files. A stored file has no link, so every later box has
+the skill as a directory.
 
 **A file with a secret in it is kept nowhere**, where a note is kept redacted. A
 script or a definition with a word missing fails in every later run.
@@ -741,5 +754,7 @@ script or a definition with a word missing fails in every later run.
   of a seat overlap, and the second would put back what the first removed.
 - **Carrying what a program fetched there.** One `node_modules` holds more files
   than a set does, and the program fetches it again.
+- **Keeping an installer's directory and its links as they are.** A link is a path
+  of one box, and the installer's directory is shared by every harness in it.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
