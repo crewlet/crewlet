@@ -64,6 +64,11 @@ const (
 	// FindingIdentityFailed is a seat whose account could not be created.
 	FindingIdentityFailed FindingKind = "identity_failed"
 
+	// FindingIdentityPending is a seat's account that a pass could not look at
+	// or bring in line, for a fault that nobody was asked to put right: the
+	// engine tries again.
+	FindingIdentityPending FindingKind = "identity_pending"
+
 	// FindingUnknownTier is an access tier the company document names that
 	// this third-party app does not have. The engine falls back to the default tier,
 	// so the seat under-grants rather than stopping, and the typo is
@@ -149,6 +154,10 @@ func (f FindingKind) severity() int {
 		return 6
 	case FindingGrantShort:
 		return 7
+	case FindingIdentityPending:
+		// BENEATH WHAT A PERSON OWES, unlike the engine's other work: it is
+		// another seat's, so it settles nothing of what they were asked for.
+		return 8
 	case FindingCredentialExpiring:
 		// THE FIRST ADVISORY, and the reason is the whole comment above:
 		// its verdict is ready, so anything it outranks is a problem it
@@ -156,31 +165,31 @@ func (f FindingKind) severity() int {
 		// a kind this build cannot read. First among the notes because it
 		// is the only one with a date on it: the others are loose ends,
 		// and this one becomes an outage if nobody reads it.
-		return 9
+		return 10
 	case FindingDeliveriesMissed:
 		// Beneath the expiring credential and above every other note:
 		// events may already be lost, and switched-off events stay off
 		// until a person acts.
-		return 10
+		return 11
 	case FindingGrantExcess:
 		// Beneath the missed deliveries: a spare permission is a note
 		// that stays a note.
-		return 11
+		return 12
 	case FindingLevelUnavailable:
 		// Beneath the excess grant: a level nobody holds is a choice a
 		// person cannot make yet, not access anybody has.
-		return 12
+		return 13
 	case FindingRegistrationOrphaned:
 		// Beneath the unavailable level. Each reports ready; this one is
 		// the more purely informational, because what it names is still
 		// working.
-		return 13
+		return 14
 	case FindingCoveragePartial:
 		// LAST OF ALL, because it is the only one naming nothing wrong.
 		// The ones above it are loose ends somebody may want to tidy; this
 		// is a decision already taken, reported so a reader does not have
 		// to infer it from silence. Anything else present outranks it.
-		return 14
+		return 15
 	default:
 		// A kind this build does not know, ranked ABOVE the advisory and
 		// below every real problem. A peer on a newer build can write one
@@ -188,7 +197,7 @@ func (f FindingKind) severity() int {
 		// ranking it worst would let an older node report a healthy
 		// company as broken, and ranking it below the advisory would let
 		// one spare permission hide a finding this binary cannot read.
-		return 8
+		return 9
 	}
 }
 
@@ -226,7 +235,7 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		return PhaseAwaitingAdmin, ActorAdmin
 	case FindingIngressBlocked:
 		return PhaseDegraded, ActorAdmin
-	case FindingIngressPending:
+	case FindingIngressPending, FindingIdentityPending:
 		return PhaseActivating, ActorEngine
 	case FindingIdentityFailed:
 		return PhaseDegraded, ActorAdmin
@@ -295,6 +304,8 @@ func (f FindingKind) sentence(subject string) string {
 		return "still pointing the third-party app at this engine" + about
 	case FindingIdentityFailed:
 		return "an agent identity could not be created" + about
+	case FindingIdentityPending:
+		return "still bringing an agent's account in line" + about
 	case FindingUnknownTier:
 		return "the company names an access tier this third-party app does not have" + about
 	case FindingGrantShort:

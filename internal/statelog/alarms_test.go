@@ -492,6 +492,14 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyRefill: "not refilled: member node-c is away"},
 			`lacks 69 that node-b holds, for 7m; held whole by "node-b" and "node-d"; not refilled: member node-c is away`,
 		},
+		"a short copy after a power cut, where no other is proven": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "MAIL", ShortCopyMissing: 8,
+				ShortCopyMember: "node-b", ShortCopyAlike: []string{"node-b", "node-c"}, ShortCopyFor: 7 * time.Minute,
+				ShortCopyRefill: "not refilled: the volume has 100 MiB free, and a second copy beside the old one needs 1060"},
+			`MAIL lacks 8 that node-b holds, for 7m; the copies of "node-b" and "node-c" are alike, and count as whole once ` +
+				`none is short any more; not refilled: the volume has 100 MiB free`,
+		},
 		"a short copy whose stream takes no writes until a member is back": {
 			statelog.KindStreamCopyShort,
 			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
