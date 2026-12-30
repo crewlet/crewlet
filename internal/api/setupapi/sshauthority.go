@@ -1,7 +1,6 @@
 package setupapi
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,12 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 )
-
-// SealedResolver reads what one sealed name holds now, which [setup.Secrets]
-// leaves out: the fleet store's Resolve. Nothing it answers leaves the engine.
-type SealedResolver interface {
-	Resolve(ctx context.Context, name string) (string, error)
-}
 
 // keepAuthority holds a submission to the SSH authority already sealed under the
 // name it would be written to (internal/ssh, "One authority"). One asked to be
@@ -47,7 +40,7 @@ func (s *Service) keepAuthority(w http.ResponseWriter, r *http.Request, kind int
 			// The writer refuses the same submission with the same error.
 			continue
 		}
-		held, err := s.sealed(r.Context(), name)
+		held, err := s.secrets.Resolve(r.Context(), name)
 		switch {
 		case errors.Is(err, secrets.ErrNotFound):
 			continue
@@ -78,14 +71,6 @@ func (s *Service) keepAuthority(w http.ResponseWriter, r *http.Request, kind int
 		generate = slices.Delete(slices.Clone(generate), asked, asked+1)
 	}
 	return generate, true
-}
-
-func (s *Service) sealed(ctx context.Context, name string) (string, error) {
-	store, ok := s.secrets.(SealedResolver)
-	if !ok {
-		return "", errors.New("this node's secret store can't be read")
-	}
-	return store.Resolve(ctx, name)
 }
 
 func refuseAuthority(w http.ResponseWriter, detail, hint string) {
