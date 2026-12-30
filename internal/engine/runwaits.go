@@ -276,8 +276,11 @@ func waitKey(run sandbox.PendingRun) string { return run.TurnID + "/" + run.Laun
 func (w *runWaits) due(run sandbox.PendingRun, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// ONE PAST ITS BACKSTOP HOLDS NOTHING BACK. Dropped here, since a run goes on from its
+	// wait under another job, so no read sees the one it was kept for again.
+	maps.DeleteFunc(w.delivered, func(_ string, at time.Time) bool { return now.Sub(at) >= runWaitBackstop })
 	key := waitKey(run)
-	if at, ok := w.delivered[key]; ok && now.Sub(at) < runWaitBackstop {
+	if _, delivered := w.delivered[key]; delivered {
 		return false
 	}
 	if w.delivered == nil {

@@ -1166,3 +1166,22 @@ func TestATurnWhoseEndIsNotLoggedYetIsTold(t *testing.T) {
 		t.Error("the turn the log has by then is not told")
 	}
 }
+
+// A WATCH KEEPS NOTHING OF A WAIT PAST ITS BACKSTOP: a run goes on from a wait under another
+// job, so nothing reads the one it was answered for again.
+//
+// Mutation: drop what is past its backstop only where the wait is read again, and the node
+// keeps one entry for each wait it ever answered.
+func TestAWatchKeepsNothingOfAWaitPastItsBackstop(t *testing.T) {
+	t.Parallel()
+	var w runWaits
+	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	wait := func(job string) sandbox.PendingRun { return sandbox.PendingRun{TurnID: "run-1", LaunchID: job} }
+	if !w.due(wait("job-1"), at) || w.due(wait("job-1"), at.Add(runWaitBackstop-1)) ||
+		!w.due(wait("job-1"), at.Add(runWaitBackstop)) {
+		t.Error("a wait is not answered once in each backstop")
+	}
+	if !w.due(wait("job-2"), at.Add(2*runWaitBackstop)) || len(w.delivered) != 1 {
+		t.Errorf("the watch holds %v, want the newest wait alone", w.delivered)
+	}
+}
