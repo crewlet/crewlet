@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -127,6 +130,34 @@ func TestTheEnginesConfigWriterRecordsTheActorItIsHanded(t *testing.T) {
 	if active.CreatedBy != by.Name || active.CreatedByKind != by.Kind {
 		t.Errorf("the engine's reload is recorded as (%q, %q), want (%q, %q)",
 			active.CreatedBy, active.CreatedByKind, by.Name, by.Kind)
+	}
+}
+
+// ONLY THE COMPANY'S OWN REFUSAL HOLDS A DISCONNECT: one that other writes kept overtaking is the
+// engine's to make again, and nobody is asked for anything.
+//
+// Mutation: call every failure a refusal, and a race asks a person to change a setting.
+func TestOnlyTheCompanysRefusalHoldsADisconnect(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("the store did not answer")
+	for _, tc := range []struct{ err, want error }{
+		{&configapi.RacedError{Base: "r1", Current: "r2"}, integration.ErrDisconnectUnavailable},
+		{&configapi.ValidationError{Err: errors.New("tracker.backend: nothing is connected")}, integration.ErrBlockNotRemoved},
+		{integration.ErrMoved, nil},
+		{silent, nil},
+	} {
+		got := disconnectFault(fmt.Errorf("configapi: %w", tc.err))
+		for _, class := range []error{integration.ErrDisconnectUnavailable, integration.ErrBlockNotRemoved} {
+			if is := errors.Is(got, class); is != errors.Is(tc.want, class) {
+				t.Errorf("%v is %q: %t", tc.err, class, is)
+			}
+		}
+		if !errors.Is(got, tc.err) {
+			t.Errorf("%v lost its cause: %v", tc.err, got)
+		}
+	}
+	if disconnectFault(nil) != nil {
+		t.Error("a disconnect that went through has a fault")
 	}
 }
 

@@ -3129,7 +3129,20 @@ func (w engineConfigWriter) Disconnect(ctx context.Context, kind integration.Kin
 	done, err := w.surface.Disconnect(ctx, configapi.DisconnectRequest{
 		Kind: string(kind), Summary: summary, By: by, Still: still,
 	})
-	return done.SeatsOff, err
+	return done.SeatsOff, disconnectFault(err)
+}
+
+// disconnectFault says of a disconnect's failed write whether the company's
+// settings refused it, or nobody did and the next tick makes it again.
+func disconnectFault(err error) error {
+	var raced *configapi.RacedError
+	switch {
+	case errors.As(err, &raced):
+		return fmt.Errorf("%w: %w", integration.ErrDisconnectUnavailable, err)
+	case configapi.RefusedByCompany(err):
+		return fmt.Errorf("%w: %w", integration.ErrBlockNotRemoved, err)
+	}
+	return err
 }
 
 // Reload re-activates the current document, so a pass that sealed a

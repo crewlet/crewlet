@@ -96,6 +96,20 @@ type RacedError struct {
 	Stated bool
 }
 
+// RefusedByCompany reports that err is the company's own refusal of the document a
+// write makes, which stands until somebody changes a setting. Every other failure
+// is of the write: another landed first, or a store that did not answer.
+func RefusedByCompany(err error) bool {
+	var invalid *ValidationError
+	var patch *PatchError
+	var entity *EntityError
+	var held *SeatHeldError
+	var withheld *WithheldError
+	var tooLarge *DocumentTooLargeError
+	return errors.As(err, &invalid) || errors.As(err, &patch) || errors.As(err, &entity) ||
+		errors.As(err, &held) || errors.As(err, &withheld) || errors.As(err, &tooLarge)
+}
+
 // Status is the status a [RacedError] is refused with: 412 where the request
 // stated the revision it lost in its If-Match header ([RacedError.Stated]),
 // and 409 where it stated none.

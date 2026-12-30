@@ -3024,7 +3024,9 @@ A failed teardown pass is recorded on the surface's reconcile row with
 `settings` where the company's settings refuse the revision that removes the
 block (some other rule the removal breaks, which `last_error` names by path).
 Forcing writes the same revision, so a disconnect the settings hold is moved by
-changing the setting, then disconnecting again.
+changing the setting, then disconnecting again. A revision that another write
+overtook was refused by nobody: it is made again on the newer one, and records no
+failure.
 
 **An agent's access there can't be changed meanwhile**, since the disconnect
 turns every agent off. A save of the Agents tab (its dry run too), `keep`,
