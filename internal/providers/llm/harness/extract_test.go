@@ -574,18 +574,15 @@ func TestNoOutputAtAllIsReportedAsNoOutput(t *testing.T) {
 	}
 }
 
-// A spent plan is the vendor's own sentence, and whether THIS build's profile
-// can find the answer field says nothing about whether the vendor said it.
-// Classified off the whole of stdout when no answer was located, so a drifted
-// profile still yields a real rate limit — on the terms an answer is read on:
-// the vendor's report opens what the harness printed, or the harness said the run
-// failed.
+// A drifted profile still yields a real rate limit, read where the harness speaks
+// for itself ([ownWords]): a line it printed that is no event, and an event it
+// flagged failed. And only there: the model's answer is somewhere in that stdout
+// too, so a sentinel in JSON the harness did not flag is the profile drift it
+// looks like, which still moves the chain on and sits nothing out.
 //
-// And only on those terms. A drifted profile cannot tell the model's words from
-// the vendor's either — the model's answer is somewhere in that stdout — so a
-// sentinel in a field this build does not read, on a run the harness did not report
-// failed, is the profile drift it looks like, which still moves the chain on, and
-// not a spent plan that sits the entry out.
+// Mutation: read the whole of stdout, or any line the stream's reader finds no
+// event in, and a drifted answer sits the entry out; read no such line, and the
+// bare report is drift.
 func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 	t.Parallel()
 	p, err := harnessprofile.Load("claude-code", nil)
@@ -596,9 +593,9 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 		stdout string
 		want   llm.ErrorKind
 	}{
-		// Prose where the document should be, and a document with no
-		// `result` field after it: nothing for text_paths to find.
-		"the report printed where the document should be": {
+		// Prose where an event should be, and an event with no `result`
+		// field after it: nothing for text_paths to find.
+		"the report printed where an event should be": {
 			stdout: "Usage limit reached \u00b7 resets 3pm (Europe/Berlin)\n" +
 				`{"type":"result","subtype":"error"}`,
 			want: llm.KindRateLimit,
@@ -609,6 +606,14 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 		},
 		"the sentinel in a field nothing reads, on a clean run": {
 			stdout: `{"note":"Usage limit reached \u00b7 continuing automatically"}`,
+			want:   llm.KindProfileDrift,
+		},
+		"an answer in a list of events, on a clean run": {
+			stdout: `[{"type":"result","is_error":false,"result":"Usage limit reached"}]`,
+			want:   llm.KindProfileDrift,
+		},
+		"an answer in an event over several lines, on a clean run": {
+			stdout: "{\n  \"type\": \"result\",\n  \"result\": \"Usage limit reached\"\n}",
 			want:   llm.KindProfileDrift,
 		},
 	} {
@@ -661,7 +666,7 @@ func TestAMarkerThatCarriesAResetInstantSitsTheEntryOutUntilIt(t *testing.T) {
 	reset := time.Now().Add(45 * time.Minute).Unix()
 	_, err = prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
 		Stdout: fmt.Sprintf(
-			`{"type":"result","result":"quota spent|%d"}`, reset),
+			`{"type":"result","is_error":true,"result":"quota spent|%d"}`, reset),
 	}}, "")
 	if err == nil {
 		t.Fatal("a spent plan produced a completion")

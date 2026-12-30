@@ -29,12 +29,12 @@ import (
 
 // A sit-out takes a working entry from every seat on the node, so only the
 // VENDOR'S report may start one, never the model's sentence. The classification
-// guarantees it (classifyMarkers): a sentinel counts on stderr, in a run the
-// harness reported failed, in its own failure event, or where it OPENS what a
-// clean run said, and nowhere else. A seat writing about the GitHub rate limit,
-// or a tool call carrying "Usage limit reached", is an answer. That rule makes
-// the generic, unmeasured sentinels (Copilot's "rate limit") safe to bench
-// on.
+// guarantees it (classifyMarkers): a run that answered starts none, and of one
+// that did not only what the harness itself said is read (its events, its
+// stderr, its log), so a seat writing about the GitHub rate limit, or a page
+// that spells "Usage limit reached", starts none however its run ended. That
+// rule makes the generic, unmeasured sentinels (Copilot's "rate limit") safe to
+// bench on.
 
 // The bench ends at the reset instant the vendor named ([harnessprofile.ResetReading]),
 // however far: the plan's status read ([Provider.ReadPlan]) brings it back sooner
@@ -312,10 +312,11 @@ func (p *Provider) limited(err error, until, resets time.Time, window llm.LimitW
 // RunEnd is how one of an entry's EXECUTOR runs ended, as the in-box runner
 // collected it ([Provider.RunEnded]).
 type RunEnd struct {
-	// Answer is what the run said last, Error the error it reported, and
-	// Failed whether the harness said the run failed.
-	Answer, Error string
-	Failed        bool
+	// Error is its runner's account of why the run failed, and Failed
+	// whether it did. NOT WHAT THE RUN SAID LAST: those are its model's
+	// words, and nothing of them tells how the entry's sign-in stands.
+	Error  string
+	Failed bool
 
 	// NoLimit says the run's runner read its ending as no limit, whatever
 	// its words (sandbox.Result.NoLimitExit): a limit it would classify is
@@ -324,7 +325,7 @@ type RunEnd struct {
 
 	// Event is the harness's own terminal event, verbatim, where it prints one
 	// (Claude Code's result line): how the vendor said the run ended in
-	// fields — a status code — beside the words of Answer and Error.
+	// fields — a status code — beside the words of Error.
 	Event string
 
 	// Limits is the run's last limit report, verbatim, where its harness
@@ -363,7 +364,7 @@ func (p *Provider) RunEnded(ctx context.Context, end RunEnd) bool {
 		// A REFUSED SIGN-IN IS THE SIGN-IN'S, as a call's is: the readiness
 		// verdict and the last failure of every entry on the same account.
 		// Never sat out ([Provider.remember]).
-		p.remember(p.fail(llm.KindAuth, fmt.Errorf("%s", nonEmpty(hit.Said, firstLine(out.said)))))
+		p.remember(p.fail(llm.KindAuth, fmt.Errorf("%s", nonEmpty(hit.Said, firstLine(out.stderr)))))
 		return false
 	}
 	if !ok || hit.Kind != llm.KindRateLimit {
@@ -372,7 +373,7 @@ func (p *Provider) RunEnded(ctx context.Context, end RunEnd) bool {
 		}
 		return false
 	}
-	said := nonEmpty(hit.Said, firstLine(out.said))
+	said := nonEmpty(hit.Said, firstLine(out.stderr))
 	until := p.bench(limitReport{reset: hit.Reset, said: said, at: at, window: hit.Window, of: hit.Of})
 	if !p.now().Before(until) {
 		log.InfoContext(ctx, "harness_run_limit_report_over", "provider", p.key,
@@ -413,8 +414,7 @@ func (p *Provider) EndedKind(end RunEnd) (llm.ErrorKind, bool) {
 // endedHit classifies a run's ending: what [Provider.RunEnded] and
 // [Provider.EndedKind] both read.
 func (p *Provider) endedHit(end RunEnd, at time.Time) (markerHit, harnessOutput, bool) {
-	out := harnessOutput{said: nonEmpty(end.Answer, end.Error), stderr: end.Error,
-		failed: end.Failed, at: at, zone: p.zone}
+	out := harnessOutput{stderr: end.Error, failed: end.Failed, answered: !end.Failed, at: at, zone: p.zone}
 	var lines []string
 	if limits := strings.TrimSpace(end.Limits); limits != "" {
 		lines = append(lines, limits)

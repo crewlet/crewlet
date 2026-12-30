@@ -401,7 +401,7 @@ func TestOnlyTheMatchingQuotaAfterAReal429SitsAQwenEntryOut(t *testing.T) {
 			}
 			runner, b := qwenBox(t, "cat "+shellword.Quote(fixture)+"\nexit "+strconv.Itoa(tc.exit)+"\n")
 			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
-			kind, ok := p.EndedKind(harness.RunEnd{Answer: res.Text, Error: res.Error, Failed: !res.Success,
+			kind, ok := p.EndedKind(harness.RunEnd{Error: res.Error, Failed: !res.Success,
 				Event: res.Event, Limits: res.Limits, NoLimit: res.NoLimitExit,
 				At: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)})
 			if got := ok && kind == llm.KindRateLimit; got != tc.limit {

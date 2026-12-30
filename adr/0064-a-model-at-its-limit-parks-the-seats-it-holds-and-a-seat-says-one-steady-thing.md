@@ -17,7 +17,7 @@
   - `internal/sandbox.TestAnAnswerWhoseResumeMeetsALimitWaitsUncharged`
   - `internal/providers/llm/chain.TestAChainIsLimitedOnlyWhenEveryMemberIs`
   - `internal/providers/llm/harness.TestClaudeCodesLimitIsReadFromItsStatusWithTheReset`
-  - `internal/providers/llm/harness.TestAnAnswerOpeningWithTheLimitsWordsIsAnAnswer`
+  - `internal/providers/llm/harness.TestAnAnswerIsNeverAReportOnTheSignIn`
   - `internal/providers/llm/harness.TestAClockResetIsTheNextOccurrenceInItsZone`
   - `internal/providers/llm/harness.TestAnUnnamedResetBacksOffAndStartsAgainOnceAnswered`
   - `internal/api/livestate.TestAParkedSeatReadsStoppedThroughEveryProbe`
@@ -60,11 +60,11 @@ report (Claude Code: a `result` event with `is_error` and `api_error_status:
 429`) before any sentinel, on fields a model cannot write; a reset reads as an
 epoch, a delay, or a time of day in a named zone (`reset_unit: clock`), taken
 as its next occurrence (one passed by less than five minutes, the window
-turning over as the report is read, is no instant). The words that open a
-report are not a sentinel where they open an answer as readily ("You've hit
-your"). A limit whose reset is not read sits the entry out for 1, 2, 5, then
-15 minutes per probe that meets it again, and from the first step once a call
-answers.
+turning over as the report is read, is no instant). A report's words count only
+in a run that gave no answer, since a model opens an answer with them as readily
+("You've hit your"). A limit whose reset is not read sits the entry out for 1,
+2, 5, then 15 minutes per probe that meets it again, and from the first step
+once a call answers.
 
 **A seat whose whole chain is limited is parked, not retried.** When every
 member of the chain a turn ran on refused for a rate limit with an instant it

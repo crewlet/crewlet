@@ -170,15 +170,14 @@ type StdinLogin struct {
 	PasswordEnv string `yaml:"password_env,omitempty"`
 }
 
-// LimitMarker recognises a spent subscription in a reply the harness reported as
-// a SUCCESS.
+// LimitMarker recognises a spent subscription in the sentence a harness says it
+// in.
 //
-// The process exits 0 and the answer is prose. Keyword matching is wrong
-// twice over ("usage limit" appears in a model's own answer, and vendors
-// reword), so a marker matches by STRUCTURE: a literal sentinel the vendor
-// emits verbatim, plus the field carrying the reset instant, and in a run that
-// did not fail only where the sentinel opens the answer ([MarkerScope]). A
-// sentinel with no reset value still classifies; no sentinel never fires.
+// Keyword matching is wrong twice over ("usage limit" appears in a model's own
+// answer, and vendors reword), so a marker matches by STRUCTURE: a literal
+// sentinel the vendor emits verbatim, in what the harness itself said of a run
+// that gave no answer ([MarkerScope]), plus the field carrying the reset instant.
+// A sentinel with no reset value still classifies; no sentinel never fires.
 type LimitMarker struct {
 	// Sentinel is the exact substring the vendor emits, case-sensitive (folding
 	// case turns it back into a keyword). In [MarkerScopeEvents] it is the
@@ -309,25 +308,27 @@ type ErrorMatch struct {
 	Unasked bool `yaml:"unasked,omitempty"`
 }
 
-// MarkerScope says WHERE a harness's failure prose can appear, and therefore
-// where [LimitMarker] and [AuthMarker] sentinels may be matched.
+// MarkerScope says WHERE a harness says why a run failed, and therefore where
+// [LimitMarker] and [AuthMarker] sentinels are matched. A SCOPE THAT READS WORDS
+// READS NONE OF A RUN THAT ANSWERED: they are its model's, which spells a vendor's
+// sentence as readily as the vendor, and a run that answered was refused nothing.
 type MarkerScope string
 
 const (
-	// MarkerScopeAnswerAndStderr searches the model's answer and stderr: the
-	// default, required where a harness reports a spent plan AS its answer
-	// (Claude Code, on a ZERO exit).
+	// MarkerScopeStdoutAndStderr searches what the harness itself said on stdout,
+	// and stderr: the default.
 	//
-	// On a run not reported failed (non-zero exit, [Profile.ErrorPaths] or [Profile.ErrorMatch]) the
-	// answer is the model's own words, so a sentinel counts only where it BEGINS
-	// the answer's first non-empty line; anywhere in a failed run. Stderr is
-	// matched anywhere. Without the anchoring a seat asked about its quota
-	// sat the entry out. A sentinel that is not words ("429") still false-positives.
-	MarkerScopeAnswerAndStderr MarkerScope = "answer-and-stderr"
-	// MarkerScopeStderr searches stderr only, for a harness whose failures
-	// never reach the answer (pi; measured). Narrow only where the
-	// answer is an impossible place for the report: hermes prints a refused
-	// key on stdout with exit 2 (0.23.3).
+	// In a stream whose failure events the profile names ([MCP.FailureEvents])
+	// that is their fields, an event flagged at [Profile.ErrorPaths] and a line
+	// that is no JSON; the model's words are in the other events. Of any other
+	// output it is the whole, and only in a run reported failed (a non-zero exit,
+	// [Profile.ErrorPaths] or [Profile.ErrorMatch]): Hermes prints a refused key
+	// where its answer would be, with exit 2 (0.23.3).
+	MarkerScopeStdoutAndStderr MarkerScope = "stdout-and-stderr"
+	// MarkerScopeStderr searches stderr only, for a harness that prints text and
+	// says there why a run failed (Copilot, Grok, Pi; measured): stdout is the
+	// model's words alone, and an answer that broke off leaves them there in a run
+	// that failed. Hermes cannot be narrowed.
 	MarkerScopeStderr MarkerScope = "stderr"
 	// MarkerScopeEvents matches STRUCTURE, not text, for a harness reporting a
 	// failure as its own event in a JSON stream (OpenCode 2's `provider.quota`).
@@ -343,7 +344,7 @@ const (
 
 // Valid reports whether s is a scope this package knows.
 func (s MarkerScope) Valid() bool {
-	return s == MarkerScopeAnswerAndStderr || s == MarkerScopeStderr || s == MarkerScopeEvents
+	return s == MarkerScopeStdoutAndStderr || s == MarkerScopeStderr || s == MarkerScopeEvents
 }
 
 // LocalTools says what a profile does about the harness's OWN tools (shell,
@@ -1774,7 +1775,7 @@ func (p *Profile) ModelArgument(model string) string {
 // EffectiveMarkerScope is the scope with its default applied.
 func (p *Profile) EffectiveMarkerScope() MarkerScope {
 	if p.MarkerScope == "" {
-		return MarkerScopeAnswerAndStderr
+		return MarkerScopeStdoutAndStderr
 	}
 	return p.MarkerScope
 }
@@ -2073,13 +2074,13 @@ func (p *Profile) problems() []string {
 	switch {
 	case p.MarkerScope != "" && !p.MarkerScope.Valid():
 		add("marker_scope %q (want %s, %s or %s)", p.MarkerScope,
-			MarkerScopeAnswerAndStderr, MarkerScopeStderr, MarkerScopeEvents)
+			MarkerScopeStdoutAndStderr, MarkerScopeStderr, MarkerScopeEvents)
 	case p.MarkerScope == MarkerScopeEvents:
 		p.validateEventMarkers(add)
 	case len(p.MarkerEvents) > 0 || len(p.MarkerPath) > 0:
 		// Refused rather than ignored: under any other scope markers would
-		// be matched as substrings of the answer and stderr while the
-		// profile appeared to say otherwise.
+		// be matched as substrings of what the harness said while the profile
+		// appeared to say otherwise.
 		add("marker_events or marker_path is set but marker_scope is %q — they say "+
 			"where the %s scope looks, and no other scope reads them; set "+
 			"marker_scope: %s, or drop them", p.EffectiveMarkerScope(), MarkerScopeEvents,
@@ -2899,8 +2900,8 @@ func (p *Profile) validateEventMarkers(add func(string, ...any)) {
 	if p.EffectiveOutput() != OutputJSONL {
 		// Text stdout IS the model's reply; json is one document, no events.
 		add("marker_scope is %s but output is %q — a failure event exists only in a "+
-			"jsonl stream; use %s for a harness that reports a failure as its answer",
-			MarkerScopeEvents, p.EffectiveOutput(), MarkerScopeAnswerAndStderr)
+			"jsonl stream; use %s for a harness that prints why it failed on stdout",
+			MarkerScopeEvents, p.EffectiveOutput(), MarkerScopeStdoutAndStderr)
 	}
 	if len(p.EventTypePath) == 0 {
 		add("marker_scope is %s but event_type_path is empty — without the "+
@@ -3296,22 +3297,21 @@ func (p *Profile) EffectiveOutput() OutputMode {
 // sentinelProblem reports why a marker sentinel cannot be matched safely, or
 // "" when it can.
 //
-// A sentinel is matched as a plain substring against stderr, a failed run's
-// output and the opening of a healthy (model-written) answer ([MarkerScope]).
-// One that can occur in ordinary text misclassifies replies: KindRateLimit and
-// KindAuth hand the seat to the fallback chain, and a rate limit SITS THE ENTRY
-// OUT (harness bench.go); `sentinel: "429"` benched a working subscription when
-// a model quoted a status. The rule is "contains a letter", no minimum length:
-// a length floor nobody can defend would refuse a legitimate short vendor
-// string. See [LimitMarker].
+// A sentinel is matched as a plain substring of what a harness said of a run that
+// gave no answer ([MarkerScope]). One that can occur in any failure's account
+// misclassifies the others: KindRateLimit and KindAuth hand the seat to the
+// fallback chain, and a rate limit SITS THE ENTRY OUT (harness bench.go), which
+// `sentinel: "429"` would for a request id holding those digits. The rule is
+// "contains a letter", no minimum length: a length floor nobody can defend would
+// refuse a legitimate short vendor string. See [LimitMarker].
 func sentinelProblem(sentinel string) string {
 	if sentinel == "" {
 		return "is empty"
 	}
 	if !strings.ContainsFunc(sentinel, unicode.IsLetter) {
 		return fmt.Sprintf("%q has no letters — a sentinel is the vendor's own wording, "+
-			"matched as a substring against whatever the harness printed, so one made only of "+
-			"digits or punctuation matches ordinary replies and benches a working "+
+			"matched as a substring of whatever it says of a failed run, so one made only of "+
+			"digits or punctuation matches failures of every kind and benches a working "+
 			"credential. Use the sentence the harness actually prints", sentinel)
 	}
 	return ""
