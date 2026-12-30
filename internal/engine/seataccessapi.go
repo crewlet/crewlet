@@ -116,6 +116,15 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	if err != nil {
 		return answer, plan, err
 	}
+	store, err := a.engine.IntegrationStore()
+	if err != nil {
+		return answer, plan, err
+	}
+	state, _, err := store.LoadIntegration(ctx, q.Kind)
+	if err != nil {
+		return answer, plan, fmt.Errorf("%w: whether %s is being disconnected: %w", setupapi.ErrAccessUnavailable, q.Kind, err)
+	}
+	answer.Disconnecting = seataccess.Disconnecting(q.Company, q.Kind, state)
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
 	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
 	offers := map[seataccess.Lane]seataccess.Options{}
