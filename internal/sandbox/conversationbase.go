@@ -64,7 +64,7 @@ type ConversationBase struct {
 	// Elsewhere says that a meet started the turn in another conversation than the meet's own, so the read
 	// answered only turns whose work came with the same words from outside the company as this one's
 	// (executordomain.HeadSight.CameWith), and what the seat ended since is told by the same bound.
-	Elsewhere bool `json:"elsewhere,omitempty"` //wiregate:absent-is-false a turn that its own conversation woke
+	Elsewhere bool `json:"elsewhere,omitempty"`
 
 	// Extra is every key of the section this build does not know, kept
 	// verbatim and written back by every write of the record (wirekeys.go).
