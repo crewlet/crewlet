@@ -114,6 +114,42 @@ func TestAProgramThatLooksAsTheAgentsIsToldWhoIsOnNow(t *testing.T) {
 	}
 }
 
+// AN APP BEING DISCONNECTED IS NOT READ FOR THE ATLAS, from the press on, a read under
+// way included: a vendor that is away would be waited for part by part.
+//
+// Mutation: ask whether it stays once, as the source is made, and the second part is asked.
+func TestAnAppBeingDisconnectedIsNotReadForTheAtlas(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	store, err := e.IntegrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	(&standInHost{Program: asktest.Program{"atlas": func(ctx context.Context, _ asktest.Question) (any, error) {
+		// The press, while the first part is being read.
+		asked++
+		return map[string]any{"entries": []any{}}, store.SaveIntegration(ctx, integration.State{Kind: "forge", Disconnecting: true})
+	}}}).on(e)
+	definition := strings.Replace(moduletest.Forge, "      holds: [{kind: repository}]\n",
+		"      holds: [{kind: repository}]\n    teams: {by: program, label: Teams, needs: Read teams, holds: [{kind: service}]}\n", 1)
+	e.epoch.current.Store(withForge(t, e, "integrations: {forge: {settings: {group: acme}}}\n", definition))
+	source := e.connectionSources()[0]
+	for _, when := range []string{"while it is read", "from then on"} {
+		_, err = source.Collect(t.Context(), collect.Input{Config: e.Company().Config, Now: time.Now().UTC()})
+		if !errors.Is(err, collect.ErrLeaving) || asked != 1 {
+			t.Errorf("%s the read ends with %v after %d parts asked, want it left after the first", when, err, asked)
+		}
+	}
+	code, err := source.(collect.CodeHost).OpenCode(t.Context(), collect.Input{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := code.Repositories(t.Context()); !errors.Is(err, collect.ErrLeaving) {
+		t.Errorf("its repositories are listed: %v", err)
+	}
+}
+
 // THE COMPANY'S CODE HOSTS ARE ITS CONNECTIONS' TO THOSE, from the revision that makes one
 // until the one that takes it away, whose code there is this company's with it. A module
 // that hosts no code is none of them, and one without a webhook is one all the same.
