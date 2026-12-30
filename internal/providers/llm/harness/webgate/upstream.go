@@ -12,13 +12,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
-	"strings"
-	"syscall"
 
-	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/proxy"
+
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // proxyVariables are the variables a program finds its proxy by, in the order
@@ -49,32 +47,11 @@ func (g *Gate) Point(env map[string]string) {
 	delete(env, "all_proxy")
 }
 
-// upstreamOf is the operator's proxy for an address by env's variables, nil for a
-// direct connection, loopback always among them. HTTP_PROXY serves https too where
-// nothing else is set, and NO_PROXY may be parted by spaces as by commas, as
-// Claude Code 2.1.358 and Qwen Code 0.31.1 read them (measured). ALL_PROXY serves
-// a scheme whose own is unset, as Claude Code reads it; Qwen Code reads none.
-func upstreamOf(env map[string]string) func(*url.URL) (*url.URL, error) {
-	first := func(names ...string) string {
-		for _, name := range names {
-			if env[name] != "" {
-				return env[name]
-			}
-		}
-		return ""
-	}
-	return (&httpproxy.Config{
-		HTTPProxy:  first("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"),
-		HTTPSProxy: first("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"),
-		NoProxy:    strings.Join(strings.Fields(first("NO_PROXY", "no_proxy")), ","),
-	}).ProxyFunc()
-}
-
 // Proxies are the operator's proxies that calls to address go through by env's variables,
 // each host:port, whichever scheme they are made with.
 func Proxies(env map[string]string, address string) []string {
 	var out []string
-	upstream := upstreamOf(env)
+	upstream := httpx.ProxyIn(env)
 	for _, scheme := range []string{"http", "https"} {
 		via, err := upstream(&url.URL{Scheme: scheme, Host: address})
 		if err == nil && via != nil && !slices.Contains(out, addressOf(via)) {
@@ -82,62 +59,6 @@ func Proxies(env map[string]string, address string) []string {
 		}
 	}
 	return out
-}
-
-// authorities are the variables a program finds more certificate authorities by.
-var authorities = []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}
-
-// rootsOf is what a proxy's certificate is verified by: this machine's
-// authorities and those env's files hold, nil for the machine's alone. A file
-// [certificatesIn] refuses adds none, and the proxy's handshake then says why.
-func rootsOf(env map[string]string) *x509.CertPool {
-	var pool *x509.CertPool
-	for _, name := range authorities {
-		if env[name] == "" {
-			continue
-		}
-		held, err := certificatesIn(env[name])
-		if err != nil {
-			continue
-		}
-		if pool == nil {
-			if pool, err = x509.SystemCertPool(); err != nil {
-				pool = x509.NewCertPool()
-			}
-		}
-		pool.AppendCertsFromPEM(held)
-	}
-	return pool
-}
-
-// maxCertificates bounds a file of authorities: several times a system's whole
-// bundle, which is about 220 KiB.
-const maxCertificates = 1 << 20
-
-// certificatesIn reads a regular file of at most [maxCertificates]: a pipe named
-// by mistake would hold the call and a device would fill the engine's memory. It
-// opens without waiting, and checks the open file rather than its path.
-func certificatesIn(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the entry's own variable, its administrator's choice
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("webgate: %s is not a regular file", path)
-	}
-	held, err := io.ReadAll(io.LimitReader(f, maxCertificates+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(held) > maxCertificates {
-		return nil, fmt.Errorf("webgate: %s is larger than %d bytes, the most a file of certificates may hold", path, maxCertificates)
-	}
-	return held, nil
 }
 
 // dialThrough connects to address through the operator's proxy at via, verifying
