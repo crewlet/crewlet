@@ -16,6 +16,7 @@ import {
   Link,
   ListOverflow,
   Select,
+  Stack,
   Tag,
   type SelectOption,
 } from "@crewlethq/ui";
@@ -233,29 +234,33 @@ export function AccessChoices({
   if (scope)
     items.push([
       scope.noun,
-      <span key="scope" id={choiceId("scope")} className="agent-access-choice">
-        {!readOnly && !editsScope ? (
-          <ScopeUnavailable lane={lane} want={want} />
-        ) : (
-          <ScopeHeld lane={lane} want={want} />
-        )}
-        {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
-            chosen, a plus where none is yet. */}
-        {editsScope && (
-          <Opener refused={refused("scope").error}>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
-              label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
-              disabled={shut}
-              aria-describedby={refused("scope")["aria-describedby"]}
-              onClick={onScope}
-            />
-          </Opener>
-        )}
+      // WHAT IS GONE HAS A LINE OF ITS OWN: beside the first name, a phone's
+      // line left the name two letters.
+      <Stack key="scope" gap={1}>
+        <span id={choiceId("scope")} className="agent-access-choice">
+          {!readOnly && !editsScope ? (
+            <ScopeUnavailable lane={lane} want={want} />
+          ) : (
+            <ScopeHeld lane={lane} want={want} />
+          )}
+          {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
+              chosen, a plus where none is yet. */}
+          {editsScope && (
+            <Opener refused={refused("scope").error}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
+                label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
+                disabled={shut}
+                aria-describedby={refused("scope")["aria-describedby"]}
+                onClick={onScope}
+              />
+            </Opener>
+          )}
+        </span>
         {gone && <span className="agent-access-quiet">{gone}</span>}
-      </span>,
+      </Stack>,
     ]);
   if (!scopeOnly && lane.grants !== undefined)
     items.push([
