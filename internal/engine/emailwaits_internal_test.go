@@ -467,12 +467,13 @@ func TestAServerThatGoesDownHoldsNoEmailUp(t *testing.T) {
 // rowsRead is a book in which nothing is due, and something else happens while that is read.
 type rowsRead struct {
 	allEmails
+	due       []email.Message
 	meanwhile func()
 }
 
 func (b rowsRead) Due(context.Context, email.Ripe) ([]email.Message, error) {
 	b.meanwhile()
-	return nil, nil
+	return b.due, nil
 }
 
 func (rowsRead) List(context.Context, email.Filter) ([]email.Message, bool, error) {
@@ -498,6 +499,28 @@ func TestAStepThatFailsWhileTheRowsAreReadIsNotForgotten(t *testing.T) {
 		l.book = rowsRead{meanwhile: func() {}}
 		if got, _ := l.measure(t.Context()); got.count != 0 {
 			t.Errorf("an email that is in no rows waits as %+v", got)
+		}
+	})
+}
+
+// A STEP THAT FOUND THE WAY OUT SHUT SAYS NOTHING OF ITS EMAIL. That waits as it did before the step, with what failed
+// here before, and is begun again as soon as the way out is open.
+//
+// Mutation: note such a step as one that failed or went well, or pass its email over for a minute.
+func TestAStepThatFoundTheWayOutShutLeavesTheWaitAsItWas(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		m, broke := email.Message{ID: uuid.Must(uuid.NewV7())}, errors.New("their server broke off")
+		l := &emailLaneAtWork{emailLane: emailLane{name: emailDeliveries}, engine: e, begun: map[uuid.UUID]emailBegun{},
+			book: rowsRead{due: []email.Message{m}, meanwhile: func() {}}}
+		l.keep(t.Context(), m, e.now().Add(-time.Hour), broke)
+		l.keep(t.Context(), m, e.now(), emailShut{errors.New("no DNS server answers")})
+		if got, failed := l.measure(t.Context()); got.count != 1 || got.late < time.Hour || !errors.Is(failed, broke) {
+			t.Errorf("an email whose last step found the way out shut waits as %+v with %v, want one for an hour with %v", got, failed, broke)
+		}
+		if _, begun := l.atWork(); len(begun) != 0 {
+			t.Errorf("it is passed over as %+v, want it begun as soon as the way out is open", begun)
 		}
 	})
 }
