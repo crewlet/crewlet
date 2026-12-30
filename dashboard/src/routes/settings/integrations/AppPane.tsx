@@ -38,6 +38,7 @@ import {
   SetupPasses,
   SurfaceDeliveries,
   appHeading,
+  disconnectLabel,
   integrationFacts,
   lastCheckOf,
   takesEvents,
@@ -306,6 +307,7 @@ export function AppPane({
   // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
   const staying =
     model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
+  const dropLabel = disconnectLabel(tool.entry, model.rows);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -325,7 +327,7 @@ export function AppPane({
               Connect another
             </Button>
           )}
-          {tool.configured && (
+          {tool.configured && dropLabel !== "" && (
             <Button
               size="small"
               variant="danger"
@@ -334,7 +336,7 @@ export function AppPane({
                 if (!staying) onDisconnect();
               }}
             >
-              Disconnect
+              {dropLabel}
             </Button>
           )}
         </>
