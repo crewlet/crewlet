@@ -525,7 +525,7 @@ func TestARunIsListedNoSessionThatItsMeetMayNotGoOnIn(t *testing.T) {
 		holding(qaEnded("wrote", "chat:b", "5", "cto"), "", executorkeep.EmailWritten),
 		holding(qaEnded("wrote-adas", "chat:c", "6", "ada"), "", executorkeep.EmailWritten),
 		holding(qaEnded("read", "chat:d", "7", "cto"), "", hersThread),
-		holding(qaEnded("mail", hersThread, "8", "cto"), "", hersThread),
+		holding(qaEnded("mail", hersThread, "8", "cto"), "", executorkeep.EmailWritten),
 		holding(qaEnded("hers", "chat:e", "9", "cto"), hersThread, ""),
 		holding(qaEnded("hers-newer", "chat:f", "10", "cto"), hersThread, ""),
 		holding(qaEnded("older", "chat:f", "10", "cto"), "", "")}}
