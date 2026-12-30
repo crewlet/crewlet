@@ -2995,7 +2995,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if st.first && !fresh[p] {
 			continue // the box's before the run: never the seat's
 		}
-		content = redact.Secrets(scrubber.apply(content))
+		content = scrubber.written(p, content)
 		base, had := rec.Base[p]
 		digest := executorkeep.FileDigest(content)
 		switch {
