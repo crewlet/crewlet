@@ -119,7 +119,7 @@ func (p *Provider) toolCompletion(
 	}
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
 		said: said, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
-		answered: res.answered(answer, failed), events: failures, at: p.now(),
+		answered: res.answered(answer, failed), events: failures, at: p.now(), zone: p.zone,
 	}); ok {
 		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, failures, res.Stderr)))
 	}

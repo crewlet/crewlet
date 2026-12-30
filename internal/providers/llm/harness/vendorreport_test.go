@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -434,5 +435,28 @@ func TestAPhaseIsReadByItsHarnesssWordsNotItsModels(t *testing.T) {
 				t.Errorf("the entry sits out: %v, want it only on its harness's word", sat)
 			}
 		})
+	}
+}
+
+// A PHASE'S RESET IS READ IN THE ZONE ITS RUN WAS HANDED, as a text function's
+// is: Codex names a time of day and no zone.
+//
+// Mutation: hand toolCompletion's classification no zone, and the time is read in
+// UTC, hours from the vendor's.
+func TestAPhasesResetIsReadInItsRunsZone(t *testing.T) {
+	t.Parallel()
+	vancouver, err := time.LoadLocation("America/Vancouver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := fakeAs(t, "codex", fakeScript{Exit: 1, Result: codexSpent}, nil)
+	p.now, p.zone = func() time.Time { return reportedAt }, vancouver
+	_, err = p.Complete(t.Context(), phase(newTestHost(t, "search")))
+	var refused *llm.Error
+	if !errors.As(err, &refused) || refused.Kind != llm.KindRateLimit {
+		t.Fatalf("answered %v, want a rate limit", err)
+	}
+	if want := time.Date(2026, time.October, 28, 1, 2, 0, 0, time.UTC); !refused.ResetsAt.Equal(want) {
+		t.Errorf("reset %v, want %v (6:02 PM in the run's zone)", refused.ResetsAt, want)
 	}
 }
