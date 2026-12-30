@@ -42,11 +42,17 @@ func TestANewNodeEndsTheRemovalThatTheLastEvictedOneLeaves(t *testing.T) {
 			if trimmed { // IT HOLDS NO SNAPSHOT FROM BEFORE EITHER, and takes none while it is alone.
 				leaves(t, bback, left)
 				stopNode(b, bback)
-				if err := os.RemoveAll(n.aged.Store.SnapshotDirFor()); err != nil {
+				b, bback = bootPresent(t, &n.aged, n.cfg)
+				quietRetention(t, b) // Which may have taken one meanwhile, and takes none from here on.
+				kept, err := filepath.Glob(filepath.Join(n.aged.Store.SnapshotDirFor(), "*"))
+				if err != nil {
 					t.Fatal(err)
 				}
-				b, bback = bootPresent(t, &n.aged, n.cfg)
-				quietRetention(t, b)
+				for _, path := range kept {
+					if err := os.RemoveAll(path); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 
 			duty := func(e *Engine) *nodeRemovalsDuty {
