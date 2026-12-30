@@ -480,6 +480,7 @@ export function statusOf(lane: Lane, saved: AccessSeatLane, drafted: boolean): S
 /** Each engine status in the tab's words, keyed by the contract's set so a new one is worded here. */
 const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   departed: () => ({ label: "Agent left", tone: "warning" }),
+  turning_off: () => ({ label: "Turning off", tone: "info" }),
   syncing: () => ({ label: "Syncing", tone: "info", busy: true }),
   refused: () => ({ label: "Refused", tone: "danger" }),
   changed_at_vendor: (lane) => ({ label: `Changed at ${lane.name}`, tone: "warning" }),
@@ -600,17 +601,21 @@ export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved):
 
 export type SeatAction = "rotate" | "remove";
 
-/** The actions a seat can take now. One that is not available is not drawn at all. */
+/**
+ * The actions a seat can take now. One that is not available is not drawn at all.
+ * An integration being disconnected keeps the one that takes an account away.
+ */
 export function availableActions(
   lane: Lane,
   saved: AccessSeatLane,
   held: boolean,
   syncing: boolean,
+  disconnecting: boolean,
 ): SeatAction[] {
   if (held || syncing) return [];
   const out: SeatAction[] = [];
   const o = saved.observed;
-  if (lane.rotatable && o.credential) out.push("rotate");
+  if (lane.rotatable && o.credential && !disconnecting) out.push("rotate");
   // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
   if (!saved.desired.enabled && o.exists && !lane.signed_in) out.push("remove");
   return out;
@@ -679,6 +684,16 @@ export function accessHold(
 ): string | undefined {
   const notAdmin = admin ? undefined : "Admins change an agent's access.";
   return operator ? notAdmin : (managed ?? notAdmin);
+}
+
+/**
+ * Why no agent's access there can be changed while Crewlet disconnects it, in the engine's
+ * own words, or undefined. An agent's own form waits for the same: saving it turns the agent on.
+ */
+export function disconnectHold(
+  data: Pick<AccessAnswer, "disconnecting" | "name"> | null | undefined,
+): string | undefined {
+  return data?.disconnecting ? `Crewlet is disconnecting ${data.name}.` : undefined;
 }
 
 /**
