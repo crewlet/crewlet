@@ -86,10 +86,10 @@ func baseHolds(b executorkeep.FileBase, key string) bool {
 // parted records in rec the setup's part of each layered file of row that is among delivered, what
 // the launch found there, for the take to part it from the seat's by. ONE THAT CAN'T BE PARTED IS
 // THE SETUP'S WHOLE, as any other file it left: nothing of the seat's is laid there.
-func (r *Runner) parted(ctx context.Context, row memoryStore, delivered memoryRead, rec *memoryLaunch) {
+func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, delivered memoryRead, rec *memoryLaunch) {
 	for p := range row.Layered {
 		under, read := delivered.files[p]
-		base := executorkeep.BaseOf(executorkeep.BuiltinFormats()[row.formatOf(p)], under)
+		base := executorkeep.BaseOf(executorkeep.BuiltinFormats()[row.formatOf(p)], paths.kept(under))
 		if read && !base.Unsplit {
 			if rec.Under == nil {
 				rec.Under = map[string]executorkeep.FileBase{}
@@ -115,7 +115,7 @@ func (r *Runner) lay(ctx context.Context, paths Paths, row memoryStore, rec *mem
 		log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", f.Path, "detail", err.Error())
 		return f, ""
 	}
-	laid, _ := format.Split(delivered[f.Path]) // none where none stands; one that does was read ([Runner.parted])
+	laid, _ := format.Split(paths.kept(delivered[f.Path])) // none where none stands; one that does was read ([Runner.parted])
 	at := map[string]int{}
 	for i, e := range laid {
 		at[e.Key] = i
@@ -169,7 +169,7 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 
 	file, format := row.Layered[p], executorkeep.BuiltinFormats()[row.formatOf(p)]
 	change := executorkeep.FileChange{Path: p, Kind: row.kindAt(paths, p), Format: format.Name()}
-	entries, err := format.Split(files[p])
+	entries, err := format.Split(paths.kept(files[p]))
 	if err != nil {
 		left(change.Left(executorkeep.LeftInvalid, 0))
 		return nil

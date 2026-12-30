@@ -95,7 +95,7 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 		}
 		// NAMED BY ITS PLACE, never by its path alone, which another text may share.
 		file := fmt.Sprintf("%s/%d-%s", paths.memoryMerge(), i+1, path.Base(rel))
-		if err := box.WriteFile(ctx, file, []byte(t.Content)); err != nil {
+		if err := box.WriteFile(ctx, file, []byte(paths.laid(t.Content))); err != nil {
 			return fmt.Errorf("executor: writing the text of %q the run is to merge: %w", t.Path, err)
 		}
 		texts = append(texts, memorySavesText{Path: rel, Digest: t.Digest, File: file, Kept: true, Lines: t.Lines})
