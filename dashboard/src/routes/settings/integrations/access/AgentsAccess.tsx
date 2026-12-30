@@ -1104,14 +1104,22 @@ function laneMessage({
   } else if (saved.sync?.outcome === "failed" && saved.sync.error) {
     // WHAT CREWLET ACTS ON is a fault on the way, which nobody refused.
     const ours = saved.sync.error.actor === "crewlet";
+    // NOBODY AT THE APP WAS ASKED: it refused nothing, and a retry ends the same.
+    const unasked = saved.sync.error.unasked;
     body = (
       <Callout
-        variant={ours ? "info" : "danger"}
-        title={ours ? "The last sync did not finish" : `${lane.name} refused the last sync`}
+        variant={ours ? "info" : unasked ? "warning" : "danger"}
+        title={
+          ours
+            ? "The last sync did not finish"
+            : unasked
+              ? `Choose ${seat.name}'s access at ${lane.name}`
+              : `${lane.name} refused the last sync`
+        }
         action={
           <span className="agent-access-actions">
             {setup}
-            {!busy && press("retry", "Retry")}
+            {!busy && !unasked && press("retry", "Retry")}
             {at(saved.sync.error.action_url)}
             {keep &&
               saved.desired.level !== o.level &&

@@ -824,7 +824,8 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 					})
 				return false
 			}
-			refusal := notOffered(company, lane, current.LaneName(lane), offers[lane], draft.Seats[handle][lane])
+			refusal := notOffered(company, lane, seat.Name, current.LaneName(lane), offers[lane],
+				draft.Seats[handle][lane])
 			if refusal == nil {
 				refusal = grantRefusal(current.LaneName(lane), offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
 			}
@@ -844,17 +845,16 @@ func noAgent(company *config.Company, kind integration.Kind, handle string) stri
 	return "the company has no agent " + handle + " at " + seataccess.KindNameIn(company, kind)
 }
 
-// notOffered is why want is not something o offers on company's lane, called
-// name, as a refusal naming the part of the setting it is about, or nil where it is.
+// notOffered is why want is not something o offers agent on company's lane,
+// called name, as a refusal naming the part of the setting it is about, or nil where it is.
 //
-// A LEVEL IS JUDGED ON WHAT IS LISTED: a fixed set always, and a live-listed
-// one only where it was read just now, since one the vendor did not answer for
-// is the sync's finding and no refusal on a guess. So is a scope entry
-// ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. NEITHER IS HELD AGAINST AN AGENT THAT IS OFF, which keeps what it
-// was given: judged there, one whose project is gone could not be turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
-// and a draft that sets another is refused: nothing there could mean it.
-func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
+// A LEVEL OR SCOPE ENTRY IS JUDGED ON WHAT IS LISTED: a fixed set always, a live
+// one only where read just now ([seataccess.Options.ScopeLive]); else the sync
+// finds it. An empty required scope is always refused, and so is a level left
+// out where the app lists them, having no first one to stand for it. NOTHING IS
+// HELD AGAINST AN AGENT THAT IS OFF, or one whose project is gone could not be
+// turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES.
+func notOffered(company *config.Company, lane seataccess.Lane, agent, name string, o seataccess.Options,
 	want seataccess.Desired) *seataccess.OfferRefusal {
 
 	refuse := func(field seataccess.RefusalField, detail string) *seataccess.OfferRefusal {
@@ -876,6 +876,9 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 				return refuse(part.field, name+" has no "+part.called)
 			}
 		}
+	}
+	if want.Enabled && want.Level == "" && spec.LiveLevels {
+		return refuse(seataccess.FieldLevel, "Choose "+agent+"'s access at "+name+" first.")
 	}
 	if want.Enabled && want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
 		if _, _, listed := o.Level(want.Level); !listed {

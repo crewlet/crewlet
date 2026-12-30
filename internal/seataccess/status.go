@@ -107,6 +107,9 @@ func StatusOf(a Answer, la LaneAnswer, departed bool) LaneStatus {
 		if la.Sync.Error != nil && la.Sync.Error.Actor == ByCrewlet {
 			return StatusTryingAgain
 		}
+		if la.Sync.Error != nil && la.Sync.Error.Unasked {
+			return StatusNeedsYou
+		}
 		return StatusRefused
 	case !la.Observed.ChangedByHandAt.IsZero() && pending:
 		return StatusChangedAtVendor

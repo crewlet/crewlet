@@ -188,8 +188,8 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 }
 
 // reasonOf is why lane la, worded as view, is not in sync, in the engine's
-// own words: that the vendor refused the last sync, whose own words stay in
-// view.Refusal (a reader hands them to a model only fenced as the vendor's);
+// own words: that its access has to be chosen; that the vendor refused the last
+// sync, whose own words stay in view.Refusal (a reader hands them to a model only fenced as the vendor's);
 // an entry its scope names that the company's connection does not list (an
 // account missing from the business); that the seat's own account isn't ready;
 // or that the integration is being disconnected. "" for a lane in sync, off, or
@@ -203,6 +203,10 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
 	default:
 		return ""
+	}
+	if la.Sync != nil && la.Sync.Outcome == OutcomeFailed && la.Sync.Error != nil && la.Sync.Error.Unasked {
+		// IN OUR OWN WORDS, with no name the app gave: nobody there was asked.
+		return view.Name + "'s access at " + view.Integration + " has to be chosen."
 	}
 	refused := view.Integration + " refused the last sync."
 	if view.Refusal != "" && la.Sync != nil && la.Sync.Outcome == OutcomeFailed {
@@ -282,6 +286,9 @@ func outcomeWords(s SyncResult) string {
 	case OutcomeFailed:
 		if s.Error != nil && s.Error.Actor == ByCrewlet {
 			return "Not finished"
+		}
+		if s.Error != nil && s.Error.Unasked {
+			return "Waiting on a person"
 		}
 		return "Refused"
 	case OutcomeWaiting:
