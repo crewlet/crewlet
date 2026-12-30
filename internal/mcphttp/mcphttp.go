@@ -95,9 +95,11 @@ type Server struct {
 // text of the server's or an address, either of which may hold a value.
 type Outcome string
 
-// The outcomes, each a phrase after the server's name.
+// The outcomes, each a phrase after the server's name. UNANSWERED IS TOLD AS A START IS SENT, and
+// stands until another is: a harness that stops waiting may end the relay with no chance to say more.
 const (
 	Reached     Outcome = "answered"
+	Unanswered  Outcome = "did not answer"
 	Unreachable Outcome = "could not be reached"
 	SignedOut   Outcome = "refused the sign-in"
 	Refused     Outcome = "refused the session"
@@ -470,15 +472,18 @@ func (r *Relay) sendFor(ctx, wanted context.Context, line []byte, m message, giv
 	r.mu.Lock()
 	was := r.at.id
 	r.mu.Unlock()
+	starts := m.Method == "initialize" || m.Method == "server/discover"
+	if starts {
+		r.told(Unanswered)
+	}
 	err := r.post(ctx, line, m, give)
 	if errors.Is(err, errForgotten) && m.asks() {
 		if err = r.renew(wanted, was); err == nil && wanted.Err() == nil {
 			err = r.post(ctx, line, m, give)
 		}
 	}
-	starts := m.Method == "initialize" || m.Method == "server/discover"
 	if starts && !errors.Is(err, context.Canceled) {
-		r.tell(m.Method, err)
+		r.tell(err)
 	}
 	if wanted.Err() != nil {
 		return // given up, or the relay is ending: nobody waits
@@ -490,9 +495,8 @@ func (r *Relay) sendFor(ctx, wanted context.Context, line []byte, m message, giv
 }
 
 // tell says how the start of a session went. A server that knows no
-// `server/discover` refuses it and is asked again in the older way, so only
-// what an `initialize` would meet as well counts there.
-func (r *Relay) tell(method string, err error) {
+// `server/discover` refuses it, and what is told of the `initialize` after it takes that one's place.
+func (r *Relay) tell(err error) {
 	outcome := Reached
 	var refused refusal
 	switch {
@@ -501,10 +505,8 @@ func (r *Relay) tell(method string, err error) {
 		outcome = Unreachable
 	case refused.status == http.StatusUnauthorized || refused.status == http.StatusForbidden:
 		outcome = SignedOut
-	case method == "initialize":
-		outcome = Refused
 	default:
-		return
+		outcome = Refused
 	}
 	r.told(outcome)
 }

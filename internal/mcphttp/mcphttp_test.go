@@ -1185,9 +1185,58 @@ func TestAStartThatFailsIsTold(t *testing.T) {
 				t.Errorf("heard %v", m)
 			}
 			h.end()
-			if told := h.told(); len(told) != 1 || told[0] != c.want {
-				t.Errorf("told %q, wanted %q", told, c.want)
+			if told := h.told(); !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, c.want}) {
+				t.Errorf("told %q, wanted %q once it was", told, c.want)
 			}
+		})
+	}
+}
+
+// A START NOBODY ANSWERS IS TOLD AS THAT FROM ITS FIRST MOMENT, in either revision's beginning: a harness that waits no longer may end
+// the relay with nothing more to say. One refused and begun in the older way is told by that.
+//
+// Mutations, each red: tell it at the end alone; tell it of an initialize alone.
+func TestAStartNobodyAnswersIsTold(t *testing.T) {
+	const discover = `{"jsonrpc":"2.0","id":0,"method":"server/discover"}`
+	for name, c := range map[string]struct {
+		says []string
+		want []mcphttp.Outcome
+	}{
+		"initialize":             {[]string{hello}, []mcphttp.Outcome{mcphttp.Unanswered}},
+		"discover":               {[]string{discover}, []mcphttp.Outcome{mcphttp.Unanswered}},
+		"the older way after it": {[]string{strings.Replace(discover, `"id":0`, `"id":9`, 1), hello}, []mcphttp.Outcome{mcphttp.Unanswered, mcphttp.Refused, mcphttp.Unanswered}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var told []mcphttp.Outcome
+				relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com"}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
+					if body, _ := io.ReadAll(q.Body); bytes.Contains(body, []byte(`"id":9`)) {
+						return &http.Response{StatusCode: http.StatusNotFound, Request: q, Header: http.Header{}, Body: http.NoBody}, nil
+					}
+					<-q.Context().Done()
+					return nil, q.Context().Err()
+				})}, func(o mcphttp.Outcome) { mu.Lock(); defer mu.Unlock(); told = append(told, o) })
+				in, out := io.Pipe()
+				done := make(chan error, 1)
+				go func() { done <- relay.Run(t.Context(), in, io.Discard) }()
+				for _, line := range c.says {
+					_, _ = io.WriteString(out, line+"\n")
+					synctest.Wait()
+				}
+				mu.Lock()
+				if !slices.Equal(told, c.want) {
+					t.Errorf("told %q with the harness waiting, want %q", told, c.want)
+				}
+				mu.Unlock()
+				_ = out.Close()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+				if !slices.Equal(told, c.want) {
+					t.Errorf("told %q once it left, want %q", told, c.want)
+				}
+			})
 		})
 	}
 }
@@ -1279,7 +1328,7 @@ func TestAStartIsToldThoughTheHarnessLeaves(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-		if !slices.Equal(told, []mcphttp.Outcome{mcphttp.SignedOut}) {
+		if !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, mcphttp.SignedOut}) {
 			t.Errorf("told %q", told)
 		}
 	})
@@ -1324,8 +1373,8 @@ func TestARedirectStaysWithinTheServersOrigin(t *testing.T) {
 				t.Errorf("heard %v, which doesn't name %s", m, other.URL)
 			}
 			h.end()
-			if told := h.told(); len(told) != 1 || told[0] != c.want {
-				t.Errorf("told %q, wanted %q", told, c.want)
+			if told := h.told(); !slices.Equal(told, []mcphttp.Outcome{mcphttp.Unanswered, c.want}) {
+				t.Errorf("told %q, wanted %q once it was", told, c.want)
 			}
 		})
 	}

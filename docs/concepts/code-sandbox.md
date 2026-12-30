@@ -3469,7 +3469,7 @@ A server any of whose values does **not** resolve (the seat's or its own, under 
 - The note helper speaks Streamable HTTP alone, as the engine does: a server that has only the older HTTP+SSE transport is not reached. Grok Build itself still reaches such a one that a person's own settings name, or that stays an address.
 - A box whose platform the engine has no note helper for refuses a run with such an HTTP server, naming the server.
 - **A call the harness gives up is cancelled at the server.** With Muse Code the note helper is first: after 300 seconds, the engine's one-call ceiling, it answers the call with an error that says so and cancels it at the server, and the entry's `tool_timeout_sec` is 310. So Muse never gives up a call to such an HTTP server, and the next call finds it.
-- **A run goes on without a server that does not start**, and its error stream names the server: that its command could not be started, that its address could not be reached or refused the sign-in or the session, or that the harness said it did not start. Grok Build does not say so itself, so for it a command that starts and ends at once is not named.
+- **A run goes on without a server that does not start**, and its error stream names the server: that its command could not be started, that its address could not be reached, did not answer, or refused the sign-in or the session, or that the harness said it did not start. Grok Build does not say so itself, so for it a command that starts and ends at once is not named.
 
 A named server the company's `mcp_servers` does not carry is **skipped** with a warning, not rendered empty. So is one whose `transport` is neither `stdio` nor `http`. A skipped entry does not cost the seat the rest of its surface.
 
