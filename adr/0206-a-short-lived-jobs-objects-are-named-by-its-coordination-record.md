@@ -84,3 +84,10 @@ is the job's own (`internal/coord`'s `companyexport.go` and
 `harnesspending.go`). A build older than this one, holding the collector during
 a rolling upgrade, does not read the records and collects an object they name a
 day after it was stored.
+
+## Amendment: a move brings an export too
+
+[ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md)
+moves the files while the company works. It copies whatever the old store lists, so an export's parts
+come along with the rest. Before it lets that store go it asks these records for what the new one
+lacks, and an unread list holds it up.

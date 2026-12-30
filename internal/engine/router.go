@@ -506,7 +506,11 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
 		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
-			ok, refusal := c.log.Established(ctx, true)
+			// IN HALF THE ASKER'S TIME, so that a no reaches it, and leaves time to ask the next
+			// node: one that says nothing is taken for gone, and asked last by every read.
+			asked, cancel := halfOf(ctx)
+			defer cancel()
+			ok, refusal := c.log.Established(asked, true)
 			if !ok && refusal != "" {
 				log.DebugContext(ctx, "seat_admission_withheld", "reason", string(refusal))
 			}
@@ -628,7 +632,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// and the lifecycle store only where this node publishes. Nil in a
 	// maintenance mode, gitlet.Served refuses those as a node that ran nothing,
 	// so the router asks the next data node with the same push id or operation.
-	if n.built.runsCode() {
+	if n.built == config.CodeGitlet {
 		b.Code = gitlet.Served{Committer: w.committer, ChangeWriter: w.changes, ChecksWriter: w.checks,
 			Reader: n.codeReader, Store: w.code, Marks: w.marks}
 	}

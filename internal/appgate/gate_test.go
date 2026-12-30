@@ -29,12 +29,12 @@ var apps = []string{
 var elsewhere = regexp.MustCompile(`(?i)\b(?:raw\.githubusercontent|github|gitlab)\.com/[\w.-]+/[\w.-]+` +
 	`|\.github\b|\bGITHUB_ACTIONS\b|\bgithub[ -]copilot\b`)
 
-// NO FILE NAMES AN APP THAT IT DID NOT NAME BEFORE: each file names exactly what named and
-// stays record for it.
+// NO FILE NAMES AN APP WITHOUT A REASON OF ITS OWN: each names exactly what stays records
+// for it.
 //
 // Mutations, each red: a constant of a file without an entry called after an app; an entry
 // with one app more; an entry of a file that is gone; a file of the dashboard that names one.
-func TestNoFileNamesAnAppAnew(t *testing.T) {
+func TestNoFileNamesAnApp(t *testing.T) {
 	t.Parallel()
 	found, files, err := namesIn(sourcetree.Root(t))
 	if err != nil {
@@ -44,14 +44,11 @@ func TestNoFileNamesAnAppAnew(t *testing.T) {
 		t.Fatalf("read %d Go files and %d of the dashboard's, which is not all of them", files.engine, files.dashboard)
 	}
 	recorded := map[string][]string{}
-	for file, names := range named {
-		recorded[file] = strings.Fields(names)
-	}
 	for why, of := range stays {
 		for file, names := range of {
 			for _, app := range strings.Fields(names) {
 				if slices.Contains(recorded[file], app) {
-					t.Errorf("%s has %s recorded twice, once as %q: a name is to leave, or has one reason not to", file, app, why)
+					t.Errorf("%s has %s recorded twice, once as %q: it has one reason to be there", file, app, why)
 				}
 				recorded[file] = append(recorded[file], app)
 			}
@@ -139,7 +136,8 @@ func namesIn(root string) (map[string][]string, read, error) {
 		}
 		names, count := namesInGo, &files.engine
 		switch base := path.Base(rel); {
-		case strings.HasSuffix(base, "_test.go"), strings.Contains(base, ".test."), strings.HasPrefix(base, "testing."):
+		case strings.HasSuffix(base, "_test.go"), strings.Contains(base, ".test."), strings.HasPrefix(base, "testing."),
+			strings.HasPrefix(base, "testkit."):
 			return nil
 		case strings.HasPrefix(rel, "dashboard/src/") && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".tsx")):
 			names, count = namesInScript, &files.dashboard

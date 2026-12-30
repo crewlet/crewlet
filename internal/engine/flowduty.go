@@ -93,7 +93,7 @@ func (l *flowDutyLoop) pass(ctx context.Context) {
 			"projection and holds the tracker, so it records and tells items' flow")
 	case !held && was:
 		log.InfoContext(ctx, "flow_duty_given_back", "detail", "this node no longer "+
-			"reads a live posture, so a node that does takes the duty")
+			"reads a live posture, so a node that does takes the duty, or the company no longer uses Worklet")
 	}
 	if !held {
 		return
@@ -108,17 +108,19 @@ func (l *flowDutyLoop) pass(ctx context.Context) {
 	duty.Backfill(ctx, now)
 }
 
-// dutyHere is the duty over this node's tracker, nil while it holds none.
+// dutyHere is the duty over this node's copy of Worklet, nil while the company
+// does not use it and where the node holds none.
 func (l *flowDutyLoop) dutyHere() *worklet.FlowDuty {
+	reader, writer := l.engine.usedTracker()
+	core := l.engine.core.Load()
+	if reader == nil || writer == nil || core == nil {
+		return nil
+	}
 	if l.duty != nil {
 		return l.duty
 	}
-	n, core := l.engine.native.Load(), l.engine.core.Load()
-	if n == nil || n.writer == nil || n.trackerReader == nil || core == nil {
-		return nil
-	}
 	duty, err := worklet.NewFlowDuty(worklet.FlowDutyDeps{
-		Reader: n.trackerReader, Writer: n.writer,
+		Reader: reader, Writer: writer,
 		Chart: flowChart{liveLeads: liveLeads{engine: l.engine}}, NodeID: core.nodeID,
 		Past: seatPast{engine: l.engine},
 	})

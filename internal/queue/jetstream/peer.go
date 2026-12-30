@@ -235,20 +235,22 @@ func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events
 // and the stream's last sequence: synchronous with a publish, since the server
 // stores before it acks, which nothing derived from a consumer is (Backlog).
 func (q *Queue) storedOn(ctx context.Context, stream, subject string) (int, uint64, error) {
-	// The per-subject map is populated ONLY for a requested filter, so the
-	// filter is what makes the count exist. Both requests are asked as every
-	// metadata read is ([jsprovision.ReadWith]).
-	info, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		st, err := q.js.Stream(ctx, stream)
-		if err != nil {
-			return nil, err
-		}
-		return st.Info(ctx, jetstream.WithSubjectFilter(subject))
-	}, nil)
+	timing := q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
 		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
 	}
-	return int(info.State.Subjects[subject]), info.State.LastSeq, nil
+	held := 0
+	last, err := leader.SubjectsSince(ctx, subject, func(page map[string]uint64) error {
+		held += int(page[subject])
+		return nil
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
+	}
+	return held, last, nil
 }
 
 // peekPage bounds ONE pull, so a long list is paged rather than silently cut.

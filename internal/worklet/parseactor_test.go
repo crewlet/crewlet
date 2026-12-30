@@ -136,5 +136,5 @@ func firstPartyRegistry(t *testing.T, handles ...string) *notify.Registry {
 		})
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil, worklet.Source)
+	return notify.NewRegistry(o, worklet.Source)
 }

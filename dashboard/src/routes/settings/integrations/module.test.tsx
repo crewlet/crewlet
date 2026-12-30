@@ -191,6 +191,48 @@ test("a module without a webhook has no deliveries to speak of", async () => {
   }
 });
 
+// WHY NOTHING ARRIVES IS SAID WHERE IT IS LOOKED FOR: an engine at a loopback address, as the
+// quickstart's is, gets no event from an app outside its machine. Mutations: drop the callout
+// from Activity, show it for a public address, or for an app that sends no events.
+test("an app's deliveries say when only this machine can reach the engine", async () => {
+  const at = (inbound_path: string | null, value: string, loopback: boolean) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        inbound_path,
+      })),
+      events: { events: [] },
+    },
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer(
+            {
+              tools: [deskSetup("desk", true)],
+              external_url: { value, config_path: "api.external_url", loopback },
+            },
+            200,
+          )
+        : undefined,
+  });
+  const home = "http://localhost:8000";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", home, true));
+  const said = await screen.findByText(`Only this machine can reach ${home}`);
+  const list = await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(said.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  const away = "https://crew.example.com";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", away, false));
+  await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+  cleanup();
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null, home, true));
+  await screen.findByText("Last check");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+});
+
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
 test("a made secret is asked for on a press alone, and hidden again on the next", async () => {
   const calls = await open(SETTINGS, ["desk"]);
@@ -301,6 +343,7 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(asked.textContent).not.toContain("webhooks are removed");
   expect(asked.textContent).toContain("until you remove Crewlet’s address there");
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
   fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
   expect(await screen.findByText(/DESK_API_KEY/)).toBeTruthy();
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
@@ -406,7 +449,7 @@ test("an app that keeps work or pages, or that people talk on, has the company's
     "worklet",
   );
   fireEvent.click(screen.getByRole("button", { name: "Change Work tracker" }));
-  expect(await screen.findByText(/Worklet starts once each node restarts/)).toBeTruthy();
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Knowledge base/ })).toBeNull();
   cleanup();
 
@@ -415,7 +458,7 @@ test("an app that keeps work or pages, or that people talk on, has the company's
     "doclet",
   );
   fireEvent.click(screen.getByRole("button", { name: "Change Knowledge base" }));
-  expect(await screen.findByText(/Doclet starts once each node restarts/)).toBeTruthy();
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 
@@ -423,7 +466,7 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   const chat = await screen.findByRole("row", { name: /Company chat/ });
   expect(chat.textContent).toContain("chatlet");
   fireEvent.click(within(chat).getByRole("button", { name: "Change Company chat" }));
-  expect(await screen.findByText(/Chatlet starts once each node restarts/)).toBeTruthy();
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 

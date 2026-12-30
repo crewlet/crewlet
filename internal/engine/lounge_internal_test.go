@@ -71,7 +71,7 @@ func loungePrompt() notify.Prompt {
 func loungeRouted(delivery map[string]any) notify.Routed {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
 	o.Normalize()
-	parties := partyRegistry(o, nil)
+	parties := partyRegistry(o)
 	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}}}})
 	parser, _ := loungeInbound(o)
 	raw, err := json.Marshal(delivery)

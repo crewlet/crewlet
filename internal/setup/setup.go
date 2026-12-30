@@ -308,6 +308,12 @@ type Requirement struct {
 	// offers a Test control for it. See [Probe].
 	Checkable bool `json:"checkable,omitempty"`
 
+	// CheckWhen is the answer to another field, or to this one, under which a form
+	// offers this field's Test, for one that is asked for under others too: a name
+	// that is tested alone until a choice asks for a key, which is tested then. Nil
+	// is wherever it is asked.
+	CheckWhen *Gate `json:"check_when,omitempty"`
+
 	// CheckNote is, for a credential that cannot be checked ahead, when the
 	// vendor proves it (a signing secret, by its first signed delivery). A
 	// check of the field answers it as [VerifyUnchecked]; a form says it after More.
@@ -351,6 +357,12 @@ type Requirement struct {
 	// Format describes the shape a value must have, for a kind the engine
 	// checks, in words rather than as a regular expression.
 	Format string `json:"format,omitempty"`
+
+	// Pattern is Format for a browser: a regular expression for the `u` flag
+	// that the whole value has to match, so the form marks a wrong one as its
+	// field is left. Empty for a rule no browser can be given, which the save
+	// judges alone, as it judges every value again.
+	Pattern string `json:"pattern,omitempty"`
 
 	// Example is a value as the vendor writes one, which an empty box shows.
 	Example string `json:"example,omitempty"`

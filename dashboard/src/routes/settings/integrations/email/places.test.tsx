@@ -18,33 +18,41 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** One app that works, so that the home has something to call good. */
+/** One app that works, so that the home has something to call good: its row, and the engine's word for it. */
 const SSH = {
-  key: "ssh",
-  name: "SSH",
-  configured: true,
-  provisions: true,
-  reconcile: {
-    phase: "ready",
-    phase_label: "Ready",
-    settled: true,
-    actionable: false,
-    attempts: 1,
-    last_attempt_at: null,
-    next_attempt_at: null,
-    actions: [],
+  row: {
+    key: "ssh",
+    name: "SSH",
+    configured: true,
+    provisions: true,
+    reconcile: {
+      phase: "ready",
+      phase_label: "Ready",
+      settled: true,
+      actionable: false,
+      attempts: 1,
+      last_attempt_at: null,
+      next_attempt_at: null,
+      actions: [],
+    },
   },
+  tool: { key: "ssh", surfaces: ["ssh"], state: "connected", label: "Connected", reason: "" },
 };
 
 /** The page at `kind`, "" for the summary, with email as `status` says. */
 async function at(
   kind: string,
   status: EmailStatusAnswer | (() => unknown),
-  integrations: unknown[] = [],
+  apps: (typeof SSH)[] = [],
 ): Promise<void> {
+  const integrations = {
+    integrations: apps.map((a) => a.row),
+    tools: apps.map((a) => a.tool),
+    traffic_known: true,
+  };
   mountSettings(
     <Integrations {...(kind ? { kind } : {})} />,
-    { integrations: { integrations, traffic_known: true }, email_status: status },
+    { integrations, email_status: status },
     { hash: `#/company/integrations${kind && `/${kind}`}`, org: { timezone: "UTC", roles: [] } },
   );
   await screen.findByRole("link", { name: "Add integration" });

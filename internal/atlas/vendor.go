@@ -18,7 +18,6 @@ const (
 	VendorAWS          Vendor = "aws"
 	VendorApple        Vendor = "apple"
 	VendorAnthropic    Vendor = "anthropic"
-	VendorAtlassian    Vendor = "atlassian"
 	VendorCloudflare   Vendor = "cloudflare"
 	VendorDatadog      Vendor = "datadog"
 	VendorDigitalOcean Vendor = "digitalocean"
@@ -37,7 +36,7 @@ const (
 
 // Vendors is every vendor the engine knows, [VendorOther] last.
 var Vendors = []Vendor{
-	VendorAWS, VendorAnthropic, VendorApple, VendorAtlassian, VendorCloudflare,
+	VendorAWS, VendorAnthropic, VendorApple, VendorCloudflare,
 	VendorDatadog, VendorDigitalOcean, VendorGitHub,
 	VendorGitLab, VendorGitlet, VendorGoogle, VendorGoogleCloud, VendorMeta,
 	VendorOpenAI, VendorScaleway, VendorSlack, VendorXAI, VendorOther,

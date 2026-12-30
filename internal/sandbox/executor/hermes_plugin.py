@@ -36,11 +36,16 @@ PLUGIN_INTERNALS is the rest, its hooks and gateway calls too, each with what th
 
 A HOOK CAN GO UNHEARD: where Hermes loads its plugins again it empties its hooks first, and one it fires before this
 plugin is back reaches nobody. What that costs the run, and what makes up for it:
-- pre_llm_call: nothing. The next hook of the run's session starts the turn.
-- post_llm_call: nothing. Hermes refuses a note steered past a turn's end, and the note waits for the run's review.
+- pre_llm_call: nothing. The next hook of the run's session starts the turn, and a later one of a held run's script is
+  started by its first request heard. Of a later one Hermes opened itself nothing is heard, since its requests look as a
+  background review's do: it is not on the run's record, and the run may end under it.
+- post_llm_call, on_session_end: nothing. A held run's script says that its client has left, and of a turn Hermes opened
+  itself the gateway is asked (_Held); a run that is not held says that its last request had no answer where that went
+  unheard too. Hermes refuses a note steered past a turn's end, and the note waits for the run's review.
 - pre_api_request: a run ended during that request does not say it had no answer.
-- post_api_request: nothing of the spend, which the run's script books from Hermes's own session_model_usage. Its request
-  is marked open until the session's next one or the turn's end, as after an api_request_error.
+- post_api_request: nothing of the spend, which the run's script books from Hermes's own session_model_usage, nor of the
+  steps a held run has left (_Held.asked), unless the turn's last request goes unheard whole. Its request is marked open
+  until the session's next one or the turn's end, as after an api_request_error.
 - post_auxiliary_call: nothing, by the same table.
 - post_tool_call: how that command ended where the stream cut its answer, or that load of a skill, is not recorded.
 - transform_tool_result: a checkout waits for the main loop's next result, and where none comes the run says it was not
@@ -388,6 +393,9 @@ _SAYS_IT_ENDED = ("exited", "already_exited")
 _REST_ASK_SECONDS, _REST_ASK_MOST_SECONDS = 5.0, 60.0
 # How much of a prompt's start names the turn it opened (_Held): Hermes may add to its end.
 _PROMPT_TOLD = 200
+# What the run's script names in the place of an open prompt once the client that gave it has left (hermeshold.go's
+# hermesClientLeft).
+_CLIENT_LEFT = "left"
 
 
 @functools.cache
@@ -456,18 +464,23 @@ class _Held:
 
     A TURN IS THE RUN'S WHERE THE SCRIPT HAS A PROMPT OPEN (settings["prompt"], which names the prompt's file and which
     the turn takes) and its message holds that prompt; every other is Hermes's own. Never by its words alone: a
-    message of Hermes's own carries a command's output, which can hold any."""
+    message of Hermes's own carries a command's output, which can hold any. IT IS OVER ONCE ITS CLIENT HAS LEFT, which
+    the script says in the same file: Hermes's own word of it can go unheard, and the run would be held for good for an
+    agent at work."""
 
     def __init__(self, settings):
         self.path, self.own_path, self.prompt = settings["state"], settings["own"], settings["prompt"]
         self.lock, self.guard = None, threading.Lock()
-        self.running, self.held, self.own, self.steps = False, False, False, 0
+        self.running, self.held, self.own = False, False, False
+        self.steps, self.waiting = {}, {}  # by a turn's id: how many requests it made, and the id of one it has out
+        self.over = lambda **_: None  # says that a request is over (_OpenRequests)
         self.said, self.untold, self.waits = None, "", ""  # the last two, what the run's log says it goes without
         self.unheard, self.marked, self.rested = [], set(), 0.0
         self.opened, self.started_in = 0, {}  # when the turn under way opened, and the turn each command was started in
+        self.turn = None  # Hermes's id of the turn under way
         self.heard, self.asks = 0.0, 0  # when a turn of Hermes's own was last heard of, and the asks since
 
-    def started(self, message):
+    def started(self, message, turn):
         with self.guard:
             if self.lock is None:
                 lock = open(self.path + ".lock", "a", encoding="utf-8")
@@ -475,13 +488,11 @@ class _Held:
                 self.lock = lock
                 threading.Thread(target=self._look, name="crewlet-held", daemon=True).start()
             given = self._given(message)
-            if self.own and self.running:
-                self._end("")  # it ended unsaid (_unsaid), and the next turn is here
-            if self.running and not given:
-                return
+            if self.running and (given or self.own or turn != self.turn):
+                self._end("")  # nobody was told that it is over (_unsaid, _left), and the next turn is here
             if self.running:
-                self._say()  # its end went unheard, and what it started is its own
-            self.running, self.held, self.own = True, False, not given
+                return
+            self.running, self.held, self.own, self.turn = True, False, not given, turn
             self.opened = int(time.time() * 1000)
             self._hears()
             named = message if isinstance(message, str) else json.dumps(message, default=str)
@@ -492,14 +503,27 @@ class _Held:
             self.waits = _wait_for_no_command()
             self._say()
 
+    def awaits(self, message):
+        """Whether the script still has open the prompt a model request answers: the start of its turn went unheard."""
+        return isinstance(message, str) and self._opens(message)
+
+    def _opens(self, message):
+        """Whether message is the prompt the script has open."""
+        opened = _route(self.prompt)
+        text = _route(opened) if opened and opened != _CLIENT_LEFT else ""
+        return bool(text) and (not isinstance(message, str) or text[:_PROMPT_TOLD] in message)
+
     def _given(self, message):
         """Whether the turn message opens is the prompt the script has open, which it then takes. guard held."""
-        opened = _route(self.prompt)
-        text = _route(opened) if opened else ""
-        if not text or (isinstance(message, str) and text[:_PROMPT_TOLD] not in message):
+        if not self._opens(message):
             return False
         os.unlink(self.prompt)
         return True
+
+    def _left(self):
+        """Ends the script's turn whose client has left, where nothing told of its end. guard held."""
+        if self.running and not self.own and _route(self.prompt) == _CLIENT_LEFT:
+            self._end("")
 
     def called(self, kw):
         with self.guard:
@@ -541,12 +565,26 @@ class _Held:
                 self._tell("text", text=answer)
             self._tell("crewlet.own_answer", text=answer)
         if self.running:
+            with _lock:
+                _turn["running"] = False  # which stops the notes' poll: Hermes takes none at rest
             self.running, self.rested = False, time.monotonic()
+            for turn, request in self.waiting.items():
+                self.steps[turn] += 1
+                if turn == self.turn:  # never another's, which may still be out
+                    self.over(api_request_id=request)
+            self.waiting = {}
             self.held = bool(self._say())
 
-    def counted(self):
+    def asked(self, kw, made, waits):
+        """A request that was sent (it waits), answered (one more made) or refused. COUNTED BY HERMES'S NUMBER OF IT IN
+        ITS TURN, never by the answers heard: those before it are over, and as the agent rests so is the last (_end)."""
         with self.guard:
-            self.steps += 1
+            turn, nth = kw.get("turn_id"), kw.get("api_call_count")
+            before = self.steps.get(turn, 0)
+            self.steps[turn] = max(before, (nth - 1 if isinstance(nth, int) else before) + made)
+            self.waiting.pop(turn, None)
+            if waits:
+                self.waiting[turn] = kw.get("api_request_id")
             self._hears()
 
     def _hears(self):
@@ -582,6 +620,7 @@ class _Held:
             try:
                 self._unsaid()
                 with self.guard:
+                    self._left()
                     self._say()
             except Exception as err:  # the last state stands; the next look tries again
                 logger.warning("crewlet: what the run left running could not be read (%s)", type(err).__name__)
@@ -608,7 +647,7 @@ class _Held:
         # it too.
         opens = not self.running and bool(self.unheard) and time.monotonic() - self.rested < _OPENS_SECONDS
         state = {"running": self.running, "opens": opens, "held": self.held or bool(work and not self.running),
-                 "steps": self.steps, "work": work, "ended": self.unheard,
+                 "steps": sum(self.steps.values()), "work": work, "ended": self.unheard,
                  "untold": "; ".join(filter(None, (self.untold, self.waits)))}
         if state != self.said:
             with open(self.path + ".next", "w", encoding="utf-8") as f:
@@ -722,23 +761,28 @@ def _hook_up(ctx, settings):
         with _lock:
             if _turn["session"] and _turn["session"] != session:
                 return
-            _turn["running"] = True
             _turn["session"] = session
-        holding(_Held.started, kw.get("user_message"))
+        holding(_Held.started, kw.get("user_message"), kw.get("turn_id"))
+        with _lock:
+            _turn["running"] = True  # last: where nobody was told that the turn before is over, started ends it
         _wake.set()
 
     # A TURN'S START CAN GO UNHEARD: a reload empties Hermes's hooks before it loads the plugins again, and what
     # fires in between reaches nobody (plugins.py's unload, 0.23.3 to 1.1.0). So while no session is known, any hook
     # of one the gateway turns for starts its turn. Only then: Hermes's background review sends its requests under
     # the run's session once the turn has ended, and none of them may start it again.
-    def missed(session):
+    def missed(kw):
+        session = kw.get("session_id")
         with _lock:
             known = _turn["session"]
         if not known and session and _leads(session):
-            turn_started(session_id=session)
+            turn_started(session_id=session, user_message=kw.get("user_message"), turn_id=kw.get("turn_id"))
 
     def requested(**kw):
-        missed(kw.get("session_id"))
+        missed(kw)
+        if held and held.awaits(kw.get("user_message")):
+            turn_started(session_id=kw.get("session_id"), user_message=kw["user_message"], turn_id=kw.get("turn_id"))
+        holding(_Held.asked, kw, 0, True)
 
     def session_ended(**kw):
         # Of a turn that ended with no answer, or cut, this alone is said (read in 0.23.3); turn_ended came first else.
@@ -747,7 +791,7 @@ def _hook_up(ctx, settings):
 
     def turn_ended(**kw):
         session = kw.get("session_id")
-        missed(session)
+        missed(kw)
         if session and not ours(session):
             return
         with _lock:
@@ -755,8 +799,8 @@ def _hook_up(ctx, settings):
         holding(_Held.ended, kw.get("assistant_response"))
 
     def response(**kw):
-        missed(kw.get("session_id"))
-        holding(_Held.counted)
+        missed(kw)
+        holding(_Held.asked, kw, 1, False)
         if kw.get("session_id") and kw.get("context_length") and ours(kw["session_id"]):
             with _lock:
                 _turn["window"] = kw["context_length"]
@@ -857,7 +901,7 @@ def _hook_up(ctx, settings):
         # checkout handed into a subagent's result never reaches the run (measured on 0.23.4, and with this plugin
         # on 0.23.3: rig g2, the subagent's clone result untouched, the main loop's next result handed it).
         session, result = kw.get("session_id"), kw.get("result")
-        missed(session)
+        missed(kw)
         with _lock:
             pinned, window, calls = _turn["session"], _turn["window"], _turn["calls"]
         if not isinstance(result, str) or not session or not pinned or not ours(session):
@@ -870,9 +914,12 @@ def _hook_up(ctx, settings):
     ctx.register_hook("post_llm_call", turn_ended)
     if held:
         ctx.register_hook("on_session_end", session_ended)
+        ctx.register_hook("api_request_error", lambda **kw: holding(_Held.asked, kw, 0, False))
     ctx.register_hook("post_api_request", response)
     if settings.get("open"):
         requests = _OpenRequests(settings["open"])
+        if held:
+            held.over = requests.over
         ctx.register_hook("pre_llm_call", requests.over)
         ctx.register_hook("pre_api_request", requests.sent)
         ctx.register_hook("post_api_request", requests.over)

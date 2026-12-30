@@ -93,18 +93,21 @@ func (f *fact) charged(r ran) {
 // not. A REPLY ITS HARNESS DROPPED IS CHARGED NOWHERE, as r says: told of the repository
 // it cloned while a reply is out, a harness may drop that one for the message
 // (executor's kimi_driver.js), and whether one is out then is a race. So r is charged
-// every reply but it, or every one where its request never reached the model.
+// every reply but it, or every one where its request never reached the model. One dropped
+// before it was answered is charged nowhere either, and r may say that it was.
 func (r ran) mischarged() string {
-	in, out := 0, 0
+	in, out, gone := 0, 0, false
 	for _, a := range r.asked {
-		in, out = in+a.Reply.In, out+a.Reply.Out
+		if gone = gone || a.Gone; !a.Gone {
+			in, out = in+a.Reply.In, out+a.Reply.Out
+		}
 	}
 	allBut := func(a wiretest.Asked) bool {
 		return r.InputTokens == in-a.Reply.In && r.OutputTokens == out-a.Reply.Out
 	}
 	dropped := r.SpendGapWhy == types.SpendWhyReplyDropped
 	switch {
-	case r.SpendGap != "" && !dropped:
+	case r.SpendGap != "" && !dropped && !gone:
 		return fmt.Sprintf("the run's spend could not be read whole (%s, %s)", r.SpendGap, r.SpendGapWhy)
 	case allBut(wiretest.Asked{}), dropped && slices.ContainsFunc(r.asked, allBut):
 		return ""
@@ -115,27 +118,34 @@ func (r ran) mischarged() string {
 
 // A RUN IS CHARGED EVERY REPLY OF ITS MODEL'S BUT ONE IT SAYS ITS HARNESS DROPPED: a
 // charge short of a reply the run says nothing of, or of two, breaks the fact, and so
-// does a spend it could not read for any other reason.
+// does a spend it could not read for any other reason. A request left before its reply is
+// charged nowhere, said or not.
 //
 // Mutations, each red: take a charge short of a reply whatever the run says of it; take
-// any charge of a run that dropped one; refuse the drop.
+// any charge of a run that dropped one; refuse the drop; charge a request left; refuse a
+// run that says it left one.
 func TestARunIsChargedEveryReplyButOneItSaysItDropped(t *testing.T) {
 	t.Parallel()
-	asked := []wiretest.Asked{{Reply: called(wiretest.Call{})}, {Reply: called(wiretest.Call{})}, {Reply: answered("")}}
+	all := []wiretest.Asked{{Reply: called(wiretest.Call{})}, {Reply: called(wiretest.Call{})}, {Reply: answered("")}}
+	left := append(slices.Clone(all), wiretest.Asked{Reply: answered(""), Gone: true})
 	for name, tc := range map[string]struct {
 		in, out int
 		gap     types.SpendGap
 		why     types.SpendGapWhy
+		asked   []wiretest.Asked
 		held    bool
 	}{
-		"every reply":             {19000, 190, "", "", true},
-		"short of one, unsaid":    {10000, 100, "", "", false},
-		"one dropped":             {10000, 100, types.SpendCut, types.SpendWhyReplyDropped, true},
-		"one dropped before sent": {19000, 190, types.SpendCut, types.SpendWhyReplyDropped, true},
-		"two dropped":             {5000, 50, types.SpendCut, types.SpendWhyReplyDropped, false},
-		"killed":                  {19000, 190, types.SpendCut, types.SpendWhyJobKilled, false},
+		"every reply":             {19000, 190, "", "", all, true},
+		"short of one, unsaid":    {10000, 100, "", "", all, false},
+		"one dropped":             {10000, 100, types.SpendCut, types.SpendWhyReplyDropped, all, true},
+		"one dropped before sent": {19000, 190, types.SpendCut, types.SpendWhyReplyDropped, all, true},
+		"two dropped":             {5000, 50, types.SpendCut, types.SpendWhyReplyDropped, all, false},
+		"killed":                  {19000, 190, types.SpendCut, types.SpendWhyJobKilled, all, false},
+		"one left, unsaid":        {19000, 190, "", "", left, true},
+		"one left, said":          {19000, 190, types.SpendCut, types.SpendWhyInterrupted, left, true},
+		"one left, charged":       {28000, 280, "", "", left, false},
 	} {
-		wrong := ran{asked: asked, Result: sandbox.Result{InputTokens: tc.in, OutputTokens: tc.out,
+		wrong := ran{asked: tc.asked, Result: sandbox.Result{InputTokens: tc.in, OutputTokens: tc.out,
 			SpendGap: tc.gap, SpendGapWhy: tc.why}}.mischarged()
 		if (wrong == "") != tc.held {
 			t.Errorf("%s: a charge of %d in and %d out reads %q, want it held: %v", name, tc.in, tc.out, wrong, tc.held)

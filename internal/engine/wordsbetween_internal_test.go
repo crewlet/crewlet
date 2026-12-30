@@ -132,7 +132,7 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 					tc.from = "cto"
 				}
 				o := writtenChart(t)
-				reg := partyRegistry(o, nil)
+				reg := partyRegistry(o)
 				reg.SetAccounts(notify.Accounts{app: {"cto": {IDs: []string{"u-cto"}}, "swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
 				if err := reg.Register(app, "u-ada", "ada"); err != nil {
 					t.Fatal(err)

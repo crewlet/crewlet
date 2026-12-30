@@ -1035,7 +1035,7 @@ func worstRow(t *testing.T) PendingRun {
 		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
 		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
-		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen,
+		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen, Stragglers: math.MaxInt,
 		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
 		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
 	for _, id := range workIDs[:MaxShellsNamed] {

@@ -63,12 +63,10 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 	}
 	switch backend {
 	case config.KnowledgeDoclet:
-		run := e.nativeHalves()
+		run := e.usedHalves(c)
 		switch {
 		case !run.wiki:
-			src.Unreadable = "Doclet is not running on this node: it starts " +
-				"with the node, so a node that booted on another knowledge " +
-				"backend serves Doclet's skills after it restarts"
+			src.Unreadable = "Doclet has not started on this node yet"
 		case run.own == nil:
 			// THROUGH A DATA NODE, which answers only once its own copy
 			// is established: the wait a local walk does for itself.
@@ -78,7 +76,7 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 		}
 		return src
 	default:
-		return e.wikiSkillSource(src)
+		return e.wikiSkillSource(src, c.Config.Knowledge.SkillsContainer != nil)
 	}
 }
 

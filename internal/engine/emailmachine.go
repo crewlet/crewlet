@@ -196,7 +196,7 @@ func (e *Engine) testEmailMemory(context.Context) coord.MailTest {
 		return coord.MailTest{Answer: coord.MailCantTell, Said: fmt.Sprintf("How much memory this server has can't be read: %v.", err)}
 	}
 	c := e.Company().Config
-	n, gitlet := e.budgetNode(e.boot), e.hostsGit(builtFrom(c))
+	n, gitlet := e.budgetNode(e.boot), e.hostsGit(c.CodeBackendFor())
 	n.Runs, n.Programs, n.Assistant, n.Email = c.HostRuns(), false, false, e.emailLine(c)
 	fits := func(bytes int64) bool { return e.emailFits(e.boot, n, bytes, gitlet) }
 	atOnce, _ := nodebudget.EmailChecks(c)

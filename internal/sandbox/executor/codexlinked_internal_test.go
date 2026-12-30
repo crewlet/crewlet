@@ -56,7 +56,7 @@ func TestCodexsScriptsFindASessionInALinkedDirectory(t *testing.T) {
 		"a sub-agent's shell": {
 			files: map[string]string{child: strings.ReplaceAll(string(bytes.Join(codexShellsFixture(t, "shalone.rollout.jsonl.gz"),
 				nil)), "01a280f0-6660-7a52-a95a-ee551a624445", codexThread)},
-			script: func(p Paths) string { return unreadRecordShell + codexNamed + codexShells(p) },
+			script: func(p Paths) string { return unreadRecordShell + codexNamed + codexOwn + codexShells(p) },
 			want:   func(Paths) string { return "sleep 100000" },
 		},
 		"a compressed copy": {

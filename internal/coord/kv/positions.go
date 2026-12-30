@@ -161,9 +161,7 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
-			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
+		return row, &coord.UnreadableRow{Node: nodeOf(key), Err: err}
 	}
 	row.StoredAt = stored
 	return row, nil
@@ -463,8 +461,8 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 // filtered at the broker.
 //
 // A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow], [admission],
-// [coord.NodeRemovals]); a capture stamp record skipped here is a node
-// the media gate reads at what it says elsewhere, or not at all.
+// [coord.NodeRemovals]), but for a position row where read asks for those by name; a capture stamp
+// record skipped here is a node the media gate reads at what it says elsewhere, or not at all.
 func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	var out coord.NodeRecords
 	filters := make([]string, 0, 5)
@@ -496,6 +494,10 @@ func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead
 			switch segments[0] {
 			case coord.PositionClass:
 				row, err := positionRow(key, value, stored)
+				if err != nil && read.Unread {
+					out.Unread = append(out.Unread, coord.NodePositions{NodeID: nodeOf(key), StoredAt: stored})
+					return nil
+				}
 				out.Positions = append(out.Positions, row)
 				return err
 			case coord.ClockClass:

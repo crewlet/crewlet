@@ -61,8 +61,11 @@ func NewStoreKept(keeping Keeping, now func() time.Time) (*Store, error) {
 		served: semaphore.NewWeighted(ServedReads), gzips: semaphore.NewWeighted(StreamedGzips)}, nil
 }
 
-// Backend is the backend that new objects go into, for the collector and the backup.
-func (s *Store) Backend() Backend { return s.keeping.Kept().In.Backend }
+// In is where new objects go, for the collector.
+func (s *Store) In() Place { return s.keeping.Kept().In }
+
+// Backend is the backend there, for the backup.
+func (s *Store) Backend() Backend { return s.In().Backend }
 
 // Put streams r into a new object, under a key minted for it, and answers what
 // a row names it by: the key, and the digest and size of what r yielded.

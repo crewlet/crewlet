@@ -10,7 +10,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import {
   auditRow,
   auditSummary,
-  backendSummary,
   cadenceWords,
   collectSummary,
   FileStorage,
@@ -18,6 +17,8 @@ import {
 } from "./FileStorage.tsx";
 import { OBJECT_FINDINGS, OBJECTS_STATES } from "~/contract/fleet.ts";
 import { Router } from "~/app/router.tsx";
+import { backendSummary } from "~/lib/fleetFiles.ts";
+import { fmtDate } from "~/lib/format.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { engineFile } from "~/test/engineFiles.ts";
 import type { FleetObjects, ReportedObjects } from "~/protocol/types.ts";
@@ -140,6 +141,25 @@ describe("file storage", () => {
     expect(screen.getByText("Not run yet")).toBeTruthy();
   });
 
+  // NOBODY READS "NOTHING TO REMOVE" where something is kept back: the page says for whose sake, and what
+  // ends it, which is a person's to do only while both companies are there.
+  test("what is kept for another company in the same place is said, and until when", () => {
+    const beside = reported("held");
+    renderCard(beside);
+    expect(screen.getByText(/^Kept 12 objects no file uses, of 1,840 stored/)).toBeTruthy();
+    const said = () => screen.getAllByRole("status").map((s) => s.textContent ?? "");
+    expect(said().some((s) => s.includes("Another company uses the same storage"))).toBe(true);
+    cleanup();
+    const held = beside.collect?.held;
+    if (!held) throw new Error("the golden's report is held by nobody");
+    held.beside = false;
+    renderCard(beside);
+    const until = `No files are deleted until ${fmtDate(held.until)}`;
+    const left = `Another company used this storage until ${fmtDate(held.left)}`;
+    expect(said().some((s) => s.includes(until) && s.includes(left))).toBe(true);
+    expect(said().some((s) => s.includes("uses the same storage"))).toBe(false);
+  });
+
   test("uploads the fleet's own bucket kept are said without what an S3 identity lacks", () => {
     const own = reported("missing");
     if (!own.collect) throw new Error("the golden's report has no collection");
@@ -251,6 +271,7 @@ describe("file storage", () => {
         aged: 0,
         deleted: 0,
         referenced: 0,
+        kept: 0,
         abandoned: 0,
         error: "the bucket did not answer",
       }),
@@ -267,6 +288,7 @@ describe("file storage", () => {
       aged: 0,
       deleted: 0,
       referenced: 0,
+      kept: 0,
       abandoned: 0,
     };
     expect(collectSummary({ ...pass, listed: 0 })).toBe(

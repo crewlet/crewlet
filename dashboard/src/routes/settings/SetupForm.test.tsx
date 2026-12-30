@@ -207,6 +207,73 @@ test("the form is rendered from the requirement list", () => {
   expect(screen.getByText(/Accept Pager deliveries/)).toBeDefined();
 });
 
+// A VALUE IN THE WRONG FORM IS MARKED AS ITS FIELD IS LEFT, in the module's own
+// words, and typing over it takes the mark off. Mutation: judge at the save alone.
+test("a value in the wrong form is marked once its field is left, and can still be saved", async () => {
+  const id = req({
+    field: "org",
+    label: "Organization ID",
+    kind: "text",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [id] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Organization ID/);
+  const wrong = "Organization ID has to be three small letters.";
+  fireEvent.change(box, { target: { value: "acme" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.change(box, { target: { value: "acm" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.queryByText(wrong)).toBeNull();
+  // THE ENGINE ALONE REFUSES: with the mark there, the value is sent.
+  const spy = stubFetch(() => engineJson({ code: "invalid_input", message: "No." }, 400));
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
+});
+
+// A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
+// Save. Mutation: put the mark among the errors that a save left.
+test("a value in the wrong form is not counted among the answers not filled in", () => {
+  const org = req({
+    field: "org",
+    label: "Organization ID",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  const region = req({ field: "region", label: "Region", config_path: "modules.cloud.region" });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [org, region] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Organization ID/), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+  const box = screen.getByLabelText(/Organization ID/);
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText("Organization ID has to be three small letters.")).toBeTruthy();
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+});
+
 // A MINTABLE SECRET HAS NO INPUT. Asking a person to invent a shared token is
 // asking them to invent a password.
 test("a mintable secret is not on the form at all", () => {
@@ -737,6 +804,55 @@ test("a save a gateway answered says who answered and places nothing under a fie
     "Something in front of the engine answered 400.",
   );
   expect(screen.queryByText(detail)).toBeNull();
+});
+
+// A SAVE THAT THE APP REFUSED SAYS WHERE IT IS PUT RIGHT with the button a finding has, and the
+// next refusal, of something else, takes it away. Mutations: leave the address out of the banner;
+// keep it as the next save begins.
+test("a save the app refused has a button to where it is put right", async () => {
+  const keys = "https://pager.example.com/keys";
+  let raced = false;
+  stubFetch(() =>
+    raced
+      ? engineJson({ error: "revision_advanced" }, 409)
+      : engineJson(
+          {
+            error: "invalid_input",
+            field: "token",
+            detail: "Pager does not work with this. It is a person's. Paste a robot's.",
+            action_url: keys,
+          },
+          400,
+        ),
+  );
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [req({ field: "token", label: "Token", kind: "secret", connect: true })],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "a-persons-token" } });
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  const banner = await screen.findByRole("alert");
+  expect(banner.textContent).toContain("It is a person's. Paste a robot's.");
+  expect(banner.textContent).not.toContain(keys);
+  const link = within(banner).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe(keys);
+
+  raced = true;
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  await screen.findByText(/changed while this was open/);
+  expect(screen.queryByRole("link", { name: /^Fix on Pager/ })).toBeNull();
 });
 
 // THE FORM SAYS WHAT CONNECTING DOES BEFORE IT ASKS FOR ANYTHING.
@@ -2446,6 +2562,67 @@ test("a key check posts the typed value and the form's other values, and shows t
   expect(verdict.closest(".crewlet-status")?.classList.contains("crewlet-status--wrap")).toBe(true);
 });
 
+// ONE TEST, WHATEVER IS CHOSEN: under the answer that asks for no key it is the
+// connection's, waits for nothing that is not asked for, and gives way to the key's.
+test("an answer that asks for no key has a test of its own", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Harbor has it." });
+  const at = (field: string) => ({ field, config_path: `integrations.harbor.${field}` });
+  const reach = { field: "reach", in: ["whole"] };
+  const harbor: SetupToolState = {
+    ...tool,
+    key: "harbor",
+    requirements: [
+      req({ ...at("org"), label: "Organization", connect: true }),
+      req({
+        ...at("reach"),
+        label: "What reaches your agents",
+        kind: "choice",
+        connect: true,
+        required: false,
+        default: "apps",
+        choices: [
+          { value: "apps", label: "Each app's own" },
+          { value: "whole", label: "Everything" },
+        ],
+        checkable: true,
+        check_when: { field: "reach", in: ["apps"] },
+        check_with: ["org", "token"],
+      }),
+      req({
+        ...at("token"),
+        label: "Organization token",
+        kind: "secret",
+        connect: true,
+        asked_when: reach,
+        checkable: true,
+        check_with: ["org", "reach"],
+      }),
+    ],
+  };
+  render(
+    <SetupForm
+      sections={[{ name: "Harbor", tool: harbor }]}
+      title="Harbor"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const tests = () => screen.getAllByRole("button", { name: /^Test/ }).map((b) => b.textContent);
+  expect(tests()).toEqual(["Test connection"]);
+  fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  await screen.findByText("Harbor has it.");
+  expect(checks).toEqual([
+    {
+      path: "/setup/integrations/harbor/verify",
+      body: { field: "reach", value: "apps", values: { org: "acme" } },
+    },
+  ]);
+
+  choose(screen.getByLabelText(/What reaches your agents/), /Everything/);
+  expect(tests()).toEqual(["Test keys"]);
+});
+
 // AN AGENT'S KEY IS CHECKED AS THAT AGENT'S: its own form's credential belongs
 // to one agent, so the engine has to be told which one to read the rest from.
 test("a key check in an agent's own form names the seat", async () => {
@@ -3140,6 +3317,32 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   );
 });
 
+// WHAT IS DONE AT THE APP IS A BUTTON THAT GOES THERE, as on a finding, and stands in the
+// callout of its own warning. Mutation: leave the address out of the callout.
+test("a warning that says where it is done has a button to there", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [
+      {
+        title: "Pager does not let the key read its log.",
+        action: "Add Log: Read.",
+        action_url: "https://pager.example.com/keys",
+      },
+      { title: "Some alerts are hidden.", action: "Look at Pager." },
+    ],
+  });
+  renderCheckable();
+  await screen.findByText("Not everything works.");
+  const [there, nowhere] = Array.from(
+    document.querySelectorAll<HTMLElement>(".int-verdict .crewlet-callout"),
+  );
+  const link = within(there!).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe("https://pager.example.com/keys");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(within(nowhere!).queryByRole("link")).toBeNull();
+});
+
 // AN ANSWER WITH NOTHING BEHIND IT DRAWS NOTHING BEHIND IT: an outage that said
 // only its status, and an unchecked field, leave no empty block under the
 // control. Mutation: always render the block and the query finds it.
@@ -3420,6 +3623,47 @@ test("the shared test waits for both keys and says which are missing", () => {
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "fake-api" } });
   expect(button().getAttribute("aria-disabled")).not.toBe("true");
   expect(reasonOf(button())).toBe("");
+});
+
+// A QUESTION THAT MAY BE LEFT OUT HOLDS NO TEST BACK, not even its own, and a box somebody
+// emptied is tested as empty. Mutations: wait for every box; leave an emptied one out of the
+// request, and the engine tests what is stored for it.
+test("a test of optional answers can be made with none of them given", async () => {
+  const { checks } = stubCheck({ outcome: "unchecked", summary: "Nothing to test yet." });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            configured: true,
+            requirements: [
+              req({ field: "team", label: "Team", required: false, value: "acme", present: true }),
+              req({
+                field: "projects",
+                label: "Projects",
+                required: false,
+                checkable: true,
+                connect: true,
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Test connection" });
+  expect(button.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.change(screen.getByLabelText(/^Team/), { target: { value: "" } });
+  fireEvent.click(button);
+  await screen.findByText("Nothing to test yet.");
+  expect(checks.map((c) => c.body)).toEqual([
+    { field: "projects", value: "", values: { team: "" } },
+  ]);
 });
 
 // ONE CLICK, ONE CHECK OF BOTH KEYS, ONE RESULT. Mutation: send only the

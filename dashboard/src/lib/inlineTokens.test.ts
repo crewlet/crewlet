@@ -23,13 +23,14 @@ import {
   NO_SCOPE,
   type RoomSet,
 } from "./inlineTokens.ts";
-import { githubHost } from "~/test/codeHost.ts";
+import { chatHost, githubHost } from "~/test/codeHost.ts";
 
 /** What a run's tokens are, as `kind:text`, read under `owners`. */
 function said(text: string, owners: readonly string[] = []): string[] {
   return inlineTokens(text, new Set(owners)).map((t) => `${t.kind}:${t.text}`);
 }
 
+const GH = [githubHost()];
 const GHE = githubHost(undefined, "https://github.example.com");
 const FORGE: LinkHost = {
   url: "https://forge.example.com",
@@ -41,12 +42,14 @@ const FORGE: LinkHost = {
       {
         address: "https://forge.example.com/{repository}/issues/{number}",
         shown: "{repository}#{number}",
+        change: false,
       },
       {
         address: "https://forge.example.com/{repository}/changes/{number}",
         shown: "{repository}!{number}",
+        change: true,
       },
-      { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+      { address: "https://forge.example.com/{repository}", shown: "{repository}", change: false },
     ],
   },
 };
@@ -55,7 +58,9 @@ const TRACKER: LinkHost = {
   app: {
     title: "Acme Tracker",
     logo: "<svg/>",
-    forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
+    forms: [
+      { address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}", change: false },
+    ],
   },
 };
 /** A module's tracker whose items are at `/browse/<key>` under its own address. */
@@ -64,7 +69,7 @@ const browsed = (url: string): LinkHost => ({
   app: {
     title: "Acme Tracker",
     logo: "<svg/>",
-    forms: [{ address: `${url}/browse/{key}`, shown: "{key}" }],
+    forms: [{ address: `${url}/browse/{key}`, shown: "{key}", change: false }],
   },
 });
 
@@ -205,24 +210,24 @@ const HANDLES = [
 
 describe("what an address is", () => {
   test("a code host's pull request, issue, commit and repository read as their references", () => {
-    expect(describeLink("https://github.com/acme/backend/pull/14/files", [])).toEqual({
-      app: { name: "GitHub", vendor: "github" },
+    expect(describeLink("https://github.com/acme/backend/pull/14/files", GH)).toEqual({
+      app: { name: "GitHub", logo: '<svg id="GitHub"/>' },
       label: "acme/backend#14",
       code: true,
-      // ON NO HOST OF THE COMPANY'S, nothing is rebuilt.
+      // UNDER NO OWNER OF THE COMPANY'S, nothing is rebuilt.
       canonical: null,
       place: { path: "acme/backend", number: "14" },
     });
-    expect(describeLink("https://github.com/acme/backend/commit/b5362d22aa", [])?.label).toBe(
+    expect(describeLink("https://github.com/acme/backend/commit/b5362d22aa", GH)?.label).toBe(
       "acme/backend@b5362d2",
     );
-    expect(describeLink("https://github.com/acme/backend", [])?.label).toBe("acme/backend");
+    expect(describeLink("https://github.com/acme/backend", GH)?.label).toBe("acme/backend");
   });
 
   // A MODULE'S CODE HOST IS READ AS ITS FILE SAYS, and drawn with its own name
   // and logo; any other page of the app is still the app's.
   test("a page of a module's code host reads as its module writes it", () => {
-    const app = { name: "Acme Forge", vendor: null, logo: "<svg/>" };
+    const app = { name: "Acme Forge", logo: "<svg/>" };
     expect(
       describeLink("https://forge.example.com/acme/web/changes/41?tab=files", [FORGE]),
     ).toEqual({
@@ -249,7 +254,7 @@ describe("what an address is", () => {
 
   // AN ITEM OF ANOTHER WORKSPACE IS NOT THE COMPANY'S, and is never drawn as one.
   test("an item of a module's tracker reads as its key, and opens with nothing else it carried", () => {
-    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    const app = { name: "Acme Tracker", logo: "<svg/>" };
     const item = {
       app,
       label: "ENG-42",
@@ -282,7 +287,7 @@ describe("what an address is", () => {
   test("a page of a module's wiki reads as its space and id, and one without a space as its id", () => {
     const shelf = (address: string, shown: string): LinkHost => ({
       url: "https://acme.shelf.example.com",
-      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown }] },
+      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown, change: false }] },
     });
     const spaced = shelf(
       "https://acme.shelf.example.com/s/{space}/pages/{id}",
@@ -294,7 +299,7 @@ describe("what an address is", () => {
     ]) {
       const page = `https://acme.shelf.example.com/s/${space}/pages/${id}`;
       expect(describeLink(`${page}/Sign+in+here?next=evil`, [spaced])).toEqual({
-        app: { name: "Acme Shelf", vendor: null, logo: "<svg/>" },
+        app: { name: "Acme Shelf", logo: "<svg/>" },
         label: `${space} page ${id}`,
         code: false,
         canonical: page,
@@ -333,7 +338,7 @@ describe("what an address is", () => {
       ...browsed("https://forge.example.com/jira"),
       url: "https://forge.example.com/jira/browse",
     };
-    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    const app = { name: "Acme Tracker", logo: "<svg/>" };
     for (const hosts of [
       [FORGE, tracker],
       [tracker, FORGE],
@@ -374,7 +379,13 @@ describe("what an address is", () => {
       url: "https://forge.example.com/acme/web/tickets",
       app: {
         ...TRACKER.app,
-        forms: [{ address: "https://forge.example.com/acme/web/tickets/{key}", shown: "{key}" }],
+        forms: [
+          {
+            address: "https://forge.example.com/acme/web/tickets/{key}",
+            shown: "{key}",
+            change: false,
+          },
+        ],
       },
     };
     const said = (path: string, hosts = [FORGE, inside]) =>
@@ -396,7 +407,11 @@ describe("what an address is", () => {
         title,
         logo: "<svg/>",
         forms: [
-          { address: `https://work.example.com${root}/${form}`, shown: form.replace("/", " ") },
+          {
+            address: `https://work.example.com${root}/${form}`,
+            shown: form.replace("/", " "),
+            change: false,
+          },
         ],
       },
     });
@@ -419,51 +434,53 @@ describe("what an address is", () => {
     }
   });
 
-  test("Slack and Atlassian Cloud are theirs on their own domains", () => {
-    expect(
-      describeLink("https://acme.slack.com/archives/C07LQ2V4K/p1729950000123456", []),
-    ).toMatchObject({
-      app: { name: "Slack", vendor: "slack" },
-      label: "Message in acme",
-    });
-    expect(describeLink("https://acme.slack.com/archives/C07LQ2V4K", [])?.label).toBe(
-      "Channel in acme",
-    );
-    // A TENANT ANYBODY CAN REGISTER says its host after the label, and opens
-    // nothing; the company's own site is its module's, whose labels stand
-    // alone. A PAGE IS
-    // LABELLED BY ITS SPACE AND ID, never by the title its address carries.
-    expect(describeLink("https://acme.atlassian.net/browse/GP-1", [])).toMatchObject({
-      app: { name: "Jira", vendor: "atlassian" },
-      label: "GP-1 (acme.atlassian.net)",
+  test("a message is drawn as one in the company's own workspaces, and nowhere else", () => {
+    const own = [chatHost("https://acme.chat.example.com")];
+    const app = own[0]!.app;
+    const at = "https://acme.chat.example.com/archives/C07LQ2V4K";
+    expect(describeLink(`${at}/p1729950000123456?thread_ts=1.2`, own)).toEqual({
+      app: { name: app.title, logo: app.logo },
+      label: "Message in acme.chat.example.com",
       code: false,
+      canonical: `${at}/p1729950000123456`,
+      place: null,
+    });
+    // A CHANNEL has no form, so it is the app's by its mark and says where it is.
+    expect(describeLink(at, own)).toMatchObject({
+      app: { name: app.title },
+      label: "acme.chat.example.com/archives/C07LQ2V4K",
       canonical: null,
     });
-    expect(
-      describeLink("https://acme.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub", [])?.label,
-    ).toBe("D page 2 (acme.atlassian.net)");
-    // THE WRITER'S SEGMENT BEFORE THE SPACE, and an id that is no number, are no page.
-    for (const path of ["x/spaces/D/pages/2/T", "spaces/D/pages/abc/T", "spaces/.../pages/2/T"]) {
-      const url = `https://acme.atlassian.net/wiki/${path}`;
-      expect(describeLink(url, []), path).toMatchObject({
-        app: { name: "Confluence", vendor: "atlassian" },
-        label: `acme.atlassian.net/wiki/${path}`,
+    expect(describeLink("https://acme.chat.example.com/help", own)?.app).toBeNull();
+    expect(describeLink(`${at.replace("acme", "evil")}/p17`, own)).toMatchObject({
+      app: null,
+      label: "evil.chat.example.com/archives/C07LQ2V4K/p17",
+      canonical: null,
+    });
+  });
+
+  test("an app that nobody connected is its host and path, however well known", () => {
+    for (const url of [
+      "https://github.com/acme/backend/pull/14",
+      "https://acme.atlassian.net/browse/GP-1",
+      "https://acme.slack.com/archives/C1/p1",
+    ]) {
+      expect(describeLink(url, []), url).toEqual({
+        app: null,
+        label: url.slice("https://".length),
+        code: false,
+        canonical: null,
+        place: null,
       });
     }
-    const own = [browsed("https://acme.atlassian.net")];
-    expect(describeLink("https://acme.atlassian.net/browse/GP-1", own)).toMatchObject({
-      app: { name: "Acme Tracker" },
-      label: "GP-1",
-      canonical: "https://acme.atlassian.net/browse/GP-1",
-    });
   });
 
   test("a segment that decodes to a slash, or that no code host allows, labels nothing", () => {
     // `a%2Fevil` decoded read as two segments, labelling another repository.
-    const spoof = describeLink("https://github.com/a%2Fevil/b/pull/1", []);
+    const spoof = describeLink("https://github.com/a%2Fevil/b/pull/1", GH);
     expect(spoof?.label).not.toContain("a/evil");
-    expect(spoof).toMatchObject({ app: { name: "GitHub", vendor: "github" }, code: false });
-    expect(describeLink("https://github.com/a/b/commit/not-a-sha", [])?.label).toBe(
+    expect(spoof).toMatchObject({ app: { name: "GitHub" }, code: false });
+    expect(describeLink("https://github.com/a/b/commit/not-a-sha", GH)?.label).toBe(
       "github.com/a/b/commit/not-a-sha",
     );
     expect(describeLink("https://forge.example.com/g%2Fx/app/issues/3", [FORGE])?.code).toBe(false);
@@ -474,11 +491,12 @@ describe("what an address is", () => {
       "https://github.com.login.example.net/acme/backend/pull/14",
       "https://github.com@login.example.net/acme/backend/pull/14",
       "https://login.example.net/github.com/acme/backend/pull/14",
-      "https://slack.com.example.net/archives/C1/p1",
-      "https://notatlassian.net/browse/GP-1",
+      "https://acme.chat.example.com.example.net/archives/C1/p1",
+      "https://notacme.chat.example.com/archives/C1/p1",
       "https://github.example.com:8443/a/b/pull/2",
     ]) {
-      expect(describeLink(raw, [GHE])?.app, raw).toBeNull();
+      const own = [GHE, ...GH, chatHost("https://acme.chat.example.com")];
+      expect(describeLink(raw, own)?.app, raw).toBeNull();
     }
   });
 

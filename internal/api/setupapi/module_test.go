@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -263,6 +264,45 @@ func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
 	mount(t, s.mux, s.setup, s.config)
 }
 
+// A QUESTION THAT MAY BE LEFT OUT HOLDS NO TEST BACK, and a box somebody emptied is tested as
+// empty, whatever is stored. A stored secret is typed again for a test, since that is of the box.
+//
+// Mutations: refuse every empty value; read what is stored for a box that was emptied.
+func TestATestOfAFormThatMayBeLeftEmpty(t *testing.T) {
+	t.Parallel()
+	const answers = `"settings": {"team": "acme", "projects": ["web", "app"]}`
+	for name, c := range map[string]struct {
+		digest, settings, body string
+		status                 int
+		told                   map[string]any
+	}{
+		"left empty": {unaskingDigest, `"settings": {}`, `{"field": "projects", "value": ""}`, http.StatusOK, map[string]any{}},
+		"emptied":    {unaskingDigest, answers, `{"field": "projects", "value": " "}`, http.StatusOK, map[string]any{"team": "acme"}},
+		"typed":      {unaskingDigest, answers, `{"field": "projects", "value": "ops"}`, http.StatusOK, map[string]any{"team": "acme", "projects": []any{"ops"}}},
+		"another one emptied": {unaskingDigest, answers, `{"field": "projects", "value": "ops", "values": {"team": ""}}`, http.StatusOK,
+			map[string]any{"projects": []any{"ops"}}},
+		"a key nobody has":   {openKeyDigest, `"settings": {}`, `{"field": "key", "value": ""}`, http.StatusOK, map[string]any{}},
+		"a key that is held": {openKeyDigest, `"settings": {"key": "${MODULE_ROBOTS__KEY}"}`, `{"field": "key", "value": ""}`, http.StatusBadRequest, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, strings.NewReplacer(robotsDigest, c.digest, `"settings": {"key": "${MODULE_ROBOTS__KEY}"}`, c.settings).Replace(robotsCompany))
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			var about struct {
+				Company map[string]any `json:"company"`
+			}
+			s.programmedBy(t, asktest.Program{"company": func(_ context.Context, q asktest.Question) (any, error) {
+				return map[string]any{}, q.Into(&about)
+			}})
+			res := s.do(t, http.MethodPost, "/setup/integrations/robots/verify", c.body, nil)
+			if res.Code != c.status || len(about.Company) != len(c.told) || len(c.told) > 0 && !reflect.DeepEqual(about.Company, c.told) {
+				t.Errorf("it is answered %d: %s, and the program was told %v; want %d, %v", res.Code, res.Body, about.Company, c.status, c.told)
+			}
+		})
+	}
+}
+
 // A FORM IS TOLD THAT THE MODULE IS NOT READY, and when to ask again, while this node still
 // compiles the program that would answer: for a test, for what a save judges first and for a
 // text to run. NOTHING IS SAVED, and nothing typed is called wrong.
@@ -518,6 +558,15 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 
+// unasking is the robots' service whose form may be left empty, and openKey the same with a
+// key as its one question.
+var (
+	unasking = strings.NewReplacer("    key: {kind: secret, label: Admin key}\n",
+		"    team: {kind: text, label: Team, optional: true}\n    projects: {kind: list, label: Projects, optional: true}\n",
+		"{company.key}", "{company.team}").Replace(moduletest.Robots)
+	openKey = strings.Replace(moduletest.Robots, "label: Admin key}", "label: Admin key, optional: true}", 1)
+)
+
 // silent is the made-up chat where nothing shows that an agent works.
 var silent = func() string {
 	before, rest, _ := strings.Cut(moduletest.Lounge, "    status:\n")
@@ -546,6 +595,8 @@ var (
 	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
 	clubDigest         = strings.ReplaceAll(moduletest.Digest, "11", "15")
 	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
+	unaskingDigest     = strings.ReplaceAll(moduletest.Digest, "11", "17")
+	openKeyDigest      = strings.ReplaceAll(moduletest.Digest, "11", "18")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
@@ -783,6 +834,37 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s.answersAt(t, known)
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
 		t.Errorf("a token with the level that was chosen answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// WHERE A REFUSED TOKEN IS PUT RIGHT HAS A KEY OF ITS OWN in the answer to the save, and stands
+// in no sentence: the program names the page, and the form draws the button to it.
+func TestARefusedSaveSaysWhereItIsPutRight(t *testing.T) {
+	t.Parallel()
+	const keys = "https://robots.example.com/keys"
+	for name, c := range map[string]struct {
+		says string
+		want any
+	}{
+		"a page":       {keys, keys},
+		"no page":      {"", nil},
+		"no safe page": {"http://robots.example.com/keys", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, pastedDigest, 1))
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+				return map[string]any{"refused": map[string]string{"said": "It is a person's.", "remedy": "Paste a robot's.", "url": c.says}}, nil
+			}})
+			res := s.do(t, http.MethodPost, "/setup/integrations/robots/inputs", `{"seat": "sre-lead", "values": {"token": "typed"}}`, nil)
+			body := decode(t, res)
+			if text, _ := body["detail"].(string); res.Code != http.StatusBadRequest || body["field"] != "token" || body["action_url"] != c.want ||
+				!strings.HasSuffix(text, " does not work with this. It is a person's. Paste a robot's.") {
+				t.Errorf("the save answered %d: %s", res.Code, res.Body)
+			}
+		})
 	}
 }
 

@@ -644,9 +644,10 @@ type ObjectStoreMismatchError struct {
 }
 
 func (e *ObjectStoreMismatchError) Error() string {
-	return fmt.Sprintf("store.objects names %q on this node and the fleet keeps its files in %q: every node must "+
-		"name the same object store, or the company's files split between the two. Set store.objects on this "+
-		"node to match the others and start it again", e.Configured, e.Fleet)
+	return fmt.Sprintf("store.objects names %q on this node and the fleet keeps files in %q, which only a node whose own file names it can reach: "+
+		"nobody has told the whole fleet of it. Have store.objects on this node name that one, as on the others, and start it again. What a node's "+
+		"own file says no longer matters once the company's files are all in a store that the whole fleet was told of (`crewlet fleet set %s=s3 …`)",
+		e.Configured, e.Fleet, filesSetting)
 }
 
 // openObjects has the node go by the fleet's record of where the company's files are ([coord.ObjectStores]), which the first node of
@@ -705,15 +706,11 @@ func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.
 func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets,
 	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
 
-	keys, err := bucketKeysOf(b, is, rows)
+	bucket, keys, err := toldBucket(ctx, b, is, rows)
 	if err != nil {
 		return objwhereabouts.Opened{}, err
 	}
-	bucket := bucketConfig(is.S3)
 	bucket.Metrics = rec
-	if bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx); err != nil {
-		return objwhereabouts.Opened{}, err
-	}
 	client, err := openBucket(ctx, bucket, "the fleet's")
 	if err != nil {
 		return objwhereabouts.Opened{}, err
@@ -722,6 +719,16 @@ func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObj
 		id, secret, err := keys.read(ctx)
 		return err == nil && (id != bucket.AccessKeyID || secret != bucket.SecretAccessKey), err
 	}}, nil
+}
+
+// toldBucket is how that store is reached, and where its credentials are kept.
+func toldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (s3obj.Config, bucketKeys, error) {
+	bucket := bucketConfig(is.S3)
+	keys, err := bucketKeysOf(b, is, rows)
+	if err == nil {
+		bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx)
+	}
+	return bucket, keys, err
 }
 
 // openBrokerBucket opens the bucket on the fleet's own broker.

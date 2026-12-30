@@ -388,6 +388,9 @@ var contract = []Entry{
 	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 
+	// moduleAsks.ts
+	{"ASK_LINES", ReadLiteral, "internal/module/asks.TestTheDashboardAsksInTheSameWords"},
+
 	// config.ts
 	{"ENTITY_KINDS", ReadLiteral, "internal/api/configapi.TestEntityKindsMatchTheClient"},
 	{"BUDGET_WINDOWS", ReadLiteral, "internal/config.TestTheBudgetEditorOffersExactlyTheEnginesWindows"},
@@ -475,6 +478,7 @@ var contract = []Entry{
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"LinkApp", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkForm", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
+	{"ModuleApp", ReadInterface, "internal/api/queries.TestEveryConnectedAppIsSentAsPeopleKnowIt"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
@@ -1154,6 +1158,11 @@ var contract = []Entry{
 	{"FleetSettingSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FleetSettingsSet", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FleetSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesAmount", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesCounted", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesPassSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesFoundSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},
@@ -1381,6 +1390,7 @@ var contract = []Entry{
 	{"AtlasSourceState", ReadUnion, "internal/api/queries.TestTheDashboardNamesEveryAtlasWord"},
 	{"AtlasRead", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasCoverage", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
+	{"AtlasConnection", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasSummary", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasEntriesAnswer", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasMapLane", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},

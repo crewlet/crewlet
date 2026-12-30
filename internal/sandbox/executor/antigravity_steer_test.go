@@ -58,7 +58,7 @@ func agyReachesTheBridgesRoute(t *testing.T) {
 		t.Error("the run was written no note helper")
 	}
 	hooks := agyHookCommands(t, box, p)
-	want := "'" + p.AgyNoteHelper() + "' -adapter agy-hook -config '" + p.AgyTakeConfig() + "'"
+	want := "'" + p.AgyNoteHelper() + "' '-adapter' 'agy-hook' '-config' '" + p.AgyTakeConfig() + "'"
 	for _, event := range []string{"PreInvocation", "Stop"} {
 		if !strings.Contains(hooks[event], want) {
 			t.Errorf("the %s hook runs %q, want the run's note helper on its take config", event, hooks[event])

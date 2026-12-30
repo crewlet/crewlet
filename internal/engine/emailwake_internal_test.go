@@ -423,7 +423,7 @@ func (s *mailLoop) sends(in uuid.UUID, state email.State) uuid.UUID {
 // delivered are wakes as they reach the inbox of maya, through the notification service.
 func delivered(t *testing.T, c *Company, wakes ...*events.Event) (inbox []*events.Event) {
 	t.Helper()
-	reg := partyRegistry(c.Org, nil)
+	reg := partyRegistry(c.Org)
 	for _, wake := range wakes {
 		inbox = append(inbox, deliveredWith(t, c.Org, reg, "maya", emailwake.Parser{}, emailwake.Prompt{}, wake))
 	}
@@ -1434,7 +1434,7 @@ func TestABurstOfEmailsCostsNoColleagueAMessage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reg := partyRegistry(c.Org, nil)
+	reg := partyRegistry(c.Org)
 	chat := oneRoute{source: "chat", out: notify.Routed{To: notify.Recipient{Handle: "maya"},
 		Inbound: notify.Inbound{Source: "chat", EventType: "message", Sender: "dana", Body: "Can you look at this?"}}}
 	svc, err := notify.New(notify.Options{Queue: q, Registry: func() *notify.Registry { return reg },

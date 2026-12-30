@@ -3,9 +3,12 @@ package catalogue
 import "sync"
 
 // Curated is every server the catalogue offers, in the order the add flow
-// lists them: the vendors' own remote servers first, then the local servers
-// that act as an agent's own account, then the rest. A copy: the table itself
-// is read-only.
+// lists them: the vendors' own remote servers first, then the local ones. A
+// copy: the table itself is read-only.
+//
+// AN APP THAT AN INTEGRATION CONNECTS IS NOT HERE, since its tools come with
+// the integration, for each agent under its own account. Expo is: its server
+// signs in as a person, so its module brings none of it.
 func Curated() []Entry {
 	table := curated()
 	out := make([]Entry, len(table))
@@ -22,15 +25,6 @@ var (
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
 )
 
-// scalewayNamespaces are the scw CLI's namespaces for what an agent does at
-// Scaleway: projects and the audit trail, servers and disks, buckets, networking, DNS, databases, the registry,
-// Cockpit and Kubernetes.
-const scalewayNamespaces = "account,audit-trail,block,cockpit,dns,instance,ipam,k8s,lb,object,rdb,redis," +
-	"registry,vpc,vpc-gw"
-
-// scalewayCLIRelease is the scw release the entry was read at.
-const scalewayCLIRelease = "2.65.2"
-
 func yes() *bool { v := true; return &v }
 
 // curated is the table, built once.
@@ -40,58 +34,6 @@ var curated = sync.OnceValue(func() []Entry {
 		tavily[tool] = readsTheOpenWorld
 	}
 	return []Entry{
-		{
-			// NO SEAT BINDING: an agent's own app at GitHub is the module's, which
-			// reads this server itself.
-			ID: "github", Name: "github", Title: "GitHub", Vendor: "github",
-			Description: "Repositories, issues, pull requests and Actions, through GitHub's own remote server.",
-			Transport:   TransportHTTP, URL: "https://api.githubcopilot.com/mcp/",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true,
-				Format:      "Bearer <token>",
-				Description: "A personal access token, one for all agents."}},
-			Auth:      []AuthMethod{AuthHeaders},
-			Docs:      "https://github.com/github/github-mcp-server",
-			ReadAt:    "2026-11-01",
-			recognise: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server")),
-		},
-		{
-			// NO SEAT BINDING: an agent of its own at Datadog is the module's,
-			// which reads this server itself.
-			ID: "datadog", Name: "datadog", Title: "Datadog", Vendor: "datadog",
-			Description: "Logs, metrics, monitors, incidents and traces.",
-			Transport:   TransportHTTP, URL: "https://mcp.datadoghq.com/v1/mcp",
-			Headers: []Input{
-				{Name: "DD_API_KEY", Required: true, Secret: true, Format: "<API key>",
-					Description: "The organization's API key."},
-				{Name: "DD_APPLICATION_KEY", Required: true, Secret: true, Format: "<application key>",
-					Description: "An application key, whose owner's access every agent reads with."},
-			},
-			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
-			OAuthClient: ClientDCR,
-			Prerequisite: "The address is your Datadog site's: mcp. before the site and /v1/mcp after it " +
-				"(https://mcp.us5.datadoghq.com/v1/mcp on US5). Datadog's government sites do not serve it.",
-			Docs:   "https://docs.datadoghq.com/mcp_server/setup/",
-			ReadAt: "2026-11-01",
-			// datadoghq.com covers every commercial site but EU1's.
-			recognise: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com"),
-		},
-		{
-			ID: "rovo", Name: "rovo", Title: "Atlassian Rovo", Vendor: "atlassian",
-			Description: "Jira and Confluence through Atlassian's own remote server.",
-			Transport:   TransportHTTP, URL: "https://mcp.atlassian.com/v1/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true,
-				Format: "Basic <base64 of email:API token>",
-				Description: "An Atlassian API token with its account's email. Atlassian accepts it only " +
-					"after an organization admin turns on API token sign-in for the Rovo MCP server."}},
-			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
-			OAuthClient: ClientDCR,
-			Prerequisite: "An organization admin allows the engine's domain under Atlassian Administration, " +
-				"Rovo, Rovo MCP server before anyone signs in, and every request has to pass the " +
-				"organization's IP allowlist.",
-			Docs:      "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/",
-			ReadAt:    "2026-11-01",
-			recognise: hostIs("mcp.atlassian.com"),
-		},
 		{
 			ID: "linear", Name: "linear", Title: "Linear", Vendor: "linear",
 			Description: "Issues, projects, cycles and documents.",
@@ -141,32 +83,6 @@ var curated = sync.OnceValue(func() []Entry {
 			recognise:   hostIs("mcp.stripe.com"),
 		},
 		{
-			ID: "cloudflare", Name: "cloudflare", Title: "Cloudflare", Vendor: "cloudflare",
-			Description: "The Cloudflare API across the company's accounts and zones, through Cloudflare's own server.",
-			Transport:   TransportHTTP, URL: "https://mcp.cloudflare.com/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, Format: "Bearer <API token>",
-				Description: "An API token. Cloudflare's server refuses one with an IP address filter."}},
-			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
-			OAuthClient: ClientCIMD,
-			Docs:        "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
-			ReadAt:      "2026-11-01",
-			recognise:   hostIs("mcp.cloudflare.com"),
-		},
-		{
-			ID: "digitalocean", Name: "digitalocean", Title: "DigitalOcean", Vendor: "digitalocean",
-			Description: "Droplets, Kubernetes, databases, networking, volumes, apps and monitoring, through " +
-				"DigitalOcean's own MCP router.",
-			Transport: TransportHTTP, URL: "https://mcp.digitalocean.com/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, Format: "Bearer <personal access token>",
-				Description: "A personal access token. Its scopes bound every tool the router runs."}},
-			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
-			OAuthClient: ClientDCR,
-			Docs:        "https://docs.digitalocean.com/reference/mcp/configure-mcp/",
-			ReadAt:      "2026-11-03",
-			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain.
-			recognise: hostUnder("mcp.digitalocean.com"),
-		},
-		{
 			// OAUTH ONLY, AND NO SEAT BINDING: the server is its own
 			// authorization server (scope mcp:access), and whether it takes an
 			// Expo access token as a bearer is undocumented.
@@ -182,56 +98,6 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:      "https://docs.expo.dev/eas/ai/mcp/",
 			ReadAt:    "2026-11-02",
 			recognise: hostIs("mcp.expo.dev"),
-		},
-		{
-			// THESE PRODUCTS AND NO OTHER, since each costs an agent its tools'
-			// descriptions.
-			ID: "scaleway", Name: "scaleway", Title: "Scaleway", Vendor: "scaleway",
-			Description: "Servers, storage, networks, DNS, databases, Kubernetes and the registry, through " +
-				"the scw CLI's own server, one per agent.",
-			Transport: TransportStdio, Command: "scw",
-			Args: []string{"mcp", "server", "serve", "namespaces=" + scalewayNamespaces},
-			Env: []Input{
-				{Name: "SCW_SECRET_KEY", Required: true, Secret: true, Description: "An API key's secret, each agent's own."},
-				{Name: "SCW_ACCESS_KEY", Required: true, Description: "The access key naming that API key."},
-				{Name: "SCW_DEFAULT_ORGANIZATION_ID", Format: "00000000-0000-0000-0000-000000000000",
-					Description: "The Organization, the same for every agent."},
-				{Name: "SCW_DISABLE_CHECK_VERSION", Value: "true",
-					Description: "Keeps the CLI's update notice out of the agents' tool results."},
-			},
-			Auth: []AuthMethod{AuthNone},
-			Prerequisite: "scw " + scalewayCLIRelease + " is installed on every engine host that runs " +
-				"agent seats. Each agent names the project in a command that needs one, since its " +
-				"policy reaches only its own projects.",
-			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
-			ReadAt:    "2026-11-03",
-			recognise: scwServe,
-		},
-		{
-			ID: "atlassian", Name: "atlassian", Title: "Jira and Confluence", Vendor: "atlassian",
-			Description: "Jira issues and Confluence pages as each agent's own Atlassian account, through " +
-				"the open-source mcp-atlassian server.",
-			Transport: TransportStdio, Command: "uvx", Args: []string{"mcp-atlassian==0.23.1"},
-			Env: []Input{
-				{Name: "JIRA_URL", Format: "https://example.atlassian.net",
-					Description: "The Jira site's address; leave it out for a company on Confluence alone."},
-				{Name: "CONFLUENCE_URL", Format: "https://example.atlassian.net/wiki",
-					Description: "The Confluence site's address; leave it out for a company on Jira alone."},
-				{Name: "JIRA_USERNAME", Description: "The account's email, each agent's own."},
-				{Name: "JIRA_API_TOKEN", Secret: true, Description: "That account's API token."},
-				{Name: "CONFLUENCE_USERNAME", Description: "The account's email, each agent's own."},
-				{Name: "CONFLUENCE_API_TOKEN", Secret: true, Description: "That account's API token."},
-			},
-			Auth:   []AuthMethod{AuthNone},
-			Docs:   "https://github.com/sooperset/mcp-atlassian",
-			ReadAt: "2026-10-13",
-			// Read at this release: the tools the turn engine's page
-			// names, the variables a seat sets, the five tools that
-			// read a file on the engine host, what an unset TOOLSETS serves,
-			// and the browse_url on an issue it returns.
-			Release:   "0.23.1",
-			Package:   "mcp-atlassian",
-			recognise: launches("mcp-atlassian"),
 		},
 		{
 			ID: "tavily", Name: "tavily", Title: "Tavily",

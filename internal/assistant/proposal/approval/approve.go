@@ -220,9 +220,15 @@ func (a *Approver) Approve(ctx context.Context, ap Approval) (wire.ProposalAnswe
 	if w.Collapsed {
 		// THIS REQUEST ALREADY APPROVED IT: an earlier attempt under the
 		// same key recorded the approval and this node has not applied it.
-		// What that attempt went on to do is its own; nothing is sent twice.
+		// What that attempt went on to do is its own; no write is sent twice. A
+		// page action is sent again, as [Approver.repeat] does: whether the
+		// page heard that attempt isn't known, and its claim is arbitrated.
 		a.d.Grants.Revoke(read.ID())
-		return a.answerNow(ctx, d, p.ID, onLog)
+		now, err := a.answerNow(ctx, d, p.ID, onLog)
+		if err == nil && p.Scope == wire.ScopePage && now.Proposal.State == wire.ProposalApproved {
+			return a.sendToPage(ctx, d, p)
+		}
+		return now, err
 	}
 	if p.Scope == wire.ScopePage {
 		a.d.Grants.Revoke(read.ID())

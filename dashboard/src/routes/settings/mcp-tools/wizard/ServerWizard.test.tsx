@@ -20,7 +20,7 @@ import {
 } from "~/protocol/configWrite.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { readCatalogue, storeValue, testDraft } from "../api.ts";
-import { MCP_ORG, mcpData } from "../fixtures.ts";
+import { MCP_ORG, mcpData } from "../testkit.ts";
 import { ServerWizard, type Saved } from "./ServerWizard.tsx";
 
 const LINEAR: McpCatalogueEntry = {
@@ -816,4 +816,85 @@ test("Review changes past a failed test asks first, and the save asks no more", 
   await press("Save changes");
   expect(screen.queryByText("Save with a failed test?")).toBeNull();
   expect(putEntity).toHaveBeenCalledTimes(1);
+});
+
+// AN APP WITH AN INTEGRATION HAS NO CARD, so a search leads to it in the store: by what the
+// store says of the app or of one of its products.
+//
+// Mutation: read no product's name, and `jira` finds nothing.
+test("a search of the catalogue finds its servers and the store's integrations", async () => {
+  const listed = (name: string, title: string, summary: string, products: string[]) => ({
+    name,
+    title,
+    summary,
+    category: "code",
+    publisher: "crewlet",
+    logo: "",
+    readme: "",
+    licence: "",
+    newest: { asks: { products: products.map((p) => ({ name: p, title: p, summary: "" })) } },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      engineJson(
+        {
+          off: false,
+          problem: "",
+          read_at: null,
+          modules: [
+            listed("acme_forge", "Acme Forge", "Code and pull requests", []),
+            listed("acme_suite", "Acme Suite", "Work and pages", ["Jira"]),
+          ],
+        },
+        200,
+      ),
+    ),
+  );
+  mount();
+  await settle();
+  const search = async (words: string) => {
+    fireEvent.change(screen.getByLabelText("Search the catalogue"), { target: { value: words } });
+    await settle();
+  };
+  const inTheStore = () =>
+    screen
+      .queryAllByRole("link", { name: /in the store$/ })
+      .map((a) => `${a.getAttribute("aria-label")} ${a.getAttribute("href")}`);
+
+  expect(screen.getByRole("radio", { name: /Sentry/ })).toBeDefined();
+  expect(inTheStore()).toEqual([]);
+
+  await search("acme forge");
+  expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
+  expect(screen.getByText("Acme Forge has an integration")).toBeDefined();
+  expect(screen.getByText("Code and pull requests")).toBeDefined();
+  expect(inTheStore()).toEqual([
+    "Open Acme Forge in the store #/company/integrations/store/acme_forge",
+  ]);
+
+  await search("pull requests");
+  expect(inTheStore()).toEqual([
+    "Open Acme Forge in the store #/company/integrations/store/acme_forge",
+  ]);
+
+  await search("jira");
+  expect(inTheStore()).toEqual([
+    "Open Acme Suite in the store #/company/integrations/store/acme_suite",
+  ]);
+
+  expect(screen.getByText("With Jira. Work and pages")).toBeDefined();
+
+  await search("sentry");
+  expect(screen.getByRole("radio", { name: /Sentry/ })).toBeDefined();
+  expect(inTheStore()).toEqual([]);
+
+  // As the store finds: from the start of a word, for a server as for an integration.
+  await search("entry");
+  expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
+  await search("orge");
+  expect(inTheStore()).toEqual([]);
+
+  await search("nobody has this");
+  expect(screen.getByText(/^Nothing in the catalogue or the store matches/)).toBeDefined();
 });

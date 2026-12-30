@@ -28,7 +28,7 @@ import {
   SERVICE_OAUTH,
   mcpData,
   withOAuth,
-} from "../fixtures.ts";
+} from "../testkit.ts";
 import { ServerPage } from "./ServerPage.tsx";
 
 let detail: ServerDetail;

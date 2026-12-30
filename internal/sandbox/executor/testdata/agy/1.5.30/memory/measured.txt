@@ -1,8 +1,8 @@
-# antigravity-cli 1.5.30, headless (stream-json), started as a box starts it:
-# --agent crewlet-<hex> (edit_file, read_file, run_command, update_steps,
-# write_file), --settings {"modelProvider":"gemini"}, --add-dir <home>, from a
-# run directory of its own, against a stand-in model; each fact read off the
-# first request the stand-in was sent.
+# antigravity-cli 1.5.30, and 1.6.4 alike, headless (stream-json), started as a
+# box starts it: its own agent with every tool of its own, --settings
+# {"modelProvider":"gemini"}, --add-dir <home>, from a run directory that is a
+# repository of its own, against a stand-in model; each fact read off the first
+# request the stand-in was sent. No tool it offers is a memory's.
 #
 # Where it keeps what it writes for itself, and what the next start loads:
 #   ~/.gemini/config/rules/<n>.md   a rule, one file, no index. trigger:
@@ -13,9 +13,9 @@
 #                                   frontmatter or glob: nothing at start
 #   ~/.gemini/config/skills/<n>/    a skill, one directory with SKILL.md
 #                                   (name, description frontmatter), no index:
-#                                   listed "<name> (<path>): <description>",
-#                                   the body read on demand; a flat
-#                                   skills/<n>.md is not loaded
+#                                   listed "<name> (<path>): <description>"
+#                                   beside agy's own six, the body read on
+#                                   demand; a flat skills/<n>.md is not loaded
 #   a home holding only those two directories, no *.json anywhere, no
 #   settings and no sign-in: both loaded (system-instruction.txt); agy then
 #   wrote config/.migrated, config.json, mcp_config.json and projects/
@@ -25,20 +25,21 @@
 # home's AGENTS.md and GEMINI.md, and the rules and skills of the home's
 # .agents, .agent, _agents and _agent (agent-definition places).
 #
-# Under --agent, nothing names these places: the bundled agy-customizations
-# skill that documents them is listed only without --agent.
+# What names these places to its model: a skill of agy's own alone,
+# agy-customizations, whose body is read on demand.
 #
 # Background calls: none. A run whose model wrote a rule and a skill through
-# run_command made two requests for its two responses, a run with them in
-# place one for one; agy wrote nothing under rules or skills by itself.
+# run_command made two requests for its two responses, the next start, with
+# them in place, one for one; agy wrote nothing under rules or skills by itself.
 #
 # The loader, per start:
-#   40 always-on rules of 4 KB    14 inlined (about 56 KB), the other 26
-#                                 named by path, "exceeded the rules token
-#                                 budget" (agy's rules doc: 20,000 tokens)
-#   1 always-on rule of 60 KB     none of its body: "<truncated 60028 bytes>"
-#   150 skills, 1 KB descriptions 55 listed (about 57 KB), the rest named
-#                                 "excluded due to context budget limits"
+#   40 always-on rules of 4 KB    14 inlined (about 56 KB), the last in name
+#                                 order, the other 26 named by path,
+#                                 "exceeded the rules token budget" (agy's
+#                                 rules doc: 20,000 tokens)
+#   1 always-on rule of 60 KB     none of its body: "<truncated 60012 bytes>"
+#   150 skills, 1 KB descriptions 54 listed beside agy's own six, the rest
+#                                 named "excluded due to context budget limits"
 #   60 model_decision rules, 1 KB all 60 descriptions listed
 #
 # A skill's name, per start (skills.txt):
@@ -51,3 +52,4 @@
 #                                   the other is neither listed nor named
 #   skills/nest/inner/SKILL.md      not listed: a skill is a directory
 #                                   directly under skills/
+#   named as one of agy's own       listed in that one's place

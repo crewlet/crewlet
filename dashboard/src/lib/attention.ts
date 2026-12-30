@@ -345,6 +345,12 @@ const NOTICE_FIXES: Readonly<
     clears:
       "Clears on its own once the bucket has a fifth of its room free: when it is given more room, the collector removes files nothing names, or the files move to a larger store.",
   },
+  object_store_shared: {
+    path: ["settings", "storage"],
+    action: "Open File storage",
+    clears:
+      "Clears on its own a few hours after one of the two companies has moved its files elsewhere.",
+  },
   fleet_setting_not_set: {
     ...fleetSettingsLink(),
     action: "Open the settings",

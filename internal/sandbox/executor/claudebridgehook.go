@@ -134,7 +134,7 @@ func writeClaudeGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunR
 	if err != nil || !req.Steer.Set() {
 		return err
 	}
-	notes := claudeSteerSettings(req.Steer, newClaudeSettings(pin))
+	notes := claudeSteerSettings(req, newClaudeSettings(pin))
 	hooks := map[string]any{claudeEventToolCall: guard}
 	for event, matchers := range notes.Hooks {
 		hooks[event] = matchers

@@ -30,7 +30,7 @@ func TestEachHarnessIsHandedTheNoteAsItReadsAStopHooksAnswer(t *testing.T) {
 		want func(t *testing.T, out string)
 	}{
 		{name: "agy", hook: agyHook, env: hookEnv, note: "Your command finished.",
-			box: func(t *testing.T) (flags, string) { f, stop, _ := agyStopBox(t, 7); return f, stop },
+			box: func(t *testing.T) (flags, string) { b := newAgyBox(t); return b.f, b.stop },
 			want: func(t *testing.T, out string) {
 				if want := `{"decision":"continue","reason":"Your command finished."}`; out != want {
 					t.Errorf("agy was answered %q, want %q", out, want)

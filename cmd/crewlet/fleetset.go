@@ -42,6 +42,7 @@ type settingsChangedView struct {
 		Before json.RawMessage `json:"before"`
 		After  json.RawMessage `json:"after"`
 	} `json:"moves"`
+	Files        string                  `json:"files"`
 	Deletes      string                  `json:"deletes"`
 	Warnings     []config.CheckedWarning `json:"warnings"`
 	NeedsKeeping bool                    `json:"needs_keeping"`
@@ -228,17 +229,21 @@ func keptSettings(ctx context.Context, client *nodeClient, node string) (*nodeSe
 func givesSetting(arg string) bool { return !strings.HasPrefix(arg, "-") && strings.Contains(arg, "=") }
 
 // patchOf is settings as the change that gives them: a JSON merge patch (RFC 7396) of a node's file. WHAT READS AS JSON IS
-// SENT AS THAT, so a null takes the setting out of the file, a size as its bytes, and anything else as the text it is. A number of
-// bytes in another unit is none of these, and the node would only say that it wants a number.
+// SENT AS THAT, so a null takes the setting out of the file, a size as its bytes, and anything else as the text it is, as is
+// whatever a setting that is a text is given without quotes: a bucket may be called 2026. A number of bytes in another unit is
+// none of these, and the node would only say that it wants a number.
 func patchOf(settings []string) (map[string]any, error) {
-	patch := map[string]any{}
+	patch, texts := map[string]any{}, map[string]bool{}
+	for _, s := range config.Settings() {
+		texts[s.Path] = s.Type == config.SettingString
+	}
 	for _, setting := range settings {
 		path, text, _ := strings.Cut(setting, "=")
 		var value any = text
 		switch bytes, is := sizeOf(path, text); {
 		case is:
 			value = bytes
-		case json.Valid([]byte(text)):
+		case json.Valid([]byte(text)) && (!texts[path] || text == "null" || text[0] == '"'):
 			value = json.RawMessage(text)
 		case config.CountsBytes(path) && text != "" && text[0] >= '0' && text[0] <= '9':
 			return nil, fmt.Errorf("%s can't be %q: give a size in KiB, MiB, GiB or TiB, as 16GiB, or as its number of bytes", path, text)
@@ -290,8 +295,8 @@ func changeSettings(client *nodeClient, node string, patch map[string]any, asks 
 	return says, err
 }
 
-// renderSettingsChange prints what comes to hold something else, what goes for good by it and the warnings it brings. none
-// is what one that isn't given is said to be.
+// renderSettingsChange prints what comes to hold something else, what becomes of the company's files by it, what goes for
+// good and the warnings it brings. none is what one that isn't given is said to be.
 func renderSettingsChange(w io.Writer, says settingsChangedView, none string) error {
 	value := func(path string, held json.RawMessage) string {
 		if held == nil {
@@ -308,8 +313,10 @@ func renderSettingsChange(w io.Writer, says settingsChangedView, none string) er
 		return err
 	}
 	fmt.Fprintln(w)
-	if says.Deletes != "" {
-		fmt.Fprintln(w, says.Deletes)
+	for _, comes := range []string{says.Files, says.Deletes} {
+		if comes != "" {
+			fmt.Fprintln(w, comes)
+		}
 	}
 	for _, warning := range says.Warnings {
 		if warning.Introduced {

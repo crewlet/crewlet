@@ -1443,6 +1443,7 @@ describe("the pane", () => {
                   {
                     address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
                     shown: "{space} page {id}",
+                    change: false,
                   },
                 ],
               },

@@ -86,6 +86,8 @@
 //     failed to decode. So the pass asks first, and judges nothing while
 //     anything is unseen: this build is the older peer of the next one,
 //     and the next one's objects are not this build's to delete.
+//   - No other company's collector was at the store in the last [QuietFor]
+//     ([Collector.guard]).
 //
 // THE GRACE IS AN UPLOAD'S, NEVER A REPLACED VERSION'S. Both instants date
 // the object's upload, and nothing records when a row stopped naming it: an
@@ -542,6 +544,12 @@ type CollectionReport struct {
 	Deleted    int `json:"deleted"`
 	Referenced int `json:"referenced"`
 
+	// Held is another company's collector that works in the same place, for
+	// whose files' sake the pass deleted nothing, nil where there is none.
+	// Kept is how many objects it left there that no row named.
+	Held *Held `json:"held,omitempty"`
+	Kept int   `json:"kept"`
+
 	// Abandoned is how many uploads begun and never finished the pass
 	// abandoned.
 	Abandoned int `json:"abandoned"`
@@ -693,6 +701,10 @@ type Options struct {
 	// fleet is its own build may leave it.
 	Unseen func(ctx context.Context) (string, error)
 
+	// Marks keeps which marks in the store are this company's. A pass over a
+	// store that others may reach ([objstore.Marked]) fails without it.
+	Marks Marks
+
 	// Now is this node's clock, injected for tests: a key's mint instant is
 	// judged on it, and a report dated by it. What the backend dates, an
 	// object's Written and an upload's Started, is judged on the backend's
@@ -714,6 +726,10 @@ type Collector struct {
 	suspectsHeld int
 	rangeChunk   int
 	window       int
+	// found is handed what an audit found something of, one at a time, as it
+	// finds it and once an object, however many rows name it. Nil for nobody
+	// ([References.Lacking]).
+	found func(objstore.Reference)
 	// atProbe, when a test sets it, is called on the goroutine that lets an
 	// audit's walk go to cut its second range ([auditor.probe]), as it lets it
 	// go: the test holds that goroutine there while the walk takes its next
@@ -783,16 +799,24 @@ func (c *Collector) Forget() {
 // the uploads that never finished. See the package doc for why each of its
 // rules is needed, and why none is a lock.
 func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
-	var r CollectionReport
+	// WHO ELSE IS THERE STANDS AS THE LAST PASS FOUND IT until this one has
+	// looked: a store that doesn't answer has nobody gone from it.
+	r := CollectionReport{Held: c.Status().Collect.Held}
 	// ONE BACKEND FOR THE WHOLE PASS, whose clock dates what it lists: new
 	// objects may go into another by the time it is through.
-	in := c.opts.Store.Backend()
-	cut, err := c.readCutoff(ctx, in)
+	in := c.opts.Store.In()
+	cut, err := c.readCutoff(ctx, in.Backend)
+	if err == nil {
+		var held *Held
+		if held, err = c.guard(ctx, in, cut.now); err == nil {
+			r.Held = held
+		}
+	}
 	if err == nil {
 		j := &judgement{opts: &c.opts}
-		err = c.collect(ctx, &r, in, cut, j)
-		if ctx.Err() == nil {
-			c.sweep(ctx, &r, in, cut, j)
+		err = c.collect(ctx, &r, in.Backend, cut, j)
+		if ctx.Err() == nil && r.Held == nil {
+			c.sweep(ctx, &r, in.Backend, cut, j)
 		}
 	}
 	if err != nil && ctx.Err() != nil {
@@ -815,6 +839,8 @@ func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 			"completed", r.Completed, "error", r.Error,
 			"detail", "objects nothing names stay in the store, and are billed, until a "+
 				"collection completes")
+	case r.Held != nil:
+		r.Held.log(ctx, r.Kept)
 	case r.Deleted > 0 || r.Abandoned > 0 || r.SweepError != "":
 		log.InfoContext(ctx, "objects_collected", "listed", r.Listed, "aged", r.Aged,
 			"deleted", r.Deleted, "abandoned", r.Abandoned,
@@ -827,8 +853,9 @@ func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 // cutoff is the pass's two instants a grace ago: the backend's own clock's,
 // which every Written and Started is dated on, and this node's, which a key's
 // mint instant is held against ([objstore.RecordWithin]'s argued allowance
-// for clock skew). Both are read once, before anything is judged.
-type cutoff struct{ stored, minted time.Time }
+// for clock skew). Both are read once, before anything is judged; now is what
+// the backend's own read.
+type cutoff struct{ stored, minted, now time.Time }
 
 // readCutoff reads the clocks a pass judges on. A backend clock that could not
 // be read fails the pass before it judges anything, never falling back to
@@ -840,7 +867,7 @@ func (c *Collector) readCutoff(ctx context.Context, in objstore.Backend) (cutoff
 		return cutoff{}, fmt.Errorf("objstore/collect: the object store's clock could not be "+
 			"read, so nothing was deleted or abandoned: %w", err)
 	}
-	return cutoff{stored: now.Add(-PendingGrace), minted: minted}, nil
+	return cutoff{stored: now.Add(-PendingGrace), minted: minted, now: now}, nil
 }
 
 // stopped is the error of a pass its caller stopped: why ctx ended, in place
@@ -1032,6 +1059,10 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, in objstor
 				continue
 			}
 			unnamed = append(unnamed, k)
+		}
+		if r.Held != nil {
+			r.Kept += len(unnamed)
+			return nil
 		}
 		if len(unnamed) == 0 {
 			return nil
@@ -1280,7 +1311,7 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		return nil, err
 	}
 	a := &auditor{store: c.opts.Store, r: r, q: suspects{limit: c.suspectsHeld}, window: c.window,
-		probed: make(chan struct{}), atProbe: c.atProbe}
+		probed: make(chan struct{}), atProbe: c.atProbe, tell: c.found}
 	if !c.opts.Store.Ranged() {
 		a.mode.Store(askListing)
 	}
@@ -1315,6 +1346,8 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		// win is the listing's window the walk is in, nil until it
 		// needs one.
 		win *window
+		// prev is the object of the reference that the walk read last.
+		prev objstore.Key
 	)
 	ask := func(ref objstore.Reference) { asks.Go(func() error { return a.first(actx, ref) }) }
 	list := func() {
@@ -1428,6 +1461,10 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		if !ok {
 			break
 		}
+		if c.found != nil && r.Referenced > 0 && ref.Object.Key == prev {
+			continue
+		}
+		prev = ref.Object.Key
 		r.Referenced++
 		if err := hand(ref); err != nil {
 			walkErr = err
@@ -1511,6 +1548,8 @@ type auditor struct {
 	probed    chan struct{}
 	probeOnce sync.Once
 	atProbe   func()
+	// tell is [Collector.found].
+	tell func(objstore.Reference)
 
 	// mu guards everything below, written by up to [auditConcurrency]
 	// questions at once.
@@ -1987,6 +2026,9 @@ func (a *auditor) foundLocked(ref objstore.Reference, f Finding) {
 		a.r.Unanswered++
 	}
 	a.shown = showFirst(a.shown, MissingFile{Object: ref.Object.Key, NamedBy: ref.NamedBy, Finding: f})
+	if a.tell != nil {
+		a.tell(ref)
+	}
 }
 
 // eachByName is the first look of each of refs, asked by name one after

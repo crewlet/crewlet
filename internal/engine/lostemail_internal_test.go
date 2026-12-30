@@ -273,7 +273,7 @@ func (b *lossBench) keeps() (joinNeed, bool) {
 			b.Fatal(err)
 		}
 	}
-	passed := map[string]uint32{b.running.domain.Name(): b.here().Generation + 1}
+	passed := map[string]fleetGeneration{b.running.domain.Name(): {newest: b.here().Generation + 1}}
 	if err := b.s.undecided(b.Context(), &need, logs, stats, passed); err != nil {
 		b.Fatal(err)
 	}
@@ -589,11 +589,11 @@ func (f *failingStops) SetEmailLosses(ctx context.Context, l coord.EmailLosses) 
 	return f.sharedFleet.SetEmailLosses(ctx, l)
 }
 
-func (f *failingStops) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (f *failingStops) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if err := f.failed("read what each node had read"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return f.sharedFleet.Positions(ctx)
+	return f.sharedFleet.ReadablePositions(ctx)
 }
 
 // EMAILS WAIT FOR THE STOP, and not for longer than it takes. Whatever of the store can't be reached keeps them out, which

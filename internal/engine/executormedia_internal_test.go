@@ -787,6 +787,10 @@ func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
 	return nil, errListedApart
 }
 
+func (mediaFleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
+	return nil, nil, errListedApart
+}
+
 func (mediaFleet) NodeRemovals(context.Context) ([]coord.NodeRemoval, error) {
 	return nil, errListedApart
 }
@@ -933,7 +937,7 @@ func evictsUnseen(t *testing.T, e *Engine, away string) {
 		t.Fatalf("evict %s: %v (%+v)", away, err, res)
 	}
 	waitUntil(t, 20*time.Second, "the executor log to hold the tombstone", func() bool {
-		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0)
+		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0, nil)
 		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
 	})
 }

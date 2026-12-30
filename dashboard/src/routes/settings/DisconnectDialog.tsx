@@ -28,12 +28,13 @@
  * dialog says so, and where to look.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Callout,
+  ButtonLink,
   ConsequenceList,
-  InlineCode,
+  Link,
   ResourceName,
   type ConsequenceItem,
 } from "@crewlethq/ui";
@@ -43,9 +44,13 @@ import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
 import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
+import { asSentence } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError, retryAfterMs } from "~/protocol/index.ts";
 import type { SetupConsentRevocation } from "~/contract/setup.ts";
+import { andList } from "~/lib/words.ts";
+import type { JobHeld } from "./integrations/UsedFor.tsx";
+import type { AccountsThere } from "./integrations/accounts.ts";
 
 /**
  * How long one surface is waited out in all, while the engine says a wait
@@ -59,6 +64,13 @@ import type { SetupConsentRevocation } from "~/contract/setup.ts";
  * Past it the operator is told what refused, and Disconnect again resumes.
  */
 const WAIT_WINDOW_MS = 45_000;
+
+/**
+ * How long the question waits to know what it is about. An answer takes well
+ * under a second; an app that is down answers late or never, and that is when
+ * somebody disconnects it.
+ */
+const READ_WINDOW_MS = 10_000;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -128,12 +140,21 @@ function unconfirmedWords(err: unknown): string | null {
   return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
 }
 
+/** The agents the same steps are for: all of up to three, else two and how many more. */
+function agentsNamed(who: readonly string[]): string {
+  if (who.length === 1) return who[0]!;
+  return `each of ${andList(who.length > 3 ? [...who.slice(0, 2), `${who.length - 2} more`] : who)}`;
+}
+
 export function DisconnectDialog({
   name,
   kinds,
   stuck,
   stuckOn,
+  keys = false,
+  jobs: jobsRead = [],
   module,
+  accounts: accountsRead,
   onClose,
   onDone,
 }: {
@@ -159,16 +180,37 @@ export function DisconnectDialog({
   stuck?: string;
   /** What holds [stuck]: the third-party app, or the company's settings. */
   stuckOn?: "vendor" | "settings";
+  /** A person entered a key or a token here, which the disconnect leaves under Secrets. */
+  keys?: boolean;
   /**
-   * A connection to an installed module: Crewlet made no account and no webhook
-   * there, so none is offered or said to go. `address` is whether a person gave
-   * the app the address its events arrive at, and `agents` whether each agent has
-   * something of its own there.
+   * What the company uses the app for. The engine refuses to disconnect its
+   * chat, tracker or knowledge base, so the dialog says what to move first
+   * rather than ask a question whose yes is refused.
    */
-  module?: { address: boolean; agents: boolean } | undefined;
+  jobs?: readonly JobHeld[] | "reading";
+  /**
+   * A connection to an installed module. `address` is whether a person gave the
+   * app the address its events arrive at, and `agents` whose the accounts are
+   * that its agents have there: a person `gave` each what it signs in with, and
+   * the account outlives the connection, or the module's program `made` them,
+   * and `accounts` is what becomes of those, once the engine has said it.
+   */
+  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  accounts?: AccountsThere | "reading" | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
+  // NOTHING IS ANSWERED BEFORE THE QUESTION IS WHOLE: whoever pressed while it
+  // was still being read was never asked about the accounts, which nothing in
+  // Crewlet can remove afterwards.
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedLong(true), READ_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const jobs = jobsRead === "reading" ? [] : jobsRead;
+  const accounts = accountsRead === "reading" ? { made: true, off: undefined } : accountsRead;
+  const reading = !waitedLong && (jobsRead === "reading" || accountsRead === "reading");
   const [removeSeats, setRemoveSeats] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(stuck ?? null);
@@ -176,6 +218,9 @@ export function DisconnectDialog({
   // request the config refused (`validation_error`), which forcing would only
   // be refused again for.
   const [bySettings, setBySettings] = useState(stuckOn === "settings");
+  // WHETHER FORCING WOULD BE REFUSED TOO: something else has to be done first
+  // (`conflict`), as moving the company's chat to another app.
+  const [first, setFirst] = useState(false);
   /**
    * The credentials the engine has left in the store, once it has answered.
    *
@@ -268,6 +313,7 @@ export function DisconnectDialog({
         err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
       setError(held?.detail || refusalText(err));
       setBySettings(held !== null);
+      setFirst(err instanceof RestError && !err.unanswered && err.code === "conflict");
     } finally {
       setWaitingOn(null);
       setBusy(false);
@@ -278,6 +324,7 @@ export function DisconnectDialog({
   // does not delete a company's credentials and never has; this is the half
   // of that promise nobody could see.
   if (orphans) {
+    const it = orphans.length === 1 ? "it" : "each one";
     return (
       <Modal
         open
@@ -299,14 +346,19 @@ export function DisconnectDialog({
         }
       >
         <p className="t-body secondary" style={{ margin: 0 }}>
-          These credentials stay in your secret store.
+          {orphans.length === 1 ? "This key stays" : "These keys stay"} under{" "}
+          <Link href={href(["settings", "secrets"])}>Secrets</Link>.
         </p>
         <ConsequenceList
           items={orphans.map((name) => ({
             kind: "fact",
             key: name,
             tone: "kept",
-            text: <ResourceName>{name}</ResourceName>,
+            text: (
+              <Link href={href(["settings", "secrets", name])}>
+                <ResourceName>{name}</ResourceName>
+              </Link>
+            ),
           }))}
         />
         {/* THE ORDER MATTERS WHILE A TEARDOWN IS STILL OWED, and getting it
@@ -318,37 +370,119 @@ export function DisconnectDialog({
             order that works. */}
         {owed ? (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            <strong>Wait until the card stops showing Disconnecting</strong>, then revoke each one
-            and remove it with <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            <strong>Wait until {name} no longer shows Disconnecting</strong>: until then Crewlet
+            signs in with {it} to clean up there. Then revoke {it} at {name}, and remove {it} under
+            Secrets.
           </p>
         ) : (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            Revoke each one at the app, then remove it with{" "}
-            <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            Revoke {it} at {name}, then remove {it} under Secrets.
           </p>
         )}
       </Modal>
     );
   }
 
+  if (jobs.length > 0) {
+    return (
+      <Modal
+        open
+        title={`Disconnect ${name}`}
+        icon={<PlugGlyph size="md" />}
+        onClose={onClose}
+        size="md"
+        stackBody
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <ButtonLink
+              variant="primary"
+              href={href(["company", "integrations", kinds[0]!], { tab: "settings" })}
+              onClick={onClose}
+            >
+              Choose another
+            </ButtonLink>
+          </>
+        }
+      >
+        <p className="t-body" style={{ margin: 0 }}>
+          {name} is your company’s {andList(jobs.map((j) => j.as))}, so it can’t be disconnected
+          yet. Choose another first, on {name}’s Settings tab.
+        </p>
+        {jobs.map((j) => (
+          <p key={j.as} className="t-body secondary" style={{ margin: 0 }}>
+            {j.hint}
+          </p>
+        ))}
+      </Modal>
+    );
+  }
+
+  const keysKept: ConsequenceItem[] = keys
+    ? [
+        {
+          kind: "fact",
+          key: "keys",
+          tone: "kept",
+          text: "The key you entered stays under Secrets until you remove it there.",
+        },
+      ]
+    : [];
+  /** Removal is a choice of its own wherever Crewlet made an account that is there. */
+  const removal = (description: string): ConsequenceItem => ({
+    kind: "choice",
+    key: "accounts",
+    label: "Also remove the accounts Crewlet created",
+    description,
+    tone: "danger",
+    checked: removeSeats,
+    disabled: busy,
+    onCheckedChange: setRemoveSeats,
+  });
+  const agentsAtModule: ConsequenceItem[] =
+    module?.agents === "gave"
+      ? [
+          {
+            kind: "fact",
+            key: "agents",
+            tone: "warning",
+            text: "What each agent signs in with is deleted. Its account there stays.",
+          },
+        ]
+      : module?.agents !== "made" || removeSeats || reading
+        ? [] // removed, an account takes none of the steps that turn it off
+        : (accounts?.off?.map(({ who, steps }) => ({
+            kind: "fact" as const,
+            key: `off:${steps}`,
+            tone: "warning" as const,
+            text: `For ${agentsNamed(who)}: ${steps}`,
+          })) ?? [
+            {
+              kind: "fact",
+              key: "agents",
+              tone: "warning",
+              text: "What each agent signs in with ends, and the account Crewlet made for it there is turned off or deleted.",
+            },
+          ]);
   const moduleConsequences: ConsequenceItem[] = [
+    ...(accounts?.made && !reading
+      ? [
+          removal(
+            "Removes what Crewlet made there for each agent, one that is off included. Once disconnected, Crewlet can’t.",
+          ),
+        ]
+      : []),
     { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+    ...keysKept,
     {
       kind: "fact",
       key: "kept",
       tone: "warning",
-      text: "What Crewlet made and kept for this connection is deleted.",
+      text: "The secrets Crewlet made for this connection itself are deleted.",
     },
-    ...(module?.agents
-      ? [
-          {
-            kind: "fact" as const,
-            key: "agents",
-            tone: "warning" as const,
-            text: "What each agent signs in with is deleted. Its account there stays.",
-          },
-        ]
-      : []),
+    ...agentsAtModule,
     ...(module?.address
       ? [
           {
@@ -361,17 +495,9 @@ export function DisconnectDialog({
       : []),
   ];
   const consequences: ConsequenceItem[] = [
-    {
-      kind: "choice",
-      key: "accounts",
-      label: "Also remove the accounts Crewlet created",
-      description: "Deletes each agent’s account.",
-      tone: "danger",
-      checked: removeSeats,
-      disabled: busy,
-      onCheckedChange: setRemoveSeats,
-    },
+    removal("Deletes each agent’s account."),
     { kind: "fact", key: "wrote", tone: "kept", text: "What they wrote stays." },
+    ...keysKept,
     {
       kind: "fact",
       key: "given",
@@ -393,6 +519,8 @@ export function DisconnectDialog({
       onClose={onClose}
       onConfirm={() => submit(false)}
       submitting={busy}
+      confirmDisabled={reading}
+      confirmDisabledReason={`Looking at what goes with ${name} first.`}
       message={
         module
           ? `Agents stop working in ${name}.`
@@ -436,20 +564,23 @@ export function DisconnectDialog({
 
           {error && !bySettings && (
             <Refused
-              title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
+              title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}
               action={
                 // The way out of a teardown that can never succeed, offered only after one failed.
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={() => void submit(true)}
-                  disabled={busy}
-                >
-                  Disconnect anyway
-                </Button>
+                first ? undefined : (
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    onClick={() => void submit(true)}
+                    disabled={busy || reading}
+                  >
+                    Disconnect anyway
+                  </Button>
+                )
               }
             >
-              {error} Disconnecting anyway leaves anything still there for you to remove.
+              {asSentence(error)}
+              {!first && " Disconnecting anyway leaves anything still there for you to remove."}
             </Refused>
           )}
 
@@ -468,6 +599,14 @@ export function DisconnectDialog({
           </Refused>
         </>
       }
-    />
+    >
+      {reading && (
+        <Callout variant="neutral" role="status">
+          {accountsRead === "reading"
+            ? `Looking at what your agents have at ${name}…`
+            : `Looking at what your company uses ${name} for…`}
+        </Callout>
+      )}
+    </ConfirmModal>
   );
 }

@@ -140,7 +140,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 		Roles: []*org.Role{{Name: "Tech Lead", DeclaredHandle: "lead"}},
 	}}}
 	o.Normalize()
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	for _, id := range []struct{ ns, external string }{
 		{"chat", "U-lead"}, {"github", "lead-bot"},
 	} {

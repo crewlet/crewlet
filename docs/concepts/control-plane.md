@@ -307,7 +307,7 @@ A per-role child is reconciled where its seat is held and only there: every node
 
 A node started with no company is not idle. On every node that holds the estate (every `data` node) its **core runtime** starts at boot, company or not: every domain's state log, the node gate over every identity-claiming log, the [identity estate](identity-and-access.md) with the triggers that keep this node's view of it, and, on a node that publishes, the log's trim and the identity duties. That lets a Tier A token's session sign in on a node with nothing else yet and create the company through it; the company's first person can be invited or created and sign in once the company declares the human seat they will hold, since a person is only put onto a seat. `ingress` requires `data`, so every node that signs anybody in reads its own identity rows. A node that holds no data runs no core: it applies no log and reaches the estate, identity directory included, through a node that holds it ([A node that holds no data](scaling.md#a-node-that-holds-no-data)).
 
-What waits for the first revision is what only a company can say: whether the engine runs Worklet, Doclet and Chatlet at all, so the writers and readers over those logs, their lexical index and chat's own, their change feeds and chat's message horizon. The apply's `native` stage brings them up under the API already serving. The surfaces over them (`/worklet`, `/doclet/pages`, `/chatlet`, `/operator/mcp` and the socket's work, page and chat questions) answer `503 no_active_revision` until then and serve afterwards with no restart. On a data node the logs themselves have been applied all along: a join replaces the whole replicated file and a snapshot names every registered domain, so a node applying part of the register could neither adopt nor donate, and the trim, which counts nodes per log, would be pinned.
+What waits for the first revision is everything over those logs: the writers and readers of Worklet, Doclet and Chatlet, their lexical index and chat's own, their change feeds and chat's message horizon. The apply's `native` stage brings them up under the API already serving. The surfaces over them (`/worklet`, `/doclet/pages`, `/chatlet`, `/operator/mcp` and the socket's work, page and chat questions) answer `503 no_active_revision` until then and serve afterwards with no restart. On a data node the logs themselves have been applied all along: a join replaces the whole replicated file and a snapshot names every registered domain, so a node applying part of the register could neither adopt nor donate, and the trim, which counts nodes per log, would be pinned.
 
 A node's seats are admitted once its state logs are hydrated: on a data node, once every core log (identity log included) is established and the router answers for Worklet, Doclet and, where the company runs its own, chat; on a node that holds no data, once a data node answers for them. So a data node waiting for its first company is caught up the moment it gets one. At a stop the order is the reverse of the dependencies: the directory's view trigger first (a registry rebuild must not outlive what it serves), then the fleet duties (chat's prune duty before the core's trim and identity duties, because it publishes into a log the trim is deciding how far to purge; every duty before the node gives its duty leases back), then Worklet's, Doclet's and Chatlet's halves (their change feeds, the lexical index, chat's keyword index, Gitlet's index of changes' words and the search answerer), and the logs last.
 
@@ -420,9 +420,17 @@ An applied revision can be valid and still worth a line. Each node logs these **
 
 A node booting on a company says these at its reconciler's first tick, which applies the activation it booted with, not at boot as well.
 
-### A native backend changes at a restart
+### A service turns on and off with the revision
 
-Each node builds its native runtime once (Worklet, Doclet and Chatlet, and Gitlet with `code.backend: gitlet`) from the company that started it; it follows the fleet's logs, not a revision. A revision that turns one on or off (`tracker.backend` moving to or from `worklet`, `knowledge.backend` to or from `doclet`, `chat.backend` to or from `chatlet`, or `code.backend: gitlet` changing) activates normally and reports `ok`, and the node keeps serving what it was built with until it restarts: Worklet turned off is still served, and Doclet or Gitlet turned on is not served yet. The node warns once per activation with `native_backend_needs_restart`, naming the `field`, what it is `running` and what the revision `activated`:
+Every data node builds Worklet, Doclet and Chatlet when it meets its first company, whichever of them that company uses, and any other node reaches all three through a data node. The company's settings alone say which are used: `tracker.backend: worklet`, `knowledge.backend: doclet`, `chat.backend: chatlet`. So a revision that turns one on or off holds from the apply, for agents and people alike, with no restart.
+
+**What is turned off stays as it was.** Nobody works there any more: an agent has no tools for it, the dashboard draws none of its places, a link into it says that it is off, and a question about it is answered [`unknown_query`](../reference/api-endpoints.md#worklet-and-doclet) in the same words. The engine leaves it alone: it tells nobody of a task there, repairs nothing, runs no watch, empties neither the trash nor an inbox, and keeps no search index of it. Its log goes on being applied, backed up and trimmed on every data node like any other. So a service that is turned on again holds everything it did, and its search says it is still building until the index has walked it.
+
+Each node goes by the revision that it has applied, so for a moment two nodes can differ. What is said in a service on a node that has applied the revision wakes the agents whichever node takes the delivery. A turn that runs keeps the tools it began with.
+
+### Gitlet changes at a restart
+
+A node divides its memory once, when it starts, and Gitlet's git processes hold a share of it, so a node starts and stops Gitlet with itself. A revision that turns `code.backend: gitlet` on or off activates normally and reports `ok`, and the node keeps on as it started until it restarts: Gitlet turned off is still served, and Gitlet turned on is not served yet. The node warns once per activation with `native_backend_needs_restart`, naming the `field`, what it is `running` and what the revision `activated`:
 
 ```json
 {
@@ -430,22 +438,18 @@ Each node builds its native runtime once (Worklet, Doclet and Chatlet, and Gitle
   "level": "WARN",
   "msg": "native_backend_needs_restart",
   "component": "engine",
-  "field": "tracker.backend",
-  "running": "worklet",
-  "activated": "acme_tracker",
-  "detail": "this node's native runtime was built with Worklet (tracker.backend: worklet) and keeps serving it until the process restarts; restart each node (one at a time is fine) to serve tracker.backend: acme_tracker"
+  "field": "code.backend",
+  "running": "none",
+  "activated": "gitlet",
+  "detail": "this node's native runtime was built without Gitlet (code.backend: none) and cannot serve it until the process restarts; restart each node (one at a time is fine) to serve code.backend: gitlet"
 }
 ```
 
-**Agents follow the revision at once where they can.** An agent works in Worklet, Doclet or Chatlet (its tools, what its prompt says of the chat, and where a decision of its may promise an `inform`) only where the company uses the service and the agent's node was built with it. So agents leave a service that was turned off at the apply, and a search of the knowledge base leaves Doclet with them, while people can still open what is there through the node until the restart. A service that was turned on reaches the agents on a node when that node restarts. What is written there meanwhile, through a node that has restarted, wakes its agents whichever node takes the delivery.
+A person reading through a node that waits for its restart is told so: the org answer names Gitlet in [`services.restart`](../reference/api-endpoints.md#get-org), every question about it is refused as `native_backend_needs_restart` rather than as a service the company does not run, and the dashboard drops Gitlet's places and says at their address that the node starts it when it restarts.
 
-A person reading through a node that waits for its restart is told so: the org answer names each service the node serves only once restarted in [`services.restart`](../reference/api-endpoints.md#get-org), every question about it is refused as `native_backend_needs_restart` rather than as a service the company does not run, and the dashboard drops that service's places and says at its address that the node starts it when it restarts.
-
-Restart each node (a rolling restart is fine) to serve the new choice. Moving between two vendors (one connection to another, or to `none`) is not such a switch and takes effect at the apply, because a vendor's half is rebuilt by its own reconciler. A node that runs no native runtime at all (it booted with no company) builds one at the apply of its first company, whatever backends it names, so it has nothing to restart for; from then on a backend a revision turns native, `code.backend: gitlet` among them, waits for a restart, including on a node whose first company kept every half on a vendor (its runtime was built without that half). A re-activation of a revision that still asks for the switch says it again.
+Restart each node (a rolling restart is fine) to serve the new choice. A node that runs no company yet starts Gitlet at the apply of its first one, so it has nothing to restart for. A re-activation of a revision that still asks for the switch says it again.
 
 A restart serves the switch because a node boots on the revision its own store holds, never on a stale `-company` file, which is ignored once a company exists ([Two equivalent bootstrap entry points](configuration.md#two-equivalent-bootstrap-entry-points)), so the first apply after it says nothing. The exception is a node that did not hold the switch when it restarted: one **down while it was activated**, or a data node **joining** with an empty store. Before its engine is up it cannot read the fleet's pointer, so it boots on the company it had (or its file), applies the switch at its first reconcile, says the line once more, and serves the switch after one more restart, by which point its store holds that revision.
-
----
 
 ## See also
 

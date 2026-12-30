@@ -67,10 +67,11 @@ const (
 	// SecretAbsent is a name the store held no value under: there was
 	// nothing to delete.
 	SecretAbsent SecretOutcome = "absent"
-	// SecretKept is a value the fleet's revision still reads, so it stays.
+	// SecretKept is a value the fleet's revision or the whole fleet's
+	// settings still read, so it stays.
 	SecretKept SecretOutcome = "kept"
-	// SecretFailed is a value the store or the fleet's revision did not
-	// answer for: it may still be there, and `DELETE /secrets/{name}`
+	// SecretFailed is a value that the store, or what may still read it, did
+	// not answer for: it may still be there, and `DELETE /secrets/{name}`
 	// deletes it.
 	SecretFailed SecretOutcome = "failed"
 )
@@ -89,8 +90,7 @@ func (o SecretOutcome) Valid() bool {
 type SecretDeletion struct {
 	Name    string        `json:"name"`
 	Outcome SecretOutcome `json:"outcome"`
-	// ReadBy is, for a value kept, the paths of the fleet's revision that
-	// read it.
+	// ReadBy is, for a value kept, the paths that read it.
 	ReadBy []string `json:"read_by,omitempty"`
 }
 
@@ -142,7 +142,11 @@ func entryReads(before, after []config.Reference) ([]string, map[string][]string
 // removalSecrets is every value the store holds that the removed entry read
 // ([entryReads]), each deletable or kept.
 func (s *Service) removalSecrets(ctx context.Context, before, after []config.Reference) (RemovalSecrets, error) {
-	gone, readBy := entryReads(before, after)
+	fleet, err := s.fleetReads(ctx)
+	if err != nil {
+		return RemovalSecrets{}, err
+	}
+	gone, readBy := entryReads(before, slices.Concat(after, fleet))
 	held, err := s.held(ctx, gone)
 	if err != nil {
 		return RemovalSecrets{}, err
@@ -175,9 +179,26 @@ func secretProblems(asked []string, before, after []config.Reference, what strin
 	return out
 }
 
-// deleteSecrets deletes each value named that the fleet's revision reads
-// nothing of, and says what became of each; never null. A revision that cannot
-// be read deletes nothing. entry is the log attributes naming what was removed.
+// readBy is, for each of names that something reads, the paths that do: the
+// fleet's revision's, and the whole fleet's settings' ([Options.FleetReads]).
+func (s *Service) readBy(ctx context.Context, names []string) (map[string][]string, error) {
+	readBy, err := s.Reads(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	fleet, err := s.fleetReads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for name, paths := range config.ReadBy(fleet, names) {
+		readBy[name] = append(readBy[name], paths...)
+	}
+	return readBy, nil
+}
+
+// deleteSecrets deletes each value named that nothing reads ([Service.readBy]),
+// and says what became of each; never null. A revision that cannot be read
+// deletes nothing. entry is the log attributes naming what was removed.
 func (s *Service) deleteSecrets(ctx context.Context, names []string, by iam.Actor,
 	entry ...any) []SecretDeletion {
 
@@ -186,7 +207,7 @@ func (s *Service) deleteSecrets(ctx context.Context, names []string, by iam.Acto
 		return out
 	}
 	who := append(slices.Clone(entry), "by", by.Name, "operator", by.OperatorID)
-	readBy, err := s.Reads(ctx, names)
+	readBy, err := s.readBy(ctx, names)
 	if err != nil {
 		log.WarnContext(ctx, "secret_remove_failed", append(who, "names", names, "error", err,
 			"detail", "the entry is removed; which paths read its values could not be "+
