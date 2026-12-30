@@ -145,11 +145,14 @@ type ExternalNotification struct {
 	NotificationSource string `json:"notification_source"`
 	SourceEventType    string `json:"source_event_type"`
 	Agent              string `json:"agent_id"`
-	Sender             string `json:"sender"`
-	// SenderName is the name the company knows Sender by (a seat's name on
-	// the chart), resolved where the wake is built, and empty for a sender
-	// nobody in the company is. A first-party Sender is a seat's handle,
-	// which is no name to title a turn with.
+	// Sender is the one id of whoever caused it, in its source's namespace
+	// (notify.CausedBy): an account, never the name its owner goes by there, or
+	// the actor a first-party record names.
+	Sender string `json:"sender"`
+	// SenderName is the name the company knows them by (a seat's name on the
+	// chart), resolved where the wake is built, and empty for anybody it
+	// doesn't know. A first-party Sender is a seat's handle, which is no name
+	// to title a turn with.
 	SenderName string `json:"sender_name,omitempty"`
 	Subject    string `json:"subject"`
 	// SubjectRefs is what Subject names (package named), set by the
