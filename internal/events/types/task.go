@@ -141,7 +141,7 @@ type Asked struct {
 	// planned a follow-up themselves, where an outsider's words came with its work
 	// ([WorkingFor.WordsOf]). THEIR WORD GOES ALONG WITH ONE THAT FIRES ONCE: its turn
 	// may begin the email that they ordered, and hands the word on to nothing.
-	Freed bool `json:"freed,omitempty"`
+	Freed bool `json:"freed,omitempty"` //wiregate:absent-is-false one that says nothing takes nobody's word along
 }
 
 // TurnAsked is what a turn was asked as that turn has it: Asked, which a follow-up
