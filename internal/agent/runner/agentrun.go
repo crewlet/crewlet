@@ -1201,6 +1201,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// session's count has a bound a box can judge, the held one; their lead
 	// comes once the approved call is made.
 	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
+	emit = r.emitter() // which says what the run holds by that
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,

@@ -1582,6 +1582,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
 	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
+	// WHAT ITS RELAUNCH WAS TOLD OF ITS SEAT may have held more, which every record below says.
+	tel.emails = tel.emails.With(r.EmailsHeld())
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
 	// run's record is gone is told the turn is over rather than nothing. One

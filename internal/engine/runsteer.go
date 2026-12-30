@@ -2569,9 +2569,23 @@ func (i *runInbox) confirm(ctx context.Context, launch string, candidates []open
 		// RECORDED, ITS ANSWER LOST: reported now.
 		taken = settled
 	}
-	i.steers.delivered(ctx, i.ident, taken, notesTaken(candidates, taken))
-	i.steers.joined(ctx, i.ident, wakesTaken(candidates, taken))
+	ident := i.identity(ctx)
+	i.steers.delivered(ctx, ident, taken, notesTaken(candidates, taken))
+	i.steers.joined(ctx, ident, wakesTaken(candidates, taken))
 	return taken, nil
+}
+
+// identity is whom the notes that i reports were read by, WITH WHAT THE TURN HOLDS OF ITS AGENT'S EMAILS BY ITS ROW
+// NOW: a run comes to hold them as it works, long after its inbox opened. Where the row can't be read it holds some,
+// as [toolEvents.EmailsHeld] has it.
+func (i *runInbox) identity(ctx context.Context) runIdentity {
+	out := i.ident
+	held, err := i.steers.store.HoldEmails(ctx, out.turn.TurnID, executorkeep.EmailNone)
+	if err != nil {
+		held = executorkeep.EmailOfMany
+	}
+	out.emails = executorkeep.EmailOf(out.conversation).With(held)
+	return out
 }
 
 // wakesTaken is the wake items of candidates a take recorded read, each with
@@ -2622,8 +2636,8 @@ func (i *runInbox) confirmedBefore(ctx context.Context, run sandbox.PendingRun, 
 			}
 		}
 	}
-	i.steers.delivered(ctx, i.ident, held, notes)
-	i.steers.joined(ctx, i.ident, wakes)
+	i.steers.delivered(ctx, identityOfRun(run), held, notes)
+	i.steers.joined(ctx, identityOfRun(run), wakes)
 }
 
 // Close ends the inbox — see [mcpbridge.SteerInbox].

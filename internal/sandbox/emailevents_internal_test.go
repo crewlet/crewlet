@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,40 @@ func TestEveryEventOfARunSaysWhatItHoldsOfEmails(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// EACH LATER JOB OF A RUN IS ANNOUNCED WITH WHAT THE RUN'S ROW HOLDS, which every job before it added to: whoever
+// launches it goes on from an answer, and names no email.
+//
+// Mutation: stamp the announcement with what the launch's caller says of the turn.
+func TestALaterJobIsAnnouncedWithTheEmailsOfItsRunsRow(t *testing.T) {
+	t.Parallel()
+	const thread = executorkeep.EmailHeld("email:018f3a3a-0000-7000-8000-000000000001")
+	rig := newCoordRig(t)
+	var job LaunchResult
+	askAndAnswer(t, rig, false, func(ctx context.Context, _ PendingRun, asked *AskedRun) {
+		if _, err := rig.pending.HoldEmails(ctx, "t1", thread); err != nil {
+			t.Errorf("HoldEmails: %v", err)
+		}
+		var err error
+		if job, err = rig.launchVia(ctx, rig.manager, continuing(asked)); err != nil {
+			t.Errorf("relaunch: %v", err)
+		}
+	})
+	rig.queue.mu.Lock()
+	defer rig.queue.mu.Unlock()
+	announced := 0
+	for _, p := range rig.queue.published {
+		if ev, ok := events.DataAs[*types.ExecutorLaunched](p.event); ok && ev.LaunchID == job.LaunchID {
+			announced++
+			if p.event.Emails != thread {
+				t.Errorf("the job is announced on %s with %q of its agent's emails, want %q", p.topic, p.event.Emails, thread)
+			}
+		}
+	}
+	if announced != 2 {
+		t.Errorf("the job was announced %d times, want to everybody and to its seat", announced)
 	}
 }
 

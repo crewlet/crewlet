@@ -479,6 +479,7 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 				"not say: %w", turnID, err)
 		}
 	}
+	out.Emails = held
 	out.Turns = out.Turns[max(0, len(out.Turns)-executordomain.MaxEndedSince):]
 	return out, nil
 }

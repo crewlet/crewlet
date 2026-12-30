@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -57,6 +58,9 @@ type Meanwhile struct {
 	// this read tells through.
 	Briefed int64
 	Through int64
+
+	// Emails is what the run holds of its agent's emails once it is told of Turns.
+	Emails executorkeep.EmailHeld
 }
 
 // SinceBrief is m narrowed to the turns ended after the run's last brief: what

@@ -247,6 +247,9 @@ func (s Spend) Calls() RecordCalls {
 // events sum to.
 func (s Spend) Total() int { return s.InputTokens + s.OutputTokens }
 
+// EmailsHeld is what the turn holds of its agent's emails as far as this segment's records say it ([Turn.Emails]).
+func (r *Runner) EmailsHeld() executorkeep.EmailHeld { return r.cfg.Turn.Emails }
+
 // Spend reports what this turn has cost so far.
 func (r *Runner) Spend() Spend {
 	r.mu.Lock()

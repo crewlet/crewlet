@@ -1947,7 +1947,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	})
 	// SEALED for both copies below, one row in the store ([instant]).
 	ev.Source, ev.Timestamp = req.Turn.Role, instant(c.mint)
-	ev.Emails = executorkeep.EmailOf(req.Turn.ConversationKey).With(req.Turn.Emails)
+	// BY ITS ROW, where every job before this one said what the turn holds, and by what the search was handed since.
+	ev.Emails = opened.EmailsHeld().With(searched.emails)
 
 	// TWO PUBLISHES, as for a completion. The events copy is the
 	// announcement the dashboard's running-sandboxes panel reads; the

@@ -227,8 +227,8 @@ func TestATurnHoldsWhatItsWakesBringOfEmails(t *testing.T) {
 // answers that outsider and writes first to nobody.
 //
 // Mutations, each red: ask the log by no bound of the run's own, tell a hidden end off its row, leave the
-// run's row as it was, tell on where the row is gone, weigh an end off its row by the emails alone, or leave out
-// whose words came with the run's work.
+// run's row as it was, or what it is told without a word of what it holds by that, tell on where the row is gone,
+// weigh an end off its row by the emails alone, or leave out whose words came with the run's work.
 func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 	t.Parallel()
 	r := newRunsRig(t).charted(t)
@@ -271,8 +271,8 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 		if !slices.Equal(turns, want) || got.Total != len(want) || asked.Seen.Emails.Scope != scope {
 			t.Errorf("%s is told of %q (%d in all) by %+v, want %q by %q", turn, turns, got.Total, asked.Seen, want, scope)
 		}
-		if row := mustRow(t, r.store, turn); row.Emails != holds {
-			t.Errorf("the row of %s says that it holds %q, want %q", turn, row.Emails, holds)
+		if row := mustRow(t, r.store, turn); row.Emails != holds || got.Emails != holds {
+			t.Errorf("the row of %s says that it holds %q, and what it is told %q; want %q", turn, row.Emails, got.Emails, holds)
 		}
 	}
 	launch("pms", "chat:a", asSeat("pm"), "")
