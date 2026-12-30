@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -359,6 +360,45 @@ func TestARunStartedElsewhereIsToldOfNoOtherWordsAsItGoesOn(t *testing.T) {
 		if slices.Sort(turns); !slices.Equal(turns, want) {
 			t.Errorf("%s is told of %q as it goes on, want %q", turn, turns, want)
 		}
+	}
+}
+
+// EVERY RECORD OF A TURN SAYS WHAT ITS RUN'S BRIEF TOLD IT OF EMAILS, FROM THAT BRIEF ON, the one that ends its part included: the
+// review sent it back while another turn of its seat had answered an email, and the run that follows is told of that one.
+//
+// Mutation: end the part by what the turn held as it began.
+func TestATurnToldOfAnEmailSaysSoToItsPartsEnd(t *testing.T) {
+	t.Parallel()
+	c := newSteerCaseOn(t, &reviewWatch{sendBack: 1}, nil)
+	company, desk := c.e.Company(), newRunsDesk(c.e)
+	company.Config.TurnEngine.MaxIterations = 2 // room for the round that the review sends back
+	desk.ended = func(context.Context, executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		answered := keptOf("answered", "chat:b", "", forLead, hersThread)
+		answered.AskExcerpt = "what would the ladder cost"
+		return executordomain.EndedSince{Turns: []executordomain.Session{answered}, Total: 1, Unbriefed: 1}, nil
+	}
+	company.RunsAround = desk
+	parkOnARun(t, c.e, c.rig, "run-1")
+	before := len(c.q.History())
+	if err := c.rig.collect(t, "run-1"); err != nil || len(c.rig.started()) != 2 {
+		t.Fatalf("premise: the review sends the turn to a second run: %v, %d runs", err, len(c.rig.started()))
+	}
+	told, ends := false, 0
+	for _, ev := range c.q.History()[before:] {
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told = told || strings.Contains(string(raw), "what would the ladder cost"); told && ev.Emails != hersThread &&
+			strings.Contains(string(raw), "run-1") {
+			t.Errorf("%s says that its turn held %q of its agent's emails, want %q", ev.Type, ev.Emails, hersThread)
+		}
+		if _, ok := events.DataAs[*types.AgentTurnCompleted](ev); ok && told {
+			ends++
+		}
+	}
+	if !told || ends != 1 {
+		t.Errorf("the brief is on the record: %v, and after it %d ends of the turn's part, want the one", told, ends)
 	}
 }
 
