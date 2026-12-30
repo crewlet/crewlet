@@ -347,8 +347,8 @@ var alarmMeaning = map[Kind]string{
 		"clean stop, is named at once, any other once it has been short for a minute, or for half a minute where the " +
 		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
-		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
-		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
+		"names the stream missing the most, how many messages, who holds them, which members hold it whole, " +
+		"or which copies are alike where that is not proven yet, and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
 		"as much again. Stop or restart no other member meanwhile. An external cluster's copies are " +
 		"its operator's, and raise nothing.",
 	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
