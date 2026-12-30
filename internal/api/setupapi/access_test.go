@@ -37,6 +37,8 @@ type fakeAccess struct {
 	mu sync.Mutex
 	// options are what each lane offers.
 	options []seataccess.Options
+	// lastNamed is what the ledger has of a connection's names.
+	lastNamed seataccess.Options
 	// observed is what the vendor shows, by handle and lane.
 	observed map[string]map[seataccess.Lane]seataccess.Observed
 	// stepUp is what every plan answers.
@@ -68,6 +70,12 @@ type fakeAccess struct {
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
 	grants   []seataccess.GrantChange
+}
+
+func (f *fakeAccess) LastNamed(context.Context, *config.Company, integration.Kind) (seataccess.Options, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastNamed, f.answerErr
 }
 
 func (f *fakeAccess) GrantRequest(_ context.Context, id string) (seataccess.GrantRequest, error) {

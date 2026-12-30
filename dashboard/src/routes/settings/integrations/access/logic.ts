@@ -302,9 +302,18 @@ export function takesAccessAway(step: AccessStep): boolean {
   return TAKING_OPS.has(step.op) && TAKING_VERBS.has(step.verb);
 }
 
-/** The vendor's exact name for a level, or its id where the vendor no longer lists it. */
+/**
+ * Whether an agent has a level on this lane, whatever its list holds now: it is
+ * empty while the vendor does not answer.
+ */
+export function hasLevels(lane: Lane): boolean {
+  return lane.levels.length > 0 || lane.levelled === true;
+}
+
+/** The vendor's exact name for a level, now or when it last had one, or its id where none is known. */
 export function levelName(lane: Lane, id: string | undefined): string {
-  return lane.levels.find((l) => l.id === id)?.name ?? id ?? "None";
+  const named = [...lane.levels, ...(lane.unlisted_levels ?? [])].find((l) => l.id === id);
+  return named?.name ?? id ?? "None";
 }
 
 /** Whether a seat's scope is offered: only on a lane that narrows by scope. */

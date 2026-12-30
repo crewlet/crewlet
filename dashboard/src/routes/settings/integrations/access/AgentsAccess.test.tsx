@@ -1581,6 +1581,51 @@ function openCloud() {
   return data;
 }
 
+/** The cloud module as the engine answers it while the app is silent: no list, and the names it knew last. */
+function silentCloud(known = true) {
+  const data = openCloud();
+  const { levels, scope, scope_names, ...rest } = data.options[0]!;
+  data.options = [
+    {
+      ...rest,
+      live: false,
+      scope_live: false,
+      ...(known ? { unlisted_levels: levels!, scope_names: scope_names! } : {}),
+    },
+  ];
+  return data;
+}
+
+// AN APP THAT DOES NOT ANSWER LEAVES NO CELL EMPTY AND NO ID TO READ: an agent's level and what it
+// works in have the names they had last, and an id is all there is only where no name ever was. Its
+// row says why there is nothing to choose. Mutation: draw a level from the list alone.
+test("an agent's access keeps its names while the app is silent", () => {
+  draw(silentCloud());
+  const row = cellWith("acme-prod").closest<HTMLElement>('[role="row"]')!;
+  expect(within(row).getByText("Operate")).toBeTruthy();
+  details("SRE", "Acme Cloud");
+  const choices = document.querySelector<HTMLElement>(
+    'dl[aria-label="What SRE may do on Acme Cloud"]',
+  )!;
+  expect(within(choices).getByText("Operate")).toBeTruthy();
+  expect(within(choices).getByText("Crewlet could not read what Acme Cloud offers")).toBeTruthy();
+  expect(within(choices).queryByRole("combobox")).toBeNull();
+  cleanup();
+  draw(silentCloud(false));
+  const bare = screen.getByText("operate").closest<HTMLElement>('[role="row"]')!;
+  expect(within(bare).getByTitle(CLOUD_PROD)).toBeTruthy();
+});
+
+// A REVIEW SAYS THE LEVEL AN AGENT IS TURNED ON AT, listed now or not. Mutation: say it only where
+// the app lists its levels.
+test("a review made while the app is silent names the level", async () => {
+  draw(silentCloud());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = await screen.findByRole("dialog");
+  expect(await within(review).findByText("Read")).toBeTruthy();
+});
+
 // A REFUSAL ABOUT ONE SEAT'S CONTROL closes the review and is said beside that
 // control, which is marked refused and points at the sentence; a change to the
 // seat clears it. Mutation: keep it in the review's banner and this goes red.

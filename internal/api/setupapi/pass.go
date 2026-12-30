@@ -74,7 +74,7 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		return
 	}
 	company := fc.company
-	state, ok := s.state(company, fc.roster, kind)
+	state, ok := s.state(r.Context(), company, fc.roster, kind)
 	if !ok {
 		refuseKind(w, company, kind)
 		return

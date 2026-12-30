@@ -117,6 +117,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -725,7 +726,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	tools := make([]ToolState, 0, len(kinds))
 	for _, kind := range kinds {
-		state, ok := s.state(fc.company, fc.roster, kind)
+		state, ok := s.state(r.Context(), fc.company, fc.roster, kind)
 		if !ok {
 			continue
 		}
@@ -781,7 +782,7 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 // state builds one tool's answer, or reports that this build has no setup for
 // it. An explicit absence, not an empty requirement list, which would answer
 // "nothing is missing" under a Connect button collecting nothing.
-func (s *Service) state(company *config.Company, roster *org.Organization,
+func (s *Service) state(ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
 	var c *connection.Connection
@@ -791,12 +792,12 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			return ToolState{}, false
 		}
 	}
-	return s.stateOf(company, roster, kind, c)
+	return s.stateOf(ctx, company, roster, kind, c)
 }
 
 // stateOf is [Service.state] of c where kind is a connection to a module, which
 // the document may not hold yet.
-func (s *Service) stateOf(company *config.Company, roster *org.Organization, kind integration.Kind,
+func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *org.Organization, kind integration.Kind,
 	c *connection.Connection,
 ) (ToolState, bool) {
 	var reqs []setup.Requirement
@@ -818,6 +819,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		if c == nil {
 			return ToolState{}, false
 		}
+		c.LastNamed = sync.OnceValue(func() seataccess.Options { return s.lastNamed(ctx, company, kind) })
 		guide, reqs = c.Guide(s.resolve), c.Requirements("", s.resolve)
 		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
 			reqs = append(reqs, workingStatus(company.Chat))
@@ -843,7 +845,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	setup.FillRedirects(reqs, s.signInCallback(), s.webhookBaseKey)
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
-			connected := s.connected(company, roster, step.Needs)
+			connected := s.connected(ctx, company, roster, step.Needs)
 			guide.Prepare[i].Connected, guide.Prepare[i].NeedsName = &connected, seataccess.KindNameIn(company, step.Needs)
 		}
 	}
@@ -873,10 +875,20 @@ func (s *Service) signInCallback() string {
 	return s.consents.SignInCallback()
 }
 
+// lastNamed is [Access.LastNamed] for the words of kind's forms. One that can't be read
+// now costs them a name and not the form: they have the id then.
+func (s *Service) lastNamed(ctx context.Context, company *config.Company, kind integration.Kind) seataccess.Options {
+	names, err := s.access.LastNamed(ctx, company, kind)
+	if err != nil {
+		log.WarnContext(ctx, "setup_names_unread", "kind", kind, "error", err.Error())
+	}
+	return names
+}
+
 // connected reports whether kind is connected as a step needing it reads it:
 // on, with nothing it requires outstanding.
-func (s *Service) connected(company *config.Company, roster *org.Organization, kind integration.Kind) bool {
-	state, ok := s.state(company, roster, kind)
+func (s *Service) connected(ctx context.Context, company *config.Company, roster *org.Organization, kind integration.Kind) bool {
+	state, ok := s.state(ctx, company, roster, kind)
 	return ok && state.Enabled && state.Satisfied
 }
 
@@ -1209,7 +1221,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// landed, so the answer carries the state it was decided on.
 	fresh := state
 	if afterErr == nil {
-		if refreshed, ok := s.state(after.company, after.roster, kind); ok {
+		if refreshed, ok := s.state(r.Context(), after.company, after.roster, kind); ok {
 			fresh = withLoopFindings(refreshed, s.loopFindings(r.Context(), kind))
 		}
 	} else {
@@ -1657,7 +1669,7 @@ func (s *Service) stateFor(
 	ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
-	state, ok := s.state(company, roster, kind)
+	state, ok := s.state(ctx, company, roster, kind)
 	if !ok {
 		return state, false
 	}
@@ -1691,7 +1703,7 @@ func (s *Service) asked(w http.ResponseWriter, r *http.Request, fc fleetCompany)
 			"problems": config.Problems(err), "detail": err.Error()})
 		return ToolState{}, false
 	}
-	return s.stateOf(fc.company, fc.roster, kind, c)
+	return s.stateOf(r.Context(), fc.company, fc.roster, kind, c)
 }
 
 // refuseValue answers a value its field refuses, before anything was written

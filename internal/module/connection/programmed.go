@@ -160,11 +160,11 @@ func (v vendor) levelOf(in seataccess.StepsInput) string {
 	return v.Module.PermissionWords(in.Want.Permissions, keys)
 }
 
-// levelIn is what a person calls a level: as the vendor offers it now, or as the file
-// has it.
+// levelIn is what a person calls a level: as the vendor calls it now or did last, or as
+// the file has it.
 func (v vendor) levelIn(o seataccess.Options, level string) string {
-	if l, _, ok := o.Level(level); ok {
-		return l.Name
+	if name, known := o.LevelNamed(level); known {
+		return name
 	}
 	return v.levelNamed(level)
 }
@@ -179,9 +179,9 @@ func (v vendor) scopeNamed(o seataccess.Options, scope []string) string {
 	}
 	names := make([]words.Said, 0, len(scope))
 	for _, entry := range scope {
-		name := o.ScopeNames[entry]
-		if name == "" {
-			name = entry
+		name := o.ScopeName(entry)
+		if name == entry {
+			name = v.lastNamed().ScopeName(entry)
 		}
 		names = append(names, words.Said(name))
 	}

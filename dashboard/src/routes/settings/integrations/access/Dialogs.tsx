@@ -91,6 +91,7 @@ import {
   changeSummary,
   grantWords,
   lanesOf,
+  hasLevels,
   levelName,
   identityEffect,
   identityIn,
@@ -120,7 +121,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
     // TURNED ON: what it is turned on with.
     const as = identityIn(lane, to);
     if (as) out.push({ kind: "fact", label: "Works with", value: IDENTITY_NAMES[as] });
-    if (lane.levels.length > 0)
+    if (hasLevels(lane))
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
@@ -143,7 +144,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       from: IDENTITY_NAMES[was],
       to: IDENTITY_NAMES[is],
     });
-  if (lane.levels.length > 0 && (from.level ?? "") !== (to.level ?? "")) {
+  if (hasLevels(lane) && (from.level ?? "") !== (to.level ?? "")) {
     out.push({
       kind: "changed",
       label: access,

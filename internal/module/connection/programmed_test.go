@@ -1400,6 +1400,11 @@ func TestTheTestOfAnAgentThatIsOff(t *testing.T) {
 				"Take logs.read from its account at Acme Robots, or choose the same on the Agents tab first."},
 		"a level that the vendor lists": {file: listed, has: ask.Access{Level: "admin"},
 			want: "refused: Its account has the level admin, and no level is chosen for Ada. | ! Choose admin on the Agents tab first."},
+		"a level that the vendor listed once": {file: listed, has: ask.Access{Level: "r7"},
+			want: "refused: Its account has the level Release manager, and no level is chosen for Ada. | ! Choose Release manager on the Agents tab first."},
+		"narrowed to what the vendor listed once": {has: ask.Access{Level: "view", Scope: []string{"p7"}}, asked: "view",
+			want: "refused: Its account reaches only Storefront, and this turns Ada on for every project. | ! " +
+				"Let its account reach every project at Acme Robots, or choose the same on the Agents tab first."},
 		"none of those that the vendor lists": {file: listed,
 			want: "refused: Its account has no level that Crewlet knows, and no level is chosen for Ada. | ! Choose one on the Agents tab first."},
 
@@ -1428,6 +1433,9 @@ func TestTheTestOfAnAgentThatIsOff(t *testing.T) {
 				role = "{name: Ada, integrations: {desk: {" + c.block + "}}}"
 			}
 			of := connected(t, cmp.Or(c.file, moduletest.Pasted()), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: ["+role+"]\n")
+			of.LastNamed = func() seataccess.Options {
+				return seataccess.Options{UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}}, ScopeNames: map[string]string{"p7": "Storefront"}}
+			}
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, connection.Means{Asker: asks})(t.Context(), setup.Check{
 				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
 			if err != nil {

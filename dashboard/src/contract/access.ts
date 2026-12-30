@@ -145,6 +145,12 @@ export interface AccessOptions {
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
   live: boolean;
+  /**
+   * Levels that `levels` does not list, by the names Crewlet has for them: one
+   * taken away at the vendor, or each one while it does not answer. To be read,
+   * never offered. Absent where there is none.
+   */
+  unlisted_levels?: AccessLevel[];
   /** The permissions a seat holds one by one, on a lane without levels. */
   permissions?: AccessPermission[];
   /** Whether the lane narrows a seat by scope at all, whatever `scope` lists now. */
@@ -154,7 +160,8 @@ export interface AccessOptions {
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
    * where the two differ (a project's key). Absent where the
-   * identifier is the name.
+   * identifier is the name. An entry that an agent has and `scope` does not list
+   * is in it too, by the name it had last.
    */
   scope_names?: Record<string, string>;
   /**
