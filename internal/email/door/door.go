@@ -36,8 +36,9 @@ type Checks interface {
 	// Ready is whether both models can be asked now, which it knows without asking one.
 	// with names them and the prompt ([email.Arrival.With]).
 	Ready(ctx context.Context) (with string, err error)
-	// In is what they say. IT ENDS BY ITSELF, whatever the models do: a door that waits for the
-	// word no longer lets it go on, and the email keeps its place until then.
+	// In is what they say. IT ENDS BY ITSELF, whatever the models do: nobody else ends it. The
+	// door stops waiting for the word after a while and lets the check go on, and the email
+	// keeps its place until that has ended.
 	//
 	// AN ERROR IS NO WORD, whatever comes with it. The looks are those of the models that were
 	// asked, also beside an error and also of one that broke off, since the book counts the email

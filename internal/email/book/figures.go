@@ -35,9 +35,8 @@ const (
 	// measured it.
 	aheadOfTime = longestWait + clockError
 	clockError  = time.Hour
-	// checkClaim is how long a check is its claimer's: longer than the engine gives one to run
-	// (emailCheckTime in internal/engine), before which it waits for a free slot. Nobody has
-	// measured it.
+	// checkClaim is how long a check is its claimer's: well over what the engine gives one, its
+	// wait for a free slot included (emailCheckTime in internal/engine). Nobody has measured it.
 	checkClaim = 5 * time.Minute
 	// vainRest is the longest that an email waits for its next check after one that gave no
 	// word. Somebody may wait for it, so it leaves within the hour once a model that failed
