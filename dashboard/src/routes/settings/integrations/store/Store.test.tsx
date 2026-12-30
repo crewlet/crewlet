@@ -527,6 +527,35 @@ test("each node says for itself whether it has the module, and why not", async (
 });
 
 // AN UPDATE ASKS FOR WHAT IS NEW and shows other words folded, before and after.
+// THE STORE'S VERSION IS AN UPDATE OF ITS OWN PACKAGE ALONE: one of the name from another
+// address or a file is somebody else's, and so is not said to be the store's maker's either.
+test("a tile and a module's page say Update where the store has a newer version of that package", async () => {
+  const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
+  const others = [
+    { ...OLD, source: "ghcr.io/example/crewlet-stripe" },
+    { ...OLD, source: "" },
+  ];
+  for (const [installed, says, viewer] of [
+    [OLD, "Update", undefined],
+    [OLD, "Installed", managed],
+    [STRIPE, "Installed", undefined],
+    ...others.map((m) => [m, "Installed", undefined] as const),
+  ] as const) {
+    await open(STORE, { installed: [installed], ...(viewer ? { viewer } : {}) });
+    const link = await screen.findByRole("link", { name: "Stripe" });
+    const tile = link.closest("li")!.textContent;
+    expect(["Update", "Installed"].filter((word) => tile.includes(word))).toEqual([says]);
+    cleanup();
+  }
+  for (const [installed, offers] of [[OLD, 1], ...others.map((m) => [m, 0] as const)] as const) {
+    await open(PAGE, { installed: [installed] });
+    await screen.findByText("2.0.0");
+    expect(screen.queryAllByRole("button", { name: "Update to 2.1.0" })).toHaveLength(offers);
+    expect(screen.queryAllByText("Made by")).toHaveLength(offers);
+    cleanup();
+  }
+});
+
 test("an update asks only for what the installed version didn't", async () => {
   const calls = await open(PAGE, {
     installed: [OLD],

@@ -69,6 +69,7 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
+import { UpdateNote } from "./store/UpdateNote.tsx";
 import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
@@ -418,6 +419,7 @@ export function AppPane({
   return (
     <>
       {header}
+      <UpdateNote installed={model.modules.data?.modules.find((m) => m.name === module?.name)} />
       {another && module && (
         <AnotherDialog
           to={{ module: module.name }}
