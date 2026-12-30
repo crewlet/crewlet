@@ -62,6 +62,17 @@ func StoodSince(was, now coord.StoodIn, live time.Time) coord.StoodIn {
 	return was
 }
 
+// furthestStood is which of a and b, two words of one node in no known order, is the furthest that it ever read, on the log created
+// at live: the one that the other gives way to ([StoodSince]). NUMBERS OF TWO LOGS AREN'T COMPARED. Where neither gives way, one
+// is of an earlier log, and that one it is, also over a place on the log as it is now: the node never decided to go on without it.
+func furthestStood(a, b coord.StoodIn, live time.Time) coord.StoodIn {
+	one, other := StoodSince(a, b, live), StoodSince(b, a, live)
+	if other.StreamCreatedAt.Before(one.StreamCreatedAt) {
+		return other
+	}
+	return one
+}
+
 // stoodAt is whether s is a place in the very generation that rec opened, on log, created at live: at its record
 // or past it, by THE VERY RECORD s names, which no clock of a broker's moves. Where a restore took that one, all
 // that is left is when it was stored: another generation it let have the same number was opened later. Told wrong

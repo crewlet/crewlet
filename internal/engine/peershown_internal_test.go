@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -630,6 +631,25 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 			p.refuses(when, true)
 		}
 	})
+	// Its rows stay where they were as the log diverges, so by its place the older word is as good as the later one.
+	t.Run("this node had read the row before the log diverged", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusals[slices.IndexFunc(rowRefusals, func(r rowRefusal) bool { return r.name == "saying that the log diverged" })])
+		p.says("node-x", false)
+		p.beats()
+		p.refuses("beside its row as it was", false)
+		p.beatless(func() {
+			p.says("node-x", true)
+			evictsX(t, p.e)
+			readmitsX(t, p.e)
+			unreadRow(t, p.back, "node-x", true)
+		})
+		for _, when := range []string{"by what the readmission found", "and started again"} {
+			p.beats()
+			p.refuses(when, true)
+			p.starts()
+		}
+	})
 	t.Run("the register was away at the readmission", func(t *testing.T) {
 		t.Parallel()
 		p := startsBesideAPeer(t, rowRefusals[0])
@@ -717,13 +737,15 @@ func TestEveryLogsReadmissionSaysWhatTheRowSaid(t *testing.T) {
 	s := p.e.core.Load().log
 	says := func(when string, whole bool) {
 		t.Helper()
-		logs, asked := s.openLogs(), 0
+		logs := s.openLogs()
 		for _, domain := range registeredDomains() {
 			from, held := logs[domain.Name()]
-			if !held || !domain.ClaimsIdentity() {
+			if !domain.ClaimsIdentity() {
 				continue
 			}
-			asked++
+			if !held {
+				t.Fatalf("the premise: %s's log, which keeps evictions, doesn't run here", domain.Name())
+			}
 			if at, err := s.lastStandsOn(domain)(t.Context(), "node-nobody"); err != nil || at != (statelog.PeerStands{}) {
 				t.Errorf("of a node without a row the record on %s's log would say %+v (%v), want nothing", domain.Name(), at, err)
 			}
@@ -740,9 +762,6 @@ func TestEveryLogsReadmissionSaysWhatTheRowSaid(t *testing.T) {
 			if whole && (back.At.Stood != want.Stood || back.At.Asks == nil || *back.At.Asks || back.At.LogDiverged) {
 				t.Errorf("%s the record on %s's log says %+v, want %+v", when, domain.Name(), back.At, want)
 			}
-		}
-		if asked < 2 {
-			t.Fatalf("the premise: %d log(s) keep evictions here", asked)
 		}
 	}
 	evictsX(t, p.e)

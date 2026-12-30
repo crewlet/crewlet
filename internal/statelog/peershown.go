@@ -90,10 +90,10 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // row names was written before the readmission, and at itself otherwise. NEVER BY WHEN THE ROW WAS SAID, which is that node's
 // clock. A readmission that doesn't say where the node stood outdates nothing.
 //
-// WHERE BOTH NAME ONE PLACE THE ROW'S OWN WORD STAYS WHOLE: nothing says which of the two is later, and what the node says of itself
-// since, that the log diverged or that it asks, moves its rows nowhere. A readmission that doesn't say what else the row said
-// leaves the furthest that the node ever read, and whether it asks what becomes of that, as the row had them: what was read
-// stays read, also once the log lost it ([coord.StoodIn]).
+// WHERE BOTH NAME ONE PLACE THE MORE CAREFUL WORD COUNTS of each ([moreCareful]): the log can diverge, and a node can come to ask,
+// with its rows where they were, and nothing says which of the two is later. A readmission that doesn't say what else the row
+// said leaves the furthest that the node ever read, and whether it asks what becomes of that, as the row had them: what was
+// read stays read, also once the log lost it ([coord.StoodIn]).
 func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bool) {
 	if r.At == nil || r.At.StreamCreatedAt.IsZero() || !r.follows(at.StreamCreatedAt, at.Seq, at.CheckpointStoredAt) ||
 		!r.follows(at.StreamCreatedAt, at.OpenerSeq, at.OpenerStoredAt) ||
@@ -103,12 +103,31 @@ func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bo
 	now, was, is := *r.At, at.Judged(), r.At.Judged()
 	if was.Generation == is.Generation && was.Seq == is.Seq && SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) &&
 		SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt) {
+		if r.Whole {
+			now = moreCareful(at, *r.At)
+			return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
+		}
 		return at, false
 	}
 	if !r.Whole {
 		now.Stood, now.Asks = at.Stood, at.Asks
 	}
 	return now, true
+}
+
+// moreCareful is at with what refuses more of it and other, two words on one place: that the log diverged, the furthest that the node
+// ever read, and that it asks. A question that was answered already can come back by it, for as long as the row can't be read and
+// its node isn't evicted. The other way round a loss would go unnoticed.
+func moreCareful(at, other coord.DomainPosition) coord.DomainPosition {
+	at.LogDiverged = at.LogDiverged || other.LogDiverged
+	at.Stood = furthestStood(at.Stood, other.Stood, at.StreamCreatedAt)
+	switch asks := func(p coord.DomainPosition) bool { return p.Asks != nil && *p.Asks }; {
+	case asks(at) || asks(other):
+		at.Asks = new(true)
+	case at.Asks == nil || other.Asks == nil:
+		at.Asks = nil // which nobody takes for a node that serves the log, and what it had read tells whether it may ask ([mayAsk])
+	}
+	return at
 }
 
 // follows is whether the readmission was written after the record at seq of the log created at created, 0 for none. BY THE LOG'S

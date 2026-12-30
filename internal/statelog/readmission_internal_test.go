@@ -10,13 +10,14 @@ import (
 // A READMISSION OUTDATES A ROW ONCE EVERY RECORD THE ROW NAMES IS FROM BEFORE IT: by the log's order, and past its own sequence by the
 // broker's instants, further apart than that clock may go back. A doubt keeps what the row said, and so does a readmission that
 // doesn't say where the node stood. How far the node had ever read, whether it asks what becomes of that, and whether the log diverged
-// are the record's where it says them, and as the row said it where it doesn't. WHERE BOTH NAME ONE PLACE the row's word stays, since it
-// may be the later one.
+// are the record's where it says them, and as the row said it where it doesn't. WHERE BOTH NAME ONE PLACE the more careful word counts
+// of each, since either may be the later one.
 //
 // Mutations: judge by the checkpoint alone; by the instants alone, or the order alone; leave the clock no room; count another log's
 // sequences; take a readmission that names no place for one at 0; lose that the row said the log diverged, or carry that elsewhere;
 // lose how far the node had ever read, or that it asks; take what the record doesn't say for a no; keep the row's word against one
-// that says so; go by the record where both name one place.
+// that says so; go by the row alone or by the record alone where both name one place; take a row that doesn't say whether it asks
+// for one that says no.
 func TestWhatAReadmissionOutdates(t *testing.T) {
 	t.Parallel()
 	when := atHour(5)
@@ -103,14 +104,38 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 				t.Errorf("the record says %s, of %s: %+v (outdated: %v), want %+v", name, row, now, outdated, whole)
 			}
 		}
-		for row, since := range map[string]func(*coord.DomainPosition){
-			"diverged": diverged, "asked": asks(true), "asked nothing": asks(false), "said nothing else": func(*coord.DomainPosition) {},
-			"had read further once": stood(11, atHour(4)),
-		} {
-			at := with(found, since)
-			if now, outdated := back.Outdates(at); outdated || now != at {
-				t.Errorf("the record says %s, and the row at the same place that it %s: %+v (outdated: %v), want the row's own word",
-					name, row, now, outdated)
+	}
+
+	// ONE PLACE, said twice: which word is the later one doesn't show, so neither order may lose anything of either.
+	nothing := func(*coord.DomainPosition) {}
+	on := func(log int, gen uint32, seq uint64) func(*coord.DomainPosition) {
+		return func(p *coord.DomainPosition) {
+			p.Stood = coord.StoodIn{StreamCreatedAt: atHour(log), Generation: gen, Seq: seq, StoredAt: atHour(2)}
+		}
+	}
+	for name, c := range map[string]struct{ one, other, want func(*coord.DomainPosition) }{
+		"it diverged by one":                       {diverged, nothing, diverged},
+		"it asks by one":                           {asks(true), asks(false), asks(true)},
+		"it asks by one, the other doesn't say":    {asks(true), nothing, asks(true)},
+		"it asks nothing by one, no word by other": {asks(false), nothing, nothing},
+		"it asks nothing by both":                  {asks(false), asks(false), asks(false)},
+		"it had read further by one":               {stood(12, atHour(4)), stood(11, atHour(3)), stood(12, atHour(4))},
+		"it had read more by one alone":            {stood(12, atHour(4)), nothing, stood(12, atHour(4))},
+		"it had read an earlier log":               {on(-1, 0, 2), on(0, 0, 9), on(-1, 0, 2)},
+		"it opened a generation after that":        {on(-1, 0, 9), on(0, 1, 2), on(0, 1, 2)},
+		"it stood in a later generation":           {on(0, 1, 9), on(0, 2, 2), on(0, 2, 2)},
+		"it had read two earlier logs":             {on(-2, 0, 2), on(-1, 0, 9), on(-2, 0, 2)},
+		"it opened one on the later of those":      {on(-2, 0, 9), on(-1, 1, 2), on(-1, 1, 2)},
+	} {
+		one, other, want := with(found, c.one), with(found, c.other), with(found, c.want)
+		for order, p := range map[string][2]coord.DomainPosition{"the record": {other, one}, "the row": {one, other}} {
+			row, record := p[0], p[1]
+			now, outdated := Readmission{Seq: 6, When: when, At: &record, Whole: true}.Outdates(row)
+			if !ShownBy("", "", now, when).Same(ShownBy("", "", want, when)) || outdated == ShownBy("", "", row, when).Same(ShownBy("", "", want, when)) {
+				t.Errorf("%s, which is %s: %+v (outdated: %v), want %+v", name, order, now, outdated, want)
+			}
+			if again, outdated := (Readmission{Seq: 6, When: when, At: &record, Whole: true}).Outdates(now); outdated {
+				t.Errorf("%s, which is %s: what came of it is outdated again, by %+v", name, order, again)
 			}
 		}
 	}

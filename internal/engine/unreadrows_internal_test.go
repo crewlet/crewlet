@@ -741,6 +741,45 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 	}
 }
 
+// WHAT A READMISSION SAYS OF A ROW AT ITS OWN PLACE IS TAKEN ONCE, and the word that comes of both outdated by nothing after that: a
+// beat that found it so again would say it every ten seconds for as long as the row can't be read.
+//
+// Mutations: call the row outdated wherever both name one place; go on by the row's own word there.
+func TestAReadmissionAtTheRowsOwnPlaceIsSaidOnce(t *testing.T) {
+	logs, name := captureLogs(t), worklet.Domain{}.Name()
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := coord.DomainPosition{Seq: 3, StreamCreatedAt: created, CheckpointStoredAt: created.Add(time.Hour)}
+	diverged := at
+	diverged.LogDiverged = true
+	back := statelog.Readmission{Seq: 6, When: created.Add(2 * time.Hour), At: &diverged, Whole: true}
+	s := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{
+		"node-x": {NodeID: "node-x", At: created, Domains: map[string]coord.DomainPosition{name: at}}}}
+	for beat := range 3 {
+		s.goByReadmissions(t.Context(), map[string]*jetstream.DomainLog{name: nil},
+			registerRows{unread: []string{"node-x"}, last: []coord.NodePositions{s.lastRows["node-x"]}},
+			func(_ context.Context, _ statelog.Domain, _ *jetstream.DomainLog, _ string, at coord.DomainPosition) (coord.DomainPosition,
+				*statelog.Readmission, error) {
+				now, outdated := back.Outdates(at)
+				if !outdated {
+					return at, nil, nil
+				}
+				return now, &back, nil
+			})
+		if known := s.lastRows["node-x"].Domains[name]; known != diverged {
+			t.Errorf("after beat %d the node goes by %+v, want %+v", beat, known, diverged)
+		}
+	}
+	said := 0
+	for _, record := range logs.records(t) {
+		if record["msg"] == "statelog_peer_row_outdated" {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("three beats said %d times that the row is outdated, want once", said)
+	}
+}
+
 // A SILENT LOG IS SAID AS IT FALLS SILENT, not with every beat for as long as it is, and once more as all answer again. An asking
 // that was cut off says nothing of any, nor does a beat that asks about nobody.
 //
