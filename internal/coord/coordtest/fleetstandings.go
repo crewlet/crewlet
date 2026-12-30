@@ -9,25 +9,35 @@ import (
 
 func (h *fleetHarness) putIntegration(kind, value string) {
 	h.t.Helper()
-	if err := h.f.PutIntegrationStatus(h.ctx, kind, []byte(value)); err != nil {
-		h.t.Fatalf("PutIntegrationStatus(%q): %v", kind, err)
+	if wrote, err := h.f.PutIntegrationStatus(h.ctx, kind, []byte(value), h.integrationVersion(kind)); err != nil || !wrote {
+		h.t.Fatalf("PutIntegrationStatus(%q): wrote %t, %v", kind, wrote, err)
 	}
 }
 
 func (h *fleetHarness) recordPass(kind, status string, findings []byte) {
 	h.t.Helper()
-	if err := h.f.RecordIntegrationPass(h.ctx, kind, []byte(status), findings); err != nil {
-		h.t.Fatalf("RecordIntegrationPass(%q): %v", kind, err)
+	if wrote, err := h.f.RecordIntegrationPass(h.ctx, kind, []byte(status), findings, h.integrationVersion(kind)); err != nil || !wrote {
+		h.t.Fatalf("RecordIntegrationPass(%q): wrote %t, %v", kind, wrote, err)
 	}
+}
+
+// integrationVersion is what a writer of kind's status has just read it as.
+func (h *fleetHarness) integrationVersion(kind string) uint64 {
+	h.t.Helper()
+	_, version, err := h.f.IntegrationStatus(h.ctx, kind)
+	if err != nil {
+		h.t.Fatalf("IntegrationStatus(%q): %v", kind, err)
+	}
+	return version
 }
 
 func (h *fleetHarness) integrationStatus(kind string) (string, bool) {
 	h.t.Helper()
-	got, found, err := h.f.IntegrationStatus(h.ctx, kind)
+	got, _, err := h.f.IntegrationStatus(h.ctx, kind)
 	if err != nil {
 		h.t.Fatalf("IntegrationStatus(%q): %v", kind, err)
 	}
-	return string(got), found
+	return string(got), got != nil
 }
 
 func (h *fleetHarness) integrationFindingsOf(kind string) (string, bool) {
@@ -79,21 +89,6 @@ var integrationCases = []fleetCase{
 		h.putIntegration("slack", `{"kind":"slack"}`)
 		if _, present := h.integrations()["hub"]; present {
 			h.t.Fatal("a surface nothing recorded came back present")
-		}
-	}},
-
-	{name: "the last write wins", fn: func(h *fleetHarness) {
-		// No compare-and-set, deliberately — but NOT because the worker
-		// duty makes one node the only writer, which is the reason this
-		// used to give and is not true: the dashboard records a pass's
-		// outcome, stamps an endpoint and marks a disconnect on whichever
-		// node served the request. What makes last-write-wins safe is the
-		// SURFACE's own provisioning lease, held by every writer across
-		// the read, the work and the write alike. See [coord.Integrations].
-		h.putIntegration("hub", `{"attempts":1}`)
-		h.putIntegration("hub", `{"attempts":2}`)
-		if got := string(h.integrations()["hub"]); got != `{"attempts":2}` {
-			h.t.Fatalf("read back %q, want the second write", got)
 		}
 	}},
 
@@ -199,13 +194,64 @@ var integrationCases = []fleetCase{
 		}
 	}},
 
+	{name: "a status is written over the one read, or not at all", fn: func(h *fleetHarness) {
+		// A PASS RUNS FOR MINUTES between its read and its write, and what
+		// takes a status away waits for no pass: written back, the status of
+		// a connection that ended would be the next one's.
+		mine := []byte(`["mine"]`)
+		refused := func(when string, version uint64, findings string) {
+			h.t.Helper()
+			before, _ := h.integrationStatus("hub")
+			wrote, err := h.f.RecordIntegrationPass(h.ctx, "hub", []byte(`"mine"`), mine, version)
+			if err != nil || wrote {
+				h.t.Errorf("%s, a pass is recorded: %t, %v", when, wrote, err)
+			}
+			if wrote, err = h.f.PutIntegrationStatus(h.ctx, "hub", []byte(`"mine"`), version); err != nil || wrote {
+				h.t.Errorf("%s, a status is written: %t, %v", when, wrote, err)
+			}
+			after, _ := h.integrationStatus("hub")
+			kept, _, err := h.f.IntegrationFindingsOf(h.ctx, "hub")
+			if err != nil || after != before || string(kept) != findings {
+				h.t.Errorf("%s, the status went from %s to %s with the findings %s (%v), want %s", when, before, after, kept, err, findings)
+			}
+		}
+		h.recordPass("hub", `"first"`, []byte(`["first"]`))
+		read := h.integrationVersion("hub")
+		h.recordPass("hub", `"second"`, []byte(`["second"]`))
+		refused("over one written since", read, `["second"]`)
+		refused("over one that is there, read as none", 0, `["second"]`)
+		read = h.integrationVersion("hub")
+		if err := h.f.DeleteIntegrationStatus(h.ctx, "hub"); err != nil {
+			h.t.Fatal(err)
+		}
+		refused("over one taken away", read, "")
+		h.recordPass("hub", `"third"`, nil)
+		refused("over the one after it", read, "")
+		// NOTHING READ TWICE IS NOT THE SAME NOTHING, where one was taken
+		// away between.
+		for _, kind := range []string{"desk", "hub"} {
+			if err := h.f.DeleteIntegrationStatus(h.ctx, kind); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+		read = h.integrationVersion("hub")
+		if err := h.f.DeleteIntegrationStatus(h.ctx, "hub"); err != nil {
+			h.t.Fatal(err)
+		}
+		refused("over nothing, taken away since", read, "")
+		if wrote, err := h.f.PutIntegrationStatus(h.ctx, "desk", []byte(`{}`), 0); err != nil || wrote {
+			h.t.Errorf("over nothing ever, taken away since, a status is written: %t, %v", wrote, err)
+		}
+		h.recordPass("hub", `"fourth"`, nil)
+	}},
+
 	{name: "a status the caller mutates afterwards does not change the store", fn: func(h *fleetHarness) {
 		// A caller reusing its marshalling buffer is ordinary, and a
 		// backend that kept the caller's slice would have the next
 		// reader see whatever that buffer holds by then.
 		value := []byte(`{"attempts":1}`)
-		if err := h.f.PutIntegrationStatus(h.ctx, "hub", value); err != nil {
-			h.t.Fatalf("PutIntegrationStatus: %v", err)
+		if wrote, err := h.f.PutIntegrationStatus(h.ctx, "hub", value, 0); err != nil || !wrote {
+			h.t.Fatalf("PutIntegrationStatus: wrote %t, %v", wrote, err)
 		}
 		copy(value, []byte(`{"attempts":9}`))
 		if got := string(h.integrations()["hub"]); got != `{"attempts":1}` {

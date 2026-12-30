@@ -184,12 +184,10 @@
 //
 //  2. A FENCING EPOCH MUST SURVIVE THE PAST BEING DELETED, AND A LOG DELETES
 //     ITS PAST BY CONSTRUCTION. Rule 1 above needs the epoch monotone for the
-//     resource's LIFETIME; coord/kv states the same thing from the other end
-//     ("gaps in the counter are harmless; resets are not"). A node that
-//     re-derived an epoch from a trimmed log would derive a LOWER one — the
-//     exact reset the design forbids, produced by the retention mechanism
-//     rather than by a bug. No amount of care in the framework fixes it,
-//     because a log's whole contract is that old records go away.
+//     resource's LIFETIME. A node that re-derived an epoch from a trimmed log
+//     would derive a LOWER one, by the retention mechanism rather than by a
+//     bug. No amount of care in the framework fixes it, because a log's whole
+//     contract is that old records go away.
 //
 //  3. THE ACTIVATION POINTER'S READERS ARE THE NODES THAT ARE BEHIND, so
 //     putting it on a log is circular. Its revision is the epoch, and

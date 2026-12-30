@@ -234,8 +234,8 @@
 // ([Runner.VerifyCheckpoint]), first GIVING BACK everything held past it. Another record there is
 // [ErrLogDiverged], kept in the node estate and ended only by a reanchor or adoption; a reanchor
 // leaves every OTHER node ([ErrGenerationPassed]) to adopt a snapshot of its generation. An offered
-// copy is judged by its checkpoint alone (its manifest has no [Opener]): the adopter of one whose
-// opener the log lost stops at its start.
+// copy is judged by its checkpoint alone ([StandingOfCopy]; its manifest has no [Opener]): one past
+// the log's end is refused, the adopter of one whose opener the log lost stops at its start.
 //
 // # A reanchor's generation record skips the publisher
 //

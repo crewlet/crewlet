@@ -23,7 +23,7 @@ import (
 type nodesRead struct {
 	// self is the node that reads, which is never judged.
 	self string
-	// rows is the positions register, and where is where every node is, nil where it
+	// rows is the positions register with the rows that can't be read ([withUnread]), and where is where every node is, nil where it
 	// couldn't be read. rowsRead is whether the register could.
 	rows     []coord.NodePositions
 	rowsRead bool

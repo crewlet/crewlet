@@ -29,7 +29,9 @@ import {
   changeSummary,
   clockValue,
   credentialNote,
+  goneWords,
   onlyScope,
+  openChoice,
   refusedLevel,
   refusedScope,
   reviewWords,
@@ -326,7 +328,36 @@ describe("a scope entry's name", () => {
   });
 
   test("keeps an entry the connection no longer reaches, by its identifier", () => {
-    expect(scopeChoices(named, ["ENG", "GONE"]).at(-1)).toEqual({ value: "GONE", label: "GONE" });
+    expect(scopeChoices({ ...named, scope_live: false }, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+    });
+  });
+
+  // SAID ONLY WHERE THE LIST WAS READ, and held against an agent only while it is on.
+  // Mutation: judge a list nobody read, or one that is off.
+  test("says that an entry is gone, and holds an agent that is on to it", () => {
+    const read: Lane = { ...named, scope_live: true, scope_open: false };
+    expect(scopeChoices(read, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+      description: "No longer there",
+    });
+    expect(goneWords(read, ["ENG", "GONE", "LOST"])).toBe("GONE and LOST are no longer there");
+    const want = { level: read.levels[0]?.id, scope: ["ENG", "GONE"] };
+    expect(openChoice(read, { ...want, enabled: true }, "SRE")).toEqual({
+      field: "scope",
+      words: "GONE is no longer there. Edit SRE's projects to go on.",
+    });
+    expect(openChoice(read, { ...want, enabled: false }, "SRE")).toBeNull();
+    expect(openChoice(read, { ...want, enabled: true, scope: ["ENG"] }, "SRE")).toBeNull();
+    for (const unread of [
+      { ...read, scope_live: false },
+      { ...read, scope_open: true },
+    ]) {
+      expect(goneWords(unread, ["GONE"])).toBeNull();
+      expect(openChoice(unread, { ...want, enabled: true }, "SRE")).toBeNull();
+    }
   });
 
   test("names the entries in every sentence", () => {

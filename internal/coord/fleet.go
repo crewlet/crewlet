@@ -1416,6 +1416,11 @@ type Secrets interface {
 	// moved or went away since the caller read it — and the caller
 	// re-reads and re-decides rather than writing over what it never saw.
 	UpdateSecret(ctx context.Context, rec SecretRecord, version uint64) (bool, error)
+
+	// DeleteSecretAt removes a value only while the row is still at version,
+	// reporting whether it did, a lost race as UpdateSecret's: for whoever
+	// deletes what it read, and never what was sealed there since.
+	DeleteSecretAt(ctx context.Context, name string, version uint64) (bool, error)
 }
 
 // Integrations is the fleet's record of where each external surface got to,
@@ -1424,18 +1429,23 @@ type Secrets interface {
 // values are opaque, internal/integration's vocabulary, and never age: an
 // expired status would re-provision a surface the loop had agreed with.
 //
-// Last write wins: every writer holds the surface's provisioning lease across
-// its re-read of the status and its write, so no second writer loses an
-// update. Every read RAISES on an unreachable store rather than answering
-// empty: "never reconciled" and "cannot be read" send the loop opposite ways.
+// A STATUS IS WRITTEN ONLY OVER THE ONE READ. Writers hold the surface's
+// provisioning lease, but what takes a status away (a connection that ended, or
+// one made anew under its name) waits for no lease: a pass still running would
+// write the old one back. Every read RAISES on an unreachable store rather than
+// answering empty: "never reconciled" and "cannot be read" send the loop
+// opposite ways.
 type Integrations interface {
 	// IntegrationStatuses returns every recorded status, keyed by the
 	// surface it describes, and never a surface's findings.
 	IntegrationStatuses(ctx context.Context) (map[string][]byte, error)
 
-	// IntegrationStatus returns one surface's status, false where none is
-	// recorded.
-	IntegrationStatus(ctx context.Context, kind string) ([]byte, bool, error)
+	// IntegrationStatus returns one surface's status, nil where none is
+	// recorded, and the version it was read as. NOTHING HAS ONE TOO, which
+	// every deletion moves on: a pass that began before the first status was
+	// written would else find nothing again, once the connection it is of
+	// ended and another was made.
+	IntegrationStatus(ctx context.Context, kind string) (value []byte, version uint64, err error)
 
 	// IntegrationFindings returns every recorded findings record, keyed by
 	// surface.
@@ -1445,14 +1455,17 @@ type Integrations interface {
 	// where none is recorded.
 	IntegrationFindingsOf(ctx context.Context, kind string) ([]byte, bool, error)
 
-	// PutIntegrationStatus records one surface's status, replacing any
-	// prior one, and leaves its findings record as it is.
-	PutIntegrationStatus(ctx context.Context, kind string, value []byte) error
+	// PutIntegrationStatus records one surface's status over what was read as
+	// version, reporting whether it wrote, and leaves its findings record as
+	// it is. False is a status written or deleted since.
+	PutIntegrationStatus(ctx context.Context, kind string, value []byte, version uint64) (bool, error)
 
 	// RecordIntegrationPass records what a pass found: its findings, or
 	// none (nil removes the record), and then the status naming them, so
-	// a status never names findings a reader cannot find written.
-	RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte) error
+	// a status never names findings a reader cannot find written. It writes
+	// over version as PutIntegrationStatus does, and leaves nothing behind
+	// where it does not.
+	RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte, version uint64) (bool, error)
 
 	// DeleteIntegrationStatus drops a surface's status and its findings once
 	// its block has left the company document. It removes the RECORDS and

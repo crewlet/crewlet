@@ -350,8 +350,30 @@ export interface OpenChoice {
 export function openChoice(lane: Lane, want: AccessDesired, who: string): OpenChoice | null {
   const level = refusedLevel(lane, want);
   if (level) return { field: "level", words: level };
-  const scope = refusedScope(lane, want, who);
+  const scope = refusedScope(lane, want, who) ?? goneScope(lane, want, who);
   return scope ? { field: "scope", words: scope } : null;
+}
+
+/** Whether an entry is on the list no more, where the list was read: a server removed, a project deleted. */
+export function scopeGone(lane: Lane, id: string): boolean {
+  if (!lane.scope_live || lane.scope_open) return false;
+  return !(lane.scope ?? []).some((s) => s.trim() === id.trim());
+}
+
+/** "db-1 is no longer there", for the entries an agent keeps that are gone, or null. */
+export function goneWords(lane: Lane, held: string[] | undefined): string | null {
+  const gone = (held ?? []).filter((id) => scopeGone(lane, id));
+  if (gone.length === 0) return null;
+  const names = andList(gone.map((id) => scopeLabel(lane, id)));
+  return `${names} ${gone.length === 1 ? "is" : "are"} no longer there`;
+}
+
+/** Why `who`, on, can't keep an entry that is gone, or null. One that is off keeps it, and reaches nothing. */
+function goneScope(lane: Lane, want: AccessDesired, who: string): string | null {
+  const gone = want.enabled ? goneWords(lane, want.scope) : null;
+  const words = laneWords(lane).scope;
+  if (!gone || !words) return null;
+  return `${gone}. Edit ${who}'s ${words.noun.toLowerCase()} to go on.`;
 }
 
 /** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */
@@ -412,11 +434,15 @@ export function scopeChoices(lane: Lane, held: string[] | undefined): ScopeChoic
 
 /**
  * An entry's secondary text under or beside its name: the identifier where the
- * name differs from it, and the vendor's second identifier (an app's bundle
- * ID). Empty where the name is the identifier and the vendor gives no other.
+ * name differs from it, the vendor's second identifier (an app's bundle ID),
+ * and that it is gone. Empty where the name is the identifier and says it all.
  */
 export function scopeQuiet(lane: Lane, id: string): string {
-  return [scopeLabel(lane, id) === id ? "" : id, lane.scope_details?.[id] ?? ""]
+  return [
+    scopeLabel(lane, id) === id ? "" : id,
+    lane.scope_details?.[id] ?? "",
+    scopeGone(lane, id) ? "No longer there" : "",
+  ]
     .filter(Boolean)
     .join(" · ");
 }

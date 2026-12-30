@@ -195,6 +195,20 @@ type TeardownRequest struct {
 	// By is who asked ([State.RequestedBy]), and every write the teardown
 	// makes is recorded under them.
 	By iam.Actor
+
+	// Stands is nil while the disconnect is still asked for, and [ErrMoved]
+	// once the connection it was asked of ended another way (somebody
+	// disconnected it anyway): what stands under its name since is not its to
+	// take away. A request with none is of a caller that holds the only word.
+	Stands func(context.Context) error
+}
+
+// Still asks Stands.
+func (r TeardownRequest) Still(ctx context.Context) error {
+	if r.Stands == nil {
+		return nil
+	}
+	return r.Stands(ctx)
 }
 
 // Registration is one reconciler and what is specific to its cadence.
@@ -839,7 +853,7 @@ func (w *Worker) visit(ctx context.Context, reg Registration, forced bool) {
 		return
 	}
 	if !found {
-		state = State{Kind: kind}
+		state = State{Kind: kind, Version: state.Version}
 	}
 	if !forced && !state.Due(now) {
 		return
@@ -959,7 +973,15 @@ func (w *Worker) tearDown(
 	by, _ := state.RequestedBy.Actor()
 	removed, err := reg.Disconnector.Disconnect(bounded, TeardownRequest{
 		RemoveSeats: state.RemoveSeats, By: by,
+		Stands: func(ctx context.Context) error { return w.stands(ctx, state) },
 	})
+	if errors.Is(err, ErrMoved) {
+		// NO STATUS IS DUE NOW, so the next tick sets up again whatever this
+		// teardown took at the app from the connection that is there now.
+		log.InfoContext(ctx, "integration_teardown_over", "integration", kind.String(),
+			"detail", "the connection it was asked of ended meanwhile, and what is there now stays")
+		return
+	}
 	if errors.Is(err, ErrDisconnectUnavailable) {
 		// NOT YET, which is not the same as failed. Nothing is written,
 		// for the reason the nil-disconnector case above states: an
@@ -994,12 +1016,27 @@ func (w *Worker) tearDown(
 	state.NextAttemptAt = now.Add(w.spread(w.scheduleNow().Next(state.Report, state.Attempts)))
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := w.store.RecordPass(ctx, state); err != nil {
-		// The third-party app work that DID land is durable; what is lost is the
-		// record of the attempt, so the next tick tries again over a
-		// teardown that is safe to repeat.
+		// The third-party app work that DID land is durable; what is lost is
+		// the record of the attempt, so the next tick tries again over a
+		// teardown that is safe to repeat. Where the disconnect ended without
+		// this pass ([ErrMoved]) there is no status, which is due: the next
+		// tick sets up again what this one took from the connection there now.
 		log.WarnContext(ctx, "integration_status_unrecorded",
 			"integration", kind.String(), "error", err)
 	}
+}
+
+// stands is nil while the recorded status is the one state was read as, and
+// [ErrMoved] once it is not.
+func (w *Worker) stands(ctx context.Context, state State) error {
+	now, _, err := w.store.LoadIntegration(ctx, state.Kind)
+	if err != nil {
+		return fmt.Errorf("integration: whether the %s disconnect still stands: %w", state.Kind, err)
+	}
+	if now.Version != state.Version {
+		return ErrMoved
+	}
+	return nil
 }
 
 // currentEndpoint is the public base in force, or empty where this node
@@ -1013,10 +1050,9 @@ func (w *Worker) currentEndpoint() string {
 
 // reconcile runs one surface and records what it found.
 //
-// Both halves run under the guard [Worker.visit] holds, which is what makes
-// the status write safe: coord.Integrations is last-write-wins with no
-// compare-and-set, and the lease held across the read, the pass and the write
-// is the whole of why no second writer can lose an update here.
+// Both halves run under the guard [Worker.visit] holds, so no second writer
+// loses an update here. What takes the status away waits for no guard, and the
+// record is of the status the pass began from or none ([ErrMoved]).
 func (w *Worker) reconcile(
 	ctx, bounded context.Context, reg Registration, state State, now time.Time,
 ) {
