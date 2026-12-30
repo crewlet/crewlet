@@ -83,7 +83,7 @@ func (r *record) untolds(now time.Time) {
 		_, short := reported[of.stream]
 		mine := r.own[of.stream]
 		unnamed := len(mine.members) == 1 && mine.copies > 1
-		return short || r.proofs[of].stands() || !unnamed && !slices.Contains(mine.members, of.against) ||
+		return short || r.proofs[of.pair][of.against].stands() || !unnamed && !slices.Contains(mine.members, of.against) ||
 			mine.dropsOnAcks && r.doubtOf(of.stream, r.self) == doubtNone // Another one vouched for it.
 	})
 	if !r.runs[r.self].crashed {
@@ -95,7 +95,7 @@ func (r *record) untolds(now time.Time) {
 		}
 		for _, member := range mine.members {
 			of := versus{pair{stream, r.self}, member}
-			told := r.proofs[of].stands() || mine.dropsOnAcks && r.doubtOf(stream, r.self) == doubtNone
+			told := r.proofs[of.pair][of.against].stands() || mine.dropsOnAcks && r.doubtOf(stream, r.self) == doubtNone
 			if _, seen := r.untold[of]; !seen && member != r.self && !told {
 				r.untold[of] = now
 			}
@@ -107,7 +107,7 @@ func (r *record) untolds(now time.Time) {
 // none that is no longer written, which stream_writes_stopped tells of.
 func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
 	for of, since := range r.untold {
-		if now.Sub(since) >= unclearFor && !r.proofs[of].stands() && r.own[of.stream].writes != writingStopped {
+		if now.Sub(since) >= unclearFor && !r.proofs[of.pair][of.against].stands() && r.own[of.stream].writes != writingStopped {
 			out = append(out, Uncompared{Stream: of.stream, Beside: r.names.of(of.against), Since: since, Why: r.whyUnclear(of.stream, of.against, now)})
 		}
 	}

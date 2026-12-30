@@ -22,8 +22,8 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 	}{
 		"ten minutes":                  {after: unclearFor, want: "no look could tell yet"},
 		"a second less":                {after: unclearFor - time.Second},
-		"proven whole since that look": {after: unclearFor, late: true, has: func(r *record, now time.Time) { r.proofs[of] = proof{since: now.Add(-staysFor), last: now} }},
-		"proven whole":                 {after: unclearFor, has: func(r *record, now time.Time) { r.proofs[of] = proof{since: now.Add(-staysFor), last: now} }},
+		"proven whole since that look": {after: unclearFor, late: true, has: func(r *record, now time.Time) { r.notes(of, proof{since: now.Add(-staysFor), last: now}) }},
+		"proven whole":                 {after: unclearFor, has: func(r *record, now time.Time) { r.notes(of, proof{since: now.Add(-staysFor), last: now}) }},
 		"after a clean stop":           {after: unclearFor, clean: true},
 		"the other is away":            {after: unclearFor, has: func(r *record, _ time.Time) { delete(r.said, of.against) }, want: "is stopped or can't be reached"},
 		"its streams are off":          {after: unclearFor, has: func(r *record, now time.Time) { r.hearsOff(of.against, "", nil, now) }, want: "switched its streams off"},
@@ -113,7 +113,8 @@ func TestEachCopyCountsItsOwnTenMinutes(t *testing.T) {
 			return same(r)
 		}, func(r *record) map[string]streamCopy { clear(r.filling); return same(r) }, "b", change},
 		"proven until then": {func(r *record) map[string]streamCopy {
-			r.full["S"], r.proofs[of] = map[peerID]fullness{of.against: copyWhole}, proof{since: noon, last: noon.Add(staysFor)}
+			r.full["S"] = map[peerID]fullness{of.against: copyWhole}
+			r.notes(of, proof{since: noon, last: noon.Add(staysFor)})
 			return same(r)
 		}, func(r *record) map[string]streamCopy { clear(r.proofs); return same(r) }, "b", change},
 	} {

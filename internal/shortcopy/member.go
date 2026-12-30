@@ -134,10 +134,12 @@ type lack struct {
 	Last     uint64 `json:"last"`
 	// Own is the last one that the copy had itself.
 	Own uint64 `json:"own,omitempty"`
+	// Beside is whose copy the fullest one was.
+	Beside peerID `json:"beside,omitempty"`
 }
 
 func lackOf(v verdict, c, fullest streamCopy) lack {
-	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last, Own: c.last}
+	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last, Own: c.last, Beside: fullest.member}
 }
 
 // left is how many of them the copy is still missing at least, now that the fullest one is this,

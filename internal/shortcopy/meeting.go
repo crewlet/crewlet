@@ -89,42 +89,50 @@ func (r *record) doubtOf(stream string, member peerID) doubt {
 	switch {
 	case r.lacks(stream, member):
 		return doubtShort
-	case r.runs[member].crashed && !r.metEvery(stream, member) && !slices.ContainsFunc(slices.Collect(maps.Keys(r.proofs)), func(of versus) bool {
-		return of.pair == pair{stream, member} && of.against != member && r.proofs[of].stands()
-	}):
+	case r.runs[member].crashed && !r.metEvery(stream, member):
+		for against, is := range r.proofs[pair{stream, member}] {
+			if against != member && is.stands() {
+				return doubtNone
+			}
+		}
 		return doubtCrashed
 	}
 	return doubtNone
 }
 
-// metEvery is whether member's copy of stream met that of every other member of the group twice. ONE FOUND SHORT ASIDE, which
-// it can't meet, and some other at least. THAT EVERY OTHER IS THERE IS NOT ENOUGH: where two lost as many letters each and a
-// third holds them, the two are alike, and only that they never meet the third tells.
+// metEvery is whether member's copy of stream met that of every other member of the group twice. ONE FOUND SHORT ASIDE, but
+// some other at least. THAT EVERY OTHER IS THERE IS NOT ENOUGH: where two lost as many letters each and a third holds them,
+// the two are alike, and only that they never meet the third tells.
+//
+// A SHORT ONE THAT IS MET is as full again, or this one lacks as many. So that counts only where it was the fuller of the two,
+// or the short one was made anew since.
 func (r *record) metEvery(stream string, member peerID) (met bool) {
 	for _, m := range r.groups[stream] {
+		twice := m != member && (r.proofs[pair{stream, member}][m].twice() || r.proofs[pair{stream, m}][member].twice())
 		switch {
 		case m == member:
-		case r.met(stream, member, m):
-			met = true
-		case !r.lacks(stream, m):
+		case r.lacks(stream, m):
+			met = met || twice && r.shortBeside(stream, m, member)
+		case !twice:
 			return false
+		default:
+			met = true
 		}
 	}
 	return met
 }
 
-// met is whether the copies of stream of a and b met twice, whichever of them was held against the other.
-func (r *record) met(stream string, a, b peerID) bool {
-	return r.proofs[versus{pair{stream, a}, b}].twice() || r.proofs[versus{pair{stream, b}, a}].twice()
-}
-
-// there is whether member's copy of stream can be looked at now.
-func (r *record) there(stream string, member peerID, now time.Time) bool {
-	if member == r.self {
-		return r.own[stream].writes != writingStopped
+// shortBeside is whether member's copy of stream was found short beside other's, or is this member's own and filled since.
+//
+// THAT ANOTHER MEMBER'S WAS FILLED SINCE CAN'T BE TOLD where the one that filled it left before the two met. It goes on as short
+// then until nobody holds a letter of that time, and so may one that has only it to meet stay in doubt: a wait, and no loss.
+func (r *record) shortBeside(stream string, member, other peerID) bool {
+	if member != r.self {
+		return r.lacked[pair{stream, member}].Beside == other
 	}
-	said := r.said[member]
-	return now.Sub(said.at) <= 2*lookEvery && !said.off && said.copies[stream].writes != writingStopped
+	_, filled := r.filling[stream]
+	_, tell := r.differs[pair{stream, other}].told()
+	return filled || tell || r.known[stream].Member == other
 }
 
 // vouches is whether another copy may be called whole for being like of.against's. NEVER ITS OWN, AND NEVER ONE THAT WAS
@@ -140,21 +148,33 @@ func (r *record) vouches(of versus) bool {
 func (r *record) vouched(stream string) {
 	for again := true; again; {
 		again = false
-		for of, is := range r.proofs {
-			if of.stream != stream || !is.open || !is.twice() || !r.vouches(of) {
-				continue
-			}
-			is.open, again = false, true
-			r.proofs[of] = is
-			if now := r.full[stream][of.member]; of.member == r.self || now != copyUnseen && now != copyLacking {
-				continue
-			}
-			r.weighed(of.pair, copyWhole, lack{})
-			if _, doubt := r.cut[pair{stream, of.against}]; !doubt {
-				delete(r.cut, of.pair)
+		for _, m := range r.groups[stream] {
+			for against, is := range r.proofs[pair{stream, m}] {
+				of := versus{pair{stream, m}, against}
+				if !is.open || !is.twice() || !r.vouches(of) {
+					continue
+				}
+				is.open, again = false, true
+				r.notes(of, is)
+				if now := r.full[stream][m]; m == r.self || now != copyUnseen && now != copyLacking {
+					continue
+				}
+				r.weighed(of.pair, copyWhole, lack{})
+				if _, doubt := r.cut[pair{stream, against}]; !doubt {
+					delete(r.cut, of.pair)
+				}
 			}
 		}
 	}
+}
+
+// there is whether member's copy of stream can be looked at now.
+func (r *record) there(stream string, member peerID, now time.Time) bool {
+	if member == r.self {
+		return r.own[stream].writes != writingStopped
+	}
+	said := r.said[member]
+	return now.Sub(said.at) <= 2*lookEvery && !said.off && said.copies[stream].writes != writingStopped
 }
 
 // outlived ends what was found of a mailbox's copies once nothing of it is left: every copy of the group is there and begins
@@ -203,7 +223,7 @@ func (r *record) witness(stream string, member peerID, now time.Time) peerID {
 	others = slices.DeleteFunc(others, func(m peerID) bool { return m == member || !r.there(stream, m, now) })
 	for _, may := range []func(m peerID) bool{
 		func(m peerID) bool { return r.vouches(versus{pair{stream, member}, m}) },
-		func(m peerID) bool { return !r.lacks(stream, m) && !r.met(stream, member, m) },
+		func(m peerID) bool { return !r.lacks(stream, m) && !r.proofs[pair{stream, member}][m].twice() },
 	} {
 		if i := slices.IndexFunc(others, may); i >= 0 {
 			return others[i]

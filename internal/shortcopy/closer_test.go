@@ -423,7 +423,7 @@ func TestAMailboxCopyProvenWholeIsWaitedForNoMore(t *testing.T) {
 				w.record.said[c.member] = report{at: now, came: now.Add(-45 * time.Second)}
 				if proven {
 					w.record.full["S"] = map[peerID]fullness{c.member: copyWhole}
-					w.record.proofs[versus{c, w.record.self}] = proof{since: now.Add(-staysFor), last: now}
+					w.record.notes(versus{c, w.record.self}, proof{since: now.Add(-staysFor), last: now})
 				}
 				got, err := w.OthersLack(t.Context())
 				if err != nil {
