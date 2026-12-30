@@ -82,6 +82,8 @@ type Run struct {
 	// SameKey is the one spelling of such a "*" key that the harness reads in
 	// several, whose lists the launch lays together under one; nil for none.
 	SameKey func(string) string
+	// Unplaced is what a text to be kept is held to ([Run.Starred]).
+	Unplaced Unplaced
 	// read is every launch's text as it was read before ([Run.once]), nil to read each time.
 	read map[string]map[string]any
 }
@@ -196,8 +198,8 @@ func (r Run) Changed(t Texts) (Change, error) {
 	}
 	var remarks []string
 	for _, c := range r.Form.comments(t.Now.Bytes) {
-		if !bytes.Contains(t.Launched.Bytes, []byte(c)) {
-			remarks = append(remarks, c)
+		if !bytes.Contains(t.Launched.Bytes, []byte(c.text)) {
+			remarks = append(remarks, c.text)
 		}
 	}
 	switch {
@@ -436,8 +438,14 @@ func (f Form) values(text []byte) (map[string]any, error) {
 	return tomlValues(text)
 }
 
-// comments is the comments text holds, one a scan can't place among them.
-func (f Form) comments(text []byte) []string {
+// comment is one of a text's, and where it begins there.
+type comment struct {
+	at   int
+	text string
+}
+
+// comments is the comments text holds, in their order, one a scan can't place among them.
+func (f Form) comments(text []byte) []comment {
 	if f != TOML {
 		return jsonComments(text)
 	}

@@ -415,6 +415,76 @@ func TestAFileKeptLacksWhatALaunchAddedToOneThatDoesNotRead(t *testing.T) {
 	}
 }
 
+// A COMMENT GOES WHERE IT STANDS and nowhere else: one that another begins with takes nothing of that other's, which goes by itself, and a
+// value it is found in stays. One inside a list goes as well.
+//
+// Mutations, each red: put stars where a comment's text is first found; count no line before one in a text the scan can't follow;
+// look for a value of several lines whole alone, or for a line of one with its line's end.
+func TestACommentIsStarredOutWhereItStands(t *testing.T) {
+	const (
+		key    = "made-up-key-0001"
+		bridge = "http://127.0.0.1:4100/mcp/crewlet_rt1.gone"
+	)
+	for name, c := range map[string]struct {
+		form             Form
+		home, left, text string
+		want             string
+	}{
+		"TOML": {TOML, "own = 1\n", "",
+			"own = \"a#b\"\n#\n# [mcp_servers.tool.env]\n# TOOL = \"" + key + "\"\nlist = [ # " + key + "\n1]\n[mcp_servers.crewlet]\nurl = \"" + bridge + "\"\n",
+			"own = \"a#b\"\n# S\n# S\n# S\nlist = [ # S\n1]\n[mcp_servers.crewlet]\nurl = \"S\"\n"},
+		"JSON": {JSONC, "{}", "",
+			"{\n//\n// \"TOOL\": \"" + key + "\"\n\"at\": \"https://example.com\", /**/\n\"mcp_servers\": {\"crewlet\": {\"url\": \"" + bridge + "\"}}}\n",
+			"{\n/* S */\n/* S */\n\"at\": \"https://example.com\", /* S */\n\"mcp_servers\": {\"crewlet\": {\"url\": \"S\"}}}\n"},
+		"one begins another": {TOML, "own = 1\n", "[mcp_servers.tool.env]\nTOOL = \"" + key + "\"\nPIN = \"" + key + "-and-more\"\n",
+			"own = 1\n# " + key + "\n# " + key + "-and-more\n# mine\n", "own = 1\n# S\n# S\n# mine\n"},
+		"a line of a value from Windows": {TOML, "own = 1\n", "[mcp_servers.tool.env]\nTOOL = \"-----BEGIN\\r\\n" + key + "\\r\\n-----END\"\n",
+			"own = 1\r\n# " + key + "\r\n# mine\r\n", "own = 1\r\n# S\r\n# mine\r\n"},
+		"a line of a value": {TOML, "own = 1\n", "[mcp_servers.tool.env]\nTOOL = \"-----BEGIN\\n" + key + "\\n-----END\"\n",
+			"own = 1\n# TOOL = '''-----BEGIN\n# " + key + "\n# mine\n", "own = 1\n# TOOL = '''-----BEGIN\n# S\n# mine\n"},
+	} {
+		run := Run{Form: c.form, Servers: "mcp_servers"}
+		u := Unplaced{Home: Text{Bytes: []byte(c.home), Exists: true}}
+		if c.left != "" {
+			u.Left = []Text{{Bytes: []byte(c.left), Exists: true}}
+		}
+		text := Text{Bytes: []byte(c.text), Exists: true}
+		got, some, err := run.Starred(text, text, u)
+		if want := strings.ReplaceAll(c.want, "S", starred); err != nil || !some || string(got.Bytes) != want {
+			t.Errorf("%s: it answered %v (%v) and left\n%s\nwant\n%s", name, some, err, got.Bytes, want)
+		}
+	}
+	const unscanned = "a = 1\n= 2 # one\nb # two\n"
+	for i, want := range []string{"# one", "# two"} {
+		if c := tomlComments([]byte(unscanned)); len(c) != 2 || c[i].text != want || !strings.HasPrefix(unscanned[c[i].at:], want) {
+			t.Errorf("of a text no scan follows the comments are %v, want %q where it stands", c, want)
+		}
+	}
+}
+
+// NOTHING OF A VALUE STAYS in a text that doesn't read, however it is written there, a line in the middle of one that looks like a name
+// and its value included. The names stay, those after it too.
+//
+// Mutations, each red: count no threefold quote; count no quote left open; let nothing end what a quote left open; keep a number's line
+// after one; take a quote in a comment for one left open.
+func TestOfATextThatDoesNotReadTheNamesAloneStay(t *testing.T) {
+	const s = starred
+	for name, c := range map[string]struct{ text, want string }{
+		"a line each":            {"a = 1\nb = \"x\" # y\r\n[t.u]\n  c = [1, \"x\"]\nd = {\n", "a = " + s + "\nb = " + s + "\r\n[t.u]\n  c = " + s + "\nd = " + s + "\n"},
+		"cut short":              {"[t]\na = \"xy", "[t]\na = " + s},
+		"three quotes":           {"a = \"\"\"\nQUJD=rest\nPIN=1234\nX=\"y\"\n[QUJD]\n\"\"\"\n[t]\nb = 1\n", "a = " + s + "\n" + strings.Repeat(s+"\n", 5) + "[t]\nb = " + s + "\n"},
+		"a quote left open":      {"a = \"QUJD\nQUJD=rest\nPIN=1234\nQUJD\"\nb = \"x\"\nc = 1\n", "a = " + s + "\n" + strings.Repeat(s+"\n", 3) + "b = " + s + "\nc = " + s + "\n"},
+		"an apostrophe":          {"# don't\na = 1\nb = \"don't\"\nc = true\n", s + "\na = " + s + "\nb = " + s + "\nc = " + s + "\n"},
+		"JSON":                   {"{\n  \"a\": {\n    \"b\": \"x\\\"y\",\n    \"c\": 1,\n  },\n", "{\n  \"a\": " + s + "\n    \"b\": " + s + "\n    \"c\": " + s + "\n  },\n"},
+		"a list on its own line": {"a = [\n[\"x-4711\"],\n]\n", "a = " + s + "\n" + s + "\n]\n"},
+		"a value with no quotes": {"a = x-4711\nPIN: 47 11\n", s + "\n" + s + "\n"},
+	} {
+		if got := string(namesAlone([]byte(c.text))); got != c.want {
+			t.Errorf("%s: it left\n%s\nwant\n%s", name, got, c.want)
+		}
+	}
+}
+
 // Trust in a directory a run works in goes, however it is written and whoever
 // wrote it; a person's own, and trust in another place, stay.
 func TestTrustInARunsDirectoryNeverStays(t *testing.T) {

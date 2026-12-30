@@ -156,3 +156,193 @@ func escaped(text string) bool {
 		return c < ' ' || c > '~' || strings.ContainsRune(`"'\<>&/`, c)
 	})
 }
+
+// starred is what stands for a value [Run.Starred] takes out.
+const starred = "************"
+
+// Unplaced is what tells whose the values of a text's servers are where NO LAUNCH IT WAS MADE FROM IS ON RECORD: Home, the
+// person's own, Left, each text of the file in which a run that is over had left something, and Launches, those recorded.
+type Unplaced struct {
+	Home     Text
+	Left     []Text
+	Launches []Launch
+}
+
+// Starred is text, to be kept of was, without the values of servers nobody can place, a launch writing its servers' tokens there, and
+// whether there were any: each a server had in one of u.Left, and, where was has the form of a run's that no launch of u wrote,
+// each that u.Home lacks. So goes a comment that holds one. A server's name and every other setting stay, and how it is started where that
+// is shorter than [blanked]. A text that doesn't read has no servers to find: of it the names alone stay ([namesAlone]). A text of u.Left
+// that doesn't read tells nothing apart, so nothing counts as the home's then.
+func (r Run) Starred(was, text Text, u Unplaced) (Text, bool, error) {
+	left, known, foreign := map[string]bool{}, map[string]bool{}, false
+	for _, one := range u.Left {
+		n, err := r.Form.values(one.Bytes)
+		if err != nil {
+			foreign, u.Home = true, Text{}
+			continue
+		}
+		r.placed(nil, n, 0, func(v string) string { left[v] = true; return v })
+	}
+	for _, piece := range formedText.FindAll(was.Bytes, -1) { // its address alone: a harness that saves the file writes instructions its own way
+		foreign = foreign || bytes.HasPrefix(piece, []byte("/mcp/")) && !slices.ContainsFunc(u.Launches, func(l Launch) bool { return bytes.Contains(l.Launched.Bytes, piece) })
+	}
+	if r.Servers == "" || !foreign && len(left) == 0 {
+		return text, false, nil
+	}
+	if !r.Reads(text) {
+		return Text{Bytes: namesAlone(text.Bytes), Exists: text.Exists}, true, nil
+	}
+	n, err := r.Form.values(text.Bytes)
+	if err != nil {
+		return text, false, err
+	}
+	if h, homeErr := r.Form.values(u.Home.Bytes); homeErr == nil {
+		for _, v := range texts(h) {
+			known[v] = true
+		}
+	}
+	some, out := false, text
+	want, _ := r.placed(nil, n, 0, func(v string) string {
+		if left[v] || foreign && !known[v] {
+			some = true
+			return starred
+		}
+		return v
+	}).(map[string]any)
+	if some {
+		edit := editJSON
+		if r.Form == TOML {
+			edit = editTOML
+		}
+		written, writeErr := r.Form.written(text.Bytes, want, edit)
+		if writeErr != nil {
+			return text, true, writeErr
+		}
+		out = written.Text
+	}
+	stars := "# " + starred
+	if r.Form != TOML {
+		stars = "/* " + starred + " */"
+	}
+	theirs := r.Form.comments(u.Home.Bytes)
+	var cuts []cut
+	for _, c := range r.Form.comments(out.Bytes) {
+		if holds(c.text, left) || foreign && !slices.ContainsFunc(theirs, func(t comment) bool { return t.text == c.text }) {
+			cuts = append(cuts, cut{c.at, c.at + len(c.text), stars})
+		}
+	}
+	if len(cuts) > 0 {
+		some, out.Bytes = true, spliced(string(out.Bytes), cuts)
+	}
+	return out, some, nil
+}
+
+// placed is v, what stands at path, with every text of its servers as by has it, but for those shorter than least; 0 where no server is above.
+// WHAT TELLS HOW ONE IS STARTED, or which tools it leaves out, holds words anybody writes too: it goes from [blanked] bytes on, as in [Kept].
+func (r Run) placed(path []string, v any, least int, by func(string) string) any {
+	switch t := plain(v).(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for key, inner := range t {
+			at, from := append(slices.Clone(path), key), least
+			switch {
+			case r.server(path) && slices.Contains([]string{"command", "args", "omit_tools_from", "type", "transport"}, key):
+				from = blanked
+			case r.server(at):
+				from = 1
+			}
+			out[key] = r.placed(at, inner, from, by)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, inner := range t {
+			out[i] = r.placed(path, inner, least, by)
+		}
+		return out
+	case string:
+		if least > 0 && len(t) >= least {
+			return by(t)
+		}
+	}
+	return v
+}
+
+var (
+	// plainLine is a line with no value: a table's name or brackets.
+	plainLine = regexp.MustCompile(`^(\[+[\w-]+(\.([\w-]+|"[\w. -]+"|'[\w. -]+'))*\]+|[\s{}\[\],]*)$`)
+	// namedLine is the name a line begins with, up to its value: a text or a table, or a number or a switch and no more.
+	namedLine = regexp.MustCompile(`^(\s*["']?[\w.-]+["']?\s*[=:])\s*(["'\[{]|(?:true|false|[-+]?[0-9][0-9.]*)\s*,?\s*$)`)
+	// escape is a character a settings file writes with an escape.
+	escape = regexp.MustCompile(`\\.`)
+	// closed is a text that ends on the line it begins on.
+	closed = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+)
+
+// holds reports whether comment has one of left in it, as it reads or as a file writes it: whole, or a line of it, or, shorter than [blanked],
+// between quotes.
+func holds(comment string, left map[string]bool) bool {
+	if len(left) > 0 && strings.Contains(strings.ToLower(comment), `\u`) {
+		return true // a character by its number: nothing here reads those
+	}
+	read := escape.ReplaceAllStringFunc(comment, func(e string) string {
+		switch e[1] {
+		case 'b', 'f', 'n', 'r', 't':
+			return ""
+		}
+		return e[1:]
+	})
+	for v := range left {
+		bare := strings.Map(func(c rune) rune {
+			if c < ' ' {
+				return -1
+			}
+			return c
+		}, v)
+		for line := range strings.Lines(v) {
+			if line = strings.TrimSpace(line); len(line) >= blanked && strings.Contains(comment, line) {
+				return true
+			}
+		}
+		for _, in := range []string{comment, read} {
+			if len(bare) >= blanked && strings.Contains(in, bare) || strings.Contains(in, `"`+bare+`"`) || strings.Contains(in, "'"+bare+"'") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesAlone is text, which doesn't read, without its values: of each line the name it begins with, or a [plainLine]. A LINE OF A VALUE
+// OPEN OVER SEVERAL may look like a name and its value, so nothing of one stays: none between two threefold quotes, and none after a quote
+// that its line didn't close but a name whose value is a text or a table, which ends that.
+func namesAlone(text []byte) []byte {
+	var out strings.Builder
+	inside, open := false, false
+	for line := range strings.Lines(string(text)) {
+		bare := strings.TrimSpace(line)
+		at := namedLine.FindStringSubmatch(line)
+		begins := plainLine.MatchString(bare) && strings.HasPrefix(bare, "[") || at != nil && strings.ContainsAny(at[2][:1], `"'[{`)
+		if begins && !inside {
+			open = false
+		}
+		switch {
+		case !inside && !open && plainLine.MatchString(bare):
+			out.WriteString(line)
+		default:
+			if at != nil && !inside && !open {
+				out.WriteString(at[1] + " ")
+			}
+			out.WriteString(starred + line[len(strings.TrimRight(line, "\r\n")):])
+		}
+		quotes := escape.ReplaceAllString(line, "")
+		if (strings.Count(quotes, `"""`)+strings.Count(quotes, "'''"))%2 == 1 {
+			inside = !inside
+		}
+		quotes = closed.ReplaceAllString(quotes, "")
+		if i := strings.IndexAny(quotes, `"'#`); i >= 0 && quotes[i] != '#' {
+			open = true
+		}
+	}
+	return []byte(out.String())
+}
