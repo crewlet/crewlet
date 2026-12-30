@@ -1255,46 +1255,59 @@ func TestAKeptFileHoldsNoValueOfAServerNobodyCanPlace(t *testing.T) {
 		"a server the person added":     {launched: home + bridge("two"), now: saved("20", bridge("two")), over: saved("10", bridge("two")+"[mcp_servers.new.env]\nNEW = \"their-own-new-one\"\n"), has: []string{"own = 10", "their-own-new-one"}},
 		"a slip, no launch there yet":   {now: saved("20", ""), over: saved("10", "[mcp_servers.new.env]\nNEW = \"their-own-new-one\"\nx = {\n"), has: []string{"own = 10", "their-own-new-one"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
-			at := base + settingsRan + "/"
-			home := cmp.Or(c.home, home)
-			launched := cmp.Or(c.launched, home)
-			records := map[string]string{base: home, base + ".now": c.now, base + settingsTimes: "200 200\n", at + "launched": launched, at + "from": home, at + "whole": "",
-				at + settingsOver + "1/path": dir + "/path\n", at + settingsOver + "1/text": c.over, at + settingsOver + "1/launched": launched, at + settingsOver + "1/from": home,
-				at + settingsOver + "1/" + settingsWhen: "0\n100 100\n"}
-			if c.launched != "" {
-				records[base+settingsWrites+"/1/launched"], records[base+settingsWrites+"/1/from"] = launched, home
-			}
-			if c.from != "" {
-				records[at+settingsOver+"1/launched"], records[at+settingsOver+"1/from"], records[at+settingsOver+"1/"+settingsSeen] = c.from, c.from, c.from
-			}
-			for at, text := range map[string]string{base + settingsTold: c.told, base + settingsRemnant: c.remnant} {
-				if text != "" {
-					records[at] = text
+		for _, closed := range []bool{false, true} { // where the file's directory takes no new file, the text is kept in the box's home
+			t.Run(name+map[bool]string{true: ", in the home"}[closed], func(t *testing.T) {
+				dir := t.TempDir()
+				there, held := filepath.Join(dir, "there"), filepath.Join(dir, "copy")
+				base, file, holding := filepath.Join(dir, "base"), filepath.Join(there, "config.toml"), there
+				if err := os.Mkdir(there, 0o700); err != nil {
+					t.Fatal(err)
 				}
-			}
-			for path, text := range records {
-				writeSettings(t, path, text)
-			}
-			var stderr bytes.Buffer
-			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
-				"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
-			kept, _ := filepath.Glob(filepath.Join(dir, "*"+settingsKept+"*")) // beside the file, or the path
-			if !once || code < exitSettingsOut || code > exitSettingsOver || len(kept) != 1 || strings.Contains(stderr.String(), said) != c.starred || strings.Contains(stderr.String(), "does not read and nothing tells") != c.slip || strings.Contains(stderr.String(), key) {
-				t.Fatalf("it answered %d (%v), keeping %q and saying %q, want one kept, its values said to be starred out: %v", code, once, kept, stderr.String(), c.starred)
-			}
-			for _, want := range c.has {
-				if got := readSettings(kept[0]); !strings.Contains(got, want) {
-					t.Errorf("the kept file lacks %q:\n%s", want, got)
+				args := []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+					"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}
+				if closed {
+					if err := os.Chmod(there, 0o500); err != nil { //nolint:gosec // a directory that takes no new file
+						t.Fatal(err)
+					}
+					args, holding = append(args, "-mine", held+settingsMine), dir
 				}
-			}
-			for _, path := range kept {
-				if got := readSettings(path); strings.Contains(got, key[:12]) || strings.Contains(got, pin) || strings.Contains(got, "crewlet_rt1.") {
-					t.Errorf("%s holds what nobody can place:\n%s", filepath.Base(path), got)
+				at := base + settingsRan + "/"
+				home := cmp.Or(c.home, home)
+				launched := cmp.Or(c.launched, home)
+				records := map[string]string{base: home, base + ".now": c.now, base + settingsTimes: "200 200\n", at + "launched": launched, at + "from": home, at + "whole": "",
+					at + settingsOver + "1/path": there + "/path\n", at + settingsOver + "1/text": c.over, at + settingsOver + "1/launched": launched, at + settingsOver + "1/from": home,
+					at + settingsOver + "1/" + settingsWhen: "0\n100 100\n"}
+				if c.launched != "" {
+					records[base+settingsWrites+"/1/launched"], records[base+settingsWrites+"/1/from"] = launched, home
 				}
-			}
-		})
+				if c.from != "" {
+					records[at+settingsOver+"1/launched"], records[at+settingsOver+"1/from"], records[at+settingsOver+"1/"+settingsSeen] = c.from, c.from, c.from
+				}
+				for at, text := range map[string]string{base + settingsTold: c.told, base + settingsRemnant: c.remnant} {
+					if text != "" {
+						records[at] = text
+					}
+				}
+				for path, text := range records {
+					writeSettings(t, path, text)
+				}
+				var stderr bytes.Buffer
+				code, once := runOnce(t.Context(), args, nil, nil, nil, &stderr)
+				kept, _ := filepath.Glob(filepath.Join(holding, "*"+settingsKept+"*")) // beside the file, or the path
+				if !once || code < exitSettingsOut || code > exitSettingsOver || len(kept) != 1 || strings.Contains(stderr.String(), said) != c.starred || strings.Contains(stderr.String(), "does not read and nothing tells") != c.slip || strings.Contains(stderr.String(), key) {
+					t.Fatalf("it answered %d (%v), keeping %q and saying %q, want one kept, its values said to be starred out: %v", code, once, kept, stderr.String(), c.starred)
+				}
+				for _, want := range c.has {
+					if got := readSettings(kept[0]); !strings.Contains(got, want) {
+						t.Errorf("the kept file lacks %q:\n%s", want, got)
+					}
+				}
+				for _, path := range kept {
+					if got := readSettings(path); strings.Contains(got, key[:12]) || strings.Contains(got, pin) || strings.Contains(got, "crewlet_rt1.") {
+						t.Errorf("%s holds what nobody can place:\n%s", filepath.Base(path), got)
+					}
+				}
+			})
+		}
 	}
 }
