@@ -1,10 +1,12 @@
 package atlasread_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/atlasread"
@@ -382,6 +385,32 @@ func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
 		}
 		if want := []string{"service:desk retires true, withdraws []"}; !slices.Equal(records, want) {
 			t.Errorf("%s: records %q, want %q", name, records, want)
+		}
+	}
+}
+
+// TestAPartNobodyAllowedIsNoWarning holds that a part the company need not allow, refused at
+// every read, says nothing in the log that somebody would act on, while one the program
+// fails at does.
+//
+// NOT PARALLEL: it reads the process's log. Mutation: warn of every part that is unread.
+func TestAPartNobodyAllowedIsNoWarning(t *testing.T) {
+	for name, c := range map[string]struct {
+		alerts any
+		warns  int
+	}{
+		"refused": {refused(), 0},
+		"failed":  {errors.New("no answer"), 1},
+	} {
+		var logged bytes.Buffer
+		logging.Configure(slog.LevelInfo, logging.FormatJSON, &logged)
+		t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+		if _, err := (parts{"projects": entries(shop), "alerts": c.alerts}).source(t).
+			Collect(t.Context(), collect.Input{Now: start}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Count(logged.String(), "module_atlas_part_unread"); got != c.warns {
+			t.Errorf("%s: logs it %d times above debug, want %d:\n%s", name, got, c.warns, logged.String())
 		}
 	}
 }
