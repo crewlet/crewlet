@@ -150,7 +150,8 @@ func (r *Registry) SetAccounts(all Accounts) {
 			if party, ok := r.ByHandle(handle); !ok || party.Human {
 				continue
 			}
-			account := Account{Name: agents[handle].Name}
+			account := agents[handle]
+			account.IDs = nil // those that are this one's alone
 			for _, id := range agents[handle].IDs {
 				id = r.AccountID(connection, id)
 				if _, taken := owners[connection][id]; taken {
