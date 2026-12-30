@@ -164,7 +164,9 @@ var plainKey = regexp.MustCompile(`^[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*$`)
 // blankShort overwrites in out text, a secret shorter than [blanked] that a launch wrote as key's value, wherever a quote stands at an
 // end of it in now, and whatever now has as key's value: ONE TYPO SPOILS THE VALUE OR THE KEY, not both, though one deletion from
 // within the key into the value leaves the value's end, less than [blanked] as of a long one. A quote or a line's end typed into the value
-// doesn't end it. What had holds stays, and so does a table or a list by the key's name. False for one in a list, which has no key of its own.
+// doesn't end it. A quoted value had holds stays, and so does a table or a list by the key's name. BEHIND THE KEY WITH NO QUOTES, or with
+// the closing one gone, everything up to the next quote or the line's end goes, a comment too, whoever wrote it: where the value ends can't
+// be told. False for one in a list, which has no key of its own.
 func blankShort(out, now []byte, key, text string, had map[string]bool) bool {
 	if !plainKey.MatchString(key) {
 		return false

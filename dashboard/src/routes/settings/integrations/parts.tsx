@@ -208,6 +208,7 @@ export function IssueRow({
   tool,
   issue,
   onFix,
+  held,
   showTool = false,
   go,
 }: {
@@ -215,20 +216,23 @@ export function IssueRow({
   issue: Issue;
   /** Open the control that answers it here. Absent where the row links to the app's page instead. */
   onFix?: (intent: Intent) => void;
+  /** Why what `onFix` opens can't open now, or undefined. */
+  held?: (intent: Intent) => string | undefined;
   /** Name the app the issue is about, for a list across apps. */
   showTool?: boolean;
   /** The app's page, for a list across apps: where its fix opens. */
   go?: string;
 }) {
   const variant = issue.owner === "you" ? "primary" : "secondary";
+  const why = (issue.fix && held?.(issue.fix.intent)) ?? tool.blocked;
   const action =
     issue.fix && onFix ? (
       <Button
         size="small"
         variant={variant}
-        disabledReason={tool.blocked}
+        disabledReason={why}
         onClick={() => {
-          if (!tool.blocked && issue.fix) onFix(issue.fix.intent);
+          if (!why && issue.fix) onFix(issue.fix.intent);
         }}
       >
         {issue.fix.label}
