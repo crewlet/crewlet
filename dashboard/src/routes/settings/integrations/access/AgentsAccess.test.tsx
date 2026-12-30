@@ -1461,6 +1461,12 @@ test("with no app listed yet, the first app is added by its ID", async () => {
   expect(dialog.textContent).not.toContain("Choose at least one app for PM");
 });
 
+/** Why a button is held, as whoever reaches it is told. */
+function reasonOf(button: HTMLElement): string {
+  const id = button.getAttribute("aria-describedby");
+  return (id && document.getElementById(id)?.textContent) || "";
+}
+
 // AN APP IS CHOSEN BY ITS NAME: the kit's scope list draws each app the
 // connection reaches by name, its two identifiers quiet, the chosen ones
 // counted, with Choose all; an ID it does not list may still be added, and only
@@ -1491,6 +1497,12 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
   fireEvent.change(add, { target: { value: "987654321" } });
   expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+  // ONE THAT IS THERE ALREADY is not asked for again.
+  const held = () => within(dialog).getByRole("button", { name: "Add" });
+  expect(reasonOf(held())).toBe("Type an app to add it");
+  fireEvent.change(add, { target: { value: "987654321" } });
+  expect(reasonOf(held())).toBe("It is in the list already");
+  fireEvent.change(add, { target: { value: "" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));

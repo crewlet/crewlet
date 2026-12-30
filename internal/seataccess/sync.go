@@ -697,7 +697,7 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 	lr := rec.Lanes[lane]
 	lr.Observed, lr.ObservedAt = have, s.now
 	if f == nil {
-		f, kind = s.offByHand(lane, want, have, steps), integration.FindingIdentityFailed
+		f, kind = s.leftOff(lane, want, have, steps), integration.FindingIdentityFailed
 	}
 	failed := lr.Sync != nil && lr.Sync.Error != nil
 	if failed && f == nil && len(steps) == 0 && !lr.Settling.active(s.fleet) && lr.Sync.Error.visible() {
@@ -725,10 +725,15 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 // cleared the value.
 func (f *Failure) visible() bool { return f.Step != VerbRevoke && f.Step != VerbRemove }
 
-// offByHand is the failure of a lane that is on and whose account somebody else turned
-// off (D3), which the plan leaves off for a person to decide, or nil.
-func (s *syncer) offByHand(lane Lane, want Desired, have Observed, steps []Step) *Failure {
-	if len(steps) > 0 || !want.Enabled || !have.Exists || have.Enabled || have.DisabledBy != DisabledByHand {
+// offByHand reports a lane that is on and whose account somebody else turned off at the
+// vendor (D3), which the plan leaves off for a person to decide.
+func offByHand(want Desired, have Observed) bool {
+	return want.Enabled && have.Exists && !have.Enabled && have.DisabledBy == DisabledByHand
+}
+
+// leftOff is the failure of a lane that is [offByHand] and that nobody turned back on, or nil.
+func (s *syncer) leftOff(lane Lane, want Desired, have Observed, steps []Step) *Failure {
+	if len(steps) > 0 || !offByHand(want, have) {
 		return nil
 	}
 	return &Failure{
@@ -746,7 +751,7 @@ func (s *syncer) take(
 ) laneEffect {
 	result := SyncResult{At: s.now, Outcome: OutcomeOK, Steps: []StepOutcome{}}
 	var eff laneEffect
-	if f := s.offByHand(lane, want, have, steps); f != nil {
+	if f := s.leftOff(lane, want, have, steps); f != nil {
 		result.Outcome, result.Error = OutcomeWaiting, f
 		s.finish(rec, lane, want, have, result)
 		s.finding(integration.FindingIdentityFailed, ref.Handle, f)

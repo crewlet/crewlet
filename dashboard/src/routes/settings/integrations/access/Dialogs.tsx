@@ -727,10 +727,8 @@ export function ScopeDialog({
     : choices;
   // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (a
   // product number's digits), a name typed to find one is never offered.
-  const typed =
-    takesTyped(lane, term) && !choices.some((c) => c.value.toLowerCase() === find)
-      ? term.trim()
-      : null;
+  const listed = choices.some((c) => c.value.toLowerCase() === find);
+  const typed = takesTyped(lane, term) && !listed ? term.trim() : null;
   // WHAT AN ENTRY LOOKS LIKE, once something is typed that is none.
   const unlike =
     find !== "" && lane.scope_format && !takesTyped(lane, term)
@@ -814,7 +812,11 @@ export function ScopeDialog({
             size="small"
             variant="secondary"
             leadingIcon={<PlusGlyph size="sm" />}
-            disabledReason={typed ? undefined : (unlike ?? `Type ${one} to add it`)}
+            disabledReason={
+              typed
+                ? undefined
+                : (unlike ?? (listed ? "It is in the list already" : `Type ${one} to add it`))
+            }
             onClick={add}
           >
             Add

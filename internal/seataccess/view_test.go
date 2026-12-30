@@ -134,6 +134,13 @@ func TestALaneViewSaysWhyItIsNotInSync(t *testing.T) {
 		a.Options[0].ScopeOpen = true
 		return a
 	}
+	// SOMEBODY AT THE VENDOR turned the agent's account off.
+	turnedOff := func(a seataccess.Answer) seataccess.Answer {
+		la := a.Seats[0].Lanes[robots]
+		la.Observed = seataccess.Observed{Exists: true, DisabledBy: seataccess.DisabledByHand}
+		a.Seats[0].Lanes[robots] = la
+		return a
+	}
 	const notReady = "SRE's own account isn't ready at Robots, so its calls are refused until it is."
 	creates := []seataccess.Step{{Verb: seataccess.VerbCreate, By: seataccess.ByYou}}
 	waits := &seataccess.IdentityAnswer{Choice: true, Mode: seataccess.IdentityOwn, Holds: seataccess.HoldsNone,
@@ -150,6 +157,8 @@ func TestALaneViewSaysWhyItIsNotInSync(t *testing.T) {
 			"\"r-9999\" is not among what the company's connection lists at Robots"},
 		{"a working account", lane(works, nil, "r-1234"), ""},
 		{"an open reach, an entry it did not list", open(lane(waits, creates, "r-9999")), notReady},
+		{"an account turned off there", turnedOff(lane(works, nil, "r-1234")),
+			"Somebody turned its account off at Robots, and Crewlet leaves it off until a person decides."},
 		{"a sync the vendor refused", refusedSync(lane(waits, creates, "r-1234")),
 			"Robots refused the last sync."},
 		{"held before the app was asked", unasked(lane(waits, creates, "r-1234")),

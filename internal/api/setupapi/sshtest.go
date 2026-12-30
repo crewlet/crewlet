@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -278,7 +279,7 @@ func (s *Service) auditFailed(w http.ResponseWriter, r *http.Request, err error)
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid, map[string]string{
 			"detail": strings.TrimPrefix(err.Error(), "accessdomain: ")})
 	default:
-		log.WarnContext(r.Context(), "setup_ssh_audit_unread", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_ssh_audit_unread", "error", err.Error())
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 			httpjson.Detail{"reason": "the access log could not be read; try again"})
 	}
