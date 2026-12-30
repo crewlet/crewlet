@@ -1006,12 +1006,10 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	if _, ok := body["derived"].(map[string]any); !ok {
 		t.Errorf("the refusal carries no derived hierarchy: %s", res.Body)
 	}
-	// AND THE CREDENTIAL IT SEALED FIRST: the document is checked as the
-	// activation builds it, after the key is in the store, so the refusal
-	// names what it left there. Mutation: drop the sealed names from refuse's
-	// validation arm.
-	if named, _ := body["wrote_secrets"].([]any); !slices.Equal(named, []any{"MODULE_DESK__KEY"}) {
-		t.Errorf("wrote_secrets = %v, want the sealed MODULE_DESK__KEY named", named)
+	// AND NOTHING WAS SEALED FOR IT, so it names nothing. Mutation: have
+	// [configWriter.Check] take every patch.
+	if key, sealed := s.vault.get("MODULE_DESK__KEY"); sealed || body["wrote_secrets"] != nil {
+		t.Errorf("the refused key is sealed as %q, and wrote_secrets = %v", key, body["wrote_secrets"])
 	}
 }
 
@@ -1060,8 +1058,8 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// reads is how many reads of the pointer the request makes before
-		// the store goes down: none, or the setup read and the write's
-		// own check before it seals.
+		// the store goes down: none, or the setup read, the write's own of
+		// its base, and its check of the document, which a rotation has none of.
 		reads  int64
 		sealed bool
 		// rotation is a submission that writes through the `${VAR}` a
@@ -1069,7 +1067,8 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 		rotation bool
 	}{
 		{name: "before anything is read", reads: 0},
-		{name: "after the credentials are sealed", reads: 2, sealed: true},
+		{name: "before the document is checked", reads: 2},
+		{name: "after the credentials are sealed", reads: 3, sealed: true},
 		{name: "a rotation after its credential is sealed", reads: 2, sealed: true,
 			rotation: true},
 	} {
@@ -1190,8 +1189,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// skip is how many reads of the pointer the request makes before the
-		// write meanwhile lands: the setup read alone, or that and the
-		// write's own check before it seals.
+		// write meanwhile lands: the setup read alone, or that, the write's
+		// own of its base, and its check of the document.
 		skip   int64
 		sealed bool
 		// atActivation lands the write meanwhile as the request's own
@@ -1200,7 +1199,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 		atActivation bool
 	}{
 		{name: "before the credentials are sealed", skip: 1},
-		{name: "after the credentials are sealed", skip: 2, sealed: true},
+		{name: "before the document is checked", skip: 2},
+		{name: "after the credentials are sealed", skip: 3, sealed: true},
 		{name: "at the activation, after the revision is stored", sealed: true,
 			atActivation: true},
 	} {

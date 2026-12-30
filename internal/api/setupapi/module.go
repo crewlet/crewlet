@@ -174,8 +174,9 @@ func refuseUnready(w http.ResponseWriter, err error) bool {
 }
 
 // setAside keeps what an agent of a module's signs in with until its vendor has ended it,
-// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SAVED: a save that
-// fails after it leaves the agent with what it had, and nothing ends that.
+// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SEALED
+// ([setup.Submission.Before]): a save that fails after it leaves the agent with what it
+// had, and nothing ends that.
 func (s *Service) setAside(r *http.Request, state ToolState, seat string, values map[string]string) error {
 	if state.Module == nil || seat == "" {
 		return nil
@@ -185,14 +186,23 @@ func (s *Service) setAside(r *http.Request, state ToolState, seat string, values
 		pasted[field] = strings.TrimSpace(value)
 	}
 	name, value, err := state.Module.of.SetAside(seat, pasted, s.resolve)
-	if err != nil || name == "" {
-		return err
+	if err != nil {
+		return &keepError{err}
+	}
+	if name == "" {
+		return nil
 	}
 	if err := s.secrets.Set(r.Context(), name, value, authorOf(attributionOf(r)), secrets.SourceSetup, s.now()); err != nil {
-		return fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)
+		return &keepError{fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)}
 	}
 	return nil
 }
+
+// keepError is why what an agent signs in with could not be set aside, so that nothing took
+// its place.
+type keepError struct{ error }
+
+func (e *keepError) Unwrap() error { return e.error }
 
 // inWords is a verdict as one text, for an answer that holds no more.
 func inWords(v setup.Verdict) string {
