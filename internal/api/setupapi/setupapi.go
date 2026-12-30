@@ -728,11 +728,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	tools := make([]ToolState, 0, len(kinds))
 	for _, kind := range kinds {
-		state, ok := s.state(r.Context(), fc.company, fc.roster, kind)
-		if !ok {
-			continue
+		if state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind); ok {
+			tools = append(tools, state)
 		}
-		tools = append(tools, withLoopFindings(state, s.loopFindings(r.Context(), kind)))
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"tools": tools,
@@ -784,6 +782,8 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 // state builds one tool's answer, or reports that this build has no setup for
 // it. An explicit absence, not an empty requirement list, which would answer
 // "nothing is missing" under a Connect button collecting nothing.
+//
+// WHO IS SIGNED IN IS PART OF IT, so that no answer can be silent about that.
 func (s *Service) state(ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
@@ -845,6 +845,7 @@ func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *
 	// The engine's own addresses and the state of what a step connects first,
 	// which no vendor's requirements can read off the document.
 	setup.FillRedirects(reqs, s.signInCallback(), s.webhookBaseKey)
+	s.fillConsents(ctx, kind, reqs)
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
 			connected := s.connected(ctx, company, roster, step.Needs)
@@ -1223,8 +1224,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// landed, so the answer carries the state it was decided on.
 	fresh := state
 	if afterErr == nil {
-		if refreshed, ok := s.state(r.Context(), after.company, after.roster, kind); ok {
-			fresh = withLoopFindings(refreshed, s.loopFindings(r.Context(), kind))
+		if refreshed, ok := s.stateFor(r.Context(), after.company, after.roster, kind); ok {
+			fresh = refreshed
 		}
 	} else {
 		log.WarnContext(r.Context(), "setup_state_unread", "kind", kind,
@@ -1665,8 +1666,8 @@ func authorOf(by iam.Actor) secrets.Author {
 }
 
 // stateFor is [Service.state] with the loop's per-seat findings folded in
-// ([withLoopFindings]). Every single-surface answer uses it, so a roster read
-// alone cannot disagree with the one in the list.
+// ([withLoopFindings]). Every answer that carries a state uses it, the list's
+// too, so no two of them can disagree about one surface.
 func (s *Service) stateFor(
 	ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
@@ -1675,7 +1676,6 @@ func (s *Service) stateFor(
 	if !ok {
 		return state, false
 	}
-	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 
