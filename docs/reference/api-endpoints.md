@@ -1169,7 +1169,7 @@ A person past the company's [people limit](../guides/operate.md#limits), counted
 The body is `{kind, email, seat, login, name, grants, reason}`, and `kind`
 defaults to `person`. `email`, `seat` and `login` are trimmed before judging.
 **`grants` is required**, for a person and a service account alike (any of
-`admin`, `worklet`, `doclet`, `artifacts`, `chatlet` and `gitlet`, and `[]` for
+`admin`, `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet` and `atlas`, and `[]` for
 the [overview](../concepts/identity-and-access.md#everybodys-overview) alone). An
 omitted field is `400 invalid_body` naming `grants`, decided before any key is
 read or link minted, since a body naming neither every app nor none is one whose
@@ -1294,7 +1294,7 @@ A person's login and seat are the **directory's**, decided in one record against
 
 **A person's seat is moved, never cleared.** `seat` names the human seat to move somebody to. A person always holds one, so `seat: ""` about a person is `400 seat_required` (the identity record's own refusal, decided on the row's kind in its snapshot; nothing landed). To free a person's seat, move them to another or remove them. A **service account** is unbound with `seat: ""`.
 
-**Grants are the whole set or a change to it, never both.** `grants` replaces what the person holds (what `crewlet iam grant` sends) among `admin`, `worklet`, `doclet`, `artifacts`, `chatlet` and `gitlet`; `admin` includes every app, and the dashboard and CLI store every app beside it, so taking admin away later leaves the apps. `add_grants` and `remove_grants` are applied to what the row holds **when the record is decided**. Sent whole, an editor working from an earlier read would bring back a grant another administrator took away meanwhile and drop one they gave, and nothing would refuse it, since only an addition needs the caller to hold the permission. The dashboard's edit sends the change.
+**Grants are the whole set or a change to it, never both.** `grants` replaces what the person holds (what `crewlet iam grant` sends) among `admin`, `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet` and `atlas`; `admin` includes every app, and the dashboard and CLI store every app beside it, so taking admin away later leaves the apps. `add_grants` and `remove_grants` are applied to what the row holds **when the record is decided**. Sent whole, an editor working from an earlier read would bring back a grant another administrator took away meanwhile and drop one they gave, and nothing would refuse it, since only an addition needs the caller to hold the permission. The dashboard's edit sends the change.
 
 **Everything the surface can judge alone is refused before the first record**:
 - a `login` of `""` (a login is only changed, never cleared);
@@ -1322,7 +1322,7 @@ The invitation URL is the **dashboard's invitation screen**:
 The credential is in the fragment, which a browser never sends, so neither half reaches an access log. The screen reads `GET /auth/invite/{id}` with the secret in the `X-Crewlet-Invite-Secret` header and redeems with `POST /auth/invite/{id}` carrying it in the body.
 
 `POST /iam/invitations` takes `{email, seat, grants, reason}` and answers `201` with `{id, url, expires_at, seat, detail}` (and `mail`, below) beside the `outcome`, `op_id` and `position`.
-- **`grants` is required**, as on `POST /iam/people`: what the link confers (any of `admin`, `worklet`, `doclet`, `artifacts`, `chatlet` and `gitlet`; `[]` for the overview alone). An omitted field or unknown name is `400 invalid_body` naming `grants`, decided before any key is read or link minted.
+- **`grants` is required**, as on `POST /iam/people`: what the link confers (any of `admin`, `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet` and `atlas`; `[]` for the overview alone). An omitted field or unknown name is `400 invalid_body` naming `grants`, decided before any key is read or link minted.
 - **`seat` is required**: the human seat the invitee will hold, by handle. One left out is `400 seat_required`, answered before any key is read or anything minted. It must be a **human** seat that no person and no open invitation holds:
   A seat the running company does not hold and an agent's seat are `400 invalid_body`, one a person holds is `409 invalid` naming them, one another open invitation holds is `409 invalid` naming that `invitation`, and a node that runs no company yet answers `409 no_active_revision`.
 - The link is good for **a week**.
