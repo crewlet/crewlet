@@ -1483,6 +1483,49 @@ func TestNobodyWaitsLongForTheStatus(t *testing.T) {
 	})
 }
 
+// countedNames is a DNS that counts how often it is asked for a text, which three of a company's entries are.
+type countedNames struct {
+	mailready.DNS
+	asked atomic.Int64
+}
+
+func (c *countedNames) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	c.asked.Add(1)
+	return c.DNS.LookupTXT(ctx, name)
+}
+
+// SEVERAL WHO LOOK AT ONCE COST THE DNS WHAT ONE DOES: one of them asks, and the others wait for what it heard.
+//
+// Mutation: ask without the turn, or once more after it.
+func TestWhoeverLooksAtOnceGetsOneAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+		o.is(func(o *mailWorld) { o.answers = 10 * time.Millisecond })
+		names := &countedNames{DNS: o}
+		e.email.world.names = names
+		look := func(many int) int64 {
+			time.Sleep(emailShownFor) // The answer from before is too old to be shown then.
+			before := names.asked.Load()
+			var all sync.WaitGroup
+			for range many {
+				all.Go(func() {
+					state, err := e.EmailState(t.Context())
+					if err != nil || len(state.Entries) == 0 ||
+						slices.ContainsFunc(state.Entries, func(e EmailEntry) bool { return e.Answer != coord.MailYes }) {
+						t.Errorf("one of %d who look at once is told %+v, %v", many, state.Entries, err)
+					}
+				})
+			}
+			all.Wait()
+			return names.asked.Load() - before
+		}
+		if one, five := look(1), look(5); one == 0 || five != one {
+			t.Errorf("one who looks has the DNS asked %d times, five at once %d times", one, five)
+		}
+	})
+}
+
 // ONE QUESTION THAT A DNS SERVER DROPS COSTS A PERSON THE WAIT ONCE, and nothing but its own answer. What
 // somebody got who left before the end is nobody's answer.
 //
