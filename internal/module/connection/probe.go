@@ -196,7 +196,6 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	if err != nil {
 		return setup.Verdict{}, err
 	}
-	who := c.agents()[agent]
 	if party.Check.Asks() {
 		asker, fault := by.Asker(c, sender, typedIn)
 		if fault == nil {
@@ -206,7 +205,7 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 			return setup.Verdict{}, fault
 		}
 		if agent != "" {
-			seen, no := asker.Account(ctx, ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(who.want)})
+			seen, no := asker.Account(ctx, ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(c.agents()[agent].want)})
 			return c.triedAs(agent, seen, no, value, read)
 		}
 		return c.tried(asker.Company(ctx, nil))
@@ -217,7 +216,7 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	}
 	if !party.Check.Level.IsZero() {
 		held, _ := c.Module.Agent.Access.Held(party.Check.Level.Values(answer.Doc))
-		if no, other := c.other(seataccess.Desired{Level: held.Value}, who.want); other {
+		if no, other := c.other(agent, seataccess.Desired{Level: held.Value}); other {
 			return no, nil
 		}
 	}

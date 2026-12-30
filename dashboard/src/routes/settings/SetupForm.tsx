@@ -106,7 +106,7 @@ import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
-import type { ConnectionTo } from "./integrations/address.ts";
+import { agentAddress, type ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -1390,6 +1390,17 @@ export function SetupForm({
                 {intro}
               </p>
             ))}
+            {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
+            choose by: that is the Agents tab's, with its review. */}
+            {alone && agent?.module?.turns_on && (
+              <p className="int-form-intro">
+                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
+                  Agents tab
+                </a>{" "}
+                first.
+              </p>
+            )}
             <NeedsFirst steps={steps} />
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
