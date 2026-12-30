@@ -460,7 +460,7 @@ func TestATestGoesOutWithTheBasesSignInAlone(t *testing.T) {
 	verdict, err := clubOf(t, "club", optionalClub(t, true), alone).Probe("", appsSecret.read, by)(t.Context(), setup.Check{
 		Field: "client_secret", Value: func(name string) string { return typed[name] },
 	})
-	if err != nil || verdict.Outcome != setup.VerifyWorks || !reflect.DeepEqual(told.token, []any{nil}) || len(asked) != 0 {
+	if err != nil || verdict.Outcome != setup.VerifyUnchecked || !reflect.DeepEqual(told.token, []any{nil}) || len(asked) != 0 {
 		t.Errorf("the Test says %s (%v), its program was told of the sign-in %v, and it asked who signed in at %q",
 			shown(verdict), err, told.token, asked)
 	}

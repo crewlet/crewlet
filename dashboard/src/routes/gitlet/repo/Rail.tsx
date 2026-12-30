@@ -228,7 +228,7 @@ function MirrorCard({ repo }: { repo: CodeRepoDetail }) {
   );
 }
 
-/** A mirror's address: a link with its host's mark where the host is a vendor's, else its text. */
+/** A mirror's address: a link, with its app's mark where the company connected that app, else its text. */
 function MirrorAddress({ url }: { url: string }) {
   const hosts = useLinkHosts();
   const link = mirrorLink(url);

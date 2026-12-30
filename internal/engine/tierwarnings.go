@@ -8,8 +8,9 @@ import (
 )
 
 // warnTiers logs each cross-tier warning ([config.NodeTierWarnings]) cfg raises
-// beside this node's Tier A and resolved code cache budget, one
-// config_tier_warning line each, attrs naming the revision and its epoch.
+// beside this node's Tier A, the store the company's files go into and its resolved
+// code cache budget, one config_tier_warning line each, attrs naming the revision
+// and its epoch.
 //
 // Per node, because this node's own Tier A and derived cache budget are half of
 // each warning. Once per applied epoch, only on an apply's success branch
@@ -18,9 +19,8 @@ import (
 // with no reconciler warns about nothing. A warning, never a refusal: the
 // configuration runs. Logged because `crewlet validate` and the write's answer
 // never reach the operator of a node handed the revision by a peer.
-func warnTiers(ctx context.Context, logger *slog.Logger, boot *config.Bootstrap, cfg *config.Company,
-	cache config.CacheBudget, attrs ...any) {
-	for _, w := range config.NodeTierWarnings(boot, cfg, cache) {
+func (e *Engine) warnTiers(ctx context.Context, logger *slog.Logger, cfg *config.Company, attrs ...any) {
+	for _, w := range config.NodeTierWarnings(e.backends.Over(e.boot), cfg, e.codeCacheBudget()) {
 		logger.WarnContext(ctx, "config_tier_warning",
 			append([]any{"path", w.Path, "detail", w.Message}, attrs...)...)
 	}

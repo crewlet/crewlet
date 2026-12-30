@@ -31,9 +31,9 @@ import (
 // methods list is read off the KV backend's own source
 // ([TestListingsHeldHoldsEveryListingOfTheRegister]).
 //
-// That is a loaded clustered broker's shape: a listing creates and deletes an
-// ordered consumer through the metadata group and can run past the client's
-// API timeout, while a key read is one request to the stream's leader. Held
+// That is a loaded clustered broker's shape: a listing is an index, a consumer and
+// a pass, made again where the pass is lost, and can run past the client's API
+// timeout, while a key read is one request to the stream's leader. Held
 // rather than slowed, so a path that waits on a listing waits for the case's
 // whole bound and cannot pass by being quick.
 type listingsHeld struct {
@@ -143,18 +143,18 @@ func (f *listingsHeld) BackupPoints(ctx context.Context) ([]coord.BackupPoint, e
 	return f.wrappedFleet.BackupPoints(ctx)
 }
 
-func (f *listingsHeld) NodeRetirements(ctx context.Context) ([]coord.NodeRetirement, error) {
+func (f *listingsHeld) NodeRemovals(ctx context.Context) ([]coord.NodeRemoval, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
 	}
-	return f.wrappedFleet.NodeRetirements(ctx)
+	return f.wrappedFleet.NodeRemovals(ctx)
 }
 
-func (f *listingsHeld) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+func (f *listingsHeld) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	if err := f.hold(ctx); err != nil {
 		return coord.NodeRecords{}, err
 	}
-	return f.wrappedFleet.NodeRecords(ctx)
+	return f.wrappedFleet.NodeRecords(ctx, read)
 }
 
 func (f *listingsHeld) Admissions(ctx context.Context) ([]coord.Admission, error) {
@@ -327,7 +327,7 @@ func TestAWriteFenceReadsItsFloorWithoutListingTheRegister(t *testing.T) {
 	}
 	if n := fleet.listed.Load(); n != 0 {
 		t.Fatalf("the fence's floor read made %d listing(s) of the register, want "+
-			"none: a listing is a consumer created through the metadata group", n)
+			"none: a listing is an index, a consumer and a pass", n)
 	}
 	if asked := fleet.floorsAsked(); !slices.Equal(asked, []string{worklet.Domain{}.Name()}) {
 		t.Fatalf("the fence's floor read asked about %v, want the tracker alone — "+

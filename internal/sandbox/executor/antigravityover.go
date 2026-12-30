@@ -7,90 +7,94 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// agyOverWords is the error a run the script ended over its shells alone is
-// stopped with, which 1.5.30 writes as its result's error.
-const agyOverWords = "crewlet: the run is over, with only background shells left"
+// agyCapWords is the error a request past the run's cap is refused with, as one of a run that
+// is over is with [overWords]: the note helper's agy-hook says them (internal/notehelper),
+// and Antigravity CLI writes them as its result's error.
+const agyCapWords = "crewlet: the run reached its turn cap"
 
-// agyOverAnswer ends a turn before its request is sent, on [agyOverWords]: the
-// answer the run's cap gives (internal/notehelper's agy-hook).
-const agyOverAnswer = `{"injectSteps":[{"errorMessage":{"userMessage":"` + agyOverWords + `"}}],"terminationBehavior":"terminate"}`
+// The lines the note helper's agy-records ends a run's stream with, off what Antigravity
+// CLI and its hooks kept: a step the stream lacks, the sub-agents whose end the main agent
+// never read of, and how the run was ended, with what it left running
+// (internal/notehelper's agyrecords.go).
+const (
+	agyStepEvent   = "crewlet.step"
+	agyAgentsEvent = "crewlet.agents"
+	agyOverEvent   = "crewlet.over"
+)
 
-// agyOverEvent is the line the script ends a run's stream with where it ended
-// the run ([agyOver]), naming the background commands it stopped and the failure
-// its agent came to rest on, "" for none: agy writes its own end, or the stop's
-// words, in that failure's place.
-const agyOverEvent = "crewlet.over"
-
-// agyOver is [overWatch]'s condition and stop for an Antigravity CLI run.
-//
-// ITS STREAM CANNOT SAY THE AGENT IS DONE: 1.5.30 prints its steps in order, so
-// a background command keeps back the answer and its usage until it ends. Its
-// Stop says so instead (`fullyIdle` false), kept until the next request; what is
-// left is then a command by its transcript, with a process still there to end.
-// INTERRUPTED THERE, AGY NEVER PRINTS THEM and leaves the command running, so
-// the stop ends the shells and lets agy print and leave. A turn it opens on the
-// end of one that handled the signal gets [agyOverAnswer] before its request.
-//
-// ONE SIDE TAKES THE RECORD, the stop by renaming it or the next request by
-// removing it, so a turn under way is never ended.
-func agyOver(paths Paths) (over, stop string) {
-	rest, ending := shellword.Quote(paths.AgyAtRest()), shellword.Quote(paths.AgyEnding())
-	over = fmt.Sprintf(`{ grep -q '"fullyIdle": *false' %[1]s 2> /dev/null && [ -n "$(agyleft %[1]s)" ] && [ -n "$(agyshells)" ] &&
-    { [ -z "$os" ] || mv %[1]s %[2]s 2> /dev/null; }; }`, rest, ending)
-	stop = fmt.Sprintf(`printf ',"error":"%%s","shells":[%%s]' "$(agyfailed %[1]s)" "$(agyleft %[1]s)" > %[2]s; groups=$(agyshells); agyto TERM; agygone; agyto KILL; agygone; rm -f %[1]s
-  for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; %[3]s`, ending, shellword.Quote(paths.Over()), overInterrupt)
-	return over, stop
+// agyLaunched is the part of a run's script, its session settled, that empties what the
+// run's hooks keep ([Paths.AgyState]) and notes the conversations the home holds, whose
+// steps and sub-agents are an earlier run's.
+func agyLaunched(paths Paths) string {
+	return agyHelped(paths, "agy-launch") + ` < /dev/null || { echo 'crewlet: the state of the run could not be kept' >&2; exit 1; }` + "\n"
 }
 
-// agySaysOver is the command that prints [agyOverEvent]'s line of a run the stop
-// ended, off what it kept ([Paths.Over]): the event alone where it kept nothing.
-func agySaysOver(paths Paths) string {
-	return fmt.Sprintf(`printf '{"event":"%s"%%s}\n' "$(cat %s)"`, agyOverEvent, shellword.Quote(paths.Over()))
+// agyHelped is the command of the note helper's adapter over the run's conversations, with
+// more flags.
+func agyHelped(paths Paths, adapter string, more ...string) string {
+	q := shellword.Quote
+	return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-state", q(paths.AgyState()),
+		"-dir", q(paths.AgyBrain())}, more...), " ")
 }
 
-// agyLeft defines agyleft RECORD: the background commands still running as the
-// agent came to rest, as JSON's `{"id","command"}` with commas between, off the
-// conversation's transcript, whose path the record holds. Each has a step that
-// says it runs, its id the step's, and a message once it finished, or was
-// canceled, as one ended by a signal is (1.5.30). agyfailed RECORD is the
-// failure the agent came to rest on, as the record's JSON spells it.
-const agyLeft = `agyfailed() { sed -nE 's/.*"error": *"(([^"\\]|\\.)*)".*/\1/p' "$1"; }
-agyleft() { tp=$(sed -n 's/.*"transcriptPath": *"\([^"]*\)".*/\1/p' "$1"); [ -r "$tp" ] || return 0; awk '
-    /^\{"step_index":[0-9]+,/ { i = $0; sub(/^\{"step_index":/, "", i); sub(/,.*/, "", i) }
-    /"status":"RUNNING"/ && (a = index($0, "\\nTask Description: ")) { c = substr($0, a + 20); if (match(c, /\\nTask logs are available at: .*/)) c = substr(c, 1, RSTART - 1); left[i] = c; next }
-    /"source":"SYSTEM"/ { s = $0; while (match(s, /\/task-[0-9]+\\" (finished|was canceled)/)) { i = substr(s, RSTART + 6); sub(/\\.*/, "", i); delete left[i]; s = substr(s, RSTART + RLENGTH) } }
-    END { for (i in left) { printf "%s{\"id\":\"%s\",\"command\":\"%s\"}", sep, i, left[i]; sep = "," } }' "$tp"; }
-`
+// agyCopied defines agycopies, which has the workspaces Antigravity CLI copied for the
+// sub-agents of the run's conversation hold what the run directory does: this start's files
+// before agy starts, and none of them, the run's token among them, once that is removed
+// (internal/notehelper's agycopies.go).
+func agyCopied(paths Paths) string {
+	return `agycopies() { [ -z "$s" ] || ` + agyHelped(paths, "agy-copies", `-run "$rd" -thread "$s"`) + " < /dev/null; }\n"
+}
+
+// agyOver is the functions, condition and stop of [overWatch] for an Antigravity CLI run.
+//
+// ITS STREAM CANNOT SAY THE AGENT IS DONE: agy prints its steps in order, so a command left
+// running keeps back every later one, the answer and its usage among them (measured on
+// 1.5.30 and 1.6.4), and a run whose turn failed, or whose agent waits for a job it set,
+// never leaves. Its hooks say what each of its agents does, and the helper's agy-over judges
+// by them once the main agent rests or the run's end was said, taking that end on the look
+// that ends the run: the agent goes on or the run ends, never both.
+//
+// THE STOP IS AN INTERRUPT, on which agy goes at once and says nothing of what its stream
+// held back: the helper reads that off its conversations ([agyRecords]). 1.5.30 leaves its
+// commands running, so the stop notes them first, for the script to end ([agyShells]).
+func agyOver(paths Paths) (functions, over, stop string) {
+	q := shellword.Quote
+	asked := agyHelped(paths, "agy-over", "-ended", q(paths.HoldEnded()), `-shells "$(agyshells | grep -c .)"`, "${os:+-take}")
+	return agyShells + fmt.Sprintf(`agyisover() { { [ -s %[1]s ] || [ -s %[2]s ]; } && %[3]s < /dev/null 2> %[4]s; }`+"\n",
+			q(paths.AgyRest()), q(paths.AgyStop()), asked, q(paths.AgyUntold())), "agyisover",
+		"agyshells > " + q(paths.Over()) + "; " + overInterrupt
+}
+
+// agyEnds is the part of a run's script, its harness over, that ends the commands its stop
+// noted ([agyOver]).
+func agyEnds(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$over" ] || { groups=$(cat %s); agyto TERM; agygone; agyto KILL; agygone; }`+"\n",
+		shellword.Quote(paths.Over()))
+}
 
 // agyShells defines agyshells: it prints the process group of each command the
-// harness runs, every one of which 1.5.30 starts as a group of its own. /proc
-// where there is one, since a slim image has no ps; macOS, a direct box's, has
-// no /proc. agyto SIGNAL signals each of $groups and answers whether it reached
-// any, and agygone waits up to five seconds for none. THE GROUPS ARE READ ONCE,
-// before the first signal: a command whose shell dies of it can leave a process
-// deaf to it, in a group no child of the harness leads any more. No `--` before
-// the group: dash takes none there.
+// harness runs, every one of which 1.5.30 starts as a group of its own, and so each HOOK:
+// none is signalled while agy lives, which sends the request whose hook a signal ended
+// (measured on 1.5.30 and 1.6.5) and ends its hooks as it goes. An MCP server runs in the
+// harness's own group. /proc where there is one, since a slim image has no ps; macOS, a
+// direct box's, has none. agyto SIGNAL signals each of $groups and answers whether it
+// reached any, and agygone waits up to five seconds for none. THE GROUPS ARE READ WHILE agy
+// LIVES, whose children lead them: a command whose shell dies of the signal can leave a
+// process deaf to it in a group nothing names any more. No `--` before the group: dash
+// takes none there.
 const agyShells = `agyshells() { { if [ -r /proc/self/stat ]; then cat /proc/[0-9]*/stat 2> /dev/null | sed 's/^\([0-9]*\) (.*) [A-Za-z] /\1 /'; else ps -A -o pid=,ppid=,pgid=; fi; } |
   awk -v h="$harness" '$2 == h && $3 == $1 { print $1 }'; }
 agyto() { gr=1; for g in $groups; do kill "-$1" "-$g" 2> /dev/null && gr=0; done; return "$gr"; }
-agygone() { for oi in 1 2 3 4 5; do agyto 0 || return 0; sleep 1; done; }
+agygone() { oi=0; while [ "$oi" -lt 50 ] && agyto 0; do sleep 0.1; oi=$((oi + 1)); done; }
 `
 
-// agyRests is the Stop's command around take, the run's own, "" for none: it
-// keeps the record unless take goes on from the rest, as a note does.
-func agyRests(paths Paths, take string) string {
-	rest := shellword.Quote(paths.AgyAtRest())
-	said := ""
-	if take != "" {
-		said = `said=$(printf '%s' "$in" | ` + take + `); [ -z "$said" ] || { printf '%s' "$said"; exit 0; }; `
-	}
-	return fmt.Sprintf(`in=$(cat); %[1]sprintf '%%s\n' "$in" > %[2]s.next && mv -f %[2]s.next %[2]s`, said, rest)
-}
-
-// agyAsks is the PreInvocation's command around take, the run's own, "" for
-// none: it removes the record, or ends a turn opened on a run being ended.
-func agyAsks(paths Paths, take string) string {
+// agyRecords is the part of a run's script, its harness over, that ends the stream with
+// what Antigravity CLI left out of it ([agyStepEvent]), or says a record of it was not
+// read; and says why the run's end could not be told, where it last could not. A blank
+// line first, since agy may have been killed inside one.
+func agyRecords(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`if rm %[1]s 2> /dev/null || { [ ! -e %[2]s ] && [ ! -e %[3]s ]; }; then %[4]s; else while [ -e %[2]s ]; do sleep 0.1; done; printf '%%s' %[5]s; fi`,
-		q(paths.AgyAtRest()), q(paths.AgyEnding()), q(paths.Over()), strings.TrimSpace(firstNonBlank(take, ":")), q(agyOverAnswer))
+	return fmt.Sprintf(`[ ! -s %[1]s ] || cat %[1]s >&2
+echo; %[2]s < /dev/null || crunread
+`, q(paths.AgyUntold()), agyHelped(paths, "agy-records", "-stream", q(paths.Result()))) + recordsRead()
 }

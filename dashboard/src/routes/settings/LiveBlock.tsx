@@ -13,6 +13,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
+import { untilReady } from "./untilReady.ts";
 
 /** How long typing rests before the block is redrawn. */
 const REDRAW_MS = 250;
@@ -69,7 +70,8 @@ type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 /**
  * A live block, drawn first as the engine listed it (nothing for an installed
  * module's, which its program writes once asked) and then from what is
- * typed in `typed` (the fields it is drawn from), the latest answer winning.
+ * typed in `typed` (the fields it is drawn from), the latest answer winning. One
+ * whose program is not ready yet is asked again until it is ([untilReady]).
  */
 export function LiveBlock({
   kind,
@@ -95,50 +97,58 @@ export function LiveBlock({
   });
   // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
   const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
-  const latest = useRef(0);
   const asked = JSON.stringify({ values: typed, query: to });
   useEffect(() => {
-    const seq = ++latest.current;
+    let wanted = true;
     const timer = setTimeout(() => {
       const { values, ...whose } = JSON.parse(asked) as {
         values: Record<string, string>;
         query?: ConnectionTo;
       };
-      rest
-        .request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
-          ...whose,
-          body: { field, values },
-        })
+      untilReady(
+        () =>
+          rest.request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
+            ...whose,
+            body: { field, values },
+          }),
+        () => wanted,
+      )
         .then(({ body: answer }) => {
-          if (seq !== latest.current) return;
+          if (!wanted) return;
           const { public: next, needs } = answer as { public?: SetupPublicView; needs?: string };
           setDrawn(
             next
               ? { view: next }
-              : { note: needs ?? "This block cannot be drawn yet.", atField: false },
+              : {
+                  note: needs ?? "Fill in the form, and Crewlet writes it here.",
+                  atField: false,
+                },
           );
         })
         .catch((err: unknown) => {
-          if (seq !== latest.current) return;
+          if (!wanted) return;
           // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) names no
           // field and says nothing of what is typed: it is said as who answered.
           const turned = err instanceof RestError && !err.unanswered ? err : null;
           const note = turned
-            ? turned.detail || turned.hint || "The block cannot be drawn from what is typed."
+            ? turned.detail || turned.hint || "Crewlet can't write this from what is typed."
             : refusalText(err);
           const at = turned ? String(turned.body.field ?? "") : "";
           if (at) refused.current?.(at, note);
           setDrawn({ note, atField: at !== "" });
         });
     }, REDRAW_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      wanted = false;
+      clearTimeout(timer);
+    };
   }, [kind, field, asked]);
   if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
       <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />
     ) : (
-      <Callout variant="neutral" title="This block cannot be drawn yet" live="polite">
+      <Callout variant="neutral" title="Not written yet" live="polite">
         {drawn.note}
       </Callout>
     );

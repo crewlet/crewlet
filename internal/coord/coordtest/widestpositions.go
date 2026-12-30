@@ -116,7 +116,7 @@ func WidestPositionsRecords() []PositionsWidest {
 				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			LogDiverged: true}
+			LogDiverged: true, Asks: new(false)}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,
@@ -181,15 +181,32 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutAdmission(ctx, past)
 		}})
 
-	retirement := coord.NodeRetirement{NodeID: plain(coord.MaxNodeIDBytes), By: actor,
-		ByKind: iam.ActorOperator, OperatorID: credential, At: widestAt}
-	add(PositionsWidest{Class: coord.RetirementClass, Key: coord.RetirementKey(retirement.NodeID),
-		Bound: coord.SmallValueBytes, Record: retirement,
-		Write: func(ctx context.Context, f coord.Fleet) error { return f.RetireNode(ctx, retirement) },
+	removal := coord.NodeRemoval{Node: plain(coord.MaxNodeIDBytes), By: actor, ByKind: iam.ActorOperator,
+		OperatorID: credential, At: widestAt, Now: true, WithoutRoles: plain(coord.MaxNodeRolesBytes), WithoutCopies: true, StaysOut: true,
+		OpID:  plain(coord.MaxRemovalOpIDBytes),
+		Since: fleettime.New(func() time.Time { return widestAt }, nil).Started(), Copies: math.MaxInt64,
+		Waits: escaped(coord.MaxRemovalWaitsBytes/6) + plain(coord.MaxRemovalWaitsBytes%6), Behind: plain(coord.MaxNodeIDBytes)}
+	for _, step := range coord.RemovalSteps {
+		if len(step) > len(removal.Step) && step != coord.RemovalReturns { // One that is had back doesn't stay out, and takes less in all.
+			removal.Step = step
+		}
+	}
+	for _, loss := range coord.RemovalLosses {
+		if len(loss) > len(removal.Unless) {
+			removal.Unless = loss
+		}
+	}
+	add(PositionsWidest{Class: coord.NodeRemovalClass, Key: coord.NodeRemovalKey(removal.Node),
+		Bound: coord.SmallValueBytes, Record: removal,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetNodeRemoval(ctx, removal)
+			return err
+		},
 		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := retirement
-			past.NodeID += "a"
-			return f.RetireNode(ctx, past)
+			past := removal
+			past.Waits += "a"
+			_, _, err := f.SetNodeRemoval(ctx, past)
+			return err
 		}})
 
 	stamp := coord.CaptureStampRecord{NodeID: plain(coord.MaxNodeIDBytes), CaptureStampVersion: math.MaxInt64,
@@ -709,8 +726,9 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	lost := coord.EmailLoss{After: widestAt.Add(-time.Nanosecond), Upto: widestAt}
 	stop := coord.EmailStop{By: actor, ByKind: iam.ActorOperator, OperatorID: credential,
-		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt}
+		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt, Lost: lost}
 	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailStopKey(), Bound: coord.SmallValueBytes,
 		Record: stop,
 		Write: func(ctx context.Context, f coord.Fleet) error {
@@ -724,34 +742,60 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	losses := coord.EmailLosses{Runs: slices.Repeat([]coord.EmailLoss{lost}, coord.MaxEmailLosses)}
+	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailLossKey(), Bound: coord.SmallValueBytes,
+		Record: losses,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLosses(ctx, losses)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLosses(ctx, coord.EmailLosses{Runs: append(slices.Clone(losses.Runs), lost)})
+			return err
+		}})
+
 	// EVERY NODE AWAY AT ITS WIDEST, the longest reason, state and kind, and an engine that
-	// failed, whose error takes more than what a node could be waiting for; and beside them as
-	// many stopped ones as have room, which say who had each stopped and no more.
+	// failed, or one that runs and can't use the stores that the company's files are in, while
+	// the node waits; and beside them as many stopped ones as have room, which say who had each
+	// stopped and no more.
 	away := coord.NodesAway{Nodes: make([]coord.NodeAway, coord.MaxNodesAway+coord.MaxNodesStopped)}
 	until := fleettime.New(func() time.Time { return widestAt }, nil).DeadlineIn(0)
 	failed := &coord.NodeFailure{Version: plain(64), Tries: math.MaxInt64, Since: widestAt, NextTry: widestAt,
 		Error: escaped(coord.MaxAwayErrorBytes/6) + plain(coord.MaxAwayErrorBytes%6)}
+	unopened := &coord.FilesStatus{Version: math.MaxUint64, Puts: math.MaxInt64, Signed: until}
+	for range coord.MaxObjectBackends {
+		unopened.Unopened = append(unopened.Unopened, coord.UnopenedStore{At: math.MaxInt64, Why: escaped(coord.MaxAwayUnopenedWhyBytes / 6)})
+	}
 	for i := range away.Nodes {
 		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, Until: until}
 		if i < coord.MaxNodesAway {
 			n.Reason, n.State, n.Mode = coord.AwayRestart, coord.AwayStarting, plain(16)
-			n.InFlight, n.Failed, n.Trying = math.MaxInt64, failed, math.MaxInt64
+			n.InFlight, n.Failed, n.Trying, n.Roles = math.MaxInt64, failed, math.MaxInt64, plain(coord.MaxNodeRolesBytes)
 		}
 		away.Nodes[i] = n
 	}
-	for _, like := range []coord.NodeAway{away.Nodes[0], away.Nodes[coord.MaxNodesAway]} {
+	waiting := coord.NodesAway{Nodes: slices.Clone(away.Nodes)}
+	for i := range coord.MaxNodesAway {
+		n := &waiting.Nodes[i]
+		n.State, n.Failed, n.Files = coord.AwayWaiting, nil, unopened
+		n.Waits = escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6)
+	}
+	for _, one := range []struct {
+		held coord.NodesAway
+		like coord.NodeAway
+	}{{away, away.Nodes[0]}, {away, away.Nodes[coord.MaxNodesAway]}, {waiting, waiting.Nodes[0]}} {
 		add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
-			Bound: coord.MaxNodesAwayBytes, Record: away,
+			Bound: coord.MaxNodesAwayBytes, Record: one.held,
 			Write: func(ctx context.Context, f coord.Fleet) error {
-				_, _, err := f.SetNodesAway(ctx, away)
+				_, _, err := f.SetNodesAway(ctx, one.held)
 				return err
 			},
 			Past: func(ctx context.Context, f coord.Fleet) error {
-				past, more := away, like
-				more.Node = numbered(len(away.Nodes), coord.MaxNodeIDBytes)
-				past.Nodes = append(slices.Clone(away.Nodes), more)
+				past, more := one.held, one.like
+				more.Node = numbered(len(one.held.Nodes), coord.MaxNodeIDBytes)
+				past.Nodes = append(slices.Clone(one.held.Nodes), more)
 				_, _, err := f.SetNodesAway(ctx, past)
 				return err
 			},
@@ -793,6 +837,66 @@ func WidestPositionsRecords() []PositionsWidest {
 			past.Settings = maps.Clone(come.Settings)
 			past.Settings[numbered(coord.MaxFleetSettingStates, coord.MaxFleetSettingPathBytes)] = widestSetting
 			_, _, err := f.SetFleetSettingsState(ctx, past)
+			return err
+		},
+	})
+
+	// THE FILES IN AS MANY STORES AS THERE MAY BE, each with its settings at their most, and what a put asks of that.
+	store := coord.ObjectBackend{Settings: storedJSON(coord.MaxObjectBackendBytes), Told: true}
+	files := coord.ObjectBackends{In: store, Also: slices.Repeat([]coord.ObjectBackend{store}, coord.MaxObjectBackends-2),
+		Next: &store, Closed: true}
+	add(PositionsWidest{Class: coord.ObjectBackendsClass, Key: coord.ObjectBackendsKey(),
+		Bound: coord.SmallValueBytes, Record: files,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetObjectBackends(ctx, files)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := files
+			past.In.Settings = storedJSON(coord.MaxObjectBackendBytes + 1)
+			_, _, err := f.SetObjectBackends(ctx, past)
+			return err
+		},
+	})
+
+	// HOW FAR THEY HAVE COME, as many of each kind named as there may be.
+	name := escaped(coord.MaxFilesNamedBytes/6) + plain(coord.MaxFilesNamedBytes%6)
+	some := coord.FilesFound{Count: math.MaxInt64, First: slices.Repeat([]string{name}, coord.MaxFilesNamed)}
+	most := coord.FilesAmount{Files: math.MaxInt64, Bytes: math.MaxInt64}
+	moved := coord.FilesMove{Of: math.MaxUint64, Record: math.MaxUint64, Since: widestAt,
+		Waits: escaped(coord.MaxFilesMoveWaitsBytes/6) + plain(coord.MaxFilesMoveWaitsBytes%6),
+		Pass: &coord.FilesPass{Record: math.MaxUint64, Held: most, Copied: most, Damaged: some, Failed: some,
+			Lost: some, Ended: widestAt},
+		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
+	add(PositionsWidest{Class: coord.FilesMoveClass, Key: coord.FilesMoveKey(),
+		Bound: coord.SmallValueBytes, Record: moved,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFilesMove(ctx, moved)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := moved
+			past.Waits += "a"
+			_, _, err := f.SetFilesMove(ctx, past)
+			return err
+		},
+	})
+
+	// AS MANY MARKS AS A RECORD KEEPS, in a store with the longest name.
+	marks := coord.CollectorMarks{Store: escaped(coord.MaxObjectBackendBytes / 6), Marks: make([]uuid.UUID, coord.MaxCollectorMarks)}
+	for i := range marks.Marks {
+		marks.Marks[i] = uuid.New()
+	}
+	add(PositionsWidest{Class: coord.CollectorMarksClass, Key: coord.CollectorMarksKey(coord.CollectorMarksEntry(marks.Store)),
+		Bound: coord.SmallValueBytes, Record: marks,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetCollectorMarks(ctx, marks)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := marks
+			past.Marks = append(slices.Clone(marks.Marks), uuid.New())
+			_, _, err := f.SetCollectorMarks(ctx, past)
 			return err
 		},
 	})

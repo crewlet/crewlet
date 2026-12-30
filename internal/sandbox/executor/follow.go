@@ -692,6 +692,9 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 			}
 			e.turn.line(line)
 			e.dec.Line(line)
+			if p, ok := e.dec.(endPasser); ok && e.last != nil {
+				e.last.settle(p.atEnd())
+			}
 			return nil
 		},
 		func(n int64, head, tail []byte) error {
@@ -742,6 +745,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	}
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
+	}
+	if s, ok := events.(straggler); ok {
+		out.straggling = s.straggling()
 	}
 	if spender, ok := events.(unheardSpender); ok {
 		out.unheard, out.unheardSpent, out.storeBehind = spender.unheardSpend()

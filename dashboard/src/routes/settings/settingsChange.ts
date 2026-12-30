@@ -6,7 +6,7 @@
 import type { ChangeGroup, ChangeListRow } from "@crewlethq/ui";
 import { useEffect, useState } from "react";
 import type { NodeSettingMove } from "~/contract/nodeSettings.ts";
-import { docsHref } from "~/lib/docsSite.ts";
+import { DOCS_PAGE, docsHref } from "~/lib/docsSite.ts";
 import { settingCard, settingLabel, settingWords } from "~/lib/nodeSettings.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { RestError } from "~/protocol/index.ts";
@@ -17,9 +17,10 @@ const movedOn = (err: unknown) => err instanceof RestError && err.code === "vers
 
 /**
  * A change that is asked for first as a check, and made once somebody has
- * looked at what that says. Both name the settings that it is made from, by
- * `tag` (`If-Match`): WHERE THOSE MOVED they are read again and the change is
- * checked again, so nothing is made that nobody has looked at.
+ * looked at what that says. Both name what it is made from, by `tag`, which
+ * for settings is their version (`If-Match`): WHERE THOSE MOVED they are read
+ * again and the change is checked again, so nothing is made that nobody has
+ * looked at.
  */
 export function useCheckedChange<T>({
   tag,
@@ -73,6 +74,8 @@ export function useCheckedChange<T>({
     busy,
     /** Why it wasn't made, or wouldn't be. */
     err: unmade?.tag === tag ? unmade.err : checking ? null : check.error,
+    /** That is of the change itself, and not of a check, which makes nothing whatever came of it. */
+    tried: unmade?.tag === tag,
     make,
     /** Lets go of why it wasn't made, to look at the check again. */
     again: () => setUnmade(null),
@@ -81,7 +84,7 @@ export function useCheckedChange<T>({
 
 /** The setting that a line of the engine's starts with, and a page of the docs that one names. */
 const SETTING_FIRST = /^[a-z_]+(?:\.[a-z0-9_]+)+(?=[ :])/gm;
-const DOCS_PAGE = /\bdocs\/[\w/-]+\.md(?:#[\w-]+)?/g;
+const docsPage = new RegExp(DOCS_PAGE, "g");
 
 /**
  * Why a change isn't taken, each setting by its name on the page and a page of
@@ -91,7 +94,7 @@ export function refusedChange(err: unknown, lost?: string): Refused {
   const refused = refusedBy(err, lost);
   const words = refused.words
     .replace(SETTING_FIRST, (path) => settingLabel(path))
-    .replace(DOCS_PAGE, (page) => `[its page](${docsHref(page)})`);
+    .replace(docsPage, (page) => `[its page](${docsHref(page)})`);
   return { ...refused, words };
 }
 

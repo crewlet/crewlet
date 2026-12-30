@@ -180,7 +180,7 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 		}
 		boot := testBootstrap(t)
 		boot.Node.Roles = roles
-		work := nodeshape.Work(boot.Profile("node-a"), &boot)
+		work := nodeshape.Work(boot.Profile("node-a"), &boot, []config.StoreObjects{boot.Store.Objects})
 		// At the sets of stage buffers and the readings' budget the node kept.
 		if sets := e.stageSets.Load(); sets != nil {
 			work.LiveAdvances = sets.n
@@ -361,7 +361,7 @@ func TestTheCodeLogsCensusCountsItsGitClients(t *testing.T) {
 		}
 		e, _ := aRunningNodeWith(t, nativeCleanupCompany, Options{Metrics: recorder})
 		n := e.native.Load()
-		if n == nil || n.built.runsCode() {
+		if n == nil || n.built == config.CodeGitlet {
 			t.Fatal("the premise: the node runs a native runtime built without code.backend: gitlet")
 		}
 		r := e.retention.Load()
@@ -522,7 +522,7 @@ const gitletHostLimited = nativeCleanupCompany + `code:
 //
 // That revision must drop `code.limits` and `code.deleted_retention_days`
 // (refused without `code.backend: gitlet`), yet a runtime built with the host
-// serves it until a restart ([backendSwitches]). Read off that revision, the
+// serves it until a restart ([codeSwitch]). Read off that revision, the
 // still-running host would fall to the defaults: far looser caps, a writers'
 // merge floor, and a week's retention for repositories kept for a year. The
 // settings in force are the newest activated revision's that hosted code,
@@ -541,7 +541,7 @@ func TestTheCodeSettingsOutliveTheRevisionThatTurnsTheHostOff(t *testing.T) {
 		t.Fatalf("the premise: a company keeping deleted repositories a year purges after %v", got)
 	}
 	applyOK(t, e, nativeCleanupCompany)
-	if n := e.native.Load(); n == nil || n.committer == nil || !n.built.runsCode() {
+	if n := e.native.Load(); n == nil || n.committer == nil || n.built != config.CodeGitlet {
 		t.Fatal("the premise: the runtime built with Gitlet keeps its committer " +
 			"until a restart")
 	}

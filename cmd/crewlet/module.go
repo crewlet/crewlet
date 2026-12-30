@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -48,6 +50,8 @@ Usage:
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
+  crewlet module try DIR TOOL              Show what one call of a tool would send; sends nothing
+  crewlet module try DIR -delivery FILE    Show whom a recorded delivery would wake; keeps nothing
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
                                            with -check, only say whether it could be
   crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
@@ -75,6 +79,8 @@ func runModule(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return moduleRemove(environ, rest, stdin, stdout, stderr)
 	case "pack":
 		return modulePack(rest, stdout, stderr)
+	case "try":
+		return moduleTry(rest, stdout, stderr)
 	case "push":
 		return modulePush(environ, rest, stdout, stderr)
 	case "store":
@@ -186,7 +192,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
 	}
-	if _, err := registry.ParseReference(from); err != nil {
+	if _, err := registry.ParsePinned(from); err != nil {
 		return offer, fmt.Errorf("there is no file %s here, and as an address %w", from, err)
 	}
 	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from, "as": as}, &offer)
@@ -210,16 +216,20 @@ func installedAs(ctx context.Context, client *nodeClient, name string) (*modules
 func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	m, now := offer.Module, offer.New
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
+	switch by := offer.Publisher; {
+	case by == nil:
+		fmt.Fprintln(w, "The node can't read the store's list now, so nobody says who made it.")
+	case *by == "":
+		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
+	default:
+		fmt.Fprintf(w, "Made by %s\n", *by)
+	}
 	if offer.Installed != nil && now.None() {
 		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n", name, offer.Installed.Version)
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	printAsks(w, now)
-	for _, p := range now.Products {
-		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
-		printAsks(w, p.Asks)
-	}
+	printAllAsks(w, m.Title, now)
 	var reworded []string
 	for _, r := range offer.Reworded {
 		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
@@ -230,6 +240,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	fmt.Fprintln(w)
 }
 
+// printAllAsks prints what a module asks for, and then what each of its products does.
+func printAllAsks(w io.Writer, title string, now moduleasks.Asks) {
+	printAsks(w, title, now)
+	for _, p := range now.Products {
+		fmt.Fprintf(w, "\nIf you also connect %s (%s)\n", p.Title, p.Name)
+		printAsks(w, p.Title, p.Asks)
+	}
+}
+
 // section prints lines under a title, and nothing where there is none.
 func section(w io.Writer, title string, lines []string) {
 	if len(lines) == 0 {
@@ -237,18 +256,22 @@ func section(w io.Writer, title string, lines []string) {
 	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	for _, line := range lines {
-		fmt.Fprintf(w, "  %s\n", line)
+		// ONE LINE EACH, whatever breaks a module's own words have in its file.
+		text := strings.TrimLeft(line, " ")
+		fmt.Fprintf(w, "  %s%s\n", line[:len(line)-len(text)], strings.Join(strings.Fields(text), " "))
 	}
 }
 
 // printAsks prints what a module asks for, or one of its products, whose own are not in it.
-func printAsks(w io.Writer, now moduleasks.Asks) {
-	section(w, "Sends requests to", now.Hosts)
-	links := slices.Clone(now.Links)
+// title is what people call it.
+func printAsks(w io.Writer, title string, now moduleasks.Asks) {
+	says := func(line moduleasks.Line) string { return now.Says(line, title) }
+	section(w, says(moduleasks.LineHosts), hostsSaid(now.Hosts))
+	links := hostsSaid(now.Links)
 	if len(links) > 0 {
 		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
 	}
-	section(w, "Links people to pages at", links)
+	section(w, says(moduleasks.LineLinks), links)
 	var secrets, trips, writes, reads, checks, parts, events []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
@@ -280,7 +303,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		if len(s.Scopes) == 0 {
 			lines = []string{s.Label}
 		}
-		section(w, "Has one of you sign in for the company", append(lines, "What is done there with it is done as that person."))
+		section(w, says(moduleasks.LineSignIn), append(lines, "What is done there with it is done as that person."))
 	}
 	if p := now.People; p != nil {
 		people := []string{p.Label}
@@ -289,15 +312,15 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		}
 		section(w, "Asks each of your people for", people)
 	}
-	section(w, "Puts in each agent's box", now.Box)
-	section(w, "Signs git in, in each agent's box and as that agent, to", now.Git)
-	section(w, "Connects agents to its own tool servers", now.Servers)
+	section(w, says(moduleasks.LineBox), now.Box)
+	section(w, says(moduleasks.LineGit), hostsSaid(now.Git))
+	section(w, "Gives agents the tool sets", now.Servers)
 	if now.Program {
-		section(w, "Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
-			"and reaches nothing but the hosts this integration sends requests to."})
+		section(w, says(moduleasks.LineProgram), []string{"It reaches nothing but the addresses this integration sends requests to. " +
+			"The engine sends each request for it, and signs in there itself."})
 	}
 	if now.Accounts {
-		section(w, "Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+		section(w, says(moduleasks.LineAccounts), []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
 	}
 	var permissions []string
@@ -306,43 +329,43 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	}
 	section(w, "Gives each agent the ones you choose of", permissions)
 	if now.Ends {
-		section(w, "Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+		section(w, says(moduleasks.LineEnds), []string{"When you turn the agent off or paste another, it stops " +
 			"working everywhere. Give each agent one of its own."})
 	}
 	for _, t := range now.Trips {
 		trips = append(trips, t.Label)
 	}
-	section(w, "Sends you there to approve", trips)
+	section(w, says(moduleasks.LineTrips), trips)
 	if len(now.Runs) > 0 {
 		var runs []string
 		for _, r := range now.Runs {
 			runs = append(runs, r.Label)
 		}
-		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
+		section(w, says(moduleasks.LineRuns), append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
-		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
-			"of Crewlet's own chat, and it can show there that an agent works."})
+		section(w, says(moduleasks.LineChat), []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
+			"Until you do, an agent named in a message there answers there, and nothing else changes."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
-		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
+		section(w, says(moduleasks.LineChatThread), []string{"An agent is shown what was said before in a thread it answers in. " +
 			"It takes the program's word for what that was, and who said it."})
 	}
 	if now.Spend != nil {
-		section(w, "Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
+		section(w, says(moduleasks.LineSpend), []string{"An administrator allows each call that does, within the two caps " +
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
-		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+		section(w, says(moduleasks.LineCodeHost), []string{"Once you connect it, the engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobTracker) {
-		section(w, "Can keep the company's work", []string{"You choose it as the work tracker with tracker.backend, in place of " +
+		section(w, says(moduleasks.LineTracker), []string{"You choose it as the work tracker with tracker.backend, in place of " +
 			"Worklet. Until you do, your agents have its tools and nothing else changes."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobKnowledge) {
-		section(w, "Can hold the company's pages", []string{"You choose it as the knowledge base with knowledge.backend, in place of " +
+		section(w, says(moduleasks.LineKnowledge), []string{"You choose it as the knowledge base with knowledge.backend, in place of " +
 			"Doclet. Your agents then search it, and are given the tool skills they find there: whoever can edit those pages tells " +
 			"them what to do. Until you do, your agents have its tools and nothing else changes."})
 	}
@@ -351,19 +374,27 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	for _, c := range now.Checks {
 		checks = append(checks, c.Name+": "+c.About)
 	}
-	section(w, "Lets plans and watches look at", checks)
+	section(w, "Lets Crewlet look up at "+title+", without an agent", checks)
 	for _, p := range now.Atlas {
 		parts = append(parts, p.Label+", as "+p.As)
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
 		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
 	}
-	section(w, "Adds to the company's atlas", parts)
+	section(w, says(moduleasks.LineAtlas), parts)
 	section(w, "Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
-		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+		events = append(events, sentences(append([]string{e.Did}, e.Told...)))
 	}
-	section(w, "Wakes agents, and tells them", events)
+	section(w, "Wakes agents when one of these happens at "+title+", and tells them", events)
+}
+
+func hostsSaid(hosts []string) []string {
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, moduleasks.HostSaid(h))
+	}
+	return out
 }
 
 // answers names each answer, and whose it is where one agent gave it.
@@ -536,6 +567,34 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	return archive, d, nil
 }
 
+// compiler compiles modules' programs as a node does, in a folder of this run's own that
+// done removes, and never in the one a node on this machine keeps its modules' in.
+func compiler() (programs *modulehost.Host, done func(), err error) {
+	dir, err := os.MkdirTemp("", "crewlet-programs-")
+	if err != nil {
+		return nil, nil, err
+	}
+	programs = modulehost.New(modulehost.Config{Dir: dir})
+	return programs, func() { programs.Close(); _ = os.RemoveAll(dir) }, nil
+}
+
+// runs refuses a package whose program no node would run, as a node would.
+func runs(ctx context.Context, d *module.Definition, archive []byte) error {
+	if d.Program == nil {
+		return nil
+	}
+	programs, done, err := compiler()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return programs.Prepare(ctx, modulehost.Program{Module: d.Name, SHA256: d.Program.SHA256, Protocol: d.Program.Protocol,
+		Open: func(context.Context) (io.ReadCloser, error) {
+			files, err := pack.Read(archive)
+			return io.NopCloser(bytes.NewReader(files.Program)), err
+		}})
+}
+
 func modulePack(args []string, stdout, stderr io.Writer) error {
 	dir, args := splitSubject(args)
 	fs := flag.NewFlagSet("module pack", flag.ContinueOnError)
@@ -549,6 +608,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 		return errors.New("name the one folder that holds the module's " + pack.Definition)
 	}
 	archive, d, err := packed(dir)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -556,7 +618,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(to, archive, 0o644); err != nil { //nolint:gosec // A package is published as it is.
 		return err
 	}
-	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n", to, d.Title, d.Version, (len(archive)+1023)>>10, pack.Digest(archive))
+	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n\nWhat it asks a company for:\n", to, d.Title, d.Version,
+		(len(archive)+1023)>>10, pack.Digest(archive))
+	printAllAsks(stdout, d.Title, moduleasks.Of(d))
 	return nil
 }
 
@@ -584,6 +648,9 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, 
 			"such as ghcr.io/acme/crewlet-stripe")
 	}
 	archive, d, err := packed(from)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -639,6 +706,17 @@ func fetchable(ctx context.Context, from publisher, r registry.Reference) error 
 	return nil
 }
 
+// uncheckedNote tells a registry that is away from an engine that refuses a module.
+const uncheckedNote = "A version that could not be fetched was not checked, which says nothing of this engine: run it again."
+
+// refusedOrder is what to do about a listed version this engine refuses. A company
+// may run it today, and its nodes would refuse it once they run this engine.
+const refusedOrder = `A company that runs a refused version could not run it on this engine.
+If a change to the engine is why, and it is meant to be, land it in this order:
+  1. publish a version of the module that the engine reads before and after the change, and list it
+  2. take the refused version off the store's list
+  3. merge the engine's change`
+
 // moduleStore builds the signed list of modules a store's folder names. Without
 // an address it only checks the folder, which needs no key: a pull request to a
 // store is checked by somebody who doesn't hold it.
@@ -653,8 +731,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	if dir == "" || fs.NArg() > 0 {
 		return errors.New("name the folder with one file for each module, and the address to publish the list at")
 	}
+	programs, done, err := compiler()
+	if err != nil {
+		return err
+	}
+	defer done()
 	client := registry.New()
-	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, time.Now())
+	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, programs, time.Now())
+	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
+		err = fmt.Errorf("%w\n\n%s", err, uncheckedNote)
+	}
+	if refused := (*storeindex.Refusal)(nil); errors.As(err, &refused) {
+		err = fmt.Errorf("%w\n\n%s", err, refusedOrder)
+	}
 	if err != nil {
 		return err
 	}
@@ -688,4 +777,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
 	return fetchable(context.Background(), client, r)
+}
+
+// sentences are said in one line, each with the full stop that its author may have left out.
+func sentences(said []string) string {
+	var b strings.Builder
+	for _, s := range said {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "!") {
+			b.WriteByte('.')
+		}
+	}
+	return b.String()
 }

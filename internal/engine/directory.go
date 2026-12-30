@@ -109,7 +109,7 @@ func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error
 
 // onlyDataNode is whether this company has no other data node, as the register
 // of positions and the live ones say: a node that is only down has its row and
-// counts, and one every log has let go of ([logEvictions.waitingFor]) does not,
+// counts, whether or not that can be read, and one every log has let go of ([logEvictions.waitingFor]) does not,
 // unless it is live. What can't be read is an error, never nobody. KNOWN: a
 // node let back is still taken for a removed one where it is down, this process has
 // had no answer from it since, and every log here that carries the removals stopped
@@ -118,10 +118,11 @@ func (e *Engine) onlyDataNode(ctx context.Context) (bool, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return false, errors.New("engine: this node has no coordination store to tell which data nodes there are")
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	rows, unread, err := e.backends.Fleet.ReadablePositions(ctx)
 	if err != nil {
 		return false, fmt.Errorf("engine: read the positions register: %w", err)
 	}
+	rows = append(rows, mayHoldEveryLog(unread)...)
 	live, err := e.holdersOf().LiveData(ctx)
 	if err != nil {
 		return false, fmt.Errorf("engine: list the live data nodes: %w", err)
@@ -262,32 +263,6 @@ func (e *Engine) refreshDirectory(ctx context.Context, force bool) {
 	// an apply indexes its company before publishing it, and in that window
 	// the published one is the outgoing company.
 	e.rebuildPartiesLocked(c, standing)
-}
-
-// intoLiveRegistry runs register against the live registry, serialised with
-// every whole rebuild, and answers what it registered. Unserialised, a rebuild
-// that read the vendor cache before a start path resolved a seat's account and
-// swapped after its write would publish a registry without that account.
-func (e *Engine) intoLiveRegistry(register func(*notify.Registry) int) int {
-	e.notify.rebuilding.Lock()
-	defer e.notify.rebuilding.Unlock()
-	reg := e.Registry()
-	if reg == nil {
-		return 0
-	}
-	return register(reg)
-}
-
-// intoRegistryOf is [Engine.intoLiveRegistry] for a registry built from c and
-// no other, reporting whether it was — see [Engine.registryOf].
-func (e *Engine) intoRegistryOf(c *Company, register func(*notify.Registry) int) (int, bool) {
-	e.notify.rebuilding.Lock()
-	defer e.notify.rebuilding.Unlock()
-	reg := e.registryOf(c)
-	if reg == nil {
-		return 0, false
-	}
-	return register(reg), true
 }
 
 // nudgeDirectory is what the identity applier calls after a committed batch

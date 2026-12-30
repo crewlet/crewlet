@@ -18,7 +18,7 @@ func TestAPathRendersAsTheAuthoredSpelling(t *testing.T) {
 	}{
 		{nil, ""},
 		{field("name"), "name"},
-		{field("integrations.jira.token"), "integrations.jira.token"},
+		{field("integrations.ssh.enabled"), "integrations.ssh.enabled"},
 		{at(idx(field("units"), 0), "roles"), "units[0].roles"},
 		{at(idx(at(idx(field("units"), 2), "children"), 1), "lead"), "units[2].children[1].lead"},
 		{at(entry(field("providers.llm"), "claude-3.5"), "model"), "providers.llm.claude-3.5.model"},
@@ -109,7 +109,7 @@ func flatten(err error) []error {
 // the path the engine built.
 func TestAPathRoundTripsThroughJSON(t *testing.T) {
 	t.Parallel()
-	want := Path{"units", 2, "roles", 0, "mcp_env", "jira.cloud"}
+	want := Path{"units", 2, "roles", 0, "mcp_env", "tracker.cloud"}
 	raw, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)

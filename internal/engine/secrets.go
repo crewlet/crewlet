@@ -22,16 +22,10 @@ import (
 // The store goes in front of the environment: rotation updates one row, and
 // a stale exported `.env` that could shadow it would make it change nothing.
 
-// Resolve answers what a config value's ${VAR} references currently resolve
-// to, through this node's chain: the secret store, then the environment.
-// Exported for the webhook edge, which must verify with the VALUE: a literal
-// "${JIRA_WEBHOOK_SECRET}" reaching a verifier refuses every delivery.
-func (e *Engine) Resolve(value string) string { return e.resolver().Value(value) }
-
-// LookupSecret answers what ONE ${VAR} name resolves to on this node, and
-// whether anything answered: the setup screen renders "nothing has this name"
-// and "it resolved to the empty string" differently, which Resolve cannot
-// tell apart.
+// LookupSecret answers what ONE ${VAR} name resolves to on this node, through
+// the secret store and then the environment, and whether anything answered: the
+// setup screen renders "nothing has this name" and "it resolved to the empty
+// string" differently.
 func (e *Engine) LookupSecret(name string) (string, bool) { return e.resolver().LookupOK(name) }
 
 // deriveKey is a key for one purpose from this node's secrets keyring, alike on

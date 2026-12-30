@@ -22,13 +22,13 @@ import {
   AccessDraftPartsContext,
   useGatheredAccessDraft,
 } from "~/routes/settings/integrations/access/assistantDraft.ts";
-import { accessHold } from "~/routes/settings/integrations/access/logic.ts";
+import { accessHold, disconnectHold } from "~/routes/settings/integrations/access/logic.ts";
 import { agentSetupFor } from "~/routes/settings/integrations/AgentSetup.tsx";
 import { EntryMark } from "~/routes/settings/integrations/EntryMark.tsx";
 import { useIntegrations, type Model, type Tool } from "~/routes/settings/integrations/model.ts";
 
 function IntegrationAccess({ tool, model, handle }: { tool: Tool; model: Model; handle: string }) {
-  const access = useAccess(tool.entry.key);
+  const access = useAccess(tool.entry.key, model.rows.get(tool.entry.key));
   const readOnly = useOperatorManaged(access.data);
   const held = accessHold(model.managed, model.admin, readOnly);
   return (
@@ -56,7 +56,7 @@ function IntegrationAccess({ tool, model, handle }: { tool: Tool; model: Model; 
             held={held}
             readOnly={readOnly}
             onAnswer={access.adopt}
-            setupFor={agentSetupFor(tool, held, readOnly)}
+            setupFor={agentSetupFor(tool, held ?? disconnectHold(access.data), readOnly)}
             avatarOf={model.avatarOf}
             only={handle}
           />

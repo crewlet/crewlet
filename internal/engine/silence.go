@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -23,11 +24,11 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 	if _, runs := at.engine(); runs || e.backends.Fleet == nil {
 		return 0, nil
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx)
+	nodes, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true, Clocks: true})
 	if err != nil {
 		return 0, fmt.Errorf("engine: read when an engine last ran on node %s: %w", node, err)
 	}
-	return ranBefore(nodes.Positions, nodes.Clocks, node), nil
+	return ranBefore(slices.Concat(nodes.Positions, nodes.Unread), nodes.Clocks, node), nil
 }
 
 // ranBefore is how long before the newest of rows an engine last ran on node: by its row among them,
@@ -39,6 +40,9 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 //
 // A STORE'S CLOCK SET BACK BY NEARLY THE GRACE may count a node too long that died since, where the
 // newest row is another's that died before: accepted, as it takes both.
+//
+// A ROW THAT CAN'T BE READ COUNTS FROM WHEN IT WAS STORED ([coord.NodeRecords.Unread]). No engine ran there later, so its node
+// is given up late and never early: not at all while a newer build goes on failing its starts there, which writes one each time.
 func ranBefore(rows []coord.NodePositions, clocks []coord.NodeClock, node string) time.Duration {
 	newest, listened := registerKept(rows)
 	var last coord.Stored[coord.InPositions]

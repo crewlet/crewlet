@@ -1,0 +1,152 @@
+[
+  {
+    "pattern": "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+    "browser": "(?:(?:[0-9a-f]){8,8}(?:(?:(?:\\u{2d}(?:[0-9a-f]){4,4}))){3,3}\\u{2d}(?:[0-9a-f]){12,12})",
+    "fits": "11111111-2222-4333-8444-555555555555",
+    "wrong": "11111111-2222-4333-8444-55555555555"
+  },
+  {
+    "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    "browser": "(?:(?:[0-9a-f]){8,8}\\u{2d}(?:[0-9a-f]){4,4}\\u{2d}(?:[0-9a-f]){4,4}\\u{2d}(?:[0-9a-f]){4,4}\\u{2d}(?:[0-9a-f]){12,12})",
+    "fits": "57246542-96fe-1a63-e053-0824d011072a",
+    "wrong": "57246542"
+  },
+  {
+    "pattern": "[0-9]{1,20}",
+    "browser": "(?:[0-9]){1,20}",
+    "fits": "1234567890",
+    "wrong": "12a"
+  },
+  {
+    "pattern": "[A-Z0-9]{10}",
+    "browser": "(?:[0-9A-Z]){10,10}",
+    "fits": "AB12CD34EF",
+    "wrong": "ab12cd34ef"
+  },
+  {
+    "pattern": "SEARCHADS\\.[0-9A-Za-z-]{1,64}",
+    "browser": "(?:SEARCHADS\\u{2e}(?:[\\u{2d}-\\u{2d}0-9A-Za-z]){1,64})",
+    "fits": "SEARCHADS.27478e71",
+    "wrong": "SEARCHADSx27478e71"
+  },
+  {
+    "pattern": "[0-9A-Za-z-]{1,64}",
+    "browser": "(?:[\\u{2d}-\\u{2d}0-9A-Za-z]){1,64}",
+    "fits": "27478e71-3bb0",
+    "wrong": "27478e71 3bb0"
+  },
+  {
+    "pattern": "[A-Za-z0-9-]+",
+    "browser": "(?:[\\u{2d}-\\u{2d}0-9A-Za-z]){1,}",
+    "fits": "acme-shop",
+    "wrong": "acme.atlassian.net"
+  },
+  {
+    "pattern": "[^\\s@:]+@[^\\s@:]+",
+    "browser": "(?:(?:[\\u{0}-\\u{8}\\u{b}-\\u{b}\\u{e}-\\u{1f}\\u{21}-9\\u{3b}-\\u{3f}A-\\u{10ffff}]){1,}\\u{40}(?:[\\u{0}-\\u{8}\\u{b}-\\u{b}\\u{e}-\\u{1f}\\u{21}-9\\u{3b}-\\u{3f}A-\\u{10ffff}]){1,})",
+    "fits": "jo@example.com",
+    "wrong": "jo@@example.com"
+  },
+  {
+    "pattern": "[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?",
+    "browser": "(?:[0-9a-z](?:(?:(?:(?:[\\u{2d}-\\u{2d}0-9a-z]){0,18}[0-9a-z]))){0,1})",
+    "fits": "acme-1",
+    "wrong": "acme-"
+  },
+  {
+    "pattern": "[0-9a-f]{32}",
+    "browser": "(?:[0-9a-f]){32,32}",
+    "fits": "0123456789abcdef0123456789abcdef",
+    "wrong": "0123456789ABCDEF0123456789ABCDEF"
+  },
+  {
+    "pattern": "[^ @,]{1,255}",
+    "browser": "(?:[\\u{0}-\\u{1f}\\u{21}-\\u{2b}\\u{2d}-\\u{3f}A-\\u{10ffff}]){1,255}",
+    "fits": "crewlet",
+    "wrong": "crew let"
+  },
+  {
+    "pattern": "[^:, ]{1,100}",
+    "browser": "(?:[\\u{0}-\\u{1f}\\u{21}-\\u{2b}\\u{2d}-9\\u{3b}-\\u{10ffff}]){1,100}",
+    "fits": "team",
+    "wrong": "team:"
+  },
+  {
+    "pattern": "[A-Za-z0-9][A-Za-z0-9._-]*",
+    "browser": "(?:[0-9A-Za-z](?:[\\u{2d}-\\u{2e}0-9A-Z\\u{5f}-\\u{5f}a-z]){0,})",
+    "fits": "acme",
+    "wrong": "@acme"
+  },
+  {
+    "pattern": "[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?",
+    "browser": "(?:[0-9A-Za-z](?:(?:(?:(?:[\\u{2d}-\\u{2d}0-9A-Za-z]){0,}[0-9A-Za-z]))){0,1})",
+    "fits": "acme-shop",
+    "wrong": "https://example.com/acme"
+  },
+  {
+    "pattern": "[A-Za-z0-9][A-Za-z0-9-]*/(?P<repo>[A-Za-z0-9._-]+)",
+    "browser": "(?:[0-9A-Za-z](?:[\\u{2d}-\\u{2d}0-9A-Za-z]){0,}\\u{2f}(?:(?:[\\u{2d}-\\u{2e}0-9A-Z\\u{5f}-\\u{5f}a-z]){1,}))",
+    "fits": "acme/shop",
+    "wrong": "acme"
+  },
+  {
+    "pattern": "[a-z0-9]([a-z0-9_.-]{0,40}[a-z0-9])?",
+    "browser": "(?:[0-9a-z](?:(?:(?:(?:[\\u{2d}-\\u{2e}0-9\\u{5f}-\\u{5f}a-z]){0,40}[0-9a-z]))){0,1})",
+    "fits": "crewlet_bot",
+    "wrong": "Crewlet"
+  },
+  {
+    "pattern": "[a-z][a-z0-9-]{4,28}[a-z0-9]",
+    "browser": "(?:[a-z](?:[\\u{2d}-\\u{2d}0-9a-z]){4,28}[0-9a-z])",
+    "fits": "acme-prod",
+    "wrong": "Acme prod"
+  },
+  {
+    "pattern": "(roles|projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/roles|organizations/[0-9]+/roles)/[A-Za-z0-9_.]+",
+    "browser": "(?:(?:(?:roles|(?:projects\\u{2f}[a-z](?:[\\u{2d}-\\u{2d}0-9a-z]){4,28}[0-9a-z]\\u{2f}roles)|(?:organizations\\u{2f}(?:[0-9]){1,}\\u{2f}roles)))\\u{2f}(?:[\\u{2e}-\\u{2e}0-9A-Z\\u{5f}-\\u{5f}a-z]){1,})",
+    "fits": "roles/pubsub.editor",
+    "wrong": "pubsub.editor"
+  },
+  {
+    "pattern": "projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+",
+    "browser": "(?:projects\\u{2f}(?:[0-9]){1,}\\u{2f}locations\\u{2f}global\\u{2f}workloadIdentityPools\\u{2f}(?:[\\u{2d}-\\u{2d}0-9a-z]){1,}\\u{2f}providers\\u{2f}(?:[\\u{2d}-\\u{2d}0-9a-z]){1,})",
+    "fits": "projects/12/locations/global/workloadIdentityPools/crewlet/providers/engine",
+    "wrong": "projects/acme/locations/global/workloadIdentityPools/crewlet/providers/engine"
+  },
+  {
+    "pattern": "[0-9A-Za-z._-]{1,200}\\.apps\\.googleusercontent\\.com",
+    "browser": "(?:(?:[\\u{2d}-\\u{2e}0-9A-Z\\u{5f}-\\u{5f}a-z]){1,200}\\u{2e}apps\\u{2e}googleusercontent\\u{2e}com)",
+    "fits": "12-ab.apps.googleusercontent.com",
+    "wrong": "12-ab"
+  },
+  {
+    "pattern": "[0-9]{5,24}",
+    "browser": "(?:[0-9]){5,24}",
+    "fits": "12345",
+    "wrong": "1234"
+  },
+  {
+    "pattern": "act_[0-9]{1,20}",
+    "browser": "(?:act\\u{5f}(?:[0-9]){1,20})",
+    "fits": "act_123",
+    "wrong": "123"
+  },
+  {
+    "pattern": "SCW[A-Z0-9]{17}",
+    "browser": "(?:SCW(?:[0-9A-Z]){17,17})",
+    "fits": "SCWXXXXXXXXXXXXXXXXX",
+    "wrong": "SCWX"
+  },
+  {
+    "pattern": "xoxe-[A-Za-z0-9-]+",
+    "browser": "(?:xoxe\\u{2d}(?:[\\u{2d}-\\u{2d}0-9A-Za-z]){1,})",
+    "fits": "xoxe-1-abc",
+    "wrong": "xoxb-1-abc"
+  },
+  {
+    "pattern": "(?P<anchor>arn:(?P<partition>aws[a-z-]*):rolesanywhere:(?P<region>[a-z0-9-]+):(?P<account>\\d{12}):trust-anchor/[\\w-]+),(?P<provisioner>arn:[\\w:/-]+),(?P<seats>arn:[\\w:/-]+)(,(?P<atlas>arn:[\\w:/-]+))?",
+    "browser": "(?:(?:(?:arn\\u{3a}(?:(?:aws(?:[\\u{2d}-\\u{2d}a-z]){0,}))\\u{3a}rolesanywhere\\u{3a}(?:(?:[\\u{2d}-\\u{2d}0-9a-z]){1,})\\u{3a}(?:(?:[0-9]){12,12})\\u{3a}trust\\u{2d}anchor\\u{2f}(?:[\\u{2d}-\\u{2d}0-9A-Z\\u{5f}-\\u{5f}a-z]){1,}))\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))(?:(?:(?:\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))))){0,1})",
+    "fits": "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/a1,arn:aws:iam::123456789012:profile/p,arn:aws:iam::123456789012:profile/s",
+    "wrong": "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/a1"
+  }
+]

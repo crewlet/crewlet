@@ -23,6 +23,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -59,13 +60,10 @@ type AtlasRead struct {
 	Coverage []gather.Coverage `json:"coverage"`
 	Withheld int               `json:"withheld"`
 
-	// VendorTitles names each vendor the dashboard has no name for: an
-	// installed module's, by its title.
-	VendorTitles map[atlas.Vendor]string `json:"vendor_titles"`
-
-	// SourceTitles names each connection to one, by the name of a source of
-	// the kind `integration`.
-	SourceTitles map[string]string `json:"source_titles"`
+	// Connections is each connection to an installed module, by the name of a
+	// source of the kind `integration`. What its app looks like is in the
+	// `link_hosts` answer ([ModuleApp]).
+	Connections map[string]derive.Connection `json:"connections"`
 }
 
 // AtlasEntriesAnswer is one page of the atlas as a list.
@@ -212,7 +210,7 @@ func (s Sources) atlasView(ctx context.Context, what string) (atlas.View, AtlasR
 			"atlas to read", ErrUnavailable)
 	}
 	read := AtlasRead{Revision: answer.Revision, Coverage: answer.Coverage, Withheld: len(answer.Withheld),
-		VendorTitles: answer.VendorTitles, SourceTitles: answer.SourceTitles}
+		Connections: answer.Connections}
 	return atlas.For(answer.View, atlas.Reader{Admin: principal.Can(iam.GrantAdmin)}), read, nil
 }
 

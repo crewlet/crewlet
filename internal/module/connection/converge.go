@@ -59,8 +59,14 @@ type Pass struct {
 
 // Converge makes the secrets the engine makes for the connection, asks the
 // vendor whether the company's credentials work, and says what is left for a
-// person to do. An error is a look that saw nothing: it is made again.
+// person to do. An error is a look that saw nothing: it is made again. One that is the
+// vendor's silence says so in a person's words ([integration.Plain]).
 func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Finding, error) {
+	findings, err := c.converge(ctx, p)
+	return findings, c.plainly(err)
+}
+
+func (c *Connection) converge(ctx context.Context, p Pass) ([]integration.Finding, error) {
 	if !c.Made {
 		return nil, integration.ErrNotConfigured
 	}

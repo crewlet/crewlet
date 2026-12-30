@@ -14,6 +14,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
@@ -408,6 +409,60 @@ func TestAStartedNodeThatGoesSaysThatItGoes(t *testing.T) {
 				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.Reason != tc.says || entry.State != tc.state {
 					t.Errorf("the record says %+v (standing: %v), want %s and %s", entry, away, tc.says, tc.state)
 				}
+			})
+		})
+	}
+}
+
+// WHAT A NODE DOES IS ON THE RECORD FOR AS LONG AS IT HOLDS NO PRESENCE THAT SAYS SO: as it starts, as it
+// takes no work any more and once it is gone to come back. One that was stopped does nothing. How far it is
+// with where the files are is there while its engine runs, and they go through it.
+//
+// Mutation: say it of none, or only as it starts; keep what the process before it did; say it of one that
+// was stopped; say of the files that a node is anywhere with them before its engine runs, or after.
+func TestWhatANodeDoesIsOnTheRecordWhileItIsAway(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		does  string
+	}{"restarts": {restart, "seats"}, "is stopped": {stop, ""}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				f.files = filesIn(t, f.record, aStore{onBroker, memobj.New()})
+				writesAway(t.Context(), t, f.record, func() coord.NodeAway {
+					before := isAway("node-a", coord.AwayGone)
+					before.Roles = "data,mail"
+					return before
+				}())
+				says := func(when, does string, runs bool) {
+					t.Helper()
+					entry, stands := f.says(t, "node-a")
+					if !stands || entry.Roles != does {
+						t.Errorf("as it %s the record says %+v (standing: %v), want that it does %q", when, entry, stands, does)
+					}
+					if is := entry.Files; (is != nil) != runs || runs && is.Version != f.files.State().Version {
+						t.Errorf("as it %s it is said to be this far with the files: %+v; does its engine run: %v", when, is, runs)
+					}
+				}
+				f.started(t, "node-b", nil) // So that the company can do without it.
+				e := f.node(t, "node-a", "1", nil)
+				synctest.Wait()
+				says("starts", "seats", false)
+				e.takeOrders(t.Context())
+				synctest.Wait()
+				if _, err := e.FleetNodes().Order(t.Context(), "node-a", drain); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				says("takes no work", "seats", true)
+				if _, err := e.FleetNodes().Order(t.Context(), "node-a", tc.order); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				e.leaveAway(t.Context()) // As its process ends.
+				says(name, tc.does, false)
 			})
 		})
 	}

@@ -142,6 +142,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 				Seq:        targets[running.domain.Name()]}
 		}
 		shared.backups = []coord.BackupPoint{point}
+		s.publishPositions(t.Context()) // the register has this node's row too, as where a tick reads it
 		for _, running := range identity {
 			if err := trimLog(t.Context(), r, running, shared); err != nil {
 				t.Fatalf("the tick on %s: %v", running.domain.Name(), err)
@@ -438,8 +439,8 @@ func TestALogWithoutEvictionsLetsGoOfANodeEvictedOnEveryOther(t *testing.T) {
 					detail, want)
 			}
 			if want && (row.BlockedBy != string(statelog.TermApplied) ||
-				!strings.Contains(detail, "crewlet retention evict "+away+" -confirm "+away)) {
-				t.Errorf("%s: %s's trim is blocked by %q (%s), want the applied term, naming %s and how to evict it",
+				!strings.Contains(detail, "crewlet fleet remove "+away+" -confirm "+away)) {
+				t.Errorf("%s: %s's trim is blocked by %q (%s), want the applied term, naming %s and how to remove it",
 					when, name, row.BlockedBy, detail, away)
 			}
 		}

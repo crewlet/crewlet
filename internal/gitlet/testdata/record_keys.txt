@@ -867,6 +867,7 @@ statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
+statelog.PeerStands.said_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
@@ -884,7 +885,6 @@ statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
-types.WorkBackend jira
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id

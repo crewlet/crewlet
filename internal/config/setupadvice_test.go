@@ -40,8 +40,7 @@ func TestACompanyWhoseAgentsHoldNoHealthGrantIsAdvised(t *testing.T) {
 		{"the Advisor's model looks into alarms", "name: Acme\n" + setupModels +
 			"advisor:\n  model: small\nroles:\n  - name: PM\n", 0},
 		{"the Advisor has no model", "name: Acme\n" + setupModels + "roles:\n  - name: PM\n    llm: big\n", 1},
-		{"no agent seats at all", "name: Acme\nroles:\n  - name: Founder\n    kind: human\n" +
-			"    contact:\n      atlassian_account_id: acc-founder\n", 0},
+		{"no agent seats at all", "name: Acme\nroles:\n  - name: Founder\n    kind: human\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

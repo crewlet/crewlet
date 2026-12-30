@@ -22,7 +22,7 @@ interface Ring {
   readonly seq: number;
 }
 
-/** A setup form's field: the integration's kind and the requirement's field (`google_cloud`, `enabled`). */
+/** A setup form's field: the integration's kind and the requirement's field (`ssh`, `enabled`). */
 export interface Spotlight extends Ring {
   readonly kind: string;
   readonly field: string;

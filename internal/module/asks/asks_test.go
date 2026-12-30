@@ -105,6 +105,20 @@ func TestWhereAModulesPagesAreIsAskedFor(t *testing.T) {
 	}
 }
 
+// SO IS WHERE A CHAT'S MESSAGES ARE, with what its program finds out in the place of it.
+func TestWhereAChatsMessagesAreIsAskedFor(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string][]string{moduletest.Lounge: {}, moduletest.LoungeLinked(): {"<Workspace>.lounge.example.com"}} {
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := asks.Of(d).Links; !slices.Equal(got, want) {
+			t.Errorf("links to %q, want %q", got, want)
+		}
+	}
+}
+
 // WHAT GOES ON THE ATLAS IS AGREED TO, with whose it is said to be, and so is a module
 // saying which names there are the company's: an update that does so newly asks again.
 func TestWhatAModulePutsOnTheAtlasIsAskedFor(t *testing.T) {
@@ -549,6 +563,35 @@ func TestAProductIsAgreedToByItself(t *testing.T) {
 	want := []asks.Rewording{{Of: "Acme Ads: spent", Was: []string{tool}, Now: []string{"The month's bill."}}}
 	if got := reworded.Reworded(got); !reflect.DeepEqual(got, want) {
 		t.Errorf("reworded are %+v, want %+v", got, want)
+	}
+}
+
+// A PRODUCT SAYS ONLY WHAT ITS MODULE DOESN'T, since the module is connected before it.
+// Mutation: leave `beside` out of `Of` and this is red.
+func TestAProductDoesntRepeatItsModulesHosts(t *testing.T) {
+	t.Parallel()
+	got := suite(t, "hosts: [ads.suite.example.com]", "hosts: [api.suite.example.com, ads.suite.example.com]",
+		"https://ads.suite.example.com/v1/me", "https://api.suite.example.com/v1/me")
+	if ads := got.Products[1].Asks; !slices.Equal(got.Hosts, []string{"api.suite.example.com"}) ||
+		!slices.Equal(ads.Hosts, []string{"ads.suite.example.com"}) {
+		t.Errorf("the module talks to %q, and its product besides to %q", got.Hosts, ads.Hosts)
+	}
+	if more := got.Beyond(suite(t)); !more.None() {
+		t.Errorf("a product that talks to its module's host too asks for %+v more", more)
+	}
+}
+
+func TestATypedAddressIsNamedByItsField(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]string{
+		"<Site address>":          "the address you give as Site address",
+		"api.example.com":         "api.example.com",
+		"<Workspace>.example.com": "<Workspace>.example.com",
+		"<Region>.<Zone>":         "<Region>.<Zone>",
+	} {
+		if got := asks.HostSaid(host); got != want {
+			t.Errorf("%s is told as %q, want %q", host, got, want)
+		}
 	}
 }
 

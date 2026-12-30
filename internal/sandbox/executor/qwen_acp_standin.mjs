@@ -12,6 +12,8 @@
 //   QWEN_FAKE_START   the capture answering initialize, session/new and the
 //                     MCP status, in order (the bridge disconnected, then
 //                     connected)
+//   QWEN_FAKE_RELEASE the release it says at initialize that it is, the capture's
+//                     own unless set
 //   QWEN_FAKE_TURN    the capture whose turn session/prompt replays
 //   QWEN_FAKE_HOME    the home Qwen Code records sessions under
 //   QWEN_FAKE_LOG     where the stand-in writes what it saw, a JSON line each,
@@ -62,8 +64,18 @@
 //                     objects the brief's turn sends first (a cron call's, a
 //                     cron fire's); and, for a held run, at an ask, busy
 //                     "start" or "end", a cron turn of the session's own that
-//                     begins (its fire's prompt busyText) or ends, and
-//                     startTurn, a notification turn asked for there; fold,
+//                     begins (its fire's prompt busyText, and says, what its
+//                     agent says and calls before the turn ends) or ends;
+//                     startTurn, a notification turn asked for there, of a
+//                     shell where true, or of the sub-agent whose call it names
+//                     (agent), which says text once taken; gaveUp, the tasks
+//                     in their place once a refused notice is kept for good;
+//                     jobsLeft, how Qwen Code sums up the jobs still due as it
+//                     cancels a cron turn; and requests, the
+//                     requests sub-agents make there, each of agent's and with
+//                     its outcome (success where unset); wakeup,
+//                     a wakeup pending from the brief's end on, beaten as a
+//                     session hold as 0.33.1 and 0.34.0 beat one; fold,
 //                     a scheduled fire as the next prompt after the brief
 //                     comes in: its prompt, its source (cron where unset),
 //                     its time (once the minute the brief's turn ended in is
@@ -74,7 +86,8 @@
 //                     and how long that turn then says nothing (slowMs);
 //                     drain, the fire's turn draining a note a hook keeps;
 //                     brief, the fire coming in the brief's turn instead,
-//                     after its request, before its answer;
+//                     after its request, before its answer, a turn of its own
+//                     that says says as busy's does;
 //                     early, the brief replayed in a minute's first 30 s, the
 //                     minute after it no multiple of 30, its updates'
 //                     @IN<ms>@ made the ISO time that far ahead and
@@ -147,7 +160,10 @@
 //                     it, "turn" between that one's end and the prompt's answer,
 //                     once the helper has read all sent before, and "usage"
 //                     before context_usage is answered, which it asks past the
-//                     turn and before it waits
+//                     turn and before it waits. One with a turn is none of
+//                     memory's: a cron turn of the session's own begins there
+//                     (turn "cron", its says as busy's), or a shell's notice
+//                     asks for one ("shell")
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -156,8 +172,12 @@
 // for (acp-notice-refused.jsonl). A prompt after the brief's is a turn of its
 // own, its request started under the prompt's id and answered with one reply; a
 // task's cancel is answered as 0.28.4 answers one, and a turn telling of it
-// follows, its request answered with words of its own. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
-// build VM (acp-notice-refused.jsonl): asked again under the same turn id
+// follows, its request answered with words of its own. A session/cancel ends the
+// brief's turn under way, and a cron turn of the session's own with its request, the
+// jobs still due summed up in the agent's frame (jobsLeft, the words) and the session
+// then beaten at rest (measured on 0.28.4 and 0.34.0). A NOTICE'S TURN
+// REFUSED is handled as 0.28.4 handled one on the build VM
+// (acp-notice-refused.jsonl): asked again under the same turn id
 // after the capture's gaps between its refused asks, then retained with the
 // capture's message, its hold beaten on, until a prompt's turn ends, when it
 // is asked anew before that prompt is answered.
@@ -214,6 +234,9 @@ function answersTo(capture, method) {
   return capture.filter((m) => m.dir === "in-resp" && ids.has(m.id))
 }
 const sessionOf = (capture) => answersTo(capture, "session/new")[0]?.result?.sessionId ?? ""
+// released is a captured answer to initialize, of the release the test has it be.
+const released = (captured) => env.QWEN_FAKE_RELEASE === undefined ? captured : { ...captured,
+  result: { ...captured.result, agentInfo: { ...captured.result.agentInfo, version: env.QWEN_FAKE_RELEASE } } }
 
 let session = ""
 // handed is how many drains have handed notes; count reads a variable that
@@ -240,6 +263,8 @@ const models = JSON.parse(env.QWEN_FAKE_MODELS ?? "null")
 const fakeClockMs = Number(env.QWEN_FAKE_CLOCK_MS)
 const scheduleNow = Number.isSafeInteger(fakeClockMs) && fakeClockMs > 0 ? () => fakeClockMs : () => Date.now()
 let taskAsks = 0
+// gaveUp is whether it said it keeps a notice whose turn was refused for good.
+let gaveUp = false
 // beating is set once the helper asked for the heartbeat, seq its last beat's;
 // prompts counts the session's prompts, deferred the notification turns
 // refused, briefEnded when the brief's turn ended.
@@ -332,6 +357,35 @@ const subagentRequest = refusedCapture.filter((m) => m.dir === "in-note" &&
   m.params?.update?._meta?.executionLifecycle?.subagentId).map((m) => m.params.update)
 let cancelled = null
 const cancelArrived = new Promise((resolve) => (cancelled = resolve))
+// cron is the cron turn of the session's own under way, null for none: its prompt's id,
+// and whether its request has started. promptCut says a cancel came with the brief's turn
+// under way (briefing).
+let cron = null
+let briefing = false
+let promptCut = false
+
+// cronBegins begins a cron turn by its fire's prompt; where says is given, its request
+// starts, and its agent says that and calls a tool.
+function cronBegins(text, says, source = "cron") {
+  cron = { id: `${session}########cron${Date.now()}`, asked: false }
+  update({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { source } })
+  if (!says) return
+  cron.asked = true
+  request(cron.id, "started")
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: says } })
+  update({ sessionUpdate: "tool_call", toolCallId: "call-" + cron.id, status: "pending", rawInput: {}, _meta: { toolName: "run_shell_command" } })
+}
+
+// cronCut ends the cron turn under way as a cancel does, its request cancelled, saying
+// which jobs are left (jobsLeft).
+function cronCut() {
+  if (!cron.asked) request(cron.id, "started")
+  if (background?.jobsLeft) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: background.jobsLeft } })
+  request(cron.id, "ended", "cancelled")
+  cron = null
+  busy = false
+  beat()
+}
 
 function send(message) { process.stdout.write(JSON.stringify(message) + "\n") }
 function emit(m, from) { process.stdout.write(replace(JSON.stringify(strip(m)), from) + "\n") }
@@ -405,6 +459,7 @@ async function replay(promptID) {
       usage()
     }
   }
+  briefing = true
   const between = memorySteps("agent")
   const last = turn.findLast((m) => m.params?.update?._meta?.executionLifecycle?.phase === "started")
   for (const m of turn.slice(opened + 1)) {
@@ -453,13 +508,18 @@ async function replay(promptID) {
       await cancelArrived
     } else if (m.dir === "in-resp" && m.id === promptCaptured) {
       if (!env.QWEN_FAKE_SEED_LATE) seed(from)
-      if (background?.fold?.brief) await foldTurn(background.fold)
+      if (background?.fold?.brief) {
+        await foldTurn(background.fold)
+        await ask("standin/read", {}) // refused in its turn, so a cancel the fire met at once cuts the brief
+      }
       if (owedReply) reply()
       owedReply = false
+      briefing = false
       briefEnded = Date.now()
       if (memorySteps("turn").length > 0) await ask("standin/read", {}) // refused in its turn, so all before it is read
       for (const step of memorySteps("turn")) memoryStep(step)
-      answer(promptID, m, from)
+      answer(promptID, promptCut ? { ...m, result: { ...m.result, stopReason: "cancelled" } } : m, from)
+      if (background?.wakeup) beat()
       memory()
       return
     }
@@ -530,6 +590,12 @@ function extracted(which) {
 
 // memoryStep takes one step.
 function memoryStep(step) {
+  if (step.turn) {
+    log({ memory: step.turn })
+    if (step.turn === "shell") notify(`${session}########late`, { kind: "shell", taskId: "bg_late0000", status: "completed" }, "Shell command completed.")
+    else cronBegins("CRONMARK late", step.says)
+    return
+  }
   if (step.record || step.ended || step.failed) {
     const model = (counted[step.model ?? "stub-model"] ??= { api: { totalRequests: 0, totalErrors: 0 } })
     model.api.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
@@ -569,6 +635,7 @@ const usage = () =>
 // helper asked for it, in one write after before, where given.
 function beat(before) {
   const holds = [...(busy ? [{ category: "session", id: "session:active-turn" }] : []),
+    ...(background?.wakeup && briefEnded > 0 ? [{ category: "session", id: "loop-wakeup" }] : []),
     ...[...notices].map((id) => ({ category: "notification", id }))]
   const lines = before === undefined ? [] : [JSON.stringify(before)]
   if (beating) log({ beat: holds, at: Date.now() })
@@ -591,6 +658,7 @@ async function notify(turnId, about, text, shown = true, work = undefined) {
     if (told.m.result?.accepted !== false) break
     if (tries === retryGaps.length) {
       update(retained)
+      gaveUp = true
       deferred.push(() => notify(turnId + "-again", about, text, false, work))
       return
     }
@@ -677,12 +745,12 @@ function recordPrompt(text) {
   fs.appendFileSync(chatFile(), JSON.stringify({ ...plain, sessionId: session, message: { role: "user", parts: [{ text }] } }) + "\n")
 }
 
-// request tells a request of the main agent's for promptId starting or ending,
-// as 0.28.4 tells one (acp-note.jsonl).
-const request = (promptId, phase) => send(dated({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
+// request tells a request of the main agent's for promptId starting or ending, or of
+// the sub-agent agent's where given, as 0.28.4 tells one (acp-note.jsonl).
+const request = (promptId, phase, outcome = "success", agent = undefined) => send(dated({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
   update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" },
     _meta: { executionLifecycle: { v: 1, kind: "request", executionId: "exec-" + promptId, sessionId: session, promptId,
-      model: "stub-model", phase, ...(phase === "ended" ? { durationMs: 1, outcome: "success" } : {}) } } } } }))
+      subagentId: agent, model: "stub-model", phase, ...(phase === "ended" ? { durationMs: 1, outcome } : {}) } } } } }))
 
 // cross is a sub-agent's end crossing a prompt's write: its display chunk and
 // its turn's ask as the prompt comes, its turn run where taken and, refused,
@@ -721,7 +789,8 @@ async function fire(fold) {
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const at = fold.atMs !== undefined ? briefEnded + fold.atMs : Math.floor(briefEnded / 60_000) * 60_000 + 60_100
   while (Date.now() < at) await pause(50)
-  update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: fold.prompt }, _meta: { source: fold.source ?? "cron" } })
+  if (fold.brief) cronBegins(fold.prompt, fold.says, fold.source)
+  else update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: fold.prompt }, _meta: { source: fold.source ?? "cron" } })
   if (fold.slowMs) await pause(fold.slowMs)
 }
 
@@ -744,15 +813,30 @@ async function tasks(id) {
   if (due && now.busy === "start") {
     busy = true
     beat()
-    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: now.busyText ?? "CRONMARK busy" }, _meta: { source: "cron" } })
+    cronBegins(now.busyText ?? "CRONMARK busy", now.says)
   }
   if (due && now.busy === "end") {
+    if (cron?.asked) request(cron.id, "ended")
+    cron = null
     busy = false
     beat()
   }
-  if (due && now.startTurn) notify(`${session}########busy${taskAsks}`, { kind: "shell", taskId: "bg_busy0000", status: "completed" },
+  for (const [i, { agent, outcome }] of (due ? now.requests ?? [] : []).entries()) {
+    const id = `${session}#${agent}#${taskAsks}-${i}`
+    request(id, "started", undefined, agent)
+    request(id, "ended", outcome, agent)
+  }
+  if (due && now.startTurn?.agent) notify(`${session}########notification${taskAsks}`, { kind: "agent", toolUseId: now.startTurn.agent,
+    taskId: "general-purpose-" + now.startTurn.agent, status: "completed" }, "Background agent completed.", true, (turnId) => {
+    request(turnId, "started")
+    notice({ kind: "agent", toolUseId: now.startTurn.agent, status: "completed" }, now.startTurn.text, "background_notification_response")
+    request(turnId, "ended")
+    usage()
+    return "end_turn"
+  })
+  else if (due && now.startTurn) notify(`${session}########busy${taskAsks}`, { kind: "shell", taskId: "bg_busy0000", status: "completed" },
     "Shell command completed.")
-  send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks.map(started) } })
+  send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: (gaveUp && now.gaveUp || now.tasks).map(started) } })
   for (const [i, t] of (due ? now.turns ?? [] : []).entries()) {
     const turnId = `${session}########notification${taskAsks}-${i}`
     const about = { kind: t.toolUseId ? "agent" : "shell", toolUseId: t.toolUseId, status: "completed",
@@ -807,7 +891,7 @@ process.stdin.on("data", (chunk) => {
     }
     switch (m.method) {
       case "initialize":
-        answer(m.id, answersTo(start, "initialize")[0], "")
+        answer(m.id, released(answersTo(start, "initialize")[0]), "")
         if (m.params?._meta?.["qwen.daemon.activeWorkHeartbeat"]) {
           log({ heartbeat: m.params._meta["qwen.daemon.activeWorkHeartbeat"] })
           beating = true
@@ -881,6 +965,8 @@ process.stdin.on("data", (chunk) => {
       }
       case "session/cancel":
         cancelled()
+        promptCut = briefing
+        if (cron !== null) cronCut()
         break
       default:
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } })

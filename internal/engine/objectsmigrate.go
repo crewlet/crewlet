@@ -11,9 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/nodebudget"
-	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
-	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/migrate"
@@ -104,7 +101,7 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 			"backend; the files move to an S3-compatible bucket (backend: s3)",
 			objects.BackendOrDefault())
 	}
-	report := ObjectMigrationReport{From: e.backends.objectsIdentity, To: objects.Identity(), Final: req.Final}
+	report := ObjectMigrationReport{From: e.backends.objectsIn(), To: objects.Identity(), Final: req.Final}
 	if report.From == report.To {
 		return report, migrationRefused("the fleet's files are already in %s", report.To)
 	}
@@ -120,8 +117,13 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.StoreObjects,
 	refs collect.References, report ObjectMigrationReport) (ObjectMigrationReport, error) {
 
-	if err := e.objectsFit(objects); err != nil {
-		return report, err
+	if len(e.backends.Objects.Record().Named()) > 1 {
+		// A PASS READS THE STORE THAT NEW FILES GO INTO, and some may be in the other.
+		return report, migrationRefused("the company's files are on their way from one object store to another already. " +
+			"Wait until the fleet's record names one store alone, and run this again")
+	}
+	if err := e.memoryHolds(objects); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrMigrationRefused, err)
 	}
 	if final {
 		if err := e.fenced(ctx); err != nil {
@@ -184,7 +186,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 			"it could not apply), so an object the pass did not see may be named; upgrade " +
 			"the node that cannot apply it and run this again")
 	}
-	if err := e.backends.Fleet.MoveObjectBackend(ctx, report.From, report.To); err != nil {
+	if err := pointObjects(ctx, e.backends.Fleet, report.From, objects); err != nil {
 		return report, fmt.Errorf("engine: move the fleet's object store record to %s: %w", report.To, err)
 	}
 	report.Moved = true
@@ -211,7 +213,7 @@ func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) 
 	if err := e.stillStoring(ctx); err != nil {
 		return err
 	}
-	if s, ok := e.backends.Objects.(sealer); ok {
+	if s, ok := e.backends.Objects.Kept().In.Backend.(sealer); ok {
 		if err := s.Seal(ctx); err != nil {
 			return fmt.Errorf("engine: seal the fleet's object bucket before the move: %w", err)
 		}
@@ -231,17 +233,18 @@ func (e *Engine) stillStoring(ctx context.Context) error {
 	if len(nodes) > 0 {
 		return migrationRefused("these nodes may still publish records naming objects, since "+
 			"each holds an admission: %s. Restart each in maintenance mode, and it withdraws its "+
-			"own. One that is gone for good is retired (`crewlet retention retire`)", words.And(nodes))
+			"own. Have the fleet do without one that is gone for good (`crewlet fleet remove`)", words.And(nodes))
 	}
 	return e.stillTaking(ctx)
 }
 
 // publishing is the nodes that may be publishing, in node order: each that holds an
-// admission, but for one that somebody retired and that nothing was heard of since. That
-// goes by its positions row, which a node with an admission writes for as long as it runs,
-// and by its presence, which one that comes back has before.
+// admission, but for one that was removed and that nothing was heard of since. That goes by
+// its positions row, which a node with an admission writes for as long as it runs, whether or not
+// it can be read here, and by its presence, which one that joined unasked has before.
 func (e *Engine) publishing(ctx context.Context) ([]string, error) {
-	records, err := e.backends.Fleet.NodeRecords(ctx)
+	records, err := e.backends.Fleet.NodeRecords(ctx,
+		coord.NodeRecordsRead{Positions: true, Unread: true, Admissions: true, Removals: true})
 	if err != nil {
 		return nil, err
 	}
@@ -249,21 +252,21 @@ func (e *Engine) publishing(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	gone, rows := map[string]coord.NodeRetirement{}, map[string]coord.Stored[coord.InPositions]{}
-	for _, r := range records.Retirements {
-		gone[r.NodeID] = r
+	gone, rows := map[string]coord.NodeRemoval{}, map[string]coord.Stored[coord.InPositions]{}
+	for _, r := range records.Removals {
+		gone[r.Node] = r
 	}
 	for _, lease := range live {
 		if node, ok := coord.ClassNode.Name(lease.Resource); ok {
 			delete(gone, node)
 		}
 	}
-	for _, row := range records.Positions {
+	for _, row := range slices.Concat(records.Positions, records.Unread) {
 		rows[row.NodeID] = row.StoredAt
 	}
 	var nodes []string
 	for _, a := range records.Admissions {
-		if r, retired := gone[a.NodeID]; !retired || !r.Stands(a.StoredAt) || !r.Stands(rows[a.NodeID]) {
+		if r := gone[a.NodeID]; !r.Gone(a.StoredAt) || !r.Gone(rows[a.NodeID]) {
 			nodes = append(nodes, a.NodeID)
 		}
 	}
@@ -319,48 +322,6 @@ func (e *Engine) stillTaking(ctx context.Context) error {
 	return migrationRefused("these nodes still run seats, or are stopping and still keep what their runs "+
 		"left, so each may store an object the pass does not copy: %s. Restart each in maintenance mode, "+
 		"let any that is stopping end, and run this again", words.And(slices.Sorted(maps.Keys(nodes))))
-}
-
-// objectsFit refuses a move to objects that this node could not keep its
-// floors through: its lines sized on the memory it read as it booted, as it
-// sizes them then, its work the pass's ([Engine.migrationBudget]), held to
-// the floors it is refused at then ([Engine.floorsOn]), before a byte is
-// copied. A node that sized no lines (its memory unread) is held to none, as
-// it was at boot.
-func (e *Engine) objectsFit(objects config.StoreObjects) error {
-	sized := e.boxMemory.Load()
-	if sized == nil {
-		return nil
-	}
-	budget := e.migrationBudget(objects)
-	m := nodememory.Memory{Bytes: sized.memory, From: sized.from}
-	if err := e.floorsOn(e.boot, budget, m, sized.gitlet); err != nil {
-		return fmt.Errorf("%w: this node's memory cannot keep its floors while it copies its files to %s, "+
-			"holding that store's buffers beside its own store's: %w", ErrMigrationRefused,
-			objects.Identity(), err)
-	}
-	return nil
-}
-
-// migrationBudget is this node's work through a pass to objects and once it
-// restarts on them, each term at the larger of the two: its own
-// ([Engine.budgetNode]) with the target's buffers beside its store's
-// ([nodeshape.ObjectBuffers]), since the pass reads through the one and writes through
-// the other, and a seal and its restores where either store is a bucket
-// ([executor.NodeWork.Archives]), since a node running seats seals there. No line
-// for its agents' email, its modules' programs or Ask Crewlet's box, without which it
-// starts ([Engine.holdCompanyWork]).
-// Neither the pass nor the moved node holds a term this leaves out, whatever
-// the figures: a check passed here is never refused at the restart, after
-// the final pass has sealed the old store.
-func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
-	budget := e.budgetNode(e.boot)
-	moved := *e.boot
-	moved.Store.Objects = objects
-	budget.Work.ObjectBuffers += nodeshape.ObjectBuffers(objects)
-	budget.Work.Archives = budget.Work.Archives || nodeshape.Work(e.profile, &moved).Archives
-	budget.Programs, budget.Assistant, budget.Email = false, false, 0
-	return budget
 }
 
 // migrationReferences is every declared table this node's estate holds, the

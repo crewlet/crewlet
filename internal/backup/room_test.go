@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +264,45 @@ func TestAStreamIsWeighedAsItsLastSnapshotShrank(t *testing.T) {
 	if _, err := s.Take(t.Context(), filepath.Join(root, "fourth")); err != nil {
 		t.Errorf("a backup with exactly the room its files and stream need was refused: %v", err)
 	}
+}
+
+// A BUCKET THAT THE FILES HAVE LEFT IS IN NO BACKUP. Each file is copied by itself then, from wherever it is, and a
+// restore would bring the bucket back for nobody: it takes its whole reservation of the broker, and a sealed one refuses
+// the files that are put into it. Nor does a backup wait for the room that it took in the last.
+//
+// Mutations: copy it all the same; leave it out while every file is in it; weigh it.
+func TestABucketThatTheFilesHaveLeftIsInNoBackup(t *testing.T) {
+	t.Parallel()
+	db, nc := openStore(t), embeddedNATS(t)
+	trackerLog(t, nc)
+	appendBarriers(t, nc, 2)
+	seedStream(t, nc, "OBJ_files", "objects.>", 200)
+	ridden, free := "OBJ_files", plenty
+	files, _ := filesStore(t)
+	s, _ := roomy(t, db, nc, &backup.Objects{Open: files.Open, Bucket: "OBJ_files",
+		Stream: func() (string, func(context.Context) error) { return rides(ridden)() }}, false, func() int64 { return free })
+	root := t.TempDir()
+	has := func(name string, want ...string) (bytes int64) {
+		t.Helper()
+		manifest, err := s.Take(t.Context(), filepath.Join(root, name))
+		if err != nil {
+			t.Fatalf("the %s backup: %v", name, err)
+		}
+		var streams []string
+		for _, a := range manifest.Streams {
+			if streams = append(streams, a.Name); a.Name != "OBJ_files" {
+				bytes += a.Bytes
+			}
+		}
+		if !slices.Equal(streams, want) {
+			t.Errorf("the %s backup has %v, want %v", name, streams, want)
+		}
+		return bytes
+	}
+
+	others := has("first", trackerLogStream, "OBJ_files")
+	ridden, free = "", filesOf(t, db)+others
+	has("second", trackerLogStream)
 }
 
 // ONLY THE FILES A BACKUP CANNOT LINK FROM THE LAST ONE ARE WEIGHED (`s3`), each

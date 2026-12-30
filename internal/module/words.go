@@ -79,7 +79,7 @@ func (a at) words(limit int, half half) vendortext.Text {
 		return nil
 	}
 	for _, p := range out {
-		for _, s := range []string{p.Text, p.URL} {
+		for _, s := range append([]string{p.Text, p.URL}, p.UI...) {
 			t, err := parseTemplate(s)
 			if err != nil {
 				a.fail("%s", err)
@@ -125,6 +125,11 @@ func Words(text vendortext.Text, value func(place string, link bool) (string, bo
 	out := slices.Clone(text)
 	for i := range out {
 		out[i].Text, _ = fill(out[i].Text, false)
+		// A NAME TO GIVE AT THE VENDOR HOLDS PLACES TOO: "Name it **crewlet-{agent.handle}**".
+		out[i].UI = slices.Clone(out[i].UI)
+		for at := range out[i].UI {
+			out[i].UI[at], _ = fill(out[i].UI[at], false)
+		}
 		var whole bool
 		if out[i].URL, whole = fill(out[i].URL, true); !whole {
 			out[i].URL = ""

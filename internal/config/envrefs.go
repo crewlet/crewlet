@@ -35,8 +35,8 @@ type Reference struct {
 // named, ordered by path and then by name.
 //
 // A name appears once per field that references it, which is the whole point:
-// one credential routinely has several readers — `integrations.jira.token`
-// and `mcp_servers[].env.JIRA_API_TOKEN` are two pointers at one row —
+// one credential routinely has several readers — `providers.llm.main.api_key`
+// and `mcp_servers[].env.OPENAI_API_KEY` are two pointers at one row —
 // and an operator about to delete that row needs to see both.
 //
 // Paths are meaningful for a decoded [Company], which is the shape every
@@ -53,6 +53,21 @@ func References(payload any) []Reference {
 	slices.SortFunc(out, func(a, b Reference) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Name, b.Name))
 	})
+	return out
+}
+
+// ReadBy is, for each of names that refs hold, the paths that read it: one that nothing reads is absent.
+func ReadBy(refs []Reference, names []string) map[string][]string {
+	asked := make(map[string]bool, len(names))
+	for _, name := range names {
+		asked[name] = true
+	}
+	out := map[string][]string{}
+	for _, ref := range refs {
+		if asked[ref.Name] {
+			out[ref.Name] = append(out[ref.Name], ref.Path)
+		}
+	}
 	return out
 }
 

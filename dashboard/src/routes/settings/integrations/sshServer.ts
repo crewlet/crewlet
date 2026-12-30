@@ -140,7 +140,7 @@ export function serverBody(
 
 /**
  * Why a server cannot be removed, or undefined: the engine refuses it while
- * an agent names it, whether that agent's access is on or off.
+ * an agent that is on names it.
  */
 export function removeHeld(host: SetupSSHServer): string | undefined {
   if (host.granted_to.length === 0) return undefined;

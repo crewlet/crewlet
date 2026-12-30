@@ -32,8 +32,8 @@ var statedIn = []stated{
 		"object store's buffers", "answers in flight", "page cache"}},
 	{"concepts/object-store.md", "- **A read takes memory only as fast", "- **Credentials** are", []string{
 		"object store's buffers"}},
-	{"concepts/object-store.md", "Every pass first checks that the node keeps its memory floors", "3. **Restart every node",
-		[]string{"object store's buffers"}},
+	{"concepts/object-store.md", "1. **Every node that runs opens the new store.**", "2. **New files go there**", []string{
+		"object store's buffers"}},
 	{"concepts/code-sandbox.md", "**Every store rebuild of a process shares another room**", "### A running job's session, saved as it works", []string{
 		"stores' rebuilds"}},
 	{"guides/deployment.md", "so a node hosting boxes keeps a line of its memory for its", "Set `GOMEMLIMIT` yourself",

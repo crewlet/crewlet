@@ -30,14 +30,17 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		"PUT /config/mcp-servers/{name}": "#/settings/mcp-tools",
 		"PATCH /config":                  "#/settings/config/revisions",
 
-		"PATCH /fleet/settings":            "#/settings/nodes",
-		"PATCH /fleet/settings/{node}":     "#/settings/nodes/node-b/settings",
-		"POST /fleet/settings/{node}/keep": "#/settings/nodes/node-b/settings",
-		"POST /fleet/restart/{node}":       "#/settings/nodes/node-b",
-		"POST /fleet/broker/remove/{node}": "#/settings/nodes",
+		"PATCH /fleet/settings":                 "#/settings/nodes",
+		"PATCH /fleet/settings/{node}":          "#/settings/nodes/node-b/settings",
+		"POST /fleet/settings/{node}/keep":      "#/settings/nodes/node-b/settings",
+		"POST /fleet/restart/{node}":            "#/settings/nodes/node-b",
+		"POST /fleet/remove/{node}":             "#/settings/nodes",
+		"POST /fleet/readmit/{node}":            "#/settings/nodes",
+		"POST /objects/give-up":                 "#/settings/nodes",
+		"POST /fleet/broker/remove-peer/{peer}": "#/settings/nodes",
 	} {
 		link := catalog.ScreenOf(generic, map[string]any{"route": route,
-			"path": map[string]any{"id": "release", "name": "sentry", "node": "node-b"}})
+			"path": map[string]any{"id": "release", "name": "sentry", "node": "node-b", "peer": "9iReXzcw"}})
 		if link == nil || link.Href != want {
 			t.Errorf("%s shows on %+v, want %s", route, link, want)
 		}
@@ -45,8 +48,7 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 }
 
 // ONE AGENT'S ACCESS SHOWS ON ITS OWN ROW of the integration's Agents tab:
-// set_seat_access's change, by the integration its lane belongs to (Jira is
-// Atlassian's), and a setup plan's step for a waiting agent, named by the
+// set_seat_access's change, and a setup plan's step for a waiting agent, named by the
 // agent. A connection to a module is its own integration, however its name is
 // written. Mutation: point either at the bare Agents tab, or take the lane as
 // the page's key, and this fails.
@@ -54,9 +56,7 @@ func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
 	t.Parallel()
 	tool, _ := catalog.Lookup("set_seat_access")
 	for lane, want := range map[string]string{
-		"github": "#/company/integrations/github?seat=release&tab=agents",
-		"jira":   "#/company/integrations/atlassian?seat=release&tab=agents",
-
+		"github":    "#/company/integrations/github?seat=release&tab=agents",
 		"SSH":       "#/company/integrations/ssh?seat=release&tab=agents",
 		"Stripe EU": "#/company/integrations/stripe_eu?seat=release&tab=agents",
 	} {

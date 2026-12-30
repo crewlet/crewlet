@@ -99,8 +99,8 @@ const (
 
 	// SkipRecent — the newest local snapshot is younger than the interval
 	// AND names every domain this node runs at the generation it stands
-	// at. One that does not is refused wholesale by every joiner, whatever
-	// its age, so the node takes a complete one and logs
+	// at, AND every log goes on from it. One that does not is refused
+	// wholesale by every joiner, whatever its age, so the node takes a complete one and logs
 	// `statelog_snapshot_recent_but_short`.
 	SkipRecent SkipReason = "recent"
 
@@ -119,6 +119,16 @@ const (
 	// [SkipAheadOfLog] because once a restored log is written past the
 	// checkpoint the end looks ordinary and the caught-up term is true.
 	SkipLogDiverged SkipReason = "log_diverged"
+
+	// SkipReadBefore — this node had read more of a log than its rows and the log now
+	// hold ([ErrReadBefore]). Its newest snapshot may be the one copy of that, and a take
+	// would rotate it away.
+	SkipReadBefore SkipReason = "read_before"
+
+	// SkipUnjudged — this node's rows came with a peer's snapshot, and what it had read before
+	// isn't held against them yet ([Health.Unjudged]). A copy of them says that this node had read
+	// as far as the donor, and the newest word counts, so its next start would ask about nothing.
+	SkipUnjudged SkipReason = "unjudged"
 
 	// SkipGenerationPassed — a peer re-anchored a log past this node's rows
 	// ([ErrGenerationPassed]). Nobody can adopt a copy of them, and it would take
@@ -142,8 +152,8 @@ const (
 // SkipReasons are every reason, so an operator surface can enumerate them.
 var SkipReasons = []SkipReason{
 	SkipLagging, SkipUnhydrated, SkipSoleNode,
-	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged,
-	SkipGenerationPassed, SkipRecreated, SkipFailed,
+	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged, SkipReadBefore,
+	SkipUnjudged, SkipGenerationPassed, SkipRecreated, SkipFailed,
 }
 
 // Valid reports whether a skip reason off the wire is one this build knows.
@@ -181,6 +191,10 @@ type DomainPosition struct {
 	// NewestStoredAt is the newest broker instant the rows consumed up to Seq, zero
 	// where the file does not know ([Checkpoint.NewestAt]).
 	NewestStoredAt time.Time `json:"newest_stored_at,omitzero"`
+
+	// Holds is the newest record the rows hold, at Seq or below it where only reads' barriers came after, zero
+	// where they name none ([FileCursor.Holds]).
+	Holds ConsumedRecord `json:"holds,omitzero"`
 
 	// RecordFields names the versioned fields of the records the rows were
 	// APPLIED from, as the copy's checkpoint row records them ([FileCursor]).
@@ -247,6 +261,10 @@ type Registered struct {
 	// gate reads.
 	Health func() Health
 
+	// Known is what this process knows by itself of how the rows stand on the log, asking
+	// nobody ([Runner.KnownHealth]): a take asks it once more after the copy. Nil is Health.
+	Known func() Health
+
 	// No creation instant: a manifest names the one the copied FILE's
 	// checkpoint was committed under ([CursorsInFile]); the donor's live
 	// handle describes another stream once one is recreated.
@@ -303,6 +321,10 @@ type SnapshotDeps struct {
 	// Asked reports whether a peer needs more than the newest local snapshot covers
 	// ([DonorDeps.Short]), which is then too old whatever its age. Nil is never.
 	Asked func(newest Manifest) bool
+
+	// Left names the logs that no longer go on from the newest local snapshot, which is then
+	// too old whatever its age ([DonorDeps.Left]). Nil is never.
+	Left func(ctx context.Context, newest Manifest) []string
 
 	// Logger is where this writes. Nil is the package's own component
 	// logger, never silence (see loggerOr).
@@ -389,7 +411,8 @@ func (s *Snapshotter) Take(ctx context.Context) (Manifest, error) {
 
 // take is [Snapshotter.Take], a closed estate still its error.
 func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
-	if err := s.gate(ctx); err != nil {
+	stood, err := s.gate(ctx)
+	if err != nil {
 		// Returned, not logged: the caller retries while the reason holds
 		// and reports only a change, so a line here would repeat every
 		// retry on `sole_node`, a healthy single node's steady state. One
@@ -398,7 +421,7 @@ func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 	}
 
 	taken := s.now().UTC()
-	if err := os.MkdirAll(s.deps.Dir, 0o700); err != nil {
+	if err = os.MkdirAll(s.deps.Dir, 0o700); err != nil {
 		return Manifest{}, fmt.Errorf("statelog: create %s: %w", s.deps.Dir, err)
 	}
 	// Written under a part name, since its final name carries the position
@@ -406,7 +429,7 @@ func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 	// part file is debris, sidecars included: a stale -wal beside a fresh
 	// copy is applied to it on the next open.
 	part := filepath.Join(s.deps.Dir, snapshotPartName)
-	if err := store.RemoveCopy(part); err != nil {
+	if err = store.RemoveCopy(part); err != nil {
 		return Manifest{}, fmt.Errorf("statelog: clear the previous attempt: %w", err)
 	}
 	discard := func() { _ = store.RemoveCopy(part) }
@@ -430,7 +453,7 @@ func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 	// Positions come from the copy, never the live node: a recipient refuses
 	// a manifest the file's checkpoint disagrees with, and the applier
 	// commits while the copy is taken. The backup manifest reads the same.
-	positions, err := s.positionsIn(ctx, part)
+	positions, err := s.positionsIn(ctx, part, stood)
 	if err != nil {
 		discard()
 		return Manifest{}, err
@@ -440,6 +463,20 @@ func (s *Snapshotter) take(ctx context.Context) (Manifest, error) {
 	if err = store.QuiesceCopy(ctx, part); err != nil {
 		discard()
 		return Manifest{}, err
+	}
+
+	// ONCE MORE, SINCE THE ROWS CAN HAVE BEEN REPLACED after the gate and before the copy.
+	// By what this process knows, which is enough: rows that no heartbeat has judged say so,
+	// and one that has judged them left its findings. A log that is silent holds up no copy.
+	for _, reg := range s.deps.Domains {
+		known := reg.Health
+		if reg.Known != nil {
+			known = reg.Known
+		}
+		if err = onItsLog(reg.Domain.Name(), known()); err != nil {
+			discard()
+			return Manifest{}, err
+		}
 	}
 
 	// The checksum covers the scrubbed bytes, the file actually sent.
@@ -504,15 +541,16 @@ const snapshotPartName = "snapshot.part.db"
 //
 // A domain with no checkpoint row in the file is at the ZERO position, as the
 // recipient reads it too, so a domain whose log is still empty does not leave
-// every snapshot unadoptable until its first record.
-func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]DomainPosition, error) {
+// every snapshot unadoptable until its first record. stood is what
+// [Snapshotter.gate] read.
+func (s *Snapshotter) positionsIn(ctx context.Context, path string, stood map[string]Health) (map[string]DomainPosition, error) {
 	cursors, err := CursorsInFile(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read the positions the copy keeps: %w", err)
 	}
 	positions := make(map[string]DomainPosition, len(s.deps.Domains))
 	for _, reg := range s.deps.Domains {
-		h := reg.Health()
+		h := stood[reg.Domain.Name()]
 		spec := reg.Spec
 		// Every checkpoint field comes out of the file, the identity and
 		// applied fields included: an identity from the live registration
@@ -529,9 +567,10 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 
 			CheckpointStoredAt: at.StoredAt,
 			NewestStoredAt:     at.NewestAt,
+			Holds:              at.Holds,
 		}
-		// The stream's bounds are advisory, from live health because the
-		// file cannot know them.
+		// The stream's bounds are advisory, from what the gate read because
+		// the file cannot know them.
 		if h.FirstSeq != nil {
 			pos.FirstSeqAtTake = *h.FirstSeq
 		}
@@ -543,72 +582,103 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 	return positions, nil
 }
 
-// gate is the preconditions of a take, cheapest first.
-func (s *Snapshotter) gate(ctx context.Context) error {
+// saysWhatItRead refuses a copy whose manifest would end the question of what this node had read of name.
+func saysWhatItRead(name string, h Health) error {
+	switch {
+	case h.ReadBefore:
+		return &ErrSkipped{Reason: SkipReadBefore, Detail: fmt.Sprintf(
+			"this node had read more of %s than its rows and the log now hold, and its newest "+
+				"snapshot may be the one copy of that, which a new one would replace", name)}
+	case h.Unjudged:
+		return &ErrSkipped{Reason: SkipUnjudged, Detail: fmt.Sprintf(
+			"this node's rows of %s came with a peer's snapshot, and a heartbeat hasn't held yet against them what "+
+				"this node had read before, which a copy of them would hide", name)}
+	}
+	return nil
+}
+
+// onItsLog refuses a copy of rows that name's log doesn't go on from, or that would end the
+// question of what this node had read of it.
+func onItsLog(name string, h Health) error {
+	// Before the caught-up terms, which a checkpoint past the log's
+	// end passes: lag is clamped at zero.
+	if h.AheadOfLog() {
+		return &ErrSkipped{Reason: SkipAheadOfLog, Detail: fmt.Sprintf(
+			"this node's %s checkpoint is at %d and the log ends at %d, so "+
+				"its rows are keyed to a sequence space this stream no "+
+				"longer has, and a copy would name a position no recipient "+
+				"could replay from", name, h.Position.Seq, *h.LastSeq)}
+	}
+	// Likewise a diverged log, whose end looks ordinary.
+	if h.LogDiverged {
+		return &ErrSkipped{Reason: SkipLogDiverged, Detail: fmt.Sprintf(
+			"the log's record at this node's %s checkpoint %d is not the one "+
+				"it consumed there, so its rows are a history the log does not "+
+				"continue, and a copy would hand a recipient rows that disagree "+
+				"with the log at the position it resumes from",
+			name, h.Position.Seq)}
+	}
+	if err := saysWhatItRead(name, h); err != nil {
+		return err
+	}
+	// And a log that went on without these rows, which stay drained and near
+	// its end until they have owed a record for [StallGrace].
+	if h.GenerationPassed {
+		return &ErrSkipped{Reason: SkipGenerationPassed, Detail: fmt.Sprintf(
+			"a peer re-anchored %s past this node's rows, so no recipient could "+
+				"adopt a copy of them, and this node needs the room for that "+
+				"peer's snapshot", name)}
+	}
+	if h.StreamRecreated {
+		return &ErrSkipped{Reason: SkipRecreated, Detail: fmt.Sprintf(
+			"%s was deleted and built again under this node's rows, so a copy "+
+				"would name a position on a log that is gone", name)}
+	}
+	return nil
+}
+
+// gate is the preconditions of a take, cheapest first, and the health of each log it
+// read for them: the take asks no log for it again, which a silent one would hold up.
+func (s *Snapshotter) gate(ctx context.Context) (map[string]Health, error) {
 	recipients, err := s.deps.Recipients(ctx)
 	if err != nil {
-		return fmt.Errorf("statelog: count the fleet: %w", err)
+		return nil, fmt.Errorf("statelog: count the fleet: %w", err)
 	}
 	if recipients < 1 {
-		return &ErrSkipped{Reason: SkipSoleNode, Detail: "the fleet counts no node " +
+		return nil, &ErrSkipped{Reason: SkipSoleNode, Detail: "the fleet counts no node " +
 			"on the estate's logs but this one, so there is nobody to donate to: a " +
 			"single node is recovered from a backup, which the trim's own " +
 			"backup term gates"}
 	}
 
+	stood := make(map[string]Health, len(s.deps.Domains))
 	for _, reg := range s.deps.Domains {
 		h := reg.Health()
 		name := reg.Domain.Name()
+		stood[name] = h
 		if h.Deferred > 0 {
-			return &ErrSkipped{Reason: SkipDeferred, Detail: fmt.Sprintf(
+			return nil, &ErrSkipped{Reason: SkipDeferred, Detail: fmt.Sprintf(
 				"this node holds %d record(s) of %s it cannot decode, from "+
 					"sequence %d — the deferred table is scrubbed out of every "+
 					"artefact, so a checkpoint above a retained record would hand "+
 					"an adopter a resume point above bytes it never received",
 				h.Deferred, name, h.DeferredFrom)}
 		}
-		// Before the caught-up terms, which a checkpoint past the log's
-		// end passes: lag is clamped at zero.
-		if h.AheadOfLog() {
-			return &ErrSkipped{Reason: SkipAheadOfLog, Detail: fmt.Sprintf(
-				"this node's %s checkpoint is at %d and the log ends at %d, so "+
-					"its rows are keyed to a sequence space this stream no "+
-					"longer has — a copy would name a position no recipient "+
-					"could replay from", name, h.Position.Seq, *h.LastSeq)}
-		}
-		// Likewise a diverged log, whose end looks ordinary.
-		if h.LogDiverged {
-			return &ErrSkipped{Reason: SkipLogDiverged, Detail: fmt.Sprintf(
-				"the log's record at this node's %s checkpoint %d is not the one "+
-					"it consumed there, so its rows are a history the log does not "+
-					"continue — a copy would hand a recipient rows that disagree "+
-					"with the log at the position it resumes from",
-				name, h.Position.Seq)}
-		}
-		// And a log that went on without these rows, which stay drained and near
-		// its end until they have owed a record for [StallGrace].
-		if h.GenerationPassed {
-			return &ErrSkipped{Reason: SkipGenerationPassed, Detail: fmt.Sprintf(
-				"a peer re-anchored %s past this node's rows, so no recipient could "+
-					"adopt a copy of them, and this node needs the room for that "+
-					"peer's snapshot", name)}
-		}
-		if h.StreamRecreated {
-			return &ErrSkipped{Reason: SkipRecreated, Detail: fmt.Sprintf(
-				"%s was deleted and built again under this node's rows, so a copy "+
-					"would name a position on a log that is gone", name)}
+		// Before the caught-up terms, which each of these can pass.
+		if err = onItsLog(name, h); err != nil {
+			return nil, err
 		}
 		// The history; the term below is the distance. Kept apart: a
 		// drained flag read from the instantaneous lag would fire at a lag
 		// of one and leave [SnapshotLagSlack] unreachable.
 		if !h.Drained {
-			return &ErrSkipped{Reason: SkipUnhydrated, Detail: fmt.Sprintf(
+			return nil, &ErrSkipped{Reason: SkipUnhydrated, Detail: fmt.Sprintf(
 				"this node has not drained %s since its applier started, or has "+
 					"stalled since it did, so what it holds is a prefix rather "+
 					"than a state", name)}
 		}
 		if h.Lag != nil && *h.Lag > SnapshotLagSlack {
-			return &ErrSkipped{Reason: SkipLagging, Detail: fmt.Sprintf(
+			return nil, &ErrSkipped{Reason: SkipLagging, Detail: fmt.Sprintf(
 				"this node is %d record(s) behind %s, past the %d a copy can be "+
 					"and still save a joiner more than it costs to transfer",
 				*h.Lag, name, SnapshotLagSlack)}
@@ -617,34 +687,36 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 
 	newest, found, err := s.newest()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Recent means adoptable, not merely young ([Snapshotter.current]): once
 	// a reanchor or adoption moved a domain's generation, or the taking build
-	// ran a domain fewer, no joiner can use the artefact, and the interval
-	// would keep it the node's only one.
+	// ran a domain fewer, or a log was restored from before it, no joiner can
+	// use the artefact, and the interval would keep it the node's only one.
 	if found && s.now().Sub(newest.TakenAt) < s.deps.Interval {
 		asked := s.deps.Asked != nil && s.deps.Asked(newest)
-		if s.current(newest) && !asked {
-			return &ErrSkipped{Reason: SkipRecent, Detail: fmt.Sprintf(
+		current := s.current(newest, stood)
+		left := current && !asked && s.deps.Left != nil && len(s.deps.Left(ctx, newest)) > 0
+		if current && !asked && !left {
+			return nil, &ErrSkipped{Reason: SkipRecent, Detail: fmt.Sprintf(
 				"the newest local snapshot is %s old, inside the %s interval, and "+
 					"names every domain at the generation this node stands at",
 				s.now().Sub(newest.TakenAt).Round(time.Second), s.deps.Interval)}
 		}
 		covers := slices.Sorted(maps.Keys(newest.Domains))
 		s.log.Info("statelog_snapshot_recent_but_short",
-			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked,
+			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked, "left_by_its_log", left,
 			"missing", missingFrom(covers, s.domainNames()),
 			"detail", "taking a complete one now rather than waiting out the "+
 				"interval: an artefact that names no position for a domain this "+
-				"node runs, or names one at a generation it has since left, is "+
-				"refused by every joiner, and one a peer asked for a newer than is "+
+				"node runs, or names one at a generation it has since left or that "+
+				"its log doesn't go on from, is refused by every joiner, and one a peer asked for a newer than is "+
 				"refused by that peer")
 	}
 
 	room, err := s.space()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The held-back log counts on the snapshot volume as well as the live
 	// file's: nothing tells two volumes of one pool apart for certain.
@@ -654,20 +726,20 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 			held = fmt.Sprintf(", %d of it the write-ahead log the last copy measured a "+
 				"copy holding back while it runs", room.held)
 		}
-		return &ErrSkipped{Reason: SkipInsufficientSpace, Detail: fmt.Sprintf(
+		return nil, &ErrSkipped{Reason: SkipInsufficientSpace, Detail: fmt.Sprintf(
 			"%s has %d bytes free and a copy of a %d-byte store needs %d%s — the "+
 				"default puts the copy on the same volume as the live database, "+
 				"so filling it would stop the applier committing",
 			s.deps.Dir, room.free, room.size, want, held)}
 	}
 	if room.liveFree < room.held {
-		return &ErrSkipped{Reason: SkipInsufficientSpace, Detail: fmt.Sprintf(
+		return nil, &ErrSkipped{Reason: SkipInsufficientSpace, Detail: fmt.Sprintf(
 			"the volume holding the replicated estate (%s) has %d bytes free, and a "+
 				"copy holds back %d bytes of its write-ahead log there while it runs, as "+
 				"the last copy measured — the applier commits to that volume, and would "+
 				"stop once the log filled it", room.liveDir, room.liveFree, room.held)}
 	}
-	return nil
+	return stood, nil
 }
 
 // scrubList is every table the artefact must not carry, derived from the
@@ -740,14 +812,36 @@ func missingFrom(covers []string, running []string) []string {
 // current reports whether a manifest names every registered log at the
 // generation this node's own checkpoint stands at — which is the only
 // generation a joiner asking this node would accept it at.
-func (s *Snapshotter) current(m Manifest) bool {
+func (s *Snapshotter) current(m Manifest, stood map[string]Health) bool {
 	for _, reg := range s.deps.Domains {
 		at, named := m.Domains[reg.Domain.Name()]
-		if !named || at.Generation != reg.Health().Position.Generation {
+		if !named || at.Generation != stood[reg.Domain.Name()].Position.Generation {
 			return false
 		}
 	}
 	return true
+}
+
+// snapshotPrefix is what the name of every file of a snapshot begins with.
+const snapshotPrefix = "snapshot-"
+
+// SnapshotFiles is every file of a snapshot in dir, a manifest and an unfinished copy alike, and nothing else that
+// lies there. None for a directory that doesn't exist.
+func SnapshotFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) || dir == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("statelog: read %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), snapshotPrefix) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
 }
 
 // rotate removes every snapshot but the newest SnapshotsKept.
@@ -762,7 +856,7 @@ func (s *Snapshotter) rotate(ctx context.Context, keep string) {
 		}
 		name := filepath.Join(s.deps.Dir, e.Name())
 		base := strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".db")
-		if base == keep || !strings.HasPrefix(filepath.Base(base), "snapshot-") {
+		if base == keep || !strings.HasPrefix(filepath.Base(base), snapshotPrefix) {
 			continue
 		}
 		if err := os.Remove(name); err != nil {

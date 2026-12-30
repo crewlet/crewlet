@@ -3,10 +3,12 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Placement is where an adopted copy's rows follow one log from, when that is not the
@@ -14,7 +16,8 @@ import (
 // record it was given since stands at or below that checkpoint.
 //
 // In the generation AFTER the copy's, as a reanchor's checkpoint is, so what the log
-// was given since outranks every row of the tail it lost. No row is rewritten.
+// was given since outranks every row of the tail it lost. No row is rewritten. IN THE COPY'S OWN where it is this node's
+// and lost no record, only reads' barriers after the last one it holds ([lastHeld]).
 type Placement struct {
 	// At is the new checkpoint, one below the first record to read.
 	At Position
@@ -25,6 +28,12 @@ type Placement struct {
 
 	// From is the generation the copy stated.
 	From uint32
+}
+
+// Of is at as p places its rows.
+func (p Placement) Of(at DomainPosition) DomainPosition {
+	at.Generation, at.Seq, at.StreamCreatedAt, at.CheckpointStoredAt = p.At.Generation, p.At.Seq, p.KeyedTo, p.Names
+	return at
 }
 
 // PlaceCopy is where a copy at `at` follows log from, nil where that is its own
@@ -86,17 +95,48 @@ func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition, remove
 	return place, nil
 }
 
-// CopyDiverged reports that the log holds, at the copy's checkpoint, another record
-// than the one the copy applied there, or held one until removed took it: the log was
-// restored from before the copy and written past it. False where nothing can be compared
-// ([CheckpointDiverged]). For a log that claims an identity alone.
-func CopyDiverged(ctx context.Context, log CheckpointLog, at DomainPosition, ends LogEnds, removed RemovedOf) (bool, error) {
+// CopyStanding is how a copy's checkpoint stands on the log its rows would go on from.
+type CopyStanding string
+
+const (
+	// CopyFollows is that the log goes on from the copy, or nothing can be compared
+	// ([CheckpointDiverged]).
+	CopyFollows CopyStanding = "follows"
+
+	// CopyPastEnd is that the log ends below the copy's checkpoint, so it was restored from
+	// before the copy. Whoever installed it would hold records the log doesn't, and
+	// apply none that is written up to there.
+	CopyPastEnd CopyStanding = "past_end"
+
+	// CopyDiverged is that the log holds another record at the checkpoint than the one the copy
+	// applied there, or held one until a trim took it: it was restored and written past.
+	CopyDiverged CopyStanding = "diverged"
+)
+
+// Valid reports a standing this build knows.
+func (c CopyStanding) Valid() bool {
+	return c == CopyFollows || c == CopyPastEnd || c == CopyDiverged
+}
+
+// StandingOfCopy is how a copy at checkpoint at stands on log, whose ends the caller has
+// read, removed being what a trim took. For a log that claims an identity alone: a copy of
+// another is placed ([PlaceCopy]).
+func StandingOfCopy(ctx context.Context, log CheckpointLog, at DomainPosition, ends LogEnds, removed RemovedOf) (CopyStanding, error) {
+	if pastEnd(at.Seq, ends.Last) {
+		return CopyPastEnd, nil
+	}
 	check, _, err := compareRecord(ctx, log, Checkpoint{
 		At:       Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 		KeyedTo:  at.StreamCreatedAt,
 		StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
 	}, ends, TrimWord{Of: removed, Exact: true})
-	return check == checkpointDiverged, err
+	switch {
+	case err != nil:
+		return "", err
+	case check == checkpointDiverged:
+		return CopyDiverged, nil
+	}
+	return CopyFollows, nil
 }
 
 // placeCopy writes places into the artefact at path, each over the checkpoint the file
@@ -125,9 +165,14 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			if tableErr != nil {
 				return tableErr
 			}
-			if placeErr := t.reanchorCursor(ctx, tx,
-				Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names},
-				reanchorRow{from: place.From}, 0, now); placeErr != nil {
+			cp := Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names}
+			if place.From == place.At.Generation {
+				if restErr := t.restCursor(ctx, tx, cp, now); restErr != nil {
+					return restErr
+				}
+				continue
+			}
+			if placeErr := t.reanchorCursor(ctx, tx, cp, reanchorRow{from: place.From}, 0, cp.At.Seq+1, now); placeErr != nil {
 				return placeErr
 			}
 		}
@@ -137,4 +182,21 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 		return ownFault(fmt.Errorf("statelog: place the checkpoints of %s: %w", path, err))
 	}
 	return nil
+}
+
+// restCursor writes the checkpoint cp back over a later one of its generation, past which the rows consumed records of the
+// framework's alone. NOT WHERE THEY ALSO CONSUMED ONE that a reanchor made void: its subject's anchor names a record the
+// log lost, and every write there would be refused for good.
+func (t tables) restCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, now time.Time) error {
+	var subject string
+	err := tx.QueryRowContext(ctx, `SELECT subject FROM statelog_anchor WHERE stream = ? AND anchor > ? ORDER BY anchor LIMIT 1`,
+		t.stream, cp.At.Packed()).Scan(&subject)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return t.placeCursor(ctx, tx, cp, cp.At.Seq+1, now)
+	case err != nil:
+		return fmt.Errorf("read which subjects of %s were written past %s: %w", t.stream, cp.At, err)
+	}
+	return fmt.Errorf("the rows consumed a record of %s past %s that the log lost, which an earlier reanchor had made void",
+		words.Said(subject), cp.At)
 }

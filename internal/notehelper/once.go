@@ -34,8 +34,12 @@ import (
 var oneShots = map[string]oneShot{
 	"muse-hook":         {run: runMuseHook, config: true},
 	"grok-hook":         {run: runGrokHook, config: true},
+	"agy-copies":        {run: runAgyCopies},
 	"agy-hook":          {run: runAgyHook, config: true},
+	"agy-launch":        {run: runAgyLaunch},
 	"agy-nested":        {run: runAgyNested, config: true},
+	"agy-over":          {run: runAgyOver},
+	"agy-records":       {run: runAgyRecords},
 	"checkout-launch":   {run: runCheckoutLaunch, config: true},
 	"codex-nested":      {run: runCodexNested, config: true},
 	"claude-nested":     {run: runClaudeNested, config: true},
@@ -76,6 +80,10 @@ var oneShots = map[string]oneShot{
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 	"copilot-held":      {run: runCopilotHeld, config: true},
+	"settings-back":     {run: runSettingsBack},
+	"settings-kept":     {run: runSettingsKept},
+	"settings-left":     {run: runSettingsLeft},
+	"muse-approved":     {run: runMuseApproved},
 	boxrun.Adapter:      {run: runBoxRun},
 	mcprelay.Command:    {run: runMCPRelay},
 }
@@ -109,7 +117,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.socket, "socket", "", "")
 	set.BoolVar(&f.once, "once", false, "")
 	set.IntVar(&f.after, "after", -1, "")
-	set.StringVar(&f.undelivered, "undelivered", "", "")
+	set.StringVar(&f.handed, "handed", "", "")
+	set.StringVar(&f.followUp, "follow-up", "", "")
 	set.StringVar(&f.holdEnv, "hold-env", "", "")
 	set.StringVar(&f.holdFile, "hold-file", "", "")
 	set.StringVar(&f.tries, "tries", "", "")
@@ -130,10 +139,13 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.asking, "asking", "", "")
 	set.StringVar(&f.askingNonce, "asking-nonce", "", "")
 	set.StringVar(&f.stream, "stream", "", "")
-	set.StringVar(&f.fired, "fired", "", "")
-	set.StringVar(&f.children, "children", "", "")
+	set.StringVar(&f.childLines, "child-lines", "", "")
+	set.IntVar(&f.shells, "shells", 0, "")
+	set.BoolVar(&f.take, "take", false, "")
+	set.StringVar(&f.run, "run", "", "")
 	set.StringVar(&f.daemonStart, "daemon-start", "", "")
 	set.StringVar(&f.daemonLogs, "daemon-logs", "", "")
+	set.StringVar(&f.log, "log", "", "")
 	set.StringVar(&f.home, "home", "", "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
@@ -147,6 +159,14 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.harness, "harness", "", "")
 	set.StringVar(&f.dir, "dir", "", "")
 	set.StringVar(&f.event, "event", "", "")
+	set.StringVar(&f.base, "base", "", "")
+	set.StringVar(&f.plugin, "plugin", "", "")
+	set.StringVar(&f.none, "none", "", "")
+	set.StringVar(&f.wrote, "wrote", "", "")
+	set.StringVar(&f.mine, "mine", "", "")
+	set.StringVar(&f.half, "half", "", "")
+	set.StringVar(&f.now, "now", "", "")
+	set.StringVar(&f.file, "file", "", "")
 	if set.Parse(args) != nil {
 		return 0, false
 	}

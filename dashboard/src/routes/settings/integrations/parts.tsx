@@ -23,9 +23,12 @@ import {
 } from "@crewlethq/ui";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
-import type { SetupRequirement } from "~/contract/setup.ts";
+import type { SetupRequirement, SetupToolState } from "~/contract/setup.ts";
+import { useRest } from "~/lib/useRest.ts";
+import { rest } from "~/protocol/index.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
+import { FixAtVendor, WordForWord } from "../VerdictResult.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
 import { DisconnectDialog } from "../DisconnectDialog.tsx";
@@ -36,10 +39,11 @@ import "~/styles/integrations.css";
 import { FindingSubjects } from "./catalogue.tsx";
 import { integrationDocHref } from "./docs.ts";
 import { EntryMark } from "./EntryMark.tsx";
+import { useJobsHeldBy } from "./UsedFor.tsx";
+import { useAccountsThere } from "./accounts.ts";
 import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
-  OWNER_WORDS,
   type About,
   type BuiltInService,
   type DropPlan,
@@ -53,7 +57,7 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key Atlassian").
+ * whose it is ("Open Worklet", "Replace key SSH").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -191,12 +195,12 @@ function Subjects({ about }: { about: About }) {
  *
  * THE APP IS NAMED ONCE, by its mark and on the line under the sentence,
  * never in the sentence: the engine's sentence is the finding alone, and a
- * row that led it with the app's name read "Atlassian: Jira: ..." where the
+ * row that led it with the app's name read "SSH: SSH: ..." where the
  * finding named its lane as well.
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on Atlassian"); anything
+ * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
  * else in a list across apps sends the reader to the app's page.
  */
 export function IssueRow({
@@ -238,9 +242,7 @@ export function IssueRow({
         {issue.fix.label}
       </ButtonLink>
     ) : issue.external ? (
-      <ButtonLink size="small" variant={variant} external href={issue.external.href}>
-        {issue.external.label}
-      </ButtonLink>
+      <FixAtVendor app={tool.entry.name} href={issue.external} variant={variant} />
     ) : go ? (
       <ButtonLink size="small" variant="secondary" href={go}>
         Open {tool.entry.name}
@@ -254,13 +256,13 @@ export function IssueRow({
         </IconTile>
       )}
       <div className="int-issue-text">
-        <span className="int-issue-problem">{issue.problem}</span>
-        {issue.remedy && <span className="t-caption">{issue.remedy}</span>}
+        <span className="int-issue-problem">{marked(issue.problem)}</span>
+        {issue.remedy && <span className="t-caption">{marked(issue.remedy)}</span>}
         <span className="int-issue-meta">
           <StatusDot
             tone={issue.tone === "danger" ? "danger" : issue.owner === "you" ? "warning" : "info"}
           >
-            {issue.owner === "you" ? "Waiting on you" : `${OWNER_WORDS[issue.owner]} is on it`}
+            {issue.owner === "you" ? "Waiting on you" : "Crewlet is on it"}
           </StatusDot>
           {showTool && (
             <>
@@ -272,6 +274,7 @@ export function IssueRow({
           )}
         </span>
         <Subjects about={issue} />
+        {issue.said && <WordForWord said={issue.said} />}
       </div>
       {action && <span className="int-issue-act">{action}</span>}
     </div>
@@ -410,11 +413,6 @@ export function DocsLink({ tool }: { tool: Tool }) {
  * The address apps deliver to, said once, at the foot of the directory: a
  * small label over the address, cut to fit with the whole of it in its title,
  * copied with a press.
- *
- * A LOOPBACK ADDRESS SAYS WHAT IT MEANS. Only this machine reaches one, so no
- * app can deliver to it, and drawn bare it read as the address every app was
- * set up on. Whether it is one is the engine's answer, by the rule its
- * configuration judges the person's address with.
  */
 export function EngineAddress({ value, loopback }: { value: string; loopback: boolean }) {
   return (
@@ -428,13 +426,27 @@ export function EngineAddress({ value, loopback }: { value: string; loopback: bo
         title={value}
         ariaLabel={`Copy the engine's address, ${value}`}
       />
-      {loopback && (
-        <Callout variant="warning" title="Only this machine can reach this address">
-          Apps outside it cannot deliver to it. Give the engine the address the internet reaches it
-          on before you connect an app that sends it events.
-        </Callout>
-      )}
+      <OnlyThisMachine base={{ value, loopback }} />
     </div>
+  );
+}
+
+/**
+ * What a loopback address means for the apps that deliver to it, or nothing.
+ *
+ * Only this machine reaches one, so an app outside it can deliver nothing, and
+ * the quickstart's own address is one. Said under the address and above an
+ * app's deliveries, where a person looks for why none arrive. Whether it is one
+ * is the engine's answer, by the rule its configuration judges the person's
+ * address with. No fault of the app's: its tools work without events.
+ */
+export function OnlyThisMachine({ base }: { base: Model["base"] }) {
+  if (!base?.loopback) return null;
+  return (
+    <Callout variant="warning" title={`Only this machine can reach ${base.value}`}>
+      Apps outside it cannot deliver events there. Give the engine the address the internet reaches
+      it on.
+    </Callout>
   );
 }
 
@@ -446,17 +458,46 @@ export function useDisconnect(model: Model | null) {
     [model],
   );
   const node = model && dropping && (
-    <DisconnectDialog
-      name={dropping.name}
-      kinds={dropping.kinds}
-      stuck={dropping.stuck || undefined}
-      stuckOn={dropping.stuckOn || undefined}
-      module={dropping.module}
-      onClose={() => setDropping(null)}
-      onDone={() => model.watch()}
-    />
+    <Disconnecting plan={dropping} onClose={() => setDropping(null)} onDone={() => model.watch()} />
   );
   return { disconnect, node };
+}
+
+/** How many servers SSH lists, once read, for the question about taking them away. */
+function useServersListed(ssh: boolean): number | undefined {
+  const state = useRest(
+    ssh ? "/setup/integrations/ssh" : null,
+    async (signal) => (await rest.get("/setup/integrations/ssh", signal)) as SetupToolState | null,
+  );
+  return state.data?.ssh?.hosts.length;
+}
+
+/** The dialog over one plan, with the jobs the company has given the app read as it opens. */
+function Disconnecting({
+  plan,
+  onClose,
+  onDone,
+}: {
+  plan: DropPlan;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <DisconnectDialog
+      name={plan.name}
+      kinds={plan.kinds}
+      stuck={plan.stuck || undefined}
+      stuckOn={plan.stuckOn || undefined}
+      keys={plan.keys}
+      jobs={useJobsHeldBy(plan.kinds)}
+      module={plan.module}
+      servers={useServersListed(plan.kinds.includes("ssh"))}
+      // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it.
+      accounts={useAccountsThere(plan.module?.agents === "made" ? plan.kinds[0] : undefined)}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
 }
 
 /**

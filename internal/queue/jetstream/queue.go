@@ -205,6 +205,17 @@ type Config struct {
 	// makes a stream: what the whole fleet has set goes before this node's own.
 	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)
 
+	// MayJoin, where it is set, is asked before a cluster member's server starts, over js as a guest of the others:
+	// an error keeps it from starting, and is what the start fails with. NOT ONCE IT HAS JOINED, when it is a voter
+	// of the metadata group already: one that goes down again right away leaves the group a voter more to wait for.
+	// Where none of the others answers it isn't asked, as in a fleet that starts as a whole ([askToJoin]).
+	MayJoin func(ctx context.Context, js jetstream.JetStream) error
+
+	// MayStay, where it is set, is asked over js once the broker answers, whatever this client's part in it, and before the client makes
+	// anything there: an error is what its start fails with. group is the metadata group as this member sees it, whose others may need it by
+	// now ([MetaGroup.DecidesWithout]), and empty where the broker isn't a member of one.
+	MayStay func(ctx context.Context, js jetstream.JetStream, group MetaGroup) error
+
 	// MaxDeliver overrides the delivery budget: the delivery at which the
 	// consume loop dead-letters a message a return spent. Zero uses the
 	// derived default; tests shrink it so a dead-letter assertion costs a
@@ -571,6 +582,18 @@ func newQueueOn(ctx context.Context, cfg Config, embedded *embeddedServer, owns 
 	return q, nil
 }
 
+// mayStay asks [Config.MayStay].
+func (q *Queue) mayStay(ctx context.Context) error {
+	if q.cfg.MayStay == nil {
+		return nil
+	}
+	group, err := q.embedded.group()
+	if err != nil && !errors.Is(err, ErrNoMetaGroup) {
+		return err
+	}
+	return q.cfg.MayStay(ctx, q.js, group)
+}
+
 // abandonOpen closes the connection of a queue whose open failed after the
 // dial, and answers err as that open says it: carrying the cause where NATS had
 // closed the connection for good under it ([connectionLoss.during]). The one
@@ -616,7 +639,7 @@ type Making struct {
 }
 
 // ensureStreams provisions the engine's own streams, under ONE ceiling for
-// the whole sequence.
+// the whole sequence and what is asked before it.
 //
 // The per-create budget bounds one create and this bounds the run of them,
 // because without it the real worst case is the product rather than the term:
@@ -628,6 +651,9 @@ func (q *Queue) ensureStreams(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, q.provisioning().Sequence)
 	defer cancel()
 
+	if err := q.mayStay(ctx); err != nil {
+		return err
+	}
 	if q.cfg.Making != nil {
 		made, err := q.cfg.Making(ctx, q.js)
 		if err != nil {
@@ -902,15 +928,12 @@ func (q *Queue) createOrObserveStream(
 	// is re-issued inside the ceiling above, a second after it was sent (a
 	// read is answered when processed or never, [jsprovision.ReadTerm]),
 	// and is still listened for, since one behind a backlog answers late.
-	info, err := jsprovision.ReadWith(lookupCtx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) {
-			return q.js.Stream(ctx, spec.name)
-		}, nil)
+	set, err := jsapi.SettingsOf(lookupCtx, q.provisioning(), q.js, spec.name)
 	stopLookup()
 	cancelLookup()
 	switch {
 	case err == nil:
-		return q.observeStream(spec, config, info)
+		return q.observeStream(spec, config, set)
 	case errors.Is(err, jetstream.ErrStreamNotFound):
 		// TOLD it is absent. Create it below.
 	case jsprovision.Unanswered(ctx, err):
@@ -969,10 +992,7 @@ func (q *Queue) createOrObserveStream(
 	// lookup would report not-found and fail the boot. ON ctx, NOT
 	// createCtx, which just expired; [jsprovision.SettleWith] owns this
 	// read's own short window.
-	info, err = jsprovision.SettleWith(ctx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) {
-			return q.js.Stream(ctx, spec.name)
-		})
+	set, err = jsapi.SettledSettings(ctx, q.provisioning(), q.js, spec.name)
 	if err != nil {
 		// THE CREATE'S ERROR IS WHAT IS REPORTED, with the read-back's
 		// beside it: "no suitable peers" or "deadline exceeded" on the
@@ -986,7 +1006,7 @@ func (q *Queue) createOrObserveStream(
 		"detail", "this node's own create did not complete and the stream "+
 			"exists, which is a peer having won the race; its configuration "+
 			"is compared here exactly as one found on the first look would be")
-	return q.observeStream(spec, config, info)
+	return q.observeStream(spec, config, set)
 }
 
 // windowCause is what a create refused as an invalid configuration most
@@ -1020,10 +1040,10 @@ func (q *Queue) windowCause(spec streamSpec, err error) string {
 // both while its nodes run (coord.FleetSettings), and one that starts meanwhile,
 // or while the last copy waits for this very node, has nothing to refuse.
 func (q *Queue) observeStream(
-	spec streamSpec, want jetstream.StreamConfig, live jetstream.Stream,
+	spec streamSpec, want jetstream.StreamConfig, live jsapi.Settings,
 ) error {
-	q.nameHolder(spec.name, live.CachedInfo())
-	got := live.CachedInfo().Config
+	q.nameHolder(spec.name, live)
+	got := live.Config
 	if agesWithEvents(spec.name) {
 		want.MaxAge = got.MaxAge
 	}
@@ -1816,7 +1836,7 @@ func (q *Queue) ensureDurableConsumer(ctx context.Context, stream string,
 		// request alone — so there is nothing to read back: the same
 		// gate the stream create takes, through the one predicate
 		// [jsprovision.Refused] for every create site.
-		return nil, false, fmt.Errorf("%w%s", createErr, jsprovision.ConsumerLimitCause(stream, createErr))
+		return nil, false, fmt.Errorf("%w%s", createErr, jsprovision.ConsumerRefusal(stream, createErr))
 	}
 	// RE-ASKED, like the stream and bucket read-backs: a peer's create is
 	// visible to this member only on its next metadata update, so one

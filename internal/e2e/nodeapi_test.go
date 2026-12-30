@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -147,6 +146,7 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
+		Statuses:       backends.Fleet,
 		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
@@ -260,7 +260,7 @@ func wireAPI(
 			// AND WHAT THIS NODE CAN SAY ABOUT THE LOG'S OWN HISTORY,
 			// through the constructor cmd/crewlet wires it with: nil on a
 			// member in a maintenance mode, which arms no trim.
-			Retention: api.RetentionSource(ctx, e),
+			Retention: api.RetentionSource(e),
 			// THE FLEET'S RUNS, whose held calls the MCP answer lists, and
 			// what those calls would send, opened under this node's
 			// keyring, as cmd/crewlet hands both.
@@ -277,6 +277,7 @@ func wireAPI(
 		// as `crewlet run` wires it.
 		FleetBroker:   e.FleetBroker(),
 		FleetNodes:    e.FleetNodes(),
+		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
@@ -306,11 +307,9 @@ func wireAPI(
 		// launch is refused on a node whose bridge nothing serves.
 		Bridge: e.Bridge(),
 		Inbound: api.Inbound{
-			Secrets:    func() webhooks.Secrets { return e.WebhookSecrets() },
 			Publisher:  backends.Queue,
 			Claims:     backends.Fleet,
 			SettingsAt: e.SettingsAt,
-			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,
 		// so aggregating never runs on the engine's own goroutine

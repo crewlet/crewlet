@@ -11,6 +11,10 @@
  * place at the end of the body, above the foot, and the foot keeps its row
  * ([useRefusalPlace]).
  *
+ * WHAT A PRESS CAME TO STAYS IN VIEW, whatever the body has been scrolled to: a
+ * refusal at the end of a long body is a press that seems to have done nothing.
+ * A dialog that says it by itself hands it over as `outcome`.
+ *
  * EVERY DIALOG OPENS THROUGH HERE (`app/source.test.ts`): one opened on the
  * kit's `Modal` itself has no such place, and the first refusal of a control
  * in its foot would break the foot again.
@@ -21,12 +25,17 @@ import {
   ConfirmModal as KitConfirmModal,
   Modal as KitModal,
   type ConfirmModalProps,
-  type ModalProps,
+  type ModalProps as KitModalProps,
 } from "@crewlethq/ui";
 import { useWaiting } from "~/lib/waiting.ts";
 import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
 
-export type { ConfirmModalProps, ModalProps };
+export type { ConfirmModalProps };
+
+export interface ModalProps extends KitModalProps {
+  /** What the foot's button came to, such as a `SettingWriteStatus`. */
+  outcome?: ReactNode;
+}
 
 export function Modal({
   children,
@@ -34,6 +43,7 @@ export function Modal({
   footerStart,
   headerActions,
   closeDisabledReason,
+  outcome,
   ...rest
 }: ModalProps) {
   const refusals = useRefusalPlace();
@@ -57,7 +67,10 @@ export function Modal({
       headerActions={routed(headerActions)}
     >
       {children}
-      {refusals.place}
+      <div className="modal-outcome">
+        {outcome}
+        {refusals.place}
+      </div>
     </KitModal>
   );
 }

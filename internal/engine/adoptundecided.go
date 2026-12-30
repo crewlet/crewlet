@@ -38,7 +38,7 @@ import (
 // From the stats just read, every log at once ([askEveryLog]). Kept is what those that
 // answered in time say, enough to keep the node out; unread names the others.
 func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
-	stats map[string]jetstream.LogStats, fleet map[string]uint32) error {
+	stats map[string]jetstream.LogStats, fleet map[string]fleetGeneration) error {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost, inside := make([]*statelog.LostRows, len(domains)), make([]*statelog.LostRows, len(domains))
@@ -49,8 +49,13 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 		if askErr != nil || !found {
 			return false, askErr
 		}
-		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
-			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
+		untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp)
+		if askErr != nil || untold != nil {
+			lost[i], need.untold = untold, untold // of one log, so of one ask alone
+			return untold != nil, askErr
+		}
+		if passedByAReanchor(domain, cp.At, found, fleet[name].newest) {
+			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name].newest)
 			return false, askErr
 		}
 		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {
@@ -290,12 +295,28 @@ func (n joinNeed) notHeld(names []string) []statelog.LostRows {
 	return out
 }
 
+// toDecide is what of kept an operator has to give up, or say that it goes on.
+func (n joinNeed) toDecide() []statelog.LostRows {
+	return slices.DeleteFunc(slices.Clone(n.kept), func(l statelog.LostRows) bool { return n.untold != nil && l == *n.untold })
+}
+
 // sayUndecided logs what keeps this node from adopting: which records, and why they do.
 func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) {
+	if need.untold != nil {
+		log.WarnContext(ctx, "statelog_adoption_awaits_email_stop",
+			"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", need.untold.String(),
+			"detail", "this node needs a peer's snapshot, and its rows are what shows that the log of the agents' emails lost these "+
+				"records. It keeps them until email is stopped for it (`email_stopped`), which its heartbeats do, and then asks again. "+
+				"Nobody has to do anything for that")
+	}
+	kept := need.toDecide()
+	if len(kept) == 0 {
+		return
+	}
 	log.ErrorContext(ctx, "statelog_adoption_undecided",
-		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
+		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(kept),
 		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
 			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
-			statelog.EvictOrMoveAside+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
+			statelog.EvictOrMoveAside+". "+statelog.AsksOnce+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

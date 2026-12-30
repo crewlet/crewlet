@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -30,10 +31,10 @@ func TestAnEngineReadsTheEnvironmentItIsHanded(t *testing.T) {
 		mcpbridge.BaseURLVar:       "https://bridge.example.com",
 		sandbox.OtelReceiverURLVar: "https://otel.example.com",
 	}})
-	if got := e.Resolve("${CREWLET_TEST_HANDED}"); got != "from-the-handed-environment" {
+	if got, _ := e.LookupSecret("CREWLET_TEST_HANDED"); got != "from-the-handed-environment" {
 		t.Errorf("a reference resolved to %q, want the handed environment's value", got)
 	}
-	if got := e.Resolve("${PATH}"); got != "" {
+	if got, there := e.LookupSecret("PATH"); there || got != "" {
 		t.Errorf("${PATH} resolved to %q: the process environment is read behind "+
 			"the one the engine was handed", got)
 	}
@@ -86,8 +87,7 @@ func TestAColleagueIsFoundByAnIdTheHandedEnvironmentHolds(t *testing.T) {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
 	e := newEngine(t, engine.Options{
-		Company: parsedCompany(t, strings.Replace(companyDoc,
-			"atlassian_account_id: acc-founder", "atlassian_account_id: ${"+variable+"}", 1)),
+		Company:     moduletest.CompanyAtDesk(t, founderAtDesk("${"+variable+"}")),
 		Environment: config.MapSource{variable: "acc-handed"},
 	})
 	entry, ok := e.ToolsFor("ceo").Lookup(builtin.LookupColleagueTool)

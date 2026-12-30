@@ -18,10 +18,14 @@ func testLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-// onVendorChat is the part of a document that puts a company on a chat that is not the
-// engine's own: a connection to the made-up one, whose module [parsed] reads.
-const onVendorChat = "modules:\n  lounge: {source: ghcr.io/acme/crewlet-lounge, version: 1.0.0, digest: \"" +
-	loungeDigest + "\"}\nintegrations:\n  lounge: {}\n"
+// connectsChat is the part of a document that connects a company to a chat that is not the
+// engine's own, the made-up one, whose module [parsed] reads; and onVendorChat one that has the
+// company talk there.
+const (
+	connectsChat = "modules:\n  lounge: {source: ghcr.io/acme/crewlet-lounge, version: 1.0.0, digest: \"" +
+		loungeDigest + "\"}\nintegrations:\n  lounge: {}\n"
+	onVendorChat = "chat: {backend: lounge}\n" + connectsChat
+)
 
 const loungeDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
@@ -37,7 +41,7 @@ func (loungePackage) Definition(context.Context, string, Module) (*module.Defini
 	return module.Parse(file)
 }
 
-// parsed is [ParseCompany], with the module of a document that is [onVendorChat] read.
+// parsed is [ParseCompany], with the module of a document that [connectsChat] read.
 func parsed(t *testing.T, doc string) (*Company, error) {
 	t.Helper()
 	cfg, err := ParseCompanyDocument([]byte(doc))

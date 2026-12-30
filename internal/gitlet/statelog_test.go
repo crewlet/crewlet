@@ -43,6 +43,9 @@ func TestTheCodeDomainPassesTheStateLogSuite(t *testing.T) {
 			Rows:          gitlet.NewRows,
 			Write:         suiteWrite,
 			EncodeTrimmed: gitlet.EncodeTrimmed,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost:    lostRows(),
+			History: lostHistory,
 			// AND ITS READ INDEX'S BARRIER, which the engine registers for
 			// this log: certified to write no row.
 			EncodeBarrier: gitlet.EncodeBarrier,

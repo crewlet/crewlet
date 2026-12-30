@@ -16,13 +16,14 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// getThoughRefused is [getLatest] of a key that has to be read while a member refuses every
-// read of a leader: one whose list of streams stopped does until it restarts, whoever asks, and
-// where it leads the bucket nobody else answers. A refusal has the leader name the value another
-// way ([namedByLeader]), and both are asked again until ctx ends, or for the client's own bound.
+// getThoughRefused is [getLatest] of a key that has to be read while the bucket's own leader
+// refuses every read: one whose list of streams stopped does until it restarts, whoever asks, and
+// nobody else answers for it, so listening on is no help. A refusal has the leader name the value
+// another way ([namedByLeader]), and both are asked again until ctx ends, or for the client's own
+// bound.
 //
-// NOT EVERY READ'S WAY. With it a node that can't make a consumer or a stream would go on
-// reading its leases, and so keep its seats; what is read so says why at its call.
+// NOT EVERY READ'S WAY: it costs a write that the leader has to refuse and a question to any copy.
+// What is read so says why at its call.
 func getThoughRefused(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
 	key string) (jetstream.KeyValueEntry, error) {
 

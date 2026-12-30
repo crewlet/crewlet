@@ -33,7 +33,7 @@ func nodesAwayEntry() string {
 	return entry
 }
 
-// NodesAway reads the nodes away, ALSO WHILE A MEMBER REFUSES IT ([getThoughRefused]): one whose
+// NodesAway reads the nodes away, ALSO WHILE THEIR LEADER REFUSES IT ([getThoughRefused]): one whose
 // list of streams stopped does until it restarts, and no node is told to restart without this
 // record. An old answer lets nobody go, since a claim is written at the version it was read at.
 func (f *FleetStore) NodesAway(ctx context.Context) (coord.NodesAway, error) {
@@ -53,7 +53,7 @@ func (f *FleetStore) SetNodesAway(ctx context.Context, a coord.NodesAway) (coord
 }
 
 // NodesAwayAlone is the record for a process that runs no engine: the one bucket it is
-// kept in, out of all that an engine opens ([OpenFleet]).
+// kept in, out of all that an engine opens ([OpenFleet]), which says too whom somebody removed.
 type NodesAwayAlone struct{ fleet *FleetStore }
 
 var (
@@ -96,6 +96,11 @@ func (r *NodesAwayAlone) NodesAway(ctx context.Context) (coord.NodesAway, error)
 // SetNodesAway writes the nodes away at the version they were read at.
 func (r *NodesAwayAlone) SetNodesAway(ctx context.Context, a coord.NodesAway) (coord.NodesAway, bool, error) {
 	return r.fleet.SetNodesAway(ctx, a)
+}
+
+// NodeRemoval reads node's removal.
+func (r *NodesAwayAlone) NodeRemoval(ctx context.Context, node string) (coord.NodeRemoval, bool, error) {
+	return r.fleet.NodeRemoval(ctx, node)
 }
 
 // StoreClock reads the clock of the one bucket this has ([coord.StoreClocks]).

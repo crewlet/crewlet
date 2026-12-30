@@ -335,7 +335,7 @@ func TestALeadWritesInsideTheirSubtreeAndOnlyThere(t *testing.T) {
 			"unit/platform///key/no_grant"},
 		{"a literal contact id on their own seat", configapi.EntityRoles, "platform-lead",
 			func(_ *testing.T, e map[string]any) {
-				e["contact"] = map[string]any{"atlassian_account_id": "acc-platform"}
+				e["contact"] = map[string]any{"accounts": map[string]any{"desk": "acc-platform"}}
 			}, false, "seat/platform-lead///key/no_grant"},
 		{"a seat at the root", "", "",
 			func(_ *testing.T, doc map[string]any) {
@@ -364,7 +364,7 @@ func TestALeadWritesInsideTheirSubtreeAndOnlyThere(t *testing.T) {
 			}, false, "unit/tooling///credential/no_grant"},
 		{"a contact id naming a variable on their own seat", configapi.EntityRoles,
 			"platform-lead", func(_ *testing.T, e map[string]any) {
-				e["contact"] = map[string]any{"atlassian_account_id": "${CREWLET_KEYRING}"}
+				e["contact"] = map[string]any{"accounts": map[string]any{"desk": "${CREWLET_KEYRING}"}}
 			}, false, "seat/platform-lead///credential/no_grant"},
 		{"an address naming a variable", configapi.EntityRoles, "sre",
 			func(_ *testing.T, e map[string]any) { e["email"] = "${SOME_SECRET}" }, false,

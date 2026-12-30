@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -89,7 +90,7 @@ func threadedEngine(t *testing.T, thread ...ask.ChatMessage) *Engine {
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
-	e.notify.connectedChat = loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...))
+	e.notify.registry = notify.NewRegistry(organization)
+	e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...))}
 	return e
 }

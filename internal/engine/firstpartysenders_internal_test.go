@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/chatlet"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emailwake"
@@ -61,14 +60,11 @@ func firstPartyChart(t *testing.T) *org.Organization {
 // every sender reads as an outside party, so a turn's reads are decided for a
 // platform id, the thread block fences a colleague as a stranger, and a turn
 // a person woke acts for nobody. So the list is held to
-// the parsers the node registers for a company running every half natively.
+// the parsers every node registers.
 func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	e := &Engine{}
-	e.remote.Store(&remoteNative{tracker: true, wiki: true, chat: true,
-		built: builtWith{code: config.CodeGitlet}})
-	registered, _ := e.nativeParsers(&Company{Org: o})
+	registered, _ := (&Engine{}).nativeParsers(&Company{Org: o})
 	// THE ALARMS' PARSER IS NO HALF, and names no sender at all: a node's
 	// alarm transition is routed by the health grant alone, with no actor
 	// (internal/alarmwake), so nobody on it is a person to resolve.
@@ -80,11 +76,11 @@ func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 			p.Source() == atlaswake.Source || p.Source() == emailwake.Source
 	})
 	if len(parsers) != 5 {
-		t.Fatalf("a company running every half natively registered %d parsers beside "+
+		t.Fatalf("a node registered %d parsers beside "+
 			"the alarms', want Worklet's, Doclet's, Chatlet's, Gitlet's and the artifacts'",
 			len(parsers))
 	}
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for _, p := range parsers {
 		party, ok := reg.ByExternalID(p.Source(), "ada")
 		if !ok || party.Handle != "ada" || !party.Human {
@@ -110,7 +106,7 @@ func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for name, wake := range map[string]func(t *testing.T, author string) *events.Event{
 		"a comment on a native task":    trackerCommentWake,
 		"a remark on a Doclet page":     pageCommentWake,
@@ -155,7 +151,7 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 func TestAChatletThreadFencesItsColleaguesAsColleagues(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	seat := o.AgentSeatByHandle("swe")
 	thread := notify.Thread{Backend: chatlet.Source, Channel: "room-1", Root: "msg-1"}
 	f := prefetch.New(prefetch.Sources{Parties: reg, Threads: oneThread{

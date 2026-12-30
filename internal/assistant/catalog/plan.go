@@ -179,8 +179,8 @@ func setupKinds() []string {
 	return out
 }
 
-// integrationKey is named as an integration's key is written: "Google Cloud" is
-// google_cloud.
+// integrationKey is named as an integration's key is written: "Acme Cloud" is
+// acme_cloud.
 func integrationKey(named string) string {
 	return strings.Map(func(r rune) rune {
 		if r == ' ' || r == '-' {
@@ -194,7 +194,7 @@ func integrationKey(named string) string {
 // own, or module. IT LISTS NONE: an argument's words are in every round of a turn,
 // which modules there are is the company's own, and a refusal names them all.
 func integrationArg(module string) *schema {
-	return text("Its key, which is its name in small letters with underscores (google_cloud), or "+module+
+	return text("Its key, which is its name in small letters with underscores (Acme Cloud is acme_cloud), or "+module+
 		". GET /setup/integrations lists them.", nameBytes)
 }
 

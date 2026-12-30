@@ -209,8 +209,12 @@ func everyRule(t *testing.T) []config.Warning {
 	out := everyClass(t).Warnings()
 	// A module connected with an answer left out.
 	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
-	// A vendor chat: a person with no account on it, and two teams in one room.
-	out = append(out, lounging(t, moduletest.Lounge, "integrations: {lounge: {}}\n"+
+	// Tasks and pages at an app where no agent is on.
+	for job, file := range map[string]string{"tracker": moduletest.Backlog(), "knowledge": moduletest.Shelf} {
+		out = append(out, lounging(t, file, "integrations: {lounge: {}}\n"+job+": {backend: lounge}\nroles:\n  - name: PM\n").Warnings()...)
+	}
+	// A vendor chat: a person with no account on it, no agent on, and two teams in one room.
+	out = append(out, lounging(t, moduletest.Lounge, "integrations: {lounge: {}}\nchat: {backend: lounge}\n"+
 		"roles:\n  - {name: Founder, handle: founder, kind: human}\n"+
 		"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n").Warnings()...)

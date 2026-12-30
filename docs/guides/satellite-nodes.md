@@ -30,7 +30,7 @@ Pinning a seat moves the whole seat: an agent is a place where things run, not a
 | Moves to the satellite | Stays on the core |
 |---|---|
 | The agent instance, its state and its turns | The HTTP API, the dashboard, every integration's webhooks |
-| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the fleet settings duty, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
+| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
 | Its LLM calls, its knowledge searches, its tool calls | Every other seat's agents and MCP servers |
 | Its executor runs' launches, and a `direct` or `container` box itself, on the satellite's own host | The company config, the leases and the ledgers — all shared, in the coordination slot |
 
@@ -273,8 +273,8 @@ that node.
 From the logs on the satellite:
 
 ```
-seat_claimed    seat=eu-support epoch=3
-inbox_attached  seat=eu-support epoch=3 elapsed_ms=5.1
+seat_claimed    seat=eu-support epoch=1798534800000
+inbox_attached  seat=eu-support epoch=1798534800000 elapsed_ms=5.1
 ```
 
 ### Probe it
@@ -363,7 +363,7 @@ question its seats ask about the estate, the identity directory's included, is
 a request to a data node. What an email says it seals and opens itself, in the
 object store, so it is in no such request; who wrote to whom and the subject
 are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
-Whose account at Jira or at a connected app counts as a colleague depends on who holds
+Whose account at a connected app counts as a colleague depends on who holds
 each human seat and whether they are suspended, so it asks a data node that,
 floored on the identity log, and rereads every thirty seconds. Until it has
 read the directory once it withholds its human seats from routing, because the

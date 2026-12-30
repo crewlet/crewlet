@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { TriangleAlertGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { AgoTime } from "~/components/AgoTime.tsx";
-import { FLEET_SETTING_NOT_SET_ALARM, NODE_GONE_ALARM } from "~/contract/alarms.ts";
+import { FLEET_SETTING_NOT_SET_ALARM } from "~/contract/alarms.ts";
 import { AlarmFinding, useAlarmFindings } from "~/lib/alarmFindings.tsx";
 import { alarmTitle, FLEET_SETTING_ALARMS } from "~/lib/alarms.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
@@ -30,23 +30,10 @@ export function NodeAlarms({ answer, node }: { answer: FleetAnswer; node?: strin
         return {
           ...a,
           at: node === undefined ? ["settings", "nodes", a.name] : null,
-          then: (
+          then: finding && (
             <>
-              {a.kind === NODE_GONE_ALARM && (
-                <>
-                  {" If it keeps the company’s data and won’t return, evict it under "}
-                  <a className="t-link prose-link" href={href(["settings", "backups"])}>
-                    Backups &amp; retention
-                  </a>
-                  .
-                </>
-              )}
-              {finding && (
-                <>
-                  {" "}
-                  <AlarmFinding finding={finding} />.
-                </>
-              )}
+              {" "}
+              <AlarmFinding finding={finding} />.
             </>
           ),
         };

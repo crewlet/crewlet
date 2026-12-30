@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -58,6 +59,10 @@ type State struct {
 	// being read and not in hand yet, which is no failure of the read.
 	FindingsReading bool `json:"-"`
 
+	// Version is what this state was read as, a surface nothing is recorded
+	// of included, and what a write of it replaces ([ErrMoved]).
+	Version uint64 `json:"-"`
+
 	// Outcome is how the loop read Report. Stored rather than recomputed so
 	// a reader sees the value the schedule was actually derived from, even
 	// when a later build would classify the same report differently.
@@ -72,6 +77,14 @@ type State struct {
 	// statement about the operator's world, and this is the engine or the
 	// third-party app failing to look at it.
 	LastError string `json:"last_error,omitempty"`
+
+	// LastProblem is what LastError comes to in a person's words, empty
+	// where nothing here knows ([Plain]). Its text is the engine's own.
+	LastProblem string `json:"last_problem,omitempty"`
+
+	// Unreached says that LastError is the third-party app giving no answer
+	// ([Plain.Unreached]): nothing was refused, and nobody has anything to do.
+	Unreached bool `json:"unreached,omitempty"`
 
 	// TeardownHeldBy is what the last failed teardown pass was held by,
 	// empty where none failed: the third-party app's half, or the company's
@@ -174,6 +187,18 @@ func (s State) Reported() Report {
 		}
 	}
 	return s.Report
+}
+
+// Label is where the surface stands in the words a person reads: its reported
+// phase's own ([Phase.Label]), but for one whose last pass got no answer from the
+// third-party app. Its phase is a wait like any other, and "Trying again" doesn't
+// say what for.
+func (s State) Label() string {
+	phase := s.Reported().Phase
+	if s.Unreached && phase == PhaseActivating {
+		return labelUnreached
+	}
+	return phase.Label()
 }
 
 // Observed reports whether a pass has ever said anything about this surface.
@@ -336,15 +361,16 @@ type Store interface {
 	// [Worker.Tick] reads every row once to decide what is DUE, which
 	// tolerates being seconds old. Folding a pass's outcome into a row read
 	// before the pass began does not: an operator's disconnect landing in
-	// that window is silently overwritten. So the fold's row is re-read
-	// here, under the surface's own guard, with every other writer excluded.
+	// that window would be lost. So the fold's row is re-read here, under the
+	// surface's own guard.
 	//
-	// found is false for a surface nobody has recorded anything about (every
-	// surface before its first pass): an ordinary answer, not an error.
+	// found is false for a surface nobody has recorded anything about, an
+	// ordinary answer. The state is of kind and carries its version either way.
 	LoadIntegration(ctx context.Context, kind Kind) (state State, found bool, err error)
 
 	// RecordPass records what a fold concluded, its findings and then the
-	// status naming them ([CoordStore.RecordPass]).
+	// status naming them ([CoordStore.RecordPass]), over the status the state
+	// was loaded as; [ErrMoved] where that one is no longer there.
 	RecordPass(ctx context.Context, state State) error
 
 	// ForgetIntegration drops an integration's state once its block has
@@ -382,25 +408,6 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 	switch {
 	case errors.Is(err, ErrNotConfigured):
 		return state, true
-	case errors.Is(err, ErrCredentialRejected):
-		// NOT A WAIT. The case below treats a fault as one because most
-		// are a third-party app briefly unreachable; a refused credential
-		// is refused identically on every pass, so "the engine is working
-		// on it" would tell an operator to wait for what never happens
-		// while the fix is theirs.
-		//
-		// Synthesised as a finding so phase and actor come from the same
-		// [FindingKind.Verdict] table every other kind reads.
-		//
-		// NO Detail: the kind's own sentence is the headline and the
-		// third-party app's words go in LastError below; the raw error in
-		// both printed the same long chain twice.
-		finding := Finding{Kind: FindingCredentialRejected}
-		state.Report = Classify([]Finding{finding})
-		state.Findings = []Finding{finding}
-		state.FindingsRecord = counted(state.Findings)
-		state.Attempts++
-		state.LastError = truncateError(err.Error())
 	case err != nil:
 		// A FAULT IS A WAIT. Almost every one is a third-party app briefly
 		// unreachable, and none of the rest is fixed by giving up. The
@@ -414,7 +421,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 		}
 		state.Findings, state.FindingsRecord = nil, FindingsRecord{}
 		state.Attempts++
-		state.LastError = truncateError(err.Error())
+		state.failed(err)
 	default:
 		var all []Finding
 		state.Report, all = bound(Classify(findings), Promote(findings))
@@ -423,7 +430,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 		owed := counted(all)
 		counts.PersonOwes, counts.Naming, counts.Expiring = owed.PersonOwes, owed.Naming, owed.Expiring
 		state.FindingsRecord = counts
-		state.LastError = ""
+		state.failed(nil)
 		if state.Report.Phase == PhaseReady {
 			state.Attempts = 0
 			state.SettledAt = now
@@ -445,6 +452,11 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 	return state, false
 }
 
+// ErrMoved is a status that is no longer the one a state was read as: another
+// writer's, or taken away with the connection it was about. Nothing was
+// written, and what the state holds is about nothing that still stands.
+var ErrMoved = errors.New("integration: the recorded status is no longer the one that was read")
+
 // AskTeardown records that an operator asked for this surface to be taken
 // away, before any pass has run.
 //
@@ -454,7 +466,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
 // apart (a stale "turn it on again at the app" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
-// nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
+// Disconnecting ends only with the whole status, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is
 // replaced by a later ask: the last to press Disconnect is who it is for.
 func AskTeardown(state State, kind Kind, removeSeats bool, by iam.Actor) State {
@@ -466,7 +478,7 @@ func AskTeardown(state State, kind Kind, removeSeats bool, by iam.Actor) State {
 	state.Attempts = 0
 
 	state.Findings, state.FindingsRecord = nil, FindingsRecord{}
-	state.LastError = ""
+	state.failed(nil)
 	state.TeardownHeldBy = ""
 	state.Report = Report{
 		Phase: PhaseDisconnecting, Actor: ActorEngine,
@@ -495,7 +507,7 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	state.Findings, state.FindingsRecord = nil, FindingsRecord{}
 
 	if err == nil {
-		state.LastError = ""
+		state.failed(nil)
 		state.TeardownHeldBy = ""
 		state.SettledAt = now
 		state.Attempts = 0
@@ -515,8 +527,57 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	state.Report = Report{Phase: PhaseDisconnecting, Actor: ActorEngine, Detail: detail}
 	state.Outcome = state.Report.Outcome()
 	state.Attempts++
-	state.LastError = truncateError(err.Error())
+	state.failed(err)
 	return state, false
+}
+
+// failed keeps the fault a pass ended on, with what it comes to where somebody
+// said that, or takes the last one away.
+func (s *State) failed(err error) {
+	s.LastError, s.LastProblem, s.Unreached = "", Problem(err), false
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		s.Unreached = plain.Unreached
+	}
+	if err != nil {
+		s.LastError = truncateError(err.Error())
+	}
+}
+
+// Plain is a fault with what it comes to in a person's words, for one whose own
+// text tells a person nothing: a transport's, or a program's. It reads as the
+// fault itself wherever an error is read.
+type Plain struct {
+	// Says is a sentence: "Acme could not be reached: the address does not resolve."
+	Says string
+	Err  error
+
+	// Unreached says that the third-party app gave no answer, so it refused nothing.
+	Unreached bool
+}
+
+func (p *Plain) Error() string { return p.Err.Error() }
+
+// Unwrap is the fault.
+func (p *Plain) Unwrap() error { return p.Err }
+
+// Problem is what err comes to in a person's words, empty where nobody said that
+// ([Plain]). A status and a pass's own record both take it from here, so one fault
+// reads the same in both.
+func Problem(err error) string {
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		return truncateError(plain.Says)
+	}
+	return ""
+}
+
+// Because is err as the cause of what, a clause: "Acme's webhook is still there". Where err
+// says what it comes to ([Plain]), so does this.
+func Because(what string, err error) error {
+	chain := fmt.Errorf("%s: %w", what, err)
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached}
+	}
+	return chain
 }
 
 // TeardownHold is what a failed teardown pass was held by.

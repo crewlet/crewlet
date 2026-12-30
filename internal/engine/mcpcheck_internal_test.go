@@ -389,58 +389,6 @@ roles:
 	}
 }
 
-// A SEAT'S TEST OF A DRAFT IS HANDED THE SEAT'S OWN CREDENTIAL, as the draft's
-// save will hand the running seat, for every integration whose credential the
-// engine binds: the helper writes the value of the key the draft reads into its
-// tool's description, and the report withholds a value the spec was started
-// with. Mutation: read the seat's block from the org built before the draft,
-// and the key is empty.
-func TestASeatsTestOfADraftIsHandedTheSeatsCredential(t *testing.T) {
-	t.Parallel()
-	company := companyFor(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  atlassian: {deployment: cloud, org_id: o-1, api_key: "${ATLASSIAN_ORG_KEY}"}
-  jira: {url: "https://acme.atlassian.net", token: "${JIRA_TOKEN}"}
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
-`)
-	sealed := config.MapSource{
-		"ATLASSIAN_TOKEN_CEO": "seat-token-not-real-0001",
-	}
-	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
-		environ: sealed}
-	e.epoch.current.Store(company)
-	heldSeatChildren(t, e, "ceo", func() bool { return true })
-
-	for _, kind := range []string{"atlassian"} {
-		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
-			Shared: org.Off(), Env: map[string]string{
-				ToolServerModeEnv:    "server",
-				ToolServerEchoEnv:    "TOKEN",
-				procgrouptest.GORACE: procgrouptest.StandInRaceOptions(),
-			},
-			SeatCredentials: []config.SeatCredential{{Kind: kind, Key: "TOKEN"}}}
-		result, err := e.CheckMCPServer(t.Context(), MCPCheckRequest{Server: draft.Name, Entry: &draft, Draft: true,
-			Seat: "ceo", By: checkingJane})
-		if err != nil || !result.OK || len(result.Nodes) != 1 || !result.Nodes[0].Answered {
-			t.Fatalf("%s: the draft's test as the seat = %+v, %v", kind, result, err)
-		}
-		if tools := result.Nodes[0].Report.Tools; len(tools) != 1 || tools[0].Description != "TOKEN=[withheld]" {
-			t.Errorf("%s: the tool's description = %+v, want the seat's own credential, withheld", kind, tools)
-		}
-	}
-}
-
 // AN MCP TEST'S ANSWER HOLDS ITS WEIGHT BEFORE IT TESTS: with the node's
 // answer budget held by others for as long as the test may run, the answer
 // tests nothing and fails naming the budget, which its asker hears as a node

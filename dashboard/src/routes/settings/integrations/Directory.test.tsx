@@ -21,7 +21,7 @@ import type { IntegrationsAnswer, ReconcileFinding } from "~/contract/integratio
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
-import { googleCloudAnswer } from "./access/fixtures.ts";
+import { sshAnswer } from "./access/fixtures.ts";
 import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
@@ -41,8 +41,8 @@ class InertWebSocket {
 const expiring = "The Acme Ads key expires in 3 days.";
 
 /**
- * Acme Ads connected with its admin token about to lapse, Google Cloud connected and
- * working, Confluence connected without Jira, and everything else not in use.
+ * Acme Ads connected with its admin token about to lapse, SSH connected and
+ * working, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
   integrations: [
@@ -65,8 +65,7 @@ const answer: IntegrationsAnswer = {
         ],
       },
     },
-    { key: "google_cloud", configured: true, inbound: 0, reconcile: { phase: "ready" } },
-    { key: "confluence", configured: true, inbound: 2, reconcile: { phase: "ready" } },
+    { key: "ssh", configured: true, inbound: 0, reconcile: { phase: "ready" } },
   ],
   tools: [
     {
@@ -78,26 +77,12 @@ const answer: IntegrationsAnswer = {
       surface: "acme_ads",
     },
     {
-      key: "google_cloud",
-      surfaces: ["google_cloud"],
+      key: "ssh",
+      surfaces: ["ssh"],
       state: "connected",
       label: "Connected",
       reason: "",
     },
-    {
-      key: "atlassian",
-      surfaces: ["confluence"],
-      state: "connected",
-      label: "Connected",
-      reason: "",
-    },
-    ...["ssh"].map((key) => ({
-      key,
-      surfaces: [key],
-      state: "not_in_use" as const,
-      label: "Not in use",
-      reason: "",
-    })),
   ],
   traffic_known: true,
   traffic_since: null,
@@ -131,9 +116,7 @@ const listing = {
       can_provision: true,
       module: { name: "acme_ads", version: "1.0.0", title: "Acme Ads", category: "advertising" },
     },
-    tool("google_cloud", true),
-    tool("confluence", true),
-    ...["atlassian", "jira", "ssh"].map((k) => tool(k)),
+    tool("ssh", true),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -198,6 +181,8 @@ function mount(
     settings?: unknown;
     /** What a press of Check now is answered with; `{}` otherwise. */
     check?: () => Response;
+    /** What `/setup/integrations/ssh` answers, which holds the servers. */
+    ssh?: unknown;
   } = {},
 ): Mounted {
   const fetched: string[] = [];
@@ -209,6 +194,7 @@ function mount(
       fetched.push(method === "GET" ? path : `${method} ${path}`);
       if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
       if (path === "/modules") return engineJson({ modules: [] }, 200);
+      if (path === "/setup/integrations/ssh" && extra.ssh) return engineJson(extra.ssh, 200);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -217,6 +203,8 @@ function mount(
             extra.access?.(access[1]!) ?? {
               kind: access[1],
               revision: "rev-1",
+              unconnected: false,
+              disconnecting: false,
               syncing: false,
               options: [],
               seats: [],
@@ -264,15 +252,28 @@ function mount(
   return { asked, fetched };
 }
 
-/** The integrations answer with these findings on Google Cloud. */
-function googleCloudFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
+/** The integrations answer with these findings on SSH. */
+function sshFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
   return {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "google_cloud" ? { ...row, reconcile: { phase: "ready", findings } } : row,
+      row.key === "ssh" ? { ...row, reconcile: { phase: "ready", findings } } : row,
     ),
   };
 }
+
+/** The company before it connects SSH: the integrations answer, and the setup listing. */
+const noSSH: { integrations: IntegrationsAnswer } = {
+  integrations: {
+    ...answer,
+    integrations: answer.integrations.filter((row) => row.key !== "ssh"),
+    tools: (answer.tools ?? []).filter((t) => t.key !== "ssh"),
+  },
+};
+const noSSHListing = {
+  ...listing,
+  tools: listing.tools.map((t) => (t.key === "ssh" ? tool("ssh") : t)),
+} as SetupListing;
 
 /** One finding, a note unless `phase` says otherwise. */
 function finding(kind: string, subject: string, detail: string, phase = "ready"): ReconcileFinding {
@@ -299,12 +300,8 @@ afterEach(() => {
 });
 
 // GROUPED BY NEED, CREWLET'S OWN FIRST: the built-in answer to a need opens
-// its group, beside the apps that answer it. ATLASSIAN IS LISTED BY PRODUCT,
-// one line under work tracking and one under docs, because it is one
-// connection that serves two needs. A PRODUCT NAMES ITS MAKER beside it:
-// Chatlet, Worklet, Doclet and Gitlet name Crewlet as Jira and Confluence
-// name Atlassian. Mutation: drop the services' vendor and the four lines lose
-// "Crewlet".
+// its group, beside the apps that answer it. A PRODUCT NAMES ITS MAKER beside
+// it. Mutation: drop the services' vendor and the four lines lose "Crewlet".
 test("the directory groups by need, with Crewlet's own service first in each", async () => {
   mount(MEMBER);
   const nav = await screen.findByRole("navigation", { name: "Integrations" });
@@ -325,38 +322,31 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     });
   expect(groups).toEqual([
     ["Chat", ["Chatlet (Crewlet)"]],
-    ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
-    ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
+    ["Work tracking", ["Worklet (Crewlet)"]],
+    ["Docs and knowledge", ["Doclet (Crewlet)"]],
     ["Code", ["Gitlet (Crewlet)"]],
-    ["Cloud and Infrastructure", ["Google Cloud", "SSH"]],
+    ["Cloud and Infrastructure", ["SSH"]],
   ]);
 });
 
-// A PRODUCT'S STATE IS ITS OWN: Confluence is connected and Jira is not, so
-// the list has no line for Jira, nor for an app nobody connected: those are in
-// the store. Mutation: draw every line for an Admin and SSH is back.
-test("each line carries its own state, and a product only its own", async () => {
-  mount(ADMIN);
-  expect((await line(/Confluence/)).textContent).toContain("Connected");
+// AN APP NOBODY CONNECTED HAS NO LINE: those are in the store. Mutation: draw
+// every line for an Admin and SSH is back.
+test("each line carries its own state, and an app not in use has none", async () => {
+  mount(ADMIN, undefined, BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
+  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   const nav = screen.getByRole("navigation", { name: "Integrations" });
-  expect(within(nav).queryByRole("link", { name: /^Jira/ })).toBeNull();
   expect(within(nav).queryByRole("link", { name: /SSH/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
     "#/company/integrations/store",
   );
-  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");
 });
 
-// THE OLD ADDRESSES STILL WORK, AS THE SELECTION: an app's key, a surface
-// (the relay and Atlassian select Jira's line) or a service.
-test("an address selects its line, Atlassian and its relay on Jira's", async () => {
+// AN ADDRESS IS A SELECTION: an app's key or a service.
+test("an address selects its line", async () => {
   for (const [kind, name] of [
-    ["google_cloud", /Google Cloud/],
-    ["atlassian", /^Jira/],
-    ["forge", /^Jira/],
-    ["confluence", /Confluence/],
+    ["ssh", /SSH/],
     ["worklet", /^Worklet/],
     ["gitlet", /^Gitlet/],
   ] as const) {
@@ -419,43 +409,6 @@ test("a service's agents are a sortable grid whose rows open each agent", async 
   expect(open).toBeTruthy();
 });
 
-// A TOOL WHOSE EVERY PRODUCT IS HELD BY A CREWLET SERVICE HAS NOTHING TO
-// CONNECT: the page says what holds each and where that is changed, in place
-// of the form, and offers no Connect. Mutation: drop the check and the page
-// offers Connect over an organization that would serve nothing.
-test("an integration whose every product a Crewlet service holds says so and offers no Connect", async () => {
-  const held = {
-    ...listing,
-    tools: listing.tools.map((t) =>
-      t.key === "jira"
-        ? { ...t, held_by: "acme_tracker", held_by_title: "Acme Tracker", held_as: "tracker" }
-        : t.key === "confluence"
-          ? {
-              ...t,
-              configured: false,
-              held_by: "doclet",
-              held_by_title: "Doclet",
-              held_as: "knowledge",
-            }
-          : t,
-    ),
-  } as unknown as SetupListing;
-  mount(ADMIN, "atlassian", BUILT_IN, { status: 200, body: held }, undefined, {
-    integrations: {
-      ...answer,
-      integrations: answer.integrations.filter((r) => r.key !== "confluence"),
-      tools: (answer.tools ?? []).filter((t) => t.key !== "atlassian"),
-    },
-  });
-  expect(await screen.findByText(/Doclet is this company.s knowledge base/)).toBeTruthy();
-  expect(screen.getByText(/Acme Tracker is this company.s work tracker/)).toBeTruthy();
-  expect(screen.getByText(/^(Doclet and Acme Tracker|Acme Tracker and Doclet) have /)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
-  expect(
-    screen.getAllByRole("link").some((a) => a.getAttribute("href") === "#/settings/config"),
-  ).toBe(true);
-});
-
 // A RE-READ THAT SAYS THE SAME THING DRAWS NO ROW AGAIN: the readings keep
 // their identity while unchanged and the table is `memo` on stable props, so
 // an idle Agents tab writes nothing into its inputs. Mutation: drop `memo` on
@@ -463,11 +416,11 @@ test("an integration whose every product a Crewlet service holds says so and off
 // attributes are written again on each re-read.
 test("a re-read of an unchanged reading draws no row of the agents again", async () => {
   // THE SAME READING EACH TIME, as a new object: the fixture's times are relative.
-  const reading = googleCloudAnswer();
-  const { fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+  const reading = sshAnswer();
+  const { fetched } = mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
     access: () => structuredClone(reading),
   });
-  await screen.findByRole("switch", { name: "SRE on Google Cloud" });
+  await screen.findByRole("switch", { name: "SRE on SSH" });
   await settled(() => fetched.length);
   const writes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => writes.push(...records));
@@ -480,23 +433,13 @@ test("a re-read of an unchanged reading draws no row of the agents again", async
   expect(writes.filter((r) => (r.target as Element).tagName === "INPUT").length).toBe(0);
 });
 
-// THE HOME IS WHAT IS IN USE: the connected apps (Confluence as its own
-// product) and the services the company runs, each a compact card with its
-// state and one action; an app nobody connected is the list's alone.
-// Mutation: list every catalogue entry and SSH appears.
+// THE HOME IS WHAT IS IN USE: the connected apps and the services
+// the company runs, each a compact card with its state and one action.
 test("the home shows only what is in use, each a compact card with one action", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
   const names = [...inUse.querySelectorAll(".int-tile-link")].map((a) => a.textContent);
-  expect(names).toEqual([
-    "Chatlet",
-    "Worklet",
-    "Doclet",
-    "Confluence",
-    "Gitlet",
-    "Google Cloud",
-    "Acme Ads",
-  ]);
+  expect(names).toEqual(["Chatlet", "Worklet", "Doclet", "Gitlet", "SSH", "Acme Ads"]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
@@ -505,7 +448,7 @@ test("the home shows only what is in use, each a compact card with one action", 
     "#/company/integrations/acme_ads?edit=key",
   );
   // THE COUNT BESIDE IN USE is of every card under it, the services included.
-  expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 7");
+  expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 6");
 });
 
 // EVERY STATE IS DRAWN ONE WAY: a service's "In use" and an app's
@@ -515,14 +458,14 @@ test("the home shows only what is in use, each a compact card with one action", 
 test("a service's state and an app's are drawn the same way, tile and row", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  for (const name of ["Worklet", "Google Cloud"]) {
+  for (const name of ["Worklet", "SSH"]) {
     const card = within(inUse).getByRole("link", { name }).closest(".crewlet-catalog-tile")!;
     const state = card.querySelector(".crewlet-catalog-tile__status")!;
     expect(state.querySelector(".crewlet-status-dot"), name).toBeTruthy();
     expect(card.querySelector(".crewlet-tag"), name).toBeNull();
   }
   expect(inUse.querySelector(".crewlet-catalog-tile__status")?.textContent?.trim()).toBe("In use");
-  for (const name of [/Worklet/, /Google Cloud/]) {
+  for (const name of [/Worklet/, /SSH/]) {
     const row = await line(name);
     expect(row.querySelector(".crewlet-status-dot"), String(name)).toBeTruthy();
     expect(row.querySelector(".crewlet-tag"), String(name)).toBeNull();
@@ -578,8 +521,8 @@ test("coming back to an app through the list does not reopen its form", async ()
   location.hash = "#/company/integrations/acme_ads?edit=key";
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
-  location.hash = (await line(/Google Cloud/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "Google Cloud" })).toBeTruthy();
+  location.hash = (await line(/SSH/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
   location.hash = (await line(/Acme Ads/)).getAttribute("href")!;
   expect(await screen.findByRole("heading", { level: 2, name: "Acme Ads" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
@@ -633,24 +576,37 @@ const unfinished = (key: string) =>
 // Mutation: close the form at once on an unfinished connection and the page
 // lands back on the form.
 test("saving the last answer of an unfinished connection lands on Agents", async () => {
-  location.hash = "#/company/integrations/google_cloud";
+  location.hash = "#/company/integrations/ssh";
   // THE READ AFTER THE SAVE STILL PREDATES IT, as an engine's may; the next has it.
   let after = -1;
   const setup = {
     status: 200,
     get body(): unknown {
-      if (after < 0) return unfinished("google_cloud");
-      return after++ === 0 ? unfinished("google_cloud") : listing;
+      if (after < 0) return unfinished("ssh");
+      return after++ === 0 ? unfinished("ssh") : listing;
     },
   };
   mount(ADMIN, ROUTED, BUILT_IN, setup);
-  const form = await screen.findByRole("form", { name: "Google Cloud settings" });
+  const form = await screen.findByRole("form", { name: "SSH settings" });
   fireEvent.change(within(form).getByLabelText(/Admin token/), { target: { value: "glpat-new" } });
   after = 0;
   fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/google_cloud"));
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/ssh"));
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "Google Cloud settings" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "SSH settings" })).toBeNull();
+});
+
+// THE QUESTION COUNTS THE SERVERS IT TAKES, read as it opens. Mutation: pass no
+// number to the dialog.
+test("disconnecting SSH says how many servers go", async () => {
+  location.hash = "#/company/integrations/ssh";
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    ssh: { key: "ssh", ssh: { hosts: [{ id: "web-1" }, { id: "db-1" }] } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(
+    await screen.findByText("The list of 2 servers and what each allows is removed."),
+  ).toBeTruthy();
 });
 
 // AN UNFINISHED CONNECTION LEADS WITH ITS SETUP: the bare address opens the
@@ -697,7 +653,7 @@ const waitingAgent = {
 test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
   location.hash = "#/company/integrations/acme_ads";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
-    access: () => googleCloudAnswer(),
+    access: () => sshAnswer(),
   });
   expect(await screen.findByText("1 agent can't act on Acme Ads yet")).toBeTruthy();
   expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
@@ -772,11 +728,122 @@ test.each([
   expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
+// A REFUSAL FOR A PASS AT WORK IS OVER WITH THAT PASS: it stood on beside what
+// the pass had found. Mutation: keep the words until the next press.
+test.each([
+  [
+    "another pass",
+    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    /a pass is running/,
+  ],
+  [
+    "its own, no longer waited for",
+    () => new Response(JSON.stringify({ message: "Gateway Timeout" }), { status: 504 }),
+    /answered 504/,
+  ],
+])("what Check now says of %s goes once a later check stands", async (_whose, check, said) => {
+  const checkedAt = (at: string): IntegrationsAnswer => ({
+    ...answer,
+    integrations: answer.integrations.map((row) =>
+      row.key === "acme_ads"
+        ? { ...row, reconcile: { phase: "ready", findings: [], last_attempt_at: at } }
+        : row,
+    ),
+  });
+  const read = checkedAt("2026-06-01T10:00:00Z");
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    check,
+    integrations: read,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
+  await waitFor(() => expect(screen.queryByText(said)).toBeNull());
+});
+
+// THE COMPANY'S OWN CHAT IS NOT DISCONNECTED: the page reads the engine's row of
+// the job as the dialog opens. Mutation: open the question without the jobs.
+test("disconnecting the app the company keeps its tasks in says to choose another first", async () => {
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    settings: {
+      settings: [
+        {
+          key: "tracker.backend",
+          group: "tracker",
+          kind: "choice",
+          value: "acme_ads",
+          default: "worklet",
+          set: true,
+          off: false,
+          has_off: false,
+          choices: [
+            { value: "worklet", title: "Worklet" },
+            { value: "acme_ads", title: "Acme Ads" },
+          ],
+        },
+      ],
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(
+    await screen.findByText(/Acme Ads is your company’s work tracker, so it can’t be disconnected/),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Choose another" })).toBeTruthy();
+});
+
+// AN APP THAT IS LEAVING offers no second disconnect, until the first is held. Mutation:
+// draw the button from the connection alone.
+test("an app being disconnected offers no Disconnect until something holds it", async () => {
+  const seen = structuredClone(answer);
+  seen.integrations[0]!.reconcile = { phase: "disconnecting", disconnecting: true };
+  const at = () => mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { integrations: seen });
+  at();
+  // In the list and on the page.
+  expect(await screen.findAllByText("Disconnecting")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "" })).toBeNull();
+  cleanup();
+  seen.integrations[0]!.reconcile = {
+    phase: "disconnecting",
+    disconnecting: true,
+    last_error: "dial tcp: connection refused",
+    teardown_held_by: "vendor",
+  };
+  at();
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect anyway" }));
+  expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
+});
+
+// A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
+// what the check before it had found. Mutation: read the page again only after a success,
+// and the earlier check's finding stands below this one's answer.
+test("a failed Check now takes the earlier check's findings off the page", async () => {
+  const away = "Acme Ads could not be reached: the connection failed.";
+  const seen = structuredClone(answer);
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    integrations: seen,
+    check: () => {
+      seen.integrations[0]!.reconcile = {
+        phase: "activating",
+        last_error: "dial tcp: connection refused",
+        last_problem: away,
+      };
+      seen.tools![0]!.reason = away;
+      return engineJson({ error: "vendor_unreached", detail: `${away} Try again.` }, 502);
+    },
+  });
+  expect(await screen.findByText(expiring)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(`${away} Try again.`)).toBeTruthy();
+  expect(await screen.findByText(away)).toBeTruthy();
+  expect(screen.queryByText(expiring)).toBeNull();
+});
+
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
-// said: one of Google Cloud's agents. Mutation: count every agent and it reads more.
+// said: one of SSH's agents. Mutation: count every agent and it reads more.
 test("the Agents tab counts the agents that are on", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   // THE TAB BAR AND ITS PANEL share one `.tab-detail` column, one shared
@@ -786,11 +853,62 @@ test("the Agents tab counts the agents that are on", async () => {
   expect(within(tab).queryByText("3")).toBeNull();
 });
 
-// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: Acme Ads has an issue, so its
-// tab carries the dot, and still counts the one agent that is on, before it.
+/** The answer in which an agent has a step of its own left at `kind`. */
+const seatWaiting = (kind: string): IntegrationsAnswer => ({
+  ...answer,
+  integrations: answer.integrations.map((row) =>
+    row.key === kind
+      ? {
+          ...row,
+          reconcile: {
+            phase: "awaiting_admin",
+            actor: "admin",
+            findings: [
+              {
+                kind: "approval_required",
+                subject: "sre",
+                detail: "Ask an administrator to approve SRE's role",
+                phase: "awaiting_admin",
+                seat: true,
+              },
+            ],
+          },
+        }
+      : row,
+  ),
+});
+
+// THE REASON IS TRUE ON EVERY TAB, so it stands above them, once: a save lands on
+// Settings, which said "Needs attention" and left why to another tab. The dot on Agents
+// is for an agent's own step. The key's form says the reason itself.
+// Mutation: draw the issues inside the Agents tab again.
+test("what is wrong with a connection is said once above its tabs, on each of them", async () => {
+  location.hash = "#/company/integrations/acme_ads?tab=settings";
+  mount(ADMIN, ROUTED);
+  for (const name of ["Settings", /Activity/, /Agents/]) {
+    fireEvent.click(await screen.findByRole("tab", { name }));
+    const tab = await screen.findByRole("tab", { name, selected: true });
+    const said = screen.getAllByText(expiring);
+    expect(said).toHaveLength(1);
+    const above = said[0]!.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(above, String(name)).toBeTruthy();
+  }
+  const agents = screen.getByRole("tab", { name: /Agents/ });
+  expect(agents.querySelector(".crewlet-tabs__marker--warning")).toBeNull();
+  const issue = screen.getByText(expiring).closest(".int-issue") as HTMLElement;
+  fireEvent.click(within(issue).getByRole("button", { name: "Replace key" }));
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
+  expect(document.querySelector(".int-issue")).toBeNull();
+});
+
+// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: an agent at Acme Ads has a step left, so
+// the tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { access: () => googleCloudAnswer() });
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: seatWaiting("acme_ads"),
+  });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -803,36 +921,13 @@ test("an Agents tab that needs attention still counts the agents that are on", a
 // tab still says something needs attention. Mutation: list every finding
 // above the table and the wait is drawn twice.
 test("an agent's own wait is left to its row, not listed above the agents", async () => {
-  const waiting: IntegrationsAnswer = {
-    ...answer,
-    integrations: answer.integrations.map((row) =>
-      row.key === "google_cloud"
-        ? {
-            ...row,
-            reconcile: {
-              phase: "awaiting_admin",
-              actor: "admin",
-              findings: [
-                {
-                  kind: "approval_required",
-                  subject: "sre",
-                  detail: "Ask an administrator to approve SRE's role",
-                  phase: "awaiting_admin",
-                  seat: true,
-                },
-              ],
-            },
-          }
-        : row,
-    ),
-  };
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
-    integrations: waiting,
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: seatWaiting("ssh"),
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   await waitFor(() => expect(tab.querySelector(".crewlet-tabs__marker--warning")).not.toBeNull());
-  await screen.findByRole("table", { name: "Agents on Google Cloud" });
+  await screen.findByRole("table", { name: "Agents on SSH" });
   expect(document.querySelector(".int-issue")).toBeNull();
   expect(screen.queryByText(/approve SRE's role/)).toBeNull();
 });
@@ -841,23 +936,23 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
 // with its key and address set as code, and what would change it beneath.
 // Mutation: draw the notes above the table, or drop the lead, and it fails.
 test("a working integration's notes sit under its agents, each led by its title", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
-    integrations: googleCloudFinding({
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: sshFinding({
       kind: "coverage_partial",
       subject: "api.external_url",
-      title: "Google Cloud can't reach this engine",
+      title: "SSH can't reach this engine",
       detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
       remedy: "Set `api.external_url` to a public address to receive events",
       phase: "ready",
     }),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
-  const lead = within(notes).getByText("Google Cloud can't reach this engine.");
+  const lead = within(notes).getByText("SSH can't reach this engine.");
   expect(lead.tagName).toBe("STRONG");
   expect(within(notes).getByText("http://localhost:8200").tagName).toBe("CODE");
   expect(within(notes).getByText(/to a public address to receive events\./)).toBeTruthy();
-  const table = await screen.findByRole("table", { name: "Agents on Google Cloud" });
+  const table = await screen.findByRole("table", { name: "Agents on SSH" });
   expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -865,13 +960,13 @@ test("a working integration's notes sit under its agents, each led by its title"
 // that had been off read as the same words twice. One about a setting has
 // nobody to name. Mutation: draw a note without its subjects and it fails.
 test("a note about an agent names it, and links to it", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
     roles: [
       { name: "Ada", handle: "ada", llm: "zulu" },
       { name: "Bob", handle: "bob", llm: "zulu" },
     ],
-    integrations: googleCloudFinding(
+    integrations: sshFinding(
       finding("deliveries_missed", "ada", "It was off since noon"),
       finding("deliveries_missed", "bob", "It was off since noon"),
       finding("coverage_partial", "api.external_url", "No events"),
@@ -897,13 +992,13 @@ test("a note about an agent names it, and links to it", async () => {
 // were one key twice, which React reports and then draws as it likes.
 // Mutation: key a row by what it is about alone and the case fails on that.
 test("two findings of one kind about one thing are each drawn", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
-    integrations: googleCloudFinding(
-      finding("registration_orphaned", "integrations.google_cloud", "One is old"),
-      finding("registration_orphaned", "integrations.google_cloud", "Two is old"),
-      finding("grant_short", "integrations.google_cloud", "It can't read", "degraded"),
-      finding("grant_short", "integrations.google_cloud", "It can't write", "degraded"),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: sshFinding(
+      finding("registration_orphaned", "integrations.ssh", "One is old"),
+      finding("registration_orphaned", "integrations.ssh", "Two is old"),
+      finding("grant_short", "integrations.ssh", "It can't read", "degraded"),
+      finding("grant_short", "integrations.ssh", "It can't write", "degraded"),
     ),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
@@ -921,12 +1016,12 @@ test("two findings of one kind about one thing are each drawn", async () => {
 test("the integration is read again the moment a sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked, fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => ({ ...googleCloudAnswer(), syncing }),
+  const { asked, fetched } = mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => ({ ...sshAnswer(), syncing }),
   });
   const reads = () => asked.length + fetched.length;
   await settled(reads);
-  expect(screen.getByRole("table", { name: "Agents on Google Cloud" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Agents on SSH" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
   await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
@@ -958,7 +1053,7 @@ test("the engine's address sits once at the foot of the home, copyable", async (
 // hand apart from the values to have ready. Mutation: put the key back on the
 // header, or the step back in the list, and the case fails.
 test("an app's page names it once, and keeps what to do apart from what to have", async () => {
-  mount(ADMIN, "ssh");
+  mount(ADMIN, "ssh", BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
   expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
   expect(screen.queryByText("ssh", { exact: true })).toBeNull();
   expect(screen.getAllByText(/signs a certificate for each agent's session/)).toHaveLength(1);
@@ -976,7 +1071,7 @@ test("an app's page names it once, and keeps what to do apart from what to have"
 test("a loopback address apps are given is said to be unreachable from outside", async () => {
   mount(ADMIN);
   await waitFor(() => expect(document.querySelector(".int-landing-foot")).not.toBeNull());
-  expect(screen.queryByText("Only this machine can reach this address")).toBeNull();
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
   cleanup();
   const loopback = {
     ...listing,
@@ -987,14 +1082,14 @@ test("a loopback address apps are given is said to be unreachable from outside",
     },
   };
   mount(ADMIN, undefined, BUILT_IN, { status: 200, body: loopback });
-  expect(await screen.findByText("Only this machine can reach this address")).toBeTruthy();
+  expect(await screen.findByText("Only this machine can reach http://127.0.0.1:8080")).toBeTruthy();
 });
 
 // A MANAGED DOCUMENT HOLDS WHAT WRITES IT and keeps a key's rotation, which
 // seals a value the document already names.
 test("a managed document holds Connect and keeps Replace key", async () => {
   const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
-  mount(managed, "ssh");
+  mount(managed, "ssh", BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
   // THE PAGE SAYS IT ONCE, and each held control carries the same sentence.
   expect(
     (await screen.findAllByText(/Managed by gitops\. Change it there\./)).some(
@@ -1015,10 +1110,11 @@ test("a managed document holds Connect and keeps Replace key", async () => {
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
 // action is held with that reason rather than removed.
 test("a refused setup listing names the access it takes and holds every form action", async () => {
-  mount(ADMIN, "ssh", BUILT_IN, {
+  const refused = {
     status: 403,
     body: { error: "unauthorized", reason: "no_grant", grants: ["admin"] },
-  });
+  };
+  mount(ADMIN, "ssh", BUILT_IN, refused, undefined, noSSH);
   expect(await screen.findByText(/Reading the integrations' setup state needs Admin/)).toBeTruthy();
   const connect = await screen.findByRole("button", { name: "Connect SSH" });
   expect(connect.getAttribute("aria-disabled")).toBe("true");
@@ -1033,7 +1129,7 @@ test("a refused setup listing names the access it takes and holds every form act
 test("a reader without Admin is shown the services and asked nothing an Admin's", async () => {
   const { asked, fetched } = mount(MEMBER);
   expect((await line(/Worklet/)).textContent).toContain("In use");
-  expect((await line(/Google Cloud/)).textContent).toBe("Google Cloud");
+  expect((await line(/SSH/)).textContent).toBe("SSH");
   // NO HINT to connect what an Admin connects.
   expect(screen.queryByText(CONNECT_HINT)).toBeNull();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
@@ -1049,6 +1145,14 @@ test("a reader without Admin is told on an app's page who manages it, and offere
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
+// WHAT IS CONNECTED IS AN ADMIN'S TO KNOW, so nobody else is told that an app isn't there.
+// Mutation: say there is no such integration.
+test("a reader without Admin is told of no app whether it is connected", async () => {
+  mount(MEMBER, "acme_ads");
+  expect(await screen.findByText("Admins connect and manage apps")).toBeTruthy();
+  expect(screen.queryByText(/no integration called|isn't installed/)).toBeNull();
 });
 
 // THE DOOR FOR A READER WHO IS NOBODY, and none for a signed-in reader, whom
@@ -1095,44 +1199,18 @@ test.each([
   },
 );
 
-// WHAT RUNS INSTEAD, IN THE ENGINE'S WORD, with the way to it, and nothing
-// asked of a service the company does not run. Mutations: ask the counts
-// whatever runs, and the list names `work_projects`; say the connection is
-// missing whether or not it is, and Atlassian's is denied.
-test("a service run elsewhere says what replaces it and asks nothing of it", async () => {
-  const { asked } = mount(ADMIN, "worklet", {
-    tracker: "jira",
-    knowledge: "doclet",
-    chat: "chatlet",
-    code: "none",
-  });
-  expect(await screen.findByText("Jira does this for your company")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open Jira" }).getAttribute("href")).toBe(
-    "#/company/integrations/jira",
+// NOTHING IS ASKED OF A SERVICE THE COMPANY DOES NOT RUN. Mutation: ask the
+// counts whatever runs, and the list names `work_projects`.
+test("a service run elsewhere asks nothing of it", async () => {
+  const { asked } = mount(
+    { ...ADMIN, tracker_vendor: { name: "acme_tracker", title: "Acme Tracker" } },
+    "worklet",
+    { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" },
   );
+  expect(await screen.findByText("Acme Tracker does this for your company")).toBeTruthy();
   // The connections are known once the directory says how one of them is.
   expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
-  expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
-});
-
-// THE CONNECTION AN APP RIDES, named where it is missing: Jira is connected by
-// the one Atlassian integration. Mutation: look for a connection of Jira's own,
-// and nothing says that the company's tracker is not connected.
-test("an app that replaces a service names the connection it is missing", async () => {
-  mount(ADMIN, "worklet", { ...BUILT_IN, tracker: "jira" }, undefined, undefined, {
-    integrations: {
-      ...answer,
-      integrations: answer.integrations.filter((row) => row.key !== "confluence"),
-      tools: (answer.tools ?? []).map((tool) =>
-        tool.key === "atlassian"
-          ? { ...tool, state: "not_in_use" as const, label: "Not in use" }
-          : tool,
-      ),
-    },
-  });
-  expect(await screen.findByText("Jira does this for your company")).toBeTruthy();
-  expect(await screen.findByText("Atlassian is not connected.")).toBeTruthy();
 });
 
 // THE INBOX HORIZON IS THE COMPANY'S, read where its document keeps it — at the
@@ -1277,6 +1355,24 @@ test("Chatlet's settings say how long the company keeps messages, and change it"
           },
         ],
       },
+      settings: {
+        settings: [
+          {
+            key: "chat.backend",
+            group: "chat",
+            kind: "choice",
+            value: "chatlet",
+            default: "chatlet",
+            set: false,
+            off: false,
+            has_off: false,
+            choices: [
+              { value: "chatlet", title: "Chatlet" },
+              { value: "none", title: "None" },
+            ],
+          },
+        ],
+      },
     },
   );
   // THE ROW IS DRAWN AGAIN once the engine's answer lands, so it is found then.
@@ -1288,12 +1384,40 @@ test("Chatlet's settings say how long the company keeps messages, and change it"
   const row = screen.getByRole("row", { name: /Messages are kept for/ });
   expect(within(row).getByText("Changed from 365 days")).toBeTruthy();
   expect(within(row).getByRole("button", { name: "Change Messages are kept for" })).toBeTruthy();
+  const chat = screen.getByRole("row", { name: /Company chat/ });
+  expect(chat.textContent).toContain("Chatlet");
+  expect(within(chat).getByRole("button", { name: "Change Company chat" })).toBeTruthy();
 });
 
-test("a service the company runs none of says so, with no product to open", async () => {
-  mount(ADMIN, "doclet", { tracker: "worklet", knowledge: "none", chat: "chatlet", code: "none" });
-  expect(await screen.findByText("Nothing does this for your company")).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Open Confluence/ })).toBeNull();
+// NONE IS NO WAY OUT: whoever chose it finds the same row on the page of the service that
+// went. Mutation: draw the row only where the service is in use.
+test("a service the company runs none of says so, with the row that brings it back", async () => {
+  const none = { tracker: "none", knowledge: "none", chat: "none", code: "none" } as const;
+  for (const [page, key, label] of [
+    ["worklet", "tracker.backend", "Work tracker"],
+    ["doclet", "knowledge.backend", "Knowledge base"],
+    ["chat", "chat.backend", "Company chat"],
+  ] as const) {
+    const row = {
+      key,
+      group: key.split(".")[0],
+      kind: "choice",
+      value: "none",
+      default: "own",
+      set: true,
+      off: false,
+      has_off: false,
+      choices: [
+        { value: "own", title: "Its own" },
+        { value: "none", title: "None" },
+      ],
+    };
+    mount(ADMIN, page, none, undefined, undefined, { settings: { settings: [row] } });
+    expect(await screen.findByText("Nothing does this for your company"), page).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `Change ${label}` }), page).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Open / })).toBeNull();
+    cleanup();
+  }
 });
 
 // UNTIL THE ENGINE HAS SAID, nothing is guessed: a node running no company

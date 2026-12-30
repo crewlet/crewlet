@@ -28,7 +28,7 @@ func (f *fact) compactedNote(t *testing.T, point sandbox.BoxPoint) {
 	}
 	c.model.sizeNext(point.Tokens, false)
 	box := c.box(t)
-	run := c.run(t, box, "note-compacted", sandbox.RunRequest{Brief: fullBrief}, fullSteps)
+	run := c.run(t, box, "note-compacted", sandbox.RunRequest{Brief: fullBrief}, beside{told: fullSteps})
 	take, _ := run.bridge.inbox.handed()
 	if run.err != nil || !run.Success || take == nil {
 		f.broke("no session could be compacted after a note: success %t, the note handed %t, %v %.600s", run.Success,

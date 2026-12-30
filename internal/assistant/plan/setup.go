@@ -275,6 +275,9 @@ func Build(in Input) wire.PlanCard {
 			steps = append(steps, *s)
 		}
 	}
+	if s, asked := usesStep(in, name); asked {
+		steps = append(steps, s)
+	}
 	var open *wire.Link
 	if in.Open.Href != "" {
 		open = &in.Open
@@ -683,11 +686,12 @@ type Asked struct {
 // ways, showing no step's button before it. Once they chose [wire.PlanAuto],
 // the dashboard works each step it can by itself (ADR-0186), so what is said
 // is what the plan is doing or waiting for, and a press only where a step
-// needs one. "" where nothing is current.
+// needs one. Where nothing is current it is the question the plan ends with
+// ([askUses]), or "".
 func Next(plan wire.PlanCard, at Asked) string {
 	s, ok := Current(plan)
 	if !ok {
-		return ""
+		return askUses(plan)
 	}
 	quote := func(label string) string { return "“" + label + "”" }
 	browsable := at.Desktop && slices.ContainsFunc(plan.Steps, func(s wire.PlanStep) bool {

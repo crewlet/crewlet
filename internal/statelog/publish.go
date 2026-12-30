@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -93,6 +94,12 @@ type Voids interface {
 	// they dropped wrote no ledger row, and a resolution that asked only
 	// the domain reported it as a ledger contract violation.
 	Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool)
+
+	// MayLeaveOut reports whether this node's applier leaves out a record
+	// stamped with generation gen where what it builds on was given up
+	// ([ReasonRowLost]). THE LEDGER SAYS WHETHER IT DID: the rows can hold
+	// what was missing again by the time anybody asks.
+	MayLeaveOut(gen uint32) bool
 }
 
 // Identity is whether this node's positions are sequences on the stream the
@@ -109,6 +116,9 @@ type Voids interface {
 // gesture that ends it ([Request.NodeGate]).
 type Identity interface {
 	StreamIdentity() error
+
+	// Truncated answers on the log of emails too until email is stopped for what
+	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
 }
 
@@ -202,8 +212,8 @@ type Request struct {
 	// NodeGate marks an eviction or a readmission of a node: a statement
 	// about a MACHINE, arbitrated on its own subject, decided from nothing
 	// in this node's rows. So it alone passes the fences between an
-	// operator and the gesture that ends a fault: a passed generation
-	// ([Publisher.checkIdentity]), a log built again under these rows
+	// operator and the gesture that ends a fault: a passed generation or an
+	// open question ([Publisher.checkIdentity]), a log built again under these rows
 	// ([Publisher.gateRebuilt]), a peer's truncated rows
 	// ([Publisher.checkTruncated]) and the gate reserve every other write
 	// is refused `log_full` short of ([Reservation.Bytes]). The publisher
@@ -1185,7 +1195,7 @@ func (p *Publisher) classifyAmbiguous(ctx context.Context, req Request, snap Sna
 			"domain", p.domain.Name(), "subject", subject,
 			"op_id", req.OpID, "at", seq, "publish_error", detail)
 		at := Position{Stream: p.stream, Generation: p.generation(), Seq: seq}
-		return p.resolve(ctx, req, at, landedFound, snap.Checkpoint.Generation, nil)
+		return p.resolve(ctx, req, at, landedFound, snap.Checkpoint.Generation, snap.Decision.Payload)
 	}
 }
 
@@ -1209,20 +1219,35 @@ const (
 	landedFound
 )
 
+// stored is whether the record that the ledger holds the operation at is the one THIS CALL decided
+// ([Result.Collapsed]), payload being what it appended: the acknowledged one, or after a lost acknowledgement
+// one that says exactly that. One that can't be read isn't known to. TWO TRIES THAT SAY THE SAME would both be told
+// so. In practice none do: a record carries created_at, its own call's clock in nanoseconds.
+func (p *Publisher) stored(ctx context.Context, held, at Position, landed landing, payload []byte) bool {
+	switch landed {
+	case landedOwn:
+		return held == at
+	case landedCopy:
+		return false
+	}
+	_, body, _, found, err := p.records.At(ctx, held.Seq)
+	return err == nil && found && bytes.Equal(body, payload)
+}
+
 // unresolved is the answer for a durable append this call could not resolve
 // here (the wait ended, a read past it failed, or [Request.NoWait]): what is
 // known of the record at `at`. waited is [Result.Waited].
 //
 // PENDING only where the record is THIS operation's AND every node will apply
 // it ([OutcomePending]): this call's own append (fence 0 just cleared it), this
-// node's earlier copy, or another node's copy whose writer still stands there
-// ([Publisher.copyStands]); an evicted writer's copy applies nowhere. Anything
+// node's earlier copy, or another's whose writer still stands there
+// ([Publisher.copyStands]). One from before a loss may be left out. Anything
 // else is UNKNOWN WITH NO POSITION ([Result.Position]), and the same op id
 // retried meets the copy's writer's gate once this node has applied that far.
 // A caller that stopped waiting is not read for: its own append is pending,
-// anything else unknown.
+// anything else unknown. payload is what this call appended, nil for [landedCopy].
 func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
-	landed landing, waited bool) Result {
+	landed landing, payload []byte, waited bool) Result {
 
 	pending := Result{Outcome: OutcomePending, Position: at, OpID: req.OpID, Waited: waited}
 	unknown := Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: waited}
@@ -1236,7 +1261,8 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 	if err != nil || !found || env.OpID != req.OpID {
 		return unknown
 	}
-	if env.Writer == p.nodeID {
+	pending.Collapsed = !bytes.Equal(body, payload)
+	if env.Writer == p.nodeID && !p.voids.MayLeaveOut(env.Gen) {
 		return pending
 	}
 	stands, why, err := p.copyStands(ctx, req, at, env, body)
@@ -1283,6 +1309,9 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	if gated {
 		return false, fmt.Sprintf("this node's rows hold the copy under the %s gate", reason), nil
 	}
+	if p.voids.MayLeaveOut(env.Gen) {
+		return false, "a reanchor gave records up since the copy was written, and it is left out where it builds on one", nil
+	}
 	if !evictions(p.domain) {
 		return true, "", nil
 	}
@@ -1322,15 +1351,16 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 // dropped `at` is in rows the wait covered. Gates are asked about the record's
 // own WRITER, read off the log for a record this call did not append, the
 // framework's rules first ([Publisher.voided]); gen and body are this call's
-// own for [landedOwn]. Past the acknowledgement only a conclusion the reads
+// own, but for [landedCopy], which has no body. Past the acknowledgement only a conclusion the reads
 // reached is a failure; anything unfinished answers what is known of the
 // record ([Publisher.unresolved]) (package doc, "Resolving a durable record").
 func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (Result, error) {
+	payload := body // body becomes the record's below
 	if req.NoWait && landed != landedFound {
 		// THE ANSWER THE ACKNOWLEDGEMENT ESTABLISHES ([Request.NoWait]): the
 		// same outcome as a timed-out wait, a different fact ([Result.Waited]).
 		// A copy is still asked whose it is.
-		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, false))
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, payload, false))
 	}
 	// WITHIN WHAT THE ASKER LEFT ([WithReplyMargin]): `pending` said after
 	// the asker stopped listening is a node heard as gone.
@@ -1341,7 +1371,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// DURABLE, UNRESOLVED HERE, budget spent or caller gone: never
 		// "applied", never a failure. Waited, so this pending says the NODE did
 		// not arrive in the time it was given.
-		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, payload, true))
 	}
 	// unread answers a failed read past the wait by what is known of the
 	// record, not by the failure: the caller stopping, or a store busy or
@@ -1352,7 +1382,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 				"domain", p.domain.Name(), "subject", req.Subject.String(),
 				"op_id", req.OpID, "position", at.String(), "err", err.Error())
 		}
-		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, payload, true))
 	}
 
 	// THE LEDGER IS ONLY ASKED WHERE THERE IS ONE: a ledgerless domain's
@@ -1366,17 +1396,15 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 			if err := p.heldHere(req, entry); err != nil {
 				return Result{}, err
 			}
-			// COLLAPSED UNLESS THE ROW IS PROVABLY THIS CALL'S: the broker
-			// acknowledged this call's append at the very position the ledger
-			// names. Otherwise the row is a copy this call did not decide, perhaps
-			// from a behind node's stale rows (a key mint would hand back the
-			// wrong number).
+			// COLLAPSED UNLESS THE ROW IS PROVABLY THIS CALL'S ([Publisher.stored]).
+			// Otherwise it is a copy this call did not decide, perhaps from a behind
+			// node's stale rows (a key mint would hand back the wrong number).
 			return Result{
 				Outcome:   OutcomeApplied,
 				Position:  entry.Position,
 				OpID:      req.OpID,
 				Version:   entry.Position.Packed(),
-				Collapsed: landed != landedOwn || entry.Position != at,
+				Collapsed: !p.stored(ctx, entry.Position, at, landed, payload),
 				Waited:    true,
 			}, nil
 		}
@@ -1384,7 +1412,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 
 	// ABSENT: establish whose record `at` holds before asking the two
 	// questions that make absence mean other than "somebody else won".
-	writer, ours := p.nodeID, true
+	writer, ours, decided := p.nodeID, true, true
 	if landed != landedOwn {
 		env, read, found, err := p.recordAt(ctx, at)
 		if (err != nil || !found) && landed == landedCopy {
@@ -1410,7 +1438,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		switch {
 		case ours:
 			// THIS OPERATION'S COPY: its body is what a payload-keyed gate reads.
-			writer, gen, body = env.Writer, env.Gen, read
+			writer, gen, body, decided = env.Writer, env.Gen, read, bytes.Equal(read, payload)
 		case landed == landedCopy:
 			// THE DUPLICATE WINDOW IS KEYED ON THE OPERATION ID, so a copy
 			// without it is a log nobody can reason about.
@@ -1429,6 +1457,18 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 	reason, gated, err := p.voided(ctx, req, at, ours, writer, gen, body)
 	if err != nil {
 		return unread(err)
+	}
+	if !gated && ours && p.voids.MayLeaveOut(gen) {
+		// PASSED, UNDER NO GATE, AND NO ROW IN THE LEDGER: it was left out for
+		// what it builds on. Without a ledger that can answer nobody knows.
+		vouched, vouchErr := p.vouches(ctx, req)
+		if vouchErr != nil {
+			return unread(vouchErr)
+		}
+		if !vouched || p.domain.OpsTable() == "" {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Unvouched: !vouched, Waited: true}, nil
+		}
+		reason, gated = ReasonRowLost, true
 	}
 	if gated && !ours {
 		// THE GATE HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD, so a refusal
@@ -1511,11 +1551,12 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 			return Result{}, nil
 		}
 		return Result{
-			Outcome:  OutcomeApplied,
-			Position: at,
-			OpID:     req.OpID,
-			Version:  at.Packed(),
-			Waited:   true,
+			Outcome:   OutcomeApplied,
+			Position:  at,
+			OpID:      req.OpID,
+			Version:   at.Packed(),
+			Collapsed: !decided,
+			Waited:    true,
 		}, nil
 	}
 
@@ -1529,14 +1570,13 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 	if ours {
 		if !vouched {
 			// THE RECORD IS THE PROOF: this operation's, passed and not gated, so
-			// it applied and its row went with the ledger's loss. Collapsed unless
-			// this call's own append, as on the ledger arm.
+			// it applied and its row went with the ledger's loss.
 			return Result{
 				Outcome:   OutcomeApplied,
 				Position:  at,
 				OpID:      req.OpID,
 				Version:   at.Packed(),
-				Collapsed: landed != landedOwn,
+				Collapsed: !decided,
 				Waited:    true,
 			}, nil
 		}
@@ -1659,11 +1699,21 @@ func (p *Publisher) checkTruncated(req Request) error {
 		return nil
 	}
 	return &Unavailable{
-		Reason: ReasonLogTruncated,
+		Reason: TruncatedReason(err),
 		Detail: fmt.Sprintf("%v, so %s was not published", err, req.Subject),
 		OpID:   req.OpID,
 		Cause:  err,
 	}
+}
+
+// TruncatedReason is why a write is refused over what [Identity.Truncated] answers:
+// the log lost records ([ErrLogTruncated]), or this node can't tell yet whether it
+// did, which clears by itself.
+func TruncatedReason(err error) Reason {
+	if errors.Is(err, ErrLogTruncated) {
+		return ReasonLogTruncated
+	}
+	return ReasonFloorUnknown
 }
 
 // clearForZero is the fence on an expectation of zero ([Fence.ClearForZero])
@@ -1700,7 +1750,8 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // checkIdentity is fence 0's identity half: a node whose log is not the one
 // its positions are on refuses every write ([Identity]).
 //
-// Except a node gate over a passed generation ([ErrGenerationPassed]): it is
+// Except a node gate over a passed generation ([ErrGenerationPassed]), or of a
+// node that asks what it had read ([ErrReadBefore]): it is
 // decided from nothing in this node's rows, arbitrated on the gated node's own
 // subject, and applied at its own position in the new generation, and it is
 // the one gesture that releases a fleet stranded by a decommissioned peer. Over a
@@ -1768,8 +1819,8 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 // The same budget and refusal as the session wait, the same situation from
 // the other side: `behind` with the position, which a caller can retry
 // against, instead of a conflict after every round. A node gate of a node left
-// behind, which may learn that here, waits for nothing: its rows never get there
-// ([Publisher.expectOnLog]).
+// behind, which may learn that here, waits for nothing: its rows may never get
+// there ([Publisher.expectOnLog]).
 func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) error {
 	if p.leftBehind(req) {
 		return nil
@@ -1793,6 +1844,13 @@ func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) er
 		}
 	}
 	return nil
+}
+
+// Written is the record at `at` as the log holds it, found false where it holds none any more: what a
+// [Result.Collapsed] one says, which these rows may not hold yet.
+func (p *Publisher) Written(ctx context.Context, at Position) (body []byte, found bool, err error) {
+	_, body, _, found, err = p.records.At(ctx, at.Seq)
+	return body, found, err
 }
 
 // Reached is how far this node's rows reach at least, for [Publisher.Covers].

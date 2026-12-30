@@ -3,9 +3,9 @@ package provision
 import "slices"
 
 // WHAT A TEARDOWN REMOVED, so the credentials it stranded can go with it.
-// A teardown knows which seats it removed and, from each [Seat]'s `${VAR}`
-// names, which secrets are now dead; only the engine can write the sealed
-// store. Left sealed, a dead credential maps a reconnected seat to an account
+// A teardown knows which seats it removed and, from the variables each one's
+// credentials are sealed under, which secrets are now dead; only the engine can
+// write the sealed store. Left sealed, a dead credential maps a reconnected seat to an account
 // that no longer exists.
 //
 // An END STATE, not a delta: a retry after a failed secret deletion finds the

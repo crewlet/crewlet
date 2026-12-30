@@ -124,9 +124,9 @@ type StreamArtifact struct {
 	State  json.RawMessage `json:"state"`
 }
 
-// snapshotStreams captures every stream the broker holds under root, the
-// stream named last — the object store's own bucket on `nats` — after every
-// other.
+// snapshotStreams captures every stream the broker holds under root but the one
+// named without ([Objects.Bucket]), and the one named last (the object store's
+// own bucket on `nats`) after every other. Either may be "".
 //
 // EVERY STREAM, ENUMERATED: namespace streams and bucket names are not fixed.
 //
@@ -137,7 +137,7 @@ type StreamArtifact struct {
 // first, the bucket would miss files written while the logs' snapshots ran.
 // Each File is relative to the backup's directory, the path a restore joins.
 func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
-	dest *disk, last string,
+	dest *disk, last, without string,
 ) ([]StreamArtifact, error) {
 	js, err := api.Client(nc)
 	if err != nil {
@@ -147,6 +147,7 @@ func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprov
 	if err != nil {
 		return nil, err
 	}
+	names = slices.DeleteFunc(names, func(name string) bool { return name == without })
 	if i := slices.Index(names, last); last != "" && i >= 0 {
 		names = append(slices.Delete(names, i, i+1), last)
 	}
@@ -288,7 +289,11 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovisi
 	// about two seconds for it to appear — so a subscription created after
 	// the request, or one still sitting in the client's write buffer, is a
 	// transfer that never begins.
-	inbox := nc.NewRespInbox()
+	//
+	// ON AN INBOX NOBODY ELSE LISTENS ON, never one under the client's shared
+	// inbox ([nats.Conn.NewRespInbox]): the connection would bring every chunk
+	// for that one too, and so twice.
+	inbox := nc.NewInbox()
 	sub, err := nc.SubscribeSync(inbox)
 	if err != nil {
 		return StreamArtifact{}, fmt.Errorf("backup: subscribe for %s: %w", name, err)

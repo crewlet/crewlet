@@ -1216,7 +1216,7 @@ test("Open task opens the task the turn is charged to by its id, and no other tr
   expect(location.hash).toBe("#/worklet/t-dup");
   cleanup();
 
-  mount(on({ backend: "jira", id: "10042" }));
+  mount(on({ backend: "desk", id: "10042" }));
   await screen.findByText("No phase completed.");
   expect(screen.queryByRole("button", { name: "Open task" })).toBeNull();
 });

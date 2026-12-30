@@ -18,6 +18,7 @@ import {
   DOCLET,
   EVENTS,
   FILES,
+  filesIn,
   fleetEngine,
 } from "./fleetSettingsFixtures.ts";
 import { fleetOf, NODE, told, type Reply } from "./nodeSettingsFixtures.ts";
@@ -140,6 +141,21 @@ describe("each setting", () => {
     );
   });
 
+  // SEVERAL SETTINGS SAY WHERE THE FILES ARE, and none of them moves a file by itself.
+  // Mutations: a row for each of them; the setting's own value in it; a pencil that opens.
+  test("that says where the files are is one row with the others of its kind", async () => {
+    const files = filesIn({ in: "s3:/acme/", also: ["nats"], met: false, waits: "node-c is away" });
+    await open(allNodes({ "store.objects.backend": { value: "s3" } }, { files }));
+    const cells = within(row("Where files are kept")).getAllByRole("cell");
+    expect(cells.map((at) => at.textContent).slice(0, 2)).toEqual([
+      "S3 bucket /acme/the older files are copied there: node-c is away",
+      "Set for all nodes",
+    ]);
+    expect(screen.queryByRole("row", { name: /^Files: S3 bucket/ })).toBeNull();
+    expect(row("Room for files on the broker")).toBeDefined();
+    expect(held(pencil("Where files are kept"))).toBe(true);
+  });
+
   // A NODE OF ANOTHER VIEW is what the page opens on, and the address says which it is.
   // Mutation: draw the nodes whatever the address says.
   test("is on a view of the nodes' page that the address names", async () => {
@@ -236,7 +252,12 @@ describe("a change of one", () => {
   test("that deletes for good says so, and its button does", async () => {
     const deletes = "Events older than 24 hours are deleted at once, and nothing brings them back.";
     await open(allNodes(), {
-      replies: [[200, changed({ deletes, moves: [{ path: EVENTS, class: "fleet", after: 24 }] })]],
+      replies: [
+        [
+          200,
+          changed({ deletes, moves: [{ path: EVENTS, class: "fleet", person: false, after: 24 }] }),
+        ],
+      ],
     });
     await type("Events are kept for", "24");
     const asks = screen.getByRole("alertdialog", REVIEW);
@@ -249,7 +270,9 @@ describe("a change of one", () => {
   // Mutations: send the empty field as a nought or an empty text; say that the nodes come to it.
   test("takes the setting out where its field is emptied, and says that all stays as it is", async () => {
     const calls = await open(allNodes(), {
-      replies: [[200, changed({ moves: [{ path: COPIES, class: "fleet", before: 3 }] })]],
+      replies: [
+        [200, changed({ moves: [{ path: COPIES, class: "fleet", person: false, before: 3 }] })],
+      ],
     });
     await type("Copies of every stream", "");
     expect(asked(calls)).toEqual([{ ...patch(null), with: { dry_run: "true" } }]);
@@ -302,6 +325,21 @@ describe("a change of one", () => {
     expect(held(confirm())).toBe(true);
   });
 
+  // Mutation: say of a check that nobody answered, which does nothing whatever became of it, what is
+  // true of the change alone.
+  test("may have been made where nobody answered, and never by a check of it", async () => {
+    const maybe = () => within(review()).queryByText(/^The change may have been made/);
+    await open();
+    await type("Copies of every stream", "5");
+    expect(within(review()).getByRole("alert")).toBeDefined();
+    expect(maybe()).toBeNull();
+    cleanup();
+    await open(allNodes(), { replies: [[200, changed()]] });
+    await type("Copies of every stream", "5");
+    await press(confirm());
+    expect(maybe()).not.toBeNull();
+  });
+
   // SOMEBODY ELSE MAY HAVE SET IT since the page was read.
   // Mutation: offer to make what changes nothing.
   test("that comes to nothing isn't made", async () => {
@@ -315,6 +353,7 @@ describe("a change of one", () => {
 describe("what can't be read just now", () => {
   const unread: FleetSettings = {
     settings: allNodes().settings.map(({ fleet: _, ...one }) => one),
+    files: null,
     fleet: null,
     fleet_error: "the coordination store has no leader",
   };

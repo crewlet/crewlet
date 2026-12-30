@@ -10,207 +10,230 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// agyStepsAtRest is how many of the recorded steps 1.5.30 had written as the
-// agent of background.transcript.jsonl came to rest: two loops running, a short
-// command finished. The rest say how the loops ended, one canceled, one killed.
-const agyStepsAtRest = 9
+// agyPlayback is Antigravity CLI as a recorded run of it was (internal/notehelper's
+// testdata/agy/<release>/run-<name>). It writes that run's conversations and its stream, starts
+// what it left running, each command a process group of its own, and fires the run directory's
+// hooks on what the run's own were given, in turn. A run that ended by itself ends so then; any
+// other says how it ended once it is interrupted, a hook under way ending with it, and leaves
+// its commands running, as 1.5.30 does. What 1.6.4 wrote only as it went, that it canceled
+// what still ran, is there only then. One unread has its main agent's transcript be no file
+// once its hooks fired, and stays until its script says so.
+const agyPlayback = `
+const { spawn } = require("child_process"), fs = require("fs")
+const c = JSON.parse(fs.readFileSync(process.argv[2], "utf8")), dir = process.env.HOME + "/.gemini/antigravity-cli"
+const lines = (file) => fs.readFileSync(c.run + "/" + file, "utf8").trim().split("\n")
+const stream = lines("stream.jsonl"), result = stream.pop()
+const hooks = Object.values(JSON.parse(fs.readFileSync(".agents/hooks.json", "utf8")))[0]
+const late = new Set()
+for (const file of fs.readdirSync(c.run + "/brain", { recursive: true })) {
+  const [, messages, id] = /^(.*\/messages)\/([^/]*)\.json$/.exec(file) ?? []
+  if (id && fs.readFileSync(c.run + "/brain/" + file, "utf8").includes("was canceled"))
+    [id + ".json", "undelivered/" + id].forEach((name) => late.add(c.run + "/brain/" + messages + "/" + name))
+}
+let lay = (filter) => fs.cpSync(c.run + "/brain", dir + "/brain", { recursive: true, filter })
+const over = (code) => { lay(() => true); console.log(result); process.exit(code) }
+let firing
+process.on("SIGINT", () => { if (firing) process.kill(-firing.pid, "SIGKILL"); over(1) })
+const fire = (command, input) => new Promise((over) => {
+  firing = spawn("sh", ["-c", command], { detached: true, stdio: ["pipe", "ignore", "inherit"] })
+  firing.on("close", () => { firing = undefined; over() })
+  firing.stdin.on("error", () => {})
+  firing.stdin.end(input)
+})
+const play = async () => {
+  lay((from) => !late.has(from))
+  fs.mkdirSync(dir + "/conversations", { recursive: true })
+  fs.writeFileSync(dir + "/conversations/" + JSON.parse(stream[0]).conversation_id + ".db", "store")
+  c.commands.forEach((command) => spawn("sh", ["-c", command], { detached: true, stdio: "ignore" }).unref())
+  stream.forEach((line) => console.log(line))
+  for (const line of lines("hooks.jsonl")) {
+    const given = JSON.parse(line.replaceAll("/box/.gemini/antigravity-cli", dir))
+    if (c.failure && given.hookEventName === "Stop") Object.assign(given, { terminationReason: "ERROR", error: c.failure })
+    for (const hook of hooks[given.hookEventName]) await fire(hook.command, JSON.stringify(given))
+  }
+  if (c.unread) {
+    const record = dir + "/brain/" + JSON.parse(stream[0]).conversation_id + "/.system_generated/logs/transcript_full.jsonl"
+    const untold = process.env.HOME + "/.crewlet/agy-state/untold"
+    lay = () => {}
+    fs.rmSync(record)
+    fs.mkdirSync(record)
+    while (!fs.existsSync(untold) || !fs.statSync(untold).size) await new Promise((look) => setTimeout(look, 20))
+  }
+  if (c.ends) over(0)
+  setInterval(() => {}, 1000)
+}
+play()
+`
 
-// agyRecordedSteps is a transcript holding the first n of those steps, all of
-// them for a negative n.
-func agyRecordedSteps(t *testing.T, n int) string {
-	t.Helper()
-	steps := slices.Collect(strings.Lines(agyRecorded(t, "background.transcript.jsonl")))
-	if n >= 0 {
-		steps = steps[:n]
-	}
-	file := filepath.Join(t.TempDir(), "transcript.jsonl")
-	if err := os.WriteFile(file, []byte(strings.Join(steps, "")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
+// agyPlayed is a recorded run to play back.
+type agyPlayed struct {
+	release, run string
+	// commands is what it leaves running, ends whether it ended by itself, unread whether its
+	// main agent's transcript is no file, and failure, where set, what that one's turn failed on.
+	commands     []string
+	ends, unread bool
+	failure      string
 }
 
-// agyRecordedRest is the input 1.5.30 gave the Stop of a run of ours in name,
-// its conversation's transcript at transcript.
-func agyRecordedRest(t *testing.T, name, transcript string) string {
+// agyPlays is a box whose Antigravity CLI plays p back, its runs' scripts under sh.
+func agyPlays(t *testing.T, sh boxShell, p agyPlayed) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
-	return strings.ReplaceAll(agyRecorded(t, name), "@TRANSCRIPT@", transcript)
-}
-
-// agyRecorded is a file recorded of 1.5.30, its box's home written /box.
-func agyRecorded(t *testing.T, name string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "agy", "1.5.30", name))
+	dir := t.TempDir()
+	run, err := filepath.Abs(filepath.Join("..", "..", "notehelper", "testdata", "agy", p.release, "run-"+p.run))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	conf, err := json.Marshal(map[string]any{"run": run, "commands": append([]string{}, p.commands...), "ends": p.ends,
+		"unread": p.unread, "failure": p.failure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agyWrite(t, filepath.Join(dir, "conf.json"), string(conf))
+	agyWrite(t, filepath.Join(dir, "agy.js"), agyPlayback)
+	q := shellword.Quote
+	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+		"case \"$1\" in --version) echo " + p.release + "; exit 0;; esac\n" +
+		"exec " + q(nodeForNotes(t)) + " " + q(filepath.Join(dir, "agy.js")) + " " + q(filepath.Join(dir, "conf.json")) + " \"$@\"\n"})
+	runsUnder(t, box, sh, "")
+	return runner, box
 }
 
-// AN ANTIGRAVITY RUN IS OVER WHERE ITS AGENT CAME TO REST WITH A COMMAND RUNNING,
-// and stays so only until its next request: never where nothing runs, which agy
-// leaves on by itself; nor where what ran has finished since, whose turn is the
-// agent's to read it in; nor where a note goes on from the rest, which is handed
-// to agy whole. Read off what 1.5.30 wrote.
+// agyWrite writes body to path, its folder made first.
+func agyWrite(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// agyAskedTokens is what the recorded requests ns were charged: the stand-in model stated
+// 68,712 input tokens and 999 more a request, 299 cached and one more, and 419 written and
+// 11 more.
+func agyAskedTokens(ns ...int) (input, output int) {
+	for _, n := range ns {
+		input += 68712 + 999*n + 299 + n
+		output += 419 + 11*n
+	}
+	return input, output
+}
+
+// A RUN OF ANTIGRAVITY CLI IS COLLECTED WITH ALL IT DID, HOWEVER IT ENDED, each release's
+// recorded runs played back through the run's own script: with the answer its stream held
+// back behind a command left running, that command and the jobs it set named; with its
+// sub-agents' requests counted and charged, one at work as the run ended said to be cut short;
+// ended by the engine, by its cap, whoever's request met it, by its own failure, or by
+// itself.
 //
-// Mutations, each red: keep the rest past a request; keep one a note goes on
-// from; drop the note; take an idle agent's; ask the transcript nothing; ask for
-// no process.
-func TestAnAntigravityRunIsOverOnlyWhileItsAgentRests(t *testing.T) {
+// Mutations, each red: read no records past the stream; charge none of a sub-agent's; wait for
+// a command, a timer or a cron; end no run on the engine's word, its cap or its failure; name
+// no command, or no job, or one that is over; say nothing of a sub-agent cut short; read the
+// stop as a failure.
+func TestAnAntigravityRunIsCollectedWithAllItDid(t *testing.T) {
 	t.Parallel()
-	const note = `{"decision":"continue","reason":"a note"}`
+	const left = "echo BEGUN; sleep 231"
+	waits := []string{"while :; do sleep 0.1; done"}
+	jobs := []string{"in 5m0s (once): LATER, please", "0 * * * * (recurring): EVERY hour"}
 	for name, tc := range map[string]struct {
-		idle, noted, asked, finished, gone bool
-		over                               bool
+		played agyPlayed
+		cap    int
+		held   bool // the engine is asked, and ends the run
+
+		text, failure     string
+		capped            bool
+		asked             []int // the requests charged
+		shells, scheduled []string
+		cut               types.SubagentGap
+		gap               types.SpendGapWhy
 	}{
-		"a command left":         {over: true},
-		"nothing left":           {idle: true},
-		"a note taken":           {noted: true},
-		"a later request":        {asked: true},
-		"finished since":         {finished: true},
-		"ended, yet to be noted": {gone: true},
+		"at rest, a command, a timer and a cron left": {played: agyPlayed{run: "rest", commands: waits},
+			text: "W1", asked: []int{1, 2, 3, 4, 5, 6, 7, 8}, shells: []string{left}, scheduled: jobs},
+		"its last turn failed": {played: agyPlayed{run: "rest", commands: waits, failure: "Error 500: it broke"},
+			text: "W1", failure: "Error 500: it broke", asked: []int{1, 2, 3, 4, 5, 6, 7, 8}, shells: []string{left}, scheduled: jobs},
+		"ended by the engine, two sub-agents at work": {played: agyPlayed{run: "restsubs", commands: waits}, held: true,
+			text: "W1", asked: []int{1, 2, 5, 6}, shells: []string{left}, cut: types.SubagentCut, gap: types.SpendWhySubagentCut},
+		"at its cap, two sub-agents at work": {played: agyPlayed{run: "turn", commands: waits}, cap: 5,
+			failure: "turn cap", capped: true, asked: []int{1, 2, 5}, shells: []string{left}, cut: types.SubagentCut,
+			gap: types.SpendWhySubagentCut},
+		"by itself, a sub-agent's work read": {played: agyPlayed{run: "forms", ends: true},
+			text: "W2", asked: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+		"by itself, a daemon left": {played: agyPlayed{run: "daemon", ends: true},
+			text: "W1", asked: []int{1, 2}, shells: []string{"echo UP; sleep 217"}},
+		"by itself, its jobs all over": {played: agyPlayed{run: "jobs", ends: true}, text: "W5",
+			asked: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, shells: []string{"echo D; sleep 232"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			forEachShell(t, func(t *testing.T, sh boxShell) {
-				take := "cat > /dev/null"
-				if tc.noted {
-					take += "; printf '%s' " + shellword.Quote(note)
-				}
-				steps := agyStepsAtRest
-				if tc.finished {
-					steps = -1
-				}
-				rest := agyRecordedRest(t, "background.stop.json", agyRecordedSteps(t, steps))
-				if tc.idle {
-					rest = strings.Replace(rest, `"fullyIdle":false`, `"fullyIdle":true`, 1)
-				}
-				functions, over, rests, asks := executor.AgyRest(boxPaths(t), "{ "+take+"; }")
-				script := functions + "agyshells() { echo 4242; }\n"
-				if tc.gone {
-					script = functions + "agyshells() { :; }\n"
-				}
-				script += "printf '%s' " + shellword.Quote(rest) + " | ( " + rests + " )\n"
-				if tc.asked {
-					script += "( " + asks + " ) < /dev/null\n"
-				}
-				want := map[bool]string{true: "over\n", false: "on\n"}[tc.over]
-				if tc.noted {
-					want = note + want
-				}
-				if got := shellRun(t, sh, script+"os=1; if "+over+"; then echo over; else echo on; fi"); got != want {
-					t.Errorf("the run is %q, want %q", got, want)
-				}
-			})
+			for _, release := range []string{"1.5.30", "1.6.4"} {
+				t.Run(release, func(t *testing.T) {
+					t.Parallel()
+					played := tc.played
+					played.release = release
+					runner, box := agyPlays(t, boxShell{}, played)
+					req := sandbox.RunRequest{Brief: "go", Limits: sandbox.Limits{MaxTurns: tc.cap}}
+					if tc.held {
+						req.Hold = newHoldRoute(t, `{"do":"end","why":"chosen"}`).url
+					}
+					_, res := runToEnd(t, runner, box, req)
+					input, output := agyAskedTokens(tc.asked...)
+					if res.Success != (tc.failure == "") || !strings.Contains(res.Error, tc.failure) || res.StoppedAtCap != tc.capped {
+						t.Errorf("success %v, at its cap %v, %q; want the failure %q; its error stream:\n%s", res.Success,
+							res.StoppedAtCap, res.Error, tc.failure, boxFile(t, box, executor.PathsFor(box).Err()))
+					}
+					if res.Text != tc.text {
+						t.Errorf("its answer is %q, want %q", res.Text, tc.text)
+					}
+					if res.Turns != len(tc.asked) || res.InputTokens != input || res.OutputTokens != output {
+						t.Errorf("%d requests charged %d tokens in and %d out, want %d, %d and %d", res.Turns, res.InputTokens,
+							res.OutputTokens, len(tc.asked), input, output)
+					}
+					if !slices.Equal(res.ShellsStopped, tc.shells) || !slices.Equal(res.Scheduled, tc.scheduled) {
+						t.Errorf("it left the commands %q and the jobs %q, want %q and %q", res.ShellsStopped, res.Scheduled, tc.shells, tc.scheduled)
+					}
+					if res.SubagentGap != tc.cut || res.SpendGapWhy != tc.gap {
+						t.Errorf("its sub-agents fall short by %q and its spend by %q (%q), want %q and %q", res.SubagentGap,
+							res.SpendGapWhy, res.SpendGap, tc.cut, tc.gap)
+					}
+				})
+			}
 		})
 	}
 }
 
-// WHAT THE SCRIPT SAYS OF A RUN IT ENDS is what 1.5.30 recorded: the commands
-// still running at the rest, not the one that had finished, and the failure the
-// agent came to rest on, as JSON spells it; of commands since ended, none.
+// A RUN WHOSE END COULD NOT BE TOLD SAYS WHY on its error stream, and ends as agy leaves.
 //
-// Mutations, each red: name a finished command, or a canceled one; take the
-// failure for none, or an idle rest for a failure.
-func TestAnAntigravityRestNamesWhatRanAndWhatFailed(t *testing.T) {
+// Mutation: say nothing of it.
+func TestAnAntigravityRunSaysWhyItsEndCouldNotBeTold(t *testing.T) {
 	t.Parallel()
-	const failure = "generating and executing: Error 400, Message: STANDIN-REFUSED the request, Status: INVALID_ARGUMENT, Details: []"
-	for name, tc := range map[string]struct {
-		stop     string
-		steps    int
-		failure  string
-		commands []string
-	}{
-		"at the rest": {"background.stop.json", agyStepsAtRest, "", []string{
-			"2 while :; do date +%s >> $HOME/beat; sleep 1; done",
-			`4 trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`}},
-		"once they ended":    {"background.stop.json", -1, "", nil},
-		"a rest that failed": {"background-failed.stop.json", -1, failure, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			forEachShell(t, func(t *testing.T, sh boxShell) {
-				functions, _, _, _ := executor.AgyRest(boxPaths(t), "")
-				rest := filepath.Join(t.TempDir(), "rest")
-				if err := os.WriteFile(rest, []byte(agyRecordedRest(t, tc.stop, agyRecordedSteps(t, tc.steps))), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				out := shellRun(t, sh, functions+`printf '{"error":"%s","shells":[%s]}' "$(agyfailed `+shellword.Quote(rest)+
-					`)" "$(agyleft `+shellword.Quote(rest)+`)"`)
-				var got struct {
-					Error  string
-					Shells []struct{ ID, Command string }
-				}
-				if err := json.Unmarshal([]byte(out), &got); err != nil {
-					t.Fatalf("the script says %s: %v", out, err)
-				}
-				var commands []string
-				for _, s := range got.Shells {
-					commands = append(commands, s.ID+" "+s.Command)
-				}
-				slices.Sort(commands)
-				if got.Error != tc.failure || !slices.Equal(commands, tc.commands) {
-					t.Errorf("the script says it failed with %q and ran %q, want %q and %q", got.Error, commands, tc.failure, tc.commands)
-				}
-			})
-		})
+	runner, box := agyPlays(t, boxShell{}, agyPlayed{release: "1.6.4", run: "daemon", ends: true, unread: true})
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+	const why = "whether the run is over could not be told: a conversation's transcript could not be read"
+	if said := boxFile(t, box, executor.PathsFor(box).Err()); !res.Success || res.Text != "W1" || !strings.Contains(said, why) {
+		t.Errorf("the run is %v (%s), its answer %q; want W1, and %q on its error stream:\n%s", res.Success, res.Error, res.Text, why, said)
 	}
 }
 
-// A REQUEST THAT COMES ONCE THE SHELLS ARE GONE IS STILL PAST THE END: the
-// record of the ending is removed for it to be answered, and the run's own mark
-// that it is over is what says so. With neither, it is the run's next step.
+// A RUN'S SCRIPT ENDS IT UNDER EVERY SH A BOX MAY HAVE, on what the helper says of it.
 //
-// Mutation: ask only for the record of the ending.
-func TestAnAntigravityRequestPastTheEndIsRefused(t *testing.T) {
+// Mutation: ask the helper in words one of them reads otherwise.
+func TestAnAntigravityRunEndsUnderEverySh(t *testing.T) {
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
-		p := boxPaths(t)
-		_, _, asks, answer, _ := executor.AgyOver(p, "", ":")
-		if got := shellRun(t, sh, "( "+asks+" ) < /dev/null"); got != "" {
-			t.Errorf("a run that goes on is answered %q", got)
-		}
-		if err := os.WriteFile(p.Over(), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := shellRun(t, sh, "( "+asks+" ) < /dev/null"); got != answer {
-			t.Errorf("a request past the end is answered %q, want %q", got, answer)
+		runner, box := agyPlays(t, sh, agyPlayed{release: "1.6.4", run: "rest", commands: []string{"while :; do sleep 0.1; done"}})
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success || res.Text != "W1" || len(res.ShellsStopped) != 1 {
+			t.Errorf("the run is %v (%s), its answer %q, its commands %q; want W1 and the one it left; its error stream:\n%s", res.Success,
+				res.Error, res.Text, res.ShellsStopped, boxFile(t, box, executor.PathsFor(box).Err()))
 		}
 	})
 }
-
-// agyStandIn is a harness that does as 1.5.30 does over the commands it is given:
-// each in a process group of its own, a step of its transcript for each, its
-// Stop run as its agent comes to rest, its next request asked for once a command
-// that handled its signal ends, and its own end once none runs.
-const agyStandIn = `
-const { spawn, spawnSync } = require("child_process"), fs = require("fs")
-const c = JSON.parse(fs.readFileSync(process.argv[2], "utf8")), step = (o) => fs.appendFileSync(c.transcript, JSON.stringify(o) + "\n")
-let left = 0, asked
-const leave = () => { if (left === 0 && !asked) process.exit(0) }
-c.shells.forEach((cmd, i) => {
-  left++
-  step({ step_index: i + 2, source: "MODEL", type: "GENERIC", status: "RUNNING",
-    content: "Tool is running as a background task with task id: c/task-" + (i + 2) + "\nTask Description: " + cmd + "\nTask logs are available at: file:///x" })
-  spawn("sh", ["-c", cmd], { detached: true, stdio: "ignore" }).on("close", (code) => {
-    left--
-    if (code !== 0 || asked) return leave()
-    asked = spawn("sh", ["-c", c.asks], { stdio: ["ignore", "pipe", "inherit"] })
-    asked.stdout.on("data", (d) => console.log("answered " + d + " with " + left + " left"))
-    asked.on("close", () => { asked = undefined; leave() })
-  })
-})
-step({ step_index: 9, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: "Task id \"c/task-5\" finished with result: ok" })
-const ready = setInterval(() => {
-  if (!c.ready.every((f) => fs.existsSync(f))) return
-  clearInterval(ready)
-  spawnSync("sh", ["-c", c.rests], { input: JSON.stringify({ hookEventName: "Stop", fullyIdle: false, error: c.failure, transcriptPath: c.transcript }) })
-}, 20)
-`
 
 // running reports whether pid runs; one only its parent has yet to reap does not.
 func running(t *testing.T, pid string) bool {
@@ -225,68 +248,58 @@ func running(t *testing.T, pid string) bool {
 	return syscall.Kill(n, 0) == nil
 }
 
-// AN ANTIGRAVITY RUN'S SHELLS END BEFORE IT DOES, one that handles the signal,
-// one deaf to it and one whose own shell dies of it and leaves a deaf process
-// behind alike, agy left to print and leave; its next request is refused
-// only once they are all gone, since a step still running keeps the answer back;
-// and the run names those that ran, never one that had finished, and the failure
-// its agent rested on.
+// THE COMMANDS AN ANTIGRAVITY RUN LEFT END WITH IT, agy gone first and leaving them, as
+// 1.5.30 does interrupted (measured): one that handles its signal, one deaf to it, and one
+// whose own shell dies of it and leaves a deaf process behind. AGY FIRST: it starts a hook as
+// it does a command, and sends the request whose hook a signal ended (measured on 1.6.5 too).
+// Whether the run is over is asked with how many of them there are, the hook among them.
 //
-// Mutations, each red: signal agy in their place; leave the deaf one; answer
-// while one runs; leave the failure out; look for the groups again before the
-// second signal; name every command the transcript says ran.
-func TestAnAntigravityRunsShellsEndBeforeItDoes(t *testing.T) {
+// Mutations, each red: signal none; leave the deaf one; look for the groups once agy is gone,
+// or again before the second signal; signal them before the interrupt; say one more is there.
+func TestTheCommandsAnAntigravityRunLeftEndWithIt(t *testing.T) {
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		p, dir := boxPaths(t), t.TempDir()
-		ready := []string{filepath.Join(dir, "handles"), filepath.Join(dir, "deaf"), filepath.Join(dir, "left")}
-		const failure = `the model said "no" \ left`
-		shells := []string{
-			`trap 'exit 0' TERM; : > ` + ready[0] + `; while :; do sleep 0.1; done`,
-			`trap '' TERM; echo "a \ b" > ` + ready[1] + `; while :; do sleep 0.1; done`,
-			`sh -c 'trap "" TERM; echo $$ > ` + ready[2] + `; while :; do sleep 0.1; done'; :`,
-			`trap '' TERM; while :; do sleep 0.1; done`,
+		pids := []string{filepath.Join(dir, "handles"), filepath.Join(dir, "deaf"), filepath.Join(dir, "left")}
+		commands := []string{
+			`trap 'exit 0' TERM; echo $$ > ` + pids[0] + `; while :; do sleep 0.1; done`,
+			`trap '' TERM; echo $$ > ` + pids[1] + `; while :; do sleep 0.1; done`,
+			`sh -c 'trap "" TERM; echo $$ > ` + pids[2] + `; while :; do sleep 0.1; done'; :`,
 		}
-		conf, program := filepath.Join(dir, "conf.json"), filepath.Join(dir, "agy.js")
-		_, rests, asks, answer, script := executor.AgyOver(p, "", nodeForNotes(t)+" "+shellword.Quote(program)+" "+shellword.Quote(conf))
-		raw, err := json.Marshal(map[string]any{"transcript": filepath.Join(dir, "transcript.jsonl"), "shells": shells,
-			"ready": ready, "rests": rests, "asks": asks, "failure": failure})
+		conf, err := json.Marshal(map[string]any{"commands": commands, "ready": pids})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for file, body := range map[string]string{conf: string(raw), program: agyStandIn} {
-			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got := shellRun(t, sh, script)
-		at := strings.LastIndex(got, "\n{") + 1
-		said, named := got[:at], got[at:]
-		if want := "answered " + answer + " with 0 left\ncode 0 over 1\n"; said != want {
+		agyWrite(t, filepath.Join(dir, "conf.json"), string(conf))
+		agyWrite(t, filepath.Join(dir, "leaves.js"), `
+const { spawn } = require("child_process"), fs = require("fs"), c = JSON.parse(fs.readFileSync(process.argv[2], "utf8"))
+const start = (command) => spawn("sh", ["-c", command], { detached: true, stdio: "ignore" })
+const hook = start("while :; do sleep 0.1; done").on("close", () => console.log("made a request"))
+process.on("SIGINT", () => { process.kill(-hook.pid, "SIGKILL"); console.log("interrupted"); process.exit(1) })
+c.commands.forEach((command) => start(command).unref())
+setInterval(() => { if (c.ready.every((file) => fs.existsSync(file) && fs.statSync(file).size)) fs.writeFileSync(process.argv[2] + ".ready", "") }, 20)
+`)
+		q, asked := shellword.Quote, filepath.Join(dir, "asked")
+		agyWrite(t, p.AgyRest(), "{}")
+		executor.WriteHostProgram(t, p.AgyNoteHelper(), "#!/bin/sh\necho \"$@\" >> "+q(asked)+"\n")
+		harness := q(nodeForNotes(t)) + " " + q(filepath.Join(dir, "leaves.js")) + " " + q(filepath.Join(dir, "conf.json"))
+		said := shellRun(t, sh, "sleep() { command sleep 0.05; }\n"+
+			executor.AgyEnds(p, harness, "[ -e "+q(filepath.Join(dir, "conf.json.ready"))+" ]"))
+		if want := "interrupted\ncode 0 over 1\n"; said != want {
 			t.Errorf("the run said %q, want %q", said, want)
 		}
-		var end struct {
-			Error  string
-			Shells []struct{ ID, Command string }
+		looks, err := os.ReadFile(asked)
+		if err != nil || strings.Count(string(looks), " -shells 4") != strings.Count(string(looks), "\n") {
+			t.Errorf("of a hook and three commands the run's helper was asked (%v)\n%s\nwant four each time", err, looks)
 		}
-		if err := json.Unmarshal([]byte(named), &end); err != nil || end.Error != failure {
-			t.Fatalf("the run's last line is %q (%v), want its failure %q", named, err, failure)
-		}
-		var commands []string
-		for _, s := range end.Shells {
-			commands = append(commands, s.Command)
-		}
-		slices.Sort(commands)
-		want := slices.Sorted(slices.Values(shells[:3]))
-		if !slices.Equal(commands, want) {
-			t.Errorf("the run names %q, want %q", commands, want)
-		}
-		left, err := os.ReadFile(ready[2])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if pid := strings.TrimSpace(string(left)); running(t, pid) {
-			t.Errorf("process %s, which its command's shell left behind, outlived the run", pid)
+		for _, file := range pids {
+			pid, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if running(t, strings.TrimSpace(string(pid))) {
+				t.Errorf("the command %s outlived the run", filepath.Base(file))
+			}
 		}
 	})
 }

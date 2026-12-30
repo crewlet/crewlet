@@ -14,7 +14,7 @@ import (
 // The split is the point. Whether an account somebody disabled by hand may be
 // re-enabled, whether remove is allowed, whether a changed role is drift or an
 // edit: those are decided here, once, so no vendor can answer them
-// differently. How a role is changed at Jira is Jira's.
+// differently. How a role is changed at a vendor is that vendor's.
 type Op string
 
 const (
@@ -45,13 +45,12 @@ const (
 	OpMint Op = "mint"
 
 	// OpDisable is off on one lane (D1): the account is disabled at the
-	// vendor (or, at Atlassian, the lane's product access removed) and kept.
+	// vendor and kept.
 	OpDisable Op = "disable"
 
 	// OpRevoke revokes the account's credential at the vendor and clears its
 	// sealed value, once every lane of the kind is off. Planned once per
-	// account, after the last lane's disable, so a kind with two products
-	// keeps its token while either is on.
+	// account, after the last lane's disable.
 	OpRevoke Op = "revoke"
 
 	// OpRemove is the separate, confirmed removal, allowed only when the seat

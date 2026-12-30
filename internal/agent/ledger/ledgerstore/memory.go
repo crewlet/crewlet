@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // MemoryCompletions is the in-memory completion ledger.
@@ -75,6 +77,9 @@ func (m *MemoryCompletions) WorkedBy(_ context.Context, handle string, keys []st
 func (m *MemoryCompletions) Record(_ context.Context, handle, key, turnID string, at time.Time) error {
 	if key == "" {
 		return nil
+	}
+	if err := coord.CheckLedgerDetail(turnID); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -309,6 +309,13 @@ func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePosition
 	return r.fleetRegister.Positions(ctx)
 }
 
+func (r *refusingPositions) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if r.armed.Load() {
+		return nil, nil, errPositionsRefused
+	}
+	return r.fleetRegister.ReadablePositions(ctx)
+}
+
 func (r *refusingPositions) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
 	if r.own.Load() {
 		return coord.NodePositions{}, false, errPositionsRefused
@@ -785,7 +792,7 @@ type listingWindow struct {
 	listed func() error
 }
 
-func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (l *listingWindow) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	if _, bounded := ctx.Deadline(); bounded && ctx.Value(joinUnderCase{}) != nil {
 		l.mu.Lock()
 		if l.listed == nil {
@@ -793,7 +800,7 @@ func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, e
 		}
 		l.mu.Unlock()
 	}
-	return l.fleetRegister.Positions(ctx)
+	return l.fleetRegister.NodeRecords(ctx, read)
 }
 
 // ended is the listing's window's Err, nil where the join listed nobody.
@@ -835,13 +842,14 @@ func holdHeartbeat(t *testing.T, s *stateLog) {
 func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name string
-		open func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
+		name    string
+		current bool
+		open    func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
 	}{
-		{"the restore", func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
+		{"the restore", false, func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
 			return s.restoreEstate(s.run)
 		}},
-		{"a rejoin that finds it current", func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
+		{"a rejoin that finds it current", true, func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
 			if _, err := back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
 				t.Fatalf("open the installed artefact: %v", err)
 			}
@@ -865,8 +873,23 @@ func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) 
 				t.Fatalf("install the artefact: %v", err)
 			}
 
+			// AND NO JOIN HELD THEM to what this node had read, so a beat does once they are open.
+			had := coord.StoodIn{StreamCreatedAt: running.runner.KeyedTo(), Generation: at.Generation, Seq: last + 1000,
+				StoredAt: running.runner.KeyedTo().Add(time.Millisecond)}
+			s.publishing.Lock()
+			running.unjudged.Store(true)
+			s.stood[running.domain.Name()] = had
+			s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
+			s.publishing.Unlock()
 			if err := c.open(t, e, back, s); err != nil {
 				t.Fatalf("%s over the installed artefact: %v", c.name, err)
+			}
+			waitUntil(t, 20*time.Second, "a beat to ask about what this node had read past the artefact", func() bool {
+				s.publishPositions(t.Context())
+				return !running.unjudged.Load()
+			})
+			if running.runner.LostRead() == nil {
+				t.Errorf("%s: nobody is asked about what this node had read past the artefact", c.name)
 			}
 			js, err := natsjs.New(q.Conn())
 			if err != nil {
@@ -1216,6 +1239,53 @@ func TestTheRejoinAHeartbeatAskedForIsTheOneThatRuns(t *testing.T) {
 	<-asked
 }
 
+// A REJOIN THAT NOBODY WAS ASKED FOR IS SAID ONCE for the log it is over, and again after five minutes, though every
+// heartbeat tries it: a log can say nothing for days. Another log, or one that says nothing again after an ask, is news.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: say it at each heartbeat; never again; or not for another log.
+func TestARejoinNobodyWasAskedForIsSaidOnce(t *testing.T) {
+	logs := captureLogs(t)
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, estateLogs())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	var says error
+	s := &stateLog{nodeID: "node-0", db: db, run: ctx, stop: cancel, rejoin: func(context.Context) error { return says }}
+	t.Cleanup(s.Stop)
+	over := func(domain string) error { return &fleetUnasked{domain: domain, err: errors.New("no leader")} }
+	for i, beat := range []struct {
+		says  error
+		later bool // The last line is five minutes old by then.
+		want  int  // How many lines there are after it.
+	}{
+		{over("tracker"), false, 1}, {over("tracker"), false, 1}, {over("tracker"), false, 1},
+		{over("pages"), false, 2}, {over("pages"), false, 2}, {over("pages"), true, 3}, {over("pages"), false, 3},
+		{errNoDonor, false, 4}, {over("pages"), false, 5}, {over("pages"), false, 5},
+	} {
+		s.rejoinMu.Lock()
+		if says, s.rejoinAfter = beat.says, (time.Time{}); beat.later {
+			s.unaskedSaid = s.unaskedSaid.Add(-RejoinRetryCeiling)
+		}
+		s.rejoinMu.Unlock()
+		s.requestRejoin(time.Now())
+		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
+			s.rejoinMu.Lock()
+			defer s.rejoinMu.Unlock()
+			return !s.rejoining
+		})
+		said := 0
+		for _, record := range logs.records(t) {
+			if record["msg"] == "statelog_rejoin_deferred" {
+				said++
+			}
+		}
+		if said != beat.want {
+			t.Errorf("after heartbeat %d, over %v, it was said %d times, want %d", i+1, beat.says, said, beat.want)
+		}
+	}
+}
+
 // A LOST ESTATE IS REOPENED ON THE NEXT HEARTBEAT; THE FLEET IS ASKED ON ITS
 // OWN INTERVAL.
 //
@@ -1290,6 +1360,21 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 		if request(t, h) || h.asks.Load() != 1 {
 			t.Fatalf("the next heartbeat asked the fleet again (%d asks) inside "+
 				"the pause", h.asks.Load())
+		}
+	})
+
+	// Mutation: widen the pause for it as for any other, and a node comes back minutes after its logs.
+	t.Run("a log that gave no answer, so nobody was asked", func(t *testing.T) {
+		t.Parallel()
+		h := boot(t, func(*harness) error { return &fleetUnasked{domain: "tracker", err: errors.New("no leader")} })
+		h.s.rejoinPause = RejoinRetryCeiling // Of asks before.
+		for asks := range int64(3) {
+			if !request(t, h) || h.asks.Load() != asks+1 {
+				t.Fatalf("heartbeat %d tried nothing (%d so far), want a try at each", asks+1, h.asks.Load())
+			}
+		}
+		if p, after := pause(h); p != RejoinRetryCeiling || !after.IsZero() {
+			t.Errorf("three tries that asked nobody leave a pause of %s until %s, want it as it was", p, after)
 		}
 	})
 

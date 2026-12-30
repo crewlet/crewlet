@@ -705,7 +705,7 @@ func (f *trio) movesOn(n *trioNode) {
 				return
 			}
 			f.keepsLast(n, order.reason == coord.AwayStop)
-			if !order.hurried && !order.forced {
+			if !order.unjudged {
 				f.mayGo(n, order.reason == coord.AwayStop)
 			}
 		}()

@@ -40,7 +40,8 @@ func TestTheWidestCollectionReportIsCutToItsRecordKeepingEveryCount(t *testing.T
 	}
 	status := collect.Status{
 		Collect: collect.CollectionReport{Listed: 1 << 40, Aged: 1 << 40, Deleted: 1 << 40,
-			Referenced: 1 << 40, Abandoned: 1 << 40, Skipped: words, SweepError: words, At: at, Error: words},
+			Referenced: 1 << 40, Kept: 1 << 40, Held: &collect.Held{Left: at, Until: at, Beside: true},
+			Abandoned: 1 << 40, Skipped: words, SweepError: words, At: at, Error: words},
 		Audit: collect.AuditReport{Referenced: 1 << 40, Missing: 1 << 40, Damaged: 1 << 40,
 			Unanswered: 1 << 40, At: at, Error: words, Found: found},
 	}
@@ -57,6 +58,9 @@ func TestTheWidestCollectionReportIsCutToItsRecordKeepingEveryCount(t *testing.T
 		t.Fatalf("the widest report reads back = %v, %v, want it found against its store", ok, err)
 	}
 	kept := got.Status.Audit.Found
+	if h := got.Status.Collect.Held; h == nil || !h.Beside || !h.Left.Equal(at) || got.Status.Collect.Kept != 1<<40 {
+		t.Errorf("the report says that nobody else is at the store, or kept %d of its objects: %+v", got.Status.Collect.Kept, h)
+	}
 	if got.Backend != identity || kept.Lost() != found.Lost() || got.Status.Collect.Listed != 1<<40 ||
 		got.Status.Audit.Unanswered != 1<<40 {
 		t.Errorf("the cut report kept %d lost of %d and listed %d, want every count whole", kept.Lost(),

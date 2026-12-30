@@ -267,8 +267,6 @@ func TestAnOpenCarriesTheTurnsWorkItemUnlessItNamesOne(t *testing.T) {
 		class tools.Refusal // the refusal, "" for an open
 	}{
 		{name: "the turn's own", want: &turnItem},
-		{name: "another tracker's by its identity", named: "jira:10042",
-			want: &types.WorkItem{Backend: types.WorkJira, ID: "10042"}},
 		{name: "a connected app's", named: "desk_eu:i-7",
 			want: &types.WorkItem{Backend: "desk_eu", ID: "i-7"}},
 		{name: "an app nobody connected", named: "desk:i-7", tasks: tasks, class: tools.RefusalInvalid},

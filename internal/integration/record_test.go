@@ -52,7 +52,7 @@ func longest[T ~string](names []T) T {
 // status is refused or the address is not kept.
 func TestTheWidestStatusFitsItsBound(t *testing.T) {
 	t.Parallel()
-	report, _ := bound(Report{Phase: longest(Phases), Actor: ActorProvider,
+	report, _ := bound(Report{Phase: longest(Phases), Actor: longest(Actors),
 		Detail: sixFold(MaxDetailLength + 10), ActionURL: widestLink()}, nil)
 	address := strings.Repeat("\u2028", config.MaxExternalURLLength)
 	state := State{
@@ -104,9 +104,9 @@ func widestFinding(kind FindingKind, seat bool, subjects int) Finding {
 
 // A SURFACE'S FINDINGS ARE CUT TO WHAT THEIR RECORD KEEPS, every word before
 // any name and what nobody owes before what a person does, each step only as
-// far as the bound needs: agents' own words, then the vendor's, then a
-// person's; then findings about nothing, the vendor's first; then subject
-// lists, the reported finding's last; then the rest, the vendor's first. Each
+// far as the bound needs: agents' own words, then the engine's, then a
+// person's; then findings about nothing, the engine's first; then subject
+// lists, the reported finding's last; then the rest, the engine's first. Each
 // case is sized so the step before it is not enough and its own is, and each
 // finding is counted once, by what the cut left of it. The first finding, even
 // at its widest as stored, stays first and keeps its words.
@@ -144,10 +144,10 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 		return Finding{Kind: FindingApprovalRequired, Seat: true, Subject: s, Detail: words(400), Remedy: words(400)}
 	}
 	ownWordless := func(s string) Finding { return Finding{Kind: FindingApprovalRequired, Seat: true, Subject: s} }
-	vendor := func(s string) Finding {
-		return Finding{Kind: FindingGrantPending, Subject: s, Title: "grant", Detail: words(400)}
+	engine := func(s string) Finding {
+		return Finding{Kind: FindingIngressPending, Subject: s, Title: "webhook", Detail: words(400)}
 	}
-	vendorWordless := func(s string) Finding { return Finding{Kind: FindingGrantPending, Subject: s} }
+	engineWordless := func(s string) Finding { return Finding{Kind: FindingIngressPending, Subject: s} }
 	admin := func(s string) Finding {
 		return Finding{Kind: FindingGrantShort, Subject: s, Detail: words(300), Remedy: words(150),
 			ActionURL: "https://example.com/grant"}
@@ -181,16 +181,16 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 		findings []Finding
 		check    func(kept []Finding, rec FindingsRecord) error
 	}{
-		{"agents' own words go before the vendor's",
-			slices.Concat([]Finding{refused(10)}, many(150, "agent", own), many(50, "vendor", vendor)),
+		{"agents' own words go before the engine's",
+			slices.Concat([]Finding{refused(10)}, many(150, "agent", own), many(50, "engine", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.SeatOmitted == 0 || rec.WordsOmitted != 0 {
 					return fmt.Errorf("the cut counts %+v, want agents' own words alone left out", rec)
 				}
-				return keepsWords(kept, FindingGrantPending, true)
+				return keepsWords(kept, FindingIngressPending, true)
 			}},
-		{"the vendor's words go before a person's",
-			slices.Concat([]Finding{refused(10)}, many(60, "seat", admin), many(200, "vendor", vendor)),
+		{"the engine's words go before a person's",
+			slices.Concat([]Finding{refused(10)}, many(60, "seat", admin), many(200, "engine", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.WordsOmitted == 0 || rec.Omitted != 0 {
 					return fmt.Errorf("the cut counts %+v, want only words left out", rec)
@@ -198,27 +198,27 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				return keepsWords(kept, FindingGrantShort, true)
 			}},
 		{"a person's words go before a name nobody owes",
-			slices.Concat([]Finding{refused(10)}, many(150, "seat", admin), many(1, "new", vendor)),
+			slices.Concat([]Finding{refused(10)}, many(150, "seat", admin), many(1, "new", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
-				if of(kept, FindingGrantPending) != 1 || rec.NamesOmitted != 0 || rec.WordsOmitted < 2 {
-					return fmt.Errorf("the vendor's one name is kept %d times, the cut counting %+v, want it "+
-						"kept and a person's words left out", of(kept, FindingGrantPending), rec)
+				if of(kept, FindingIngressPending) != 1 || rec.NamesOmitted != 0 || rec.WordsOmitted < 2 {
+					return fmt.Errorf("the engine's one name is kept %d times, the cut counting %+v, want it "+
+						"kept and a person's words left out", of(kept, FindingIngressPending), rec)
 				}
 				return nil
 			}},
 		{"a person's words go before findings about nothing",
-			slices.Concat([]Finding{refused(10)}, many(120, "seat", admin), many(700, "", vendor)),
+			slices.Concat([]Finding{refused(10)}, many(120, "seat", admin), many(700, "", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted != 0 {
 					return fmt.Errorf("the cut dropped %d findings, want only words left out", rec.Omitted)
 				}
 				return nil
 			}},
-		{"findings about nothing go before any name, the vendor's first",
-			slices.Concat([]Finding{refused(400)}, many(2000, "", vendorWordless), many(1000, "", expiring)),
+		{"findings about nothing go before any name, the engine's first",
+			slices.Concat([]Finding{refused(400)}, many(2000, "", engineWordless), many(1000, "", expiring)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted == 0 || rec.OwedOmitted != 0 || rec.NamesOmitted != 0 || len(kept[0].Subjects) != 400 {
-					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the vendor's "+
+					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the engine's "+
 						"findings about nothing alone dropped", rec, len(kept[0].Subjects))
 				}
 				return nil
@@ -233,7 +233,7 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				return nil
 			}},
 		{"subject lists are cut before a name is dropped",
-			slices.Concat([]Finding{refused(10), listed(6000)}, many(100, "vendor", vendorWordless)),
+			slices.Concat([]Finding{refused(10), listed(6000)}, many(100, "engine", engineWordless)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted != 0 || rec.NamesOmitted != 1 || kept[1].SubjectsOmitted == 0 {
 					return fmt.Errorf("the cut counts %+v, the list losing %d, want one list cut and no finding "+
@@ -250,12 +250,12 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				}
 				return nil
 			}},
-		{"the vendor's names go before a person's",
-			slices.Concat([]Finding{refused(10)}, many(400, "vendor", vendorWordless), many(2000, "agent", ownWordless)),
+		{"the engine's names go before a person's",
+			slices.Concat([]Finding{refused(10)}, many(400, "engine", engineWordless), many(2000, "agent", ownWordless)),
 			func(kept []Finding, rec FindingsRecord) error {
-				if of(kept, FindingGrantPending) != 0 || rec.Omitted-rec.OwedOmitted != 400 || rec.OwedOmitted == 0 {
-					return fmt.Errorf("the cut counts %+v with %d of the vendor's kept, want every one of the "+
-						"vendor's dropped before a person's", rec, of(kept, FindingGrantPending))
+				if of(kept, FindingIngressPending) != 0 || rec.Omitted-rec.OwedOmitted != 400 || rec.OwedOmitted == 0 {
+					return fmt.Errorf("the cut counts %+v with %d of the engine's kept, want every one of the "+
+						"engine's dropped before a person's", rec, of(kept, FindingIngressPending))
 				}
 				return nil
 			}},
@@ -268,11 +268,11 @@ func TestAPassesFindingsAreCutToTheirRecordFirstFindingWhole(t *testing.T) {
 				}
 				return nil
 			}},
-		{"the widest reported finding beside the vendor's findings about nothing",
-			slices.Concat([]Finding{widest}, many(3000, "", vendor)),
+		{"the widest reported finding beside the engine's findings about nothing",
+			slices.Concat([]Finding{widest}, many(3000, "", engine)),
 			func(kept []Finding, rec FindingsRecord) error {
 				if rec.Omitted == 0 || rec.NamesOmitted != 0 || len(kept[0].Subjects) != 400 {
-					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the vendor's "+
+					return fmt.Errorf("the cut counts %+v, the first keeping %d of 400 names, want the engine's "+
 						"dropped and the widest finding whole", rec, len(kept[0].Subjects))
 				}
 				return nil
@@ -383,7 +383,7 @@ func TestAPassOfAnySizeIsCutInLinearWork(t *testing.T) {
 // Mutation: cut a list that fits, and the agent's finding is folded away.
 func TestAPassThatFitsItsRecordIsKeptWhole(t *testing.T) {
 	t.Parallel()
-	findings := []Finding{{Kind: FindingIdentityMissing, Subjects: []string{"a", "b"}},
+	findings := []Finding{{Kind: FindingIngressPending, Subjects: []string{"a", "b"}},
 		{Kind: FindingGrantShort, Subject: "sre", Seat: true, Detail: "sre needs more"}}
 	kept, rec := FitFindings(findings)
 	if !SameAll(kept, findings) || rec != (FindingsRecord{}) {
@@ -420,16 +420,16 @@ func TestAStatusReadReadsNoFindings(t *testing.T) {
 	fleet := &countingFleet{Fleet: memory.NewFleet()}
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
 	rows, err := store.LoadIntegrations(ctx)
 	if err != nil || len(rows) != 1 || rows[0].Findings != nil || !rows[0].FindingsRecord.Named() {
-		t.Fatalf("the status pass reads %+v (%v), want confluence's status naming its findings", rows, err)
+		t.Fatalf("the status pass reads %+v (%v), want the wiki's status naming its findings", rows, err)
 	}
-	one, found, err := store.LoadIntegration(ctx, KindConfluence)
+	one, found, err := store.LoadIntegration(ctx, "wiki")
 	if err != nil || !found || one.Findings != nil || one.FindingsRecord.PersonOwes != 1 {
 		t.Fatalf("the status by key reads %+v (%t, %v), want it alone, a person owing one finding", one, found,
 			err)
@@ -439,7 +439,7 @@ func TestAStatusReadReadsNoFindings(t *testing.T) {
 	}
 	shown, err := store.LoadIntegrationsWithFindings(ctx)
 	if err != nil || len(shown) != 1 || len(shown[0].Findings) != 1 || shown[0].Findings[0].Subject != "sre" {
-		t.Errorf("the statuses with their findings read %+v (%v), want confluence's finding attached", shown, err)
+		t.Errorf("the statuses with their findings read %+v (%v), want the wiki's finding attached", shown, err)
 	}
 	if fleet.findingsReads != 1 {
 		t.Errorf("reading the findings took %d reads, want one pass", fleet.findingsReads)
@@ -457,17 +457,17 @@ func TestFindingsTheirStatusDoesNotNameReadAsUnread(t *testing.T) {
 	fleet := memory.NewFleet()
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	status, _, err := fleet.IntegrationStatus(ctx, "confluence")
+	status, version, err := fleet.IntegrationStatus(ctx, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := []byte(`[{"kind":"grant_short","subject":"cto"}]`)
-	if err := fleet.RecordIntegrationPass(ctx, "confluence", status, other); err != nil {
+	if _, err := fleet.RecordIntegrationPass(ctx, "wiki", status, other, version); err != nil {
 		t.Fatal(err)
 	}
 	shown, err := store.LoadIntegrationsWithFindings(ctx)
@@ -492,12 +492,12 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	fleet := memory.NewFleet()
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	read, _, err := store.LoadIntegration(ctx, KindConfluence)
+	read, _, err := store.LoadIntegration(ctx, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,33 +505,36 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	if err := store.SaveIntegration(ctx, read); err != nil {
 		t.Fatalf("SaveIntegration: %v", err)
 	}
-	if _, found, _ := fleet.IntegrationFindingsOf(ctx, "confluence"); !found {
+	if _, found, _ := fleet.IntegrationFindingsOf(ctx, "wiki"); !found {
 		t.Fatal("a status written alone dropped the findings it names")
 	}
-	asked := AskTeardown(read, KindConfluence, false, iam.Actor{Name: "ana", Kind: iam.ActorOperator})
+	if read, _, err = store.LoadIntegration(ctx, "wiki"); err != nil {
+		t.Fatal(err)
+	}
+	asked := AskTeardown(read, "wiki", false, iam.Actor{Name: "ana", Kind: iam.ActorOperator})
 	if err := store.RecordPass(ctx, asked); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "confluence"); found {
+	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "wiki"); found {
 		t.Errorf("a disconnect over a pass with findings left them: %s", got)
 	}
-	if err := store.SaveIntegration(ctx, State{Kind: KindConfluence, Findings: []Finding{{}}}); err == nil {
+	if err := store.SaveIntegration(ctx, State{Kind: "wiki", Findings: []Finding{{}}}); err == nil {
 		t.Error("a status carrying a fold's findings was written alone, naming a record holding others")
 	}
 	// A RECORD NO STATUS NAMES, as a write that failed between its two
 	// keys leaves one, goes with the next pass that found nothing.
-	if err := fleet.RecordIntegrationPass(ctx, "jira", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
+	if _, err := fleet.RecordIntegrationPass(ctx, "desk", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`), 0); err != nil {
 		t.Fatal(err)
 	}
-	unnamed, _, err := store.LoadIntegration(ctx, KindJira)
+	unnamed, _, err := store.LoadIntegration(ctx, "desk")
 	if err != nil || unnamed.FindingsRecord.Named() {
 		t.Fatalf("premise: the status reads %+v (%v), want it naming no record", unnamed, err)
 	}
-	quiet, _ := Observe(unnamed, KindJira, nil, nil, widestInstant)
+	quiet, _ := Observe(unnamed, "desk", nil, nil, widestInstant)
 	if err := store.RecordPass(ctx, quiet); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "jira"); found {
+	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "desk"); found {
 		t.Errorf("a pass that found nothing left a record no status names: %s", got)
 	}
 }
@@ -554,9 +557,9 @@ func TestAFailedFindingsPassReadsTheFindingsUnread(t *testing.T) {
 	fleet := failingFindings{memory.NewFleet()}
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	named, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	named, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
-	quiet, _ := Observe(State{}, KindJira, nil, nil, widestInstant)
+	quiet, _ := Observe(State{}, "desk", nil, nil, widestInstant)
 	for _, state := range []State{named, quiet} {
 		if err := store.RecordPass(ctx, state); err != nil {
 			t.Fatalf("RecordPass: %v", err)
@@ -567,7 +570,7 @@ func TestAFailedFindingsPassReadsTheFindingsUnread(t *testing.T) {
 		t.Fatalf("the statuses with a failed findings pass read %+v (%v), want both", states, err)
 	}
 	for _, state := range states {
-		if want := state.Kind == KindConfluence; state.FindingsUnread != want || state.Report.Phase == "" {
+		if want := state.Kind == "wiki"; state.FindingsUnread != want || state.Report.Phase == "" {
 			t.Errorf("%s reads unread %t with phase %q, want unread %t and its phase", state.Kind,
 				state.FindingsUnread, state.Report.Phase, want)
 		}

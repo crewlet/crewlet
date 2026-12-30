@@ -85,7 +85,7 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// the boxes it does not wait for, and the drain asked again (operate.go).
 	case strings.HasPrefix(path, auth.OperatePrefix):
 		return true
-	// WHAT BRINGS A DRAINED NODE BACK: the order that restarts it, and the
+	// WHAT BRINGS A DRAINED NODE BACK, or takes it out: an order, and the
 	// sign-in and the recent proof that order asks for. A node told to drain
 	// stays drained until somebody tells it to restart, so refused, a company of
 	// one node could only be brought back from its machine. Neither starts work:
@@ -132,8 +132,8 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 // THE ONE WRITER of it, the gate's and a take's ([takeDrain]).
 func refuseForDrain(w http.ResponseWriter, r *http.Request, git auth.GitOp) {
 	// INFO, not a warning: this is the drain doing its job. The path only,
-	// never the query, which is where a Confluence Cloud delivery carries
-	// its shared token.
+	// never the query, which is where an app that signs nothing carries its
+	// shared token.
 	log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
 	retryAfter := strconv.Itoa(int(DrainRetryAfter / time.Second))
 	w.Header().Set("Retry-After", retryAfter)

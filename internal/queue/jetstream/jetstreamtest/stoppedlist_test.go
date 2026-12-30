@@ -2,16 +2,23 @@ package jetstreamtest
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/brokerleave"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -24,12 +31,12 @@ import (
 // raft groups still say it, and its reader is given up in process.
 //
 // Here the letters get read, each other member is told which to restart first, and every one can
-// tell how the copies of its streams stand, though nobody can have them listed. A reader moved
-// there later, as the server's own placement may move one, is given up each time. Not parallel,
-// as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
+// tell how the copies of its streams stand. The leader of the list is heard past the refusal, and
+// those of the streams that member doesn't lead. A reader moved there later, as the server's own
+// placement may, is given up each time. Not parallel, as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
 //
 // Mutation: wait for the word of a server whose list stopped; ask it to hand its reader over, or
-// once only; or have the copies listed.
+// once only; have the copies listed; or take the first answer to a question of a leader.
 func TestWhatIsReadGoesOnPastAMemberWhoseListStopped(t *testing.T) {
 	for name, listFirst := range map[string]bool{"its list first": true, "its copy first": false} {
 		t.Run(name, func(t *testing.T) { readsPastAStoppedList(t, listFirst) })
@@ -86,11 +93,23 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 	if err != nil {
 		t.Fatalf("make the reader: %v", err)
 	}
+	var won atomic.Int64 // How often that member was elected to lead the reader.
+	if _, err := conn.Subscribe(server.JSAdvisoryConsumerLeaderElectedPre+"."+stream+"."+reader, func(m *nats.Msg) {
+		var adv server.JSConsumerLeaderElectedAdvisory
+		if json.Unmarshal(m.Data, &adv) == nil && adv.Leader == name {
+			won.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("listen for elections: %v", err)
+	}
+	// readsThere has that member lead the reader, or have been elected to since it was asked: once its
+	// copy stands still it gives the lead up at once, and no look at who leads need fall in between.
 	readsThere := func() {
 		t.Helper()
 		var asked time.Time
+		before := won.Load()
 		eventually(t, time.Minute, name+" leading the reader", func() bool {
-			reads := c.Servers[still].LeadsConsumer(stream, reader)
+			reads := c.Servers[still].LeadsConsumer(stream, reader) || won.Load() > before
 			if !reads && time.Since(asked) > time.Second { //fixedwait:measure how often it is asked again
 				asked = time.Now()
 				askConsumerToMove(t, conn, stream, reader, name)
@@ -173,6 +192,10 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 		}
 	}
 
+	for i, q := range clients {
+		heardPastAStoppedList(t, i, q, stream, reader)
+	}
+
 	// Only its start brings the list and the copy back.
 	c.StopMember(still)
 	again := c.RestartMember(t, still)
@@ -182,6 +205,35 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 		return err == nil && listed == nil && len(info.Cluster.Replicas) == 2 && len(again.StoppedWrites()) == 0 &&
 			len(got.Lacking)+len(got.Stopped)+len(got.Untold)+len(got.Unlisted) == 0 && len(got.Heard) == 2
 	})
+}
+
+// heardPastAStoppedList asks member i ten times over, each time within ten seconds, for what the leader
+// of the list of streams and that of stream answer.
+func heardPastAStoppedList(t *testing.T, i int, q *js.Queue, stream, reader string) {
+	t.Helper()
+	client, err := jsapi.Embedded().Client(q.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, metaErr := jsapi.NewMeta(client)
+	leader, err := jsapi.NewLeader(client, stream)
+	if err = errors.Join(metaErr, err); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		var named, reads, listed bool
+		err := errors.Join(
+			meta.StreamNames(ctx, func(name string) error { named = named || name == stream; return nil }),
+			meta.ConsumerNames(ctx, stream, func(name string) error { reads = reads || name == reader; return nil }),
+			meta.Consumers(ctx, stream, func(c jsapi.Consumer) error { listed = listed || c.Name == reader; return nil }))
+		_, lastErr := leader.Last(ctx, stream+".letter")
+		cancel()
+		if err != nil || !named || !reads || !listed || lastErr != nil {
+			t.Fatalf("through member %d: the stream listed %t, its reader named %t and listed %t (%v), its newest letter read: %v",
+				i, named, reads, listed, err, lastErr)
+		}
+	}
 }
 
 // THE ONLY WHOLE COPY IS READ AND KEPT WHERE THE LIST OF STREAMS STOPPED. Its raft group runs, so it

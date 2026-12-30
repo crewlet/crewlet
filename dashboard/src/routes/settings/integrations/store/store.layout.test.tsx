@@ -1,13 +1,14 @@
 // THE STORE, A MODULE'S PAGE AND THE INSTALL QUESTION, LAID OUT on a wide
 // screen, a tablet and a phone in light and dark: nothing runs out sideways,
 // whatever long words a stranger's module brings.
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { ModuleAsks, ModuleCategory, StoreModule } from "~/contract/modules.ts";
 import { useRoute } from "~/app/router.tsx";
 import { overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
+import { eventually } from "~/test/settle.ts";
 import { Integrations } from "../Directory.tsx";
 
 const LOGO =
@@ -131,14 +132,23 @@ function Routed() {
   return <Integrations kind={path[2]} module={path[3]} />;
 }
 
-function open(hash: string) {
+function open(hash: string, looked?: Response) {
   stubEngine((call) => {
     const [path] = call.path.split("?");
     const m = SHELF[0]!;
+    if (path === "/modules/look" && looked) return looked.clone();
     if (path === "/modules/look") {
       const offered = { ...m, ...m.newest!, connections: [] };
       return engineAnswer(
-        { module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] },
+        {
+          module: offered,
+          publisher: "",
+          installed: null,
+          new: ASKS,
+          reworded: [],
+          stale: [],
+          needed: [],
+        },
         200,
       );
     }
@@ -150,6 +160,9 @@ function open(hash: string) {
       );
     }
     if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);
+    if (path === "/config" && call.method === "PATCH") {
+      return engineAnswer({ error: "invalid_config", detail: "Payments is a name it has." }, 400);
+    }
     if (path === "/config") return engineAnswer({ name: "Example" }, 200, { ETag: '"r1"' });
     return engineAnswer({}, 200);
   });
@@ -187,4 +200,61 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   expect(overflowing(document.body)).toEqual([]);
+});
+
+// A REFUSAL REPEATS THE ADDRESS, which is one long word. Mutation: let it run on as it
+// stands and it leaves the dialog on the right.
+test.each([1440, 390])("at %ipx a refused address breaks inside the dialog", async (width) => {
+  await page.viewport(width, 1000);
+  const address = `registry.example.com/a-publisher/crewlet-payments:2.1.0@sha256:${"a".repeat(63)}`;
+  const detail = `"${address}" must have sha256: and 64 hex digits after the @, or end before it`;
+  open("#/company/integrations/store", engineAnswer({ error: "module_unusable", detail }, 422));
+  fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: address } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look it up" }));
+  const refusal = await within(dialog).findByText(/64 hex digits/);
+  expect(refusal.scrollWidth).toBeLessThanOrEqual(refusal.clientWidth + 1);
+  expect(refusal.getBoundingClientRect().right).toBeLessThan(dialog.getBoundingClientRect().right);
+});
+
+// WHAT IS AGREED TO IS SEEN AT ONCE, whatever a module asks for: this one has every kind
+// of thing there is. Mutation: draw each line's rest open and this is red.
+test("the whole question is about a screen long", async () => {
+  await page.viewport(1440, 900);
+  open("#/company/integrations/store/payments");
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await screen.findByText("Install Example Payments?");
+  const body = document.querySelector(".crewlet-modal__body")!;
+  expect(body.scrollHeight).toBeLessThan(1000);
+});
+
+// A PRESS ANSWERED OUT OF SIGHT is one made again. Mutation: draw the outcome at the
+// end of the body and it is below the window.
+test.each([1440, 390])("at %ipx a refused install is in view without scrolling", async (width) => {
+  await page.viewport(width, 500);
+  open("#/company/integrations/store/payments");
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await screen.findByText("Install Example Payments?");
+  const dialog = screen.getByRole("dialog");
+  const body = dialog.querySelector(".crewlet-modal__body")!;
+  const foot = dialog.querySelector(".crewlet-modal__footer")!;
+  fireEvent.click(within(foot as HTMLElement).getByRole("button", { name: "Install" }));
+  const refusal = (await screen.findByText("Nothing was saved")).getBoundingClientRect();
+  expect(body.scrollTop).toBe(0);
+  expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);
+  expect(refusal.top).toBeGreaterThan(body.getBoundingClientRect().top);
+  expect(refusal.bottom).toBeLessThanOrEqual(foot.getBoundingClientRect().top);
+
+  // It stands on the foot, and at the end of the question hides none of it.
+  const outcome = dialog.querySelector(".modal-outcome")!;
+  const asks = dialog.querySelector(".int-asks")!;
+  body.scrollTop = body.scrollHeight;
+  await eventually(() =>
+    expect(outcome.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      asks.getBoundingClientRect().bottom,
+    ),
+  );
+  const gap = foot.getBoundingClientRect().top - outcome.getBoundingClientRect().bottom;
+  expect(Math.abs(gap)).toBeLessThanOrEqual(1);
 });

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -132,14 +130,15 @@ func watchesPickedUp(c *Company) bool {
 		c.Config.TrackerBackendFor() == config.TrackerWorklet
 }
 
-// watchTickHere is a tick over this node's own tracker but its reads, false
-// where it holds none it may write, or no coordination store for the runs.
+// watchTickHere is a tick over this node's own copy of Worklet but its reads, false
+// where the company does not use it, where the node has none it may write, or no
+// coordination store for the runs.
 func (e *Engine) watchTickHere(now func() time.Time, rnd *rand.Rand) (watchTick, bool) {
-	n, w := e.native.Load(), e.TrackerWriter()
-	if n == nil || n.trackerReader == nil || w == nil || e.backends == nil || e.backends.Fleet == nil {
+	r, w := e.usedTracker()
+	if r == nil || w == nil || e.backends == nil || e.backends.Fleet == nil {
 		return watchTick{}, false
 	}
-	return watchTick{reader: n.trackerReader, writer: w, runs: e.backends.Fleet, now: now,
+	return watchTick{reader: r, writer: w, runs: e.backends.Fleet, now: now,
 		fleet: e.FleetTime(), rand: rnd}, true
 }
 
@@ -319,14 +318,11 @@ func (v *watchEvaluator) Evaluate(ctx context.Context, s check.Spec, baseline *c
 		Hosts: r.Bounds.Hosts, Now: v.now}, baseline)
 }
 
-// watchRateLimited reports a vendor holding the engine to its rate: a
-// module's vendor asking to wait, or a 429 from a vendor
-// whose client keeps the status.
+// watchRateLimited reports a vendor holding the engine to its rate: a module's
+// vendor asking to wait.
 func watchRateLimited(err error) bool {
-	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
-		return true
-	}
-	return googleauth.Status(err) == http.StatusTooManyRequests
+	no, ok := errors.AsType[*call.Error](err)
+	return ok && no.Outcome == module.Busy
 }
 
 // ---- watch_work_item's side --------------------------------------------- //
@@ -335,11 +331,10 @@ func watchRateLimited(err error) bool {
 // no tracker of its own to write: the estate router carries no watch read or
 // write, so such a node offers no watch tool rather than one that fails.
 func (e *Engine) workWatches() func(builtin.Actor) builtin.WorkWatcher {
-	n, w := e.native.Load(), e.TrackerWriter()
-	if n == nil || n.trackerReader == nil || w == nil {
+	reader, w := e.Tracker(), e.TrackerWriter()
+	if reader == nil || w == nil {
 		return nil
 	}
-	reader := n.trackerReader
 	return func(actor builtin.Actor) builtin.WorkWatcher {
 		return workWatcher{engine: e, actor: actor, reader: reader,
 			writer: w.As(actor.Handle, actor.Kind, actor.Provenance())}

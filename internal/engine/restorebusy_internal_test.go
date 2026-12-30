@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 				for i := range n {
 					w, err := e.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), fmt.Sprintf("busy-%d", i)), "busy")
 					if err == nil {
-						err = e.WaitReached(ctx, w.Position)
+						err = e.WaitReached(ctx, w.Result.Position)
 					}
 					if err != nil {
 						t.Fatal(err)
@@ -130,17 +131,26 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 			defer r.Stop(context.Background())
 			r.core.Load().log.publishPositions(ctx)
 			view, err := r.ReanchorStatus(ctx, stream)
-			asks := strings.Contains(view.Discarding, "up to record 1000000")
-			if err != nil || view.Case != "" || asks != tc.open || !tc.open && view.Discarding != "" {
+			asks, want := strings.Contains(view.Discarding, "up to record 1000000"), statelog.ReanchorCase("")
+			if tc.open {
+				want = statelog.ReanchorLost
+			}
+			if err != nil || view.Case != want || asks != tc.open || !tc.open && view.Discarding != "" {
 				t.Errorf("the status says case %q and asks %q (%v), want what was open before the backup alone: %v",
 					view.Case, view.Discarding, err, tc.open)
 			}
-			w, err := r.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), "after"), "after")
-			if err != nil {
-				t.Fatalf("a write after the restore: %v", err)
+			if gives := strings.Contains(view.GivesBack, "removal"); gives != tc.open || view.LeavesOut != "" {
+				t.Errorf("the status says %q and %q, want what a loss gives back where it asks alone: %v",
+					view.GivesBack, view.LeavesOut, tc.open)
 			}
-			if err = r.WaitReached(ctx, w.Position); err != nil {
-				t.Fatal(err)
+			w, err := r.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), "after"), "after")
+			if tc.open != errors.Is(err, statelog.ErrReadBefore) || !tc.open && err != nil {
+				t.Fatalf("a write after the restore is answered %v, want it refused as long as a question is open: %v", err, tc.open)
+			}
+			if !tc.open {
+				if err = r.WaitReached(ctx, w.Result.Position); err != nil {
+					t.Fatal(err)
+				}
 			}
 			rows, err := r.backends.Fleet.Positions(ctx)
 			has := func(node string) bool {

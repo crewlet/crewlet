@@ -36,30 +36,29 @@ func listingCompany() *config.Company {
 		Integrations: config.Integrations{
 			SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
-			GoogleCloud: &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
 		},
-		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
+		Roles: []config.Role{{Name: "SRE", Handle: "sre"}},
 	}
 }
 
-// openCompany is listingCompany with every list absent: every lane whose
-// reach the document writes reaches whatever its vendor accepts.
-func openCompany() *config.Company {
+// emptyCompany is listingCompany with every list empty: every lane whose reach
+// the document writes reaches nothing.
+func emptyCompany() *config.Company {
 	c := listingCompany()
-	c.Roles = []config.Role{{Name: "SRE", Handle: "sre"}}
+	c.Integrations.SSH.Hosts = nil
 	return c
 }
 
 // EVERY LANE'S OFFER AND ITS REACH AGREE: whatever a session's Options says of
 // the scope, the offer the sync and the access routes judge a seat by
 // ([seataccess.ReadOptions]) reaches exactly what the vendor's document reach
-// does, open where the document names nothing; a vendor that reads its reach
+// does, nothing where the document names nothing; a vendor that reads its reach
 // from itself keeps its session's answer. Each lane whose session opens from
 // the document alone is read through its real session too.
 //
 // Mutation: drop WithReach from ReadOptions, and every document lane takes its
-// session's word, so a session that names no reach refuses everything a company
-// naming none may reach.
+// session's word, so a session that calls its reach open lets a seat past the
+// company's list.
 func TestEveryLanesOfferAgreesWithItsReach(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -67,7 +66,7 @@ func TestEveryLanesOfferAgreesWithItsReach(t *testing.T) {
 	offline, cancel := context.WithCancel(ctx)
 	cancel()
 	real := map[seataccess.Lane]int{}
-	for _, c := range []*config.Company{listingCompany(), openCompany()} {
+	for _, c := range []*config.Company{listingCompany(), emptyCompany()} {
 		roster, err := c.Organization()
 		if err != nil {
 			t.Fatal(err)
@@ -126,19 +125,17 @@ func openOffline(ctx context.Context, v seataccess.Vendor, in seataccess.OpenInp
 	return s, err == nil && s != nil
 }
 
-// agree holds an offer to the document's reach r: the same entries within it,
-// an open reach open, and any other entry outside a listed one.
-func agree(t *testing.T, lane seataccess.Lane, got seataccess.Options, r seataccess.Reach) {
+// agree holds an offer to the document's reach: its entries within it, any other
+// outside.
+func agree(t *testing.T, lane seataccess.Lane, got seataccess.Options, reach []string) {
 	t.Helper()
-	want := seataccess.Options{Lane: lane, Scope: r.Scope, ScopeOpen: r.Open}
-	for _, entry := range append(slices.Clone(r.Scope), "elsewhere", "9876543210") {
-		if got.Reaches(entry) != want.Reaches(entry) {
-			t.Errorf("%s: the offer reaches %q = %v, the document's reach %v (%+v)", lane, entry,
-				got.Reaches(entry), want.Reaches(entry), r)
+	for _, entry := range append(slices.Clone(reach), "elsewhere", "9876543210") {
+		if want := slices.Contains(reach, entry); got.Reaches(entry) != want {
+			t.Errorf("%s: the offer reaches %q = %v, the document's reach %q", lane, entry, !want, reach)
 		}
 	}
-	if got.ScopeOpen != r.Open || !got.ScopeLive {
-		t.Errorf("%s: the offer is open %v, read %v; the document's reach is open %v", lane, got.ScopeOpen,
-			got.ScopeLive, r.Open)
+	if got.ScopeOpen || !got.ScopeLive {
+		t.Errorf("%s: the offer is open %v, read %v; the document's list is its whole reach", lane, got.ScopeOpen,
+			got.ScopeLive)
 	}
 }

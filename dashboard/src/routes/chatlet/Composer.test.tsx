@@ -18,11 +18,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { keyRow } from "~/app/keymap.ts";
 import { MAX_BODY_BYTES, MAX_MESSAGE_LINKS } from "~/contract/chat.ts";
 import { PAGE_ADDRESS_PREFIX } from "~/contract/links.ts";
+import { LinkHostsProvider } from "~/lib/linkHosts.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { QUIET_MS } from "~/lib/useQuiet.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import type { QueryName } from "~/protocol/index.ts";
 import { ADA, actEngine, applied, mountChat, type Pressed } from "~/test/chat.tsx";
+import { githubHost, groupedHost } from "~/test/codeHost.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
 import { SHORTEN_FIRST, WRITE_FIRST } from "./Composer.tsx";
@@ -85,6 +87,27 @@ function mount() {
   );
 }
 
+/** The room of a company with two code hosts, once the frame has read them. */
+async function mountLinked() {
+  answers.link_hosts = { hosts: [githubHost(["acme"]), groupedHost(["acme"])] };
+  answers.chat_messages = {
+    ...served,
+    channel_id: "room-1",
+    messages: [message(1, { links: ["https://github.com/acme/api/issues/1"] })],
+  };
+  const cursors = new ReadCursors({ flush: async () => undefined });
+  mountChat(
+    <LinkHostsProvider>
+      <LoneRoom channelID="room-1" viewer="ada" nameOf={(handle) => handle} cursors={cursors} />
+    </LinkHostsProvider>,
+    { answers, viewer: ADA },
+  );
+  // The address is a link from when the hosts are known.
+  await waitFor(() =>
+    expect(document.querySelector('a[href="https://github.com/acme/api/issues/1"]')).not.toBeNull(),
+  );
+}
+
 async function box(): Promise<HTMLTextAreaElement> {
   const el = (await screen.findByLabelText("Message #general")) as HTMLTextAreaElement;
   // SEND OPENS ONCE THE VIEWER READ SAYS WHO IS WRITING.
@@ -129,26 +152,31 @@ describe("what a message links to that the room previews", () => {
     ]);
   });
 
-  test("take a github.com pull request pasted or linked, and no other address", async () => {
-    mount();
+  // Mutation: read a change by one vendor's addresses, and the other host's is not sent.
+  test("take a change at any of the company's code hosts, pasted or linked, and no other address", async () => {
+    await mountLinked();
     const field = await box();
     fireEvent.change(field, {
       target: {
         value: [
-          "Review https://github.com/acme/api/pull/42 please,",
+          "Review https://github.com/acme/api/pull/42/files please,",
           "[the same one](https://github.com/acme/api/pull/42),",
-          "not https://github.com/acme/api/issues/3, https://github.com/acme/api/pull/42/files,",
+          "and https://git.example.com/acme/apps/web/-/merge_requests/7 too,",
+          "not https://github.com/acme/api/issues/3, https://github.com/other/api/pull/4,",
           "http://github.com/acme/api/pull/5 or https://example.com/acme/api/pull/6",
         ].join(" "),
       },
     });
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.args.links).toEqual(["https://github.com/acme/api/pull/42"]);
+    expect(posts()[0]!.args.links).toEqual([
+      "https://github.com/acme/api/pull/42/files",
+      "https://git.example.com/acme/apps/web/-/merge_requests/7",
+    ]);
   });
 
   test("are as many as a message carries, and none for words alone", async () => {
-    mount();
+    await mountLinked();
     const field = await box();
     const many = Array.from({ length: MAX_MESSAGE_LINKS + 2 }, (_, n) =>
       n % 2 === 0

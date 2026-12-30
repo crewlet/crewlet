@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -195,6 +196,15 @@ func (s *staff) run(in seataccess.SyncInput) []integration.Finding {
 	return report.Findings
 }
 
+// look is a pass that changes nothing, as the engine makes one after each change to an
+// agent's access.
+func (s *staff) look(roles ...string) []integration.Finding {
+	s.t.Helper()
+	in := s.input(s.company(roles...))
+	in.Sink, in.Open.Sink = nil, nil
+	return s.run(in)
+}
+
 func (s *staff) sync(roles ...string) []integration.Finding {
 	s.t.Helper()
 	return s.run(s.input(s.company(roles...)))
@@ -272,6 +282,10 @@ func TestAnAgentTurnedOnWaitsForItsCredential(t *testing.T) {
 	hook, _ := s.sealed.Held(adasHook)
 	if len(hook) < 40 || len(s.asked) != 0 {
 		t.Errorf("a secret of %d characters is made, and the desk was asked %d times", len(hook), len(s.asked))
+	}
+	// A LOOK SAYS IT TOO, or the connection would read as ready while she waits.
+	if again := s.look(ada); !reflect.DeepEqual(again, found) {
+		t.Errorf("a look says %+v, where the sync said %+v", again, found)
 	}
 
 	s.sync(ada)
@@ -413,7 +427,7 @@ func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
 		"forbidden": {answers(http.StatusForbidden, `{"error": "Read only."}`),
 			"failed: Acme Desk knows its account, and does not let it do what is needed. It said: Read only", seataccess.ByYou},
 		"unknown": {answers(http.StatusNotFound, `{}`), "failed: Acme Desk does not know what its setup names", seataccess.ByYou},
-		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: GET ", seataccess.ByCrewlet},
+		"down":    {answers(http.StatusBadGateway, ``), "failed: Acme Desk did not say who the agent is: Acme Desk could not answer", seataccess.ByCrewlet},
 		"nobody": {answers(http.StatusOK, `{"mailbox": "a@example.com"}`),
 			"failed: Acme Desk answered nothing at id, where the account's id should be", seataccess.ByCrewlet},
 		"no id": {answers(http.StatusOK, `{"mailbox": "a@example.com", "id": "`+strings.Repeat("x", 300)+`"}`),
@@ -759,6 +773,14 @@ agent:
 	}
 	if len(s.asked) != 0 {
 		t.Errorf("the desk was asked %d times", len(s.asked))
+	}
+	// NOR DOES THE PAGE PROMISE to forget what it signs in with, as it turns off: that is the
+	// company's, and stays.
+	for _, op := range []seataccess.Op{seataccess.OpDisable, seataccess.OpRemove} {
+		if steps := in.Vendor.Steps(seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{},
+			seataccess.Observed{Exists: true, Enabled: true}); len(steps) != 0 {
+			t.Errorf("%s has the steps %+v, want none", op, steps)
+		}
 	}
 }
 

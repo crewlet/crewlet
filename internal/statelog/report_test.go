@@ -581,12 +581,36 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 	}
 }
 
+// A NODE WHOSE ROW CAN'T BE READ IS ON THE NODE BLOCK, counted and marked, beside every other as it is: neither missing nor one that
+// has yet to report.
+//
+// Mutations: leave it off the block; count it on no log; leave the mark off.
+func TestANodeWhoseRowCantBeReadIsCountedAndMarked(t *testing.T) {
+	t.Parallel()
+	d := healthyDomain("tracker", true)
+	rep := statelog.NewReport(statelog.ReportInputs{
+		NodeID: "node-1", At: reportAt, RegisterReadable: true, Unread: []string{"node-x"},
+		Register: []coord.NodePositions{{NodeID: "node-1", At: reportAt,
+			Domains: map[string]coord.DomainPosition{"tracker": {Generation: d.Generation, Seq: d.LastSeq}}}},
+		Domains: []statelog.DomainInputs{d},
+	})
+	if len(rep.Nodes) != 2 || !rep.RegisterReadable {
+		t.Fatalf("the report shows %+v (whole: %v), want node-1 and node-x", rep.Nodes, rep.RegisterReadable)
+	}
+	if own, x := rep.Nodes[0], rep.Nodes[1]; own.RowUnreadable || len(own.Domains) != 1 ||
+		x.NodeID != "node-x" || !x.RowUnreadable || !x.Counted || !x.At.IsZero() || len(x.Domains) != 0 {
+		t.Errorf("the rows are %+v and %+v, want node-1's as it is, and node-x counted and marked with no place", own, x)
+	}
+}
+
 // A NODE THAT IS ONLY AWAY SAYS SO ON ITS ROW, whatever a lease its killed process left says
 // beside it: read as one that is gone, somebody would evict it. Its row says what it does and not
 // what its engine ended on, words of somebody else's; and one that no log counts and no row names
 // gets none for being away.
 //
-// Mutation: leave the entry off the row, or give a row to every node that is away.
+// ONE THAT SOMEBODY REMOVED SAYS THAT AS WELL, whatever it does: its gate is no gesture's of its own any more.
+//
+// Mutation: leave the entry off the row, or give a row to every node that is away; leave the removal off it.
 func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 	t.Parallel()
 	failed := reportAt.Add(-time.Hour)
@@ -602,13 +626,14 @@ func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 				Failed: &coord.NodeFailure{Error: "no such key", Tries: 3, Since: failed}},
 			"seats-only": {Node: "seats-only", Reason: coord.AwayDrain, State: coord.AwayDrained},
 		},
+		Removals: map[string]coord.RemovalStep{"node-2": coord.RemovalMoves},
 	})
 	if len(rep.Nodes) != 3 {
 		t.Fatalf("the node block holds %+v, want node-1, node-2 and node-3", rep.Nodes)
 	}
 	for i, want := range []string{
 		`{"node_id":"node-1","counted":false,"live":true,"at":"2031-04-02T03:14:00Z"}`,
-		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"removal":"moving","at":"2031-04-02T03:14:00Z"}`,
 		`{"node_id":"node-3","counted":false,"live":true,"away":{"reason":"start","state":"failed",` +
 			`"failed":{"tries":3,"since":"2031-04-02T02:14:00Z"}},"at":"2031-04-02T03:14:00Z"}`,
 	} {

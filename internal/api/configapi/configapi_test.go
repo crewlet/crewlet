@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
@@ -42,7 +43,8 @@ var pinned = time.Date(2026, 8, 23, 15, 0, 0, 0, time.UTC)
 // outcome names as holding the revision it stored.
 const thisNode = "core-1"
 
-// The webhook signing secrets the fixture company carries.
+// The keys of the desk that the fixture company is connected to: the one it carries, and
+// the one that follows it.
 const (
 	signingSecret        = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
 	rotatedSigningSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
@@ -66,10 +68,13 @@ providers:
         token: sk-literal
         credential_bundle: "${ROTATED}"
 integrations:
-  jira:
-    url: https://acme.atlassian.net
-    token: ` + signingSecret + `
-`
+  desk:
+    settings:
+      url: https://desk.acme.example
+      key: ` + signingSecret + "\n" + moduletest.Installed
+
+// deskPackage is what the nodes of these tests have of the modules a company names.
+var deskPackage = moduletest.Packages{moduletest.Digest: moduletest.Desk}
 
 // surface is the service plus everything a test needs to look at.
 type surface struct {
@@ -89,6 +94,9 @@ type surface struct {
 	// surface was handed ([configapi.Options.Grants]), for a case about a
 	// removal that revokes one.
 	oauth *fakeGrants
+
+	// statuses is where the surface takes a connection's status away.
+	statuses *endedStatuses
 
 	// grants are what the caller [surface.do] attaches carries: every one,
 	// unless a case about authority narrows them, so a case about what the
@@ -172,10 +180,10 @@ func newSurfaceWith(t *testing.T, mutate func(*configapi.Options)) *surface {
 	s := &surface{
 		mux: http.NewServeMux(), configs: db.Configs(), db: db,
 		plane: fleet, grants: iam.AllGrants, secrets: fleetsecrets.New(fleet, cipher),
-		oauth: &fakeGrants{},
+		oauth: &fakeGrants{}, statuses: &endedStatuses{},
 	}
-	opts := configapi.Options{Clock: fleettime.New(nil, nil),
-		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth,
+	opts := configapi.Options{Clock: fleettime.New(nil, nil), Modules: deskPackage,
+		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth, Statuses: s.statuses,
 		Holders: s.holders, Node: thisNode,
 		Now: func() time.Time { return pinned },
 	}
@@ -290,11 +298,7 @@ func (s *surface) seedUnsealed(t *testing.T, doc string) string {
 // companyJSON is an authored document as the bytes a revision stores.
 func companyJSON(t *testing.T, doc string) []byte {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(doc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	document, err := json.Marshal(cfg)
+	document, err := json.Marshal(companyFrom(t, doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,8 +772,8 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.Jira.Token; got != signingSecret {
-		t.Errorf("signing secret = %q", got)
+	if got := stored.Integrations.Connections["desk"].Settings["key"]; got != signingSecret {
+		t.Errorf("the desk's key = %q", got)
 	}
 }
 
@@ -1381,16 +1385,18 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 	vault, oauth := fleetsecrets.New(fleet, cipher), &fakeGrants{}
 	clk := fleettime.New(nil, nil)
 	for field, opts := range map[string]configapi.Options{
-		"Store":   {Clock: clk, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Plane":   {Clock: clk, Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Cipher":  {Clock: clk, Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Holders": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Store":   {Clock: clk, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Plane":   {Clock: clk, Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Cipher":  {Clock: clk, Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
+		"Holders": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet},
 		"Node": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: " ", Secrets: vault,
+			Grants: oauth, Statuses: fleet},
+		"Secrets": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth, Statuses: fleet},
+		"Grants":  {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Statuses: fleet},
+		"Statuses": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault,
 			Grants: oauth},
-		"Secrets": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth},
-		"Grants":  {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault},
 		"Clock": {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault,
-			Grants: oauth},
+			Grants: oauth, Statuses: fleet},
 	} {
 		svc, err := configapi.New(opts)
 		if err == nil {
@@ -1402,7 +1408,7 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 		}
 	}
 	if _, err := configapi.New(configapi.Options{Clock: clk, Store: db, Plane: fleet,
-		Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth}); err != nil {
+		Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth, Statuses: fleet}); err != nil {
 		t.Errorf("a store, a plane, a keyring, a directory, a node and a credential "+
 			"store were refused: %v", err)
 	}
@@ -1958,7 +1964,8 @@ func TestAReloadIsHeldToTheRevisionItWasDecidedOn(t *testing.T) {
 // GET /config/references answers which fields name a ${VAR}, which is what an
 // operator needs before they remove a credential. The fixture's `${ROTATED}`
 // sits in the same auth block as a literal token, so the route has to report
-// the reference and only the reference.
+// the reference and only the reference, beside the variable that the desk reads
+// with no field naming it.
 func TestReferencesReportsEveryPathThatNamesAVariable(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
@@ -1974,7 +1981,8 @@ func TestReferencesReportsEveryPathThatNamesAVariable(t *testing.T) {
 		row, _ := entry.(map[string]any)
 		got[fmt.Sprint(row["path"])] = fmt.Sprint(row["name"])
 	}
-	want := map[string]string{"providers.llm.zulu.auth.credential_bundle": "ROTATED"}
+	want := map[string]string{"providers.llm.zulu.auth.credential_bundle": "ROTATED",
+		"integrations.desk": "MODULE_DESK__TEAM"}
 	if len(got) != len(want) {
 		t.Fatalf("references = %v, want %v", got, want)
 	}
@@ -2060,17 +2068,16 @@ func TestReferencesAnswersNotFoundBeforeAnythingIsActive(t *testing.T) {
 	}
 }
 
-// The index changes exactly when the document does, so it carries the
-// document's own validator and a caller that already has this revision is
-// told so rather than sent the list again.
+// Where the document alone makes the index, it changes exactly when that does,
+// so it carries the document's own validator and a caller that already has this
+// revision is told so rather than sent the list again.
 func TestReferencesCarriesTheDocumentsOwnValidator(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
 
-	first := s.do(t, http.MethodGet, "/config/references", "", nil)
-	tag := first.Header().Get("ETag")
-	if tag == "" {
-		t.Fatal("no ETag on the reference index")
+	tag := s.do(t, http.MethodGet, "/config", "", nil).Header().Get("ETag")
+	if own := s.do(t, http.MethodGet, "/config/references", "", nil).Header().Get("ETag"); tag == "" || own != tag {
+		t.Fatalf("the reference index has the ETag %q, want the document's %q", own, tag)
 	}
 	again := s.do(t, http.MethodGet, "/config/references", "",
 		map[string]string{"If-None-Match": tag})

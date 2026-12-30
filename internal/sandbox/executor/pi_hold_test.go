@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -203,16 +204,16 @@ func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coo
 	return e
 }
 
-// A PI RUN'S AGENT IS ASKED WHAT BECOMES OF THE COMMANDS IT LEFT RUNNING, in a
-// real box through the note helper, the engine's rule deciding; and the run
-// ends whatever comes of the question, naming what ended with it. A service that
-// left its call's group and session is a command like any other: an agent that
-// says nothing of it is asked twice, as every runner's is, and never waits.
+// A PI RUN'S AGENT IS ASKED WHAT BECOMES OF THE COMMANDS IT LEFT RUNNING, in a real
+// box through the note helper, the engine's rule deciding, and the run ends whatever
+// comes of it, naming what ended with it. A service that left its call's group and
+// session is a command like any other. AT A SPENT CAP it asks too, since a command its
+// agent chose to wait for takes no request; a person's note, whose answer would, waits.
 //
-// Mutations, each red: leave the listing or the ask out; tell the engine Pi
-// tells its agent of an end; hold a run whose pi does not wait; leave the
-// SIGTERM unheard; write nothing of what was left, or print it nowhere; name a
-// command with its variables filled in.
+// Mutations, each red: leave the listing or the ask out, or the ask at a spent cap; hand
+// a note over there; tell the engine Pi tells its agent of an end; hold a run whose pi
+// does not wait; leave the SIGTERM unheard; write nothing of what was left, or print it
+// nowhere; name a command with its variables filled in.
 func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 	t.Parallel()
 	node := prereqtest.OnPath(t, "node", "the Pi stand-in loads the run's extension under it",
@@ -230,10 +231,11 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 		cap    int  // the run's turn cap
 		end    bool // ask the job to end once it has asked the engine
 		// noted is when a person's note comes before any rest (the stand-in's
-		// `noted`), the agent having chosen `end` by then, and later what it starts
-		// once it has the note.
+		// `noted`), the agent having chosen by then (chose, else `end`), and later
+		// what it starts once it has the note.
 		noted string
 		later []any
+		chose sandbox.HoldChoice
 		// handed is what the agent was put, stopped what ended with the run,
 		// and why the engine's word on its end.
 		handed, stopped []string
@@ -256,7 +258,9 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 			stopped: []string{"sleep 309", "sleep 310"}, why: sandbox.WhyChosen},
 		"a note while it works": {calls: []any{"sleep 311 &"}, noted: "working", later: []any{"sleep 312 &"},
 			handed: []string{"crewlet-note " + piHoldNote}, stopped: []string{"sleep 311", "sleep 312"}, why: sandbox.WhyChosen},
-		"a cap that is spent":  {calls: []any{"sleep 305 &"}, cap: 1, stopped: []string{"sleep 305"}},
+		"a spent cap, the agent silent": {calls: []any{"sleep 305 &"}, cap: 1, stopped: []string{"sleep 305"}, why: sandbox.WhyDefault},
+		"a spent cap, a command kept and a note left": {calls: []any{"sleep 4 &"}, chose: sandbox.HoldKeepOpen, cap: 1, noted: "working",
+			why: sandbox.WhyFinished},
 		"nothing left running": {calls: []any{"true"}},
 		"a command with a variable in it": {calls: []any{`sh -c 'sleep 306; :' "probe-$SEAT_WORD-end" &`},
 			handed: []string{"crewlet-hold asked: unchosen", "crewlet-hold asked: unchosen"}, stopped: []string{"sh -c sleep 306; : probe-$SEAT_WORD-end"}, why: sandbox.WhyDefault},
@@ -276,7 +280,7 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 				engine.noted = sync.OnceFunc(func() {
 					engine.mu.Lock()
 					defer engine.mu.Unlock()
-					engine.hold = engine.hold.Choose(sandbox.HoldEnd, nil, 0, coord.StoreNowOn[coord.InRuns](time.Now()))
+					engine.hold = engine.hold.Choose(cmp.Or(c.chose, sandbox.HoldEnd), nil, 0, coord.StoreNowOn[coord.InRuns](time.Now()))
 					if err := os.WriteFile(box.Home()+"/noted", nil, 0o600); err != nil {
 						t.Error(err)
 					}
@@ -333,7 +337,7 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 					t.Errorf("the run reported %+v, want shells, their ends the engine's to tell", report)
 				}
 			}
-			if len(c.handed) == 0 && !c.silent && c.settle == "" && len(engine.reports) > 0 {
+			if c.why == "" && !c.silent && c.settle == "" && len(engine.reports) > 0 {
 				t.Errorf("a run with nothing left running reported %+v", engine.reports)
 			}
 		})

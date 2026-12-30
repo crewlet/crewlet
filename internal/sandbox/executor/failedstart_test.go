@@ -106,7 +106,7 @@ func (b lapses) StartBackground(ctx context.Context, cmd string, opts sandbox.Ex
 		b.t.Fatalf("beside the held file stands no entry (%v), so this case shows nothing", err)
 	}
 	for _, e := range entries {
-		if err := os.Remove(e); err != nil {
+		if err := os.RemoveAll(e); err != nil {
 			b.t.Fatal(err)
 		}
 	}
@@ -164,20 +164,27 @@ func takeJobClaim(ctx context.Context, t *testing.T, b sandbox.Sandbox) {
 }
 
 // failingLaunch is a box whose launch fails once the home's settings at live
-// are no longer person: at the next file it is written (writing), or as its job
-// starts, its claim taken first where the job began. wrote is what live then
-// held.
+// are no longer person, or, where only its script writes them, once held stands:
+// at the next file it is written (writing), or as its job starts, its claim taken
+// first where the job began. wrote is what live then held.
 type failingLaunch struct {
 	homeBox
 
 	t              *testing.T
 	live, person   string
+	held           string
 	writing, began bool
 	wrote          *string
 }
 
 func (b failingLaunch) WriteFile(ctx context.Context, at string, body []byte) error {
-	if raw, _ := os.ReadFile(b.live); b.writing && *b.wrote == "" && string(raw) != b.person {
+	raw, _ := os.ReadFile(b.live)
+	laid := string(raw) != b.person
+	if b.held != "" {
+		_, err := os.Stat(b.held)
+		laid = err == nil
+	}
+	if b.writing && *b.wrote == "" && laid {
 		*b.wrote = string(raw)
 		return errors.New("the box took no file")
 	}
@@ -197,9 +204,9 @@ func (b failingLaunch) StartBackground(ctx context.Context, _ string, _ sandbox.
 }
 
 // A LAUNCH THAT FAILS LEAVES NOTHING OF THE RUN'S IN THE HOME'S SETTINGS, for
-// each harness that lays its own into them (Muse Code its standing
-// instructions, Grok Build and Kimi Code their servers, the bridge's token
-// among them): its caller abandons the box, with no clear to follow, so the
+// each harness that lays its own into them (Grok Build and Kimi Code their
+// servers, the bridge's token among them; Muse Code its standing instructions,
+// which only its script writes): its caller abandons the box, with no clear to follow, so the
 // start puts the person's own back itself, whether its configuration failed part way, its
 // job never began, or the job's script begins only later and is refused.
 //
@@ -214,18 +221,19 @@ func TestALaunchThatFailsLeavesNothingOfTheRunsInTheHomesSettings(t *testing.T) 
 		person   string
 		run      string
 		held     func(executor.Paths) string
+		script   bool // only the run's script writes them
 	}{
 		"muse": {executor.NewMuse(), map[string]string{"muse": museLoadsStandIn}, executor.Paths.MuseSettings,
 			`{"schema_version":1,"run":{"system_prompt_append":"HOME"},"mcpServers":{"home":{"command":"home-server"}}}`,
-			"SEAT", executor.Paths.MuseHeldSettings},
+			"SEAT", executor.Paths.MuseHeldSettings, true},
 		"kimi": {executor.NewKimi(), map[string]string{"node": kimiLoadsStandIn,
 			"kimi": "#!/bin/sh\ncase \"$1\" in --version) echo 2.7.2; exit 0;; esac\nexit 1\n"}, executor.Paths.KimiMCPConfig,
 			`{"mcpServers":{"home-mcp":{"command":"home-mcp"},"crewlet":{"command":"home-crewlet"}},"note":"the home's"}`,
-			"TOKEN", executor.Paths.KimiHomeMCPConfig},
+			"TOKEN", executor.Paths.KimiHomeMCPConfig, false},
 		"grok": {executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\ncase \"$1\" in --version) " +
 			"echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; esac\nexit 1\n"}, executor.Paths.GrokConfig,
 			"model = \"grok-4.6\"\n\n[mcp_servers.homesrv]\ncommand = \"home-srv\"\n", "TOKEN",
-			executor.Paths.GrokConfigBox},
+			executor.Paths.GrokConfigBox, false},
 	} {
 		for when, fails := range map[string]struct{ writing, began bool }{
 			"its configuration part written": {writing: true},
@@ -238,15 +246,18 @@ func TestALaunchThatFailsLeavesNothingOfTheRunsInTheHomesSettings(t *testing.T) 
 				p := executor.PathsFor(box)
 				live := h.live(p)
 				plantFile(t, live, h.person)
-				var wrote string
-				_, err := runner.Start(t.Context(), failingLaunch{asHomeBox(box), t, live, h.person, fails.writing, fails.began, &wrote},
+				var wrote, held string
+				if h.script {
+					held = h.held(p)
+				}
+				_, err := runner.Start(t.Context(), failingLaunch{asHomeBox(box), t, live, h.person, held, fails.writing, fails.began, &wrote},
 					sandbox.RunRequest{Brief: "work", System: "SEAT", MCPServers: map[string]sandbox.MCPServer{
 						"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://engine.example.com/mcp/TOKEN"}}})
 				if err == nil || !strings.Contains(err.Error(), "the box ") || strings.Contains(err.Error(), "putting back") {
 					t.Fatalf("the start answered %v, want its failure alone", err)
 				}
-				if !strings.Contains(wrote, h.run) {
-					t.Fatalf("as the launch failed the home's settings held %q, want the run's own in them", wrote)
+				if wrote == "" || strings.Contains(wrote, h.run) == h.script {
+					t.Fatalf("as the launch failed the home's settings held %q, want the run's own in them: %v", wrote, !h.script)
 				}
 				check := func(when string) {
 					t.Helper()

@@ -106,11 +106,11 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// atlasSources is every registered vendor and the company's servers. The SSH
-// source is built here, not registered, so each command it runs goes through
-// this node's runner onto the access log.
+// atlasSources is the engine's own source, the company's servers, each command of which
+// goes through this node's runner onto the access log. What a connection's module reads
+// is beside it ([Engine.connectionSources]).
 func (e *Engine) atlasSources() []collect.Source {
-	return append(collect.Registered(), sshint.NewAtlasSource(e.sshRun()))
+	return []collect.Source{sshint.NewAtlasSource(e.sshRun())}
 }
 
 // connectionSources is what the program of each connection's module reads for the

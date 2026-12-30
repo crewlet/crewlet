@@ -78,6 +78,23 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// LoungeMessages is where [LoungeLinked] has its messages.
+const LoungeMessages = "https://{agent.site.workspace}.lounge.example.com/archives/{channel}/{message}"
+
+// LoungeLinked is the [Lounge] whose program keeps the address of the workspace an agent is in, and whose
+// file says where a message is there.
+func LoungeLinked() string {
+	return strings.NewReplacer("  check: {by: program}\n", "", "agent:\n  settings:\n", `agent:
+  keeps:
+    site: {label: Workspace, by: program, pattern: "https://(?P<workspace>[^/]+)\\.lounge\\.example\\.com/"}
+  access:
+    by: program
+    grants: {whole: the whole workspace, account: the whole account, refusal: "403"}
+    changes: {create: ["Create {account}"]}
+  settings:
+`, "jobs:\n  chat:\n", "jobs:\n  chat:\n    messages: \""+LoungeMessages+"\"\n").Replace(Lounge)
+}
+
 // LoungeOfAcme is a module called acme whose one product is the [Lounge], and which says
 // for it how the vendor knows people.
 func LoungeOfAcme() string {
@@ -315,6 +332,16 @@ const Digest = "sha256:111111111111111111111111111111111111111111111111111111111
 const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
+
+// ConnectDesk installs the desk in c and connects c to it, for a company that a test makes
+// without a document.
+func ConnectDesk(c *config.Company) {
+	c.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	if err := c.AttachModules(context.Background(), Packages{Digest: Desk}); err != nil {
+		panic(err)
+	}
+}
 
 // InstalledSuite is [Installed] for the suite in the desk's place.
 const InstalledSuite = `modules:

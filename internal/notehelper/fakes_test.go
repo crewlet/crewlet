@@ -30,7 +30,7 @@ import (
 var quickPacing = pacing{
 	backoffFirst: time.Millisecond, backoffMost: time.Millisecond,
 	pollFloor: time.Millisecond, pollBound: time.Hour,
-	waitFirst: time.Millisecond, waitMost: time.Millisecond,
+	waitFirst: time.Millisecond, waitMost: time.Millisecond, restMost: 5 * time.Millisecond,
 	dialBudget: time.Hour, callBound: time.Hour,
 }
 
@@ -253,7 +253,7 @@ type fakeAppServer struct {
 	child, childOf string
 	readsAnswered  int
 	reads          record[string]
-	// held, where set, is every thread listed in child's place, by id, and
+	// held, where set, is every thread there is in child's place, by id, and
 	// terminals each one's commands left running, page by page.
 	held      map[string]heldThread
 	terminals map[string][][]string
@@ -263,10 +263,12 @@ type fakeAppServer struct {
 	hello record[json.RawMessage]
 }
 
-// heldThread is a thread as fakeAppServer.held lists it.
+// heldThread is a thread as fakeAppServer.held lists it, path its rollout and agent
+// the path a v2 sub-agent goes by; one unloaded is read, never listed, and asked for
+// nothing else.
 type heldThread struct {
-	parent, preview string
-	active          bool
+	parent, preview, path, agent string
+	active, unloaded             bool
 }
 
 // refuseJoins refuses the next n thread/resumes.
@@ -347,6 +349,11 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 				Cursor   string `json:"cursor"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
+			if s.held[p.ThreadID].unloaded {
+				delete(answer, "result")
+				answer["error"] = map[string]any{"code": -32600, "message": "thread not found: " + p.ThreadID}
+				break
+			}
 			pages := s.terminals[p.ThreadID]
 			page, _ := strconv.Atoi(p.Cursor)
 			data, cursor := []map[string]string{}, ""
@@ -376,7 +383,7 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 		case "thread/loaded/list":
 			ids := []string{s.child}
 			if s.held != nil {
-				ids = slices.Sorted(maps.Keys(s.held))
+				ids = slices.DeleteFunc(slices.Sorted(maps.Keys(s.held)), func(id string) bool { return s.held[id].unloaded })
 			}
 			answer["result"] = map[string]any{"data": ids}
 		case "thread/read":
@@ -390,13 +397,24 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 			}
 			answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": s.childOf,
 				"status": map[string]any{"type": "active"}}}
-			if t, ok := s.held[p.ThreadID]; ok {
-				status := "idle"
-				if t.active {
+			switch t, ok := s.held[p.ThreadID]; {
+			case ok:
+				status, source := "idle", any("vscode")
+				switch {
+				case t.active:
 					status = "active"
+				case t.unloaded:
+					status = "notLoaded"
+				}
+				if t.agent != "" {
+					source = map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{
+						"parent_thread_id": t.parent, "depth": 1, "agent_path": t.agent, "agent_role": nil}}}
 				}
 				answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": t.parent,
-					"preview": t.preview, "status": map[string]any{"type": status}}}
+					"path": t.path, "preview": t.preview, "status": map[string]any{"type": status}, "source": source}}
+			case s.held != nil:
+				delete(answer, "result")
+				answer["error"] = map[string]any{"code": -32600, "message": "thread not found: " + p.ThreadID}
 			}
 		case "thread/turns/list":
 			s.mu.Lock()

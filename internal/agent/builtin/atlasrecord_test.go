@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -356,8 +358,8 @@ func TestAFactFromAChatMessageStaysUnconfirmed(t *testing.T) {
 // A TURN A STRANGER WOKE RECORDS NOTHING (ADR-0109): a record is refused at
 // the gate, before the tool runs, in a turn somebody the company does not
 // know woke, one a colleague handed on for a stranger, one a credential nobody
-// can place woke, and one a person without Atlas woke. A turn nobody woke and
-// one a holder of Atlas woke record.
+// can place woke, and one a person without Atlas woke. A turn nobody woke, one
+// a holder of Atlas woke and one an outsider's email started record.
 //
 // Mutation: drop the atlas app from the atlas_record row, or make its row
 // decide outside the ceiling, and a stranger's turn records.
@@ -367,8 +369,11 @@ func TestATurnAStrangerWokeRecordsNothing(t *testing.T) {
 		wake    func(*turnctx.Turn)
 		records bool
 	}{
-		"nobody woke it":                 {wake: func(*turnctx.Turn) {}, records: true},
-		"a holder of Atlas woke it":      {wake: func(t *turnctx.Turn) { t.Requester = "founder" }, records: true},
+		"nobody woke it":            {wake: func(*turnctx.Turn) {}, records: true},
+		"a holder of Atlas woke it": {wake: func(t *turnctx.Turn) { t.Requester = "founder" }, records: true},
+		"an outsider's email started it": {wake: func(t *turnctx.Turn) {
+			t.WorkingFor = types.OutsiderOf(uuid.New())
+		}, records: true},
 		"a person without Atlas woke it": {wake: func(t *turnctx.Turn) { t.Requester = "mallory" }},
 		"a sender nobody knows": {wake: func(t *turnctx.Turn) {
 			t.Senders = []types.CanonicalIdentity{{}}

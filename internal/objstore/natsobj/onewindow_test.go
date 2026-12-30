@@ -820,7 +820,7 @@ func TestAListingAcrossALinkNamesEveryObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	natsobj.SetWindow(b, small)
-	names, short := watch(b).run(t, b)
+	names, short := watch(t, b).run(t, b)
 	if !slices.Equal(names, want) {
 		t.Errorf("a listing across a link named %d of %d objects", len(names), len(want))
 	}

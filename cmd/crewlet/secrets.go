@@ -252,12 +252,10 @@ type secretBackend interface {
 
 	// SetMany stores several values as ONE write: through a node, `PUT
 	// /secrets`, which re-activates the revision that reads any of them
-	// once (or, with deferReload, re-activates nothing, for a writer whose
-	// last write re-activates for every value it sealed: a provisioning
-	// run); directly, each row in turn, since nothing is running to
+	// once; directly, each row in turn, since nothing is running to
 	// re-activate.
 	SetMany(ctx context.Context, values map[string]string, by secrets.Author,
-		source secrets.Source, now time.Time, deferReload bool) (storedSecret, error)
+		source secrets.Source, now time.Time) (storedSecret, error)
 	Get(ctx context.Context, name string) (string, error)
 
 	// Values reads the values held under the names asked for, and no
@@ -287,9 +285,9 @@ type heldSecrets struct {
 }
 
 // storedSecret is what a write did: the author the row records, and (through
-// a running node) the paths of the active revision that read each name and
-// the re-activation the node made, nil where nothing reads any of them or the
-// store was written directly.
+// a running node) the paths that read each name and the re-activation the node
+// made, nil where the active revision reads none of them or the store was
+// written directly.
 type storedSecret struct {
 	Author secrets.Author
 	ReadBy map[string][]string
@@ -302,6 +300,7 @@ type storedSecret struct {
 // directly.
 type removedSecret struct {
 	Removed bool
+	ReadBy  []string // the paths that read it, through a running node
 	Reload  *configapi.Reloaded
 }
 
@@ -417,7 +416,7 @@ func secretsBootstrap(bootstrapPath, apiURL, command string, needsKeyID bool) (*
 //
 // THE WAY PAST A REFUSAL DEPENDS ON WHAT THE RUN DOES WITH THE STORE, and one
 // sentence written for `crewlet secrets` sent every other caller somewhere
-// wrong: a provisioner was told it could take its node down to read a value;
+// wrong: `crewlet llm` was told it could take its node down to read a value;
 // it was offered "an access token", which the node's reveal refuses; and it
 // was told the value could come from the environment, which a routed read
 // never falls back to by design. That last one was wrong for `crewlet secrets`
@@ -428,21 +427,19 @@ type storeRun struct {
 	// command is the command line that was run, which a refusal names.
 	command string
 
-	// reveals reports whether the run reads values back through a node —
-	// the values a command resolves, a seat credential a provisioning sink
-	// reads back, `crewlet secrets get -reveal`. That is the node's
-	// break-glass read, `secrets.reveal`: admin, a recent proof and a person
-	// present, which refuses a machine token from `crewlet iam token` on
-	// every arm — so the bearer such a run needs is one of the node's own
-	// Tier A tokens.
+	// reveals reports whether the run reads values back through a node — the
+	// values a command resolves, `crewlet secrets get -reveal`. That is the
+	// node's break-glass read, `secrets.reveal`: admin, a recent proof and a
+	// person present, which refuses a machine token from `crewlet iam token` on
+	// every arm — so the bearer such a run needs is one of the node's own Tier A
+	// tokens.
 	reveals bool
 
-	// offline reports whether stopping this node's engine is offered as a
-	// way round a running node whose API the run cannot use: with the
-	// engine stopped, the command reaches the fleet's store itself
-	// ([openFleetStore]). Offered to the `crewlet secrets` commands, whose
-	// whole subject is the store. NOT to a run that reads the company to act
-	// on a vendor or a login — a provisioner, `crewlet llm` — where a node
+	// offline reports whether stopping this node's engine is offered as a way
+	// round a running node whose API the run cannot use: with the engine stopped,
+	// the command reaches the fleet's store itself ([openFleetStore]). Offered to
+	// the `crewlet secrets` commands, whose whole subject is the store. NOT to a
+	// run that reads the company to act on a login (`crewlet llm`), where a node
 	// taken down to read a value is an outage to save a token.
 	offline bool
 }
@@ -746,7 +743,7 @@ func setSecrets(ctx context.Context, sv *secretTarget, names []string, in io.Rea
 	if err != nil {
 		return err
 	}
-	written, err := sv.SetMany(ctx, values, hostAuthor(), secrets.SourceCLI, time.Now().UTC(), false)
+	written, err := sv.SetMany(ctx, values, hostAuthor(), secrets.SourceCLI, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -824,10 +821,30 @@ func namedValuesFrom(r io.Reader, names []string) (map[string]string, error) {
 // applied the company.
 func (t *secretTarget) writtenNote(written storedSecret) string {
 	if t.throughNode {
-		return reloadNote(written.Reload)
+		return withFiles(reloadNote(written.Reload), written.Reload, filesSecretNote, slices.Collect(maps.Values(written.ReadBy))...)
 	}
 	return secretsStoppedNote
 }
+
+// withFiles is note, on what reload did for a value written or removed, with files, what that is for the bucket of the company's files,
+// where one of readBy is a setting that says how the whole fleet reaches it: no re-activation has any part in that.
+func withFiles(note string, reload *configapi.Reloaded, files string, readBy ...[]string) string {
+	switch {
+	case !slices.ContainsFunc(slices.Concat(readBy...), config.OfFiles):
+		return note
+	case reload == nil:
+		return files
+	default:
+		return note + "\n" + files
+	}
+}
+
+// filesSecretNote is a write of a value that the bucket of the company's files is reached with.
+const filesSecretNote = "The whole fleet reaches the bucket of the company's files with it: each node that runs takes it up within a minute."
+
+// filesSecretRemovalNote is [filesSecretNote] for an unset: a node that has its bucket open keeps what it opened that with.
+const filesSecretRemovalNote = "The whole fleet reaches the bucket of the company's files with it: a node that starts now can't open that " +
+	"bucket, unless its own environment has the value. Store it again."
 
 // removalNote is [secretTarget.writtenNote] for an unset: who stops resolving
 // the removed value, and when. Through a node, what the node's re-activation
@@ -835,7 +852,7 @@ func (t *secretTarget) writtenNote(written storedSecret) string {
 // [secretsStoppedRemovalNote].
 func (t *secretTarget) removalNote(removed removedSecret) string {
 	if t.throughNode {
-		return removalReloadNote(removed.Reload)
+		return withFiles(removalReloadNote(removed.Reload), removed.Reload, filesSecretRemovalNote, removed.ReadBy)
 	}
 	return secretsStoppedRemovalNote
 }

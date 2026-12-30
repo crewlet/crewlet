@@ -6,25 +6,30 @@
  * install begun from an address goes on to the module's page with its nodes.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, Skeleton } from "@crewlethq/ui";
 import { href, useNavigator } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
-import type { ModuleOffer, ModuleRow, ModulesAnswer, StoreModule } from "~/contract/modules.ts";
+import type {
+  ModuleOffer,
+  ModuleRow,
+  ModulesAnswer,
+  StoreAnswer,
+  StoreModule,
+} from "~/contract/modules.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
-import { managedBlock, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
-import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
+import { managedBlock, mayChangeConfig, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { DIRECTORY, entryOf, type Line } from "../categories.ts";
 import { BUCKET_WORDS, type BuiltInService, type Model } from "../model.ts";
 import { active } from "../Landing.tsx";
 import { ServiceMark, serviceStatus } from "../parts.tsx";
-import { AddDialog, InstallDialog, RemoveDialog, type Listed } from "./dialogs.tsx";
-import { ModulePage } from "./ModulePage.tsx";
-import { look, storeHref, storePath, useShelf } from "./modules.ts";
+import { AddDialog, InstallDialog, RemoveDialog } from "./dialogs.tsx";
+import { ModulePage, type Saved } from "./ModulePage.tsx";
+import { look, storeHref, storePath, updateOf } from "./modules.ts";
 import { EntryMark } from "../EntryMark.tsx";
 import { StorePage, type Offer } from "./StorePage.tsx";
 
@@ -52,8 +57,9 @@ function builtIn(
   return {
     ...at,
     mark: <EntryMark entry={entry} size={MARK} />,
-    title: line.kind === "product" ? line.name : entry.name,
+    title: entry.name,
     summary: entry.description,
+    apart: true,
     status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,
   };
 }
@@ -64,7 +70,16 @@ export function offersOf(
   services: readonly BuiltInService[],
   listed: readonly StoreModule[],
   installed: readonly ModuleRow[],
+  /** Whether this reader may install a module, and so an update. */
+  may: boolean,
 ): Offer[] {
+  const status = (m: StoreModule): Offer["status"] => {
+    const has = installed.find((i) => i.name === m.name);
+    if (!has) return undefined;
+    return may && updateOf(has, m)
+      ? { tone: "info", label: "Update" }
+      : { tone: "success", label: "Installed" };
+  };
   return [
     ...DIRECTORY.flatMap((g) => g.lines.map((line) => builtIn(g.key, line, model, services))),
     ...listed.map((m): Offer => ({
@@ -76,15 +91,13 @@ export function offersOf(
       summary: m.summary,
       publisher: m.publisher,
       products: m.newest?.asks.products ?? [],
-      status: installed.some((i) => i.name === m.name)
-        ? { tone: "success", label: "Installed" }
-        : undefined,
+      status: status(m),
     })),
   ];
 }
 
 type Asking =
-  | { kind: "install"; listed: Listed }
+  | { kind: "install"; offer: ModuleOffer }
   | { kind: "add" }
   | { kind: "remove"; module: ModuleRow }
   | null;
@@ -96,6 +109,7 @@ export function Store({
   model,
   services,
   modules,
+  shelf,
 }: {
   /** The module the address names, or none for the store itself. */
   name: string | undefined;
@@ -103,25 +117,27 @@ export function Store({
   services: readonly BuiltInService[];
   /** The modules installed, which the list beside this reads too. */
   modules: RestResult<ModulesAnswer>;
+  /** What the store offers, which the page's address is named by too. */
+  shelf: RestResult<StoreAnswer>;
 }): ReactNode {
   const viewer = useViewer();
   const access = useConfigWriteAccess();
   const nav = useNavigator();
-  const shelf = useShelf();
   const [asking, setAsking] = useState<Asking>(null);
   const [looking, setLooking] = useState(false);
   const [refused, setRefused] = useState("");
   // WHICH MODULE THE INSTALL WAS OF, so its nodes are shown on its own page
   // alone.
-  const [done, setDone] = useState<{ name: string; write: ActivatedRevision } | null>(null);
+  const [done, setDone] = useState<(Saved & { name: string }) | null>(null);
   const inflight = useRef<AbortController | null>(null);
-  const write = useSettingWrite({
-    reread: REREAD,
-    onApplied: () => void modules.reload({ quiet: true }),
-  });
+  const { reload: reread } = modules;
+  const reinstalled = useCallback(() => void reread({ quiet: true }), [reread]);
+  const write = useSettingWrite({ reread: REREAD, onApplied: reinstalled });
 
-  // A LOOK AND WHAT IT WAS REFUSED belong to the page that asked.
+  // A LOOK, WHAT IT WAS REFUSED AND THE QUESTION IT LED TO belong to the page that
+  // asked. A save under way is left to end: its toast says that it did.
   useEffect(() => {
+    setAsking(null);
     setRefused("");
     setLooking(false);
     return () => inflight.current?.abort();
@@ -131,8 +147,12 @@ export function Store({
   useEffect(() => {
     if (state.kind !== "saved" || asking === null) return;
     if (asking.kind === "install") {
-      const installed = asking.listed.offer.module.name;
-      setDone({ name: installed, write: { revisionId: state.revisionId, epoch: state.epoch } });
+      const { name: installed, digest } = asking.offer.module;
+      setDone({
+        name: installed,
+        digest,
+        write: { revisionId: state.revisionId, epoch: state.epoch },
+      });
       if (installed !== name) nav.to(storePath(installed));
     } else {
       setDone(null);
@@ -153,9 +173,9 @@ export function Store({
     close();
     void modules.reload();
   };
-  const ask = (offer: ModuleOffer, publisher: string | null) => {
+  const ask = (offer: ModuleOffer) => {
     reset();
-    setAsking({ kind: "install", listed: { offer, publisher } });
+    setAsking({ kind: "install", offer });
   };
   const askFor = async (m: StoreModule) => {
     inflight.current?.abort();
@@ -166,7 +186,7 @@ export function Store({
     try {
       const offer = await look({ name: m.name }, controller.signal);
       if (inflight.current !== controller) return;
-      ask(offer, m.publisher);
+      ask(offer);
     } catch (err) {
       if (inflight.current === controller && !isAbort(err)) setRefused(refusalText(err));
     }
@@ -187,7 +207,8 @@ export function Store({
           looking={looking}
           held={held}
           managedBy={managedBy}
-          saved={done?.name === name ? done.write : null}
+          saved={done?.name === name ? done : null}
+          onReady={reinstalled}
           onInstall={() => void askFor(offered!)}
           onRemove={() => {
             reset();
@@ -210,7 +231,7 @@ export function Store({
   } else {
     page = (
       <StorePage
-        offers={offersOf(model, services, listed, installed)}
+        offers={offersOf(model, services, listed, installed, mayChangeConfig(viewer))}
         problem={problem}
         off={shelf.data?.off === true}
         readAt={shelf.data?.read_at ?? null}
@@ -229,21 +250,10 @@ export function Store({
         </Callout>
       )}
       {page}
-      {asking?.kind === "add" && (
-        <AddDialog
-          onClose={close}
-          onContinue={(offer) =>
-            // IN THE STORE AFTER ALL, at the very digest: its maker is known.
-            ask(
-              offer,
-              listed.find((m) => m.newest?.digest === offer.module.digest)?.publisher ?? null,
-            )
-          }
-        />
-      )}
+      {asking?.kind === "add" && <AddDialog onClose={close} onContinue={ask} />}
       {asking?.kind === "install" && (
         <InstallDialog
-          listed={asking.listed}
+          offer={asking.offer}
           write={write}
           managedBy={managedBy}
           onClose={close}
@@ -251,7 +261,13 @@ export function Store({
         />
       )}
       {asking?.kind === "remove" && (
-        <RemoveDialog module={asking.module} write={write} onClose={close} onReload={reload} />
+        <RemoveDialog
+          module={asking.module}
+          nameOf={(connection) => model.byKey.get(connection)?.entry.name ?? connection}
+          write={write}
+          onClose={close}
+          onReload={reload}
+        />
       )}
     </>
   );

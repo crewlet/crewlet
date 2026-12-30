@@ -75,7 +75,7 @@ type Store struct {
 
 	// defaultPrivate resolves a create that states no visibility. See
 	// [Options.DefaultPrivate].
-	defaultPrivate bool
+	defaultPrivate func() bool
 }
 
 // Roster is what the write path asks about the company the rooms belong to.
@@ -135,10 +135,10 @@ type Options struct {
 	Now func() time.Time
 
 	// DefaultPrivate is what a create that states NO visibility resolves
-	// to: true makes such a room private, false public. A plain bool so
-	// this package needs no config dependency; its zero value is the
-	// documented default (public).
-	DefaultPrivate bool
+	// to: true makes such a room private, false public. READ PER CREATE, since
+	// a store outlives the revision it was built under. Nil is the documented
+	// default (public).
+	DefaultPrivate func() bool
 }
 
 // NewStore builds the company's chat over its own log.
@@ -533,7 +533,7 @@ func (s *Store) CreateChannel(ctx context.Context, actor Actor, in NewChannel) (
 	kind := in.Kind
 	if kind == "" {
 		kind = KindPublic
-		if s.defaultPrivate {
+		if s.defaultPrivate != nil && s.defaultPrivate() {
 			kind = KindPrivate
 		}
 	}
@@ -1806,12 +1806,12 @@ func (s *Store) Reach(ctx context.Context, actor Actor, channelID, replyTo strin
 // A collapsed answer is read from the ROWS, not the request or this call's
 // decision: the ledger answered before any decision ran ([statelog.Snap.Held]),
 // or the broker's duplicate window collapsed this append onto an earlier copy
-// decided on rows and a roster that may have moved. What exists is what the
-// first record wrote ([Store.operation] derives from what the call ASKED for,
-// so the words agree). A row this node does not hold (`pending`, erased,
-// pruned) answers with the identity alone. Any other read failure is returned
-// beside the identity, never as an empty message; the same call again writes
-// nothing.
+// decided on rows that may have moved. What exists is what the first record
+// wrote ([Store.operation] derives from what the call ASKED for, so the words
+// agree). Rows without it answer with the identity alone: erased, pruned, or a
+// copy still `pending`, whose row, if any, holds what stood before. Any other
+// read failure is returned beside the identity, never as an empty message; the
+// same call again writes nothing.
 func (s *Store) answer(ctx context.Context, channelID, messageID string,
 	w Written) (Written, error) {
 
@@ -1827,6 +1827,11 @@ func (s *Store) answer(ctx context.Context, channelID, messageID string,
 	if messageID != "" {
 		message = Message{ID: messageID, ChannelID: channelID}
 	}
+	pending := w.Outcome.Outcome != statelog.OutcomeApplied
+	if pending && messageID == "" {
+		w.Channel = room
+		return w, nil
+	}
 	err := s.db.Read(ctx, func(tx *sql.Tx) error {
 		held, _, err := readRoomTx(ctx, tx, channelID)
 		switch {
@@ -1836,7 +1841,7 @@ func (s *Store) answer(ctx context.Context, channelID, messageID string,
 			return err
 		}
 		said := message
-		if messageID != "" {
+		if messageID != "" && !pending {
 			got, err := readMessageTx(ctx, tx, channelID, messageID)
 			switch {
 			case errors.Is(err, ErrNotFound):

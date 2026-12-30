@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/runstep"
@@ -28,11 +29,9 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {atlassian_account_id: acc-owner}
   - name: Admin
     handle: admin
     kind: human
-    contact: {atlassian_account_id: acc-admin}
   - name: Dev
     handle: dev
     llm: p
@@ -280,29 +279,47 @@ func TestReadyAgentWorkBehindAPersonIsNamed(t *testing.T) {
 }
 
 // MERGES INTO A BRANCH THAT REQUIRES NO CHECK are one finding per repository,
-// each request once however many delegates answered it; a GitHub repository's
-// step is at its branch settings, a Gitlet one's in the document.
+// each request once however many delegates answered it, and a name that two code hosts
+// have is two. The step is at the repository's page on its host, a Gitlet one's in the
+// document.
 func TestMergesThatWaitedForWantOfAChecksAreOnePerRepository(t *testing.T) {
 	t.Parallel()
-	gh := func(req, n string) advisor.UncheckedMerge {
-		return advisor.UncheckedMerge{Request: req, Change: "https://github.com/acme/web/pull/" + n, Repo: "acme/web", GitHub: true}
+	at := func(host, req, repo string) advisor.UncheckedMerge {
+		page := "https://" + host + ".example.com/" + repo
+		return advisor.UncheckedMerge{Request: req, Change: page + "/changes/" + req, Repo: repo, Page: page,
+			Host: codehost.Host{Connection: host, Title: "Acme " + host, Noun: "merge request"}}
 	}
-	ev := advisor.Evidence{Merges: []advisor.UncheckedMerge{gh("r1", "1"), gh("r1", "1"), gh("r2", "2"), gh("r3", "3"),
+	ev := advisor.Evidence{Merges: []advisor.UncheckedMerge{at("forge", "r1", "acme/web"), at("forge", "r1", "acme/web"),
+		at("forge", "r2", "Acme/Web"), at("forge", "r3", "acme/web"),
+		at("mill", "m1", "acme/web"), at("mill", "m2", "acme/web"), at("mill", "m3", "acme/web"), at("mill", "m4", "acme/web"),
 		{Request: "r4", Change: "api!1", Repo: "api"}, {Request: "r5", Change: "api!2", Repo: "api"},
 		{Request: "r6", Change: "api!3", Repo: "api"}, {Request: "r7", Change: "docs!1", Repo: "docs"}}}
 	byRepo := map[string]advisor.Finding{}
 	for _, f := range advisor.Detect(ev, kindOf) {
 		if f.Class == advisor.ClassMergeNoChecks {
-			byRepo[f.Subject.Name] = f
+			byRepo[advisor.Key(f)] = f
 		}
 	}
-	web, api := byRepo["acme/web"], byRepo["api"]
-	if len(byRepo) != 2 || web.Item != "3 merges" || web.Fix.Kind != advisor.FixExternalStep ||
-		web.Fix.URL != "https://github.com/acme/web/settings/branches" || len(web.Records) != 3 {
-		t.Errorf("acme/web = %+v, want 3 merges, once each, at its branch settings", web)
+	class := string(advisor.ClassMergeNoChecks) + ":repository:"
+	web, mill, api := byRepo[class+"acme/web#forge"], byRepo[class+"acme/web#mill"], byRepo[class+"api"]
+	if len(byRepo) != 3 || web.Item != "3 merges" || web.Fix.Kind != advisor.FixExternalStep || web.Fix.Setting != "forge" ||
+		web.Fix.URL != "https://forge.example.com/acme/web" || len(web.Records) != 3 ||
+		!strings.Contains(web.Fix.Sentence, "each merge request") || !strings.Contains(web.Fix.Sentence, "at Acme forge") {
+		t.Errorf("acme/web = %+v, want 3 merges, once each, at its page on its own host", web)
+	}
+	if mill.Item != "4 merges" || mill.Fix.URL != "https://mill.example.com/acme/web" {
+		t.Errorf("the other host's acme/web = %+v, want 4 merges at its page there", mill)
 	}
 	if api.Fix.Kind != advisor.FixOpenSetting || api.Fix.Setting != "code.repos" {
 		t.Errorf("api = %+v, want Gitlet's protection in the document", api)
+	}
+	// WHICHEVER SPELLING COMES FIRST, it is the same finding: one somebody dismissed stays so.
+	slices.Reverse(ev.Merges)
+	ev.Merges = slices.Insert(ev.Merges, 0, at("forge", "r0", "ACME/web"))
+	if !slices.ContainsFunc(advisor.Detect(ev, kindOf), func(f advisor.Finding) bool {
+		return advisor.Key(f) == class+"acme/web#forge" && f.Item == "4 merges"
+	}) {
+		t.Errorf("another spelling first makes another finding of it")
 	}
 	ev.MergesUnread = true
 	for _, f := range advisor.Detect(ev, kindOf) {

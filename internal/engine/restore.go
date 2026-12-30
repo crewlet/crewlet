@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -36,8 +37,9 @@ import (
 var ErrNoRestoreHere = errors.New("engine: a backup cannot be restored onto this node alone")
 
 // ErrRestoreTarget refuses a restore whose backup does not fit the node's
-// configuration: its files on another kind of object store, or its stream
-// estate where the node has none to put it.
+// configuration: files that only the broker's bucket can take back, a stream
+// estate where the node has none to put it, streams in more copies than its
+// broker has servers, or more than its broker has room for.
 var ErrRestoreTarget = errors.New("engine: the backup does not fit this node's configuration")
 
 // ErrNotEmpty refuses a restore onto a node that already holds a company: a
@@ -94,7 +96,7 @@ type RestoreOptions struct {
 type RestoreReport struct {
 	// Manifest is the backup's.
 	Manifest backup.Manifest
-	// Held is what the node held before the restore: its store files, the
+	// Held is what the node held before the restore: its store files, its snapshots, the
 	// streams the backup names that its broker holds, and an unfinished
 	// restore's marker, each named. A forced restore replaced them.
 	Held []string
@@ -106,11 +108,15 @@ type RestoreReport struct {
 	Fetched string
 	// Broker names where the streams went, empty when the backup has none.
 	Broker string
-	// Objects is what the restore wrote into an `s3` object store.
+	// Objects is what the restore put into the object store, nothing where the
+	// files came back with the streams.
 	Objects backup.ObjectsRestored
 	// MovedObjectStore is the object store the backup's record named, when
 	// the restore pointed that record at this node's store instead.
 	MovedObjectStore string
+	// UntoldObjectStore is the one that the restored settings of the whole fleet had the files be in, another than this node's: the restore
+	// took that out of them ([untellObjectStore]).
+	UntoldObjectStore string
 	// UsageTotalsEpoch is the epoch the restore minted for the usage totals,
 	// which go back to the backup's; BackupUsageTotalsEpoch is the one the
 	// restored record held, empty where it held none.
@@ -141,10 +147,11 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 // Restore puts the backup in opts.From back onto the node configured as b,
 // whose engine is stopped: it checks what the backup asks of the node (node
 // id, keyring), verifies the whole backup and that it fits, refuses a node
-// already holding a company unless forced, reaches the object store and the
-// broker, and only then writes: the marker, the objects, the streams, the
-// object store's record, the usage totals' epoch, the store files and, where they
-// hold emails, the stop of email. docs/guides/backup.md, "Restoring", is the procedure.
+// already holding a company unless forced and one whose broker has no room,
+// reaches the object store and the broker, and only then writes: the marker, the
+// objects and the streams, the object store's record, the usage totals' epoch, the
+// store files and, where they hold emails, the stop of email.
+// docs/guides/backup.md, "Restoring", is the procedure.
 //
 // THE NODE'S STORE LOCKS ARE HELD THROUGHOUT and its broker's directory lock
 // while the streams are restored, so an engine starting part way is refused,
@@ -193,7 +200,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = locks.holdExisting(opts.DryRun, paths...); err != nil {
 		return report, err
 	}
-	report.Held = storesHeld(b)
+	report.Held = storesHeld(b, m)
 
 	var broker *jetstream.Coordination
 	defer func() { broker.Close() }()
@@ -231,20 +238,25 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			"replace what it holds with the backup%s%s", ErrNotEmpty, holds,
 			leftoverNote(report.Leftover), externalNote(broker))
 	}
-	if opts.DryRun {
-		return report, nil
+	into := restoreInto{broker: broker, replace: replace}
+	if err = into.hasRoom(ctx, b, m); err != nil || opts.DryRun {
+		return report, err
 	}
 
 	// EVERYTHING THE RESTORE WRITES TO IS REACHED BEFORE THE MARKER: a wrong
 	// credential or an unreachable broker refuses with the node untouched.
-	var objects objstore.Backend
 	if b.Store.Objects.BackendOrDefault() == config.ObjectBackendS3 {
-		if objects, err = s3obj.Open(ctx, bucketConfig(b.Store.Objects.S3)); err != nil {
+		if into.objects, err = s3obj.Open(ctx, bucketConfig(b.Store.Objects.S3)); err != nil {
 			return report, fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
 		}
 	}
 	if broker == nil {
 		if broker, err = openRestoreBroker(ctx, b); err != nil {
+			return report, err
+		}
+		// ONCE MORE, by the limit that it started under.
+		into.broker = broker
+		if err = into.hasRoom(ctx, b, m); err != nil {
 			return report, err
 		}
 	}
@@ -260,7 +272,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if note := externalNote(broker); note != "" {
 		opts.Progress.Say("%s", strings.TrimPrefix(note, ". "))
 	}
-	if err = restoreAll(ctx, b, v, &report, objects, broker, replace, opts.Progress); err != nil {
+	if err = restoreAll(ctx, b, v, &report, into, opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
 	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
@@ -279,26 +291,68 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = broker.Seal(); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
+	// WITH THE DATABASES THEY WERE TAKEN OF: left there, one that reads further than the backup has the node ask what
+	// became of that ([statelog.LostRead]), which whoever restored it has answered. ONCE THE BACKUP'S ARE IN PLACE: a
+	// restore that ends before that may leave nothing else that reads as far.
+	if err = removeSnapshots(b); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
 	if err = os.Remove(RestoreMarker(b)); err != nil {
 		return report, fmt.Errorf("%w: remove %s: %w", ErrPartlyRestored, RestoreMarker(b), err)
 	}
 	return report, nil
 }
 
+// removeSnapshots removes this node's own snapshots.
+func removeSnapshots(b *config.Bootstrap) error {
+	files, err := statelog.SnapshotFiles(b.Store.SnapshotDirFor())
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := os.Remove(file); err != nil {
+			return fmt.Errorf("engine: remove this node's snapshot: %w", err)
+		}
+	}
+	return nil
+}
+
+// restoreInto is what a restore writes into beside the node's own files.
+type restoreInto struct {
+	broker  *jetstream.Coordination
+	replace []string // its streams that go first
+
+	// objects is the S3 store that the backup's files go into, and bucket how much the
+	// broker's own may hold where they go into that one instead: nil and 0 for neither.
+	objects objstore.Backend
+	bucket  int64
+}
+
+// hasRoom refuses m where the broker hasn't the room for it, and sets how much the bucket
+// for its files may hold ([bucketFor]).
+func (i *restoreInto) hasRoom(ctx context.Context, b *config.Bootstrap, m backup.Manifest) error {
+	room, err := roomOn(ctx, b, i.broker, i.replace)
+	if err == nil {
+		i.bucket, err = bucketFor(b, m, room)
+	}
+	return err
+}
+
 // restoreAll restores the objects, the streams and the object store's record,
 // and mints the usage totals a new epoch.
 func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, report *RestoreReport,
-	objects objstore.Backend, broker *jetstream.Coordination, replace []string, progress backup.Progress) error {
+	into restoreInto, progress backup.Progress) error {
+	broker := into.broker
 	var err error
-	if objects != nil {
-		if report.Objects, err = v.RestoreObjects(ctx, objects, progress); err != nil {
+	if into.objects != nil {
+		if report.Objects, err = v.RestoreObjects(ctx, into.objects, progress); err != nil {
 			return err
 		}
 	}
 	if len(v.Manifest().Streams) > 0 {
 		report.Broker = broker.Where()
 		timing := jsprovision.Clustered(clusteredStream(b)).Timing()
-		for _, name := range replace {
+		for _, name := range into.replace {
 			if err = deleteStream(ctx, broker.JetStream(), timing, name); err != nil {
 				return fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
 			}
@@ -314,6 +368,13 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		}
 		progress.Say("put back where every node stood before the backup's first copy")
 	}
+	// ONCE THE STREAMS ARE IN, beside which its room was judged, and any bucket that they
+	// replace is gone.
+	if into.bucket > 0 {
+		if report.Objects, err = filesIntoBroker(ctx, b, v, broker, into.bucket, progress); err != nil {
+			return err
+		}
+	}
 	if changed, holdErr := holdToLogs(ctx, b, broker, v.Manifest()); holdErr != nil {
 		return holdErr
 	} else if changed > 0 {
@@ -322,12 +383,16 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	}
 	// WITH OR WITHOUT STREAMS IN THE BACKUP: on an external broker the record
 	// came back with the cluster's own restore, done before this one.
-	if report.MovedObjectStore, err = pointObjectStore(ctx, b, broker); err != nil {
+	if report.MovedObjectStore, report.UntoldObjectStore, err = pointObjectStore(ctx, b, broker); err != nil {
 		return err
 	}
 	if report.MovedObjectStore != "" {
 		progress.Say("pointed the fleet's object store record at %s (the backup named %s)",
 			b.Store.Objects.Identity(), report.MovedObjectStore)
+	}
+	if report.UntoldObjectStore != "" {
+		progress.Say("took %s out of the settings of the whole fleet, which had the files be there: a company that still keeps its files there would "+
+			"lose some to this one. Where none does, say it again once a node runs, with `crewlet fleet set`", report.UntoldObjectStore)
 	}
 	if report.UsageTotalsEpoch, report.BackupUsageTotalsEpoch, err = renewUsageTotalsEpoch(ctx, b,
 		broker); err != nil {
@@ -525,22 +590,26 @@ func restorable(b *config.Bootstrap) error {
 // fits refuses a backup this node's configuration cannot take whole.
 func fits(b *config.Bootstrap, m backup.Manifest) error {
 	backend := b.Store.Objects.BackendOrDefault()
-	if o := m.Objects; o != nil {
-		switch {
-		case o.Stream != "" && backend != config.ObjectBackendNATS:
-			return fmt.Errorf("%w: the backup's files ride the broker's bucket (%s) and "+
-				"store.objects.backend is %s. Restore onto store.objects.backend: nats, then move "+
-				"the files with `crewlet objects migrate`", ErrRestoreTarget, o.Stream, backend)
-		case o.Dir != "" && backend != config.ObjectBackendS3:
-			return fmt.Errorf("%w: the backup's files are in its %s directory, from an s3 "+
-				"object store, and store.objects.backend is %s. Restore onto store.objects.backend: s3",
-				ErrRestoreTarget, o.Dir, backend)
-		}
+	if o := m.Objects; o != nil && o.Stream != "" && backend != config.ObjectBackendNATS {
+		return fmt.Errorf("%w: the backup's files ride the broker's bucket (%s) and "+
+			"store.objects.backend is %s. Restore onto store.objects.backend: nats, and once a node "+
+			"runs have the files moved (`crewlet fleet set store.objects.backend=%s …`)", ErrRestoreTarget, o.Stream, backend, backend)
 	}
-	if len(m.Streams) == 0 && b.Stream.URL == "" {
+	if b.Stream.URL != "" {
+		return nil
+	}
+	// ITS OWN BROKER, which [restorable] found to be a server by itself.
+	switch copies, err := m.StreamsCopies(); {
+	case err != nil:
+		return err
+	case copies == 0:
 		return fmt.Errorf("%w: the backup holds no stream snapshots, since it was taken on a "+
 			"node of an external NATS cluster, whose streams are backed up at the cluster. "+
 			"Restore those there and set stream.url to that cluster", ErrRestoreTarget)
+	case copies > 1:
+		return fmt.Errorf("%w: its streams were kept in %d copies, and this node's broker is one "+
+			"server, which refuses a stream of more than one. Restore it onto a cluster by the "+
+			"procedure in the backup guide (\"Restoring by hand\")", ErrRestoreTarget, copies)
 	}
 	return nil
 }
@@ -705,7 +774,7 @@ func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m bac
 func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
 	var missing []string
 	for log := range m.Domains {
-		_, err := jsprovision.LookupStream(ctx, broker.JetStream(), log)
+		_, err := jsapi.SettingsOf(ctx, jsprovision.Clustered(true).Timing(), broker.JetStream(), log)
 		switch {
 		case errors.Is(err, natsjs.ErrStreamNotFound):
 			missing = append(missing, log)
@@ -795,26 +864,75 @@ func standingAway(ctx context.Context, broker *jetstream.Coordination, fleet kv.
 }
 
 // pointObjectStore makes the restored record of which object store holds the
-// fleet's files name this node's, answering the one it named before, or empty
-// when it already did. A backup restored into another bucket carries the old
-// one's record, which every node would otherwise refuse to boot against.
-func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (string, error) {
+// fleet's files name this node's AND NO OTHER, answering the one it named before,
+// or empty when it already did. A backup restored into another bucket carries the
+// old one's record, which every node would otherwise refuse to boot against; and one
+// taken while the files were being moved says where else they were, of which the
+// restore put none anywhere but here. untold is the one that the restored settings
+// had them be in instead ([untellObjectStore]).
+func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (moved, untold string, _ error) {
 	fleet, err := openRestoredFleet(ctx, b, broker)
+	if err != nil {
+		return "", "", err
+	}
+	held, err := agreeObjects(ctx, fleet, b.Store.Objects)
+	var in config.StoreObjects
+	if err == nil {
+		in, err = storeObjectsOf(held.In)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("engine: read the restored object store record: %w", err)
+	}
+	recorded, identity := in.Identity(), b.Store.Objects.Identity()
+	if err = pointObjects(ctx, fleet, recorded, b.Store.Objects); err != nil {
+		return "", "", fmt.Errorf("engine: point the restored object store record at %s: %w", identity, err)
+	}
+	if untold, err = untellObjectStore(ctx, fleet, b.Store.Objects); err != nil {
+		return "", "", fmt.Errorf("engine: take where the files are to be out of the restored settings of the whole fleet: %w", err)
+	}
+	if recorded == identity {
+		return "", untold, nil
+	}
+	return recorded, untold, nil
+}
+
+// untellObjectStore takes where the company's files are to be out of the restored settings of the whole fleet, unless that is own, this
+// node's store, and answers where it was, "" for nothing.
+//
+// A COPY OF A COMPANY THAT STILL RUNS WOULD ELSE MOVE ITS FILES IN WITH THE OTHER'S, which its own records name as well, and then delete
+// there what the other has stored since the backup, which they don't name.
+func untellObjectStore(ctx context.Context, fleet coord.Fleet, own config.StoreObjects) (string, error) {
+	set, _, err := fleet.FleetSettings(ctx)
 	if err != nil {
 		return "", err
 	}
-	identity := b.Store.Objects.Identity()
-	recorded, err := fleet.AgreeObjectBackend(ctx, identity)
+	given, err := config.ReadFleetSettings(set.Settings)
 	if err != nil {
-		return "", fmt.Errorf("engine: read the restored object store record: %w", err)
+		return "", err
 	}
-	if recorded == identity {
-		return "", nil
+	to, told, err := given.Files()
+	if err != nil || !told || to.Identity() == own.Identity() {
+		return "", err
 	}
-	if err := fleet.MoveObjectBackend(ctx, recorded, identity); err != nil {
-		return "", fmt.Errorf("engine: point the restored object store record at %s: %w", identity, err)
+	change, err := given.Change(map[string]any{"store": map[string]any{"objects": map[string]any{"backend": nil}}}) // Its bucket goes with it.
+	if err != nil {
+		return "", err
 	}
-	return recorded, nil
+	now, err := storeTime(ctx, fleet)
+	if err != nil {
+		return "", err
+	}
+	set.By, set.ByKind, set.OperatorID, set.At = fleetSettingsAuthor.Name, fleetSettingsAuthor.Kind, "", coord.CutAt(now)
+	if set.Settings, err = change.Is.Text(); err != nil {
+		return "", err
+	}
+	switch _, ok, err := fleet.SetFleetSettings(ctx, set); {
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", ErrFleetSettingsMoved
+	}
+	return to.Identity(), nil
 }
 
 // VerifyBackup is [backup.Verify] against the state logs this build registers:

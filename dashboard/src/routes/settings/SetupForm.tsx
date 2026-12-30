@@ -67,15 +67,17 @@ import {
   type ValueFieldKind,
 } from "@crewlethq/ui";
 import { marked, paths, Problems, withProblems } from "~/ui/Problems.tsx";
-import { VerdictResult } from "./VerdictResult.tsx";
+import { FixAtVendor, VerdictResult } from "./VerdictResult.tsx";
+import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
+import { useAfterPress } from "~/lib/afterPress.ts";
 import { isWholeReference } from "~/lib/references.ts";
+import { wrongForm } from "./wrongForm.ts";
 import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSecretNames } from "~/lib/useSecretNames.ts";
 import type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
@@ -104,7 +106,7 @@ import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
-import type { ConnectionTo } from "./integrations/address.ts";
+import { agentAddress, type ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -112,8 +114,6 @@ interface Submitted {
   wrote_secrets?: string[];
   reloaded?: boolean;
   state?: SetupToolState;
-  /** The Forge relay refuses this product's events until a field changes. */
-  forge_held?: string;
 }
 
 /**
@@ -240,17 +240,26 @@ export function fieldKind(r: SetupRequirement): ValueFieldKind {
   return valueKind(r.kind as Exclude<SetupRequirementKind, "consent" | "redirect">);
 }
 
+/**
+ * What an empty box shows of the value the app writes. AN ADDRESS WITHOUT ITS
+ * SCHEME, which the kit's box draws in front of it and would say twice.
+ */
+export function exampleIn(r: SetupRequirement): string | undefined {
+  return fieldKind(r) === "url" ? r.example?.replace(/^https:\/\//i, "") : r.example;
+}
+
+/**
+ * What a box now holds, as this form's answer. A SCHEME ALONE IS NO ADDRESS: the
+ * kit's box draws `https://` in front of what is typed, and an emptied one
+ * reports that and nothing after it.
+ */
+export function answerIn(r: SetupRequirement, held: string): string {
+  return fieldKind(r) === "url" && held === "https://" ? "" : held;
+}
+
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-}
-
-/** The risks a form's tools warn of, once each (two surfaces of one tool may say the same). */
-export function cautionsOf(sections: SetupSection[]): SetupCaution[] {
-  const seen = new Set<string>();
-  return sections
-    .map((section) => section.tool.caution)
-    .filter((c): c is SetupCaution => !!c && !seen.has(c.title) && !!seen.add(c.title));
 }
 
 /**
@@ -275,6 +284,29 @@ export function shownField(r: SetupRequirement, answered: Answered): boolean {
  */
 export function publicView(r: SetupRequirement): SetupRequirement["public"] {
   return r.kind === "secret" && r.mintable ? r.public : undefined;
+}
+
+/** Whether a requirement is a credential a person types, and may keep in Secrets instead. */
+function keepable(r: SetupRequirement): boolean {
+  return r.kind === "secret" && !r.sealed_only && !publicView(r);
+}
+
+/**
+ * Where a credential may be kept instead. ONE LINE: a paragraph at a form's foot is
+ * read once, and competes with the fields for the same attention.
+ */
+function KeptInSecrets() {
+  return (
+    <p className="int-form-note">
+      <span>
+        Tip: keep credentials in{" "}
+        <a className="prose-link" href={href(["settings", "secrets"])}>
+          Secrets
+        </a>{" "}
+        and reference them here as {"${NAME}"}.
+      </span>
+    </p>
+  );
 }
 
 /** What another field currently holds on this form. See [gateOpen]. */
@@ -308,6 +340,11 @@ export type Answered = (field: string) => string;
  */
 export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
   return !r.asked_when || r.asked_when.in.includes(answered(r.asked_when.field));
+}
+
+/** Whether a form offers a requirement's Test, given what it now holds. */
+export function testOffered(r: SetupRequirement, answered: Answered): boolean {
+  return !!r.checkable && (!r.check_when || r.check_when.in.includes(answered(r.check_when.field)));
 }
 
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
@@ -427,56 +464,12 @@ export const HELD = "••••••••••••••••";
 /** What an empty needed answer says under its field. */
 const NEEDED = "Fill this in to continue.";
 
-/** A surface whose place the company document gives to something else (`held_by`). */
-export interface HeldSurface {
-  /** What a person calls the surface. */
-  name: string;
-  as: SetupToolState["held_as"];
-  /** What a person calls the service or the app that has its place. */
-  by: string;
-}
-
-export function heldSurface(section: { name: string; tool: SetupToolState }): HeldSurface {
-  const { held_as, held_by, held_by_title } = section.tool;
-  return { name: section.name, as: held_as, by: held_by_title ?? held_by ?? "Another app" };
-}
-
-/** What each surface that can be held is to the company, and what two of them would split. */
-const HELD_AS: Readonly<Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>> =
-  {
-    knowledge: ["knowledge base", "pages"],
-    tracker: ["work tracker", "work"],
-  };
-
-/** What holds a surface's place, which the engine refuses to run beside it. */
-export function heldReason({ name, as, by }: HeldSurface): string {
-  if (!as) return `${by} has ${name}'s place in this company.`;
-  const [what, split] = HELD_AS[as];
-  return (
-    `${by} is this company's ${what}, so ${name} cannot run beside it: ` +
-    `the two would split its ${split} between them.`
-  );
-}
-
-/** Why a surface is not on the form, said above the fields that are. */
-export function heldWords(surface: HeldSurface): string {
-  return `${surface.name} is left out. ${heldReason(surface)} Configuration changes this.`;
-}
-
 /**
- * How a field's value is addressed in this form.
- *
- * SCOPED TO ITS SECTION, because a field NAME is not unique across a tool:
- * Jira and Confluence both declare `url`, and they are different addresses.
- * Keyed on the name alone, the second section's value overwrote the first's,
- * so the Jira site input showed the Confluence address and saving would have
- * written it into Jira's block.
- *
- * A shared value is the exception and keeps the bare name, which is exactly
- * what makes one input feed every section that declares it.
+ * How a field's value is addressed in this form: scoped to its section, because
+ * a field NAME is not unique across a tool and its agents.
  */
 function valueKey(section: SetupSection, r: SetupRequirement): string {
-  return r.shared ? r.field : `${sectionKey(section)}:${r.field}`;
+  return `${sectionKey(section)}:${r.field}`;
 }
 
 /** A section's identity: the vendor, plus the seat when there is one. */
@@ -515,7 +508,7 @@ function requirementsOf(
 
 /** One engine surface inside a tool's dialog. */
 export interface SetupSection {
-  /** The surface's own name: Jira, Confluence, the Forge relay. */
+  /** The surface's own name, or the agent's in its section. */
   name: string;
   tool: SetupToolState;
   /**
@@ -527,23 +520,22 @@ export interface SetupSection {
 }
 
 export function SetupForm({
-  sections: offered,
+  sections,
   title,
   head,
   stepsOpen,
   onStepsOpen,
   rotate,
+  rotateAt,
   to,
   onClose,
   onDone,
   onKeyMade = onDone,
 }: {
   /**
-   * The surfaces this tool is made of. Usually one; Atlassian is three,
-   * because a company thinks in Atlassian and the engine reaches it over
-   * Jira, Confluence and the Forge relay. Each section submits to its own
-   * vendor block, which is what keeps every write atomic on the thing it
-   * changes.
+   * The surfaces this tool is made of, usually one. Each section submits to
+   * its own vendor block, which is what keeps every write atomic on the thing
+   * it changes.
    */
   sections: SetupSection[];
   /** The tool's own name, which the catalogue has and the API does not. */
@@ -568,6 +560,8 @@ export function SetupForm({
    * the toast says the credentials were rotated.
    */
   rotate?: string;
+  /** Where the settings hold the key to replace, where the reason names one: its field is brought in view. */
+  rotateAt?: string | undefined;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -589,11 +583,6 @@ export function SetupForm({
   const waiting = useWaiting();
   const toast = useToast();
   const headingId = useId();
-  // A SURFACE THE DOCUMENT GIVES TO A CREWLET SERVICE IS NOT ON THE FORM: its
-  // block cannot be written beside that service, so it is said once instead
-  // of drawn, submitted and refused (`held_by`).
-  const held = useMemo(() => offered.filter((s) => s.tool.held_by), [offered]);
-  const sections = useMemo(() => offered.filter((s) => !s.tool.held_by), [offered]);
   // THE NAMES THIS COMPANY HOLDS, so typing `$` in any box offers them.
   const { names: secretNames, refresh: refreshSecrets } = useSecretNames();
   // CONNECTING is "no section here is configured yet". It no longer decides
@@ -620,8 +609,7 @@ export function SetupForm({
   // WHOSE THE FORM IS, in its heading and in what a save says.
   const called = alone ? `${alone.name} on ${title}` : title;
 
-  // What each section OWNS, before a shared value is folded into the first
-  // section that asks for it.
+  // What each section asks.
   const ownBy = useMemo(() => {
     const out = new Map<string, SetupRequirement[]>();
     for (const section of sections) {
@@ -634,44 +622,6 @@ export function SetupForm({
     return out;
   }, [sections]);
 
-  // ASKED ONCE. A shared value belongs to the tool rather than to one of its
-  // surfaces, so it is rendered by ONE section and dropped from the rest, and
-  // it is SUBMITTED to all of them, which is what payloadFor reads ownBy for.
-  //
-  // THE LAST SECTION THAT DECLARES IT, not the first, which is what decides
-  // where it lands on the form. Claimed by the first, Atlassian's account
-  // email and API token rendered inside Jira and pushed the Confluence site
-  // below them, so the two site addresses (one question, asked twice) were
-  // split by two fields belonging to neither. A value several surfaces share
-  // reads as the tool's own once it follows the surfaces rather than
-  // interrupting the first of them.
-  //
-  // Atlassian asked for the account email, the API token, the cloud id and
-  // the link address twice, under two headings, in one dialog. That is one
-  // question with two inputs, and two inputs eventually hold two answers.
-  const shownBy = useMemo(() => {
-    const out = new Map<string, SetupRequirement[]>();
-    const claimed = new Set<string>();
-    // BACKWARDS to claim, forwards to render: the map keeps the sections'
-    // own order, so only which section owns a shared field changes.
-    for (const section of [...sections].reverse()) {
-      const key = sectionKey(section);
-      out.set(
-        key,
-        (ownBy.get(key) ?? []).filter((r) => {
-          if (!r.shared) return true;
-          if (claimed.has(r.field)) return false;
-          claimed.add(r.field);
-          return true;
-        }),
-      );
-    }
-    return new Map(
-      sections.map((section) => [sectionKey(section), out.get(sectionKey(section)) ?? []]),
-    );
-  }, [sections, ownBy]);
-  const shown = useMemo(() => [...shownBy.values()].flat(), [shownBy]);
-
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
   const intros = useMemo(() => {
@@ -683,7 +633,6 @@ export function SetupForm({
   // THE ONE RISK EACH TOOL'S CREDENTIAL CARRIES, said above the first field
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
-  const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it.
   const steps = useMemo(() => {
     const all = agent
@@ -774,16 +723,17 @@ export function SetupForm({
     () =>
       sections
         .map((section) => {
-          const own = shownBy.get(sectionKey(section)) ?? [];
+          const own = ownBy.get(sectionKey(section)) ?? [];
           return { section, ...splitFields(own, answeredIn(section, own)) };
         })
         .filter((g) => g.connect.length > 0 || g.more.length > 0),
-    [sections, shownBy, answeredIn],
+    [sections, ownBy, answeredIn],
   );
   const folded = useMemo(
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
     [grouped],
   );
+  const keptUpFront = grouped.some(({ connect }) => connect.some(keepable));
 
   /**
    * Whether this field still holds exactly what the engine reports.
@@ -849,15 +799,44 @@ export function SetupForm({
   }
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
-  // is refused for a field inside it.
-  const [moreOpen, setMoreOpen] = useState(false);
+  // is refused for a field inside it, unless the key to replace is there.
+  const [moreOpen, setMoreOpen] = useState(
+    () => rotateAt !== undefined && folded.some(({ r }) => r.config_path === rotateAt),
+  );
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
   };
   const [error, setError] = useState("");
+  // Where at the app the refusal in the banner is put right, "" where it names no page.
+  const [fixAt, setFixAt] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
-  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | "checking">>({});
+  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
+  // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
+  // sent with, or closing the form, lets go of it.
+  const checking = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const all = checking.current;
+    return () => all.clear();
+  }, []);
+  // Whether a save waits for the module's program, which is getting ready ([untilReady]).
+  const [savesLater, setSavesLater] = useState(false);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+  // AN ANSWER IS BROUGHT IN VIEW WITH THE BUTTONS under it, which it moves down.
+  const [tested, setTested] = useState(0);
+  const footRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tested > 0) footRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [tested]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // MARKS OF THE PAGE'S OWN, apart from what holds a save: they hold nothing.
+  const [wrong, setWrong] = useState<Record<string, string>>({});
+  const afterPress = useAfterPress();
   // Whether the banner counts the unanswered fields a submit marked. See [bannerText].
   const [counting, setCounting] = useState(false);
   // THE BLOCKS A SAVE CHANGED under a printed value already pasted, by value
@@ -923,12 +902,12 @@ export function SetupForm({
   // cheap version to reach for.
   const editable = useCallback(
     (section: SetupSection, r: SetupRequirement) => {
-      const own = shownBy.get(sectionKey(section)) ?? [];
+      const own = ownBy.get(sectionKey(section)) ?? [];
       // A STEP AT THE VENDOR: the form shows it and holds no value for it.
       if (atVendor(r.kind)) return false;
       return publicView(r) === undefined && shownField(r, answeredIn(section, own));
     },
-    [shownBy, answeredIn],
+    [ownBy, answeredIn],
   );
 
   // WHAT IS OPEN, for the assistant: every field the form shows, a
@@ -941,7 +920,7 @@ export function SetupForm({
     value: values,
     fields: setupDraftFields(
       sections.flatMap((section) =>
-        (shownBy.get(sectionKey(section)) ?? [])
+        (ownBy.get(sectionKey(section)) ?? [])
           .filter((r) => editable(section, r))
           .map((r) => ({ key: valueKey(section, r), r })),
       ),
@@ -978,11 +957,20 @@ export function SetupForm({
     return onHandedFile(() => takeFiles.current());
   }, []);
 
+  /** A value in the wrong form is marked as its field is left, not first at the save. */
+  function judgeLeft(section: SetupSection, r: SetupRequirement): void {
+    const key = valueKey(section, r);
+    const said = wrongForm(r, values[key] ?? "");
+    // ONCE THE PRESS THAT LEFT IT IS OVER, or the mark's line moves Save from under it.
+    if (said) afterPress(() => setWrong((was) => ({ ...was, [key]: said })));
+  }
+
   /** Put `v` in `r`'s box, as typing or choosing a file does. */
   function changeValue(section: SetupSection, r: SetupRequirement, v: string): void {
     const key = valueKey(section, r);
     setValues((c) => ({ ...c, [key]: v }));
     // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
+    setWrong(({ [key]: _, ...rest }) => rest);
     setFieldErrors((was) => {
       if (!(key in was)) return was;
       const next = { ...was };
@@ -999,10 +987,11 @@ export function SetupForm({
         return next;
       });
     }
-    // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one makes it a
-    // verdict about something no longer in the box, whether this field's own
-    // or a check this field is part of.
-    const stale = [key, ...checksMadeWith(section, r.field)];
+    // A VERDICT IS ABOUT THE VALUES IT CHECKED, and a check is sent all that is typed
+    // in its section: typing over any of it makes the verdict one about something
+    // no longer in the box.
+    const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
+    for (const k of stale) checking.current.delete(k);
     setVerdicts((was) => {
       if (!stale.some((k) => k in was)) return was;
       const next = { ...was };
@@ -1014,7 +1003,7 @@ export function SetupForm({
   /** Every requirement on the form, with the section it is answered in and its value key. */
   function onForm(): { section: SetupSection; r: SetupRequirement; key: string }[] {
     return sections.flatMap((section) =>
-      (shownBy.get(sectionKey(section)) ?? [])
+      (ownBy.get(sectionKey(section)) ?? [])
         .filter((r) => editable(section, r))
         .map((r) => ({ section, r, key: valueKey(section, r) })),
     );
@@ -1089,6 +1078,18 @@ export function SetupForm({
   }
 
   /**
+   * Put a refusal under the field it is about, and open the fold that field is in. False
+   * where the form shows no such field.
+   */
+  function underItsField({ path, said }: { path: string; said: string }): boolean {
+    const at = onForm().find(({ r }) => r.config_path === path);
+    if (!at) return false;
+    setFieldErrors((was) => ({ ...was, [at.key]: said }));
+    if (!at.r.connect) setMoreOpen(true);
+    return true;
+  }
+
+  /**
    * What one section would send: only what DIFFERS from what the engine
    * reports, plus its mints.
    *
@@ -1140,6 +1141,7 @@ export function SetupForm({
   async function submit(): Promise<void> {
     setBusy(true);
     setError("");
+    setFixAt("");
     setFieldErrors({});
     setCounting(false);
 
@@ -1191,20 +1193,22 @@ export function SetupForm({
     }
     try {
       let rotated = false;
-      const held: string[] = [];
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
-        const saved = await rest.request(
-          "POST",
-          `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
-          {
-            ...(to ? { query: to } : {}),
-            body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+        const saved = await untilReady(
+          () =>
+            rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/inputs`, {
+              ...(to ? { query: to } : {}),
+              body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+            }),
+          () => {
+            setSavesLater(!closed.current);
+            return !closed.current;
           },
         );
+        setSavesLater(false);
         const answer = saved.body as Submitted;
         rotated = rotated || answer.reloaded === true;
-        if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
       }
       // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
@@ -1241,8 +1245,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "Atlassian
-      // settings", submitted with Save, confirmed with "Atlassian connected".
+      // wrong promise" — and the toast did not, so a dialog headed "SSH
+      // settings", submitted with Save, confirmed with "SSH connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1254,17 +1258,6 @@ export function SetupForm({
               ? `Settings saved for ${called}`
               : `${title} settings saved`,
       );
-      // A SAVE THAT LEAVES THE FORGE RELAY REFUSING says so while the form is
-      // still in view, naming the field, and stays until dismissed: every
-      // event refused meanwhile is lost.
-      if (held.length > 0) {
-        toast.show({
-          variant: "warning",
-          title: "Forge events are refused",
-          message: held.map((sentence) => `${sentence}.`).join(" "),
-          duration: 0,
-        });
-      }
       if (next === null) {
         onClose();
         return;
@@ -1287,23 +1280,16 @@ export function SetupForm({
       // input.
       const located = fieldRefusal(err);
       if (located) {
-        const { path, said } = located;
-        const found = sections
-          .flatMap((section) => (ownBy.get(sectionKey(section)) ?? []).map((r) => ({ section, r })))
-          .find(({ r }) => r.config_path === path);
-        const target = found?.r;
-        if (found && target) {
-          // A GENERATED CREDENTIAL HAS NO FIELD TO SIT UNDER, and it is
-          // exactly the one the engine refuses this way, because the
-          // operator never sees the slot it will not overwrite. Beside a
-          // field that is not rendered, the refusal was invisible.
-          if (!editable(found.section, target)) {
-            setError(said);
-            return;
-          }
-          setFieldErrors({ [valueKey(found.section, target)]: said });
-          // An error inside the disclosure is an error nobody can see.
-          if (!target.connect) setMoreOpen(true);
+        if (underItsField(located)) return;
+        // A GENERATED CREDENTIAL HAS NO FIELD TO SIT UNDER, and it is
+        // exactly the one the engine refuses this way, because the
+        // operator never sees the slot it will not overwrite. Beside a
+        // field that is not rendered, the refusal was invisible.
+        const owned = sections.some((section) =>
+          (ownBy.get(sectionKey(section)) ?? []).some((r) => r.config_path === located.path),
+        );
+        if (owned) {
+          setError(located.said);
           return;
         }
       }
@@ -1325,14 +1311,19 @@ export function SetupForm({
           revealFields(Object.keys(placed.fields));
         }
         setError(placed.rest || (Object.keys(placed.fields).length > 0 ? "" : said));
+        setFixAt(String(err.body.action_url ?? ""));
         revealNamedBy(placed.rest);
       }
     } finally {
+      setSavesLater(false);
       setBusy(false);
     }
   }
 
   const banner = bannerText();
+  const checks = onForm().filter(({ section, r }) =>
+    testOffered(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? [])),
+  );
   return (
     // IN PLACE, in the tool's own pane: the directory stays beside it, and the
     // header above it already names the tool, so the form's heading names
@@ -1383,14 +1374,6 @@ export function SetupForm({
               <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />
             )}
           </div>
-          {/* ONE FORM OVER THE WHOLE TOOL.
-          Atlassian is Jira and Confluence, and it rendered as two blocks
-          under two headings, each with its own intro and its own "More
-          settings" fold — which is the config's shape, not the product's. A
-          person connecting Atlassian is connecting one thing, and this is
-          one form: the surfaces are what the ENGINE talks to, and a reader
-          filling in a site address does not need to know which of the two
-          config blocks it lands in. */}
           <div className="int-form">
             {rotate !== undefined && !connecting && (
               <Callout variant="warning">
@@ -1407,17 +1390,18 @@ export function SetupForm({
                 {intro}
               </p>
             ))}
+            {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
+            choose by: that is the Agents tab's, with its review. */}
+            {alone && agent?.module?.turns_on && (
+              <p className="int-form-intro">
+                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
+                  Agents tab
+                </a>{" "}
+                first.
+              </p>
+            )}
             <NeedsFirst steps={steps} />
-            {cautions.map((caution) => (
-              <Callout key={caution.title} variant="warning" title={caution.title}>
-                {caution.body}
-              </Callout>
-            ))}
-            {held.map((section) => (
-              <Callout key={sectionKey(section) + ":held"} variant="neutral">
-                <span>{heldWords(heldSurface(section))}</span>
-              </Callout>
-            ))}
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
               // strip carries IS an address, and the glyph is the half of the
@@ -1453,30 +1437,15 @@ export function SetupForm({
                   {folded.map(({ section, r }) => (
                     <Fragment key={valueKey(section, r)}>{renderField(section, r)}</Fragment>
                   ))}
+                  {!keptUpFront && folded.some(({ r }) => keepable(r)) && <KeptInSecrets />}
                 </div>
               </details>
             )}
 
             {/* LAST, because it is an alternative to what the form just asked
-            for rather than an instruction for filling it in. It is shown
-            only where there is a credential to keep somewhere: a form with
-            no secret on it has nothing this offers.
-
-            ONE LINE. A paragraph at the foot of a form is read once and then
-            never again, and it competes with the fields for the same
-            attention; the sentence that says what to do is short enough to
-            skim past. */}
-            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
-              <p className="int-form-note">
-                <span>
-                  Tip: keep credentials in{" "}
-                  <a className="prose-link" href={href(["settings", "secrets"])}>
-                    Secrets
-                  </a>{" "}
-                  and reference them here as {"${NAME}"}.
-                </span>
-              </p>
-            )}
+            for rather than an instruction for filling it in. IN THE FOLD where
+            the only credential is: outside it, it is about a box nobody sees. */}
+            {keptUpFront && <KeptInSecrets />}
           </div>
 
           {mintFailed && (
@@ -1491,97 +1460,113 @@ export function SetupForm({
           {banner && (
             // The kit's banner around [Problems], which lays a refusal's several
             // problems out one per line rather than as one run.
-            <Callout variant="danger" role="alert">
+            <Callout
+              variant="danger"
+              role="alert"
+              action={
+                error && fixAt && <FixAtVendor app={title} href={fixAt} variant="secondary" />
+              }
+            >
               <Problems detail={banner} />
             </Callout>
           )}
         </div>
       </AsideLayout>
-      <div className="int-setup-actions">
-        <Button
-          variant="ghost"
-          onClick={onClose}
-          disabledReason={busy ? waiting.reason : undefined}
-        >
-          Cancel
-        </Button>
-        <Button variant="primary" type="submit" disabled={busy}>
-          {busy
-            ? connecting && !alone
-              ? "Connecting"
-              : "Saving"
-            : connecting
-              ? alone
-                ? "Save and turn on"
-                : "Connect"
-              : "Save"}
-        </Button>
+      <div ref={footRef} className="int-setup-foot">
+        {checks.map(({ section, key }) => {
+          const verdict = verdicts[key];
+          return verdict === undefined || isTesting(verdict) ? null : (
+            <div key={key} className="int-setup-tested">
+              {checks.length > 1 && <h4 className="t-label">{section.name}</h4>}
+              <VerdictResult verdict={verdict} app={title} />
+            </div>
+          );
+        })}
+        {(savesLater || checks.some(({ key }) => verdicts[key] === "getting ready")) && (
+          <Callout
+            variant="neutral"
+            title={`${title} is still getting ready on this server`}
+            live="polite"
+          >
+            {savesLater ? "It is saved" : "The test goes on"} by itself as soon as it is ready.
+          </Callout>
+        )}
+        <div className="int-setup-actions">
+          {checks.length > 0 && (
+            <div className="int-setup-test">
+              <TestControl
+                checks={checks.map(({ section, r }) => ({
+                  label: checkLabel(r),
+                  blocked: checkBlocked(r, missingFor(section, r)),
+                  run: () => void check(section, r),
+                }))}
+                testing={checks.some(({ key }) => isTesting(verdicts[key]))}
+              />
+            </div>
+          )}
+          <Button
+            variant="ghost"
+            onClick={onClose}
+            disabledReason={busy ? waiting.reason : undefined}
+          >
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" disabled={busy}>
+            {busy
+              ? connecting && !alone
+                ? "Connecting"
+                : "Saving"
+              : connecting
+                ? alone
+                  ? "Save and turn on"
+                  : "Connect"
+                : "Save"}
+          </Button>
+        </div>
       </div>
     </form>
   );
 
-  /**
-   * The value key a `{field}` reference in one requirement's text resolves
-   * through.
-   *
-   * IT FOLLOWS THE REFERENCED FIELD, not the referring one. This used to
-   * build the key from the section plus the name with `shared` forced off,
-   * which is right only while a template names a field in its own section:
-   * Jira's site address cites `{org_id}`, and that value is asked once for
-   * the whole of Atlassian and lives under the bare name, so the forced key
-   * looked up `jira:org_id`, found nothing, and dropped the link every time.
-   *
-   * The section is still tried FIRST, because a field name is not unique
-   * across a tool: Jira and Confluence both declare `url` and they are
-   * different addresses.
-   */
+  /** The requirement a `{field}` reference in a section's words names. */
   function siblingOf(section: SetupSection, field: string): SetupRequirement | undefined {
-    const here = (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
-    if (here) return here;
-    for (const [, reqs] of ownBy) {
-      const shared = reqs.find((r) => r.field === field && r.shared);
-      if (shared) return shared;
-    }
-    return undefined;
+    return (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
   }
 
+  /** The value key that reference resolves through. */
   function refKey(section: SetupSection, field: string): string {
-    const here = (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
-    if (here) return valueKey(section, here);
-    for (const [, reqs] of ownBy) {
-      const shared = reqs.find((r) => r.field === field && r.shared);
-      if (shared) return shared.field;
-    }
     return `${sectionKey(section)}:${field}`;
   }
 
   /** What the engine reads for a field this company has left blank. */
   function defaultOf(section: SetupSection, field: string): string {
-    for (const [key, reqs] of ownBy) {
-      const found = reqs.find(
-        (r) => r.field === field && (key === sectionKey(section) || r.shared),
-      );
-      if (found) return found.default ?? "";
-    }
-    return "";
+    return siblingOf(section, field)?.default ?? "";
   }
 
   /** What a place in a section's words is filled with: what the box holds, else the field's default. */
   function placed(section: SetupSection, field: string, settled?: string): string {
-    const held = values[refKey(section, field)] || defaultOf(section, field);
+    const held = addressed(section, field) || defaultOf(section, field);
     return settled === undefined ? held : settledBy(siblingOf(section, field), held, settled);
   }
 
   /**
    * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
-   * follows the box. But a reference is not an address: `${ATLASSIAN_ORG_ID}`
-   * names the organization rather than being it, so the path takes what the
+   * follows the box. But a reference is not an address: `${ACCOUNT_ID}`
+   * names the account rather than being it, so the path takes what the
    * engine reads for it.
    */
   function addressed(section: SetupSection, field: string, settled?: string): string {
     if (settled !== undefined) return placed(section, field, settled);
     const typed = (values[refKey(section, field)] ?? "").trim();
     return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+  }
+
+  /** A section's words with their places filled in. */
+  function wordsIn(section: SetupSection, text: string): string {
+    return fillTemplate(
+      text,
+      (field, settled) => placed(section, field, settled),
+      (field) => siblingOf(section, field),
+    );
   }
 
   /** A vendor link's address in a section, once each place has a value; "" until then. */
@@ -1605,11 +1590,7 @@ export function SetupForm({
 
   function stepFill(text: string): string {
     const owner = stepSection(text);
-    if (!owner) return text;
-    return fillTemplate(
-      text,
-      (field, settled) => addressed(owner, field, settled) || defaultOf(owner, field),
-    );
+    return owner ? wordsIn(owner, text) : text;
   }
 
   /** A section's fields in order. */
@@ -1627,14 +1608,22 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
-    const fill = (text: string) =>
-      fillTemplate(text, (field, settled) => placed(section, field, settled));
     const shown = publicView(r);
-    const help = <FieldHelp r={r} fill={fill} resolveUrl={(url) => urlIn(section, url)} />;
+    const help = (
+      <FieldHelp
+        r={r}
+        fill={(text) => wordsIn(section, text)}
+        resolveUrl={(url) => urlIn(section, url)}
+      />
+    );
     return (
       <div
         key={key}
         className="col gap-1"
+        onBlur={(e) => {
+          // LEFT FOR ANOTHER, not moved within: a field is a box and its own buttons.
+          if (!e.currentTarget.contains(e.relatedTarget)) judgeLeft(section, r);
+        }}
         {...(shown ? { id: `${blockIds}${key}`, tabIndex: -1 } : {})}
       >
         {r.kind === "consent" ? (
@@ -1668,11 +1657,11 @@ export function SetupForm({
               accept={r.accept}
               rows={r.multiline ? 4 : undefined}
               value={values[key] ?? ""}
-              onChange={(v) => changeValue(section, r, v)}
+              onChange={(v) => changeValue(section, r, answerIn(r, v))}
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
-              placeholder={onlyHeld(r) ? HELD : r.example}
+              placeholder={onlyHeld(r) ? HELD : exampleIn(r)}
               references={r.sealed_only ? [] : secretNames}
               onReferencesNeeded={refreshSecrets}
               // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
@@ -1699,7 +1688,7 @@ export function SetupForm({
               // thing standing between the answer above it and its working.
               // Required is the unmarked default everywhere else.
               markRequired={r.required && r.asked_when !== undefined}
-              error={withProblems(fieldErrors[key])}
+              error={withProblems(fieldErrors[key] ?? wrong[key])}
               choices={
                 r.kind === "toggle"
                   ? [
@@ -1716,15 +1705,12 @@ export function SetupForm({
             />,
           )
         ) : null}
-        {r.checkable && editable(section, r) && (
-          <KeyCheck
-            verdict={verdicts[key]}
-            onTest={() => void check(section, r)}
-            keeps={r.kind === "secret" && r.present === true && (values[key] ?? "").trim() === ""}
-            label={checkLabel(r)}
-            blocked={checkBlocked(r, missingFor(section, r))}
-          />
-        )}
+        {r.checkable &&
+          editable(section, r) &&
+          onlyHeld(r) &&
+          (values[key] ?? "").trim() === "" && (
+            <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
+          )}
       </div>
     );
   }
@@ -1798,17 +1784,6 @@ export function SetupForm({
   }
 
   /**
-   * The keys of the checks in this section made with `field` beside the
-   * credential they are about (see `check_with`), whose verdict a change to
-   * `field` makes stale.
-   */
-  function checksMadeWith(section: SetupSection, field: string): string[] {
-    return (ownBy.get(sectionKey(section)) ?? [])
-      .filter((other) => other.checkable && other.check_with?.includes(field))
-      .map((other) => valueKey(section, other));
-  }
-
-  /**
    * The labels of the fields a check of `r` still needs, in form order: the
    * credential itself and every field it is checked with.
    *
@@ -1819,19 +1794,24 @@ export function SetupForm({
    * because the form shows that default as the field's answer and the
    * engine checks against exactly that value when the box is blank, so the
    * person can see what the test will use.
+   *
+   * AN OPTIONAL FIELD IS NEVER NEEDED, the checked one included: left out, it is
+   * tested as left out. A stored optional key still is, for the reason above.
    */
   function missingFor(section: SetupSection, r: SetupRequirement): string[] {
     const own = ownBy.get(sectionKey(section)) ?? [];
     const needed = new Set([r.field, ...(r.check_with ?? [])]);
+    const answered = answeredIn(section, own);
     return own
-      .filter((other) => needed.has(other.field))
+      .filter((other) => needed.has(other.field) && gateOpen(other, answered))
       .filter((other) => {
         const typed = (values[valueKey(section, other)] ?? "").trim();
         if (typed !== "") return false;
         // A KEY CREWLET MADE has no box to type in, and the engine reads it from
         // the store, so it counts once it is held.
         if (other.kind === "secret" && other.mintable) return !other.present;
-        return other.kind === "secret" || defaultOf(section, other.field).trim() === "";
+        if (other.kind === "secret") return other.required || other.present;
+        return other.required && defaultOf(section, other.field).trim() === "";
       })
       .map((other) => other.label);
   }
@@ -1840,42 +1820,60 @@ export function SetupForm({
    * Check one typed credential at the app WITHOUT STORING IT
    * (`POST /setup/integrations/{kind}/verify`), with the section's other typed
    * values beside it, since a key is checked against the site or region the
-   * form names. The engine reads anything not typed from what is stored.
+   * form names. The engine reads anything not sent from what is stored.
    */
   async function check(section: SetupSection, r: SetupRequirement): Promise<void> {
     const key = valueKey(section, r);
     const value = (values[key] ?? "").trim();
-    if (value === "") return;
+    if (missingFor(section, r).length > 0) return;
     const typed: Record<string, string> = {};
     for (const other of ownBy.get(sectionKey(section)) ?? []) {
       if (other.field === r.field) continue;
       const v = (values[valueKey(section, other)] ?? "").trim();
-      if (v !== "") typed[other.field] = v;
+      // AN EMPTIED BOX IS SENT EMPTY, or the engine reads what is stored for it.
+      if (v !== "" || (other.kind !== "secret" && other.value)) typed[other.field] = v;
     }
+    const mine = Symbol(key);
+    const wanted = () => checking.current.get(key) === mine;
+    checking.current.set(key, mine);
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const checked = await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
-        {
-          ...(to ? { query: to } : {}),
-          body: {
-            field: r.field,
-            value,
-            ...(section.seat ? { seat: section.seat } : {}),
-            ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
-          },
+      const checked = await untilReady(
+        () =>
+          rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/verify`, {
+            ...(to ? { query: to } : {}),
+            body: {
+              field: r.field,
+              value,
+              ...(section.seat ? { seat: section.seat } : {}),
+              ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+            },
+          }),
+        () => {
+          if (!wanted()) return false;
+          setVerdicts((was) => ({ ...was, [key]: "getting ready" }));
+          setTested((n) => n + 1);
+          return true;
         },
       );
+      if (!wanted()) return;
       const answer = checked.body as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
+      if (!wanted()) return;
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a
       // request the engine turned away (a ${NAME} that names no secret, a
       // field the check needs left empty) says why and claims nothing, and
       // what to do where the engine says. An answer it did not write says who
       // answered ([RestError.unanswered]).
       const turned = err instanceof RestError && !err.unanswered ? err : null;
+      // A VALUE REFUSED FOR ITS SHAPE is marked where a save marks it, so that the
+      // same sentence does not stand twice once both were pressed.
+      const located = turned && fieldRefusal(turned);
+      if (located && underItsField(located)) {
+        setVerdicts(({ [key]: _, ...others }) => others);
+        return;
+      }
       const action = turned?.detail ? turned.hint : undefined;
       setVerdicts((was) => ({
         ...was,
@@ -1888,55 +1886,52 @@ export function SetupForm({
         },
       }));
     }
+    setTested((n) => n + 1);
   }
 }
 
+/** A check that has no answer yet: it is asked, or waits for the module's program ([untilReady]). */
+type Testing = "checking" | "getting ready";
+
+function isTesting(v: SetupVerdict | Testing | undefined): v is Testing {
+  return typeof v === "string";
+}
+
 /**
- * A Test control, named for what it checks ([checkLabel]), and what the app
- * said about the values in the boxes.
+ * The Test control among the form's own buttons, named for what it checks
+ * ([checkLabel]). What the app said about the values in the boxes stands above it
+ * ([VerdictResult]).
+ *
+ * ONE CONTROL FOR THE WHOLE FORM, where a person has everything typed: beside
+ * the field a check is told of, it was folded away with one the form asks last.
+ * A form over several surfaces checks each of them that has what it needs.
  *
  * A TEST OF THE BOX, NEVER OF THE STORE: an empty box over a held key has
- * nothing to send, so the control waits for a value (`blocked`), and says the
- * held one stays when nothing is typed (`keeps`).
- *
- * ONE CONTROL FOR VALUES CHECKED TOGETHER: it waits for every field the check
- * is made with, and the one result it shows is about all of them, in the
- * engine's words, which name the part that failed.
+ * nothing to send, so the control waits for a value (`blocked`).
  */
-function KeyCheck({
-  verdict,
-  onTest,
-  keeps,
-  label,
-  blocked,
+function TestControl({
+  checks,
+  testing,
 }: {
-  verdict: SetupVerdict | "checking" | undefined;
-  onTest: () => void;
-  keeps: boolean;
-  /** What the control checks ([checkLabel]). */
-  label: string;
-  /** Why it cannot run yet ([checkBlocked]), undefined once it can. */
-  blocked: string | undefined;
+  checks: {
+    /** What it checks ([checkLabel]). */
+    label: string;
+    /** Why it cannot run yet ([checkBlocked]), undefined once it can. */
+    blocked: string | undefined;
+    run: () => void;
+  }[];
+  testing: boolean;
 }) {
+  const ready = checks.filter((c) => c.blocked === undefined);
   return (
-    <div className="int-key-check">
-      <Button
-        size="small"
-        variant="secondary"
-        disabledReason={blocked}
-        disabled={verdict === "checking"}
-        onClick={() => {
-          if (blocked === undefined) onTest();
-        }}
-      >
-        {verdict === "checking" ? "Testing" : label}
-      </Button>
-      {verdict !== undefined && verdict !== "checking" ? (
-        <VerdictResult verdict={verdict} />
-      ) : keeps ? (
-        <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
-      ) : null}
-    </div>
+    <Button
+      variant="secondary"
+      disabledReason={ready.length === 0 ? checks[0]?.blocked : undefined}
+      disabled={testing}
+      onClick={() => ready.forEach((c) => c.run())}
+    >
+      {testing ? "Testing" : checks.length > 1 ? "Test" : checks[0]?.label}
+    </Button>
   );
 }
 

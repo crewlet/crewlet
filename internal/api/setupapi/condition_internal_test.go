@@ -31,7 +31,7 @@ func TestAConditionOnASetupWriteIsNotAFault(t *testing.T) {
 	t.Parallel()
 	busy := fmt.Errorf("configapi: store the config: %w", store.ErrBusy)
 	said, _ := builtin.ConditionSentence(busy)
-	sealed := setup.Result{Secrets: []string{"JIRA_TOKEN"}}
+	sealed := setup.Result{Secrets: []string{"MODULE_DESK__KEY"}}
 	for name, c := range map[string]struct {
 		err    error
 		status int
@@ -39,10 +39,10 @@ func TestAConditionOnASetupWriteIsNotAFault(t *testing.T) {
 		retry  bool
 	}{
 		"a store busy with other writes": {busy, http.StatusServiceUnavailable, said, true},
-		"a fault":                        {errors.New("jira: 422 token rejected"), http.StatusInternalServerError, "", false},
+		"a fault":                        {errors.New("desk: 422 key rejected"), http.StatusInternalServerError, "", false},
 	} {
 		rec := httptest.NewRecorder()
-		(&Service{}).refuse(rec, httptest.NewRequest(http.MethodPost, "/setup/integrations/jira", nil),
+		(&Service{}).refuse(rec, httptest.NewRequest(http.MethodPost, "/setup/integrations/desk", nil),
 			c.err, sealed)
 		var body struct {
 			Detail       string   `json:"detail"`

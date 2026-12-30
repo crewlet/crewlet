@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -547,14 +546,8 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Claims == nil {
 		opts.Inbound.Claims = fleet
 	}
-	if opts.Inbound.Secrets == nil {
-		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
-	}
 	if opts.Inbound.SettingsAt == nil {
 		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
-	}
-	if opts.Inbound.CloudIDs == nil {
-		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
 	}
 	if opts.Config == nil {
 		opts.Config = noRoutes{}
@@ -585,6 +578,9 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.FleetNodes == nil {
 		opts.FleetNodes = &fakeFleetNodes{}
+	}
+	if opts.NodeRemovals == nil {
+		opts.NodeRemovals = &fakeNodeRemovals{}
 	}
 	if opts.FleetSettings == nil {
 		opts.FleetSettings = &fakeFleetSettings{}
@@ -654,8 +650,8 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "Backup",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.SettingsAt",
+		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "NodeRemovals", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

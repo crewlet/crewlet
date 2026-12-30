@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -86,6 +87,50 @@ func TestANodeMakesItsStreamsWithWhatTheFleetHasSet(t *testing.T) {
 	}
 	if again := files(js); again != size || size <= 0 {
 		t.Errorf("the bucket it makes is given %d bytes, want the %d that its own file comes to", again, size)
+	}
+}
+
+// A NODE FINDS THE COMPANY'S FILES ON THE BROKER, though its own file names a bucket: it needs nothing for that which it hasn't, so nobody has to
+// have told the fleet where they are.
+//
+// Mutations: go by the file; refuse the node unless it is told.
+func TestANodeFindsTheFilesOnTheBrokerWhateverItsFileNames(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(brokertest.TempDir(t), "stream")
+	start := func(objects config.StoreObjects) (*engine.Backends, error) {
+		t.Helper()
+		return openBackends(t, bootstrap(t, func(b *config.Bootstrap) {
+			brokertest.StoreIn(&b.Stream, dir)
+			b.Store.Objects = objects
+		}))
+	}
+	files := func(back *engine.Backends) *objstore.Store {
+		t.Helper()
+		store, err := objstore.NewStoreKept(back.Objects, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	first, err := start(config.StoreObjects{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := files(first).Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close(t.Context())
+
+	elsewhere := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
+		Endpoint: "http://127.0.0.1:1", Region: "us-east-1", Bucket: "files", PathStyle: true}}
+	second, err := start(elsewhere)
+	if err != nil {
+		t.Fatalf("a node whose file names a bucket starts with %v", err)
+	}
+	defer second.Close(t.Context())
+	if is, err := files(second).Stat(t.Context(), file.Key); err != nil || is.Size != file.Size {
+		t.Errorf("it finds the file as (%+v, %v), want its %d bytes", is, err, file.Size)
 	}
 }
 

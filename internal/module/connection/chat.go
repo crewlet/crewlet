@@ -1,7 +1,9 @@
 package connection
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +19,8 @@ import (
 
 var log = logging.Get("module.connection")
 
-// Chat is a connection to the company's chat: the engine shows there that an agent works
+// Chat is a connection to an app that people talk on, whether or not the company named it as
+// its chat: the engine shows there that an agent works
 // ([notify.StatusPoster]), and reads there what was said before ([notify.ThreadReader]).
 //
 // NOTHING OF IT FAILS A TURN. What goes wrong costs the indicator, or a look back, which
@@ -31,6 +34,25 @@ var (
 	_ notify.StatusPoster = (*Chat)(nil)
 	_ notify.ThreadReader = (*Chat)(nil)
 )
+
+// Messages are how links to the messages of an app that people talk on are drawn
+// ([module.Chat.Forms]), and none for any other. WHERE THEY ARE MAY BE WHAT THE APP SAID TO AN
+// AGENT, and two agents may be in two workspaces: each place counts once.
+func (c *Connection) Messages(read Lookup) (base string, forms []module.Form) {
+	if c.Module.Jobs.Chat == nil {
+		return "", nil
+	}
+	for _, agent := range slices.Sorted(maps.Keys(c.agents())) {
+		at, own := c.Module.Jobs.Chat.Forms(c.values(read, agent))
+		base = cmp.Or(base, at)
+		for _, form := range own {
+			if !slices.Contains(forms, form) {
+				forms = append(forms, form)
+			}
+		}
+	}
+	return base, forms
+}
 
 // ChatOptions is what a [Chat] sends and reads with.
 type ChatOptions struct {

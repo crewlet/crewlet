@@ -75,14 +75,29 @@ func claudeOver(paths Paths) string {
 		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudeResultLine)
 }
 
-// claudeOverLine prints the [claudeOverEvent] line, and for a run whose last turn
-// a hook ended for good, whose result has no text, that line with the turn's last
-// words as `said` ([claudeSaid]).
+// claudeOverLine prints the [claudeOverEvent] line where the script ended the run, or
+// where the stream's last line is not how it ended: its last turn asked its model
+// nothing ([claudeResults]), or a hook ended that for good, whose result has no text and
+// whose last words the line carries as `said` ([claudeSaid]).
 func claudeOverLine(paths Paths) string {
 	return fmt.Sprintf(`said=; if %s; then said=1; fi
-if [ -n "$over$said" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
-`, claudeSaid(paths), claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout),
-		shellword.Quote(paths.ClaudeSaid()))
+idled=; if %s; then idled=1; fi
+if [ -n "$over$said$idled" ]; then printf '{"type":"%s","result":'; %s | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
+`, claudeSaid(paths), claudeResults(paths, "exit !(at < newest)"), claudeOverEvent,
+		claudeResults(paths, `if (at) print last`), shellword.Quote(paths.ClaudeSaid()))
+}
+
+// claudeResults is an awk program over the stream's results that ends in end: last is the
+// run's own, at its line, and newest the line of the stream's last. They differ where
+// Claude Code went on to A TURN THAT ASKED ITS MODEL NOTHING, a success of no turns and no
+// words: one it takes on the end of a sub-agent whose report it has handed over already
+// (measured on 2.1.345, 2.1.352 and 2.1.358; none on 2.1.330 or before), and read as the
+// run's result, it took the answer with it.
+func claudeResults(paths Paths, end string) string {
+	return fmt.Sprintf(`awk '/^\{"type":"result"/ || /^\{"[^t].*"type":"result"/ { newest = NR
+      if (at && /"num_turns":0[,}]/ && /"result":""/ && !/"is_error":true/) next
+      at = NR; last = $0 }
+    END { %s }' %s`, end, shellword.Quote(ClaudeCode{}.Output(paths).Stdout))
 }
 
 // copilotOverEvent is the type of the line the script adds where it ended the
@@ -91,14 +106,15 @@ if [ -n "$over$said" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -
 const copilotOverEvent = "crewlet.over"
 
 // copilotOver is [overWatch]'s condition for GitHub Copilot CLI, whose stream
-// lists no background work: the main agent is idle, or its turn failed, after a
-// request made since it was last handed a sub-agent's answer, and every
-// sub-agent that started has ended and been handed, as [copilotEvents] reads
-// both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
-// line says either (1.0.129), so it ends with the turn whose last message asked
-// for no tool. NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
+// lists no background work: the main agent is idle, or its turn failed, and the engine
+// ended the run ([Paths.HoldEnded]); or it is so after a request made since it was last
+// handed a sub-agent's answer, and every sub-agent that started has ended and been
+// handed, as [copilotEvents] reads both, or its prompt was refused, which hands it for
+// good. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent` line says
+// either (1.0.129), so it ends with the turn whose last message asked for no tool.
+// NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
 func copilotOver(paths Paths) string {
-	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
+	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk -v ended="$([ ! -s %[3]s ] || echo 1)" '
     function val(s, k) { return match(s, "\"" k "\":\"[^\"]*\"") ? substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
     function works(a) { work[a] = 1; delete owed[a]; delete said[a] }
     function hand(a) { if (a in owed) { delete owed[a]; told = NR } }
@@ -122,12 +138,14 @@ func copilotOver(paths Paths) string {
       else if (type ~ /^subagent\.(completed|failed)$/ || type == "assistant.turn_end" && (who in said)) ends(who)
       next }
     /"parentToolCallId":"/ { next }
+    type == "session.warning" && /"warningType":"policy_blocked"/ { split("", owed) }
     type == "assistant.turn_start" { done = 0 }
     type == "model.call_start" { asked = NR }
     type == "assistant.idle" || type == "session.error" { done = NR }
     type == "result" { done = 0 }
-    END { for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
-		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths))
+    END { if (ended) exit !(done > asked)
+      for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
+		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths), shellword.Quote(paths.HoldEnded()))
 }
 
 // copilotAsking is the shell condition that the process holding the run open

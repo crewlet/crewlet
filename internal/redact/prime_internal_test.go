@@ -15,6 +15,7 @@ var crossingLongest = map[string]struct {
 	source string
 }{
 	"run-token":            {headerBytes, "the engine's run token travels in an HTTP request header"},
+	"machine-token":        {headerBytes, "the engine's machine token travels in an HTTP request header"},
 	"google-token":         {2048, "Google's OAuth 2.0 docs: access tokens up to 2048 bytes (Token size)"},
 	"jwt":                  {headerBytes, "a JSON Web Token is a bearer token in an HTTP request header"},
 	"google-refresh-token": {512, "Google's OAuth 2.0 docs: refresh tokens up to 512 bytes (Token size)"},

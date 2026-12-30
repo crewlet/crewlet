@@ -32,7 +32,7 @@ func TestATurnShowsItsAgentOnlyThePeopleWhoMayBeReached(t *testing.T) {
 		want     string
 		refused  string
 	}{
-		{"nobody withheld", notify.Standing{}, "Jira ID: acc-sarah", "cannot be reached"},
+		{"nobody withheld", notify.Standing{}, "Acme Desk ID: acc-sarah", "cannot be reached"},
 		{"the holder suspended", notify.StandingOf([]notify.Holder{
 			{Seat: "sarah-chen", Stage: iam.StageSuspended},
 		}), "cannot be reached", "acc-sarah"},
@@ -72,11 +72,11 @@ func TestATurnShowsItsAgentOnlyThePeopleWhoMayBeReached(t *testing.T) {
 func leadEngine(t *testing.T, standing notify.Standing) (*Engine, *runRig) {
 	t.Helper()
 	lead := &org.Role{Name: "Lead", DeclaredHandle: "lead", LLM: org.ProviderKeys{"only"}}
-	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{
+	o := &org.Organization{Name: "Acme", PeopleApps: map[string]org.PeopleApp{"desk": {Title: "Acme Desk"}}, Units: []*org.Unit{{
 		Name: "Eng", Type: org.UnitTypeTeam, Lead: "lead",
 		Roles: []*org.Role{lead, {
 			Name: "Sarah Chen", Kind: org.KindHuman,
-			Contact: &org.HumanContact{AtlassianAccountID: "acc-sarah"},
+			Contact: &org.HumanContact{Accounts: map[string]string{"desk": "acc-sarah"}},
 		}},
 	}}}
 	o.Normalize()
@@ -93,7 +93,7 @@ func leadEngine(t *testing.T, standing notify.Standing) (*Engine, *runRig) {
 			MaxIterations: 1, DelegationDepthLimit: 3,
 		}},
 	})
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	reg.ReconcileHumanContacts(o, func(string) (string, bool) { return "", false }, standing)
 	e.notify.registry = reg
 	return e, rigRuns(t, e, nil)

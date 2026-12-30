@@ -11,15 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/es256"
 )
 
-// An ES256 signing key the engine mints and holds, and the public half it
-// shows ([ShapeES256Key]).
+// An ES256 signing key the engine mints and holds ([ShapeES256Key]).
 //
 // THE PRIVATE HALF NEVER LEAVES THE SECRET STORE: it is sealed like every
 // other minted credential and read back only to sign. What a person is shown,
-// and what a vendor is told to trust, is the public half alone, as a JSON Web
-// Key Set ([ES256JWKS]) whose key id is the key's own thumbprint
-// ([ES256KeyID]), so a token the engine signs names the key it was signed
-// with and a key set can hold an old key beside a new one.
+// and what a vendor is told to trust, is the public half alone, a key set
+// named by the key's own thumbprint ([es256.KeySet]).
 
 // pemPrivateKey is the PEM type of a PKCS#8 private key.
 const pemPrivateKey = "PRIVATE KEY"
@@ -43,33 +40,4 @@ func parseES256(value string) (*ecdsa.PrivateKey, error) {
 		return nil, errNotES256
 	}
 	return key, nil
-}
-
-// ES256KeyID is the key id of value, an ES256 key [ShapeES256Key] mints: its
-// public half's RFC 7638 thumbprint, which a token signed with it names.
-func ES256KeyID(value string) (string, error) {
-	key, err := parseES256(value)
-	if err != nil {
-		return "", err
-	}
-	jwk, err := es256.PublicJWK(&key.PublicKey)
-	if err != nil {
-		return "", err
-	}
-	return jwk.Thumbprint()
-}
-
-// ES256JWKS is the JSON Web Key Set holding the public half of value, an ES256
-// key [ShapeES256Key] mints: one signing key, named by [ES256KeyID]. NEVER THE
-// PRIVATE HALF: the set is built from the public point alone.
-func ES256JWKS(value string) (string, error) {
-	key, err := parseES256(value)
-	if err != nil {
-		return "", err
-	}
-	set, err := es256.KeySet(&key.PublicKey)
-	if err != nil {
-		return "", err
-	}
-	return string(set), nil
 }

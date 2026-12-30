@@ -81,7 +81,12 @@ type Fleet struct {
 	harnessMost  int64
 	secrets      map[string]coord.SecretRecord
 	integrations map[string][]byte
-	atlasSources map[string][]byte
+	// integrationVersions is what each status, or the nothing that a deletion
+	// left, was written as, and integrationWrites how many of either there
+	// were, which is where the next one comes from.
+	integrationVersions map[string]uint64
+	integrationWrites   uint64
+	atlasSources        map[string][]byte
 	// atlasMisses is each source's misses, by source, apart from its
 	// standing as the KV keeps them under a class a listing never reads.
 	atlasMisses map[string][]byte
@@ -138,10 +143,12 @@ type Fleet struct {
 	boxHomeMeterV uint64
 	mailboxes     map[uuid.UUID]coord.MailboxRecord
 
-	// objectBackend is the fleet's recorded object backend, empty until a
-	// node records one, and objectCollection the collector's last report.
-	objectBackend    string
-	objectCollection []byte
+	// objectBackends is where the company's files are, version 0 until a node
+	// says so, objectBackendsWatchers the open watches of it, and
+	// objectCollection the collector's last report.
+	objectBackends         coord.ObjectBackends
+	objectBackendsWatchers map[*watcher[coord.ObjectBackendsUpdate]]struct{}
+	objectCollection       []byte
 
 	// trashReap is the trash reaper's last report, nil until a pass
 	// records one.
@@ -167,7 +174,7 @@ type Fleet struct {
 
 	pauses      map[uuid.UUID]coord.SeatPause
 	positions   map[string]coord.NodePositions
-	retirements map[string]coord.NodeRetirement
+	removals    map[string]coord.NodeRemoval
 	stamps      map[string]coord.CaptureStampRecord
 	recordReads map[string]coord.RecordReads
 	clocks      map[string]coord.NodeClock
@@ -245,10 +252,12 @@ type Fleet struct {
 	// limitWatchers are the open watches of the limits record.
 	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
-	// emailStop is the stop of the company's email, nil where none stands, and
-	// emailStopWatchers the open watches of it.
+	// emailStop is the stop of the company's email, nil where none stands,
+	// emailStopWatchers the open watches of it, and emailLosses which losses of
+	// the log of its emails are answered, version 0 until written.
 	emailStop         *coord.EmailStop
 	emailStopWatchers map[*watcher[coord.EmailStopUpdate]]struct{}
+	emailLosses       coord.EmailLosses
 
 	// nodesAway is the record of the nodes away, version 0 until written.
 	nodesAway coord.NodesAway
@@ -258,6 +267,14 @@ type Fleet struct {
 	fleetSettings         *coord.FleetSettings
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
+
+	// filesMove is how far the company's files have come, version 0 until written.
+	filesMove coord.FilesMove
+	// collectorMarks is which marks the company's collectors left in each object store, by the record's entry.
+	collectorMarks map[string]coord.CollectorMarks
+
+	// removalWatchers is who hears of each change of removals.
+	removalWatchers map[*watcher[coord.NodeRemovalUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
@@ -344,70 +361,71 @@ func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Ti
 // NewFleet returns an empty twin.
 func NewFleet() *Fleet {
 	return &Fleet{
-		windows:           map[windowKey]int{},
-		claims:            map[string]claimEntry[coord.InClaims]{},
-		spends:            map[string]claimEntry[coord.InSpends]{},
-		notices:           map[string]noticeMark{},
-		issuerChecks:      map[uuid.UUID]issuerCheck{},
-		worked:            map[string]workedEntry{},
-		applies:           map[string]coord.NodeApply{},
-		budgets:           map[string]coord.Tally{},
-		meets:             map[uuid.UUID][]byte{},
-		follows:           map[string]followEntry{},
-		chatReads:         map[string]coord.ChatReadState{},
-		fires:             map[string]map[string]coord.FireClaim{},
-		custody:           map[string]string{},
-		rebases:           map[string]rebaseEntry{},
-		runs:              map[string]coord.Record{},
-		runStandings:      map[string]coord.RunStanding{},
-		runParts:          map[runPartKey]coord.Record{},
-		harnessPending:    map[string]pendingCapture{},
-		harnessMost:       coord.HarnessPendingMaxBytes,
-		secrets:           map[string]coord.SecretRecord{},
-		integrations:      map[string][]byte{},
-		surfaceFindings:   map[string][]byte{},
-		atlasSources:      map[string][]byte{},
-		atlasMisses:       map[string][]byte{},
-		atlasCode:         map[string][]byte{},
-		atlasRefresh:      map[string][]byte{},
-		seatAccess:        map[string]map[string][]byte{},
-		grantRequests:     map[string]coord.StoredGrantRequest{},
-		accessReviews:     map[string]accessReview{},
-		homeBoards:        map[string]homeBoard{},
-		instructions:      map[string]seatInstructions{},
-		atlasWakes:        map[string]coord.AtlasWake{},
-		watchRuns:         map[string][]byte{},
-		conversationHolds: map[uuid.UUID]map[string]coord.ConversationHold{},
-		sessionClaims:     map[string]coord.SessionClaim{},
-		seen:              map[string]seenMark{},
-		boxReadings:       map[boxReadingKey]coord.BoxReading{},
-		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
-		boxMeter:          map[int]coord.BoxMeterShard{},
-		boxHomeMeter:      map[int]coord.BoxHomeMeterShard{},
-		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
-		pauses:            map[uuid.UUID]coord.SeatPause{},
-		uploads:           map[string]versioned{},
-		saveLedgers:       map[string]versioned{},
-		nodeStatuses:      map[string]statusRow{},
-		retries:           newRetryRecords(),
-		signIns:           newSignInRecords(),
-		modelChecks:       newModelCheckRecords(),
-		keptHomes:         newKeptHomeRecords(),
-		listings:          newListingRecords(),
-		restarts:          newRestartRecords(),
-		checks:            newCheckRecords(),
-		sshTests:          newSSHTestRecords(),
-		issueReports:      newIssueReportRecords(),
-		taken:             map[string]coord.Stored[coord.InDeliveries]{},
-		insightRecords:    newInsightRecords(),
-		platformMail:      newPlatformMail(),
-		pushDevices:       newPushDevices(),
-		pushTold:          newPushTold(),
-		companyExports:    newCompanyExports(),
-		oauth:             newGrantFamilies(),
-		accepted:          newAcceptedRecords(),
-		repoConfigTrusts:  newRepoConfigTrustRecords(),
-		bodies:            map[string]storedBody{},
+		windows:             map[windowKey]int{},
+		claims:              map[string]claimEntry[coord.InClaims]{},
+		spends:              map[string]claimEntry[coord.InSpends]{},
+		notices:             map[string]noticeMark{},
+		issuerChecks:        map[uuid.UUID]issuerCheck{},
+		worked:              map[string]workedEntry{},
+		applies:             map[string]coord.NodeApply{},
+		budgets:             map[string]coord.Tally{},
+		meets:               map[uuid.UUID][]byte{},
+		follows:             map[string]followEntry{},
+		chatReads:           map[string]coord.ChatReadState{},
+		fires:               map[string]map[string]coord.FireClaim{},
+		custody:             map[string]string{},
+		rebases:             map[string]rebaseEntry{},
+		runs:                map[string]coord.Record{},
+		runStandings:        map[string]coord.RunStanding{},
+		runParts:            map[runPartKey]coord.Record{},
+		harnessPending:      map[string]pendingCapture{},
+		harnessMost:         coord.HarnessPendingMaxBytes,
+		secrets:             map[string]coord.SecretRecord{},
+		integrations:        map[string][]byte{},
+		integrationVersions: map[string]uint64{},
+		surfaceFindings:     map[string][]byte{},
+		atlasSources:        map[string][]byte{},
+		atlasMisses:         map[string][]byte{},
+		atlasCode:           map[string][]byte{},
+		atlasRefresh:        map[string][]byte{},
+		seatAccess:          map[string]map[string][]byte{},
+		grantRequests:       map[string]coord.StoredGrantRequest{},
+		accessReviews:       map[string]accessReview{},
+		homeBoards:          map[string]homeBoard{},
+		instructions:        map[string]seatInstructions{},
+		atlasWakes:          map[string]coord.AtlasWake{},
+		watchRuns:           map[string][]byte{},
+		conversationHolds:   map[uuid.UUID]map[string]coord.ConversationHold{},
+		sessionClaims:       map[string]coord.SessionClaim{},
+		seen:                map[string]seenMark{},
+		boxReadings:         map[boxReadingKey]coord.BoxReading{},
+		boxUses:             map[uuid.UUID]coord.SeatBoxUse{},
+		boxMeter:            map[int]coord.BoxMeterShard{},
+		boxHomeMeter:        map[int]coord.BoxHomeMeterShard{},
+		mailboxes:           map[uuid.UUID]coord.MailboxRecord{},
+		pauses:              map[uuid.UUID]coord.SeatPause{},
+		uploads:             map[string]versioned{},
+		saveLedgers:         map[string]versioned{},
+		nodeStatuses:        map[string]statusRow{},
+		retries:             newRetryRecords(),
+		signIns:             newSignInRecords(),
+		modelChecks:         newModelCheckRecords(),
+		keptHomes:           newKeptHomeRecords(),
+		listings:            newListingRecords(),
+		restarts:            newRestartRecords(),
+		checks:              newCheckRecords(),
+		sshTests:            newSSHTestRecords(),
+		issueReports:        newIssueReportRecords(),
+		taken:               map[string]coord.Stored[coord.InDeliveries]{},
+		insightRecords:      newInsightRecords(),
+		platformMail:        newPlatformMail(),
+		pushDevices:         newPushDevices(),
+		pushTold:            newPushTold(),
+		companyExports:      newCompanyExports(),
+		oauth:               newGrantFamilies(),
+		accepted:            newAcceptedRecords(),
+		repoConfigTrusts:    newRepoConfigTrustRecords(),
+		bodies:              map[string]storedBody{},
 	}
 }
 
@@ -1343,6 +1361,20 @@ func (f *Fleet) DeleteSecret(_ context.Context, name string) (bool, error) {
 	return true, nil
 }
 
+// DeleteSecretAt removes a value only while the row is still at version.
+func (f *Fleet) DeleteSecretAt(_ context.Context, name string, version uint64) (bool, error) {
+	if name == "" {
+		return false, errors.New("coord/memory: a secret needs a name")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if held, ok := f.secrets[name]; !ok || version == 0 || held.Version != version {
+		return false, nil
+	}
+	delete(f.secrets, name)
+	return true, nil
+}
+
 // ---- the integration reconcile status ---------------------------------- //
 
 // IntegrationStatuses returns every recorded status, keyed by surface.
@@ -1371,66 +1403,81 @@ func (f *Fleet) integrationClass(class map[string][]byte) map[string][]byte {
 	return out
 }
 
-// IntegrationStatus returns one surface's status, false where none.
-func (f *Fleet) IntegrationStatus(_ context.Context, kind string) ([]byte, bool, error) {
-	return f.integrationValue(f.integrations, kind)
+// IntegrationStatus returns one surface's status and its version, zero where
+// none.
+func (f *Fleet) IntegrationStatus(_ context.Context, kind string) ([]byte, uint64, error) {
+	if kind == "" {
+		return nil, 0, errors.New("coord/memory: an integration's record is read per surface")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Clone(f.integrations[kind]), f.integrationVersions[kind], nil
 }
 
 // IntegrationFindingsOf returns one surface's findings record, false where
 // none.
 func (f *Fleet) IntegrationFindingsOf(_ context.Context, kind string) ([]byte, bool, error) {
-	return f.integrationValue(f.surfaceFindings, kind)
-}
-
-// integrationValue is a copy of one surface's value of a class.
-func (f *Fleet) integrationValue(class map[string][]byte, kind string) ([]byte, bool, error) {
 	if kind == "" {
 		return nil, false, errors.New("coord/memory: an integration's record is read per surface")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	value, ok := class[kind]
+	value, ok := f.surfaceFindings[kind]
 	return bytes.Clone(value), ok, nil
 }
 
 // PutIntegrationStatus records one surface's status, held to its class's
 // bound as the KV backend holds it.
-func (f *Fleet) PutIntegrationStatus(_ context.Context, kind string, value []byte) error {
+func (f *Fleet) PutIntegrationStatus(_ context.Context, kind string, value []byte, version uint64) (bool, error) {
 	if kind == "" {
-		return errors.New("coord/memory: an integration status needs a surface name")
+		return false, errors.New("coord/memory: an integration status needs a surface name")
 	}
 	if err := coord.HoldValue(coord.IntegrationStatusKey(kind), len(value), coord.MaxIntegrationStatusBytes); err != nil {
-		return err
+		return false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.integrations[kind] = bytes.Clone(value)
-	return nil
+	return f.putIntegrationLocked(kind, value, version), nil
+}
+
+// putIntegrationLocked writes a status over the one at version, or nothing.
+// No version is given twice, one taken away included.
+func (f *Fleet) putIntegrationLocked(kind string, value []byte, version uint64) bool {
+	if f.integrationVersions[kind] != version {
+		return false
+	}
+	f.integrationWrites++
+	f.integrations[kind], f.integrationVersions[kind] = bytes.Clone(value), f.integrationWrites
+	return true
 }
 
 // RecordIntegrationPass records a pass's findings, or drops them where nil,
 // and then its status, each held to its class's bound before either is
 // written.
-func (f *Fleet) RecordIntegrationPass(_ context.Context, kind string, status, findings []byte) error {
+func (f *Fleet) RecordIntegrationPass(_ context.Context, kind string, status, findings []byte,
+	version uint64) (bool, error) {
+
 	if kind == "" {
-		return errors.New("coord/memory: an integration status needs a surface name")
+		return false, errors.New("coord/memory: an integration status needs a surface name")
 	}
 	if err := coord.HoldValue(coord.IntegrationFindingsKey(kind), len(findings),
 		coord.MaxIntegrationFindingsBytes); err != nil {
-		return err
+		return false, err
 	}
 	if err := coord.HoldValue(coord.IntegrationStatusKey(kind), len(status), coord.MaxIntegrationStatusBytes); err != nil {
-		return err
+		return false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.putIntegrationLocked(kind, status, version) {
+		return false, nil
+	}
 	if findings == nil {
 		delete(f.surfaceFindings, kind)
 	} else {
 		f.surfaceFindings[kind] = bytes.Clone(findings)
 	}
-	f.integrations[kind] = bytes.Clone(status)
-	return nil
+	return true, nil
 }
 
 // DeleteIntegrationStatus drops a surface's status and its findings.
@@ -1440,6 +1487,8 @@ func (f *Fleet) DeleteIntegrationStatus(_ context.Context, kind string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.integrations, kind)
+	f.integrationWrites++
+	f.integrationVersions[kind] = f.integrationWrites
 	delete(f.surfaceFindings, kind)
 	return nil
 }

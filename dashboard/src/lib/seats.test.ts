@@ -425,7 +425,7 @@ const doc: CompanyDocument = {
       name: "Jane Founder",
       handle: "jane-founder",
       kind: "human",
-      contact: { atlassian_account_id: "acc-founder" },
+      contact: { accounts: { desk: "acc-founder" } },
     },
     { name: "CEO", handle: "ceo", email: "ceo@example.com", token_budget: { week: 250000 } },
   ],

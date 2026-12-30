@@ -42,6 +42,7 @@ func (c *countingClaim) giveBack(context.Context) (bool, error) {
 func wrongCopyNode(domain string) *Engine {
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, false, false))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict {
 		return wrongOn(domain)
@@ -66,6 +67,17 @@ func trimCounts() []string {
 	var out []string
 	for _, d := range registeredDomains() {
 		if d.ClaimsIdentity() || statelog.WritesAnchors(d.Stream()) {
+			out = append(out, d.Name())
+		}
+	}
+	return out
+}
+
+// carryEvictions is every registered domain whose log says whom it evicted.
+func carryEvictions() []string {
+	var out []string
+	for _, d := range registeredDomains() {
+		if d.ClaimsIdentity() {
 			out = append(out, d.Name())
 		}
 	}
@@ -115,6 +127,17 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
 				e.collectorTurn(t.Context(), claim.claim,
 					newCollectorDuty(nil, copiesNamedBy(refs), claim.giveBack))
+			},
+		},
+		"the nodes' removals": {
+			decidesFrom: carryEvictions(),
+			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
+				d, records := (&removalFleet{}).duty()
+				d.claim, d.giveBack, d.declines = claim.claim, claim.giveBack, e.declinesRemovals
+				asksFor(t, records, nil, "node-c")
+				if _, err := d.look(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		"the code-retention duty": {
@@ -223,6 +246,7 @@ func TestADeclinedDutyIsAnnouncedOnceAndResumes(t *testing.T) {
 	set(wrongOn(codeName))
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, false, false))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return *verdict.Load() })
 	rejudge := func() {

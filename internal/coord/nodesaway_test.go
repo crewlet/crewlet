@@ -275,7 +275,9 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 	failing(func(*coord.NodeFailure) {})(&failed)
 	nobodyThere := stoppedNode("node-a", whole.Until) // Its engine ended, and nothing stands in for it yet.
 	nobodyThere.Boot = ""
-	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere} {
+	atWork := whole
+	atWork.Roles, atWork.Files = strings.Repeat("r", coord.MaxNodeRolesBytes), &coord.FilesStatus{Version: 7}
+	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere, atWork} {
 		if with, err := (coord.NodesAway{}).With(good, clock); err != nil || len(with.Nodes) != 1 {
 			t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
 		}
@@ -286,6 +288,8 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"an unknown reason":     func(n *coord.NodeAway) { n.Reason = "nap" },
 		"an unknown state":      func(n *coord.NodeAway) { n.State = "asleep" },
 		"a long mode":           func(n *coord.NodeAway) { n.Mode = strings.Repeat("m", 17) },
+		"more roles than any":   func(n *coord.NodeAway) { n.Roles = strings.Repeat("r", coord.MaxNodeRolesBytes+1) },
+		"roles that are none":   func(n *coord.NodeAway) { n.Roles = "<data>" },
 		"an unknown author":     func(n *coord.NodeAway) { n.ByKind = "ghost" },
 		"a long name":           func(n *coord.NodeAway) { n.By = strings.Repeat("n", coord.MaxActorBytes+1) },
 		"less than no work":     func(n *coord.NodeAway) { n.InFlight = -1 },
@@ -301,23 +305,52 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"nobody who had it stopped": func(n *coord.NodeAway) { n.Reason, n.State = coord.AwayStop, coord.AwayStopped },
 		"a restart that is stopped": func(n *coord.NodeAway) { n.State, n.ByKind = coord.AwayStopped, iam.ActorHuman },
 		"a stop to start in a mode": stopped(func(n *coord.NodeAway) { n.Mode = "maintenance" }),
+		"a stop that has a role":    stopped(func(n *coord.NodeAway) { n.Roles = "data" }),
 		"a stop that has work left": stopped(func(n *coord.NodeAway) { n.InFlight = 1 }),
 		"a stop that still waits":   stopped(func(n *coord.NodeAway) { n.Waits = "for node-b" }),
 		"a stop that failed":        stopped(func(n *coord.NodeAway) { n.Failed = failure() }),
 		"a stop that starts":        stopped(func(n *coord.NodeAway) { n.Trying = time.Second }),
-		"less than no last copies":  stopped(func(n *coord.NodeAway) { n.LastCopies.Streams = -1 }),
-		"no last copies, known":     stopped(func(n *coord.NodeAway) { n.LastCopies.Known = true }),
-		"a failure without words":   failing(func(f *coord.NodeFailure) { f.Error = "" }),
-		"a failure told at length":  failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
-		"a long version":            failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),
-		"a failure of no try":       failing(func(f *coord.NodeFailure) { f.Tries = 0 }),
-		"a failure at no time":      failing(func(f *coord.NodeFailure) { f.Since = time.Time{} }),
+		"a stop that has files":     stopped(func(n *coord.NodeAway) { n.Files = &coord.FilesStatus{} }),
+		"a start that has files": func(n *coord.NodeAway) {
+			n.State, n.Files = coord.AwayStarting, &coord.FilesStatus{}
+		},
+		"files through an engine that failed": func(n *coord.NodeAway) {
+			n.State, n.Failed, n.Files = coord.AwayJoining, failure(), &coord.FilesStatus{}
+		},
+		"less than no last copies": stopped(func(n *coord.NodeAway) { n.LastCopies.Streams = -1 }),
+		"no last copies, known":    stopped(func(n *coord.NodeAway) { n.LastCopies.Known = true }),
+		"a failure without words":  failing(func(f *coord.NodeFailure) { f.Error = "" }),
+		"a failure told at length": failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
+		"a long version":           failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),
+		"a failure of no try":      failing(func(f *coord.NodeFailure) { f.Tries = 0 }),
+		"a failure at no time":     failing(func(f *coord.NodeFailure) { f.Since = time.Time{} }),
 	} {
 		bad := whole
 		spoil(&bad)
 		if with, err := (coord.NodesAway{}).With(bad, clock); !errors.Is(err, coord.ErrInvalidNodesAway) || len(with.Nodes) != 0 {
 			t.Errorf("an entry with %s = %s (%v), want it refused", why, nodesOf(with.Nodes), err)
 		}
+	}
+}
+
+// WHAT KEEPS A NODE FROM A STORE IS CUT TO ITS ROOM IN THE ENTRY, a part of what its status has for it, since all the
+// entries are one record. The node's own word stays whole.
+//
+// Mutations: refuse it; leave it as long as it is; give it a row's room; cut what the caller holds.
+func TestWhyANodeCantUseAStoreFitsItsEntry(t *testing.T) {
+	clock := awayAt(time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC))
+	entry, long := awayFor("node-a", coord.AwayDrain, clock.DeadlineIn(time.Minute)), strings.Repeat("<", coord.MaxUnopenedWhyBytes)
+	entry.Files = &coord.FilesStatus{Version: 7, Unopened: []coord.UnopenedStore{{At: 1, Why: long}, {At: 2, Why: "no such bucket"}}}
+	with, err := (coord.NodesAway{}).With(entry, clock)
+	if err != nil || len(with.Nodes) != 1 || with.Nodes[0].Files == nil || len(with.Nodes[0].Files.Unopened) != 2 {
+		t.Fatalf("With = %+v, %v; want what it can't use on the record", with, err)
+	}
+	unopened := with.Nodes[0].Files.Unopened
+	if stored := coord.TextBytes(unopened[0].Why); stored > coord.MaxAwayUnopenedWhyBytes || stored < coord.MaxAwayUnopenedWhyBytes/2 {
+		t.Errorf("a long reason takes %d bytes stored, want at most %d and most of them", stored, coord.MaxAwayUnopenedWhyBytes)
+	}
+	if unopened[1].Why != "no such bucket" || entry.Files.Unopened[0].Why != long {
+		t.Errorf("a short one is %q on it, and the node's own word is %d characters now", unopened[1].Why, len(entry.Files.Unopened[0].Why))
 	}
 }
 
@@ -350,6 +383,7 @@ func TestAFailureFollowsTheLastOfItsRow(t *testing.T) {
 func TestWhatALaterReleaseSaysOutlivesThisOnesWrite(t *testing.T) {
 	const theirs = `{"node":"later","boot":"later:first","reason":"nap","state":"asleep","by_kind":"ghost",` +
 		`"since":"2026-12-24T14:00:00Z","in_flight":0,"until":"2026-12-24T15:00:00Z","dreams":{"of":"sheep"},` +
+		`"files":{"version":7,"puts":0,"unopened":[{"at":1,"why":"no such bucket","since":"noon"}],"reads":3},` +
 		`"failed":{"error":"no such key","tries":2,"since":"2026-12-24T14:00:00Z","blames":["the moon"]}}`
 	var read coord.NodesAway
 	if err := json.Unmarshal([]byte(`{"nodes":[`+theirs+`],"weather":"mild"}`), &read); err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // asked has the module's program look at what the company gave, and keeps what it
@@ -51,7 +52,7 @@ func (c *Connection) hooked(
 ) ([]integration.Finding, error) {
 	answer, err := asker.KeepWebhook(ctx, agent, base+c.Inbound(agent), keep)
 	if run, ok := errors.AsType[*host.RunError](err); ok {
-		return []integration.Finding{c.unsettled(agent, run.Why)}, nil
+		return []integration.Finding{c.unsettled(agent, c.why(err, run))}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -79,7 +80,8 @@ func (c *Connection) unsettled(agent, why string) integration.Finding {
 func (c *Connection) subject(agent string) string { return cmp.Or(agent, "integrations."+c.Name) }
 
 // Unregister has the module's program take the webhook away that it registered at
-// address, where it did. A connection whose setup nobody finished has none.
+// address, where it did. A connection whose setup nobody finished has none. One that stays
+// is told in a person's words ([integration.Plain]).
 func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Lookup, address string) error {
 	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) {
 		return nil
@@ -90,12 +92,14 @@ func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Look
 	if none, err := c.unfinished(ctx, read, asker.Sender); err != nil || none {
 		return err
 	}
+	app := c.Module.Title
 	answer, err := asker.RemoveWebhook(ctx, ask.Agent{}, address)
 	if err != nil {
-		return err
+		return integration.Because(app+"'s webhook may still be there", c.told(err))
 	}
 	if r := answer.Refused; r != nil {
-		return fmt.Errorf("%s: its webhook is still there: %s. %s", c.Name, unstopped(r.Said), c.todo(r.Remedy))
+		says := app + "'s webhook is still there: " + unstopped(r.Said) + ". " + c.todo(r.Remedy)
+		return &integration.Plain{Says: says + ", then disconnect again.", Err: errors.New(says)}
 	}
 	return nil
 }
@@ -139,7 +143,7 @@ func (c *Connection) found(answer *ask.CompanyAnswer, now time.Time) []integrati
 		findings = append(findings, integration.Finding{
 			Kind: integration.FindingCredentialRejected, Subject: connection, Title: "Setup refused",
 			Detail: unstopped(r.Said),
-			Remedy: cmp.Or(unstopped(r.Remedy), "Check each answer against "+c.Module.Title), ActionURL: r.URL,
+			Remedy: c.fix(r.Remedy), ActionURL: r.URL,
 		})
 	}
 	return append(findings, c.seen("", answer.Found)...)
@@ -167,12 +171,16 @@ func (c *Connection) todo(remedy string) string {
 	return cmp.Or(unstopped(remedy), "Look at "+c.Module.Title)
 }
 
+// fix is what a program has somebody do about a no to what the form holds.
+func (c *Connection) fix(remedy string) string {
+	return cmp.Or(unstopped(remedy), "Check each answer against "+c.Module.Title)
+}
+
 // unstopped is a program's sentence as a finding has it, without its full stop.
 func unstopped(s string) string { return strings.TrimRight(s, ". ") }
 
 // tried is what a program's look at the form says to the person who asked for it.
 func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict, error) {
-	app := c.Module.Title
 	if err != nil {
 		return c.untold(err)
 	}
@@ -186,10 +194,45 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	if !answer.Ends.IsZero() {
 		details = append(details, setup.Expiry(answer.Ends, time.Now())...)
 	}
+	partly := false
 	for _, f := range answer.Found {
-		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + "."})
+		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + ".", ActionURL: f.URL})
+		// WHAT THE PASS WOULD NOT CALL READY IS NOT "WORKS" HERE: a key that is refused
+		// beside one that is taken, or a right that is short.
+		phase, _ := f.Kind.Verdict()
+		partly = partly || phase != integration.PhaseReady
 	}
-	return setup.Works("Works. "+app+" accepts it.", details...), nil
+	if partly {
+		return setup.Partly("Not everything works.", details...), nil
+	}
+	return c.accepted(answer.Heard, c.asksLater(), details), nil
+}
+
+// accepted is a look that found nothing wrong. THE VENDOR ACCEPTS WHAT IT WAS ASKED ABOUT: where
+// the run heard nothing of it this is neither a yes nor a no, and later says when it is asked.
+func (c *Connection) accepted(heard ask.Heard, later string, details []setup.Detail) setup.Verdict {
+	switch {
+	case heard.Anything:
+		return setup.Works("Works. "+c.Module.Title+" accepts it.", details...)
+	case heard.Silent != nil:
+		return c.outOfReach(heard.Silent, heard.Silent.Error())
+	}
+	return setup.Unchecked(later, details...)
+}
+
+// asksLater is when the vendor is asked about a company's form that gives nothing to ask it yet.
+func (c *Connection) asksLater() string {
+	app, on := c.Module.Title, false
+	for _, agent := range c.agents() {
+		on = on || agent.on
+	}
+	switch {
+	case !c.EachAgent():
+		return "Nothing to test yet. Crewlet asks " + app + " once something needs it."
+	case on:
+		return "Nothing to test here. Crewlet asks " + app + " for each agent that is on."
+	}
+	return "Nothing to test yet. Crewlet asks " + app + " once an agent is on."
 }
 
 // untold is a run that came to no answer, or to the program's word that the vendor won't.
@@ -197,33 +240,30 @@ func (c *Connection) untold(err error) (setup.Verdict, error) {
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
 		return c.no(refused), nil
 	}
+	if away, ok := errors.AsType[*ask.Unreached](err); ok {
+		return c.outOfReach(away.No, away.Said()), nil
+	}
 	run, ok := errors.AsType[*host.RunError](err)
-	if !ok {
+	if !ok || host.Unready(err) {
 		return setup.Verdict{}, err
 	}
-	whose := "Error"
-	if run.Reason == host.Failed {
-		whose = "The module said"
-	}
-	return c.undecided(setup.Fact{Label: whose, Value: unstopped(run.Why)}), nil
+	return c.undecided(run.Why), nil
 }
 
-func (c *Connection) undecided(why setup.Fact) setup.Verdict {
-	return setup.Unreachable("The "+c.Module.Title+" module could not say whether this works.", why)
+// undecided is a look that came to nothing, for why.
+func (c *Connection) undecided(why string) setup.Verdict {
+	return setup.Unreachable("The "+c.Module.Title+" module could not say whether this works.", setup.Said(why))
 }
 
 // no is a program's word that the vendor won't.
 func (c *Connection) no(r *ask.Refused) setup.Verdict {
-	details := []setup.Detail{setup.Fact{Label: "The module said", Value: unstopped(r.Said)}}
-	if r.Remedy != "" {
-		details = append(details, setup.Warning{Action: unstopped(r.Remedy) + "."})
-	}
-	return setup.Refused(c.Module.Title+" does not work with this.", details...)
+	return setup.Refused(c.Module.Title+" does not work with this.",
+		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + ".", ActionURL: r.URL})
 }
 
-// triedAs is [Connection.tried] for the form of an agent, of whose account the program
-// said seen and who is to have want there.
-func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired) (setup.Verdict, error) {
+// triedAs is [Connection.tried] for the form of agent, with what value has in it, of whose
+// account the program said seen.
+func (c *Connection) triedAs(agent string, seen *ask.Seen, err error, value func(string) string, read Lookup) (setup.Verdict, error) {
 	app := c.Module.Title
 	switch {
 	case err != nil:
@@ -231,36 +271,66 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 	case seen.Refused != nil:
 		return c.untold(seen.Refused)
 	case seen.Failed != "":
-		return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
+		if no := seen.Heard.Behind(seen.Failed); no != nil {
+			return c.outOfReach(no, seen.Failed), nil
+		}
+		return c.undecided(seen.Failed), nil
 	case !seen.There:
-		return setup.Refused(app + " has no account for this."), nil
+		return c.nobody(agent, seen.Heard, value, read), nil
 	case !seen.On:
 		return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
 	}
-	if no, other := c.other(seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}, want); other {
+	has := seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}
+	if no, other := c.other(agent, has); other {
 		return no, nil
 	}
 	details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
 	if !seen.Ends.IsZero() {
 		details = append(details, setup.Expiry(seen.Ends, time.Now())...)
 	}
-	return setup.Works("Works. "+app+" accepts it.", details...), nil
+	return c.accepted(seen.Heard, "Nothing to test yet. Crewlet asks "+app+" once this agent works there.", details), nil
 }
 
-// other refuses an account that may do something else at the vendor than its agent is to
-// have there.
-func (c *Connection) other(has, want seataccess.Desired) (setup.Verdict, bool) {
-	v := vendor{c}
-	var said string
-	switch {
-	case v.hasLevels() && has.Level == "":
-		said = "Its account has no level that Crewlet knows, and you chose " + v.levelNamed(want.Level) + "."
-	case v.hasLevels() && !want.SameLevel(has):
-		said = "Its account has the level " + v.levelNamed(has.Level) + ", and you chose " + v.levelNamed(want.Level) + "."
-	case c.Module.Reach() != nil && !want.SameScope(has), c.Module.Grantable() != nil && !seataccess.SameGrants(want.Grants, has.Grants):
-		said = "Its account may do something else than you chose here."
-	default:
-		return setup.Verdict{}, false
+// nobody is a program's word that the vendor has no account for what value has in agent's form.
+// It counts for nothing where the vendor did not answer.
+//
+// IT IS SAID OF THE KEY WHERE ONE STANDS THERE. A program answers so for one that is good no
+// longer, and a pass then asks for another ([session.seen]); whoever is at the form has just
+// pasted it. Without one the form only names an account, and there is none by that name.
+func (c *Connection) nobody(agent string, heard ask.Heard, value func(string) string, read Lookup) setup.Verdict {
+	if !heard.Anything && heard.Silent != nil {
+		return c.outOfReach(heard.Silent, heard.Silent.Error())
 	}
-	return setup.Refused(said, setup.Warning{Action: "Change that at " + c.Module.Title + ", or choose here what it has there."}), true
+	app := c.Module.Title
+	var keys []words.Said
+	for _, s := range (vendor{c}).provedBy() {
+		if value(s.Name) != "" {
+			keys = append(keys, words.Said("this "+(setup.Requirement{Field: s.Name, Label: s.Label}).Noun()))
+		}
+	}
+	again := "Make a new one at " + app + " and paste it here."
+	switch len(keys) {
+	case 0:
+		return setup.Refused(app+" has no account for this.", setup.Warning{Action: c.fix("") + "."})
+	case 1:
+	default:
+		again = "Make new ones at " + app + " and paste them here."
+	}
+	return setup.Refused(app+" did not accept "+words.And(keys)+".", setup.Warning{Action: again, ActionURL: c.keyPage(agent, read)})
+}
+
+// keyPage is where a person makes what agent signs in with: the page that its form's steps
+// link. It is "" where they link several, since nothing says which of them is the key's, and
+// where the address takes an answer that the form has yet to put there ([Connection.wording]).
+func (c *Connection) keyPage(agent string, read Lookup) string {
+	page := ""
+	for _, step := range c.Steps(agent, read) {
+		for _, link := range step.Text.URLs() {
+			if page != "" && link != page || strings.Contains(link, "{") {
+				return ""
+			}
+			page = link
+		}
+	}
+	return page
 }

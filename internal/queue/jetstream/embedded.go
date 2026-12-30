@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -107,13 +108,14 @@ const (
 )
 
 // readiness bounds the wait for the fleet to serve this broker: its length,
-// its re-check interval, one question's reply and how long it looks for a
-// member it could do without. The zero value is production
+// its re-check interval, one question's reply, how long it looks for a
+// member it could do without, and how long for the metadata group to count
+// this one ([countedWithin]). The zero value is production
 // ([embeddedServer.readiness]); it is a value so a case can reach the branch
 // that names what to fix, which only the whole sixty-second wait running out
 // takes.
 type readiness struct {
-	timeout, poll, ask, grace time.Duration
+	timeout, poll, ask, grace, counted time.Duration
 }
 
 // embeddedServer is a nats-server running inside this process. Solo and fleet
@@ -158,6 +160,9 @@ type embeddedServer struct {
 	// ready bounds the waits for the fleet to serve this broker; set only by
 	// this package's tests, zero is production ([readiness]).
 	ready readiness
+	// asksCounted is whether this server's start has waited for the metadata group to
+	// count it ([embeddedServer.awaitCounted]), which is done once and not by each client.
+	asksCounted *atomic.Bool
 	// tunnel is a leaf's way to the members, whose upstream socket its meter
 	// reads ([tunnel], [LinkMeter]); nil on a member. Started before the
 	// server and closed after it.
@@ -177,6 +182,8 @@ type embeddedServer struct {
 	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
+	// removed is whether the others took this member out of their group while it ran ([embeddedServer.takenOut]). Nil on a guest.
+	removed *atomic.Bool
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -220,7 +227,7 @@ func (e *embeddedServer) readiness() readiness {
 		return e.ready
 	}
 	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk,
-		grace: lostMemberGrace}
+		grace: lostMemberGrace, counted: countedWithin}
 }
 
 // holdsStreams reports whether this process's broker is where its streams
@@ -915,21 +922,28 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 	return routes, nil
 }
 
-// prepareCopies has a cluster member's short copies emptied before its server starts
-// (internal/shortcopy), where the others hold all that they lack, and that server tell them
-// whether the last run on its store ended cleanly. A node that runs alone has nobody to ask.
-func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, clustered bool) {
-	if clustered {
-		clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
-			return JoinToAsk(ctx, cfg)
-		})
-		shortcopy.Begun(opts.Metadata, clean, time.Now())
-		return
+// beforeJoining is what a cluster member has to know of the others before its server starts: whether it may join
+// them ([askToJoin]), and which of its copies are short of what they hold, so that these are emptied
+// (internal/shortcopy). That server then tells them whether the last run on its store ended cleanly. A node that
+// runs alone has nobody to ask.
+func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, clustered bool) error {
+	if !clustered {
+		if err := shortcopy.Forget(opts.StoreDir); err != nil {
+			logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
+				"detail", "what this node's last run left about its copies can't be removed")
+		}
+		return nil
 	}
-	if err := shortcopy.Forget(opts.StoreDir); err != nil {
-		logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
-			"detail", "what this node's last run left about its copies can't be removed")
+	guest, err := askToJoin(ctx, cfg)
+	if err != nil {
+		return err
 	}
+	defer guest.Close()
+	clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+		return joinToAsk(ctx, cfg, guest)
+	})
+	shortcopy.Begun(opts.Metadata, clean, time.Now())
+	return nil
 }
 
 func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
@@ -1000,11 +1014,14 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A scratch store is this process's own, and a leaf has none.
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
-		// Before anything joins the fleet: prepareCopies already does, as a guest.
+		// Before anything joins the fleet: beforeJoining already does, as a guest.
 		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
-		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
+		if err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared()); err != nil {
+			dirLock.Release()
+			return nil, err
+		}
 	} else if scratch != "" {
 		shortcopy.Begun(opts.Metadata, true, time.Now()) // Its store is new.
 	}
@@ -1034,7 +1051,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// Before Start, or recovery and store failures log nowhere. Trace stays
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
-	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death), cfg.Debug, false, false)
+	removed := &atomic.Bool{}
+	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1101,7 +1119,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
-		auth: auth, tunnel: tun, pings: pings,
+		auth: auth, tunnel: tun, pings: pings, removed: removed, asksCounted: &atomic.Bool{},
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
@@ -1109,8 +1127,11 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e.said = storeOf(cfg, opts.StoreDir, metaGroup)
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
+		err = jsapi.ServeEveryAnswer(ns)
 	}
-	err = e.watchCopies(ctx)
+	if err == nil {
+		err = e.watchCopies(ctx)
+	}
 	if err == nil {
 		err = e.watchList(ctx)
 	}
@@ -1333,6 +1354,7 @@ func (l *listenerSpecs) bound(addr *net.TCPAddr) *listenerSpec {
 //     Asked every [clusterReadyAsk] through js, the path the creates will take.
 //   - Its copies led ([embeddedServer.held]): a start that gives a stream its majority
 //     back starts an election too, and a read that meets one ends the boot.
+//   - The metadata group counting it, under a bound of its own ([embeddedServer.awaitCounted]).
 func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.JetStream, replicas int) error {
 	if e == nil || !e.clustered {
 		return nil
@@ -1363,10 +1385,13 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
-	// A list no longer written stays so until the process ends, and a member that has one
-	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
-	// which doesn't tell.
+	// What ends the start, looked at on both sides of ready, which doesn't tell: A LIST NO
+	// LONGER WRITTEN stays so until the process ends, and a member that has one answers the
+	// fleet's asks with "no leader". ONE THAT WAS TAKEN OUT has heard of it once it is ready.
 	stopped := func() error {
+		if e.takenOut() {
+			return ErrTakenOut
+		}
 		if stop, is := stoppedwrites.ReadList(e.ns); is {
 			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
@@ -1378,7 +1403,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 			return err
 		}
 		if ready(false) {
-			return nil
+			return e.awaitCounted(ctx, stopped)
 		}
 		select {
 		case <-ctx.Done():
@@ -1392,7 +1417,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return err
 	}
 	if ready(true) {
-		return nil
+		return e.awaitCounted(ctx, stopped)
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an

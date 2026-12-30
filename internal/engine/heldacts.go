@@ -12,10 +12,10 @@ import (
 type heldActs struct{ engine *Engine }
 
 // DecisionAnswered is the newest decision a person gave asker among answers,
-// nil on a node with no tracker. A stale read: the call is held either way,
+// nil where the company does not use Worklet. A stale read: the call is held either way,
 // and what it names is for the approver to read.
 func (h heldActs) DecisionAnswered(ctx context.Context, answers []string, asker string) (*sandbox.HeldAct, error) {
-	tracker := h.engine.Tracker()
+	tracker, _ := h.engine.usedTracker()
 	if tracker == nil {
 		return nil, nil
 	}

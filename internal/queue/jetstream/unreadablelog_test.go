@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -54,8 +56,12 @@ func TestALogsUnreadableRecordIsNotAbsent(t *testing.T) {
 	stop()
 	_, log, _ = logIn(t, dir, probeDomain())
 	mend := brokertest.Unopenable(t, dir, probeDomain().Name)
-	if seq, found, err := log.newest(t.Context(), subject); err != nil || found {
-		t.Fatalf("one read of the record = %d, %v, %v: the case's fault is not there", seq, found, err)
+	stored, err := log.js.Stream(t.Context(), probeDomain().Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := stored.GetLastMsgForSubject(t.Context(), subject); !errors.Is(err, jetstream.ErrMsgNotFound) {
+		t.Fatalf("one read of the record = %+v, %v: the case's fault is not there", msg, err)
 	}
 	if seq, found, err := log.LastSeq(t.Context(), subject); !errors.Is(err, jsapi.ErrUnread) || found {
 		t.Errorf("LastSeq of a record the server cannot read = %d, %v, %v; want ErrUnread", seq, found, err)

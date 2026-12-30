@@ -16,16 +16,33 @@ import type {
   IntegrationTool,
   IntegrationToolState,
   ReconcileFinding,
+  ReconcileStatus,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { FindingSubjects } from "./catalogue.tsx";
-import { CATALOG } from "./entries.ts";
-import { STORIES, deriveTool, type ToolInputs } from "./model.ts";
+import {
+  disconnectLabel,
+  FindingSubjects,
+  HELD_BY_A_FAULT,
+  stuckDisconnecting,
+} from "./catalogue.tsx";
+import { CATALOG, type Entry } from "./entries.ts";
+import { BUCKET_WORDS, STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
 
 afterEach(cleanup);
 
-const entry = (key: string) => CATALOG.find((e) => e.key === key)!;
+/** A tool of several surfaces, in the engine's grouping: where its accounts are made, then its two products. */
+const acme: Entry = {
+  key: "acme",
+  name: "Acme",
+  description: "Customers and pages.",
+  vendor: "ssh",
+  surfaces: [
+    { key: "acme", name: "Organization" },
+    { key: "acme_crm", name: "Acme CRM" },
+    { key: "acme_wiki", name: "Acme Wiki" },
+  ],
+};
 
 function rowsOf(...rows: IntegrationRow[]): Map<string, IntegrationRow> {
   return new Map(rows.map((r) => [r.key, r]));
@@ -75,20 +92,25 @@ test("every app in the catalogue says what agents do there and how each gets in"
     expect(story!.does.length, key).toBeGreaterThan(0);
     expect(story!.identity, key).not.toBe("");
   }
-  expect(deriveTool(entry("ssh"), inputs({})).story).toBe(STORIES.ssh);
+  expect(
+    deriveTool(
+      CATALOG.find((e) => e.key === "ssh")!,
+      inputs({}),
+    ).story,
+  ).toBe(STORIES.ssh);
 });
 
 // A WORKING TOOL RAISES NOTHING. Two surfaces at ready, the roll-up connected:
 // a page that found something to say here would be reporting the weather.
 test("a working tool raises no issue and reads as connected", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf(
-        { key: "jira", configured: true, inbound: 4, reconcile: { phase: "ready" } },
-        { key: "confluence", configured: true, inbound: 1, reconcile: { phase: "ready" } },
+        { key: "acme_crm", configured: true, inbound: 4, reconcile: { phase: "ready" } },
+        { key: "acme_wiki", configured: true, inbound: 1, reconcile: { phase: "ready" } },
       ),
-      rollups: rolled("atlassian", "connected", "Connected"),
+      rollups: rolled("acme", "connected", "Connected"),
     }),
   );
   expect(tool.issues).toEqual([]);
@@ -102,34 +124,45 @@ test("a working tool raises no issue and reads as connected", () => {
 // issue list is empty.
 test("a surface's own fault is an issue naming the surface", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf(
-        { key: "jira", configured: true, reconcile: { phase: "ready" } },
+        { key: "acme_crm", configured: true, reconcile: { phase: "ready" } },
         {
-          key: "confluence",
+          key: "acme_wiki",
           configured: true,
           secret_usable: false,
           reconcile: { phase: "degraded", detail: "the webhook secret did not resolve" },
         },
       ),
-      rollups: rolled("atlassian", "attention", "Action required"),
+      rollups: rolled("acme", "attention", "Action required"),
     }),
   );
   expect(tool.issues.map((i) => [i.surface, i.tone, i.owner, i.fix?.intent])).toEqual([
-    ["Confluence", "danger", "you", "continue"],
+    ["Acme Wiki", "danger", "you", "continue"],
   ]);
-  expect(tool.issues[0]!.problem).toMatch(/^A secret Confluence needs is not set/);
+  expect(tool.issues[0]!.problem).toMatch(/^A secret Acme Wiki needs is not set/);
   expect(tool.bucket).toBe("attention");
+});
+
+// THE ENGINE'S WORD THAT A PERSON HAS TO ACT STANDS with no reason beside it: the sidebar
+// counts the app. Mutation: call it "Setting up", which asks nobody.
+test("an app the engine says waits for a person says so without a reason too", () => {
+  const rows = rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "degraded" } });
+  const as = (state: IntegrationToolState) =>
+    deriveTool(acme, inputs({ rows, rollups: rolled("acme", state, "Action needed") }));
+  expect(as("attention").issues).toEqual([]);
+  expect(as("attention").bucket).toBe("attention");
+  expect(as("not_connected").bucket).toBe("working");
 });
 
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
 test("a fault the loop already raised is said once, in the loop's words", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         secret_usable: false,
         reconcile: {
@@ -149,10 +182,10 @@ test("a fault the loop already raised is said once, in the loop's words", () => 
 // setting moves whether this engine routes an app's deliveries.
 test("a moved address says what to do, and a delivery that reaches nobody is said", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         endpoint_current: false,
         routes: false,
@@ -162,11 +195,11 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   );
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
-      "Jira delivers to an old address, so its deliveries are lost.",
-      "Set the address at Jira to the engine's, at the foot of the list.",
+      "Acme CRM delivers to an old address, so its deliveries are lost.",
+      "Set the address at Acme CRM to the engine's, at the foot of the list.",
       undefined,
     ],
-    ["Jira deliveries arrive but reach no agent.", undefined, undefined],
+    ["Acme CRM deliveries arrive but reach no agent.", undefined, undefined],
   ]);
 });
 
@@ -174,17 +207,179 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
 // the next move is the loop's own retry.
 test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
-        reconcile: { phase: "degraded", last_error: "the Jira API timed out" },
+        reconcile: { phase: "degraded", last_error: "the Acme CRM API timed out" },
       }),
     }),
   );
   expect(tool.issues.map((i) => [i.problem, i.owner])).toEqual([
-    ["The last check of Jira failed: the Jira API timed out.", "crewlet"],
+    ["The last check of Acme CRM failed: the Acme CRM API timed out.", "crewlet"],
+  ]);
+});
+
+// WHERE THE ENGINE KNOWS WHAT THE FAULT COMES TO, that is the problem, and the fault its
+// detail. Mutation: say the fault, a request's whole line, as the problem.
+test("a fault the engine has words for is said in them, word for word beside", () => {
+  const last_error = 'Get "https://acme.example.com/me": dial tcp: connection refused';
+  const last_problem = "Acme CRM could not be reached: the connection was refused or timed out.";
+  const tool = deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({
+        key: "acme_crm",
+        configured: true,
+        reconcile: { phase: "activating", last_error, last_problem },
+      }),
+    }),
+  );
+  expect(tool.issues.map((i) => [i.problem, i.said, i.owner])).toEqual([
+    [last_problem, last_error, "crewlet"],
+  ]);
+});
+
+// WHAT HOLDS A DISCONNECT IS SAID IN THOSE WORDS TOO, in the question as on the page, and
+// without them as no more than is known: no check failed, and the engine's own line is a
+// detail. Mutation: hand the question the fault.
+test("a held disconnect is told in a person's words", () => {
+  const last_error = "engine: acme_crm teardown: read the ledger: it is away";
+  const last_problem =
+    "Acme CRM's webhook is still there: Acme CRM refused the key. Enter a new one, then disconnect again.";
+  for (const [reconcile, problem, asked] of [
+    [{ last_error, last_problem }, last_problem, last_problem],
+    [{ last_error }, "Disconnecting Acme CRM hasn’t finished yet.", HELD_BY_A_FAULT],
+  ] as const) {
+    const rows = rowsOf({
+      key: "acme_crm",
+      configured: true,
+      reconcile: {
+        phase: "disconnecting",
+        disconnecting: true,
+        teardown_held_by: "vendor",
+        ...reconcile,
+      },
+    });
+    expect(deriveTool(acme, inputs({ rows })).issues.map((i) => [i.problem, i.said])).toEqual([
+      [problem, last_error],
+    ]);
+    expect(stuckDisconnecting(acme, rows)).toBe(asked);
+  }
+});
+
+// THE DISCONNECT ASKS A PERSON TO WAIT until the app no longer shows Disconnecting, so
+// the app shows it, whatever else was still open there. Mutation: call it "Setting up".
+test("an app being taken away says so, unless the settings hold it", () => {
+  const standsAs = (over: Partial<ReconcileStatus>) =>
+    BUCKET_WORDS[
+      deriveTool(
+        acme,
+        inputs({
+          rows: rowsOf(
+            { key: "acme_crm", configured: true, reconcile: { phase: "activating", ...over } },
+            { key: "acme_wiki", configured: true, reconcile: { phase: "ready" } },
+          ),
+        }),
+      ).bucket
+    ].label;
+  expect(standsAs({ disconnecting: true })).toBe("Disconnecting");
+  expect(standsAs({ disconnecting: true, last_error: "401", teardown_held_by: "vendor" })).toBe(
+    "Disconnecting",
+  );
+  expect(
+    standsAs({ disconnecting: true, last_error: "refused", teardown_held_by: "settings" }),
+  ).toBe("Needs attention");
+});
+
+// A DISCONNECT UNDER WAY ISN'T ASKED FOR AGAIN, and one that is held keeps its way out.
+// Mutation: leave the button whatever the app is doing, or take it from a held one.
+test("the button to disconnect goes with what the disconnect is doing", () => {
+  const going = { phase: "disconnecting", disconnecting: true };
+  const label = (crm: ReconcileStatus, ...others: IntegrationRow[]) =>
+    disconnectLabel(acme, rowsOf({ key: "acme_crm", configured: true, reconcile: crm }, ...others));
+  expect(label({ phase: "ready" })).toBe("Disconnect");
+  expect(label(going)).toBe("");
+  expect(label({ ...going, last_error: "401", teardown_held_by: "vendor" })).toBe(
+    "Disconnect anyway",
+  );
+  expect(label({ ...going, last_error: "refused", teardown_held_by: "settings" })).toBe(
+    "Disconnect again",
+  );
+  const wiki = { key: "acme_wiki", configured: true };
+  expect(label(going, { ...wiki, reconcile: { phase: "ready" } })).toBe("Disconnect");
+  expect(label(going, { ...wiki, reconcile: going })).toBe("");
+});
+
+// NOTHING IS BEING SET UP while an app gives no answer, on a first connection too. What a
+// person owes and a disconnect come before it. Mutation: call it "Setting up".
+test("an app that gives no answer can't be reached", () => {
+  const standsAs = (over: Partial<ReconcileStatus>, row: Partial<IntegrationRow> = {}) =>
+    BUCKET_WORDS[
+      deriveTool(
+        acme,
+        inputs({
+          rows: rowsOf({
+            key: "acme_crm",
+            configured: true,
+            reconcile: { phase: "activating", last_error: "dial tcp", ...over },
+            ...row,
+          }),
+        }),
+      ).bucket
+    ].label;
+  expect(standsAs({ unreached: true })).toBe("Can't be reached");
+  expect(standsAs({ unreached: false })).toBe("Setting up");
+  expect(standsAs({ unreached: true, disconnecting: true })).toBe("Disconnecting");
+  expect(standsAs({ unreached: true }, { secret_usable: false })).toBe("Needs attention");
+});
+
+// A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
+// offers what a refused credential does, and the form knows which field it is. Mutation:
+// offer it for a refused credential alone.
+test("a finding about one key offers to replace that key", () => {
+  const config_path = "integrations.acme_crm.settings.read_key";
+  const found = (subject: string) => ({
+    kind: "grant_short",
+    phase: "degraded",
+    actor: "admin",
+    subject,
+    detail: "Acme CRM refused the read key",
+  });
+  const tool = deriveTool(
+    acme,
+    inputs({
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: [
+              {
+                field: "read_key",
+                label: "Read key",
+                kind: "secret",
+                config_path,
+                required: false,
+                present: true,
+              },
+            ],
+          }),
+        ],
+      ]),
+      rows: rowsOf({
+        key: "acme_crm",
+        configured: true,
+        reconcile: {
+          phase: "degraded",
+          findings: [found(config_path), found("integrations.acme_crm")],
+        },
+      }),
+    }),
+  );
+  expect(tool.issues.map((i) => [i.fix?.intent, i.keyAt])).toEqual([
+    ["rotate", config_path],
+    [undefined, undefined],
   ]);
 });
 
@@ -192,19 +387,19 @@ test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
 // operator owns with no address carries no place to go.
 test("a finding with an address at the app links there by the app's name", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
           actor: "admin",
           findings: [
             {
-              kind: "grant_pending",
+              kind: "approval_required",
               detail: "the app is waiting on a site admin",
-              action_url: "https://acme.atlassian.net/admin",
+              action_url: "https://acme.example.com/admin",
               phase: "awaiting_admin",
             },
             {
@@ -217,10 +412,7 @@ test("a finding with an address at the app links there by the app's name", () =>
       }),
     }),
   );
-  expect(tool.issues.map((i) => i.external)).toEqual([
-    { label: "Fix on Atlassian", href: "https://acme.atlassian.net/admin" },
-    undefined,
-  ]);
+  expect(tool.issues.map((i) => i.external)).toEqual(["https://acme.example.com/admin", undefined]);
 });
 
 // AN ADVISORY IS SAID AND NEVER RAISED: it leaves the agent ready and the
@@ -230,10 +422,14 @@ test("an advisory is a note, and a finding this build does not know un-readies i
   const seat: SetupSeatState = { handle: "cto", name: "CTO", requirements: [], satisfied: true };
   const at = (findings: ReconcileFinding[]) =>
     deriveTool(
-      entry("atlassian"),
+      acme,
       inputs({
-        rows: rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready", findings } }),
-        setup: new Map([["jira", listing("jira", { seats: [seat] })]]),
+        rows: rowsOf({
+          key: "acme_crm",
+          configured: true,
+          reconcile: { phase: "ready", findings },
+        }),
+        setup: new Map([["acme_crm", listing("acme_crm", { seats: [seat] })]]),
         seatOf: (h) =>
           h === "cto" ? { name: "CTO", kind: "agent", avatar: undefined } : undefined,
       }),
@@ -257,15 +453,15 @@ test("an advisory is a note, and a finding this build does not know un-readies i
 test("an agent is listed once however many surfaces report it", () => {
   const seat: SetupSeatState = { handle: "ana", name: "Ana", requirements: [], satisfied: true };
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf(
-        { key: "jira", configured: true, reconcile: { phase: "ready" } },
-        { key: "confluence", configured: true, reconcile: { phase: "ready" } },
+        { key: "acme_crm", configured: true, reconcile: { phase: "ready" } },
+        { key: "acme_wiki", configured: true, reconcile: { phase: "ready" } },
       ),
       setup: new Map([
-        ["jira", listing("jira", { seats: [seat] })],
-        ["confluence", listing("confluence", { seats: [seat] })],
+        ["acme_crm", listing("acme_crm", { seats: [seat] })],
+        ["acme_wiki", listing("acme_wiki", { seats: [seat] })],
       ]),
     }),
   );
@@ -276,24 +472,21 @@ test("an agent is listed once however many surfaces report it", () => {
 // the node could not read its event log.
 test("a tool's deliveries sum its surfaces once each, and only where counted", () => {
   const rows = rowsOf(
-    { key: "jira", configured: true, inbound: 4 },
-    { key: "confluence", configured: true, inbound: 2 },
-    { key: "forge", configured: true, inbound: 1 },
+    { key: "acme_crm", configured: true, inbound: 4 },
+    { key: "acme_wiki", configured: true, inbound: 2 },
   );
-  expect(deriveTool(entry("atlassian"), inputs({ rows })).delivered).toBe(7);
-  expect(deriveTool(entry("atlassian"), inputs({ rows, trafficKnown: false })).delivered).toBe(
-    null,
-  );
+  expect(deriveTool(acme, inputs({ rows })).delivered).toBe(6);
+  expect(deriveTool(acme, inputs({ rows, trafficKnown: false })).delivered).toBe(null);
 });
 
 // --- laying an issue out ----------------------------------------------------- //
 
 const issueTool = () =>
   deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -302,15 +495,15 @@ const issueTool = () =>
             {
               kind: "approval_required",
               subject: "agents without an account",
-              detail: "4 agents have no Atlassian account of their own",
-              remedy: "Free a seat on the Jira licence for each.",
+              detail: "4 agents have no account of their own",
+              remedy: "Free a seat on the CRM licence for each.",
               subjects: ["sre-lead", "cs-lead", "swe", "pm"],
               phase: "awaiting_admin",
             },
           ],
         },
       }),
-      setup: new Map([["jira", listing("jira")]]),
+      setup: new Map([["acme_crm", listing("acme_crm")]]),
     }),
   );
 
@@ -324,14 +517,14 @@ test("an issue lays out its problem, subjects and remedy apart", () => {
   const onFix = vi.fn();
   const { container } = render(<IssueRow tool={tool} issue={tool.issues[0]!} onFix={onFix} />);
   const problem = container.querySelector(".int-issue-problem")!;
-  expect(problem.textContent).toBe("4 agents have no Atlassian account of their own.");
+  expect(problem.textContent).toBe("4 agents have no account of their own.");
   const subjects = screen.getByRole("list", { name: "what this is about, 4" });
   expect(
     within(subjects)
       .getAllByRole("listitem")
       .map((li) => li.textContent),
   ).toEqual(["sre-lead", "cs-lead", "swe", "pm"]);
-  expect(screen.getByText("Free a seat on the Jira licence for each.")).toBeTruthy();
+  expect(screen.getByText("Free a seat on the CRM licence for each.")).toBeTruthy();
   expect(screen.getByText("Waiting on you")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -340,10 +533,10 @@ test("an issue lays out its problem, subjects and remedy apart", () => {
 // its reason, where the form behind it cannot open.
 test("an issue a control here answers offers it, and holds it where the form cannot open", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         reconcile: {
           phase: "unconfigured",
@@ -351,14 +544,14 @@ test("an issue a control here answers offers it, and holds it where the form can
           findings: [
             {
               kind: "credential_rejected",
-              subject: "integrations.atlassian.api_key",
-              detail: "Atlassian refused the API key",
+              subject: "integrations.acme.api_key",
+              detail: "Acme refused the API key",
               phase: "unconfigured",
             },
           ],
         },
       }),
-      setup: new Map([["jira", listing("jira")]]),
+      setup: new Map([["acme_crm", listing("acme_crm")]]),
     }),
   );
   const onFix = vi.fn();
@@ -377,10 +570,10 @@ test("an issue a control here answers offers it, and holds it where the form can
 // its own, whatever the vendor.
 test("an agent's own wait is marked as its row's, with no control of its own", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -389,15 +582,15 @@ test("an agent's own wait is marked as its row's, with no control of its own", (
             {
               kind: "approval_required",
               subject: "sre",
-              detail: "Give SRE's account a seat on the Jira licence",
-              action_url: "https://admin.atlassian.com/acme",
+              detail: "Give SRE's account a seat on the CRM licence",
+              action_url: "https://admin.example.com/acme",
               phase: "awaiting_admin",
               seat: true,
             },
           ],
         },
       }),
-      setup: new Map([["jira", listing("jira")]]),
+      setup: new Map([["acme_crm", listing("acme_crm")]]),
     }),
   );
   expect(tool.issues).toHaveLength(1);
@@ -412,25 +605,20 @@ test("an issue listed across apps names its app and links to its page", () => {
   const tool = issueTool();
   render(
     <Router>
-      <IssueRow
-        tool={tool}
-        issue={tool.issues[0]!}
-        showTool
-        go="#/company/integrations/atlassian"
-      />
+      <IssueRow tool={tool} issue={tool.issues[0]!} showTool go="#/company/integrations/acme" />
     </Router>,
   );
-  // THE APP ONCE, under the sentence and never in it: a lead of "Atlassian: "
-  // ahead of a finding that named it read "Atlassian: Atlassian: ...".
+  // THE APP ONCE, under the sentence and never in it: a lead of "Acme: "
+  // ahead of a finding that named it read "Acme: Acme: ...".
   expect(document.querySelector(".int-issue-meta")?.textContent?.trim()).toBe(
-    "Waiting on you·Atlassian",
+    "Waiting on you·Acme",
   );
   expect(document.querySelector(".int-issue-problem")?.textContent).toBe(
-    "4 agents have no Atlassian account of their own.",
+    "4 agents have no account of their own.",
   );
   expect(document.querySelector(".int-issue-mark")).not.toBeNull();
-  expect(screen.getByRole("link", { name: "Open Atlassian" }).getAttribute("href")).toBe(
-    "#/company/integrations/atlassian",
+  expect(screen.getByRole("link", { name: "Open Acme" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme",
   );
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -439,10 +627,10 @@ test("an issue listed across apps names its app and links to its page", () => {
 // chart does not have as the subject the engine named.
 test("an issue names its agents as the chart does, and keeps the rest as said", () => {
   const tool = deriveTool(
-    entry("atlassian"),
+    acme,
     inputs({
       rows: rowsOf({
-        key: "jira",
+        key: "acme_crm",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -451,8 +639,8 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
             {
               kind: "approval_required",
               subjects: ["sre", "acme/infra"],
-              detail: "Give SRE's account a seat on the Jira licence",
-              action_url: "https://admin.atlassian.com/acme",
+              detail: "Give SRE's account a seat on the CRM licence",
+              action_url: "https://admin.example.com/acme",
               phase: "awaiting_admin",
             },
           ],
@@ -470,7 +658,7 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   ]);
   render(
     <Router>
-      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/atlassian" />
+      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/acme" />
     </Router>,
   );
   const agents = screen.getByRole("group", { name: "agents, 1" });
@@ -479,8 +667,8 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   const rest = screen.getByRole("list", { name: "what this is about, 1" });
   expect(rest.textContent).toBe("acme/infra");
   // THE BUTTON SAYS THE FIX, at the vendor where only the vendor takes it.
-  expect(screen.getByRole("link", { name: /Fix on Atlassian/ }).getAttribute("href")).toBe(
-    "https://admin.atlassian.com/acme",
+  expect(screen.getByRole("link", { name: /Fix on Acme/ }).getAttribute("href")).toBe(
+    "https://admin.example.com/acme",
   );
 });
 

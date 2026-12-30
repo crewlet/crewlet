@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/backup"
@@ -52,7 +51,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -117,10 +115,6 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google Cloud
-	// accounts, one per account and scope set, in memory only. See
-	// googlecloudtoken.go.
-	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).
 	issuers []seatIssuer
@@ -531,6 +525,8 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// filesSigned is what [Engine.signedUntil] stamped last.
+	filesSigned atomic.Pointer[signedStamp]
 	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
 	// the node keeps for one ([Engine.roomForQuestion]).
 	questionOnLine atomic.Bool
@@ -786,8 +782,8 @@ type Engine struct {
 	// reading. Monotonic like core.
 	native atomic.Pointer[native]
 
-	// remote is native on a node holding no data: which halves its seats'
-	// tools reach through the router. At most one of the two is set, on the
+	// remote is native on a node holding no data, whose seats' tools reach every
+	// service through the router. At most one of the two is set, on the
 	// same terms (remote.go).
 	remote atomic.Pointer[remoteNative]
 
@@ -1039,11 +1035,6 @@ type Engine struct {
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
 
-	// cloudIDs reads the cloud id of a Cloud site the company names by url,
-	// once per process, for the Forge route, the passes and setup. The
-	// integrations answer reads the passes' shared findings instead.
-	cloudIDs *atlassian.CloudIDs
-
 	// maintenance is the retention sweep for the short-horizon tables. On the
 	// engine like the sandbox machinery: a loop this process runs, which an
 	// apply would churn for nothing new to sweep.
@@ -1088,11 +1079,6 @@ type Engine struct {
 	// roster, every irreversible judgement against the active revision, and
 	// this node's lag). An apply is handed a document, not an epoch.
 	reconciler atomic.Pointer[Reconciler]
-
-	// rewired remembers what the last seat-identity retry resolved on each
-	// surface, so recovery is logged on the transition, not every pass
-	// ([rewireLog]).
-	rewired rewireLog
 
 	// retention is the state log's trim: the fleet singleton that decides how
 	// far each domain's log may be purged and publishes what it concluded. On
@@ -1192,6 +1178,10 @@ type Engine struct {
 	// alarms go by of it, there from the start.
 	fleetSettings       *fleetSettingsDuty
 	fleetSettingsRaised fleetSettingsRaises
+
+	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
+	// duty ([Engine.startNodeRemovals]).
+	nodeRemovals *nodeRemovalsDuty
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -1312,7 +1302,7 @@ type Engine struct {
 	intakes intakeMemo
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat
-	// writer ([Engine.chatHalves]).
+	// writer ([Engine.chatUsedOrNot]).
 	receipts receiptTaker
 	// codeSearchWire is this node's code search scatter envelopes, both
 	// halves, and codeSearchLocal the answerer its own searches go to where it
@@ -1989,10 +1979,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 
+	if backends.measured != nil {
+		backends.measured.Store(fleetTime)
+	}
 	e := &Engine{
 		fleetTime: fleetTime,
 		mint:      mint,
-		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
 		refusals:  newRefusalLatch(),
@@ -2146,11 +2138,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// engine's registries when a catalogue changes; before equip, which starts
 	// the company's shared servers on it.
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
-	// A token Google refused is held on the restart schedule the seats' tool
-	// servers retry that refusal on, before anything reads a seat's token:
-	// every reader of one account meets the held refusal within the wait
-	// instead of asking Google again ([googleauth.SeatIssuer]).
-	e.googleIssuer.RetryWait = e.seatRetryDelay
 
 	// The view of the fleet's data nodes, built before the router that asks it
 	// on every request. Building lists nothing: it runs once the boot's failure
@@ -2368,7 +2355,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
+	if err := e.startObjects(ctx, opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 	if opts.programs != nil {
@@ -2689,6 +2676,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// loop, as a forgotten publisher breaks the exclusion; it is the LAST thing
 	// in the constructor, so a later loop cannot start by accident.
 	if !e.mode.Publishes() {
+		// WHAT IT IS, IT SAYS IN EVERY MODE, beside its presence: whoever takes a
+		// server out, keeps fewer copies of the logs or moves the files waits for
+		// each node that runs to say so.
+		e.startStatusRecords(ctx)
 		log.InfoContext(ctx, "maintenance_mode_started",
 			"mode", e.mode, "node", nodeID, "incarnation", e.incarnation,
 			"detail", "the broker and the coordination estate are up and no "+
@@ -2798,6 +2789,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startCopyRefills(ctx)
 	// And what the whole fleet has one value of, whose holder writes its record.
 	e.startFleetSettings(ctx)
+	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
+	e.startNodeRemovals(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -2822,14 +2815,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// service consumes: started after, changes committed in between would reach
 	// the record and wake nobody.
 	e.startNativeFeeds(ctx)
-	// Before notifications too: the Confluence parser hands it every page change
-	// it hears ([Engine.startSkillSync]).
+	// Before notifications too, which hand it every page change they hear
+	// ([Engine.startSkillSync]).
 	e.startSkillSync(ctx)
 	if err := e.startNotifications(ctx, e.Company()); err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
 	}
-	// The source after them, because the Confluence source is read off the
-	// wiring startNotifications just built. This is the boot walk; an apply
+	// The source after them, because a connected knowledge base's source is read
+	// off the wiring startNotifications just built. This is the boot walk; an apply
 	// calls the same for every later epoch.
 	e.reconcileSkills(e.Company())
 
@@ -3551,6 +3544,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
 	e.stopFleetSettings()
+	e.stopNodeRemovals()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache
@@ -3765,6 +3759,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	// store a copy reads and whose broker a snapshot counts the fleet over and a
 	// backup lets its trim hold go on.
 	e.waitCopies(ctx)
+	// Once nothing reads or writes a file any more, as a backup's copy does.
+	e.stopFollowingObjects()
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}
@@ -4266,6 +4262,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	return res, err
 }
 
+// halfOf is ctx with half of the time that it has left, and as it is where it has no deadline.
+func halfOf(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, set := ctx.Deadline()
+	if !set {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/2)
+}
+
 // nodeStatus is what this node advertises about itself on every heartbeat:
 // the live core its presence carries. Its MCP, model and runner rows and what
 // it runs on ride its status record instead ([Engine.statusRecordRows]). Read
@@ -4290,19 +4295,31 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// only), so an operator asking why a fresh node holds no seats sees the
 	// answer in the fleet view. Not a readiness signal
 	// ([coord.NodeStatus.AppliersReady]).
-	for _, loop := range e.StateLogStatus(ctx) {
+	//
+	// IN HALF THE BUDGET: a log that has no leader answers nothing until then, and may
+	// not take the rest of what this node says of itself with it.
+	reading, cancel := halfOf(ctx)
+	defer cancel()
+	told := false
+	for _, loop := range e.StateLogStatus(reading) {
 		status.AppliersTotal++
 		if loop.Ready {
 			status.AppliersReady++
 		}
+		told = told || !loop.Unread
 	}
-	// A domain read the budget cut short counts as not ready, so a count taken
-	// past the deadline understates a healthy node and cannot say which rows the
-	// deadline reached. Checked once the reads are done: it may refuse a count
-	// that finished right at the deadline and never publishes one that did not.
-	if err := ctx.Err(); err != nil {
+	// A domain read that was cut short counts as not ready. Beside one that was read,
+	// READY OR NOT, that is so: the broker answers, and that log can't tell. With none
+	// read it would understate a healthy node, whose broker is slow. Checked once the
+	// reads are done: it may refuse a count that finished right at the deadline and
+	// never publishes one that did not.
+	cut := ctx.Err()
+	if cut == nil && !told {
+		cut = reading.Err()
+	}
+	if cut != nil {
 		return coord.NodeStatus{}, fmt.Errorf("node status: the beat's budget ended "+
-			"while the replication positions were being read: %w", err)
+			"while the replication positions were being read: %w", cut)
 	}
 	// What is firing here, off the tracker the health envelope reads
 	// ([Engine.Alarms]): the evaluation the gauge and alarm log lines were fed,

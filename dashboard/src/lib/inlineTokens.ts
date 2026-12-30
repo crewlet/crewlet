@@ -112,22 +112,21 @@
 import { safeHref } from "@crewlethq/ui";
 import { CHANNEL_NAME_PATTERN } from "~/contract/chat.ts";
 import { MAX_LOGIN, SEAT_HANDLE } from "~/contract/identity.ts";
-import type { LinkHost, LinkHostKind } from "~/contract/integrations.ts";
+import type { LinkHost } from "~/contract/integrations.ts";
 import { REPO_NAME, REPO_NAME_MAX_BYTES } from "~/contract/code.ts";
 import type { NamedRef } from "~/protocol/index.ts";
-import { addressOf, segments, under } from "./addressPath.ts";
+import { addressOf, under } from "./addressPath.ts";
 import {
   codeHostOwners,
   codeHosts,
   drawnPage,
   pageAt,
-  PUBLIC_HOSTS,
+  standsBelow,
   type LinkedApp,
   type ReferenceSign,
 } from "./codeHosts.ts";
-import { appRecord } from "./appRecords.ts";
+import { appAt, appRecord } from "./appRecords.ts";
 import { overlapsAny, writtenOutSpans } from "./writtenOut.ts";
-import { linkSegment } from "./segment.ts";
 
 /** One token of a run, as [at, end) and what it is. */
 export type InlineToken =
@@ -556,7 +555,7 @@ function settle(found: InlineToken[]): InlineToken[] {
  *    it checked, to a place that is the company's: a key to its work item, a
  *    handle to its seat, a room's name to its room, a reference, a commit or
  *    a repository to the code host the company configured, and an address on
- *    a host the company configured (a code host, Jira, Confluence) REBUILT
+ *    a host the company configured REBUILT
  *    from what it is ([LinkDescription.canonical]), with nothing else the
  *    written address carried. Every other address, an app
  *    route a writer spelled among them, is drawn inert: its words, then the
@@ -646,66 +645,26 @@ function shortAddress(url: URL): string {
   return shown.length > ADDRESS_LABEL_MAX ? `${shown.slice(0, ADDRESS_LABEL_MAX - 1)}…` : shown;
 }
 
-/** A path segment an address is rebuilt from: letters, digits, `.`, `_`, `~` and `-`. */
-const SEGMENT = /^[A-Za-z0-9~_.-]+$/u;
-
-/** Where an address is under an app's hosts: its segments, and the company's host it is under. */
-interface Under {
-  parts: string[];
-  /** The configured host it is under, or null under the app's own domain alone. */
-  own: LinkHost | null;
-}
-
-/** Where `url` is under a host the company configured for an app (`link_hosts`, with its path prefix). */
-function underApp(url: URL, hosts: readonly LinkHost[], kind: LinkHostKind): Under | null {
-  for (const host of hosts) {
-    if (host.kind !== kind) continue;
-    const parts = under(url, host.url);
-    if (parts !== null) return { parts, own: host };
-  }
-  return null;
-}
-
-/**
- * An address on the company's own `base`, rebuilt from `parts`, each checked
- * against [SEGMENT] and encoded, or null where there is no base or a part is
- * not one an address is rebuilt from.
- */
-function rebuilt(base: string | null, parts: readonly string[]): string | null {
-  if (base === null || !parts.every((p) => SEGMENT.test(p))) return null;
-  const path = segmentsOf(parts);
-  return path === null ? null : safeHref(`${base}/${path}`);
-}
-
-/**
- * `parts` as the path of a link, each one segment ([linkSegment]), or null
- * where one cannot be: a title or a name of dots alone is drawn as words,
- * never as an address that goes to the page above.
- */
-function segmentsOf(parts: readonly string[]): string | null {
-  const segments = parts.map(linkSegment);
-  return segments.every((s) => s !== null) ? segments.join("/") : null;
-}
-
-/** A host at a domain or under it, on a dot: `acme.slack.com` is Slack's, `slack.com.evil.test` is not. */
-function atDomain(host: string, domain: string): boolean {
-  const h = host.toLowerCase();
-  return h === domain || h.endsWith(`.${domain}`);
-}
-
 /** An address that names nothing we read: its host and path, after its app's mark. */
 function hostAndPath(app: LinkedApp | null, url: URL): LinkDescription {
   return { app, label: shortAddress(url), code: false, canonical: null, place: null };
 }
 
 /**
- * A page of a code host's, the company's own before the public ones: the
- * reference it is, linked where the repository is the company's
- * (`lib/codeHosts.ts`), and its host and path where it is any other page there.
+ * A page of one of the company's code hosts: the reference it is, linked where
+ * the repository is the company's (`lib/codeHosts.ts`), and its host and path
+ * where it is any other page there, or one of an app that stands below the code
+ * host ([standsBelow]).
  */
 function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | null {
-  const all = [...codeHosts(hosts), ...PUBLIC_HOSTS];
-  for (const host of all) {
+  const company = hosts.flatMap((row) =>
+    codeHosts([row]).map((host) => {
+      const others = hosts.filter((h) => h !== row);
+      return { host, below: standsBelow(url, host.url, others, host.owners) };
+    }),
+  );
+  const own = company.flatMap(({ host, below }) => (below === null ? [host] : []));
+  for (const host of own) {
     const page = pageAt(host, url);
     if (page === null) continue;
     const { label, href, sign } = drawnPage(host, page);
@@ -717,102 +676,10 @@ function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | n
       place: { path: page.path.toLowerCase(), number: sign === "#" ? page.id : null },
     };
   }
-  const at = all.find((host) => under(url, host.url) !== null);
-  return at === undefined ? null : hostAndPath(at.app, url);
-}
-
-const SLACK: LinkedApp = { name: "Slack", vendor: "slack" };
-
-/** One of the apps on an Atlassian site, or the site itself. */
-const atlassian = (name: "Jira" | "Confluence" | "Atlassian"): LinkedApp => ({
-  name,
-  vendor: "atlassian",
-});
-
-/**
- * A Slack address: what it is in the workspace it names. NEVER REBUILT: a
- * workspace is a subdomain anybody can register, so no Slack address is the
- * company's own by its host.
- */
-function describeSlack(url: URL): LinkDescription {
-  const team = url.hostname.split(".")[0] ?? "";
-  const parts = segments(url.pathname);
-  if (parts[0] === "archives" && parts[1] && team !== "app") {
-    const what = parts[2]?.startsWith("p") ? "Message" : "Channel";
-    const label = `${what} in ${team}`;
-    return { app: SLACK, label, code: false, canonical: null, place: null };
-  }
-  return hostAndPath(SLACK, url);
-}
-
-/**
- * A label on a site anybody can open, with the site said after it.
- *
- * A TENANT IS NOBODY'S IN PARTICULAR: anyone can register `*.atlassian.net`,
- * so an issue key or a page title alone ("Sign in to GitHub") after the
- * Atlassian mark said whatever its author chose, about a site the company
- * never configured. Its host after the label says whose it is. A site the
- * company configured (`link_hosts`) is its own, and its labels stand alone.
- */
-function onTenant(label: string, tenant: string | null): string {
-  return tenant === null ? label : `${label} (${tenant})`;
-}
-
-function describeJira({ parts, own }: Under, url: URL): LinkDescription | null {
-  const at = parts.indexOf("browse");
-  const key = at < 0 ? undefined : parts[at + 1];
-  if (!key || !/^[A-Z][A-Z0-9]*-\d+$/.test(key)) return null;
-  return {
-    app: atlassian("Jira"),
-    label: onTenant(key, own === null ? url.host : null),
-    code: own !== null,
-    canonical: rebuilt(own?.url ?? null, ["browse", key]),
-    place: null,
-  };
-}
-
-/**
- * A Confluence page's parts, as its address is rebuilt from them:
- * `spaces/<KEY>/pages/<id>`, after Cloud's `wiki` where the site's base stops
- * above it (`lead`), or null for any other shape.
- *
- * NOTHING ELSE OF THE WRITTEN PATH: the title after the id is the writer's
- * words, and so is any segment before `spaces`, which a page never needs and
- * which could carry anything a writer chose to the company's own host.
- */
-function confluencePage(
-  parts: readonly string[],
-): { lead: string[]; key: string; id: string } | null {
-  const from = parts[0] === "wiki" ? 1 : 0;
-  const [spaces, key, pages, id] = parts.slice(from);
-  if (spaces !== "spaces" || pages !== "pages" || !key || !id) return null;
-  if (!/^~?[A-Za-z0-9]+$/u.test(key) || !/^\d+$/u.test(id)) return null;
-  return { lead: parts.slice(0, from), key, id };
-}
-
-/**
- * A Confluence address: a page by its space and id.
- *
- * NEVER BY ITS TITLE: the title in a page's address is the writer's words,
- * which the rebuilt address drops, and a label saying "Sign in to GitHub"
- * beside the Atlassian mark would say whatever its writer chose. The label
- * is what the address is rebuilt from, `DES page 123`.
- */
-function describeConfluence({ parts, own }: Under, url: URL): LinkDescription | null {
-  const page = confluencePage(parts);
-  if (page !== null) {
-    return {
-      app: atlassian("Confluence"),
-      label: onTenant(`${page.key} page ${page.id}`, own === null ? url.host : null),
-      code: false,
-      canonical: rebuilt(own?.url ?? null, [...page.lead, "spaces", page.key, "pages", page.id]),
-      place: null,
-    };
-  }
-  if (parts.includes("wiki") || parts.includes("spaces") || parts.includes("display")) {
-    return hostAndPath(atlassian("Confluence"), url);
-  }
-  return null;
+  const at = own.find((host) => under(url, host.url) !== null);
+  if (at !== undefined) return hostAndPath(at.app, url);
+  const app = company.find(({ below }) => below !== null)?.below?.app;
+  return app ? hostAndPath({ name: app.title, logo: app.logo }, url) : null;
 }
 
 /**
@@ -821,11 +688,10 @@ function describeConfluence({ parts, own }: Under, url: URL): LinkDescription | 
  * rebuilt as on the company's own host ([LinkDescription.canonical]).
  *
  * THE HOST DECIDES, never a label: a link reading "github.com/x" that goes
- * elsewhere is drawn as where it goes. A host is an app's when it is one the
- * company configured for it (`link_hosts`, with its path prefix), the app's
- * public host exactly, or a host under the app's own
- * domain on a dot boundary (`*.slack.com`, `*.atlassian.net`). Null for an
- * address that is not a safe web address at all.
+ * elsewhere is drawn as where it goes. It is an app's only where the company
+ * connected that app and is there (`link_hosts`, with its path prefix); any
+ * other is its host and path. Null for an address that is not a safe web
+ * address at all.
  */
 export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescription | null {
   const href = safeHref(raw);
@@ -833,7 +699,7 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   const url = addressOf(href);
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
 
-  // AN ITEM OR A PAGE BEFORE A CODE HOST, whose any other address is its host and
+  // AN ITEM, A PAGE OR A MESSAGE BEFORE A CODE HOST, whose any other address is its host and
   // path: one app may be both.
   const record = appRecord(url, hosts);
   if (record !== null) {
@@ -842,15 +708,7 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   }
   const code = describeCode(url, hosts);
   if (code !== null) return code;
-  if (atDomain(url.hostname, "slack.com")) return describeSlack(url);
-
-  const cloud = atDomain(url.hostname, "atlassian.net");
-  const tenant = (): Under | null => (cloud ? { parts: segments(url.pathname), own: null } : null);
-  const jira = underApp(url, hosts, "jira") ?? tenant();
-  const wiki = underApp(url, hosts, "confluence") ?? tenant();
-  const page = (jira && describeJira(jira, url)) ?? (wiki && describeConfluence(wiki, url));
-  if (page) return page;
-  return hostAndPath(jira !== null || wiki !== null ? atlassian("Atlassian") : null, url);
+  return hostAndPath(appAt(url, hosts), url);
 }
 
 /**

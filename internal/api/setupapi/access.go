@@ -89,11 +89,7 @@ type Access interface {
 	RecordGrants(ctx context.Context, kind integration.Kind, by iam.Actor, changes []seataccess.GrantChange)
 }
 
-// ErrAgentOff refuses an identity for an agent that is not on at the
-// integration.
-var ErrAgentOff = errors.New("setupapi: this agent is not on there")
-
-// ErrNoSuchAccessSeat refuses an identity for a handle that is no agent seat
+// ErrNoSuchAccessSeat refuses a trip for a handle that is no agent seat
 // of the company.
 var ErrNoSuchAccessSeat = errors.New("setupapi: no such agent seat")
 
@@ -123,6 +119,10 @@ type AccessSync struct {
 	// Handles are the seats the sync is for: the seats a save changed, or
 	// the one seat a person acted on. Empty is every seat of the kind.
 	Handles []string
+
+	// Company is the sync of a save that changed the company's own answers at a
+	// module: it syncs no seat, and is Then alone.
+	Company bool
 
 	// AfterSave is the sync a save starts: taken once this node runs the
 	// revision the save wrote, rather than at once, since the sync reads the
@@ -189,28 +189,21 @@ type accessCheck struct {
 // accessKind is the integration a request names, or the refusal answered.
 //
 // THE KINDS THAT MANAGE AN ACCOUNT PER AGENT ([seataccess.Kinds]), and no
-// other of the engine's own. Jira and Confluence are lanes of `atlassian`, whose
-// one account per agent both products grant, so the two are named there rather
-// than answered twice. Any other name may be a connected module's, which the
-// company's document says ([Service.accessQuery]).
+// other of the engine's own. Any other name may be a connected module's, which
+// the company's document says ([Service.accessQuery]).
 func accessKind(w http.ResponseWriter, r *http.Request) (integration.Kind, bool) {
 	kind := integration.Kind(strings.TrimSpace(r.PathValue("kind")))
 	if !kind.Valid() || slices.Contains(seataccess.Kinds(), kind) {
 		return kind, true
 	}
-	refuseSeatless(w, kind)
+	refuseSeatless(w)
 	return "", false
 }
 
 // refuseSeatless answers for a name that is no integration with an account per
 // agent.
-func refuseSeatless(w http.ResponseWriter, kind integration.Kind) {
-	detail := map[string]string{"hint": accessElsewhere}
-	if kind == integration.KindJira || kind == integration.KindConfluence {
-		detail["detail"] = "Jira and Confluence are set per agent on atlassian, " +
-			"whose one account per agent both products grant"
-	}
-	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, detail)
+func refuseSeatless(w http.ResponseWriter) {
+	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{"hint": accessElsewhere})
 }
 
 // seatPath is the seat handle and lane an access seat route's path names. EVERY
@@ -251,7 +244,7 @@ func (s *Service) accessQuery(w http.ResponseWriter, r *http.Request,
 	}
 	if !kind.Valid() {
 		if _, made := fc.company.Integrations.Connections[string(kind)]; !made {
-			refuseSeatless(w, kind)
+			refuseSeatless(w)
 			return AccessQuery{}, false
 		}
 		if _, read := fc.company.Connected(string(kind)); !read {
@@ -384,6 +377,9 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	q, ok := s.accessQuery(w, r, kind)
 	if !ok {
+		return
+	}
+	if !s.accessStays(w, r, q) {
 		return
 	}
 	draft, ok := readAccessDraft(w, r)
@@ -519,8 +515,7 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (atlassian for Jira and Confluence, google_cloud, " +
-	"ssh, and every connected module); connect one with POST " +
+	"account per agent (ssh, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
@@ -562,6 +557,11 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// WHAT TAKES AWAY IS DONE ALL THE SAME: an account removed by hand, for which the
+	// credential is gone with the integration, and all about an agent that left.
+	if action != seataccess.ActionRemove && !seat.Departed && !s.accessStays(w, r, q) {
+		return
+	}
 	held := seat.Lanes[lane]
 	if action == seataccess.ActionKeep {
 		s.keepVendorSetting(w, r, q, current, seat, lane, held)
@@ -570,23 +570,8 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	var ask seataccess.Ask
 	switch action {
 	case seataccess.ActionRotate:
-		// A CREDENTIAL HANDED IN FROM OUTSIDE CREWLET is the outside's to
-		// rotate: the engine binds it and never writes it.
-		if external(current, lane, held) {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeCredentialExternal,
-				map[string]string{
-					"detail": seat.Handle + "'s " + string(lane) + " credential was " +
-						"provided from outside Crewlet",
-					"hint": "rotate it where it was issued, then write the new value to " +
-						"the variable the seat names",
-				})
-			return
-		}
 		ask.Rotate = true
 	case seataccess.ActionRemove:
-		if refusedOutside(w, current, kind, lane, seat.Handle) {
-			return
-		}
 		// OFF FIRST (D1): remove is a separate, confirmed action, allowed
 		// only once the seat is off here. A seat that left the document is
 		// off by definition.
@@ -599,9 +584,6 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		}
 		ask.Remove = true
 	case seataccess.ActionRestore:
-		if refusedOutside(w, current, kind, lane, seat.Handle) {
-			return
-		}
 		ask.Reenable = true
 	}
 	// A RETRY AND A RE-READ ASK NOTHING: they run the sync for the one seat.
@@ -610,16 +592,14 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		ask.Lane = lane
 		asks = []SeatAsk{{Handle: seat.Handle, Lane: lane, Ask: ask}}
 	}
-	err := s.access.Sync(r.Context(), AccessSync{Kind: kind, Revision: q.Revision,
-		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r),
-		Then: s.recheckAfter(kind)})
+	sync := AccessSync{Kind: kind, Revision: q.Revision,
+		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r)}
+	sync.Then = s.recheckAfter(sync)
+	err := s.access.Sync(r.Context(), sync)
 	if errors.Is(err, seataccess.ErrStillOn) {
-		// ANOTHER LANE OF THE SAME ACCOUNT IS STILL ON: an Atlassian
-		// account serves Jira and Confluence both, and is removed only once
-		// neither is on.
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeSeatStillOn, map[string]string{
 			"detail": seataccess.ErrStillOn.Error(),
-			"hint":   "turn the agent off on every lane of this account and save, then remove it",
+			"hint":   "turn the agent off on this integration and save, then remove its account",
 		})
 		return
 	}
@@ -663,13 +643,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	kept, err := seataccess.KeptAccess(lane, held.Desired, held.Observed)
-	if err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": seat.Handle + ": " + err.Error(),
-		})
-		return
-	}
+	kept := seataccess.KeptAccess(lane, held.Desired, held.Observed)
 	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return
@@ -712,7 +686,7 @@ func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) 
 			return o
 		}
 	}
-	return seataccess.UnreadOffers(c, answer.Kind, false)[lane]
+	return seataccess.UnreadOffers(c, answer.Kind)[lane]
 }
 
 // startSync asks the engine to sync after a save or a trip, and logs rather than
@@ -720,7 +694,7 @@ func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) 
 // reconcile loop takes it on its next pass. The sync ends in the check, as every
 // access sync does ([AccessSync.Then]).
 func (s *Service) startSync(ctx context.Context, req AccessSync) {
-	req.Then = s.recheckAfter(req.Kind)
+	req.Then = s.recheckAfter(req)
 	if err := s.access.Sync(context.WithoutCancel(ctx), req); err != nil {
 		log.WarnContext(ctx, "setup_access_sync_deferred",
 			"kind", req.Kind, "revision", req.Revision, "error", err.Error(),
@@ -853,7 +827,8 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 // one only where it was read just now, since one the vendor did not answer for
 // is the sync's finding and no refusal on a guess. So is a scope entry
 // ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
+// one is always refused. NEITHER IS HELD AGAINST AN AGENT THAT IS OFF, which keeps what it
+// was given: judged there, one whose project is gone could not be turned off. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
 // and a draft that sets another is refused: nothing there could mean it.
 func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
 	want seataccess.Desired) *seataccess.OfferRefusal {
@@ -878,10 +853,8 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			}
 		}
 	}
-	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
-		// A SET OF LEVELS where the lane takes one (Confluence's space
-		// permissions by operation): every one of them must be offered.
-		if _, listed := o.LevelsOf(want.Level); !listed {
+	if want.Enabled && want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
+		if _, _, listed := o.Level(want.Level); !listed {
 			offered := make([]string, 0, len(o.Levels))
 			for _, level := range o.Levels {
 				offered = append(offered, level.ID+" ("+level.Name+")")
@@ -890,12 +863,6 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			r.Offered = offered
 			return r
 		}
-	}
-	if required, missing := o.MissingRequired(want.Level); missing {
-		r := refuse(seataccess.FieldLevel, fmt.Sprintf("%s grants nothing else without %s "+
-			"(%s); add it to the set", name, required.Name, required.ID))
-		r.Required = required.ID
-		return r
 	}
 	for key, grant := range want.Permissions {
 		i := slices.IndexFunc(o.Permissions, func(p seataccess.PermissionSpec) bool {
@@ -923,7 +890,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 		return refuse(seataccess.FieldScope, fmt.Sprintf("an agent turned on at %s must have at least "+
 			"one scope entry chosen, since one with none can reach nothing", name))
 	}
-	if o.ScopeLive {
+	if want.Enabled && o.ScopeLive {
 		// A SCOPE IS JUDGED ON WHAT WAS READ, as a live-listed level is: an
 		// unread list holds nothing to judge by, and the sync judges the
 		// entry against the vendor instead of a refusal on a guess.
@@ -946,9 +913,6 @@ func refusalFields(r seataccess.OfferRefusal) httpjson.Detail {
 	if len(r.Offered) > 0 {
 		out["offered"] = r.Offered
 	}
-	if r.Required != "" {
-		out["required"] = r.Required
-	}
 	return out
 }
 
@@ -963,34 +927,6 @@ func laneSpec(company *config.Company, lane seataccess.Lane) seataccess.LaneSpec
 	return spec
 }
 
-// refusedOutside refuses a remove or a turn back on of an account managed
-// outside Crewlet, and reports whether it did. The outside removes it or turns
-// it back on: the engine opens no session there and records nothing, so an ask
-// would change nothing while the card said it had.
-func refusedOutside(w http.ResponseWriter, current seataccess.Answer, kind integration.Kind,
-	lane seataccess.Lane, handle string) bool {
-
-	if !managedOutside(current, lane) {
-		return false
-	}
-	httpjson.FailWith(w, http.StatusConflict, httpjson.CodeAccessExternal, map[string]string{
-		"detail": handle + "'s " + string(lane) + " account is managed outside Crewlet",
-		"hint":   "remove it or turn it back on at " + seataccess.KindName(kind) + " itself",
-	})
-	return true
-}
-
-// managedOutside reports a lane the engine does not provision for the company
-// ([seataccess.ManagedExternal]).
-func managedOutside(current seataccess.Answer, lane seataccess.Lane) bool {
-	for _, o := range current.Options {
-		if o.Lane == lane && o.Managed == seataccess.ManagedExternal {
-			return true
-		}
-	}
-	return false
-}
-
 // identityProblem is why an agent can't be set to work as want on a lane, empty where it can.
 func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) string {
 	switch {
@@ -1002,17 +938,6 @@ func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) str
 		return offer.OwnUnavailable
 	}
 	return ""
-}
-
-// external reports a lane whose credential was handed in from outside Crewlet:
-// one the engine does not provision for the company, or a credential the
-// ledger records as provided rather than minted.
-func external(current seataccess.Answer, lane seataccess.Lane, held seataccess.LaneAnswer) bool {
-	if managedOutside(current, lane) {
-		return true
-	}
-	c := held.Observed.Credential
-	return c != nil && c.Source == seataccess.CredentialExternal
 }
 
 // accessChange is one seat's lane a save changes.

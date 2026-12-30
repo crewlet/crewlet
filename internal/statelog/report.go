@@ -71,8 +71,8 @@ type Report struct {
 	// here; an empty list, never null. The CLI's exit code derives from it.
 	Alarms []Alarm `json:"alarms"`
 
-	// Unjudged is the per-entry instances this evaluation could not judge
-	// ([Unjudged]), which the node's tracker keeps standing.
+	// Unjudged is the instances this evaluation could not judge ([Unjudged],
+	// [ReportInputs.unheard]), which the node's tracker keeps standing.
 	Unjudged []AlarmRef `json:"-"`
 
 	// SetAside is the old blocks of stream copies that this node's embedded broker took
@@ -152,7 +152,9 @@ type DomainReport struct {
 	// NotReady is why THIS node refuses every read of this domain (the
 	// [Health.Refusal] its readiness reads), nil while it serves them.
 	// WritesRefused is why it refuses the domain's writes while serving its
-	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]).
+	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]) or, on
+	// the log of emails, email isn't stopped yet for what it lost, or this node
+	// can't tell whether it lost any ([ReasonFloorUnknown]).
 	// Both are this node's facts and carry the refusal's own sentence, which
 	// the guide tells an operator the status prints.
 	NotReady      *DomainRefusal `json:"not_ready,omitempty"`
@@ -162,6 +164,11 @@ type DomainReport struct {
 	// rows hold, how far each node's rows reach on it, for choosing the one node
 	// every such log is re-anchored on ([RowsReach]); absent otherwise.
 	LostRecords []RowsReach `json:"lost_records,omitempty"`
+
+	// LeftOut is the records that this node left out because they build on what
+	// a reanchor gave up, by the generation that was opened after they were
+	// written and the newest first ([ReasonRowLost]); absent where there are none.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
 
 	// Prose is the sentence a blocked trim leads with: the answer to the
 	// question this command is run for.
@@ -245,6 +252,10 @@ const (
 	// ([ErrLogDiverged]).
 	CauseLogDiverged IdentityCause = "log_diverged"
 
+	// CauseReadBefore — this node had read more of the log than its rows and the log now
+	// hold ([ErrReadBefore]).
+	CauseReadBefore IdentityCause = "read_before"
+
 	// CauseGenerationPassed — a peer re-anchored the log past this node's
 	// generation ([ErrGenerationPassed]).
 	CauseGenerationPassed IdentityCause = "generation_passed"
@@ -253,7 +264,7 @@ const (
 // IdentityCauses is every [IdentityCause] this build names.
 func IdentityCauses() []IdentityCause {
 	return []IdentityCause{CauseRecreated, CauseAheadOfLog, CauseLogDiverged,
-		CauseGenerationPassed}
+		CauseReadBefore, CauseGenerationPassed}
 }
 
 // Valid reports whether c is a cause this build names.
@@ -262,7 +273,8 @@ func (c IdentityCause) Valid() bool { return slices.Contains(IdentityCauses(), c
 // DomainRefusal is why this node is refusing a domain right now.
 type DomainRefusal struct {
 	// Code is the refusal's word: a [ReadRefusal] on a report's NotReady,
-	// and a [Reason] on its WritesRefused (`log_truncated`, today).
+	// and a [Reason] on its WritesRefused: `log_truncated` or, on the log of
+	// emails, `floor_unknown` too.
 	Code string `json:"code"`
 
 	// Causes names each identity finding that holds behind a
@@ -322,6 +334,9 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 		}
 		if h.LogDiverged {
 			out.Causes = append(out.Causes, CauseLogDiverged)
+		}
+		if h.ReadBefore {
+			out.Causes = append(out.Causes, CauseReadBefore)
 		}
 		if h.GenerationPassed {
 			out.Causes = append(out.Causes, CauseGenerationPassed)
@@ -398,10 +413,19 @@ type NodeReport struct {
 	// process that was killed.
 	Away *NodeAwayReport `json:"away,omitempty"`
 
+	// Removal is how far somebody's removal of it is, empty for a node that
+	// nobody removed. Its gate is that removal's then: taken back, it is
+	// readmitted with everything else that counts it.
+	Removal coord.RemovalStep `json:"removal,omitempty"`
+
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
 	// since the two block the trim for very different times.
 	At time.Time `json:"at,omitzero"`
+
+	// RowUnreadable is that its row can't be read, damaged or a newer build's: the trim waits for it wherever it
+	// is counted, and nothing here says where it stands.
+	RowUnreadable bool `json:"row_unreadable,omitempty"` //wiregate:absent-is-false a row that reads, or none
 
 	// Domains is what it has done, per domain. A domain absent from the
 	// map is one this node has not reported on.
@@ -654,6 +678,9 @@ type DomainInputs struct {
 	DeferredAge    time.Duration
 	DeferredRecord string
 
+	// LeftOut is [DomainReport.LeftOut].
+	LeftOut []LeftOut
+
 	// Refused is this log's run of refused reads ([Reading.Refused]).
 	Refused RefusedRun
 
@@ -729,6 +756,9 @@ type ReportInputs struct {
 	Register         []coord.NodePositions
 	RegisterReadable bool
 
+	// Unread is each node whose row can't be read: it counts on every log that hasn't let go of it.
+	Unread []string
+
 	// Live is every live data node, which the node block marks live and
 	// every log's counted set counts ([CountedSet]), and Away what each node
 	// that takes no work says of itself, by its id. PresenceReadable is
@@ -738,6 +768,10 @@ type ReportInputs struct {
 	Live             []Presence
 	Away             map[string]coord.NodeAway
 	PresenceReadable bool
+
+	// Removals is how far the removal is of each node that somebody removed,
+	// by its id, empty where that couldn't be read.
+	Removals map[string]coord.RemovalStep
 
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
@@ -773,7 +807,7 @@ func NewReport(in ReportInputs) Report {
 	rep.Nodes = nonNil(in.nodes())
 	rep.Snapshots = nonNil(in.snapshots())
 	rep.Alarms = nonNil(in.alarms(rep.Domains))
-	rep.Unjudged = Unjudged(in.Reading)
+	rep.Unjudged = append(Unjudged(in.Reading), in.unheard()...)
 	// The level comes from this node's own lag, not the fleet's: an
 	// unreadable peer row says nothing about whether THIS answer can claim
 	// an age.
@@ -848,6 +882,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		NotReady:            d.NotReady,
 		WritesRefused:       d.WritesRefused,
 		LostRecords:         in.lostRecords(d),
+		LeftOut:             d.LeftOut,
 		EvictionsUnreadable: d.EvictionsUnreadable,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms
@@ -921,14 +956,14 @@ func (in ReportInputs) remedy(t Term) string {
 	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
-			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"of this log. Bring it back, or remove it with `crewlet fleet remove` once you " +
 			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +
 			"running, or a crashed one is still heartbeating. It clears itself " +
 			"when the holder finishes or goes stale."
 	case TermBackupFloor:
-		said := "No complete backup inside `backup_max_age`. Run `crewlet backup`, then " +
+		said := "No complete backup inside `backup_max_age` that this log goes on from. Run `crewlet backup`, then " +
 			"find why the data nodes' own schedule took none (`backup_schedule_skipped` " +
 			"or `backup_schedule_failed` in their logs, unless `backup.enabled` is " +
 			"false); or set `backup_floor: operator` and run `crewlet retention ack`."
@@ -994,6 +1029,9 @@ func (in ReportInputs) nodes() []NodeReport {
 				named = append(named, NodePosition{NodeID: row.NodeID, At: row.At})
 			}
 		}
+		for _, id := range in.Unread {
+			named = append(named, NodePosition{NodeID: id, Unread: true})
+		}
 		set := CountedSet(d.Clock, named, in.Live, d.Tombstones)
 		if d.CarriesNone {
 			set = CountedLess(named, in.Live, gone)
@@ -1014,7 +1052,7 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	named := map[string]bool{}
 	ids := make([]string, 0, len(reported)+len(live)+len(counted)+len(tombs))
-	for _, group := range []iter.Seq[string]{maps.Keys(reported), maps.Keys(live),
+	for _, group := range []iter.Seq[string]{maps.Keys(reported), slices.Values(in.Unread), maps.Keys(live),
 		maps.Keys(counted), maps.Keys(tombs)} {
 		for id := range group {
 			if !named[id] {
@@ -1041,7 +1079,8 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
-		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id],
+			RowUnreadable: slices.Contains(in.Unread, id)}
 		if away, is := in.Away[id]; is {
 			row.Away = awayReport(away)
 		}
@@ -1239,6 +1278,22 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 	slices.SortStableFunc(out, func(a, b Alarm) int {
 		return tableIndex(a.Kind) - tableIndex(b.Kind)
 	})
+	return out
+}
+
+// unheard is what stood on a log whose stream nobody could read, by the kinds that are judged from
+// it: a log without a leader is no emptier than it was, nor is its trim any further.
+func (in ReportInputs) unheard() (out []AlarmRef) {
+	for _, d := range in.Domains {
+		if d.StreamReadable {
+			continue
+		}
+		for _, rule := range table {
+			if rule.ofStream {
+				out = append(out, AlarmRef{Kind: rule.kind, Domain: d.Domain})
+			}
+		}
+	}
 	return out
 }
 
