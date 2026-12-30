@@ -11,7 +11,7 @@ import (
 // remedy is worded for the integration's own page. One with an address has its press.
 func TestAStepWithNoAddressSaysWhereItIsTaken(t *testing.T) {
 	t.Parallel()
-	const page = " Its page is under Settings, Integrations, "
+	const page = " Its page is Company › Integrations › "
 	for _, c := range []struct {
 		kind              integration.Kind
 		remedy, url, want string

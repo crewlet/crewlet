@@ -1869,7 +1869,7 @@ test("an idle access table does not re-render as the clock ticks", async () => {
 /** The integration's page, as the frame publishes it under the assistant. */
 const INTEGRATION_PAGE: FramePage = {
   screen: "integration",
-  title: "Settings › Integrations › Pager",
+  title: "Company › Integrations › Pager",
   path: ["company", "integrations", "pager"],
   params: {},
   query: {},

@@ -477,6 +477,8 @@ var contract = []Entry{
 	{"ReconcileFinding", ReadInterface, "internal/api/queries.TestTheIntegrationsRoomReadsWhatThisAnswerSends"},
 	{"IntegrationTool", ReadInterface, "internal/api/queries.TestTheIntegrationsRoomReadsWhatThisAnswerSends"},
 	{"IntegrationToolState", ReadUnion, "internal/integration.TestTheDashboardKnowsExactlyTheRollupStates"},
+	{"INTEGRATIONS_PAGE", ReadScalar,
+		"internal/seataccess.TestTheEngineNamesTheIntegrationsPageAsTheDashboardDoes"},
 	{"INTEGRATION_TOOLS", ReadLiteral, "internal/integration.TestTheDashboardGroupsSurfacesAsTheEngineDoes"},
 	{"INTEGRATION_TOOL_NAMES", ReadLiteral, "internal/integration.TestTheDashboardNamesEachToolAsTheEngineDoes"},
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
