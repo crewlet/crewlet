@@ -38,7 +38,7 @@ const claudeStartAbove = "CREWLET_START_ABOVE"
 const claudeRepoListMax = 4 << 10
 
 // claudeChangeTimeout is the guard's limit in Claude Code, past the helper's own of 20
-// seconds: a change is LET IN where a hook runs out of its time (measured).
+// seconds.
 const claudeChangeTimeout = time.Minute
 
 // claudeEventConfigChange fires as a settings file or a skill of the session changed on
@@ -202,8 +202,8 @@ func claudeSystemWritten(req sandbox.RunRequest) bool {
 // digest: a ConfigChange hook that asks the note helper about the checkout as it stands
 // (internal/notehelper's changedConfig). A PLUGIN OF ITS OWN, started with such a start
 // alone, so that ANYTHING BUT A CLEAN YES BLOCKS: a helper that is gone, crashes or
-// answers anything else exits 2, where Claude Code lets a change in on any other end of
-// the hook, its timeout included (measured).
+// answers anything else exits 2, and OnFailure blocks where the hook ends in any other way,
+// out of its time included, on which Claude Code lets a change in (measured).
 func writeClaudeStart(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
 	q := shellword.Quote
 	command := "r=$(" + q(paths.ClaudeNoteHelper()) + " -adapter claude-change -config " + q(paths.ClaudeCheckoutLaunch()) +
@@ -213,15 +213,17 @@ func writeClaudeStart(ctx context.Context, box sandbox.Sandbox, paths Paths) err
 	if err != nil {
 		return err
 	}
-	hook := func(matcher, command string, timeout time.Duration) []any {
-		return []any{map[string]any{"matcher": matcher, "hooks": []claudeCommandHook{{Type: "command", Command: command,
-			Timeout: int(timeout.Seconds())}}}}
+	on := func(matcher string, hook claudeCommandHook) []any {
+		return []any{map[string]any{"matcher": matcher, "hooks": []claudeCommandHook{hook}}}
 	}
+	changed := claudeExecHook(claudeChangeTimeout, claudeShell, "-c", command)
+	changed.OnFailure = "block"
 	hooks, err := json.MarshalIndent(map[string]any{"hooks": map[string]any{
-		claudeEventConfigChange: hook(claudeChangeSources, command, claudeChangeTimeout),
+		claudeEventConfigChange: on(claudeChangeSources, changed),
 		// WHAT ITS READS BROUGHT IS GONE WITH A COMPACTION, and comes again with the next
 		// read, as Claude Code's own does: the helper's record of it goes (claimReads).
-		claudeEventStart: hook("compact", "rm -f "+q(ClaudeCode{}.checkoutHome(paths).state+"/reads/main"), ClaudeHookTimeout),
+		claudeEventStart: on("compact", claudeExecHook(ClaudeHookTimeout, claudeShell, "-c",
+			"rm -f "+q(ClaudeCode{}.checkoutHome(paths).state+"/reads/main"))),
 	}}, "", "  ")
 	if err != nil {
 		return err

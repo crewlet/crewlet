@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,20 +89,15 @@ func writeClaudeHold(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 		return err
 	}
 	stream := ClaudeCode{}.Output(paths).Stdout
-	words := append([]string{paths.ClaudeNoteHelper(), "-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
-		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths)...)
-	words = append(words, hookCapArgs(req.Limits.MaxTurns)...)
-	quoted := make([]string, len(words))
-	for i, w := range words {
-		quoted[i] = shellword.Quote(w)
-	}
+	args := slices.Concat([]string{"-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
+		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths), hookCapArgs(req.Limits.MaxTurns))
 	files := map[string]any{
 		paths.ClaudeTakeConfig(): json.RawMessage(take),
 		paths.ClaudeHoldPlugin() + "/.claude-plugin/plugin.json": claudeSkillsManifest{Name: claudeHoldPluginName,
 			Description: "Asks what to do with work this run leaves running."},
 		paths.ClaudeHoldPlugin() + "/hooks/hooks.json": map[string]any{"hooks": map[string]any{claudeEventFinish: []any{
-			map[string]any{"hooks": []claudeCommandHook{{Type: "command", Command: strings.Join(quoted, " "),
-				Timeout: hookHoldSeconds}}}}}},
+			map[string]any{"hooks": []claudeCommandHook{claudeExecHook(time.Duration(hookHoldSeconds)*time.Second,
+				paths.ClaudeNoteHelper(), args...)}}}}},
 	}
 	if f := freshSessionWiring(req, session); f != nil {
 		fresh, ferr := hookTakeConfig(f.MCPServers, f.Steer, sandbox.SkillWiring{}, "")

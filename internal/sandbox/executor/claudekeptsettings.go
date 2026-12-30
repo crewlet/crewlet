@@ -33,10 +33,8 @@ var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
 	// What the engine tells git, how much effort another launch of the seat's may ask for, and how
 	// long a run may be.
 	"GIT_CONFIG*", claudeEffortVar, "CLAUDE_CODE_MAX_TURNS",
-	// What a run works by: its instructions, and its hooks with the shell and the environment they
-	// run in.
-	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_SHELL_PREFIX",
-	"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+	// What a run works by: its instructions, and its hooks with the environment they run in.
+	"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
 	// What the run's script sets, by the release it finds.
 	"CLAUDE_CODE_TRANSCRIPT_LOCAL_GC", "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR", "CLAUDE_CODE_DEBUG_LOG_LEVEL",
 	claudeBlockCapVar,

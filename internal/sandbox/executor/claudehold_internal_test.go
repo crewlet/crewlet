@@ -54,10 +54,7 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	}
 	var plugin struct {
 		Hooks map[string][]struct {
-			Hooks []struct {
-				Type, Command string
-				Timeout       int
-			}
+			Hooks []claudeCommandHook
 		}
 	}
 	if err = json.Unmarshal(raw, &plugin); err != nil {
@@ -71,16 +68,16 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	if hook.Type != "command" || hook.Timeout != hookHoldSeconds {
 		t.Errorf("the hook is a %s under %d s, want a command under %d s", hook.Type, hook.Timeout, hookHoldSeconds)
 	}
-	words := strings.ReplaceAll(hook.Command, "'", "")
+	words := strings.Join(append([]string{hook.Command}, hook.Args...), " ")
 	for _, part := range []string{p.ClaudeNoteHelper() + " -adapter claude-hook", "-config " + p.ClaudeTakeConfig(),
 		"-stream " + p.Stream(), "-report " + p.Stream(), "-out " + p.ClaudeSaid(), "-hold-file " + p.HoldURL(),
 		"-ended " + p.HoldEnded(), "-asking " + p.HoldAsking(), "-limit 30"} {
 		if !strings.Contains(words, part) {
-			t.Errorf("the hook %q lacks %q", hook.Command, part)
+			t.Errorf("the hook %q lacks %q", words, part)
 		}
 	}
-	if strings.Contains(hook.Command, "engine.example.com") {
-		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", hook.Command)
+	if strings.Contains(words, "engine.example.com") {
+		t.Errorf("the hook's command %q names the route, which every account of its box's host may read", words)
 	}
 }
 
