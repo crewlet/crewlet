@@ -69,6 +69,11 @@ func TestTheRollupTable(t *testing.T) {
 		name: "nothing configured is not in use", tool: "ssh",
 		state: ToolNotInUse, label: "Not in use",
 	}, {
+		// Nothing is being set up and nobody owes anything: the card says what is so.
+		name: "an app that gave no answer can't be reached", tool: "ssh",
+		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: true, State: &State{Report: activating, Unreached: true}}},
+		state:   ToolNotConnected, label: "Can't be reached", surface: "ssh",
+	}, {
 		name: "a block switched off is paused, not broken", tool: "ssh",
 		present: []SurfaceStatus{{Key: "ssh", Enabled: false, Known: true}},
 		state:   ToolNotInUse, label: "Paused", surface: "ssh",

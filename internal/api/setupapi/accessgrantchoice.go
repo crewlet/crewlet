@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -54,6 +55,12 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 		return err
 	}
 	q := AccessQuery{Kind: req.Kind, Company: fc.company, Roster: fc.roster, Revision: fc.revision}
+	var leaving *leavingError
+	if err = s.stays(ctx, q); errors.As(err, &leaving) {
+		return &seataccess.GrantRefused{Reason: strings.TrimSuffix(leaving.Error(), ".")}
+	} else if err != nil {
+		return err
+	}
 	current, err := s.access.Answer(ctx, q)
 	if err != nil {
 		return err

@@ -89,12 +89,14 @@ import {
   choosesAccess,
   clockValue,
   credentialNote,
+  disconnectHold,
   emptyScopeHint,
   FORGETS,
   identityIn,
   lanesOf,
   levelName,
   offSentence,
+  goneWords,
   openChoice,
   sameDesired,
   scopeApplies,
@@ -285,7 +287,10 @@ export const AgentsAccess = memo(function AgentsAccess({
   const granted = lanes.some((l) => l.grants !== undefined);
   // A HELD TAB says why on each control; a read-only one draws no control at all.
   // A HOLD stops everything; a read-only document stops only what writes it.
-  const locked = held !== undefined || readOnly !== undefined || data.syncing;
+  // AN INTEGRATION BEING DISCONNECTED changes nothing but what takes an account away.
+  const leaving = disconnectHold(data);
+  const locked =
+    held !== undefined || readOnly !== undefined || leaving !== undefined || data.syncing;
 
   const desiredOf = (seat: AccessSeat, lane: string): AccessDesired => wantOf(draft, seat, lane);
 
@@ -347,7 +352,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const part =
     held === undefined && readOnly === undefined && lanes.length > 0 && seats.length > 0
       ? accessDraftPart(
-          { kind, name, syncing: data.syncing, lanes, seats },
+          { kind, name, syncing: data.syncing, disconnecting: data.disconnecting, lanes, seats },
           draft,
           writeTo(setDraft, {
             also: (next) => {
@@ -446,25 +451,31 @@ export const AgentsAccess = memo(function AgentsAccess({
   const identityHeld = (row: AccessRow) =>
     held ??
     readOnly ??
+    leaving ??
     (data.syncing
       ? "A sync of this integration is running"
       : pending[row.key] !== undefined
         ? "Waiting for the last change"
         : undefined);
+  // AN AGENT THAT IS OFF KEEPS ITS SCOPE, shown only where an entry of it is gone: it can't be
+  // turned on again with that one. Read off what is saved too, so taking it off keeps the place.
+  const showsGone = ({ lane, want, saved }: AccessRow) =>
+    [want.scope, saved.desired.scope].some((held) => goneWords(lane, held) !== null);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
     !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
-  const editsScope = ({ seat, lane, want }: AccessRow) =>
-    Boolean(laneWords(lane).scope) &&
-    Boolean(lane.scoped) &&
-    !offRow(seat, want) &&
-    scopeApplies(lane) &&
+  const editsScope = (row: AccessRow) =>
+    Boolean(laneWords(row.lane).scope) &&
+    Boolean(row.lane.scoped) &&
+    (!offRow(row.seat, row.want) || showsGone(row)) &&
+    scopeApplies(row.lane) &&
     !readOnly &&
-    !scopeUnavailable(lane, want.scope);
-  const choicesShown = ({ seat, lane, want }: AccessRow) => !offRow(seat, want) && hasChoices(lane);
+    !scopeUnavailable(row.lane, row.want.scope);
+  const choicesShown = (row: AccessRow) =>
+    (!offRow(row.seat, row.want) || showsGone(row)) && hasChoices(row.lane);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
     lane.grants !== undefined && !offRow(seat, want);
   const detailActions = (row: AccessRow) =>
-    availableActions(row.lane, row.saved, held !== undefined, data.syncing);
+    availableActions(row.lane, row.saved, held !== undefined, data.syncing, leaving !== undefined);
   const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
     const out = new Set<SeatLinkAction>();
     if (!shut(row.seat)) {
@@ -482,6 +493,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const reason =
       held ??
       readOnly ??
+      leaving ??
       (row.seat.departed
         ? `${row.seat.name} has left the company`
         : `This agent's row does not offer it now`);
@@ -626,7 +638,7 @@ export const AgentsAccess = memo(function AgentsAccess({
               label={<VisuallyHidden>{`${seat.name} on ${lane.name}`}</VisuallyHidden>}
               checked={want.enabled}
               disabled={locked || seat.departed}
-              title={held}
+              title={held ?? leaving}
               onCheckedChange={(checked) => turn(seat, lane, checked)}
             />
           )}
@@ -713,6 +725,8 @@ export const AgentsAccess = memo(function AgentsAccess({
   return (
     <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
+      {/* SAID ON THE TAB, not in a control's tooltip alone, which a touch never shows. */}
+      {leaving && <p className="t-caption">{leaving}</p>}
 
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
@@ -777,6 +791,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                       want={row.want}
                       readOnly={readOnly !== undefined}
                       shut={shut(row.seat)}
+                      scopeOnly={offRow(row.seat, row.want)}
                       editsPermissions={editsPermissions(row)}
                       editsScope={editsScope(row)}
                       refused={(field) => refusedProps(row.seat, row.lane, field)}
@@ -812,7 +827,8 @@ export const AgentsAccess = memo(function AgentsAccess({
                 seat: row.seat,
                 saved: row.saved,
                 syncing: data.syncing,
-                held,
+                // WHAT IS LEFT OF AN AGENT THAT LEFT can still be removed.
+                held: held ?? (row.seat.departed ? undefined : leaving),
                 readOnly: readOnly !== undefined,
                 setup: setupFor?.(row.seat.handle)?.open ?? null,
                 pending: pending[row.key],
@@ -878,7 +894,7 @@ export const AgentsAccess = memo(function AgentsAccess({
           <Button
             size="small"
             variant="primary"
-            disabledReason={lead?.choice.words}
+            disabledReason={leaving ?? lead?.choice.words}
             onClick={() => {
               if (!lead) setReview(true);
             }}

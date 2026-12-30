@@ -210,6 +210,36 @@ var secretCases = []fleetCase{{
 		}
 	},
 }, {
+	// WHOEVER DELETES WHAT IT READ takes nothing that was sealed there since.
+	name: "a delete at a version removes that row and no later one",
+	fn: func(h *fleetHarness) {
+		deleted := func(when string, version uint64, want bool) {
+			h.t.Helper()
+			if got, err := h.f.DeleteSecretAt(h.ctx, "HUB_TOKEN", version); err != nil || got != want {
+				h.t.Errorf("%s, a delete says %t, %v; want %t", when, got, err, want)
+			}
+		}
+		h.putSecret("HUB_TOKEN", "v1:first", "key-1")
+		first, _ := h.secret("HUB_TOKEN")
+		h.putSecret("HUB_TOKEN", "v1:second", "key-1")
+		deleted("sealed again since", first.Version, false)
+		deleted("at none", 0, false)
+		second, found := h.secret("HUB_TOKEN")
+		if !found || second.Value != "v1:second" {
+			h.t.Fatalf("the later value is %+v, found %t", second, found)
+		}
+		deleted("as it was read", second.Version, true)
+		if _, found = h.secret("HUB_TOKEN"); found {
+			h.t.Error("the value survived its delete")
+		}
+		deleted("gone already", second.Version, false)
+		h.putSecret("HUB_TOKEN", "v1:third", "key-1")
+		deleted("deleted and sealed again since", second.Version, false)
+		if _, err := h.f.DeleteSecretAt(h.ctx, "", 1); err == nil {
+			h.t.Error("a delete of no name was taken")
+		}
+	},
+}, {
 	// A name is an environment-variable name and those are not restricted
 	// to what a KV key permits. A backend that stored one and could not
 	// list it back would drop the credential from the boot snapshot while

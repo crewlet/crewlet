@@ -73,8 +73,8 @@ func TestEveryIntegrationsClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *
 			defer cancel()
 			status := []byte(`"` + randomText(t, coord.MaxIntegrationStatusBytes-2) + `"`)
 			findings := []byte(`"` + randomText(t, coord.MaxIntegrationFindingsBytes-2) + `"`)
-			if err := across.Member.RecordIntegrationPass(ctx, "gitlab", status, findings); err != nil {
-				t.Fatalf("record a pass at the classes' bounds through the member: %v", err)
+			if wrote, err := across.Member.RecordIntegrationPass(ctx, "gitlab", status, findings, 0); err != nil || !wrote {
+				t.Fatalf("record a pass at the classes' bounds through the member: %t, %v", wrote, err)
 			}
 			asked := leaderReads(t, across, integrationsStream)
 			if c.behind > 0 {
