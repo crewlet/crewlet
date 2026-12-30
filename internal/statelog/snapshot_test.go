@@ -52,6 +52,9 @@ type snapHarness struct {
 	// copied is what happens to the health once a take has copied the rows, nil for nothing.
 	copied func(*statelog.Health)
 
+	// left is whether a log went on without the newest snapshot, nil for never.
+	left func(statelog.Manifest) bool
+
 	// asked is whether a peer needs more than the newest snapshot, nil for nobody.
 	asked func(newest statelog.Manifest) bool
 }
@@ -139,7 +142,13 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 		registered = append(registered, statelog.Registered{
 			Domain: d, Spec: specOf(d),
 			Health: func() statelog.Health {
-				if part, _ := filepath.Glob(filepath.Join(h.dir, "*.part.db")); h.copied != nil && len(part) > 0 {
+				if part, _ := filepath.Glob(filepath.Join(h.dir, "*.part.db")); len(part) > 0 {
+					h.t.Error("the log is asked once more beside a finished copy, which it holds up where it is silent")
+				}
+				return h.health
+			},
+			Known: func() statelog.Health {
+				if h.copied != nil {
 					h.copied(&h.health)
 				}
 				return h.health
@@ -155,7 +164,13 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 		Recipients:    func(context.Context) (int, error) { return h.nodes - 1, nil },
 		Interval:      interval,
 		Asked:         func(newest statelog.Manifest) bool { return h.asked != nil && h.asked(newest) },
-		Now:           func() time.Time { return h.clock },
+		Left: func(_ context.Context, newest statelog.Manifest) []string {
+			if h.left != nil && h.left(newest) {
+				return []string{"probe"}
+			}
+			return nil
+		},
+		Now: func() time.Time { return h.clock },
 	})
 	if err != nil {
 		h.t.Fatalf("NewSnapshotter: %v", err)
@@ -303,12 +318,20 @@ func TestADonorScrubsItsOwnTablesBeforeItOffersAnything(t *testing.T) {
 // ROWS THAT ARE REPLACED WHILE A TAKE COPIES THEM leave the last snapshot in place and no other: what the copy holds can be
 // the donor's already, or what a question that opened meanwhile is about.
 //
-// Mutation: ask before the copy alone.
+// Mutations: ask before the copy alone; or ask the log again; or only whether the question is open, which each of the
+// other findings can be named in place of.
 func TestASnapshotOfRowsReplacedMeanwhileIsThrownAway(t *testing.T) {
 	t.Parallel()
 	for want, happens := range map[statelog.SkipReason]func(*statelog.Health){
 		statelog.SkipUnjudged:   func(h *statelog.Health) { h.Unjudged = true },
 		statelog.SkipReadBefore: func(h *statelog.Health) { h.ReadBefore = true },
+		statelog.SkipAheadOfLog: func(h *statelog.Health) {
+			end := h.Position.Seq - 1
+			h.LastSeq = &end
+		},
+		statelog.SkipLogDiverged:      func(h *statelog.Health) { h.LogDiverged = true },
+		statelog.SkipGenerationPassed: func(h *statelog.Health) { h.GenerationPassed = true },
+		statelog.SkipRecreated:        func(h *statelog.Health) { h.StreamRecreated = true },
 	} {
 		t.Run(string(want), func(t *testing.T) {
 			t.Parallel()
@@ -432,6 +455,24 @@ func TestEverySnapshotPreconditionSaysWhyItSkipped(t *testing.T) {
 			}
 		})
 	}
+
+	// Mutation: go by its age and its generations alone.
+	t.Run("one was taken recently and its log went on without it", func(t *testing.T) {
+		t.Parallel()
+		h := newSnapHarness(t)
+		first, err := h.snap.Take(t.Context())
+		if err != nil {
+			t.Fatalf("the first take: %v", err)
+		}
+		h.clock = h.clock.Add(time.Minute)
+		h.left = func(newest statelog.Manifest) bool { return newest.Artifact == first.Artifact }
+		if second, err := h.snap.Take(t.Context()); err != nil || second.Artifact == first.Artifact {
+			t.Errorf("a snapshot no joiner can use anymore isn't replaced: %q (%v)", second.Artifact, err)
+		}
+		if _, err = h.snap.Take(t.Context()); err == nil {
+			t.Error("the one that replaced it is replaced as well")
+		}
+	})
 
 	// AND THE INTERVAL, which needs a snapshot to already exist.
 	t.Run("one was taken recently", func(t *testing.T) {
@@ -1227,5 +1268,36 @@ func TestAManifestIsReadOnlyAtTheVersionThisBuildReads(t *testing.T) {
 		if _, err := statelog.ReadManifest(path); (err == nil) != tc.read {
 			t.Errorf("a manifest of %s was read %v (%v), want %v", name, err == nil, err, tc.read)
 		}
+	}
+}
+
+// WHAT A PROCESS KNOWS OF ITS ROWS NAMES EVERY FINDING, where the identity names the first of
+// them: the question of what a node had read stands behind any other.
+//
+// Mutation: read it off [statelog.Runner.StreamIdentity].
+func TestWhatAProcessKnowsHidesNoFinding(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	h.fetch.offer(1, env(1, "edit", "1", "op-1", nil))
+	if err := h.run(1); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if known := h.runner.KnownHealth(); known.AheadOfLog() || known.LogDiverged || known.ReadBefore ||
+		known.GenerationPassed || known.StreamRecreated || known.Position.Seq != 1 {
+		t.Fatalf("the control, rows nothing was found about: %+v", known)
+	}
+	stance := h.runner.Stance()
+	if _, _, err := h.runner.ObserveRead(stance, &statelog.LostRead{Read: statelog.HeldRecord{Seq: 9},
+		By: statelog.WitnessNode}); err != nil {
+		t.Fatalf("open the question: %v", err)
+	}
+	h.runner.ObserveFleetGeneration(stance.At.Generation + 1)
+	h.runner.ObserveEnd(stance, 0)
+	if err := h.runner.StreamIdentity(); !errors.Is(err, statelog.ErrGenerationPassed) || errors.Is(err, statelog.ErrReadBefore) {
+		t.Fatalf("the identity answers %v, want the passed generation alone, or this shows nothing", err)
+	}
+	known := h.runner.KnownHealth()
+	if !known.ReadBefore || !known.GenerationPassed || !known.AheadOfLog() || known.LastSeq == nil || *known.LastSeq != 0 {
+		t.Errorf("it knows %+v, want the question, the passed generation and the log's end at 0", known)
 	}
 }

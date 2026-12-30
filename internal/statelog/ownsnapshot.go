@@ -165,7 +165,7 @@ func lastHeld(ctx context.Context, at DomainPosition, log OwnLog, rebuilt bool) 
 
 // AdoptOwn installs this node's own snapshot of m, whose bytes are at artefact, by the steps of [Adopter.Join] but for
 // the transfer: the file is copied, so the snapshot stays. The caller weighed it, which said places ([OwnSnapshotFits]),
-// and halted every applier. What it answers is as [Adopter.Join]'s.
+// and halted every applier. What it answers is as [Adopter.Join]'s, a fault of this node's own among it ([ErrJoinerFault]).
 func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, places map[string]Placement, artefact string) (Adoption, error) {
 	known, err := store.KnownMigrations(store.EstateReplicated)
 	if err != nil {
@@ -177,13 +177,17 @@ func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, places map[string]Pl
 	}
 	keep, err := a.adopt(ctx, offer, OfferRequest{}, places, a.now(),
 		func(ctx context.Context, dest string) (Fetched, error) { return copyArtefact(ctx, artefact, dest) })
-	if keep == nil {
-		return Adoption{}, err
+	if keep != nil {
+		return Adoption{Manifest: m, Release: keep}, err
 	}
-	return Adoption{Manifest: m, Release: keep}, err
+	if fault := (*nodeFault)(nil); errors.As(err, &fault) && ctx.Err() == nil && !errors.Is(err, ErrEstateNotRestored) {
+		return Adoption{}, fmt.Errorf("%w, met going back to its own: %w", ErrJoinerFault, err)
+	}
+	return Adoption{}, err
 }
 
-// copyArtefact copies the artefact at src to dest, which must not exist, hashed as it is written.
+// copyArtefact copies the artefact at src to dest, which must not exist, hashed as it is written. A failure at dest is this
+// node's own disk ([ownFault]), one at src the snapshot's.
 func copyArtefact(ctx context.Context, src, dest string) (_ Fetched, err error) {
 	in, err := os.Open(src)
 	if err != nil {
@@ -192,21 +196,27 @@ func copyArtefact(ctx context.Context, src, dest string) (_ Fetched, err error) 
 	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return Fetched{}, fmt.Errorf("statelog: create %s: %w", dest, err)
+		return Fetched{}, ownFault(fmt.Errorf("statelog: create %s: %w", dest, err))
 	}
-	defer func() { err = errors.Join(err, out.Close()) }()
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, hash), readFunc(func(p []byte) (int, error) {
-		if ended := ctx.Err(); ended != nil {
-			return 0, ended // a copy of gigabytes ends when its caller does
+	defer func() { err = errors.Join(err, ownFault(out.Close())) }()
+	hash, unread := sha256.New(), error(nil)
+	n, err := io.Copy(io.MultiWriter(out, hash), readFunc(func(p []byte) (n int, readErr error) {
+		if readErr = ctx.Err(); readErr == nil { // a copy of gigabytes ends when its caller does
+			n, readErr = in.Read(p)
 		}
-		return in.Read(p)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			unread = readErr
+		}
+		return n, readErr
 	}))
-	if err != nil {
-		return Fetched{}, fmt.Errorf("statelog: copy this node's own snapshot to %s: %w", dest, err)
+	switch {
+	case unread != nil:
+		return Fetched{}, fmt.Errorf("statelog: read this node's own snapshot: %w", unread)
+	case err != nil:
+		return Fetched{}, ownFault(fmt.Errorf("statelog: copy this node's own snapshot to %s: %w", dest, err))
 	}
 	if err := out.Sync(); err != nil {
-		return Fetched{}, fmt.Errorf("statelog: write %s: %w", dest, err)
+		return Fetched{}, ownFault(fmt.Errorf("statelog: write %s: %w", dest, err))
 	}
 	return Fetched{Bytes: n, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }

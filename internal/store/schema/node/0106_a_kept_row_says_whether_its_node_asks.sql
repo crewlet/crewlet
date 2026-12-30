@@ -1,0 +1,15 @@
+-- Whether a peer whose row can't be read was asking what becomes of what it had read.
+--
+-- # What was missing
+--
+-- A node that had read more of a log than that holds, and can't name the record, says in its row only that it asks
+-- (coord.DomainPosition.Asks). A node started again beside that row, once it can't be read, kept where the peer stood and not
+-- that it asked. So the peer's removal named no loss, where the same removal before that start took somebody's word for one.
+--
+-- # The shape
+--
+-- asks is as the row says it: 1 where the peer asks, 0 where it doesn't. NULL IS A ROW THAT DOESN'T SAY, and counts as such a
+-- row does while it reads: only the record that the row names, if any, is held to the log.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as on all of statelog_peer_shown.
+ALTER TABLE statelog_peer_shown ADD COLUMN asks INTEGER;

@@ -99,17 +99,19 @@ func (s *CoordStore) LoadIntegrationsWithFindings(ctx context.Context) ([]State,
 // An undecodable row answers NOT FOUND rather than raising, exactly as
 // [CoordStore.LoadIntegrations] skips one, and for the same reason: the honest
 // reading of a value this build cannot decode is "there is no status here I can
-// use", and the recovery is the pass that follows overwriting it.
+// use", and the recovery is the pass that follows overwriting it. So the state
+// carries its version all the same, as it does for one nothing is recorded of.
 func (s *CoordStore) LoadIntegration(ctx context.Context, kind Kind) (State, bool, error) {
-	value, found, err := s.statuses.IntegrationStatus(ctx, kind.String())
+	value, version, err := s.statuses.IntegrationStatus(ctx, kind.String())
 	if err != nil {
 		return State{}, false, fmt.Errorf(
 			"integration: read the %s reconcile status: %w", kind, err)
 	}
-	if !found {
-		return State{}, false, nil
+	if value == nil {
+		return State{Kind: kind, Version: version}, false, nil
 	}
 	state, ok := decodeStatus(ctx, kind, value)
+	state.Kind, state.Version = kind, version
 	return state, ok, nil
 }
 
@@ -167,10 +169,11 @@ func attachFindings(ctx context.Context, state State, raw []byte, found bool) St
 	return state
 }
 
-// SaveIntegration records one surface's status alone, naming the findings
-// record it was read with ([CoordStore.LoadIntegration]). A fold's findings
-// go through [CoordStore.RecordPass], so a state carrying some is refused
-// here: its status would name a record holding other findings.
+// SaveIntegration records one surface's status alone, over the one it was read
+// as ([ErrMoved] otherwise), naming the findings record it was read with
+// ([CoordStore.LoadIntegration]). A fold's findings go through
+// [CoordStore.RecordPass], so a state carrying some is refused here: its status
+// would name a record holding other findings.
 func (s *CoordStore) SaveIntegration(ctx context.Context, state State) error {
 	if state.Kind == "" {
 		return fmt.Errorf("integration: cannot record a status for no surface")
@@ -183,16 +186,15 @@ func (s *CoordStore) SaveIntegration(ctx context.Context, state State) error {
 	if err != nil {
 		return err
 	}
-	if err := s.statuses.PutIntegrationStatus(ctx, state.Kind.String(), value); err != nil {
-		return fmt.Errorf("integration: record the %s status: %w", state.Kind, err)
-	}
-	return nil
+	wrote, err := s.statuses.PutIntegrationStatus(ctx, state.Kind.String(), value, state.Version)
+	return recorded(state.Kind, wrote, err)
 }
 
 // RecordPass records what a fold concluded ([Observe], [ObserveTeardown],
 // [AskTeardown]): its findings as their own record, then its status naming
 // them by size and digest. A fold that found nothing removes the surface's
-// record whatever its status named, so none is left that no status names.
+// record whatever its status named, so none is left that no status names. It
+// is recorded over the status the fold began from, or not at all ([ErrMoved]).
 func (s *CoordStore) RecordPass(ctx context.Context, state State) error {
 	if state.Kind == "" {
 		return fmt.Errorf("integration: cannot record a status for no surface")
@@ -213,8 +215,17 @@ func (s *CoordStore) RecordPass(ctx context.Context, state State) error {
 	if err != nil {
 		return err
 	}
-	if err = s.statuses.RecordIntegrationPass(ctx, state.Kind.String(), value, findings); err != nil {
-		return fmt.Errorf("integration: record the %s status: %w", state.Kind, err)
+	wrote, err := s.statuses.RecordIntegrationPass(ctx, state.Kind.String(), value, findings, state.Version)
+	return recorded(state.Kind, wrote, err)
+}
+
+// recorded is what became of a write of kind's status.
+func recorded(kind Kind, wrote bool, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("integration: record the %s status: %w", kind, err)
+	case !wrote:
+		return fmt.Errorf("integration: record the %s status: %w", kind, ErrMoved)
 	}
 	return nil
 }

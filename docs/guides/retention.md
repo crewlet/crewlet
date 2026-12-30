@@ -105,9 +105,14 @@ point **down**: each is a floor, never a horizon.
 | `applied` | the lowest committed position over the **counted set** of nodes |
 | `min_hold` | the lowest live pin — a backup copying the log, a joining node fetching a snapshot and replaying its tail, or a node [going back to its own](#putting-a-nodes-own-snapshot-back) |
 | `backup_floor` | what has left the host |
-| `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set |
+| `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set; one from another generation or past the log's end isn't counted |
 | `feed_ack_floor` | how far **that log's own** wake feed has acknowledged |
 | `age_floor` | the newest sequence older than `min_age`, on the log's own clock |
+
+A position, a backup or a hold past the log's end is from before the log was restored, and
+says nothing of what was written since. It blocks the trim until the node is re-anchored, a
+new backup is taken (and acknowledged, under `backup_floor: operator`) or the hold is gone.
+A snapshot past it isn't counted.
 
 The **counted set** of a log is every node the trim waits for there: each node
 that has reported a position on the log, and each **live data node** even before
@@ -521,6 +526,29 @@ There are two ways a floor cannot be read:
   removes the key. The engine writes neither shape, so something else wrote the
   row, and it stays until a client of the bucket removes it.
 
+### A node whose row can't be read
+
+Each node keeps one row in the `crewlet_statelog_positions` bucket that says where it stands
+on every log. A row can be damaged, or written by a newer build in a form this one doesn't
+know. Every other node's row goes on counting as it is. The node whose row it is **counts on
+every log that hasn't evicted it, at no known place**:
+
+- **No log is trimmed.** The `applied` term is unknown and names the node. It doesn't go by
+  what the row last said, since a node can go back to an older copy of its rows and need
+  those records again.
+- `crewlet retention status` shows the node with `row can't be read` in place of its
+  figures, and the retention answer marks it `row_unreadable`.
+- The node can't be readmitted while its row can't be read. Another node can.
+
+Whichever of these fits ends it:
+
+- **The node is down**: start it once. It writes its row as it starts.
+- **It runs a newer build than the node you ask**: upgrade that one.
+- **It is gone for good**: [remove it](fleet.md#removing-a-node), which evicts it from every
+  log as well, or only evict it: `crewlet retention evict <node> -confirm <node>`. Neither
+  needs the row, and the trim stops counting the node a fence window after its eviction, as
+  after any [eviction](#eviction).
+
 ### Anchors below the log are removed by a record
 
 Every node keeps, per object, the position of the last record it consumed on
@@ -644,7 +672,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `unjudged` | its rows came with a peer's snapshot, and it hasn't held yet against them [what it had read before](#a-log-that-ends-before-what-this-node-had-read). A heartbeat does that within seconds. If it stays, the log says why (`statelog_read_before_unjudged`) |
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
-| `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
+| `recent` | the newest artefact is younger than `snapshot_interval`, **names every domain this node runs, at the generation this node is on, and every log still goes on from it**; any other is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
 | `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory |
 
 `recent` is the one reason a healthy node reaches, so it is **not** published: a node whose newest artefact is inside the interval can donate, so its row carries the artefact and an empty reason. The column answers "why can this node not donate", and a skip answers that only when no current artefact stands behind it.
@@ -654,6 +682,8 @@ A node holding an older artefact it cannot refresh publishes **both**: the posit
 **A reanchor or an adoption refreshes it at once.** A joiner asks for an artefact at the generation each domain is on and refuses any other, so an artefact from before a [reanchor](#re-anchoring-a-recreated-or-restored-log) is one nobody can adopt however young. It does not count as `recent`. A completed reanchor or adoption wakes the loop, as does reopening a database a failed adoption left closed (the file it reopens may be the artefact that adoption installed), so the node takes a new artefact as soon as its gate allows, not up to `snapshot_interval` later while every peer the reanchor left behind has nothing to adopt.
 
 **So does a peer it is too old for.** A joiner names the position it needs each log from. A donor whose newest artefact stops short of one, and whose own rows cover them all, takes another at once (`asked_for` on the log line) instead of refusing that peer until the interval is up. The peer adopts it on a later ask.
+
+**And a log restored from before it.** Where a log ends below the newest artefact's place, or holds another record there, no joiner can use that artefact, however young. The donor asks every log at each ask, declines with the logs that left it (`statelog_snapshot_left_by_its_log`, said once), and takes another as soon as its own rows can be copied. A log that doesn't answer within two seconds counts against nothing: the artefact is offered, and the joiner holds it against the log itself.
 
 ### Sizing the snapshot volume
 
@@ -670,6 +700,7 @@ A node that reports `below_floor` has lost its next record from the log. (One be
    - **Hold.** It first takes a **hold** on every domain's log, which pins the trim for the transfer and, once the snapshot is installed, until the node's own published position counts the tail it replays, so a join cannot race the trim that made it necessary. The hold is renewed every fifteen seconds; the trim reads past one it has watched go a minute unrenewed, at its second look at it.
    - **Offers.** It collects offers until every node that can donate has answered, or five seconds at most. That is every live data node (each runs a donor; one holding no artefact answers that it has none) and every node whose positions-register row the coordination store took within the last two hours and forty seconds, by the asking node's clock, and names an artefact. The second half is how a **draining** node is waited for: it gives up its presence as its drain begins, so peers stop counting it for seats, but it serves its donor until it stops, and in a rolling upgrade it is the likeliest holder of the newest artefact. The asking node counts itself only once its own donor is serving, which at boot it is not yet. A named node that never answers (one that stopped within those) costs the five seconds and no more. Liveness and the register are read while offers arrive, so a slow coordination store costs nothing past the five seconds, and one that cannot say leaves the five seconds to decide.
    - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes. While one of its logs gives no answer it asks nobody, since what to ask for turns on every log, and tries again at each heartbeat. **On the usage log it goes on without the records in the end**, since any later record would show nothing of them: after more than one ask in a row, over a minute, that found no peer with a snapshot, or after an hour of peers answering that one is coming. It logs `statelog_records_given_up` once, naming what is missing for good.
+   - **Only a copy the logs go on from.** One that ends past a log, or stands on another record than the log holds there, is refused: the log was restored from an older copy since, and the node would hold records the log doesn't and apply none that is written up to there. The usage log's part is placed at that log's end instead.
    - **Only a copy that loses nothing.** Where another log has lost a record this node's rows applied, a snapshot that stops before it is refused ([Adopting a peer's copy](replication.md#adopting-a-peers-copy)). With no other on offer the node logs `statelog_adoption_undecided`, naming the records and how to choose whose rows go on.
    - **Stopped mid-join** (a signal during boot, or a shutdown while asking or fetching): the join is given up at once rather than waiting out the offer window, and never reported as a fleet with nothing to donate; the next start decides afresh.
    - **Losing the node's own database.** A join that loses it is not reported that way either: an install that failed and whose live file could not be reopened, or an artefact installed and then not opened. (A failed install deletes the artefact it fetched before reopening the live file, so the reopen never competes with it for room.) At boot the node stops, naming both failures. While running it logs `statelog_estate_lost` at error level, naming the file, and `log_stopped` stands on every log with the error until the file opens: the node answers no tracker, page, usage or search read from its own copy until the file opens; its seats stay, and read the estate from the other data nodes. It reopens the file on its next heartbeat, since reopening asks nobody, but asks the fleet again only on the doubling interval; a join that fetched an artefact before losing the file doubles it like any failed ask, so a failure the transfer itself causes, such as a full disk, never becomes a transfer every heartbeat. If the line repeats, its error names what to fix (the disk, the file's permissions) and the node reopens on the next heartbeat after that. The file it reopens may be the artefact the failed join installed, so the reopen re-keys every domain's applier to it and wakes the snapshot loop, as a completed adoption does. An applier whose log could not be read at that moment judges the file again when it resumes; if it still refuses rows keyed to the stream the broker serves, the next heartbeat notices and a join re-keys it (`statelog_runner_not_rekeyed` says it happened).
@@ -1218,6 +1249,8 @@ Once you've given records up, later ones that build on them can still be on the 
 
 What takes something away counts all the same: a purge or an erasure that the log still holds applies whether or not its object is there. One among the records you gave up is lost like the rest, so look whether something that was removed is back. On the identity log that can be the removal or the suspension of a person, a token's withdrawal, or a permission taken away. The command says so before you confirm, as it does of later records on the other logs: also where the log was built again and lost its first records, which it asks `-force` for only afterwards. Go through who lost access lately, and take it away again.
 
+An end of sessions can be among them too: everybody signed out, or one person. Run [`crewlet iam invalidate-all`](backup.md#the-last-step-is-crewlet-iam-invalidate-all) afterwards, which ends every session again.
+
 `crewlet retention status` says how many records a node left out, by the generation that was opened after they were written, and names the newest. A database put back from a backup says the same once it has caught up. **Settings › Backups & retention** says it under the log's checks. Each one also raises [`records_gated`](../reference/alarms.md) and leaves a `statelog_record_gated` line with the `gate` `row_lost`. To repair what is missing, make the room, page, task or repository again. What was written to the lost one doesn't come back with it. A task that waits on a lost one goes on waiting until somebody takes the wait out.
 
 A write that fails as `row_lost` was on its way while the loss was decided. Make its object again first, then send it under a fresh operation id.
@@ -1321,7 +1354,11 @@ Run it on the node that asks. The first call says what the snapshot holds and wh
 - A log that still holds everything since is read again from there, and loses nothing. So is one that lost only the barriers of linearizable reads, from the last record that the snapshot holds of it.
 - Where one doesn't, because a trim removed some of it (also where the log now begins right behind the snapshot and nothing says that the trim removed the very record it ends at), because its rows hold a record that neither the snapshot nor the log does, or because the log was re-anchored since the snapshot was taken, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
 
-**A node whose database is empty takes its own snapshot by itself** where a log no longer begins at its first record, as in any company older than `min_age`. Each log that ends before the snapshot then says `ahead_of_log`, also one that lost only barriers, and needs a reanchor.
+**A node that nobody else can help goes back by itself**, once: where a log no longer holds what it has to read next, as for an empty database in any company older than `min_age`, no node offered a snapshot it could take, and no other data node is running. One that is stopped doesn't keep it from that, evicted or not. It goes by the check of the command, so nothing is lost by it either. `statelog_own_snapshot_put_back` says so, and `decide` in it lists the logs that need a reanchor then.
+
+A node that comes back later and had read further than one of these logs reaches refuses its own writes to that log until the reanchor.
+
+While another data node is running, or nobody can tell whether one is, the node changes nothing, and `statelog_own_snapshot_not_put_back` says why. Either wait until another node has a snapshot that the logs go on from, which this node then takes by itself, or run the command. A snapshot of its own that every log still goes on from is taken like another node's, in a fleet too.
 
 **This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, and each other one it still asks about, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
 

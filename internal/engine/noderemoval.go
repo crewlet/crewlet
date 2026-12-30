@@ -476,9 +476,16 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
 			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
 	}
-	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id && saysRead(row) }); !n.there() && i >= 0 {
-		out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+n.rows[i].At.UTC().Format(time.RFC3339)+
-			": whatever it read after that and they don't hold is lost with it.")
+	if !n.there() {
+		said := n.said()
+		switch i := slices.IndexFunc(said, func(row coord.NodePositions) bool { return row.NodeID == n.id }); {
+		case i >= 0 && saysRead(said[i]):
+			out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+said[i].At.UTC().Format(time.RFC3339)+
+				": whatever it read after that and they don't hold is lost with it.")
+		case i < 0 && n.unread[n.id]:
+			out.Warnings = append(out.Warnings, "Whether it had read anything that the logs don't hold can't be told, since its row in the "+
+				"position register can't be read: whatever that is is lost with it.")
+		}
 	}
 	if n.keepsData() {
 		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+

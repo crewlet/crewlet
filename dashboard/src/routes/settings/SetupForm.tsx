@@ -106,7 +106,7 @@ import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
-import type { ConnectionTo } from "./integrations/address.ts";
+import { agentAddress, type ConnectionTo } from "./integrations/address.ts";
 import "~/styles/integrations.css";
 
 /** What the engine answers a submission with. */
@@ -249,6 +249,15 @@ export function exampleIn(r: SetupRequirement): string | undefined {
   return fieldKind(r) === "url" ? r.example?.replace(/^https:\/\//i, "") : r.example;
 }
 
+/**
+ * What a box now holds, as this form's answer. A SCHEME ALONE IS NO ADDRESS: the
+ * kit's box draws `https://` in front of what is typed, and an emptied one
+ * reports that and nothing after it.
+ */
+export function answerIn(r: SetupRequirement, held: string): string {
+  return fieldKind(r) === "url" && held === "https://" ? "" : held;
+}
+
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -276,6 +285,29 @@ export function shownField(r: SetupRequirement, answered: Answered): boolean {
  */
 export function publicView(r: SetupRequirement): SetupRequirement["public"] {
   return r.kind === "secret" && r.mintable ? r.public : undefined;
+}
+
+/** Whether a requirement is a credential a person types, and may keep in Secrets instead. */
+function keepable(r: SetupRequirement): boolean {
+  return r.kind === "secret" && !r.sealed_only && !publicView(r);
+}
+
+/**
+ * Where a credential may be kept instead. ONE LINE: a paragraph at a form's foot is
+ * read once, and competes with the fields for the same attention.
+ */
+function KeptInSecrets() {
+  return (
+    <p className="int-form-note">
+      <span>
+        Tip: keep credentials in{" "}
+        <a className="prose-link" href={href(["settings", "secrets"])}>
+          Secrets
+        </a>{" "}
+        and reference them here as {"${NAME}"}.
+      </span>
+    </p>
+  );
 }
 
 /** What another field currently holds on this form. See [gateOpen]. */
@@ -591,8 +623,6 @@ export function SetupForm({
     return out;
   }, [sections]);
 
-  const shown = useMemo(() => [...ownBy.values()].flat(), [ownBy]);
-
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
   const intros = useMemo(() => {
@@ -704,6 +734,7 @@ export function SetupForm({
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
     [grouped],
   );
+  const keptUpFront = grouped.some(({ connect }) => connect.some(keepable));
 
   /**
    * Whether this field still holds exactly what the engine reports.
@@ -1360,6 +1391,17 @@ export function SetupForm({
                 {intro}
               </p>
             ))}
+            {/* WHAT SAVING IT GIVES THE AGENT, whose level this form has nothing to
+            choose by: that is the Agents tab's, with its review. */}
+            {alone && agent?.module?.turns_on && (
+              <p className="int-form-intro">
+                {agent.module.turns_on.says} To choose {agent.module.turns_on.choose}, open the{" "}
+                <a className="prose-link" href={agentAddress(alone.tool.key, agent.handle)}>
+                  Agents tab
+                </a>{" "}
+                first.
+              </p>
+            )}
             <NeedsFirst steps={steps} />
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
@@ -1396,30 +1438,15 @@ export function SetupForm({
                   {folded.map(({ section, r }) => (
                     <Fragment key={valueKey(section, r)}>{renderField(section, r)}</Fragment>
                   ))}
+                  {!keptUpFront && folded.some(({ r }) => keepable(r)) && <KeptInSecrets />}
                 </div>
               </details>
             )}
 
             {/* LAST, because it is an alternative to what the form just asked
-            for rather than an instruction for filling it in. It is shown
-            only where there is a credential to keep somewhere: a form with
-            no secret on it has nothing this offers.
-
-            ONE LINE. A paragraph at the foot of a form is read once and then
-            never again, and it competes with the fields for the same
-            attention; the sentence that says what to do is short enough to
-            skim past. */}
-            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
-              <p className="int-form-note">
-                <span>
-                  Tip: keep credentials in{" "}
-                  <a className="prose-link" href={href(["settings", "secrets"])}>
-                    Secrets
-                  </a>{" "}
-                  and reference them here as {"${NAME}"}.
-                </span>
-              </p>
-            )}
+            for rather than an instruction for filling it in. IN THE FOLD where
+            the only credential is: outside it, it is about a box nobody sees. */}
+            {keptUpFront && <KeptInSecrets />}
           </div>
 
           {mintFailed && (
@@ -1631,7 +1658,7 @@ export function SetupForm({
               accept={r.accept}
               rows={r.multiline ? 4 : undefined}
               value={values[key] ?? ""}
-              onChange={(v) => changeValue(section, r, v)}
+              onChange={(v) => changeValue(section, r, answerIn(r, v))}
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].

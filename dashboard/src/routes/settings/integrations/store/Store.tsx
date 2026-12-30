@@ -21,7 +21,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
-import { managedBlock, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
+import { managedBlock, mayChangeConfig, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { DIRECTORY, entryOf, type Line } from "../categories.ts";
 import { BUCKET_WORDS, type BuiltInService, type Model } from "../model.ts";
@@ -30,7 +30,7 @@ import { ServiceMark, serviceStatus } from "../parts.tsx";
 import { EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "../email/words.tsx";
 import { AddDialog, InstallDialog, RemoveDialog } from "./dialogs.tsx";
 import { ModulePage, type Saved } from "./ModulePage.tsx";
-import { look, storeHref, storePath } from "./modules.ts";
+import { look, storeHref, storePath, updateOf } from "./modules.ts";
 import { EntryMark } from "../EntryMark.tsx";
 import { StorePage, type Offer } from "./StorePage.tsx";
 
@@ -70,6 +70,7 @@ function builtIn(
     mark: <EntryMark entry={entry} size={MARK} />,
     title: entry.name,
     summary: entry.description,
+    apart: true,
     status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,
   };
 }
@@ -80,7 +81,16 @@ export function offersOf(
   services: readonly BuiltInService[],
   listed: readonly StoreModule[],
   installed: readonly ModuleRow[],
+  /** Whether this reader may install a module, and so an update. */
+  may: boolean,
 ): Offer[] {
+  const status = (m: StoreModule): Offer["status"] => {
+    const has = installed.find((i) => i.name === m.name);
+    if (!has) return undefined;
+    return may && updateOf(has, m)
+      ? { tone: "info", label: "Update" }
+      : { tone: "success", label: "Installed" };
+  };
   return [
     ...DIRECTORY.flatMap((g) => g.lines.map((line) => builtIn(g.key, line, model, services))),
     ...listed.map((m): Offer => ({
@@ -92,9 +102,7 @@ export function offersOf(
       summary: m.summary,
       publisher: m.publisher,
       products: m.newest?.asks.products ?? [],
-      status: installed.some((i) => i.name === m.name)
-        ? { tone: "success", label: "Installed" }
-        : undefined,
+      status: status(m),
     })),
   ];
 }
@@ -234,7 +242,7 @@ export function Store({
   } else {
     page = (
       <StorePage
-        offers={offersOf(model, services, listed, installed)}
+        offers={offersOf(model, services, listed, installed, mayChangeConfig(viewer))}
         problem={problem}
         off={shelf.data?.off === true}
         readAt={shelf.data?.read_at ?? null}
