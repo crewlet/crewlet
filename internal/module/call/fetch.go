@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/module"
 )
 
@@ -82,9 +83,13 @@ type fetch struct {
 // A NO NAMES THE CREDENTIAL IT WAS FOR, so a late one for the last credential leaves
 // the next alone, and fails no fetch that is under way.
 type fetches struct {
-	mu    sync.Mutex
-	held  map[fetchKey]holding
-	turns map[fetchKey]*turn
+	// turns let one caller at a time fetch a credential, so that those who miss it
+	// together make one request. Some vendors end the last one as they give a new
+	// one, and two at once would then take each other's away.
+	turns keylock.Lock[fetchKey]
+
+	mu   sync.Mutex
+	held map[fetchKey]holding
 }
 
 // holding is a credential, and why the last fetch brought no other. One that failed
@@ -114,14 +119,6 @@ func (h holding) answers(now time.Time, keepsAsking bool) bool {
 func said(err error) bool {
 	no, ok := errors.AsType[*Error](err)
 	return ok && no.Outcome != module.Down && no.Outcome != module.Busy || errors.Is(err, errNothing)
-}
-
-// turn lets one caller at a time fetch a credential, so that those who miss it
-// together make one request. Some vendors end the last one as they give a new
-// one, and two at once would then take each other's away.
-type turn struct {
-	free chan struct{}
-	in   int
 }
 
 // use is what a credential is needed for: how long, and whether whoever needs it asks
@@ -198,35 +195,6 @@ func (f *fetches) notTaken(key fetchKey) string {
 	return ""
 }
 
-// take waits for key's turn, as long as ctx lasts. done ends it.
-func (f *fetches) take(ctx context.Context, key fetchKey) (done func(), err error) {
-	f.mu.Lock()
-	if f.turns == nil {
-		f.turns = map[fetchKey]*turn{}
-	}
-	t := f.turns[key]
-	if t == nil {
-		t = &turn{free: make(chan struct{}, 1)}
-		f.turns[key] = t
-	}
-	t.in++
-	f.mu.Unlock()
-	leave := func() {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if t.in--; t.in == 0 {
-			delete(f.turns, key)
-		}
-	}
-	select {
-	case t.free <- struct{}{}:
-		return func() { <-t.free; leave() }, nil
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
-	}
-}
-
 // Issue is the credential fetched for agent under the name it is kept by, for a use of
 // it beyond this caller's requests: a box holds one for longer than a request takes.
 //
@@ -291,7 +259,7 @@ func (c *Caller) fetch(ctx context.Context, to For, place string, i *module.Issu
 	if held, ok, no := c.fetches.get(key, c.now(), by); ok {
 		return held, key, no
 	}
-	done, err := c.fetches.take(ctx, key)
+	done, err := c.fetches.turns.Take(ctx, key)
 	if err != nil {
 		return Credential{}, key, fmt.Errorf("fetching {%s}: %w", place, err)
 	}
