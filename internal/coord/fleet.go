@@ -1777,6 +1777,7 @@ type Fleet interface {
 	EmailStops
 	NodesAwayRecords
 	FleetSettingsRecords
+	FleetKeyRecords
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
