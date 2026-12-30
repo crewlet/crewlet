@@ -169,7 +169,10 @@ func TestTheAgentsTabDoesNotWaitForWhatTheAppOffers(t *testing.T) {
 		select {
 		case <-held:
 		case <-ctx.Done():
-			ended.Add(1)
+			// ENDED, not timed out.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				ended.Add(1)
+			}
 			return nil, ctx.Err()
 		}
 		if fails.Load() {
@@ -207,41 +210,44 @@ roles: [{name: Ada}]
 	close(release)
 	read(1)
 	tab("rev-1", false)
+	// A WRITE DOES NOT JUDGE BY AN ANSWER THE APP DID NOT GIVE: it asks.
+	e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, "rev-1", false)
+	read(2)
 	pass(optionsDeadline - time.Second)
 	tab("rev-1", false)
-	read(1)
+	read(2)
 	fails.Store(false)
 	pass(time.Second)
 	tab("rev-1", true)
-	read(2)
+	read(3)
 	tab("rev-1", false, "alpha")
 
 	// A WHOLE ANSWER stands for its time, then is shown while it is read again.
 	pass(optionsTTL - time.Second)
 	tab("rev-1", false, "alpha")
-	read(2)
+	read(3)
 	release = blocked()
 	project.Store("beta")
 	pass(time.Second)
 	tab("rev-1", true, "alpha")
 	close(release)
-	read(3)
+	read(4)
 	tab("rev-1", false, "beta")
 
 	// ANOTHER REVISION ends the read under way and shows what was last read.
 	blocked()
 	tab("rev-2", true, "beta")
-	eventually(t, "the app is asked at rev-2", func() bool { return asked.Load() == 4 })
+	eventually(t, "the app is asked at rev-2", func() bool { return asked.Load() == 5 })
 	release = blocked()
 	tab("rev-3", true, "beta")
 	eventually(t, "the read at rev-2 ends", func() bool { return ended.Load() == 1 })
 	project.Store("gamma")
 	close(release)
-	read(5)
+	read(6)
 	tab("rev-3", false, "gamma")
 	for i := range 10 {
 		tab(fmt.Sprintf("rev-%d", i+4), true, "gamma")
-		read(int64(i + 6))
+		read(int64(i + 7))
 	}
 	if held := len(e.offers.read); held != 1 {
 		t.Errorf("ten revisions on, the cache holds %d answers", held)
