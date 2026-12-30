@@ -148,6 +148,15 @@ func (f *Forges) Pass(ctx context.Context, host collect.CodeHost, in collect.Inp
 	// and withdrawing one is a request the pass made too.
 	session.Close(context.WithoutCancel(ctx))
 	fs.Calls = session.Calls()
+	if errors.Is(err, collect.ErrLeaving) {
+		// THE STANDING STAYS AS IT WAS. A first pass saved one that says it
+		// did not end ([Forges.begin]), which no longer holds.
+		if prev.LastAttemptAt.IsZero() {
+			fs.LastError = ""
+			f.save(context.WithoutCancel(ctx), fs)
+		}
+		return
+	}
 	if err != nil {
 		f.fault(ctx, fs, err)
 		return
@@ -210,6 +219,9 @@ func (f *Forges) pass(ctx context.Context, kind integration.Kind, session collec
 		read[id.Voice] = true
 		st := standings[id.Voice]
 		if err := f.repository(ctx, kind, session, repo, id, st, b, fs, now); err != nil {
+			if errors.Is(err, collect.ErrLeaving) {
+				return err
+			}
 			// ONE REPOSITORY'S FAULT DOES NOT STARVE THE REST, and a forge
 			// that fails several is not answering: the pass stops there.
 			faults = append(faults, err)
@@ -364,6 +376,9 @@ func blobID(raw []byte, like string) string {
 // faulted records one repository's read that did not finish, and answers its
 // error, which ends the pass.
 func (f *Forges) faulted(ctx context.Context, kind integration.Kind, st Status, calls int, err error) error {
+	if errors.Is(err, collect.ErrLeaving) {
+		return err // No fault of the repository's.
+	}
 	st.Calls = calls
 	st.LastError = textcut.Within(err.Error(), collect.MaxErrorLength)
 	if saveErr := f.store.Save(context.WithoutCancel(ctx), kind, st); saveErr != nil {
