@@ -13,7 +13,12 @@ import { AppAnnouncer } from "~/app/announcer.tsx";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
-import { cloudGrantsAnswer, harborAnswer, robotsGrantsAnswer } from "./fixtures.ts";
+import {
+  cloudGrantsAnswer,
+  harborAnswer,
+  robotsGrantsAnswer,
+  storefrontAnswer,
+} from "./fixtures.ts";
 
 // LONGER THAN THE COLUMN at either width, so the chip has to give way: the
 // longest name Harbor allows, a 39 character owner and a 100 character
@@ -62,6 +67,7 @@ async function mount(width: number, data: AccessAnswer = harborWithLongScope()) 
                 harbor: "Harbor",
                 robots: "Acme Robots",
                 cloud: "Acme Cloud",
+                storefront: "Acme Storefront",
               }[data.kind] ?? data.kind
             }
             data={data}
@@ -109,6 +115,50 @@ test.each([684, 390])(
     expect(lead.getBoundingClientRect().right).toBeLessThanOrEqual(width);
   },
 );
+
+// AN ENTRY'S ID NEVER STANDS ON ITS NAME. The kit's row keeps the end for a short one and never
+// wraps it, so one as long as a UUID goes under the name, before what is already there.
+// Mutation: hand every ID to the row's end, and at 390px the UUID covers its name.
+test.each([390, 1280])("an entry's name and its ID are both read at %ipx", async (width) => {
+  const short = "6763222842";
+  const long = "bbbbbbbb-0000-4000-8000-000000000002";
+  const both = "aaaaaaaa-0000-4000-8000-000000000001";
+  const data = storefrontAnswer();
+  data.options[0] = {
+    ...data.options[0]!,
+    scope: [short, long, both],
+    scope_names: { [short]: "Field Notes", [long]: "Backend", [both]: "Shop" },
+    scope_details: { [short]: "com.example.notes", [both]: "com.example.shop" },
+    scope_groups: {},
+  };
+  await mount(width, data);
+  await openRow("Growth's Acme Storefront");
+  document.querySelector<HTMLElement>(`[aria-label="Edit Growth's Acme Storefront apps"]`)!.click();
+  await laidOut();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const end = dialog.getBoundingClientRect().right;
+  const boxOf = (text: string) => {
+    const texts = document.createTreeWalker(dialog, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      if (texts.currentNode.textContent !== text) continue;
+      const range = document.createRange();
+      range.selectNodeContents(texts.currentNode);
+      return range.getBoundingClientRect();
+    }
+    throw new Error(`the dialog draws no "${text}"`);
+  };
+  const beside = boxOf(short);
+  expect(beside.left).toBeGreaterThan(boxOf("Field Notes").right);
+  expect(beside.right).toBeLessThan(end);
+  expect(boxOf("com.example.notes").top).toBeGreaterThanOrEqual(boxOf("Field Notes").bottom - 1);
+  for (const [name, under] of [
+    ["Backend", long],
+    ["Shop", `${both} · com.example.shop`],
+  ] as const) {
+    expect(boxOf(under).top).toBeGreaterThanOrEqual(boxOf(name).bottom - 1);
+    expect(boxOf(under).right).toBeLessThan(end);
+  }
+});
 
 // THE ROW IS PRESSED WHERE ITS LEVEL IS READ, and its switch is the switch's
 // alone. What takes a press is whatever is drawn on top there, so it is asked
