@@ -407,7 +407,9 @@ func TestTheAgentsTabAsksAgainOnceAnAccountChanges(t *testing.T) {
 		case <-held:
 			return nil
 		case <-ctx.Done():
-			ended.Add(1)
+			if errors.Is(ctx.Err(), context.Canceled) { // not at its own deadline
+				ended.Add(1)
+			}
 			return ctx.Err()
 		}
 	})
