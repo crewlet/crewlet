@@ -46,6 +46,15 @@ func (moduleGrants) title(e *Engine, name string) string {
 	return name
 }
 
+func (moduleGrants) badClient(e *Engine, name string) (what, where, at string) {
+	if c, err := e.connection(name); err == nil {
+		if label, of := c.SignInSecret(); of != nil {
+			return label, "on " + moduleGrants{}.title(e, of.Name) + "'s page", of.Name
+		}
+	}
+	return "app it was signed in as", "on its page", name
+}
+
 func (moduleGrants) vendor(e *Engine, name string) signInVendor {
 	c, err := e.connection(name)
 	if err != nil {

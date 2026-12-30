@@ -85,6 +85,10 @@ type grantKind interface {
 	// page is where a person signs in again, for a remedy's sentence, and
 	// title what a person calls the grant's subject.
 	page() string
+	// badClient is what a person corrects where the vendor does not know the
+	// app they signed in as: what it is called, where it is given, for a
+	// sentence, and the connection whose page that is, "" for no page.
+	badClient(e *Engine, name string) (what, where, at string)
 	title(e *Engine, name string) string
 	// usable is why the grant may not be finished, renewed or sent under
 	// the running configuration, nil where it may.
@@ -123,6 +127,9 @@ type SignInRefusal struct {
 	Status int
 	// Reason is what went wrong, and Remedy what to do about it.
 	Reason, Remedy string
+	// At is the connection whose settings the remedy is about, "" where it is
+	// the sign-in that is made again.
+	At string
 }
 
 func (r *SignInRefusal) Error() string { return "engine: " + r.Reason + ". " + r.Remedy }
@@ -496,18 +503,20 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if err != nil {
 		return landed, err
 	}
-	again := "Start it again from " + kind.page()
-	fail := func(reason, remedy string) (SignInLanded, error) {
+	app, again := landed.Title, "Sign in again from "+kind.page()
+	failAt := func(at, reason, remedy string) (SignInLanded, error) {
+		reason = strings.TrimRight(reason, ". ") // the vendor's own words may end in one
 		e.endSignIn(ctx, fam, session, coord.OAuthSignInFailed, reason)
 		log.WarnContext(ctx, fam.Owner+"_sign_in_failed", "grant", name, "sign_in", id.String(), "reason", reason)
-		return landed, &SignInRefusal{Status: http.StatusBadGateway, Reason: reason, Remedy: remedy}
+		return landed, &SignInRefusal{Status: http.StatusBadGateway, Reason: reason, Remedy: remedy, At: at}
 	}
+	fail := func(reason, remedy string) (SignInLanded, error) { return failAt("", reason, remedy) }
 	if landing.Error != "" {
 		said := vendorSaid(landing.Error, landing.Description)
 		if landing.Error == "access_denied" {
-			return fail("the sign-in was declined at the vendor ("+said+")", again+" if that was not meant")
+			return fail(app+" reports that the sign-in was turned down. It said: "+said, again+" if that was not meant")
 		}
-		return fail("the vendor refused the sign-in ("+said+")", again+", or ask the vendor")
+		return fail(app+" refused the sign-in. It said: "+said, again)
 	}
 	plain, err := e.cipher.Decrypt(session.Sealed, signInAAD(fam, session.ID))
 	if err != nil {
@@ -522,11 +531,11 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	// never sent to this one's endpoint.
 	switch {
 	case landing.Issuer != "" && !kind.at(landing.Issuer, ep.Issuer):
-		return fail("the sign-in came back from an authorization server other than the one it was started at", again)
+		return fail("the sign-in came back from another address than the one it was started at", again)
 	case landing.Issuer == "" && ep.IssuerInResponse:
-		return fail("the authorization server did not name itself in its answer, which it says it always does", again)
+		return fail(app+" did not name itself in its answer, which it says that it always does", again)
 	case strings.TrimSpace(landing.Code) == "":
-		return fail("the vendor sent no approval code", again)
+		return fail(app+" sent no approval code", again)
 	}
 	// CHANGED UNDER THE SIGN-IN: exchanged now, it is a grant nothing uses.
 	if unusable := kind.usable(e, name, coord.OAuthGrant{ClientID: sealed.Client.ID, Issuer: ep.Issuer,
@@ -540,7 +549,13 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	tokens, err := oauth.Exchange(ctx, ep, client, landing.Code, sealed.Verifier, sealed.Redirect, e.now())
 	fixed := errors.Is(err, oauth.ErrNoRefreshToken) && kind.keepsFixed()
 	if err != nil && !fixed {
-		return fail("the authorization server did not complete the sign-in: "+oauthWords(err), again+", or ask the vendor")
+		if no, ok := errors.AsType[*oauth.Error](err); ok && no.Code == "invalid_client" {
+			// SIGNING IN AGAIN SETTLES NOTHING until what proves the app is right.
+			what, where, at := kind.badClient(e, name)
+			return failAt(at, app+" does not take the "+what+". It said: "+oauthWords(err),
+				"Give the right one "+where+", then sign in again")
+		}
+		return fail(app+" did not finish the sign-in. It said: "+oauthWords(err), again)
 	}
 	grant, ends := sealedGrant{Grant: uuid.New(), Refresh: tokens.Refresh, Client: sealed.Client, Endpoints: *ep},
 		tokens.RefreshExpiry

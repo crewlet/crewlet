@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -141,6 +143,24 @@ func (c *Connection) BeforeSignIn(read Lookup, err error) string {
 		return "Fill in " + words.And(lacks) + " and save it"
 	}
 	return "Fill in " + words.And(lacks) + " and save them"
+}
+
+// SignInSecret is what proves the app that somebody signs in as, as a sentence names it: its
+// secret, or its ID where it has none. at is the connection on whose page it is given, which
+// for a product is its base's. Both are empty where nobody signs in, or the module fixes it.
+func (c *Connection) SignInSecret() (called string, at *Connection) {
+	k := c.Module.SignIn()
+	if k == nil {
+		return "", nil
+	}
+	half, name, _ := strings.Cut(cmp.Or(k.SignIn.Client.Secret, k.SignIn.Client.ID), ".")
+	if at = c; half == "base" {
+		at = c.Base
+	}
+	if setting, _ := at.Module.Find("company." + name); setting != nil {
+		return (setup.Requirement{Field: name, Label: setting.Label}).Noun(), at
+	}
+	return "", nil
 }
 
 // beforeSignIn is [Connection.BeforeSignIn] for the setup as it is, and whether that is done

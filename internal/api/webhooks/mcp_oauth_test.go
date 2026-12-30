@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,10 @@ func (s *scriptedSignIns) CompleteSignIn(_ context.Context, l webhooks.Landing) 
 	s.landed = append(s.landed, l)
 	if l.State == "integration" {
 		return webhooks.Landed{Name: "shop", Title: "Acme Shop", Integration: true}, nil
+	}
+	if at, ok := strings.CutPrefix(l.State, "refused at "); ok {
+		return webhooks.Landed{Name: "shop", Title: "Acme Shop", Integration: true}, &webhooks.SignInRefusal{
+			Status: http.StatusBadGateway, Reason: "the shop said no.", Remedy: "Sign in again", At: at}
 	}
 	if l.State != "good" {
 		return webhooks.Landed{}, &webhooks.SignInRefusal{Status: http.StatusBadRequest,
@@ -70,7 +75,7 @@ func mcpLanding(t *testing.T, e *edge, query string) *httptest.ResponseRecorder 
 func TestTheSignInCallbackShowsNothingItWasSent(t *testing.T) {
 	t.Parallel()
 	signIns := &scriptedSignIns{}
-	e := newEdge(t, func(o *webhooks.Options) { o.OAuthSignIns = signIns })
+	e := newEdge(t, func(o *webhooks.Options) { o.OAuthSignIns, o.Dashboard = signIns, "https://crewlet.example.com" })
 
 	res := mcpLanding(t, e, "code=the-secret-code-0123456789&state=good&iss=https%3A%2F%2Fauth.example.com")
 	page := html.UnescapeString(res.Body.String())
@@ -81,7 +86,7 @@ func TestTheSignInCallbackShowsNothingItWasSent(t *testing.T) {
 	// the integration and where to go back to.
 	if res := mcpLanding(t, e, "code=abc&state=integration"); res.Code != http.StatusOK ||
 		!strings.Contains(res.Body.String(), "Signed in to Acme Shop") ||
-		!strings.Contains(res.Body.String(), "Settings, Integrations") {
+		!strings.Contains(res.Body.String(), `<a href="https://crewlet.example.com/dashboard#/company/integrations/shop">Back to Acme Shop</a>`) {
 		t.Fatalf("an integration's finished sign-in = %d:\n%s", res.Code, res.Body.String())
 	}
 	got := signIns.seen()
@@ -105,6 +110,35 @@ func TestTheSignInCallbackShowsNothingItWasSent(t *testing.T) {
 		if res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Referrer-Policy") != "no-referrer" ||
 			res.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("the page's headers are %v", res.Header())
+		}
+	}
+}
+
+// A SIGN-IN THAT FAILED LEADS BACK TO WHAT PUTS IT RIGHT, since it took over the tab it was
+// started in: the settings that are wrong, whosever they are, and else the integration's own
+// button. Its two sentences read as such, whatever the vendor's word ends in.
+// Mutation: link to the integration in either case, or print the reason with a full stop.
+func TestAFailedSignInLeadsToWhatPutsItRight(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t, func(o *webhooks.Options) {
+		o.OAuthSignIns, o.Dashboard = &scriptedSignIns{}, "https://crewlet.example.com"
+	})
+	for at, page := range map[string]string{"": "shop?edit=signin", "mall": "mall?edit=settings"} {
+		body := html.UnescapeString(mcpLanding(t, e, "code=abc&state="+url.QueryEscape("refused at "+at)).Body.String())
+		for _, want := range []string{"<p>The shop said no.</p>", "<p>Sign in again.</p>",
+			`<a href="https://crewlet.example.com/dashboard#/company/integrations/` + page + `">`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("a refusal at %q does not say %q:\n%s", at, want, body)
+			}
+		}
+	}
+	nowhere := newEdge(t, func(o *webhooks.Options) { o.OAuthSignIns = &scriptedSignIns{} })
+	for name, page := range map[string]*httptest.ResponseRecorder{
+		"a sign-in of nothing known":   mcpLanding(t, e, "code=abc&state=forged"),
+		"one with no address to go to": mcpLanding(t, nowhere, "code=abc&state=integration"),
+	} {
+		if body := page.Body.String(); strings.Contains(body, "<a ") {
+			t.Errorf("%s leads somewhere:\n%s", name, body)
 		}
 	}
 }
