@@ -121,7 +121,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 		"of another group":                   {now, with(held("c", 1012, 1, 1012), func(c *streamCopy) { c.group = "S-2" }), 246, copyLacking, 246},
 	} {
 		last := recordOf("a")
-		last.weighed(pair{"S", idOf("c")}, copyLacking, lack{c.lacked, 1000, 1000})
+		last.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: c.lacked, Messages: 1000, Last: 1000})
 		r, p := recordOf("a"), pair{"S", idOf("c")}
 		r.learn("S", last.rosterOf("S", ids("a", "b", "c")))
 		r.own, r.before = copies(c.own, false), copies(before, false)
@@ -133,7 +133,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 	// What the stream dropped since may be what it lacked, all but the few that others make up for.
 	for dropped, want := range map[uint64]fullness{0: copyWhole, 235: copyWhole, 236: copyLacking, 400: copyLacking} {
 		r, p := recordOf("a"), pair{"S", idOf("c")}
-		r.weighed(p, copyLacking, lack{246, 1000, 1000})
+		r.weighed(p, copyLacking, lack{Missing: 246, Messages: 1000, Last: 1000})
 		upTo := func(member string, last uint64) streamCopy { return held(member, last-dropped, dropped+1, last) }
 		r.own, r.before = copies(upTo("a", 1520), false), copies(upTo("a", 1500), false)
 		if r.weigh(copies(upTo("c", 1510), false), r.before, noon); r.full["S"][p.member] != want {
@@ -144,7 +144,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 	for written, want := range map[uint64]fullness{0: copyWhole, 68: copyWhole, 69: copyLacking} {
 		r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), held("c", 266+written, 1, 266+written), noon)
 		r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
-		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{69, 266, 266})
+		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 69, Messages: 266, Last: 266})
 		weighAll(r, own, noon)
 		if got := r.full["S"][idOf("c")]; got != want {
 			t.Errorf("with b as the fullest and %d written since: %q, want %q", written, got, want)
@@ -181,7 +181,7 @@ func TestACopyThatStandsStillEndsNoFinding(t *testing.T) {
 		"filled, and the one here stood still since": {stopped(now), before, []streamCopy{filled}, copyWhole, 0},
 	} {
 		r, p := recordOf("a"), pair{"S", idOf("c")}
-		r.weighed(p, copyLacking, lack{246, 1000, 1000})
+		r.weighed(p, copyLacking, lack{Missing: 246, Messages: 1000, Last: 1000})
 		for _, theirs := range c.theirs {
 			next := recordOf("a")
 			next.learn("S", r.rosterOf("S", ids("a", "b", "c")))
@@ -199,30 +199,33 @@ func TestACopyThatStandsStillEndsNoFinding(t *testing.T) {
 // was seen to lack messages, or another whole one holds all that it does. One that stood still may
 // be the last that holds what the others lost before that, and rules it out for nobody.
 //
-// Mutation: take one that stands still for lacking, or for whole.
+// Mutation: take one that stands still for lacking, or for whole; or have a find that may be a mistake rule it out.
 func TestAStoreIsCopiedFirstUnlessItIsKnownNotToBeTheOnlyWholeOne(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		b, c   fullness
-		behind string
-		want   bool
+		b, c    fullness
+		doubted bool // The find that b is short.
+		behind  string
+		want    bool
 	}{
-		"never seen, another whole":   {copyUnseen, copyWhole, "", true},
-		"never seen, another lacking": {copyUnseen, copyLacking, "", true},
-		"whole, another unseen":       {copyWhole, copyUnseen, "", true},
-		"whole, another lacking":      {copyWhole, copyLacking, "", true},
-		"whole, as another is":        {copyWhole, copyWhole, "", false},
-		"whole, and another was":      {copyWhole, copyWhole, "c", true},
-		"lacking, another unseen":     {copyLacking, copyUnseen, "", false},
-		"stopped, another whole":      {copyStopped, copyWhole, "", false},
-		"stopped, and another was":    {copyStopped, copyWhole, "c", true},
-		"stopped, another lacking":    {copyStopped, copyLacking, "", true},
-		"stopped, as another is":      {copyStopped, copyStopped, "", true},
-		"whole, another stopped":      {copyWhole, copyStopped, "", true},
-		"never seen, another stopped": {copyUnseen, copyStopped, "", true},
+		"never seen, another whole":            {copyUnseen, copyWhole, false, "", true},
+		"never seen, another lacking":          {copyUnseen, copyLacking, false, "", true},
+		"whole, another unseen":                {copyWhole, copyUnseen, false, "", true},
+		"whole, another lacking":               {copyWhole, copyLacking, false, "", true},
+		"whole, as another is":                 {copyWhole, copyWhole, false, "", false},
+		"whole, and another was":               {copyWhole, copyWhole, false, "c", true},
+		"lacking, another unseen":              {copyLacking, copyUnseen, false, "", false},
+		"lacking by a doubted find":            {copyLacking, copyUnseen, true, "", true},
+		"lacking by such a one, another whole": {copyLacking, copyWhole, true, "", false},
+		"stopped, another whole":               {copyStopped, copyWhole, false, "", false},
+		"stopped, and another was":             {copyStopped, copyWhole, false, "c", true},
+		"stopped, another lacking":             {copyStopped, copyLacking, false, "", true},
+		"stopped, as another is":               {copyStopped, copyStopped, false, "", true},
+		"whole, another stopped":               {copyWhole, copyStopped, false, "", true},
+		"never seen, another stopped":          {copyUnseen, copyStopped, false, "", true},
 	} {
 		copies := map[peerID]fullness{idOf("b"): c.b, idOf("c"): c.c}
-		if got := copyFirst(idOf("b"), copies, func(other peerID) bool { return other != idOf(c.behind) }); got != c.want {
+		if got := copyFirst(idOf("b"), copies, c.doubted, func(other peerID) bool { return other != idOf(c.behind) }); got != c.want {
 			t.Errorf("%s: copied first %t, want %t", name, got, c.want)
 		}
 	}
