@@ -236,6 +236,9 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`hzolder || return 1; hzt1=$hzr/$hzf.$hzg/text hzaf=1; ` +
 	`elif [ -f "$hzwt" ]; then ! hsame "$hzwl.new" "$hzwt" || return 0; hzt1=$hzwt; else hzhalf "$hwt" "$2"; [ ! -e "$hzbHALVES/$hzg" ] || hzha=1; fi; ` +
 	`hzanew=1; ( umask 077; hzrec "$1" "$hzwl.new" "$2" "$3" ) && hzalong; }; ` +
+	// ONE AN END TOOK UP has no record left once the file was given back, only its text beside the hold (heldAlong): it says nothing more, and is made the
+	// link again as any that a look took up.
+	`hzheard() { hzname "$1" && { hsame "$1" "$hzr/over.$hzg/text" || hsame "$1" "${hzwf%PLACE}ALONG/$hzg"; }; }; ` +
 	// A launch makes it the link again at once, so what is saved there next was read through it.
 	`hzalong() { [ -n "${crh-}" ] || return 0; ( umask 077; mkdir -p "$hzwl" ) && mv -f "$hzwl.new" "$hzwt"; }; ` +
 	// ASKED ONCE BY ONE END (hzst), unless its later look finds more: the same answer would only be said again.
@@ -443,8 +446,12 @@ func launchedStands(s homeSettings, paths Paths) string {
 		// THE OLD RECORD GOES IN ONE STEP: half of it would read as another launch's.
 		`{ [ ! -e "$hzr" ] || mv -f "$hzr" "$hzr.old"; } && mv -f "$hzr.new" "$hzr" && rm -rf "$hzr.old" && { hzours "$hzt" || rm -f "$hzbSHUT"; }; }; ` +
 		// THE LINK AGAIN over a file saved in its place, its change taken up, and each further one on the way: the launch writes through it.
-		`hzagain() { [ -n "$hzp" ] || return 0; [ ! -f "$hzbOVER" ] || hzrelink "$hwa" "$hwk" hzsteady || return 1; hzways hzwayed; }; hzwayed() { hzrelink "$hzwq" "$hzwx" hzsaid; }; hzsaid() { hzname "$hzwq" && hsame "$hzwq" "$hzr/over.$hzg/text"; }; ` +
+		`hzagain() { [ -n "$hzp" ] || return 0; [ ! -f "$hzbOVER" ] || hzrelink "$hwa" "$hwk" hzsteady || return 1; hzways hzwayed; }; hzwayed() { hzrelink "$hzwq" "$hzwx" hzsaid; }; hzsaid() { hzheard "$hzwq"; }; ` +
 		`hzrelink() { hze=$1SHARED.lockn.$$; rm -f "$hze"; ln -s -- "$2" "$hze" && hstays && "$3" && ! hheld "$1" && mv -f "$hze" "$1" && return 0; rm -f "$hze"; return 1; }; ` +
+		// AN END CUT SHORT TAKES THE SHARED TEXT AWAY FIRST, and this run's hold stands on without it: it is laid again from the run's own copy, or
+		// no look has anything to hold the file, and what was saved over a link to it, to.
+		`[ -z "$hln" ] || hhas "$hzk" || hhas "$hzkNONE" || { hzx=$hzk.lockn.$hln; if [ -f HELD ]; then hcopy HELD "$hzx" && hstays && mv -f "$hzx" "$hzk"; ` +
+		`elif [ -f HELDNONE ]; then ( umask 077; cat < HELDNONE > "$hzx" ) && hstays && mv -f "$hzx" "$hzkNONE"; fi; } || { rm -f "$hzx"; echo "crewlet: $l was not looked at, so the run was not started" >&2; exit 1; }; ` +
 		`hzi=0; until [ -e "$hzr/whole" ] && hzas "$hzr/launched" && hzas "$l"; do hzi=$((hzi+1)); [ "$hzi" -le 5 ] && hsettle "$hzt" "$hzk" "$hzkNONE" "$l" && { hzagain || { hzsteady && hzways hzsaid || continue; false; }; } && hzwere && hzput && ` +
 		// The last look comes right before the write: a save between them is lost. Whole again, THE FILE IS NO PUT-BACK'S HALF any more.
 		// What is no file is not written: a pipe there would take the text for good.

@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"cmp"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -590,6 +593,165 @@ func TestASaveOverALinkOnTheWayOutlastsAKilledLaunch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// WHEREVER AN END IS KILLED THE NEXT RUN STARTS, with files saved over the links on its way, one of them again after the kill in every other
+// state that has the hold of the run's own path yet, what was saved then lost nowhere. And NO FILE BESIDE THE SETTINGS OR THE LINKS HOLDS WHAT THE FIRST
+// RUN'S SERVERS WERE GIVEN once that run is over too: each file there is looked through, the box's own directory aside. Each shell takes the
+// kills at every fourth program.
+//
+// Mutations, each red: know a file an end took up by its record alone; keep what nobody can place as it is.
+func TestARunStartsAfterAnEndKilledAtItsLinks(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, key = "own = 1\nlast = 1\n", "made-up-key-0001"
+	for i, argv := range [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}} {
+		t.Run(argv[0], func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, between, program := root+"/dotfiles/config.toml", root+"/between/config.toml", t.TempDir()+"/helper"
+			h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+			putAt(t, h.target, own)
+			linkTo(t, "../elsewhere/tool.toml", between)
+			linkTo(t, "../between/config.toml", path)
+			writeHostProgram(t, program, helper, 0o700)
+			s, p := h.settingsOf("one", root+"/holds/one/config.toml"), Paths{Home: root + "/one", Box: "one"}
+			s.harness, s.helper, s.live = "codex", program, root+"/one/.tool/config.toml"
+			linkTo(t, "../../dotfiles/config.toml", s.live)
+			hold, launch := holdHomeShell(s.live, s.held, s.box, s.settle()), launchedStands(s, p)+"ownhome"
+			putAt(t, p.LaunchedSettings(), own+"[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.one123456789abcdef.c2VhdA\"\n[mcp_servers.tool]\ncommand = \"tool\"\nenv = { KEY = \""+key+"\" }\n")
+			h.runsWhole(hold)
+			h.runsWhole(launch)
+			for i, at := range []string{between, path, s.live} {
+				h.savedOver(at, strings.Replace(readAt(p.LaunchedSettings()), "own = 1", "own = "+strconv.Itoa(2+i), 1))
+			}
+			for n, step := range h.steps(s.putBack()) {
+				if n%4 != i {
+					continue
+				}
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				for _, at := range []string{path, between, s.live, h.target} {
+					h.do(os.RemoveAll(at + heldShared + ".lock"))
+					entries, _ := filepath.Glob(at + heldShared + ".d/*")
+					for _, entry := range entries { // the killed run's, long since
+						then := time.Now().Add(-time.Hour)
+						h.do(os.Chtimes(entry, then, then))
+					}
+				}
+				entries, _ := filepath.Glob(h.target + heldShared + ".d/*")
+				since := n%8 == i && len(entries) != 0 && strings.HasPrefix(readAt(s.held+heldPlace), s.live+"\n")
+				if since {
+					h.savedOver(path, "since = 1\n"+readAt(path))
+				}
+				said, found := step.said, false
+				for what, cmd := range []string{hold, launch, s.putBack(), "che=1 chl=1; " + s.putBack()} {
+					code, tells := h.runs(cmd)
+					if said += tells; code != 0 {
+						t.Errorf("an end killed as it started %s: %s of the next run exited %d saying %q", step.program, []string{"the hold", "the launch", "the end", "the clear"}[what], code, tells)
+					}
+				}
+				h.do(filepath.WalkDir(h.root, func(at string, d fs.DirEntry, err error) error {
+					if err == nil && d.IsDir() && at == filepath.Dir(p.LaunchedSettings()) {
+						return filepath.SkipDir
+					}
+					if err == nil && strings.Contains(at, heldShared) && !strings.Contains(at, heldShared+".lockn.") {
+						t.Errorf("an end killed as it started %s: %s is still there; said %q", step.program, at, said)
+					}
+					got := readAt(at)
+					found = found || strings.Contains(got, "since = 1")
+					if err == nil && d.Type().IsRegular() && (strings.Contains(got, key) || strings.Contains(got, "crewlet_rt1.")) {
+						t.Errorf("an end killed as it started %s: %s holds what a run was given: %q; said %q", step.program, at, got, said)
+					}
+					return err
+				}))
+				if since && !found {
+					t.Errorf("an end killed as it started %s: what was saved at %s since is nowhere; said %q", step.program, path, said)
+				}
+			}
+		})
+	}
+}
+
+// AFTER AN END KILLED AS THE SHARED TEXT WAS GONE ALREADY the file is the person's again: what they add, change and take out there before the
+// next hold, or between that and its launch, stands once that run is over, and nothing is said of it. So does what they save over a link on
+// the way, which is made the link again. One cut short is no change: the file comes back whole, and that is said.
+//
+// Mutations, each red: lay no shared text again; lay it from the file as the launch finds it.
+func TestWhatIsSavedAfterAKilledEndStands(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "own = 1\nmid = 1\nlast = 1\n"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		program := t.TempDir() + "/helper"
+		h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+		putAt(t, h.target, own)
+		writeHostProgram(t, program, helper, 0o700)
+		s, p := h.settingsOf("one", root+"/holds/one/config.toml"), Paths{Home: root + "/one", Box: "one"}
+		s.harness, s.helper, s.live = "codex", program, root+"/one/.tool/config.toml"
+		between := root + "/between/tool.toml"
+		linkTo(t, "../elsewhere/tool.toml", between)
+		linkTo(t, "../../between/tool.toml", s.live)
+		hold, launch := holdHomeShell(s.live, s.held, s.box, s.settle()), launchedStands(s, p)+"ownhome"
+		putAt(t, p.LaunchedSettings(), own+"[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.one123456789abcdef.c2VhdA\"\n")
+		h.runsWhole(hold)
+		h.runsWhole(launch)
+		var killed string
+		for _, step := range h.steps(s.putBack()) {
+			at := func(path string) string { return step.tree + strings.TrimPrefix(path, h.root) }
+			_, shared := os.Lstat(at(h.target + heldShared))
+			_, copied := os.Lstat(at(s.held))
+			if entries, _ := filepath.Glob(at(h.target + heldShared + ".d/*")); shared != nil && copied == nil && len(entries) != 0 {
+				killed = step.tree
+				break
+			}
+		}
+		if killed == "" {
+			t.Fatal("no end was killed with the shared text gone and the run's own copy there")
+		}
+		changed := strings.Replace(own, "own = 1", "own = 2", 1)
+		for what, c := range map[string]struct{ at, saved, want string }{
+			"added": {h.target, own + "since = 1\n", ""}, "changed": {h.target, changed, ""}, "taken out": {h.target, strings.Replace(own, "mid = 1\n", "", 1), ""}, "changed over a link": {between, changed, ""},
+			"cut short": {h.target, "own = 1\nmi", own},
+		} {
+			for _, held := range []bool{false, true} {
+				h.do(os.RemoveAll(h.root))
+				h.do(exec.CommandContext(t.Context(), "cp", "-a", killed, h.root).Run())
+				h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+				entries, _ := filepath.Glob(h.target + heldShared + ".d/*")
+				for _, entry := range entries { // the killed run's, long since
+					then := time.Now().Add(-time.Hour)
+					h.do(os.Chtimes(entry, then, then))
+				}
+				if !held {
+					h.savedOver(c.at, c.saved)
+				}
+				h.runsWhole(hold)
+				if held {
+					h.savedOver(c.at, c.saved)
+				}
+				code, said := h.runs(launch)
+				ended, tells := h.runs(s.putBack())
+				to, _ := os.Readlink(between)
+				if now := readAt(h.target); code != 0 || ended != 0 || now != cmp.Or(c.want, c.saved) || to != "../elsewhere/tool.toml" || (said+tells != "") != (c.want != "") {
+					t.Errorf("%s, the next run's hold there already: %v: the launch exited %d, the end %d, saying %q, the file then reading %q, want %q, the link on the way leading to %q", what, held, code, ended, said+tells, now, cmp.Or(c.want, c.saved), to)
+				}
+			}
+		}
+	})
 }
 
 // WHAT A RUN THAT IS OVER LEFT IN THE FILE IS KNOWN FOR AS LONG AS THE FILE IS HELD, a launch since or not, and no longer: no file kept in that time
