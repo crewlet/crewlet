@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -96,6 +97,27 @@ func TestAServersValuesStandInTheRunsOwnFiles(t *testing.T) {
 				t.Errorf("the servers' files are there after the clear: %v", err)
 			}
 		})
+	}
+}
+
+// A SERVER LEFT BEHIND IS KNOWN BY THE RUN'S OWN FILE it names, with no launch on record, so it goes from a home's settings as the
+// tool bridge does. One that is only an address has no such file, and is named for the person to tell.
+//
+// Mutation: put the files elsewhere, and they are nobody's.
+func TestAServerLeftBehindIsKnownByTheRunsOwnFile(t *testing.T) {
+	t.Parallel()
+	box := shortPathBox(t)
+	p, servers := PathsFor(box), valuedServers()
+	delete(servers, "crewlet")
+	served, err := runServers(t.Context(), box, p, p.CodexNoteHelper(), nil, 0, servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _ := homesettings.For("codex")
+	left, err := run.Leave(homesettings.Text{Exists: true, Bytes: []byte(codexConfigTOML(served, ""))}, homesettings.Text{Exists: true}, nil)
+	slices.Sort(left.Dropped)
+	if want := []string{"mcp_servers.docs", "mcp_servers.local", "mcp_servers.path"}; err != nil || !slices.Equal(left.Dropped, want) || !slices.Equal(left.Strange, []string{"mcp_servers.open"}) {
+		t.Errorf("taken out are %q, named %q (%v), want %q out and the open one named", left.Dropped, left.Strange, err, want)
 	}
 }
 
