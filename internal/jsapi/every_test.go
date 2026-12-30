@@ -255,7 +255,9 @@ type wire struct {
 }
 
 func (w wire) Write(sent []byte) (int, error) {
-	w.subscribed.Add(int64(bytes.Count(sent, []byte("SUB "))))
+	// Only a line that begins so: an UNSUB doesn't, nor a reply's random token that ends in SUB.
+	lines := append([]byte("\r\n"), sent...)
+	w.subscribed.Add(int64(bytes.Count(lines, []byte("\r\nSUB "))))
 	return w.Conn.Write(sent)
 }
 
@@ -326,8 +328,16 @@ func TestAnAnsweredQuestionCostsWhatItDid(t *testing.T) {
 	if err := errors.Join(nc.FlushWithContext(ctx), listener.FlushWithContext(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	if left := srv.SystemAccount().NumPendingAllResponses() - kept; left != 0 {
-		t.Errorf("the broker keeps the way back of %d questions of %d, each of them answered", left, reads)
+	// The broker forgets a way back only after it has delivered the answer, which no flush waits for.
+	left := func() int { return srv.SystemAccount().NumPendingAllResponses() - kept }
+	for left() > 0 && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Millisecond): //fixedwait:liveness
+		}
+	}
+	if n := left(); n > 0 {
+		t.Errorf("the broker keeps the way back of %d questions of %d, each of them answered", n, reads)
 	}
 	if n := nc.Stats().InMsgs - came; n != reads {
 		t.Errorf("%d messages came in for %d questions, want one each", n, reads)
