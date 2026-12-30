@@ -50,12 +50,12 @@ func TestTheBucketReservationIsTheOperatorsWhereWritten(t *testing.T) {
 	t.Parallel()
 	b := &config.Bootstrap{}
 	b.Store.Objects.NatsMaxBytes = 3 * gib
-	if got, explicit := objectsReservation(t.Context(), b, budgetOf{Limit: 400 * gib}, unmeasured); got != 3*gib || !explicit {
+	if got, _, explicit := objectsReservation(t.Context(), b, budgetOf{Limit: 400 * gib}, unmeasured); got != 3*gib || !explicit {
 		t.Fatalf("a written reservation came back as %d (explicit %v)", got, explicit)
 	}
 	b.Store.Objects.NatsMaxBytes = 0
-	if got, explicit := objectsReservation(t.Context(), b, budgetOf{Limit: 400 * gib}, unmeasured); got != 100*gib || explicit {
-		t.Fatalf("a derived reservation came back as %d (explicit %v), want a quarter of 400 GiB", got, explicit)
+	if got, of, explicit := objectsReservation(t.Context(), b, budgetOf{Limit: 400 * gib}, unmeasured); got != 100*gib || of != 400*gib || explicit {
+		t.Fatalf("a derived reservation came back as %d of %d (explicit %v), want a quarter of 400 GiB", got, of, explicit)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestAnUnstatedBrokersBucketIsReservedFromWhatItCanGrant(t *testing.T) {
 			config.NatsObjectsMaxBytesFloor},
 	} {
 		b := &config.Bootstrap{}
-		if got, explicit := objectsReservation(t.Context(), b, c.broker, c.freeOf); got != c.want || explicit {
+		if got, _, explicit := objectsReservation(t.Context(), b, c.broker, c.freeOf); got != c.want || explicit {
 			t.Errorf("%s: the bucket reserves %d bytes (explicit %v), want %d", c.name, got, explicit, c.want)
 		}
 	}

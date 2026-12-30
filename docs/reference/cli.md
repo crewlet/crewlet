@@ -1639,7 +1639,7 @@ is what pages for it.
 
 Has the company's files go on without an object store that is gone for good, one that they are [being moved out of](../concepts/object-store.md#moving-the-files-to-a-bucket). Without `-confirm` it says what that comes to, with how many files are nowhere else yet and the first of them, does nothing and exits non-zero. Without a store it names those there are.
 
-The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in that store.
+The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in a provider's bucket. The fleet's own, should it come back after all, is [emptied a day later](../concepts/object-store.md#moving-the-files-to-a-bucket), once what the company still lacks is copied from it.
 
 Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
 
@@ -2123,7 +2123,7 @@ crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
-**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, where the company's files are, what they wait for and what they left behind, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
 
 ## `crewlet fleet set`
 

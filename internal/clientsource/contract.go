@@ -1171,6 +1171,7 @@ var contract = []Entry{
 	{"FilesAmount", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesCounted", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesPassSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesEmptyingSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FilesFoundSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts

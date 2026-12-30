@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
 
@@ -33,6 +34,9 @@ type FilesMove struct {
 
 	// Pass is the last look through the stores that they are to leave, nil before there was any. It stays once they left.
 	Pass *FilesPass `json:"pass,omitempty"`
+
+	// Emptying is what they left behind in the store that the fleet keeps itself, nil for nothing ([ObjectBackends.Emptying]).
+	Emptying *FilesEmptying `json:"emptying,omitempty"`
 
 	// Node is who wrote it, and At when.
 	Node string    `json:"node"`
@@ -66,6 +70,19 @@ type FilesPass struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// FilesEmptying is how far the store is that they left, on its way to hold nothing.
+type FilesEmptying struct {
+	// Bytes is how much is still there, and From when that goes at the earliest.
+	Bytes int64              `json:"bytes"`
+	From  fleettime.Deadline `json:"from"`
+
+	// Waits is a sentence on what keeps it there all the same, empty where nothing does.
+	Waits string `json:"waits,omitempty"`
+
+	// Extra is what a later build says of it that this one can't read.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
 // FilesAmount is so many files, and what they take.
 type FilesAmount struct {
 	Files int   `json:"files"`
@@ -79,8 +96,9 @@ type FilesFound struct {
 }
 
 var (
-	filesMoveFields = jsoncarry.Names(FilesMove{})
-	filesPassFields = jsoncarry.Names(FilesPass{})
+	filesMoveFields     = jsoncarry.Names(FilesMove{})
+	filesPassFields     = jsoncarry.Names(FilesPass{})
+	filesEmptyingFields = jsoncarry.Names(FilesEmptying{})
 )
 
 // MarshalJSON writes the record with what a later build keeps on it.
@@ -121,9 +139,28 @@ func (p *FilesPass) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON writes it with what a later build says of it.
+func (e FilesEmptying) MarshalJSON() ([]byte, error) {
+	type plain FilesEmptying
+	return jsoncarry.Encode(plain(e), e.Extra)
+}
+
+// UnmarshalJSON reads it, and keeps what this build can't read.
+func (e *FilesEmptying) UnmarshalJSON(data []byte) error {
+	type plain FilesEmptying
+	var p plain
+	extra, err := jsoncarry.Decode(data, &p, filesEmptyingFields)
+	if err != nil {
+		return err
+	}
+	*e = FilesEmptying(p)
+	e.Extra = extra
+	return nil
+}
+
 const (
-	// MaxFilesMoveWaitsBytes is the most [FilesMove.Waits] takes as stored: a store's own words ([MaxUnopenedWhyBytes]), and
-	// who heard them of which store.
+	// MaxFilesMoveWaitsBytes is the most [FilesMove.Waits] takes as stored, and [FilesEmptying.Waits]: a store's own words
+	// ([MaxUnopenedWhyBytes]), and who heard them of which store.
 	MaxFilesMoveWaitsBytes = 1 << 10
 
 	// MaxFilesNamed is the most files that a [FilesFound] names.
@@ -144,6 +181,9 @@ func (m FilesMove) Validate() error {
 	case TextBytes(m.Waits) > MaxFilesMoveWaitsBytes:
 		return fmt.Errorf("%w: what they wait for takes %d bytes stored, and at most %d", ErrInvalidFilesMove,
 			TextBytes(m.Waits), MaxFilesMoveWaitsBytes)
+	case m.Emptying != nil && TextBytes(m.Emptying.Waits) > MaxFilesMoveWaitsBytes:
+		return fmt.Errorf("%w: what keeps the rest where they were takes %d bytes stored, and at most %d", ErrInvalidFilesMove,
+			TextBytes(m.Emptying.Waits), MaxFilesMoveWaitsBytes)
 	case m.Pass == nil:
 		return nil
 	}
@@ -169,6 +209,10 @@ func (m FilesMove) UTC() FilesMove {
 		pass := *m.Pass
 		pass.Ended = pass.Ended.UTC()
 		m.Pass = &pass
+	}
+	if m.Emptying != nil {
+		emptying := *m.Emptying
+		m.Emptying = &emptying
 	}
 	return m
 }

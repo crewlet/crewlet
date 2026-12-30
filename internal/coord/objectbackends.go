@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
 
@@ -34,6 +35,10 @@ type ObjectBackends struct {
 	// ([ObjectStores.ObjectBackendsStand]).
 	Closed bool `json:"closed"`
 
+	// Emptying is that what the files left behind in the store that the fleet keeps itself is taken away, nil for nothing. NO
+	// ENTRY NAMES THAT STORE MEANWHILE: whoever wants the files back in it takes this out in the write that names it.
+	Emptying *Emptying `json:"emptying,omitempty"`
+
 	// Extra is what a later build keeps on the record that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
 
@@ -59,9 +64,25 @@ type ObjectBackend struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// Emptying is how the fleet's own store, the bucket on its broker, comes to hold nothing once the files are elsewhere. A
+// provider's bucket is its owner's to empty.
+type Emptying struct {
+	// From is when it may begin. Until then the files can go back there and find all that they left.
+	From fleettime.Deadline `json:"from"`
+
+	// Through is the last that the store had got when it began, by the store's own count, 0 until then: all up to there goes.
+	// NOBODY NAMES THAT STORE WHILE THIS STANDS, since whoever empties it may still have a request on its way that takes away
+	// all of it.
+	Through uint64 `json:"through"`
+
+	// Extra is what a later build says of it that this one can't read.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
 var (
 	objectBackendsFields = jsoncarry.Names(ObjectBackends{})
 	objectBackendFields  = jsoncarry.Names(ObjectBackend{})
+	emptyingFields       = jsoncarry.Names(Emptying{})
 )
 
 // MarshalJSON writes the record with what a later build keeps on it.
@@ -99,6 +120,25 @@ func (b *ObjectBackend) UnmarshalJSON(data []byte) error {
 	}
 	*b = ObjectBackend(p)
 	b.Extra = extra
+	return nil
+}
+
+// MarshalJSON writes it with what a later build says of it.
+func (e Emptying) MarshalJSON() ([]byte, error) {
+	type plain Emptying
+	return jsoncarry.Encode(plain(e), e.Extra)
+}
+
+// UnmarshalJSON reads it, and keeps what this build can't read.
+func (e *Emptying) UnmarshalJSON(data []byte) error {
+	type plain Emptying
+	var p plain
+	extra, err := jsoncarry.Decode(data, &p, emptyingFields)
+	if err != nil {
+		return err
+	}
+	*e = Emptying(p)
+	e.Extra = extra
 	return nil
 }
 
@@ -140,6 +180,8 @@ func (b ObjectBackends) Validate() error {
 		return fmt.Errorf("%w: it closes the other object stores and names none", ErrInvalidObjectBackends)
 	case b.In.GivenUp || b.Next != nil && b.Next.GivenUp:
 		return fmt.Errorf("%w: it gives up an object store that files go into", ErrInvalidObjectBackends)
+	case b.Emptying != nil && b.Emptying.From.IsZero():
+		return fmt.Errorf("%w: it empties an object store, and doesn't say from when on", ErrInvalidObjectBackends)
 	}
 	for _, one := range named {
 		stored, err := json.Marshal(one.Settings)

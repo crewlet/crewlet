@@ -37,6 +37,12 @@ type Look struct {
 	// Name says which store an entry is, as [whereabouts.Config] has it.
 	Name func(coord.ObjectBackend) (string, error)
 
+	// Own is what that is for the one that the fleet keeps itself, "" for none that is emptied ([Config.Own]), OwnRests whether
+	// that keeps no room for files, and OwnUnread why nobody could tell, nil where somebody could.
+	Own       string
+	OwnRests  bool
+	OwnUnread error
+
 	// Nodes is each node that runs.
 	Nodes []Node
 
@@ -88,6 +94,10 @@ type Step struct {
 	Waits  string
 	GoesBy bool
 
+	// Unheard is whether that is only that a node hasn't said yet whether it reaches the files, all of which are where they are to
+	// be, by the record as it stands since a moment ago.
+	Unheard bool
+
 	// Silent is the store whose answers it waits for, if it is one's, "" for none: they go on without those once somebody
 	// gives it up ([GiveUp]).
 	Silent string
@@ -114,17 +124,28 @@ func Next(l Look) (Step, error) {
 		// THEY STAY after all: nothing went into the next one.
 		r.Next = nil
 		return write(r)
+	case at < 0 && wish == l.Own && r.Emptying != nil && r.Emptying.Through > 0:
+		// WHAT THEY LEFT THERE GOES FIRST: a request to take it away may be on its way still ([NextOwn]).
+		step := l.empty()
+		step.Waits, step.GoesBy, step.Silent = fmt.Sprintf("what the files left behind in %s is being taken away first", ownSaid), true, ""
+		return step, nil
 	case at < 0 && (r.Next != nil || len(named) < coord.MaxObjectBackends):
-		r.Next = &l.Wish
+		if r.Next = &l.Wish; wish == l.Own {
+			r.Emptying = nil // It is theirs again.
+		}
 		return write(r)
 	case at > 0:
-		waits := cmp.Or(l.unopened(wish), l.Hinders)
+		waits, _ := l.unopened(wish)
+		waits, goesBy := cmp.Or(waits, l.Hinders), false
+		if waits == "" && wish == l.Own {
+			waits, goesBy = l.roomless()
+		}
 		if waits == "" {
 			return write(turned(r, at))
 		}
 		// WHAT IS UNDER WAY GOES ON until then, or two stores would be needed for as long as one node can't open a third.
 		step := l.empty()
-		step.Waits, step.GoesBy, step.Silent = waits, false, ""
+		step.Waits, step.GoesBy, step.Silent = waits, goesBy, ""
 		return step, nil
 	}
 	step := l.empty()
@@ -136,9 +157,21 @@ func Next(l Look) (Step, error) {
 	case len(r.Also) == 0:
 		// WHO SAYS NOTHING YET HAS JUST STARTED, and doesn't without the store that the files are in.
 		l.Nodes = slices.DeleteFunc(slices.Clone(l.Nodes), func(n Node) bool { return n.Says == nil })
-		step.Waits = l.unopened(wish)
+		step.Waits, step.Unheard = l.unopened(wish)
 	}
 	return step, nil
+}
+
+// roomless is what keeps new files from going into the store that the fleet keeps itself, "" for nothing, and whether that is over
+// by itself: a [Mover] wakes it.
+func (l Look) roomless() (waits string, goesBy bool) {
+	switch {
+	case l.OwnUnread != nil:
+		return fmt.Sprintf("how much room there is in %s can't be told: %v", ownSaid, l.OwnUnread), false
+	case l.OwnRests:
+		return fmt.Sprintf("%s is given room for files first", ownSaid), true
+	}
+	return "", false
 }
 
 // turns reports whether new files go elsewhere by s than they do by r.
@@ -234,8 +267,9 @@ func (l Look) hears() (hear []Node, others []words.Said) {
 	return hear, others
 }
 
-// unopened is what keeps new files from going into the store called name, "" once every node that runs has it open.
-func (l Look) unopened(name string) string {
+// unopened is what keeps new files from going into the store called name, "" once every node that runs has it open, and whether that is
+// only that one doesn't say yet ([Step.Unheard]).
+func (l Look) unopened(name string) (waits string, unheard bool) {
 	hear, others := l.hears()
 	var cant []words.Said
 	var why error
@@ -247,11 +281,11 @@ func (l Look) unopened(name string) string {
 	}
 	switch {
 	case len(cant) > 0:
-		return fmt.Sprintf("%s can't use %s: %v", words.AndMore(cant, namesSaid), name, why)
+		return fmt.Sprintf("%s can't use %s: %v", words.AndMore(cant, namesSaid), name, why), false
 	case len(others) > 0:
-		return fmt.Sprintf("whether %s can use %s isn't known yet", words.AndMore(others, namesSaid), name)
+		return fmt.Sprintf("whether %s can use %s isn't known yet", words.AndMore(others, namesSaid), name), true
 	}
-	return ""
+	return "", false
 }
 
 // late is what may still put a file into a store that is being left, "" for nothing, and whether that is over by itself

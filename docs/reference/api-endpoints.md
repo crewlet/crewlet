@@ -9942,7 +9942,8 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       "failed": {"count": 0, "first": []},
       "lost": {"count": 0, "first": []},
       "ended": null
-    }
+    },
+    "emptying": null
   }
 }
 ```
@@ -9962,6 +9963,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `fleet` | The last change of those: its `tag`, for the `If-Match` of the next one and the answer's `ETag` too, `by` whom, and `at` when, `""` and `null` where nobody ever made one. `null` where the store that keeps them can't be read, and then `fleet_error` says so |
 | `files` | [Where the company's files are](../concepts/object-store.md#one-store-per-fleet), `null` where that can't be read. `in` is the store that new ones go into, `also` each other that may still hold some, and `next` the one they are to go into once every node has it open, `""` for none, each named as `backend` in [`GET /fleet`](#get-fleet)'s `objects` is. `given_up` is each of `also` that somebody [gave up](#post-objectsgive-up). `count` is how many there are and what they take, `null` before anybody counted. `met`, `since` and `waits` say how far they are as they do of a setting, and `goes_by` whether what they wait for is over by itself before long |
 | `files.pass` | What the node that moves them has found on its way through all that the stores hold, or found last (`ended`): what was there already (`held`), what it `copied`, what no store gives back whole (`damaged`), what it couldn't copy and tries again (`failed`), and what no store had any more (`lost`), with the `first` of each. `null` before the first time |
+| `files.emptying` | What they [left behind](../concepts/object-store.md#moving-the-files-to-a-bucket) in the fleet's own bucket: how much there is in it (`bytes`), `from` when on it is deleted, and in `waits` what keeps it there for longer, `""` for nothing. `null` where nothing is left there |
 
 **Takes `admin`.** The node that answers says it of its own release. No cache keeps an answer (`Cache-Control: no-store`).
 

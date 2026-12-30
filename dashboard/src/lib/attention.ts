@@ -345,6 +345,12 @@ const NOTICE_FIXES: Readonly<
     clears:
       "Clears on its own a few hours after one of the two companies has moved its files elsewhere.",
   },
+  files_left_behind: {
+    ...fleetSettingsLink("store.objects.backend"),
+    action: "Open the settings",
+    clears:
+      "Clears on its own once what the files left is deleted, within an hour of nothing keeping it there.",
+  },
   fleet_setting_not_set: {
     ...fleetSettingsLink(),
     action: "Open the settings",

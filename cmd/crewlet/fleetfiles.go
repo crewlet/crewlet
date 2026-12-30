@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -27,6 +29,11 @@ type fleetFiles struct {
 		Failed  filesFound `json:"failed"`
 		Lost    filesFound `json:"lost"`
 	} `json:"pass"`
+	Emptying *struct {
+		Bytes int64     `json:"bytes"`
+		From  time.Time `json:"from"`
+		Waits string    `json:"waits"`
+	} `json:"emptying"`
 }
 
 type filesDone struct {
@@ -63,7 +70,8 @@ func (f *fleetFiles) on() string {
 	return says
 }
 
-// said is where they are, which stores they go on without, and what the last walk through them found missing, in lines, "" where nobody knows.
+// said is where they are, which stores they go on without, what they left behind in the fleet's own, and what the last walk through them found
+// missing, in lines, "" where nobody knows.
 func (f *fleetFiles) said() string {
 	if f == nil || f.In == "" {
 		return ""
@@ -75,6 +83,14 @@ func (f *fleetFiles) said() string {
 	out += ".\n"
 	for _, store := range f.GivenUp {
 		out += "They go on without what " + backendName(store) + " doesn't give back, which somebody gave up.\n"
+	}
+	if e := f.Emptying; e != nil {
+		out += fmt.Sprintf("What they left in %s, %s, ", backendName(string(config.ObjectBackendNATS)), objstore.SizeAbout(e.Bytes))
+		if e.Waits != "" {
+			out += "stays there for now: " + e.Waits + ".\n"
+		} else {
+			out += "is deleted after " + e.From.Local().Format(time.DateTime) + ".\n"
+		}
 	}
 	if f.Pass == nil || f.Pass.Lost.Count == 0 {
 		return out

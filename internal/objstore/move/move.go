@@ -64,6 +64,20 @@
 // ANY OTHER FAILURE IS THAT OBJECT'S ALONE ([Report.Failed]): the pass goes on, and the next one tries it again. Only
 // [failedInARow] of them with none done between are the store's, and end the pass.
 //
+// # What they leave behind
+//
+// SOMEBODY ELSE'S STORE IS THEIRS TO EMPTY. The one that the fleet keeps itself, the bucket on its broker, takes room that its logs
+// need, so the mover empties it ([Own], [NextOwn]): a day after the files have left it, so that whoever changes their mind finds
+// them there, not before every node that runs can use the store that they are in, and once a second look has brought along what the
+// rows name and only the old one still has.
+//
+// A REQUEST TO EMPTY IT MAY ARRIVE LATE, when files go there again, and a broker takes no condition with one. But it takes a
+// place: all that the store had got up to there. So the record marks that place first ([coord.Emptying]), nobody names the
+// store while a mark stands, and the mark goes once nothing up to it is left. What arrives later takes what was gone by then.
+//
+// NOR MAY IT TAKE SOMETHING OF AN UPLOAD, whose pieces come before what names them, and whose row comes last of all. So a place is
+// marked only where every upload up to it is over, or began too long ago for any row to name it still.
+//
 // # In windows
 //
 // A store may keep no order, as the broker's doesn't, and hold more names than a node should. So a pass takes the names in
@@ -135,8 +149,8 @@ type Options struct {
 	Rows Rows
 
 	// Proves is whether the pass, once it brought all that is listed, asks the rows what To lacks and brings that too: as the
-	// one does after which From are let go.
-	Proves bool
+	// one does after which From are let go. With Owed it does nothing else.
+	Proves, Owed bool
 
 	// Spares is whether To is given nothing that a reader goes on without ([Rows.Expendable]).
 	Spares bool
@@ -222,6 +236,7 @@ type pass struct {
 	to     *side
 	rows   Rows
 	proves bool
+	owed   bool
 	spares bool
 	last   bool
 	window int
@@ -252,7 +267,7 @@ func newPass(opts Options) (*pass, error) {
 	if len(opts.From)+len(opts.GivenUp) == 0 || opts.To == nil || opts.Rows == nil {
 		return nil, errors.New("objstore/move: a pass needs the stores to copy from, the one to copy into and the rows")
 	}
-	p := &pass{rows: opts.Rows, proves: opts.Proves, spares: opts.Spares, last: opts.Last, window: Window, seen: opts.Seen}
+	p := &pass{rows: opts.Rows, proves: opts.Proves, owed: opts.Owed, spares: opts.Spares, last: opts.Last, window: Window, seen: opts.Seen}
 	for _, b := range opts.From {
 		from, err := newSide(b)
 		if err != nil {
@@ -279,7 +294,10 @@ func newPass(opts Options) (*pass, error) {
 func (p *pass) run(ctx context.Context) (Report, error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	err := p.copying(ctx, end, p.windows)
+	var err error
+	if !p.owed {
+		err = p.copying(ctx, end, p.windows)
+	}
 	if err == nil && p.proves && p.done() {
 		err = p.copying(ctx, end, p.prove)
 	}

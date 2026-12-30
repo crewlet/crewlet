@@ -1297,6 +1297,9 @@ nodes.
   files in the same bucket and prefix, so [neither's collector deletes
   anything](../concepts/object-store.md#another-company-in-the-same-place). Give
   one of them a place of its own.
+- **`files_left_behind`**: the company's files were moved out of the fleet's own
+  bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
+  can't be deleted. The alarm names what keeps it.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

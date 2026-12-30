@@ -844,7 +844,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	// THE FILES IN AS MANY STORES AS THERE MAY BE, each with its settings at their most, and what a put asks of that.
 	store := coord.ObjectBackend{Settings: storedJSON(coord.MaxObjectBackendBytes), Told: true}
 	files := coord.ObjectBackends{In: store, Also: slices.Repeat([]coord.ObjectBackend{store}, coord.MaxObjectBackends-2),
-		Next: &store, Closed: true}
+		Next: &store, Closed: true, Emptying: &coord.Emptying{From: until, Through: math.MaxUint64}}
 	add(PositionsWidest{Class: coord.ObjectBackendsClass, Key: coord.ObjectBackendsKey(),
 		Bound: coord.SmallValueBytes, Record: files,
 		Write: func(ctx context.Context, f coord.Fleet) error {
@@ -863,8 +863,9 @@ func WidestPositionsRecords() []PositionsWidest {
 	name := escaped(coord.MaxFilesNamedBytes/6) + plain(coord.MaxFilesNamedBytes%6)
 	some := coord.FilesFound{Count: math.MaxInt64, First: slices.Repeat([]string{name}, coord.MaxFilesNamed)}
 	most := coord.FilesAmount{Files: math.MaxInt64, Bytes: math.MaxInt64}
-	moved := coord.FilesMove{Of: math.MaxUint64, Record: math.MaxUint64, Since: widestAt,
-		Waits: escaped(coord.MaxFilesMoveWaitsBytes/6) + plain(coord.MaxFilesMoveWaitsBytes%6),
+	waits := escaped(coord.MaxFilesMoveWaitsBytes/6) + plain(coord.MaxFilesMoveWaitsBytes%6)
+	moved := coord.FilesMove{Of: math.MaxUint64, Record: math.MaxUint64, Since: widestAt, Waits: waits,
+		Emptying: &coord.FilesEmptying{Bytes: math.MaxInt64, From: until, Waits: waits},
 		Pass: &coord.FilesPass{Record: math.MaxUint64, Held: most, Copied: most, Damaged: some, Failed: some,
 			Lost: some, Ended: widestAt},
 		Node: plain(coord.MaxNodeIDBytes), At: widestAt}

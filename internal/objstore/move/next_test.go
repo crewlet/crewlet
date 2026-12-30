@@ -4,19 +4,26 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/move"
 	"github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
 
-// recordOf is the record that [saidOf] says so, at version 7.
+// recordOf is the record that [saidOf] says so, at version 7. What is to be emptied can be from noon on.
 func recordOf(said string) coord.ObjectBackends {
 	r := coord.ObjectBackends{Version: 7}
+	said, mark, emptied := strings.Cut(said, " ~")
+	if emptied {
+		r.Emptying = &coord.Emptying{From: fleettime.New(func() time.Time { return noon }, nil).DeadlineIn(0)}
+		r.Emptying.Through, _ = strconv.ParseUint(mark, 10, 64)
+	}
 	said, r.Closed = strings.CutSuffix(said, " (closed)")
 	said, next, is := strings.Cut(said, " > ")
 	if is {
@@ -94,17 +101,22 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 	}
 	const twice, once = "a, which was given up, is asked 2 more times for what it hasn't given back: access denied",
 		"a, which was given up, is asked 1 more time for what it hasn't given back: access denied"
+	const emptied, roomless = "what the files left behind in the broker's own bucket is being taken away first",
+		"the broker's own bucket is given room for files first"
 	for name, tc := range map[string]struct {
 		is, wish string
 		b        *whereabouts.State // what the second of two nodes says, that it goes by the record where a case says nothing
 		silent   bool               // it says nothing
 		hinders  string
+		rests    bool  // the store that the fleet keeps itself has no room for files
+		unread   error // whether it has can't be told
 		passed   *move.Passed
 		writes   string
 		pass     bool
 		last     bool // it is the last to ask a store that was given up
 		waits    string
 		goesBy   bool
+		unheard  bool   // they are there, and a node hasn't said yet that it reaches them
 		store    string // the one whose answers they wait for
 	}{
 		// To another store.
@@ -119,7 +131,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"they go to a third after all":  {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
 		"they are there but for a node": {is: "a", wish: "a", b: hears(cant("a")), waits: `node-b can't use a: access denied`},
 		"there, and one just started":   {is: "a", wish: "a", silent: true},
-		"there, and one hasn't heard":   {is: "a", wish: "a", b: hears(at(6)), waits: `whether node-b can use a isn't known yet`},
+		"there, and one hasn't heard":   {is: "a", wish: "a", b: hears(at(6)), waits: `whether node-b can use a isn't known yet`, unheard: true},
 		"it has no room for them":       {is: "a > b", wish: "b", hinders: "b has no room", waits: "b has no room"},
 		"nor can one open it":           {is: "a > b", wish: "b", hinders: "b has no room", b: hears(cant("b")), waits: `node-b can't use b: access denied`},
 		"no room, and they go nowhere":  {is: "a", wish: "a", hinders: "b has no room"},
@@ -194,6 +206,21 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"to a fourth":                    {is: "c, b, a", wish: "d", writes: "c, b, a (closed)", waits: "the files are in as many object stores as they may be, and all go into c first", goesBy: true},
 		"to a fourth, where one puts":    {is: "c, b, a", wish: "d", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were", goesBy: true},
 		"to a fourth, once there's room": {is: "c, b, a (closed)", wish: "d", passed: done(7), writes: "c", waits: "the files are in as many object stores as they may be, and all go into c first", goesBy: true},
+
+		// Back into the one that the fleet keeps itself, or past it.
+		"back to one that isn't emptied yet":   {is: "b ~", wish: "a", writes: "b > a"},
+		"back to one that is being emptied":    {is: "b ~7", wish: "a", waits: emptied, goesBy: true},
+		"back to that and not to a third":      {is: "b > c ~7", wish: "a", waits: emptied, goesBy: true},
+		"back to that while they are copied":   {is: "b, c (closed) ~7", wish: "a", pass: true, waits: emptied, goesBy: true},
+		"back to that past one that is silent": {is: "b, c (closed) ~7", wish: "a", passed: unanswered("c"), waits: emptied, goesBy: true},
+		"to a third while one isn't emptied":   {is: "b ~", wish: "c", writes: "b > c ~"},
+		"to a third while one is":              {is: "b ~7", wish: "c", writes: "b > c ~7"},
+		"back to one that has room again":      {is: "b > a", wish: "a", writes: "a, b"},
+		"back to one that has none yet":        {is: "b > a", wish: "a", rests: true, waits: roomless, goesBy: true},
+		"back to that while others are copied": {is: "b, c > a (closed)", wish: "a", rests: true, pass: true, waits: roomless, goesBy: true},
+		"back to one that may have none":       {is: "b > a", wish: "a", unread: errDenied, waits: "how much room there is in the broker's own bucket can't be told: access denied"},
+		"back to one that a node can't open":   {is: "b > a", wish: "a", rests: true, b: hears(cant("a")), waits: `node-b can't use a: access denied`},
+		"to a third while one has no room":     {is: "b > c", wish: "c", rests: true, unread: errDenied, writes: "c, b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -202,7 +229,8 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 				b = hears()
 			}
 			record := recordOf(tc.is)
-			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Hinders: tc.hinders, Name: nameOf, Passed: tc.passed, Now: noon,
+			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Hinders: tc.hinders, Name: nameOf, Own: "a", OwnRests: tc.rests,
+				OwnUnread: tc.unread, Passed: tc.passed, Now: noon,
 				Nodes: []move.Node{{Name: "node-a", Says: hears()}, {Name: "node-b", Says: b}}})
 			if err != nil {
 				t.Fatal(err)
@@ -217,6 +245,9 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 			if writes != tc.writes || step.Pass != tc.pass || step.Last != tc.last || step.Waits != tc.waits || step.GoesBy != tc.goesBy || step.Silent != tc.store {
 				t.Errorf("what comes next is to write %q, a pass %v (the last: %v), and %q (of %q), which goes by: %v\nwant %q, %v (%v) and %q (%q), %v",
 					writes, step.Pass, step.Last, step.Waits, step.Silent, step.GoesBy, tc.writes, tc.pass, tc.last, tc.waits, tc.store, tc.goesBy)
+			}
+			if step.Unheard != tc.unheard {
+				t.Errorf("it is said to wait only for a node to hear of it: %v, want %v", step.Unheard, tc.unheard)
 			}
 			if !reflect.DeepEqual(record, recordOf(tc.is)) {
 				t.Errorf("the look's own record says %q afterwards", saidOf(record))
