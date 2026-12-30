@@ -36,7 +36,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"docindex": true, "doclet": true, "door": true, "devtoolsgate": true, "docsgate": true, "e2e": true, "email": true, "emaildomain": true, "emailapi": true, "emailwake": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
-		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
+		"externaltest": true, "fixedwait": true, "fleet": true, "fleetkeys": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "gitproc": true, "gitref": true, "gittest": true, "growth": true, "holderask": true, "home": true, "homecache": true, "homesettings": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
 		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,

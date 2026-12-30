@@ -307,6 +307,7 @@
 | `module/moduletest` | TEST-ONLY: two made-up modules, a support desk's and a code host's, and an installed package that holds the first. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |
+| `fleetkeys` | The fleet's own keys, which its nodes make and everything is sealed and signed under: read from the coordination store, agreed on, and kept in each node's database; the keys in a node's file open them. |
 | `fleetsecrets` | The company's credential store on the coordination KV: this package owns the sealing key, coordination owns the bytes; an operator view and a separate engine view over one bucket. |
 | `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
 | `textcut` | Shortening text with one marker for every cut: a payload named by size and digest, a long text kept at both ends, a rune-boundary cut last |
