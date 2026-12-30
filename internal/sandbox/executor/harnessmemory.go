@@ -896,7 +896,7 @@ var harnessMemory = map[string]memoryStore{
 	MuseName: {State: memoryOn, Name: "Muse Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
 			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: byRealpath(museProjectKey)},
-			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
+			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory, WorkspaceRepo: true}},
 		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md":        executorkeep.MuseMemoryIndex.Name()},
@@ -913,8 +913,8 @@ var harnessMemory = map[string]memoryStore{
 		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
 			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +
 			"of its working directory: testdata/muse/1.4.25/key/measured.txt) and project (.agents/memory " +
-			"under the working directory, <home>/workspace, which is no checkout: a run started in a " +
-			"checkout writes that repository's, which stays with it, uncarried), each a hand-kept " +
+			"under the working directory, <home>/workspace: in a checkout, or a workspace that is one, " +
+			"that repository's, which stays with it, uncarried), each a hand-kept " +
 			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
 			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
 			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
