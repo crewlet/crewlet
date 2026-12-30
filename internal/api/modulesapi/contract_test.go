@@ -56,16 +56,16 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
-	var trip map[string]any // the tracker has none
-	if sent, err := json.Marshal(asks.Trip{Name: "install", Label: "Install"}); err != nil || json.Unmarshal(sent, &trip) != nil {
-		t.Fatal(err)
+	held(t, "ModuleCheck", first(t, all["checks"]))
+	// The tracker has none of these.
+	for declared, one := range map[string]any{"ModuleTrip": asks.Trip{}, "ModuleSignIn": asks.SignIn{}, "ModuleRun": asks.Run{},
+		"ModulePermission": asks.Permission{}, "ModuleAtlasPart": asks.AtlasPart{}} {
+		var sent map[string]any
+		if body, err := json.Marshal(one); err != nil || json.Unmarshal(body, &sent) != nil {
+			t.Fatal(err)
+		}
+		held(t, declared, sent)
 	}
-	held(t, "ModuleTrip", trip)
-	var signIn map[string]any // nor has it anybody sign in
-	if sent, err := json.Marshal(asks.SignIn{Label: "Sign in", Scopes: []string{"read"}}); err != nil || json.Unmarshal(sent, &signIn) != nil {
-		t.Fatal(err)
-	}
-	held(t, "ModuleSignIn", signIn)
 
 	spending, err := module.Parse([]byte(moduletest.Budgets()))
 	if err != nil {
