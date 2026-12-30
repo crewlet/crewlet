@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -30,76 +31,82 @@ func whys(left executorkeep.LeftOuts) map[string]executorkeep.LeftOutReason {
 	return leftByPath(sandbox.MemoryTake{LeftOut: left})
 }
 
-// A SKILL A RUN LINKED INTO THE FOLDER IS TAKEN AS THE FILES BEHIND THE LINK, each by its path
-// below the link and with its executable bit, as an installer leaves one (`npx skills add`
-// 1.13.1). It IS A DIRECTORY OF THE FOLDER'S in the seat's next box and from the next launch in
-// this one, which leaves what the link led to as the run left it, as it does what one that
-// leads to no skill did. A newer copy a run links there changes the seat's, and one whose link
-// it removes is the seat's no more.
+// A SKILL A RUN LINKED INTO A FOLDER OF THEM IS TAKEN AS THE FILES BEHIND THE LINK, each by its
+// path below the link and with its executable bit, as an installer leaves one in the home or in the
+// directory a run starts in (`npx skills add` 1.13.1, with `-g` and without). It IS A DIRECTORY OF
+// THE FOLDER'S in the seat's next box and from the next launch in this one, which leaves what the
+// link led to as the run left it, as it does what one that leads to no skill did. A newer copy a run
+// links there changes the seat's, and one whose link it removes is the seat's no more.
 //
 // Mutations, each red: list no link's files; name the link too; read what is behind one at a
-// clear, which removes it; drop the executable bit.
+// clear, which removes it; drop the executable bit; read links in the home's folder alone.
 func TestASkillARunLinkedInIsTakenAsItsFiles(t *testing.T) {
 	t.Parallel()
-	r, box, dir := folderBox(t)
-	last := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-	installed, linked := filepath.Join(PathsFor(box).Home, ".agents/skills/the report's"), filepath.Join(dir, "skills/the report's")
-	text, script := inFolder("skills/the report's/SKILL.md"), inFolder("skills/the report's/scripts/run.sh")
-	put(t, installed, "SKILL.md", hermesSkill("report"))
-	put(t, installed, "scripts/run.sh", "#!/bin/sh\necho report\n")
-	if err := os.Chmod(filepath.Join(installed, "scripts/run.sh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link(t, "../../.agents/skills/the report's", linked)
-	got, left := taken(t, r, box)
-	if !slices.Equal(keysOf(got), []string{text, script}) || got[text].Kind != executorkeep.FileSkill ||
-		got[text].Executable || !got[script].Executable || !left.Empty() {
-		t.Fatalf("the take hands back %+v and leaves out %+v, want the two files behind the link", got, left)
-	}
-	mem, behind := setOf(got), treeOf(t, installed)
+	for name, in := range map[string]string{"the home's": "", "where a run starts": sandbox.WorkspaceSubdir} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := folderBox(t)
+			below := func(box sandbox.Sandbox) string { return filepath.Join(PathsFor(box).Home, in) }
+			last := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			const at = claudeFolder + "/skills/the report's"
+			installed, linked := filepath.Join(below(box), ".agents/skills/the report's"), filepath.Join(below(box), at)
+			text, script := path.Join(in, at, "SKILL.md"), path.Join(in, at, "scripts/run.sh")
+			put(t, installed, "SKILL.md", hermesSkill("report"))
+			put(t, installed, "scripts/run.sh", "#!/bin/sh\necho report\n")
+			if err := os.Chmod(filepath.Join(installed, "scripts/run.sh"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			link(t, "../../.agents/skills/the report's", linked)
+			got, left := taken(t, r, box)
+			if !slices.Equal(keysOf(got), []string{text, script}) || got[text].Kind != executorkeep.FileSkill ||
+				got[text].Executable || !got[script].Executable || !left.Empty() {
+				t.Fatalf("the take hands back %+v and leaves out %+v, want the two files behind the link", got, left)
+			}
+			mem, behind := setOf(got), treeOf(t, installed)
 
-	launches := func(where string, r *Runner, box sandbox.Sandbox, dir string, src sandbox.MemorySetup) string {
-		t.Helper()
-		digest := launchMemory(t, r, box, mem, src)
-		at := filepath.Join(dir, "skills/the report's")
-		info, err := os.Lstat(at)
-		runs, errRuns := os.Stat(filepath.Join(at, "scripts/run.sh"))
-		if err != nil || !info.IsDir() || readBoxFile(at, "SKILL.md") != hermesSkill("report") || errRuns != nil || runs.Mode()&0o100 == 0 {
-			t.Errorf("%s the seat's skill is not a directory with its two files (%v, %v)", where, err, errRuns)
-		}
-		if got, left := taken(t, r, box); len(got) != 0 || !left.Empty() {
-			t.Errorf("%s an untouched skill comes back as %v, left out %+v", where, keysOf(got), left)
-		}
-		return digest
-	}
-	r2, box2, dir2 := folderBox(t)
-	launches("in the next box", r2, box2, dir2, sandbox.MemorySetup{Made: true})
-	papers := filepath.Join(PathsFor(box).Home, "papers")
-	put(t, papers, "README.md", "no skill\n")
-	link(t, papers, filepath.Join(dir, "skills/papers"))
-	launches("at the next launch here", r, box, dir, sandbox.MemorySetup{From: last})
-	if now := treeOf(t, installed); !maps.Equal(now, behind) {
-		t.Errorf("the launch changed what the link led to: %v, want %v", now, behind)
-	}
-	if got := readBoxFile(papers, "README.md"); got != "no skill\n" {
-		t.Errorf("behind a link to no skill the launch left %q", got)
-	}
+			launches := func(where string, r *Runner, box sandbox.Sandbox, src sandbox.MemorySetup) {
+				t.Helper()
+				launchMemory(t, r, box, mem, src)
+				dir := filepath.Join(below(box), at)
+				info, err := os.Lstat(dir)
+				runs, errRuns := os.Stat(filepath.Join(dir, "scripts/run.sh"))
+				if err != nil || !info.IsDir() || readBoxFile(dir, "SKILL.md") != hermesSkill("report") || errRuns != nil || runs.Mode()&0o100 == 0 {
+					t.Errorf("%s the seat's skill is not a directory with its two files (%v, %v)", where, err, errRuns)
+				}
+				if got, left := taken(t, r, box); len(got) != 0 || !left.Empty() {
+					t.Errorf("%s an untouched skill comes back as %v, left out %+v", where, keysOf(got), left)
+				}
+			}
+			r2, box2, _ := folderBox(t)
+			launches("in the next box", r2, box2, sandbox.MemorySetup{Made: true})
+			papers := filepath.Join(PathsFor(box).Home, "papers")
+			put(t, papers, "README.md", "no skill\n")
+			link(t, papers, filepath.Join(filepath.Dir(linked), "papers"))
+			launches("at the next launch here", r, box, sandbox.MemorySetup{From: last})
+			if now := treeOf(t, installed); !maps.Equal(now, behind) {
+				t.Errorf("the launch changed what the link led to: %v, want %v", now, behind)
+			}
+			if got := readBoxFile(papers, "README.md"); got != "no skill\n" {
+				t.Errorf("behind a link to no skill the launch left %q", got)
+			}
 
-	put(t, installed, "SKILL.md", hermesSkill("report")+"Newer.\n")
-	if err := os.RemoveAll(linked); err != nil {
-		t.Fatal(err)
-	}
-	link(t, installed, linked)
-	got, left = taken(t, r, box)
-	if c := got[text]; len(got) != 1 || c.Removed() || c.Base == nil || !left.Empty() {
-		t.Errorf("a newer copy linked in comes back as %+v, left out %+v; want the changed file alone", got, left)
-	}
-	if err := os.Remove(linked); err != nil {
-		t.Fatal(err)
-	}
-	got, left = taken(t, r, box)
-	if len(got) != 2 || !got[text].Removed() || !got[script].Removed() || !left.Empty() {
-		t.Errorf("a skill whose link is gone comes back as %+v, left out %+v; want both files removed", got, left)
+			put(t, installed, "SKILL.md", hermesSkill("report")+"Newer.\n")
+			if err := os.RemoveAll(linked); err != nil {
+				t.Fatal(err)
+			}
+			link(t, installed, linked)
+			got, left = taken(t, r, box)
+			if c := got[text]; len(got) != 1 || c.Removed() || c.Base == nil || !left.Empty() {
+				t.Errorf("a newer copy linked in comes back as %+v, left out %+v; want the changed file alone", got, left)
+			}
+			if err := os.Remove(linked); err != nil {
+				t.Fatal(err)
+			}
+			got, left = taken(t, r, box)
+			if len(got) != 2 || !got[text].Removed() || !got[script].Removed() || !left.Empty() {
+				t.Errorf("a skill whose link is gone comes back as %+v, left out %+v; want both files removed", got, left)
+			}
+		})
 	}
 }
 

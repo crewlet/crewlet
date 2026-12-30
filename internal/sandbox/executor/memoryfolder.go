@@ -16,10 +16,10 @@ import (
 // that lies outside the home, or holds more than a launch lists, is left alone and named: no
 // launch fails by it, the box is kept as before, and the row's other scopes are carried.
 //
-// ONE AROUND OTHERS ([memoryScope.Around]) is all of a harness's own folder: it holds
-// everything there that no other scope of its row does, since a run may leave a file of any
-// name and the harness finds most of them by where they lie. A link there is left alone too,
-// whoever made it.
+// ONE AROUND OTHERS ([memoryScope.Around]) is all of a harness's own folder, the home's or the
+// one it reads where a run starts: it holds everything there that no other scope of its row does,
+// since a run may leave a file of any name and the harness finds most of them by where they lie.
+// A link there is left alone too, whoever made it.
 
 // memoryFolder is what of a folder its harness works in is not kept as the rest of it is.
 type memoryFolder struct {

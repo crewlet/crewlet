@@ -390,12 +390,12 @@ type memoryScope struct {
 
 	// File is a scope that is the one file at Dir, never a directory: a
 	// harness's state kept beside its directories, where a directory scope
-	// would hold its lock too. A listing reads that path alone, never walking
-	// it, and reads a directory or a link there as no file; a clear removes it
-	// as a file (`rm -f`), so a link goes and its target stays, and a
-	// directory stands and leaves the scope out ([memoryLaunch.Uncleared]).
-	// Never keyed, placed, stated or announced, each a directory, and shared
-	// only as a Part.
+	// would hold its lock too, or one it reads among a run's work. A listing
+	// reads that path alone, never walking it, and reads a directory or a link
+	// there as no file; a clear removes it as a file (`rm -f`), so a link goes
+	// and its target stays, and a directory stands and leaves the scope out
+	// ([memoryLaunch.Uncleared]). Never keyed, placed, stated or announced,
+	// each a directory.
 	File bool
 
 	// Part, on a shared file scope, is what of its file the seat keeps, the rest
@@ -441,8 +441,8 @@ type memoryScope struct {
 	Folder *memoryFolder
 
 	// Around has a Folder hold everything under Dir that no other scope of the row does: a
-	// harness's own folder. The row's last, since a path is the first scope's that holds it
-	// ([memoryStore.scopeOf]).
+	// harness's own folder, the home's or a project's. After each scope it is around, since a path
+	// is the first scope's that holds it ([memoryStore.scopeOf]).
 	Around bool
 }
 
@@ -656,9 +656,11 @@ var harnessMemory = map[string]memoryStore{
 			claudeUserAgentStored + "/*/" + claudeMemoryIndex:    executorkeep.ClaudeMemoryIndex.Name(),
 			claudeProjectAgentStored + "/*/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
 			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name(),
-			claudeSettingsStored: executorkeep.ClaudeSettings.Name(), claudeServersStored: executorkeep.ClaudeServers.Name()},
-		Layered: map[string]layeredFile{claudeSettingsStored: {Refuses: claudeSettingRefused, Faults: claudeFaults},
-			claudeServersStored: {Refuses: claudeServerRefused}},
+			claudeSettingsStored: executorkeep.ClaudeSettings.Name(), claudeWorkSettingsStored: executorkeep.ClaudeSettings.Name(),
+			claudeWorkLocalSettingsStored: executorkeep.ClaudeSettings.Name(),
+			claudeServersStored:           executorkeep.ClaudeServers.Name(), claudeWorkServersStored: executorkeep.ClaudeServers.Name()},
+		Layered: map[string]layeredFile{claudeSettingsStored: claudeSettingsFile, claudeWorkSettingsStored: claudeSettingsFile,
+			claudeWorkLocalSettingsStored: claudeSettingsFile, claudeServersStored: claudeServersFile, claudeWorkServersStored: claudeServersFile},
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
@@ -677,12 +679,12 @@ var harnessMemory = map[string]memoryStore{
 			"of its `MEMORY.md` line. Any other note leaves both out and holds everywhere. Each launch sorts " +
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
-			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one " +
-			"linked there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a " +
-			"setting at a time, and text files of any other name, to 1 MiB each. So is an MCP server it adds, but for " +
-			"`-s project`. Not `plugins/`, a secret, whose file may go with it, what a program fetched there, such as " +
-			"`node_modules`, or a setting that would decide how a run is started: its model, sign-in, permission mode " +
-			"or own tools.",
+			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
+			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
+			"time, and other text files up to 1 MiB each. So are the MCP servers it adds and, where `~/workspace` is no " +
+			"checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not `plugins/`, " +
+			"a secret, whose file may go with it, what a program fetched there (`node_modules`), or a setting that would " +
+			"decide how a run is started: its model, sign-in, permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -697,10 +699,14 @@ var harnessMemory = map[string]memoryStore{
 			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory); of " +
 			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, skills, subagents, " +
 			"commands, output styles, workflows and settings.json (measured, 2.1.358, a home holding those files alone); " +
-			"of its state, the user's MCP servers and those of the directory it starts in (measured, 2.1.358)",
+			"of its state, the user's MCP servers and those of the directory it starts in (measured, 2.1.358); and of " +
+			"that directory, its instructions, its .mcp.json and its .claude, the whole of it as the home's, where a run " +
+			"that starts in a checkout below it has the instructions, the rules and the servers alone (measured, 2.1.358)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "the folder: what Claude Code's own cloud runner seeds a session with of a host's ~/.claude, and what " +
-			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Its skills: each directory of " +
+			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Of the one it reads where a run " +
+			"starts, all but what its program has git ignore in a project as its own (read, project.json beside " +
+			"it). Its skills: each directory of " +
 			"skills/ with a SKILL.md, or link to one, goes by its own name, whatever its header says, and one named " +
 			"as a plugin's skill hides that (measured, 2.1.358). Its settings: of a settings.json with one value of a " +
 			"wrong type it reads nothing, without a word in the stream, and `claude doctor` names every such value, " +
