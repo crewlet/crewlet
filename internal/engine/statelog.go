@@ -123,12 +123,11 @@ type runningLog struct {
 	// ([stateLog.observeLacking]).
 	lacksSince atomic.Bool
 
-	// gapThrough is the last of the records this log lost right after this node's
-	// checkpoint, where a peer applied them, so only its snapshot brings them; zero
-	// otherwise ([stateLog.observeGap]). gap is what the last beat found, used under
+	// brought is the gap that a peer's snapshot brings back, nil for none
+	// ([runningLog.gapNow]). gap is what the last beat found, a peer or not, used under
 	// [stateLog.publishing].
-	gapThrough atomic.Uint64
-	gap        logGap
+	brought atomic.Pointer[logGap]
+	gap     logGap
 
 	// looks is what the heartbeat remembers of asking about its peers' records.
 	looks peerLooks
@@ -3185,9 +3184,9 @@ type joinNeed struct {
 	// which an artefact has to cover ([stateLog.lostInside]).
 	lost map[string]statelog.LostRows
 
-	// gaps is, by log, the last of the records that one lost right after these rows' checkpoint, as the ask began. A beat may find
-	// that nobody has them any more, and clear [runningLog.gapThrough], while the ask still waits for offers.
-	gaps map[string]uint64
+	// gaps is, by log, [runningLog.gapNow] as the ask began. A beat may find that nobody has the lost records any more, and
+	// clear that, while the ask still waits for offers.
+	gaps map[string]logGap
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -3331,7 +3330,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if lacksRemoved(domain, rowsOn(cp, stats), stats.FirstSeq, gone, time.Now()) ||
 			running != nil && running.lacksSince.Load() {
 			behind = append(behind, name)
-		} else if running != nil && running.gapThrough.Load() > at.Seq {
+		} else if running != nil && running.gapNow().through > at.Seq {
 			// PAST THE WHOLE GAP, or the artefact would stop in it as these rows do,
 			// and as it is now: the log may have lost more since the beat.
 			through, gapErr := gapAfter(ctx, appendTo, at.Seq)
@@ -3522,7 +3521,7 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 		wg.Go(func() {
 			at, l := m.Domains[domain.Name()], logs[domain.Name()]
 			found[i] = weighOnLog(ctx, domain, l, at, floors, s.removedOf(domain))
-			if running := s.Domain(domain.Name()); running != nil && running.gapThrough.Load() > 0 &&
+			if running := s.Domain(domain.Name()); running != nil && running.gapNow().through > 0 &&
 				found[i].refused == nil && found[i].unread == nil {
 				found[i] = weighOnGap(ctx, domain.Name(), l, at.Seq)
 			}
