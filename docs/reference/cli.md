@@ -2589,8 +2589,9 @@ copy](../guides/deployment.md#the-old-blocks) set aside. `LAST WHOLE` is one
 line for all that the node keeps of [the last whole
 copies](../guides/deployment.md#the-last-whole-copies) beside the broker's own
 files: of how many streams, its size and where it is. `GIVEN UP` is of how many
-streams nothing is kept for want of room, and the date, `-` where nothing was set
-aside, the earliest that the last of it goes. `NOT COMPARED` is, on
+streams nothing is kept for want of room, and the date the earliest that the last
+of what was set aside goes, or all of it on a node that runs alone. It is `-`
+where there is none. `NOT COMPARED` is, on
 a node whose broker last started after a crash, a stream of which nobody could
 tell for ten minutes whether its copy there is [whole beside another
 member's](../guides/deployment.md#a-member-whose-copy-is-short).

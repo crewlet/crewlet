@@ -27,7 +27,8 @@ type Kept struct {
 	// Dirs is where they are: under [lastwhole.Dir] while a copy is away or short, and once all are whole again under
 	// [AsideDir], where nobody could tell why the blocks went.
 	Dirs []string
-	// Goes is the earliest that the last of those set aside is removed. Zero where none is.
+	// Goes is the earliest that the last of those set aside is removed, zero where none is, and of all of them on a node that runs
+	// alone.
 	Goes time.Time
 	// GivenUp is of how many streams there are none for want of room.
 	GivenUp int
@@ -71,6 +72,8 @@ type wholes struct {
 	weighed       time.Time
 	// asked is when the cluster was last asked for streams that nobody has a copy of.
 	asked time.Time
+	// until is when all of it goes on a node that runs alone ([mender.looksAlone]).
+	until time.Time
 }
 
 // open reads what the last run kept, once.
@@ -210,24 +213,6 @@ func gapsOwn(storeDir string, logOf func(group string) string) (blocks int, byte
 	return blocks, bytes, err
 }
 
-// forgetWholes removes all that a member kept of whole copies which runs alone from now on. NOBODY IS LEFT TO COMPARE IT WITH, so
-// no look would ever renew it, have it give way or find that it has been kept for long enough.
-func forgetWholes(storeDir string) error {
-	bytes, err := KeptBeside(storeDir)
-	sets, unread := lastwhole.Open(storeDir)
-	err = errors.Join(err, unread)
-	streams := sets.Streams()
-	for _, stream := range streams {
-		err = errors.Join(err, sets.Drop(stream))
-	}
-	untold, _, unread := removesUntold(storeDir)
-	if err = errors.Join(err, unread, sets.Note()); bytes > 0 {
-		logging.Get("shortcopy").Info("whole_copies_removed", "streams", slices.Compact(slices.Sorted(slices.Values(slices.Concat(streams, untold)))),
-			"bytes", bytes, "store_dir", storeDir, "detail", "this node runs alone now, and one that does keeps nothing of the copies that were whole in its fleet")
-	}
-	return err
-}
-
 // KeptBeside is how much of the volume the files take, before the member's server starts, that it keeps of whole copies and
 // the server doesn't have too, what was set aside of them included. They give way as the volume fills ([Watch.LeaveFree]).
 func KeptBeside(storeDir string) (bytes int64, err error) {
@@ -329,15 +314,24 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 // looksAtNone is what is left to do for the sets where the server doesn't tell of its streams, as once it has switched them off:
 // they end at their last look, and give way like any time. Both need the files alone.
 func (m *mender) looksAtNone(now time.Time) {
+	m.unreadWholes(m.settlesByFiles(now))
+	m.counts(now)
+}
+
+func (m *mender) settlesByFiles(now time.Time) error {
 	k := &m.w.wholes
 	k.open(m.w.storeDir)
-	err := errors.Join(m.makesRoom(nil, nil, now), m.settles(nil, now), k.sets.Note())
+	return errors.Join(m.makesRoom(nil, nil, now), m.settles(nil, now), k.sets.Note())
+}
+
+// unreadWholes says once that such a look failed.
+func (m *mender) unreadWholes(err error) {
+	k := &m.w.wholes
 	if err != nil && !k.failed {
 		logging.Get("shortcopy").Warn("whole_copies_unread", "error", err, "detail", "what this member keeps of whole copies can't be read or "+
-			"copied while its server tells of no stream; tried again in a few seconds")
+			"copied while its server tells of no stream; tried again within a minute")
 	}
 	k.failed = err != nil
-	m.counts(now)
 }
 
 // settleAfter is how long after its last renewal a set ends at that, its last block copied. NOT AT THE FIRST LOOK THAT FINDS NO
@@ -445,7 +439,8 @@ func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now t
 			k.first[stream] = firstWhole{at: now, runs: runs}
 			continue
 		}
-		if apart := lookEvery - relookEvery/2; now.Sub(first.at) < apart || now.Sub(k.at[stream]) < apart { // As looks are, give or take.
+		// As looks are, give or take: 57.5 s. By the full minute, one that came a moment early put a renewal off by a minute.
+		if apart := lookEvery - relookEvery/2; now.Sub(first.at) < apart || now.Sub(k.at[stream]) < apart {
 			continue
 		}
 		if !held {
@@ -741,7 +736,9 @@ func (m *mender) counts(now time.Time) {
 			}
 		}
 	}
-	kept.Streams = len(streams)
+	if kept.Streams = len(streams); kept.Streams > 0 && !k.until.IsZero() {
+		kept.Goes = k.until
+	}
 	w.mu.Lock()
 	w.kept = kept
 	w.mu.Unlock()

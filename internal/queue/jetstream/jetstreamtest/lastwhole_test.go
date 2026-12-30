@@ -2,6 +2,7 @@ package jetstreamtest
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -196,6 +197,82 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A NODE STARTED ALONE KEEPS WHAT ITS FLEET HAD ITS BROKER DROP, says so and until when, and starts in its fleet with it again:
+// its settings may have lost the cluster by a slip, or the others are gone, and then those files are the last that hold it.
+//
+// NOT PARALLEL, as the cases above.
+//
+// Mutation: have a start alone remove it; look after nothing on a node alone; or say nothing of it there.
+func TestANodeStartedAloneKeepsWhatItsFleetDropped(t *testing.T) {
+	const mail, whole, letters = "MAIL", 0, 100
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	_, api := memberAPI(t, c, whole)
+	mailboxOf(t, api, mail, []string{"r1"}, letters)
+	dir, store := lastWholeOf(t, c, whole, mail), c.Configs[whole].StoreDir
+	c.StopMember(2) // So that no look finds every copy whole.
+	eventually(t, time.Minute, "the two that are left to empty the mailbox", func() bool {
+		s, err := api.Stream(t.Context(), mail)
+		return err == nil && s.Purge(t.Context()) == nil
+	})
+	eventually(t, time.Minute, "the whole member's broker to drop its first block", func() bool { return !brokertest.HasBlock(t, store, mail, 1) })
+	c.StopMember(whole)
+
+	cfg := c.Configs[whole]
+	cfg.ClusterName, cfg.ClusterHost, cfg.ClusterPort, cfg.ClusterURLs, cfg.Replicas = "", "", 0, nil, 1
+	alone, err := js.StartServer(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := alone.Client(t.Context())
+	if err != nil {
+		alone.Shutdown()
+		t.Fatal(err)
+	}
+	eventually(t, time.Minute, "it to say what it keeps", func() bool { return q.LastWholeCopies().Streams == 1 })
+	if kept := q.LastWholeCopies(); kept.Bytes < letters*64<<10 || !kept.Goes.After(time.Now().Add(71*time.Hour)) { //fixedwait:stated three days, less what the case takes
+		t.Errorf("alone it says that it keeps %+v, want all %d letters for three days", kept, letters)
+	}
+	if err = q.Stop(t.Context()); err != nil {
+		t.Error(err)
+	}
+	alone.Shutdown()
+	if got := sequencesIn(t, mail, dir); len(got) != letters {
+		t.Errorf("after a start alone %d letters are read from what was kept, want %d", len(got), letters)
+	}
+	c.restartServer(t, whole)
+	if got := sequencesIn(t, mail, dir); len(got) != letters {
+		t.Errorf("back in its fleet %d letters are read from what was kept, want %d", len(got), letters)
+	}
+}
+
+// WHAT A NODE ALONE KEEPS GIVES WAY TO WHAT ITS ENGINE SAYS THAT OTHERS NEED, at once, not at its next look a minute later.
+//
+// Mutation: tell nobody on a node alone what others need; or wait for the next look.
+func TestWhatANodeAloneKeepsGivesWayToOthers(t *testing.T) {
+	t.Parallel()
+	store := brokertest.TempDir(t)
+	msgs := filepath.Join(store, lastwhole.Dir, "MAIL", lastwhole.BlocksDir)
+	if err := errors.Join(os.MkdirAll(msgs, 0o700), os.WriteFile(filepath.Join(msgs, "1.blk"), []byte("letters"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	alone, err := js.StartServer(t.Context(), js.Config{ServerName: "alone", StoreDir: store, StoreMaxBytes: brokertest.StoreMaxBytes, SyncAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(alone.Shutdown)
+	q, err := alone.Client(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	eventually(t, 30*time.Second, "it to say what it keeps", func() bool { return q.LastWholeCopies().Bytes == int64(len("letters")) })
+	q.LeaveFree(func() (int64, error) { return 1 << 62, nil })
+	eventually(t, 30*time.Second, "that to give way", func() bool { return q.LastWholeCopies().GivenUp == 1 })
+	if left := blocksUnder(t, filepath.Dir(msgs)); len(left) > 0 {
+		t.Errorf("it says that nothing is kept, and has %d files still", len(left))
 	}
 }
 

@@ -834,7 +834,8 @@ None of this is an alarm, and after an ordinary restart most of it is mail that 
 
 - **They give way first.** The volume always has to have free what [`volume_low`](../reference/alarms.md) ends at, or what the node's next [scheduled backup](backup.md#every-data-node-backs-itself-up) and a new box want there, or a [refill](#a-member-whose-copy-is-short), and beside it the size of every file kept, for the broker may drop its own and write as much anew at any time. Where it hasn't, whole streams go, the largest first, and the node logs `whole_copies_given_up` with their names. It tries again ten minutes later.
 - **At every start** the node copies the last file of each stream before its broker writes on, and after a crash also the others that the broker may cut then, and logs `whole_copies_copied`. That takes a few MiB for a stream. With less than 1 GiB free beside the files kept, streams go before that.
-- **They don't hold** what was written since every copy was last whole, and don't help where the volume is lost or a file went bad. A node that is alone keeps none, and removes at its start what it kept in a fleet.
+- **They don't hold** what was written since every copy was last whole, and don't help where the volume is lost or a file went bad.
+- **A node that starts alone**, with no cluster in its settings, makes no new ones and keeps those it has for three days, counted anew once it was down for more than an hour. It logs `whole_copies_stay` with the date at each start, and `whole_copies_removed` once they are gone. Back in its fleet before that, it goes on with them.
 - **Keep the hard links when you copy a `store_dir`**, with `cp -a` or `rsync -aH`. Without them the copy has these files twice.
 
 What this doesn't cover:

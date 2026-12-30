@@ -88,7 +88,8 @@ type Report struct {
 
 // LastWholeReport is files that are kept beside the broker's own, blocks that it dropped and copies, all of them in
 // one sum: of how many streams, how much room they take and where they are. KeptUntil is the earliest the last of
-// those set aside is removed, absent where none is, and GivenUp of how many streams nothing is kept for want of room.
+// those set aside is removed, absent where none is, or all of them on a node that runs alone. GivenUp is of how many
+// streams nothing is kept for want of room.
 type LastWholeReport struct {
 	Streams   int        `json:"streams"`
 	Bytes     int64      `json:"bytes"`

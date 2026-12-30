@@ -174,6 +174,8 @@ type embeddedServer struct {
 	// copies compares this member's copies with the others'; nil on a leaf
 	// and on a member with no metadata group ([embeddedServer.watchCopies]).
 	copies *shortcopy.Watch
+	// alone looks after what a member with no metadata group kept in its last one. Nil where that is nothing.
+	alone *shortcopy.Alone
 	// stopped is which streams this member no longer writes; nil on a leaf, which
 	// holds none.
 	stopped *stoppedwrites.Watch
@@ -395,6 +397,9 @@ func (s *Server) RoutePeers() []string {
 // (internal/shortcopy), over connections of its own.
 func (e *embeddedServer) watchCopies(ctx context.Context) error {
 	if e.leaf || !e.metaGroup || !e.auth.system.declared() {
+		if e.storeDir != "" {
+			e.alone = shortcopy.StartAlone(ctx, e.storeDir)
+		}
 		return nil
 	}
 	system, err := e.auth.system.connect(e.ns)
@@ -432,10 +437,14 @@ func (q *Queue) CopiesSetAside() []shortcopy.SetAside {
 }
 
 // LastWholeCopies is the blocks that this node's embedded broker keeps of copies as they were when all were last
-// whole ([shortcopy.Watch.Kept]). Nothing where [Queue.ShortCopies] has none.
+// whole ([shortcopy.Watch.Kept]), one that runs alone what is left of that from its fleet. None on a leaf and an
+// external cluster.
 func (q *Queue) LastWholeCopies() shortcopy.Kept {
 	if q.embedded == nil {
 		return shortcopy.Kept{}
+	}
+	if q.embedded.alone != nil {
+		return q.embedded.alone.Kept()
 	}
 	return q.embedded.copies.Kept()
 }
@@ -445,6 +454,7 @@ func (q *Queue) LastWholeCopies() shortcopy.Kept {
 func (q *Queue) LeaveFree(bytes func() (int64, error)) {
 	if q.embedded != nil {
 		q.embedded.copies.LeaveFree(bytes)
+		q.embedded.alone.LeaveFree(bytes)
 	}
 }
 
@@ -942,12 +952,12 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 // beforeJoining is what a cluster member has to know of the others before its server starts: whether it may join
 // them ([askToJoin]), and which of its copies are short of what they hold, so that these are emptied
 // (internal/shortcopy). That server then tells them whether the last run on its store ended cleanly. A node that
-// runs alone has nobody to ask.
+// runs alone has nobody to ask ([shortcopy.BeforeStartAlone]).
 func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, clustered bool) error {
 	if !clustered {
-		if err := shortcopy.Forget(opts.StoreDir); err != nil {
+		if err := shortcopy.BeforeStartAlone(opts.StoreDir, time.Now()); err != nil {
 			logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
-				"detail", "what this node's last run left about its copies can't be removed")
+				"detail", "what this node's last run left about its copies can't be read or removed")
 		}
 		return nil
 	}
@@ -1766,6 +1776,7 @@ func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
 		stopped = e.copies.LeaveList()
 	}
 	e.copies.Close()
+	e.alone.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
 	if err := stopped(); err != nil {
 		logging.Get("queue.jetstream").Warn("stream_blocks_unlisted", "error", err,

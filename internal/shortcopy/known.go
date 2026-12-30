@@ -216,12 +216,6 @@ func HeldAlone(storeDir, self string) ([]string, error) {
 	return alone, nil
 }
 
-// Forget removes what a member's last run left for its next start, for one that runs
-// alone from now on: it has nobody to be refilled from.
-func Forget(storeDir string) error {
-	return errors.Join(removeState(storeDir, listFile), removeState(storeDir, knownFile), forgetWholes(storeDir))
-}
-
 func readKnown(storeDir string) (map[string]known, error) {
 	var noted map[string]known
 	err := readState(storeDir, knownFile, &noted)

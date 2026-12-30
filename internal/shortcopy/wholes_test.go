@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -462,38 +461,6 @@ func TestEveryMemberRenewsItsSets(t *testing.T) {
 		}
 		if got := inside(t, sets.Blocks("S")); !slices.Equal(got, []string{"1.blk", "2.blk"}) {
 			t.Errorf("%s: the set of its stream holds %q, want both blocks", name, got)
-		}
-	}
-}
-
-// A MEMBER THAT RUNS ALONE FROM NOW ON KEEPS NOTHING of whole copies, what its server dropped neither: nobody looks there, so it
-// would grow beside the stream, never give way and never have been kept for long enough. The old blocks of a copy that was
-// taken anew stay, which only a person may remove.
-//
-// Mutation: keep a set, one whose server dropped a block, or what was set aside of one; or remove all that is set aside.
-func TestAMemberAloneKeepsNoWholeCopies(t *testing.T) {
-	t.Parallel()
-	for name, drops := range map[string]bool{"its server has all": false, "its server dropped a block": true} {
-		_, _, storeDir, msgs := wholeSince(t, nil)
-		if drops {
-			if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for stream, became := range map[string]outcome{"S": outcomeUntold, "T": outcomeWhole} {
-			asideAs(t, storeDir, stream, became, map[string]string{"7.blk": "seven"})
-		}
-		if err := Forget(storeDir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(filepath.Join(storeDir, lastwhole.Dir)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s: its sets are still there (%v)", name, err)
-		}
-		if left, err := setAsideIn(storeDir, never, noon); err != nil || len(left) != 1 || left[0].Stream != "T" {
-			t.Errorf("%s: set aside are still %+v (%v), want the old blocks of T alone", name, left, err)
-		}
-		if got, err := KeptBeside(storeDir); err != nil || got != 0 {
-			t.Errorf("%s: a start counts %d bytes that will give way (%v), want none", name, got, err)
 		}
 	}
 }

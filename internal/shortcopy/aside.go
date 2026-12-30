@@ -158,14 +158,19 @@ func (a *aside) look(state groupState, now time.Time) (over bool) {
 	case groupShort:
 		a.Whole = time.Time{}
 	case groupWhole:
-		// A time to come is a clock that has been set back since.
-		if a.Whole.IsZero() || now.Sub(a.Seen) > awayFor || a.Whole.After(now) {
-			a.Whole = now
-		}
-		a.Seen = now
-		return now.Sub(a.Whole) >= keepFor
+		return longEnough(&a.Whole, &a.Seen, now)
 	}
 	return false
+}
+
+// longEnough takes a look into since when something is so and when it was last seen, and answers whether that is [keepFor].
+func longEnough(since, seen *time.Time, now time.Time) bool {
+	// A time to come is a clock that has been set back since.
+	if since.IsZero() || now.Sub(*seen) > awayFor || since.After(now) {
+		*since = now
+	}
+	*seen = now
+	return now.Sub(*since) >= keepFor
 }
 
 // note writes the note, whole or not at all.
