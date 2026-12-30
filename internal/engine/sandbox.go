@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -2814,6 +2816,9 @@ func sandboxMCP(
 			// For the run's brief to say: the box reaches this server past the
 			// bridge, whose endpoint would say it as the server's instructions.
 			Description: server.Description,
+			// The company's cap on one call, held by the harness here as the
+			// engine's own child of the server holds it.
+			CallTimeout: cmp.Or(mcpTimeout(server.RequestTimeoutSeconds), mcp.DefaultRequestTimeout),
 		}
 		if server.Kind() == config.TransportHTTP {
 			box.Headers = values.values
