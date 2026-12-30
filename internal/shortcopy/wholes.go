@@ -368,8 +368,8 @@ type parting struct {
 }
 
 // readsApart is how often a mailbox's copies differ behind one entry before one of them lacks letters. WHAT WAS READ GOES BY THE LOGS OF
-// ITS READERS, not by the mailbox's, so one member may still have a letter there: measured on whole copies at 33 letters a second, at 9
-// of 158 such counts, by one letter each time. Three in a row, a quarter of a second apart, are one in five thousand.
+// ITS READERS, not by the mailbox's, so one member may still have a letter there: measured on whole copies at 33 letters a second, at 19
+// of 289 such counts, by one letter or two. Three in a row, a quarter of a second apart, are one in three thousand.
 const readsApart = 3
 
 // parts notes that p's copy and this member's differ, and that member holds fewer. THAT SAYS NOTHING YET while the stream is written or
