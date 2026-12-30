@@ -391,7 +391,7 @@ func (v vendor) levelNamed(value string) string {
 			return l.Label
 		}
 	}
-	return value
+	return v.lastNamed().LevelName(value)
 }
 
 // Findings is each agent's credential that ends soon, and what is wrong with the webhooks

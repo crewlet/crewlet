@@ -57,7 +57,7 @@ func (moduleGrants) family() coord.GrantFamily { return coord.IntegrationGrantFa
 func (moduleGrants) source() secrets.Source    { return secrets.SourceIntegrationSignIn }
 func (moduleGrants) key(name string) string    { return integrationKeyPrefix + name }
 func (moduleGrants) page() string {
-	return "the integration's page under " + seataccess.IntegrationsPage
+	return "its page under " + seataccess.IntegrationsPage
 }
 
 // revokesReplaced is false: a revocation may end every grant that the person

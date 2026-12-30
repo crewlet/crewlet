@@ -12,8 +12,8 @@
  *
  * EVERY FIGURE IS ONE THE ENGINE BACKS, or it is not drawn. An app is read by
  * the agents that are on it (x of y ready) where it gives each an account, and
- * otherwise by its newest delivery, drawn only where this node could read its
- * event log. The activity is the webhook deliveries the event log holds and
+ * otherwise by its newest delivery, drawn only where it sends any and this node
+ * could read its event log. The activity is the webhook deliveries the event log holds and
  * each app's last reconcile pass.
  *
  * WHAT A READER IS SHOWN FOLLOWS WHAT THEY MAY READ. An Admin gets every app's
@@ -39,17 +39,9 @@ import { EntryMark } from "./EntryMark.tsx";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import type { IntegrationRow } from "~/contract/integrations.ts";
 import type { Entry } from "./entries.ts";
 import { DIRECTORY, entryOf, moduleLines, type Line } from "./categories.ts";
-import {
-  BUCKET_WORDS,
-  toolFor,
-  type BuiltInService,
-  type Intent,
-  type Model,
-  type Tool,
-} from "./model.ts";
+import { BUCKET_WORDS, toolFor, type BuiltInService, type Intent, type Model } from "./model.ts";
 import {
   actionName,
   EngineAddress,
@@ -58,8 +50,7 @@ import {
   ServiceMark,
   serviceStatus,
 } from "./parts.tsx";
-import { agentsFigure, homeFacts, standing, type InUse } from "./home.ts";
-import { ago } from "~/lib/ago.ts";
+import { cardFigure, homeFacts, standing, type InUse } from "./home.ts";
 
 /** How many lines the activity shows: a glance, with each app one press away. */
 const ACTIVITY_LINES = 5;
@@ -70,16 +61,6 @@ const MARK = 20;
 /** Where one item's page is, at the form or tab `fix` names when one is named. */
 function pageOf(key: string, fix?: Intent): string {
   return fix ? fixAddress(key, fix) : href(["company", "integrations", key]);
-}
-
-/** The newest instant one app's rows carry for its deliveries. */
-function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | null {
-  let best: string | null = null;
-  for (const s of tool.entry.surfaces) {
-    const at = rows.get(s.key)?.last_at;
-    if (typeof at === "string" && at !== "" && (best === null || at > best)) best = at;
-  }
-  return best;
 }
 
 /** Whether a line is in use: a service the company runs, or a connected app. */
@@ -228,7 +209,7 @@ function Card({
   const entry = entryOf(line)!;
   const tool = model!.byKey.get(entry.key)!;
   const words = BUCKET_WORDS[tool.bucket];
-  const figure = figureOf(tool, model!, now);
+  const figure = cardFigure(tool, model!, now);
   const fix = tool.issues.find((i) => i.owner === "you" && i.fix)?.fix;
   const { name } = entry;
   return (
@@ -256,14 +237,6 @@ function Card({
       }
     />
   );
-}
-
-/** The figure an app is read by: its agents, or its newest delivery where it gives them no account. */
-function figureOf(tool: Tool, model: Model, now: number): string {
-  if (tool.seats.length > 0) return agentsFigure(tool);
-  if (!model.trafficKnown) return "";
-  const last = lastDelivery(tool, model.rows);
-  return last ? `Last delivery ${ago(last, now)}` : "Nothing delivered yet";
 }
 
 /** One line of the activity: a delivery, or an app's latest pass. */

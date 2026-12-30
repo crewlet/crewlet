@@ -544,6 +544,16 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-modal__body",
+    why: "uilet's Modal writes it on a dialog's body, and always has one to draw, since the dashboard's Modal keeps the place for what its press came to in it (`.modal-outcome`). styles/screens.css leaves the body out while that place is all there is in it.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__footer",
+    why: "uilet's Modal writes it on a dialog's foot, with a rule above it. styles/screens.css takes the rule off where the body above is left out (`crewlet-modal__body`), or it would stand right under the head's own.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-modal__body--fill",
     why: "uilet's Modal writes it on a body one child fills, and stretches every child of that body. The dashboard's Modal keeps a place for a refused control's refusal inside the body, and styles/screens.css holds that place to its own height there, so a filled body never gives the refusal a share of its height. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",

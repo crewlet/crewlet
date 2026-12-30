@@ -680,6 +680,8 @@ const AT_FORM = { label: "Sign in", intent: "signin" };
 const AGAIN = { label: "Sign in again", intent: "signin" };
 const NEW_KEY = { label: "Replace key", intent: "rotate" };
 const SETTINGS = { label: "Open settings", intent: "settings" };
+// THE PHASE IS THE ENGINE'S for the kind (`FindingKind.Verdict`): what ends soon works today.
+const phaseOf = (kind?: string) => (kind === "credential_expiring" ? "ready" : "unconfigured");
 const answers = (finding: Partial<ReconcileFinding>, rows: Row[]) =>
   deriveTool(
     acme,
@@ -688,9 +690,9 @@ const answers = (finding: Partial<ReconcileFinding>, rows: Row[]) =>
         key: "acme_crm",
         configured: true,
         reconcile: {
-          phase: "unconfigured",
+          phase: phaseOf(finding.kind),
           actor: "operator",
-          findings: [{ detail: "x", phase: "unconfigured", ...finding } as ReconcileFinding],
+          findings: [{ detail: "x", phase: phaseOf(finding.kind), ...finding } as ReconcileFinding],
         },
       }),
       rollups: rolled("acme", "attention", "Action required"),
@@ -718,8 +720,48 @@ test.each([
   ["it allows too little", "grant_short", `${HERE}.token`, AGAIN],
 ])("where %s, the finding leads to the form's sign-in", (_state, kind, subject, fix) => {
   const tool = answers({ kind, subject }, [CONSENT, KEY]);
-  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.issues.map((i) => i.fix)).toEqual([fix]);
+  expect(tool.notes).toEqual([]);
   expect(tool.action.kind).toBe("manage");
+});
+
+// A KEY ABOUT TO END is a person's to replace before it does, said once: the page's own words
+// for a tool that needs one offered "Finish setup" for it, and its note stood below.
+// Mutation: leave credential_expiring to the notes.
+test.each([
+  ["a pasted key", `${HERE}.settings.key`, NEW_KEY],
+  ["the connection's", HERE, NEW_KEY],
+  ["an agent's own", "sre", undefined],
+])("%s that ends soon is one issue, with what answers it", (_what, subject, fix) => {
+  const ends = { detail: "it ends on 4 January", remedy: "make another" };
+  const tool = answers({ kind: "credential_expiring", subject, ...ends }, [KEY]);
+  expect(tool.issues).toHaveLength(1);
+  expect(tool.issues[0]).toMatchObject({
+    problem: "It ends on 4 January.",
+    remedy: "Make another.",
+    tone: "warning",
+  });
+  expect(tool.issues[0]!.fix).toEqual(fix);
+  expect(tool.notes).toEqual([]);
+});
+
+// "FINISH SETUP" IS FOR A SETUP THAT IS NOT: where the engine says that a person has to act
+// and no finding says for what, one with every answer in it has nothing to finish.
+// Mutation: offer it whenever the roll-up needs a person.
+test.each([
+  [false, { label: "Finish setup", intent: "continue" }],
+  [true, undefined],
+])("with no finding to go by and satisfied %s, the way on is the setup's", (satisfied, fix) => {
+  const tool = deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "ready" } }),
+      rollups: rolled("acme", "attention", "Expiring", "a credential ends soon"),
+      setup: new Map([["acme_crm", listing("acme_crm", { satisfied })]]),
+    }),
+  );
+  expect(tool.issues.map((i) => i.problem)).toEqual(["A credential ends soon."]);
+  expect(tool.issues[0]!.fix).toEqual(fix);
 });
 
 // WHAT COMES BEFORE IT IS SAID BESIDE THE BUTTON, so the finding has the one way there.
