@@ -825,9 +825,12 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		p := went(t)
 		named(p, "while its row reads", true)
 		p.starts()
-		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before.
-		p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
-		named(p, "started again, before a beat judged its row", true)
+		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before. TEN TIMES,
+		// since whoever else judges the eviction meanwhile remembers it for all.
+		for range 10 {
+			p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
+			named(p, "started again, before a beat judged its row", true)
+		}
 		p.beats()
 		unreadRow(t, p.back, "node-x", true)
 		p.beats()
