@@ -72,6 +72,7 @@ describe("a row's status", () => {
     const cases: [AccessLaneStatus, string, string][] = [
       ["syncing", "Syncing", "info"],
       ["refused", "Refused", "danger"],
+      ["trying_again", "Trying again", "info"],
       ["changed_at_vendor", "Changed at Pager", "warning"],
       ["needs_you", "Needs you", "warning"],
       ["next_sync", "Next sync", "info"],
@@ -122,6 +123,9 @@ describe("a row's clocks", () => {
     expect(clockValue(lane, now)).toBe("Checked 1 minute ago, last applied 10 minutes ago");
     const refused = { ...lane, sync: { ...lane.sync, outcome: "failed" as const } };
     expect(clockValue(refused, now)).toBe("Checked 1 minute ago, refused 10 minutes ago");
+    const error = { said: "", remedy: "", actor: "crewlet" as const, step: "observe" as const };
+    const ours = { ...refused, sync: { ...refused.sync, error } };
+    expect(clockValue(ours, now)).toBe("Checked 1 minute ago, not finished 10 minutes ago");
     const waiting = { ...lane, sync: { ...lane.sync, outcome: "waiting" as const } };
     expect(clockValue(waiting, now)).toBe(
       "Checked 1 minute ago, waiting on a person since 10 minutes ago",

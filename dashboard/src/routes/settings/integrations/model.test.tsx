@@ -331,6 +331,8 @@ test("an app that gives no answer can't be reached", () => {
     ].label;
   expect(standsAs({ unreached: true })).toBe("Can't be reached");
   expect(standsAs({ unreached: false })).toBe("Setting up");
+  // One that was through once is not set up again by a fault.
+  expect(standsAs({ settled_at: "2026-12-29T10:00:00Z" })).toBe("Trying again");
   expect(standsAs({ unreached: true, disconnecting: true })).toBe("Disconnecting");
   expect(standsAs({ unreached: true }, { secret_usable: false })).toBe("Needs attention");
 });

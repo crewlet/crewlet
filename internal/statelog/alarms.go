@@ -751,7 +751,8 @@ type Reading struct {
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
-	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
+	// stream whole, ShortCopyAlike those whose copies are alike where none counts as whole yet,
+	// ShortCopyFor how long it has stood, ShortCopyRefill where its
 	// refill stands, where it says, and ShortCopyHalt how the sentence goes on that says
 	// the stream takes no writes now. Zero where there is none.
 	ShortCopies      int
@@ -759,6 +760,7 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyWhole   []string
+	ShortCopyAlike   []string
 	ShortCopyFor     time.Duration
 	ShortCopyRefill  string
 	ShortCopyHalt    string
@@ -2352,6 +2354,8 @@ var table = []rule{
 				"%s, for %s", r.ShortCopies, lacks, spoken(r.ShortCopyFor))
 			if len(r.ShortCopyWhole) > 0 {
 				says += "; held whole by " + words.And(r.ShortCopyWhole)
+			} else if len(r.ShortCopyAlike) > 1 {
+				says += "; the copies of " + words.And(r.ShortCopyAlike) + " are alike, and count as whole once none is short any more"
 			}
 			if r.ShortCopyRefill != "" {
 				says += "; " + r.ShortCopyRefill
