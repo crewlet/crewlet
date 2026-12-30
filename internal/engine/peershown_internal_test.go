@@ -869,16 +869,21 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 }
 
 // THAT A NODE ASKS WHAT BECOMES OF WHAT IT HAD READ OUTLIVES A START BESIDE ITS ROW UNREADABLE, so its removal takes somebody's word
-// then as before. One whose row said that it doesn't ask, or didn't say, is removed without one before that start and after it.
+// then as before, also where the node was evicted and readmitted before its row went bad. One whose row said that it doesn't ask, or
+// didn't say, is removed without one before that start and after it.
 //
-// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks.
+// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks; let
+// a readmission, which doesn't say, stand for the row there.
 func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
 	t.Parallel()
-	for name, asks := range map[string]*bool{"it asks": new(true), "it doesn't": new(false), "it doesn't say": nil} {
+	for name, tc := range map[string]struct {
+		asks *bool
+		back bool // it was evicted and readmitted before its row went bad
+	}{"it asks": {asks: new(true)}, "it doesn't": {asks: new(false)}, "it doesn't say": {}, "it asks, and was readmitted since": {new(true), true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p, want := startsBesideAPeer(t, rowRefusals[0]), asks != nil && *asks
-			p.readsTo(p.level, asks)
+			p, want := startsBesideAPeer(t, rowRefusals[0]), tc.asks != nil && *tc.asks
+			p.readsTo(p.level, tc.asks)
 			answers := func(when string) {
 				t.Helper()
 				loss, what := losesOnceDown(t, p.e, "node-x")
@@ -890,6 +895,12 @@ func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
 				}
 			}
 			answers("while its row reads")
+			if tc.back {
+				evictsX(t, p.e)
+				readmitsX(t, p.e)
+				p.beats()
+				answers("readmitted, while its row reads")
+			}
 			unreadRow(t, p.back, "node-x", true)
 			p.beats()
 			answers("once its row can't be read")
