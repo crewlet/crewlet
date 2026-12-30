@@ -1690,7 +1690,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
     if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <QueryState error={error} refusal={refusal} loading={loading}>
-        <NotHere kind={kind} modules={modules} />
+        <NotHere kind={kind} modules={modules} rows={rows} />
       </QueryState>
     );
   }

@@ -212,7 +212,7 @@ interface Engine {
   fleet?: unknown;
   viewer?: Record<string, unknown>;
   /** The connections the company has, as the integrations answer rows them. */
-  connected?: { key: string; module: string; title: string }[];
+  connected?: { key: string; module: string; product?: string; title: string }[];
   /** The modules whose own page can be drawn, connected or not. */
   drawn?: string[];
   /** The company's settings as they are read before a change. */
@@ -977,6 +977,43 @@ test("a product of an installed module leads to where it is connected", async ()
     await screen.findByText("It comes with Stripe, which is connected. Connect it there."),
   ).toBeTruthy();
   expect(lead()).toBe("#/company/integrations/stripe?tab=products");
+});
+
+// WHICH CONNECTION IS TO WHAT, NOT WHICH COMES FIRST: a connection under a name of its own was
+// called none, and its module's first one, a product's perhaps, was led to. Mutation: go by the
+// names that the module's connections have.
+test("what is connected under another name leads to that connection", async () => {
+  const at = (kind: string) => `#/company/integrations/${kind}`;
+  const eu = { key: "stripe_eu", module: "stripe", title: "Stripe" };
+  const us = { ...eu, key: "stripe_us" };
+  const tax = { key: "a_tax", module: "stripe", product: "stripe_tax", title: "Stripe Tax" };
+  const reach = async (kind: string, ...connected: (typeof eu | typeof tax)[]) => {
+    cleanup();
+    const connections = connected.map((c) => c.key).sort();
+    await open(at(kind), { installed: [{ ...STRIPE, connections }], connected });
+  };
+  const leads = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+
+  await reach("stripe", eu, tax);
+  expect(await screen.findByText("Stripe is connected under another name")).toBeTruthy();
+  expect(screen.getByText("It is here as stripe_eu.")).toBeTruthy();
+  expect(leads("Open Stripe")).toBe(at("stripe_eu"));
+
+  await reach("stripe", eu, us);
+  expect(await screen.findByText("It is here as stripe_eu and stripe_us.")).toBeTruthy();
+  expect(leads("See all integrations")).toBe("#/company/integrations");
+
+  await reach("stripe_tax", eu, tax);
+  expect(await screen.findByText("Stripe Tax is connected under another name")).toBeTruthy();
+  expect(leads("Open Stripe Tax")).toBe(at("a_tax"));
+
+  await reach("stripe_tax", eu);
+  expect(await screen.findByText("Stripe Tax isn't connected")).toBeTruthy();
+  expect(leads("Open Stripe")).toBe(at("stripe_eu?tab=products"));
+
+  await reach("stripe_tax", eu, us);
+  expect(await screen.findByText(/which is connected more than once/)).toBeTruthy();
+  expect(leads("See all integrations")).toBe("#/company/integrations");
 });
 
 // THE PEEK KNOWS A MODULE'S CONNECTION, as the page does. Mutation: look among the

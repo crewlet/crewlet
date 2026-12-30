@@ -333,6 +333,7 @@ function Directory({
       <NotHere
         kind={kind}
         modules={model.modules}
+        rows={model.rows}
         drawn={(name) => toolFor(model, name) !== undefined}
       />
     ) : (
