@@ -15,6 +15,15 @@ func ids(members ...string) (out []peerID) {
 
 // recordOf is the record of the member called self, which has heard the names of all others.
 func recordOf(self string) *record {
+	r := startedRecord(self)
+	for _, stream := range []string{"S", "T", "MAIL"} {
+		r.met[stream] = true
+	}
+	return r
+}
+
+// startedRecord is recordOf a member that has only just started.
+func startedRecord(self string) *record {
 	r := newRecord(self)
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		r.names[idOf(name)] = name

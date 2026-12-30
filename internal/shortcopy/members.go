@@ -96,12 +96,13 @@ func (w *Watch) Members(ctx context.Context) ([]Member, error) {
 
 // surely is whether member's copy of stream is known to hold all that any other does: this member's own is written, was held against
 // each other in this run and is short of none, and member's counts as whole beside it. ONE THAT NO LOOK OF THIS RUN REACHED, as
-// its server is away, may hold what both lack: nothing is sure before it is back, or out of the group.
+// its server is away, may hold what both lack: nothing is sure before it is back, or out of the group. NOR IS IT OF A MAILBOX before
+// this member's own copy met every other one since its start, which may have cut it down: a difference takes a minute to count there.
 func (r *record) surely(stream string, member peerID) bool {
 	mine := r.own[stream]
 	_, short := r.fullest(stream)
 	switch {
-	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members):
+	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members) || r.meetsAll(stream):
 		return false
 	case slices.ContainsFunc(mine.members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] }):
 		return false

@@ -121,7 +121,7 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
 	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking)
-	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own)) && !r.proofs[own.pair][own.against].stands())
+	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.meetsAll(stream)) && !r.proofs[own.pair][own.against].stands())
 }
 
 // proving is whether member is there to be asked now for such a look, and none goes on that asks it.
@@ -142,7 +142,7 @@ func (r *record) proving(member peerID, now time.Time) bool {
 // may not be any more.
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
 	of := versus{pair{stream, r.self}, other.member}
-	if !r.runs[r.self].crashed && !r.mendsBeside(of) {
+	if !r.runs[r.self].crashed && !r.mendsBeside(of) && !r.meetsAll(stream) {
 		return
 	}
 	v := compare(mine, before, other)
@@ -153,6 +153,7 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 		}
 	}
 	r.proves(of.pair, of.against, v, now)
+	r.vouched(stream)
 }
 
 // proven is whether the looks of this run proved this member's copy of stream whole beside that of each other

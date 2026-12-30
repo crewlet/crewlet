@@ -66,10 +66,10 @@
 // as many as a whole one. But a drop is an entry of the raft log, as a write is. So a copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
 // under the same consumers, and alike. TWICE, half a minute apart. The other may not be in
-// doubt. After a power cut all are, and one is whole that met EVERY other
-// ([record.metEvery]): two that lost different letters can be alike. What was found short
-// stays so until such a proof, or until nobody holds a letter of that time
-// ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
+// doubt, nor started beside a short one, which can cut it down to the same ([record.unmet]).
+// After a power cut all are, and one is whole that met EVERY other ([record.metEvery]): two
+// that lost different letters can be alike. What was found short stays so until such a proof,
+// or until nobody holds a letter of that time ([record.outlived]).
 // FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
 // nobody waits for. A crash that costs exactly as many as it leaves of those goes unnoticed
 // until all before are read and the server drops them. Where a power cut costs one copy most,
@@ -738,6 +738,8 @@ type record struct {
 	// member's own has stood still ([record.doubts], [record.standsStill]).
 	cut   map[pair]cut
 	still map[string]time.Time
+	// met is the mailboxes of which this member's own copy met every other one since its server started ([record.unmet]).
+	met map[string]bool
 	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, in one second
 	// ([Watch.OthersLack]). One closer look that finds it whole ends that, where its member didn't crash.
 	glimpsed map[pair]bool
@@ -831,6 +833,7 @@ func (r *record) hears(member peerID, server string, copies map[string]streamCop
 		is.since = was.since
 	} else if heard && was.server == server {
 		r.doubts(member, false) // It may have been cut off from the others too.
+		r.apart(member)
 	}
 	for stream, c := range copies {
 		is.stood[stream] = now
@@ -898,7 +901,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 // doubted is whether the copy of holds against another's may lack letters: it was found to, or its server
 // started after a crash and it isn't proven whole beside that one yet.
 func (r *record) doubted(of versus) bool {
-	return r.told(of.pair) == copyLacking || (r.runs[of.member].crashed || r.mendsBeside(of)) && !r.proofs[of.pair][of.against].stands()
+	return r.told(of.pair) == copyLacking || (r.runs[of.member].crashed || r.mendsBeside(of) || of.member == r.self && r.meetsAll(of.stream)) && !r.proofs[of.pair][of.against].stands()
 }
 
 // mendsBeside is whether of is this member's own copy of a mailbox that was short, and the looks have begun to find
@@ -982,7 +985,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
@@ -1326,6 +1329,7 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
+	maps.DeleteFunc(r.met, func(stream string, _ bool) bool { return gone(stream) })
 	maps.DeleteFunc(r.proofs, func(p pair, _ map[peerID]proof) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return gone(of.stream) })

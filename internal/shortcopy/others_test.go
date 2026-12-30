@@ -58,6 +58,7 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 	t.Helper()
 	began := time.Now()
 	r := newRecord("a")
+	r.met["S"] = true
 	w := &Watch{record: r, wake: make(chan struct{}, 1), ns: ownCopyNow(func() *streamCopy {
 		c := mine(time.Since(began))
 		return &c

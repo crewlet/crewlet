@@ -26,8 +26,16 @@ func mail(member string, msgs uint64) streamCopy {
 // atWork is c counted while its member still had drops to apply, so that it meets no other.
 func atWork(c streamCopy) streamCopy { c.place = place{}; return c }
 
+// goesOn has r hear member until at as it does one that it isn't cut off from ([record.apart]): once a minute, saying what it said.
+func goesOn(r *record, member peerID, at time.Time) {
+	for said, heard := r.said[member]; heard && at.Sub(said.at) > lookEvery; said = r.said[member] { //fixedwait:stated the instants its callers have r hear and look at
+		r.hears(member, said.server, said.copies, said.at.Add(lookEvery))
+	}
+}
+
 // looksLong has r look at mine and another's copy for as long as one look at a mailbox's takes, from at on.
 func looksLong(r *record, mine, other streamCopy, at time.Time) {
+	goesOn(r, other.member, at)
 	for d := time.Duration(0); d <= closeFor; d += closeEvery {
 		r.before = copies(mine, false)
 		r.hears(other.member, string(other.member)+"1", copies(other, false), at.Add(d))
@@ -141,6 +149,7 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 			continue
 		}
 		at := began.Add(2 * time.Hour)
+		goesOn(r, c.member, at)
 		for i, msgs := range []uint64{short, whole} {
 			r.hears(c.member, string(c.member)+"1", copies(mail("c", msgs), false), at)
 			r.look(copies(mail("a", whole), false), copies(mail("c", msgs), false), at)
@@ -384,6 +393,8 @@ func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 				w.record.runs[idOf("c")] = run{crashed: crashed, began: time.Now()}
 				for _, at := range []time.Duration{0, 6 * time.Second, settledFor + time.Second} {
 					time.Sleep(at)
+					goesOn(w.record, idOf("b"), time.Now())
+					goesOn(w.record, idOf("c"), time.Now())
 					got, err := w.OthersLack(t.Context())
 					if err != nil {
 						t.Fatal(err)

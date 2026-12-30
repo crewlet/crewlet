@@ -89,15 +89,20 @@ func (r *record) doubtOf(stream string, member peerID) doubt {
 	switch {
 	case r.lacks(stream, member):
 		return doubtShort
-	case r.runs[member].crashed && !r.metEvery(stream, member):
-		for against, is := range r.proofs[pair{stream, member}] {
-			if against != member && is.stands() {
-				return doubtNone
-			}
-		}
+	case r.runs[member].crashed && !r.metEnough(stream, member):
 		return doubtCrashed
 	}
 	return doubtNone
+}
+
+// metEnough is whether member's copy of stream was proven beside another one, or met every other one.
+func (r *record) metEnough(stream string, member peerID) bool {
+	for against, is := range r.proofs[pair{stream, member}] {
+		if against != member && is.stands() {
+			return true
+		}
+	}
+	return r.metEvery(stream, member)
 }
 
 // metEvery is whether member's copy of stream met that of every other member of the group twice, since either came back from a
@@ -139,12 +144,42 @@ func (r *record) shortBeside(stream string, member, other peerID) bool {
 // didn't crash has to vouch. AFTER A POWER CUT there is none, and the first to vouch is one that met every other. One that is
 // away was met by none, and may be the only one that holds what two others lost.
 func (r *record) vouches(of versus) bool {
-	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone
+	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone && !r.unmet(of.stream, of.against)
 }
+
+// unmet is whether member's copy of stream may have been cut down by its last start, a clean one too, or while it was cut off
+// ([record.apart]): beside a short leader a member drops what that one lacks ([record.doubts]), and the two are alike then. OF ITS
+// OWN COPY A MEMBER CAN'T KNOW BETTER until that met every other one since the start, nor of another's while its own hasn't. From
+// then on it saw who started beside what.
+func (r *record) unmet(stream string, member peerID) bool {
+	if _, cut := r.cut[pair{stream, member}]; r.met[stream] && (member == r.self || !cut) {
+		return false
+	}
+	return !r.metEnough(stream, member)
+}
+
+// apart has the copies of the mailboxes that this member shares with member meet anew, now that it hears that one again. WHICH OF
+// THE TWO WAS CUT OFF NOBODY CAN TELL, and whoever was may have been cut down to a short leader's copy since, without a start.
+func (r *record) apart(member peerID) {
+	for stream, mine := range r.own {
+		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) {
+			delete(r.met, stream)
+			r.disproves(pair{stream, r.self})
+			r.disproves(pair{stream, member})
+		}
+	}
+}
+
+// meetsAll is whether this member's own copy of stream is still to meet the others for that: a mailbox's, whose alikeness is all
+// that vouches.
+func (r *record) meetsAll(stream string) bool { return r.own[stream].dropsOnAcks && !r.met[stream] }
 
 // vouched takes the copies of stream for whole that met one twice which is in no doubt any more. ONE THAT IS OUT OF DOUBT BY
 // THIS vouches for the next.
 func (r *record) vouched(stream string) {
+	if r.metEvery(stream, r.self) {
+		r.met[stream] = true
+	}
 	for again := true; again; {
 		again = false
 		for _, m := range r.groups[stream] {
