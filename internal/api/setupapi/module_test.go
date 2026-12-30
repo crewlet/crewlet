@@ -1412,7 +1412,7 @@ func TestAForcedDisconnectNamesASecretOnce(t *testing.T) {
 	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
 	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},
 	"integrations": {"cloud": {"settings": {"slug": "acme", "region": "eu-1", "anchor": "acme:12:anchor/a1"}}},`, 1))
-	s.vault.values["MODULE_CLOUD__AUTHORITY"], s.vault.values["MODULE_CLOUD__KEY"] = "made-1", "made-2"
+	s.vault.values = map[string]string{"MODULE_CLOUD__AUTHORITY": "made-1", "MODULE_CLOUD__KEY": "made-2"}
 	res := s.do(t, http.MethodDelete, "/setup/integrations/cloud", `{"force": true}`, nil)
 	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
 	if want := `["MODULE_CLOUD__AUTHORITY","MODULE_CLOUD__KEY"]`; string(got) != want {
