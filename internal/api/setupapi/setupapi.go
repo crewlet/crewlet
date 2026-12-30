@@ -109,6 +109,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1439,7 +1440,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		// The config surface's structure (located problems, derived hierarchy),
 		// so a screen reads one shape whichever surface refused.
 		fields := with(configapi.RefusalFields(err))
-		fields["detail"] = invalid.Err.Error()
+		fields["detail"] = inPlain(invalid.Err)
 		fields["hint"] = "the values are checked as the whole company document they " +
 			"produce, so a field that is fine on its own is still refused " +
 			"when it leaves the company invalid"
@@ -1523,6 +1524,20 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeInternalError,
 			with(httpjson.Detail{}))
 	}
+}
+
+// inPlain is what is wrong with a refused document, a line for each problem: in a
+// person's words where its rule has some ([config.Problem.Said]), since whoever sent
+// the values wrote no document, and as `crewlet validate` says it where it has none.
+func inPlain(refused error) string {
+	var lines []string
+	for _, p := range config.Problems(refused) {
+		// SEVERAL PROBLEMS CAN BE ONE LINE that names each of them.
+		if line := cmp.Or(p.Said, p.Message); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // attributionOf is who a write on this request is attributed to (author, kind,
