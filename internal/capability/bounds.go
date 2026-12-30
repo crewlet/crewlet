@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/seataccess"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -49,6 +50,9 @@ const (
 	MaxPolicies = 32
 	// MaxSetup caps the setup steps.
 	MaxSetup = 32
+	// MaxGrants caps an integration's grants, at as many as a seat may hold there.
+	// Each names at most [MaxScope] entries of its own scope.
+	MaxGrants = seataccess.MaxGrants
 
 	// compactCap is every list's cap once a snapshot is shortened.
 	compactCap = 4
@@ -88,12 +92,27 @@ func fold(list []string, more int, digest string, max int) ([]string, int, strin
 	return list, more, digest
 }
 
+// foldGrants is [fold] for a lane's grants: the first max by name, whenever each
+// lapses, and a digest of the names. One already folded keeps its digest.
+func foldGrants(lines []string, more int, digest string, max int) ([]string, int, string) {
+	if len(lines) <= max {
+		return lines, more, digest
+	}
+	if digest == "" {
+		digest = listDigest(grantNames(lines))
+	}
+	byName := slices.SortedStableFunc(slices.Values(lines), func(a, b string) int {
+		return strings.Compare(grantNamed(a), grantNamed(b))
+	})
+	return byName[:max], more + len(lines) - max, digest
+}
+
 // caps are one compaction level's list caps.
-type caps struct{ scope, tools, servers, policies, setup int }
+type caps struct{ scope, tools, servers, policies, setup, grants int }
 
 var (
-	fullCaps    = caps{MaxScope, MaxTools, MaxServers, MaxPolicies, MaxSetup}
-	compactCaps = caps{compactCap, compactCap, compactCap, compactCap, compactCap}
+	fullCaps    = caps{MaxScope, MaxTools, MaxServers, MaxPolicies, MaxSetup, MaxGrants}
+	compactCaps = caps{compactCap, compactCap, compactCap, compactCap, compactCap, compactCap}
 	digestCaps  = caps{}
 )
 
@@ -165,9 +184,9 @@ func shortenAll(in []string) []string {
 
 // at is s shortened to compaction level: 0 folds every list at its cap; 1
 // also drops the words a renderer can do without (level notes, permission
-// names, scope labels and modules' names) and folds at four; 2 keeps no list
-// entry and no policy text, only counts and digests. A snapshot is never
-// shortened back.
+// names, scope labels, modules' names and their words for a grant) and folds at
+// four; 2 keeps no list entry and no policy text, only counts and digests. A
+// snapshot is never shortened back.
 func (s Snapshot) at(level int) Snapshot {
 	s = s.normal()
 	level = max(level, s.Compact)
@@ -185,8 +204,9 @@ func (s Snapshot) at(level int) Snapshot {
 	ins := make([]Integration, len(s.Integrations))
 	for i, in := range s.Integrations {
 		if level >= 1 {
-			in.LevelNote, in.PermissionNames, in.ScopeLabels, in.Commands = "", nil, nil, nil
+			in.LevelNote, in.PermissionNames, in.ScopeLabels, in.Commands, in.GrantTerms = "", nil, nil, nil, nil
 		}
+		in.Grants, in.GrantsMore, in.GrantsDigest = foldGrants(in.Grants, in.GrantsMore, in.GrantsDigest, c.grants)
 		in.Scope, in.ScopeMore, in.ScopeDigest = fold(in.Scope, in.ScopeMore, in.ScopeDigest, c.scope)
 		if len(in.Scope) == 0 {
 			in.Scope = nil

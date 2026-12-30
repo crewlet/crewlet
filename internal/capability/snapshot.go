@@ -228,6 +228,12 @@ type Integration struct {
 	// where it applies and when it lapses: `"Origin Write" on example.com
 	// until 2026-11-15 18:00 UTC`. Sorted.
 	Grants []string `json:"grants,omitempty" untrusted:"name"`
+
+	// GrantsMore is how many grants past the shown ones the credential holds, and
+	// GrantsDigest the digest of them all, each with its whole scope and without when
+	// it lapses, set only where a grant is folded ([MaxGrants]) or its scope is.
+	GrantsMore   int    `json:"grants_more"`
+	GrantsDigest string `json:"grants_digest,omitempty"`
 }
 
 // HostCommands is the read commands one SSH host's allowlist admits, in its
@@ -386,7 +392,7 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 	if lane == seataccess.LaneSSH {
 		out.Commands = hostCommands(c, want.Scope)
 	}
-	out.Grants = grantLines(want.Grants, have.Grants)
+	out.Grants, out.GrantsMore, out.GrantsDigest = grantLines(want.Grants, have.Grants)
 	for _, entry := range want.Scope {
 		if name := strings.TrimSpace(words.ScopeNames[entry]); name != "" && name != entry {
 			if out.ScopeLabels == nil {
@@ -400,14 +406,28 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 
 // grantLines is each grant the credential holds (have), with when the stored
 // grant giving it (want) lapses and what one change it was asked for: what the
-// seat can use now, never what is stored and not applied yet.
-func grantLines(want, have []seataccess.Grant) []string {
-	var out []string
+// seat can use now, never what is stored and not applied yet. Each name is within its
+// bounds before it is quoted, so a cut never opens a quote. Where one's scope is folded,
+// digest is of them all, and more how many are left out as they read like another.
+func grantLines(want, have []seataccess.Grant) (lines []string, more int, digest string) {
+	var whole []string
+	folded := false
 	for _, g := range seataccess.NormalGrants(have) {
-		line := seataccess.SaidID(g.Permission)
-		if len(g.Scope) > 0 {
-			line += " on " + scopeList(g.Scope, nil)
+		key := seataccess.GrantKey(g)
+		if len(whole) > 0 && whole[len(whole)-1] == key {
+			continue // held twice, and one grant
 		}
+		whole = append(whole, key)
+		permission := shortened(g.Permission)
+		line := seataccess.SaidID(permission)
+		scope, past, _ := fold(shortenAll(g.Scope), 0, "", MaxScope)
+		if len(scope) > 0 {
+			line += " on " + scopeList(scope, nil)
+		}
+		if past > 0 {
+			line += fmt.Sprintf(", and %d more", past)
+		}
+		folded = folded || past > 0
 		var lapse *fleettime.Lapse
 		permanent, target := false, ""
 		for _, w := range want {
@@ -426,9 +446,13 @@ func grantLines(want, have []seataccess.Grant) []string {
 		if !permanent && target != "" {
 			line += ", for one change to " + target
 		}
-		out = append(out, line)
+		lines = append(lines, line)
 	}
-	return out
+	if !folded {
+		return lines, 0, ""
+	}
+	told := sortedSet(lines)
+	return told, len(lines) - len(told), listDigest(whole)
 }
 
 // levelWords is a stored level's name and note as words has them, or its id where
@@ -623,10 +647,10 @@ func (s Snapshot) JSON() []byte {
 // one does, with the fields [Diff] never compares cleared. The vendor's names
 // for levels, permissions and scope entries, a level's note and whose words both
 // are, an SSH host's read commands, what the seat's app holds, whose account it is,
-// a module's name and the integrations not granted are said beside the access and are
-// never a change: one moving tells no change, asks for no review and leaves a
-// pending one as it was measured ([Snapshot.JSON] keeps them, for the turn to
-// say).
+// when a grant lapses, a module's name and words for its grants, and the
+// integrations not granted are said beside the access and are never a change: one
+// moving tells no change, asks for no review and leaves a pending one as it was
+// measured ([Snapshot.JSON] keeps them, for the turn to say).
 func (s Snapshot) Digest() string {
 	access := s.at(2)
 	access.NotGranted = []string{}

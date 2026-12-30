@@ -225,17 +225,15 @@ func integrationChanges(old, now Snapshot, v voice) []Change {
 }
 
 // grantChanges is each grant the credential gained or lost beside its level,
-// told once. A grant whose lapse moved is the same grant.
+// told once. A grant whose lapse moved is the same grant. WHERE EITHER SIDE IS FOLDED,
+// one that may only have moved past the fold is not told by name, and the digest of
+// them all says whether any came or went, which one more line tells.
 func grantChanges(base Change, was, is Integration, v voice) []Change {
-	had := map[string]bool{}
-	for _, line := range was.Grants {
-		had[grantNamed(line)] = true
-	}
-	has := map[string]bool{}
+	had, has := grantNames(was.Grants), grantNames(is.Grants)
+	added := within(minus(has, had), had, was.GrantsMore)
 	var out []Change
 	for _, line := range is.Grants {
-		has[grantNamed(line)] = true
-		if had[grantNamed(line)] {
+		if !slices.Contains(added, grantNamed(line)) {
 			continue
 		}
 		c := base
@@ -243,16 +241,44 @@ func grantChanges(base Change, was, is Integration, v voice) []Change {
 		c.Line = fmt.Sprintf("%s: %s Crewlet grant now adds %s beside %s level.", base.Vendor, v.your, line, v.your)
 		out = append(out, c)
 	}
-	for _, line := range was.Grants {
-		if has[grantNamed(line)] {
-			continue
-		}
+	for _, name := range within(minus(had, has), has, is.GrantsMore) {
 		c := base
-		c.Kind, c.Items = ChangeGrantRemoved, []string{grantNamed(line)}
-		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, grantNamed(line), v.your)
+		c.Kind, c.Items = ChangeGrantRemoved, []string{name}
+		c.Line = fmt.Sprintf("%s: %s is no longer in %s Crewlet grant.", base.Vendor, name, v.your)
+		out = append(out, c)
+	}
+	if was.GrantsDigest != is.GrantsDigest {
+		before, now := len(was.Grants)+was.GrantsMore, len(is.Grants)+is.GrantsMore
+		c := base
+		c.Kind = ChangeGrantAdded
+		if now < before {
+			c.Kind = ChangeGrantRemoved
+		}
+		c.Line = fmt.Sprintf("%s: what %s Crewlet grant adds beside %s level changed, and not all of it is "+
+			"told by name; %s %s there.", base.Vendor, v.your, v.your, v.hold, count(now, "permission"))
 		out = append(out, c)
 	}
 	return out
+}
+
+// within is what of moved the sorted list shown settles: all of it, or, where more
+// entries are folded behind shown, only what would stand among the shown ones.
+func within(moved, shown []string, more int) []string {
+	if more == 0 {
+		return moved
+	}
+	return slices.DeleteFunc(moved, func(e string) bool {
+		return len(shown) == 0 || e > shown[len(shown)-1]
+	})
+}
+
+// grantNames is the grants lines name, sorted.
+func grantNames(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, grantNamed(line))
+	}
+	return sortedSet(out)
 }
 
 // grantNamed is a grant's line ([Integration.Grants]) up to when it lapses: which

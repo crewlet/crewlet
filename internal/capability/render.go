@@ -136,8 +136,13 @@ func integrationLine(in Integration, name string, how asking) string {
 		}
 		parts = append(parts, whose)
 	}
-	if len(in.Grants) > 0 {
+	switch {
+	case len(in.Grants) > 0 && in.GrantsMore > 0:
+		parts = append(parts, fmt.Sprintf("Beside it: %s; and %d more.", strings.Join(in.Grants, "; "), in.GrantsMore))
+	case len(in.Grants) > 0:
 		parts = append(parts, "Beside it: "+strings.Join(in.Grants, "; ")+".")
+	case in.GrantsMore > 0:
+		parts = append(parts, "Beside it: "+count(in.GrantsMore, "more permission")+".")
 	}
 	parts = append(parts, grantSentence(in, name, how))
 	if tool := toolSentence(seataccess.ToolState(in.Tool), false, voiceOf(ForSeat)); tool != "" {
