@@ -42,7 +42,7 @@ export const MODULE_CATEGORIES: readonly Category[] = [
     key: "code",
     chip: "Code",
     heading: "Code",
-    words: "git repository repositories pull requests merge requests reviews",
+    words: "git repository repositories pull requests merge requests reviews ci pipelines issues",
   },
   {
     key: "alerts",
@@ -54,7 +54,8 @@ export const MODULE_CATEGORIES: readonly Category[] = [
     key: "cloud",
     chip: "Cloud",
     heading: "Cloud and Infrastructure",
-    words: "servers hosting websites domains dns databases storage networks kubernetes",
+    words:
+      "servers hosting websites domains dns cdn firewall databases storage networks kubernetes",
   },
   {
     key: "mobile",
