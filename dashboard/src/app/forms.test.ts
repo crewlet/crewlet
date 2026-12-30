@@ -104,6 +104,9 @@ function nested(tree: readonly Module[]): string[] {
     let way: string | null = null;
     walk(root, (node, parent, field) => {
       if (way !== null) return false;
+      // A handler is called, never drawn: `onGesture={gesture.open}`.
+      if (node.type === "JSXAttribute" && /^on[A-Z]/.test(String((node.name as Node).name)))
+        return false;
       if (node.type === "JSXElement") {
         if (isForm(node)) way = nameOf(node);
         else if (/^[A-Z]/.test(nameOf(node))) way = named(path, nameOf(node));
@@ -160,11 +163,13 @@ test("the reading sees a form at each remove, and none beside it", () => {
   expect(under(`<ConfirmModal open />`)).toEqual(["page.tsx:2 form > ConfirmModal"]);
   expect(under(`<div><Ask /></div>`)).toEqual(["page.tsx:2 form > Ask > ConfirmModal"]);
   expect(under(`{open && ask}`, `const ask = <Ask />;`)).toHaveLength(1);
-  expect(
-    under(`{held.dialog}`, `const useAsk = () => ({ dialog: <Ask /> }); const held = useAsk();`),
-  ).toHaveLength(1);
   expect(under(`<Modal onSubmit={go} />`)).toHaveLength(1);
   expect(page(`function P() { return <Modal onSubmit={go} footer={<Ask />} />; }`)).toHaveLength(1);
+  // A hook's handler draws nothing, and the same hook's dialog does.
+  const hook = `const useAsk = () => ({ open: go, dialog: <Ask /> }); const held = useAsk();`;
+  expect(under(`<Row onOpen={held.open} />`, hook)).toEqual([]);
+  expect(under(`<Row extra={held.dialog} />`, hook)).toHaveLength(1);
+  expect(under(`{held.dialog}`, hook)).toHaveLength(1);
   // A dialog that is no form hands nothing up, and one beside the form is where it belongs.
   expect(under(`<Modal open />`)).toEqual([]);
   expect(page(`function P() { return <><form onSubmit={go} /><Ask /></>; }`)).toEqual([]);
