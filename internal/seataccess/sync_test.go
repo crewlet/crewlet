@@ -1083,7 +1083,12 @@ func TestAVendorThatIsAwayIsNoAgentsFault(t *testing.T) {
 		"a step it does not take": {func(in *seataccess.SyncInput) {
 			in.Open.Config = company(&config.RoleConnection{Enabled: yes(), Level: "b"})
 			in.Vendor = stoppedVendor{in.Vendor.(faultingVendor).Vendor, away}
-		}, true, true},
+		}, false, true}, // it showed this seat's account
+		"beside one that it showed": {func(in *seataccess.SyncInput) {
+			in.Open.Config.Roles = append(in.Open.Config.Roles, config.Role{Name: "Ops", Handle: "ops",
+				Integrations: atRobots(&config.RoleConnection{Enabled: yes(), Level: "a"})})
+			in.Vendor.(faultingVendor).Seed("ops", "a", nil)
+		}, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1105,11 +1110,11 @@ func TestAVendorThatIsAwayIsNoAgentsFault(t *testing.T) {
 			if (report.Away != nil) != tc.said || tc.said && !errors.Is(report.Away, away.Err) {
 				t.Errorf("the vendor is said to be away: %v", report.Away)
 			}
-			if told := name == "a disconnect" || name == "asked for on its row"; (len(report.Findings) > 0) != told {
+			if told := !tc.said || name == "asked for on its row"; (len(report.Findings) > 0) != told {
 				t.Errorf("findings = %+v", report.Findings)
 			}
 			for _, f := range report.Findings {
-				if f.Kind != integration.FindingIdentityPending || f.Remedy != "Crewlet tries again by itself" {
+				if f.Kind != integration.FindingIdentityPending || f.Subject != "sre" || f.Remedy != "Crewlet tries again by itself" {
 					t.Errorf("a person is sent to it: %+v", f)
 				}
 			}
@@ -1122,6 +1127,28 @@ func TestAVendorThatIsAwayIsNoAgentsFault(t *testing.T) {
 				t.Errorf("its row says %+v, %+v", last, last.Error)
 			}
 		})
+	}
+}
+
+// A VENDOR THAT SHOWED NOBODY'S ACCOUNT AND MAKES NONE IS AWAY TOO, said once and beside the
+// failed sync of the agent it was asked to make one for.
+func TestAVendorThatMakesNoFirstAccountIsAway(t *testing.T) {
+	t.Parallel()
+	h := newHarness()
+	away := &integration.Plain{Says: "Robots could not be reached.", Err: errors.New("dial tcp"), Unreached: true}
+	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
+		Vendor: stoppedVendor{h.v, away}, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
+		Ledger: h.ledger, Sink: h.sink, Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(report.Away, away.Err) || len(report.Findings) != 0 {
+		t.Errorf("the report has %v, and %+v", report.Away, report.Findings)
+	}
+	if last := h.record(t).Lanes[robots].Sync; last == nil || last.Outcome != seataccess.OutcomeFailed || last.Error.Actor != seataccess.ByCrewlet {
+		t.Errorf("its row says %+v", last)
 	}
 }
 
