@@ -399,4 +399,12 @@ func TestWhatWasHeardSinceIsWrittenOnceAndStays(t *testing.T) {
 	if of, _ := s.open().Of("S"); of.Doubt || of.Short {
 		t.Error("the renewed set is in doubt still")
 	}
+	sets.Follow("S", restarted, false, true)
+	if of, _ := sets.Of("S"); !of.Doubt || !of.Short {
+		t.Errorf("a short copy alone leaves %+v, want a doubt too", of)
+	}
+	s.renew(sets, Copy{Group: "G", At: noon.Add(2 * time.Minute), Runs: restarted})
+	if of, _ := s.open().Of("S"); of.Doubt || of.Short {
+		t.Error("the renewed set is in doubt still")
+	}
 }

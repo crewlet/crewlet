@@ -235,6 +235,14 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 		"it holds fewer for a minute, and each look is given up": {shown: true, happens: func(m *mender) {
 			finds(m, idOf("b"), 0, 1, 2)
 		}},
+		"so it does, and a look in between can't tell": {shown: true, happens: func(m *mender) {
+			finds(m, idOf("b"), 0)
+			r, now := m.w.record, at.Add(lookEvery/2)
+			r.before = r.own
+			r.look(r.own, copies(with(r.said[b.member].copies["S"], func(c *streamCopy) { c.msgs, c.last = c.msgs-10, c.last-10 }), true), now) // Behind, for all it shows.
+			m.w.marks(now)
+			finds(m, idOf("b"), 1, 2)
+		}},
 		"a look finds that again after a minute, and still goes on": {happens: func(m *mender) {
 			finds(m, idOf("b"), 0, 1)
 		}},
@@ -743,7 +751,8 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 			r.before = copies(mail("a", 1000), false)
 			r.look(r.before, copies(mail("b", 990), true), time.Now().Add(-20*time.Second))
 		}, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
-		"one was found to lack something": {is: func(r *record) { r.strays(b, true) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"one was found to lack something":     {is: func(r *record) { r.strays(b, true) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"nobody could tell what a look found": {is: func(r *record) { r.strays(b, false) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())
