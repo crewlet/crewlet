@@ -59,6 +59,7 @@ function builtIn(
     mark: <EntryMark entry={entry} size={MARK} />,
     title: entry.name,
     summary: entry.description,
+    apart: true,
     status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,
   };
 }
