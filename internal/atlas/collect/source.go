@@ -1,12 +1,7 @@
 package collect
 
 import (
-	"cmp"
 	"context"
-	"fmt"
-	"net/http"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -16,8 +11,6 @@ import (
 )
 
 // Source is one integration's read of what the company runs on at its vendor.
-// Registered from the vendor package's init ([Register]), as the seat access
-// vendors are, so the engine learns the sources from the packages it links.
 type Source interface {
 	// Kind is the integration the source reads.
 	Kind() integration.Kind
@@ -64,10 +57,6 @@ type Input struct {
 
 	// Now is the instant the read is made at, which every claim is seen at.
 	Now time.Time
-
-	// HTTP overrides the vendor client's transport, for tests; nil is the
-	// vendor package's own.
-	HTTP *http.Client
 }
 
 // Read is what one source saw: every claim, in the integration's voice, the
@@ -116,47 +105,4 @@ type Unread struct {
 	// part. Such a claim is carried as it stands: a refusal withdraws and
 	// retires nothing, since it says nothing about what the vendor holds.
 	Holds func(atlas.Claim) bool `json:"-"`
-}
-
-// registry is every registered source, by kind.
-var registry = struct {
-	sync.RWMutex
-	sources map[integration.Kind]Source
-}{sources: map[integration.Kind]Source{}}
-
-// Register adds a vendor's source. A kind registered twice is a programming
-// error, and panics as the seat access registry does: two sources for one
-// vendor would record the same vendor in one voice twice.
-func Register(s Source) {
-	kind := s.Kind()
-	if !kind.Valid() {
-		panic(fmt.Sprintf("collect: %q is not an integration kind", kind))
-	}
-	registry.Lock()
-	defer registry.Unlock()
-	if _, dup := registry.sources[kind]; dup {
-		panic(fmt.Sprintf("collect: the %s source is registered twice", kind))
-	}
-	registry.sources[kind] = s
-}
-
-// Lookup is the source registered for kind, and false for a vendor nothing
-// reads for the atlas.
-func Lookup(kind integration.Kind) (Source, bool) {
-	registry.RLock()
-	defer registry.RUnlock()
-	s, ok := registry.sources[kind]
-	return s, ok
-}
-
-// Registered is every registered source, in the order of their kinds.
-func Registered() []Source {
-	registry.RLock()
-	defer registry.RUnlock()
-	out := make([]Source, 0, len(registry.sources))
-	for _, s := range registry.sources {
-		out = append(out, s)
-	}
-	slices.SortFunc(out, func(a, b Source) int { return cmp.Compare(a.Kind(), b.Kind()) })
-	return out
 }

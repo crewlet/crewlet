@@ -8,10 +8,10 @@ import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
-import { renderMarkdown } from "~/lib/markdown.ts";
+import { renderMarkdown, withoutTitle } from "~/lib/markdown.ts";
 import { fmtCivilDay, listed as joined } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
-import { newer } from "./modules.ts";
+import { isListed, updateOf } from "./modules.ts";
 import { Asks, asksNothing } from "./Asks.tsx";
 import { Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
@@ -50,13 +50,12 @@ export function ModulePage({
 }) {
   const shown = (installed ?? offered)!;
   const newest = offered?.newest ?? null;
-  const update = installed && newest && newer(newest.version, installed.version) ? newest : null;
   const version = installed ?? newest;
   const listed = offered && newest && newest.digest === version?.digest ? newest : null;
   const tooNew = !installed && offered && !newest;
   // ON ITS WAY ALREADY, whatever this node still has: it is not offered again.
   const arriving = saved !== null && saved.digest !== installed?.digest;
-  const next = arriving ? null : installed ? update : newest;
+  const next = arriving ? null : installed ? updateOf(installed, offered) : newest;
   const facts: [string, React.ReactNode][] = [];
   if (version) {
     facts.push([
@@ -69,7 +68,9 @@ export function ModulePage({
   if (version && version.asks.products.length > 0) {
     facts.push(["Products", joined(version.asks.products.map((p) => p.title))]);
   }
-  if (offered) facts.push(["Made by", offered.publisher]);
+  if (offered && (!installed || isListed(installed, offered))) {
+    facts.push(["Made by", offered.publisher]);
+  }
   if (shown.licence) facts.push(["Licence", shown.licence]);
   if (version) {
     facts.push(["Package", version.source ? <InlineCode>{version.source}</InlineCode> : "A file"]);
@@ -126,12 +127,14 @@ export function ModulePage({
       )}
       {saved && <Nodes write={saved.write} onReady={onReady} />}
       <div className="int-module">
-        <div className="prose md">{renderMarkdown(shown.readme, { headingsFrom: 3 })}</div>
+        <div className="prose md">
+          {renderMarkdown(withoutTitle(shown.readme, shown.title), { headingsFrom: 3 })}
+        </div>
         <DescriptionList className="int-module-facts" items={facts} />
       </div>
       {version && !asksNothing(version.asks) && (
         <Disclosure title="What it may do">
-          <Asks asks={version.asks} />
+          <Asks asks={version.asks} title={shown.title} />
         </Disclosure>
       )}
     </>

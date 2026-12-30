@@ -4,13 +4,16 @@
  * refusal the routes answer reads in the reader's words.
  */
 
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { IntegrationRow } from "~/contract/integrations.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { accessApi, isStale, placedRefusal, refusalWords } from "./api.ts";
+import { accessApi, isStale, placedRefusal, refusalWords, useAccess } from "./api.ts";
 import { PAGER, pagerAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 
@@ -56,7 +59,6 @@ test("each refusal the access routes answer reads in the reader's words", async 
     ["revision_advanced", /Somebody changed these agents/],
     ["pass_in_flight", /A sync is running/],
     ["seat_still_on", /Turn this agent off and save/],
-    ["credential_external", /Rotate it where it was issued/],
     ["config_managed", /managed by the operator through each agent's Seat object/],
   ] as const) {
     stub(409, { error: code, message: "refused" });
@@ -96,14 +98,14 @@ test("a refusal about one seat's control says which, in the reader's words", () 
       null,
       true,
     );
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "scope" }))).toEqual({
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "scope" }))).toEqual({
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
     words: "Choose a project.",
   });
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira" }))).toBeNull();
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "colour" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "colour" }))).toBeNull();
   expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();
   expect(placedRefusal(new Error("offline"))).toBeNull();
 });
@@ -119,7 +121,7 @@ test("a refusal something in front of the engine wrote is placed nowhere, and sa
     detail: "Choose a project",
     hint: "ask the gateway's owner",
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
   });
   expect(placedRefusal(gateway)).toBeNull();
@@ -141,4 +143,64 @@ test("an engine refusal naming no words says the dashboard's words for its code"
 test("only the engine's revision_advanced is a save somebody else made in between", () => {
   expect(isStale(new RestError(409, { error: "revision_advanced" }, null, true))).toBe(true);
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
+});
+
+// THE ROW'S WORD HOLDS UNTIL THE ANSWER IS READ AGAIN, both ways: a disconnect locks at once
+// though the app is slow to answer, and a connection made after it is free at once.
+// Mutation: take the row's word for good, and an answer read later no longer counts; read
+// nothing again, and the agents' own rows stay as they were.
+test("a change of the row's disconnect holds at once and has the access read again", async () => {
+  const waiting: ((disconnecting: boolean) => Promise<void>)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          waiting.push(async (disconnecting) => {
+            await act(async () => {
+              resolve(
+                new Response(JSON.stringify({ ...pagerAnswer(), disconnecting }), {
+                  status: 200,
+                  headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+                }),
+              );
+            });
+          });
+        }),
+    ),
+  );
+  const row = (disconnecting?: boolean): IntegrationRow => ({
+    key: "pager",
+    configured: true,
+    reconcile: disconnecting === undefined ? null : { phase: "ready", disconnecting },
+  });
+  const { result, rerender } = renderHook(({ at }) => useAccess("pager", at), {
+    initialProps: { at: row(false) },
+  });
+  const held = () => result.current.data?.disconnecting;
+  await waiting[0]!(false);
+  await waitFor(() => expect(held()).toBe(false));
+  expect(waiting).toHaveLength(1);
+
+  rerender({ at: row(true) });
+  expect(held()).toBe(true);
+  expect(waiting).toHaveLength(2);
+  await waiting[1]!(true);
+  expect(held()).toBe(true);
+
+  rerender({ at: row(false) });
+  expect(held()).toBe(false);
+  expect(waiting).toHaveLength(3);
+  // SOMEBODY DISCONNECTED IT AGAIN before the row said so: the newer answer counts.
+  await waiting[2]!(false);
+  await act(async () => void result.current.reload({ quiet: true }));
+  await waiting[3]!(true);
+  expect(held()).toBe(true);
+
+  // A ROW THAT CANNOT SAY decides nothing, and has it asked.
+  rerender({ at: row() });
+  expect(held()).toBe(true);
+  expect(waiting).toHaveLength(5);
+  await waiting[4]!(false);
+  expect(held()).toBe(false);
 });

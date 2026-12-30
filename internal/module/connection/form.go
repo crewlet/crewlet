@@ -58,7 +58,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	for i := range party.Settings {
 		s := &party.Settings[i]
 		if s.Run != nil {
-			out = append(out, c.toRun(s.Run, wording, read))
+			out = append(out, c.toRun(s, provedWith(s, checked, tests), wording, read))
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
@@ -80,6 +80,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
+			if s.Kind != module.SettingList { // a list's shape is each line's
+				r.Pattern = s.Shape.InBrowser()
+			}
 		}
 		if s.Run != nil {
 			r.PrintedBy = s.Run.Key
@@ -145,10 +148,16 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	if k := c.Module.SignIn(); agent == "" && k != nil {
 		// THE ENGINE HOLDS IT, and no form does: whether somebody signed in is what a
 		// look finds, so it keeps nothing else here waiting ([setup.Kind.AtVendor]).
-		out = append(out, setup.Requirement{
+		r := setup.Requirement{
 			Field: k.Name, Label: k.Label, Kind: setup.KindConsent, Connect: !k.SignIn.Optional,
 			Required: !k.SignIn.Optional, Hint: wording(k.SignIn.Hint),
-		})
+		}
+		if read != nil {
+			if first, _ := c.beforeSignIn(read); first != "" {
+				r.Before = first + " first"
+			}
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -180,14 +189,16 @@ var keyShapes = map[module.Make]setup.Shape{
 // toRun is the row of a text that a person runs: that of the key it carries. THE KEY IS
 // MADE AS THE FORM OPENS, before anything is saved, since the text can't be written
 // without. It is sealed under the name a pass keeps it by ([Connection.make]), which then
-// makes no other. The form has the text drawn ([Connection.Draw]), so none is here.
-func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+// makes no other. The form has the text drawn ([Connection.Draw]), so none is here. proved
+// is what the form says of its proof ([provedWith]).
+func (c *Connection) toRun(of *module.Setting, proved string, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+	run := of.Run
 	_, keep := c.Module.Find("company." + run.Key)
 	r := setup.Requirement{
 		Field: run.Key, Label: run.Label, Kind: setup.KindSecret, ConfigPath: c.path("settings", run.Key),
 		SecretName: c.SecretName(run.Key, ""), SealedOnly: true, Mintable: true, MintFirst: true, Shape: keyShapes[keep.Make],
 		Connect: true, Required: true, Hint: wording(run.Hint), More: wording(run.More),
-		CheckNote: "It is tested with what the text prints.", Blocks: integration.FindingCredentialMissing,
+		CheckNote: proved, Blocks: integration.FindingCredentialMissing,
 	}
 	if read == nil {
 		return r
@@ -197,6 +208,29 @@ func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendor
 		r.Public = &setup.PublicView{Language: string(run.Language), DrawnFrom: run.From, Live: true}
 	}
 	return r
+}
+
+// provedWith says what shows that the text which answers s did its work: the last line that a
+// script printed, and for a text that is only pasted whatever a Test is told that the text
+// was not itself written from.
+func provedWith(s *module.Setting, checked []*module.Setting, tests []trial) string {
+	switch {
+	case !slices.ContainsFunc(checked, func(o *module.Setting) bool { return o.Name == s.Name }):
+		return "Nothing proves it before it is used."
+	case len(tests) == 0:
+		return "Crewlet tries it when you save."
+	case s.Run.Language.Prints():
+		return "It is tested with the last line that the script prints."
+	}
+	var with []words.Said
+	for _, o := range checked {
+		told := !o.Optional && o.Kind != module.SettingToggle && !slices.Contains(s.Run.From, o.Name) &&
+			slices.ContainsFunc(tests, func(t trial) bool { return t.takes(o) })
+		if told || o.Name == s.Name {
+			with = append(with, words.Said("the "+(setup.Requirement{Field: o.Name, Label: o.Label}).Noun()))
+		}
+	}
+	return "It is tested with " + words.And(with) + "."
 }
 
 // hidden is what a save of the form writes without asking: what the connection is to,
@@ -361,17 +395,32 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	return needs
 }
 
+// trial is one Test of a form: the setting that carries it, and the answer to another
+// setting under which it does, nil for always.
+type trial struct {
+	on   *module.Setting
+	when *module.Only
+}
+
+// takes reports that s is asked for under an answer that t is the Test under.
+func (t trial) takes(s *module.Setting) bool {
+	return s.Only == nil || t.when != nil && s.Only.Setting == t.when.Setting &&
+		slices.ContainsFunc(t.when.Is, func(answer string) bool { return slices.Contains(s.Only.Is, answer) })
+}
+
 // tested is what agent's form has its Test of, or the company's, of the settings
 // checked that its check is made with: the last secret, since a person has
 // everything typed by then. A secret a choice brings up is not always asked, so it
-// has one only where every secret is such, and then each choice's last does. A
-// check made with no secret is tested with a setting by the same rule, and one
-// that would use up a value nobody saved is tested nowhere.
+// has one only where every secret is such, and then each choice's last does, and
+// [untold] has the choices that bring up none. A check made with no secret
+// is tested with a setting by the same rule, and one that would use up a value nobody
+// saved is tested nowhere.
 //
 // WHAT MAY BE LEFT OUT COMES LAST: a Test waits for its own field, and one that is told of
 // an optional field could not be made before that is filled in too.
-func (c *Connection) tested(agent string, checked []*module.Setting) []*module.Setting {
-	if party, _ := c.party(agent); c.Module.UsesUp(party.Check) {
+func (c *Connection) tested(agent string, checked []*module.Setting) []trial {
+	party, _ := c.party(agent)
+	if c.Module.UsesUp(party.Check) {
 		return nil
 	}
 	needed := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool {
@@ -387,22 +436,56 @@ func (c *Connection) tested(agent string, checked []*module.Setting) []*module.S
 			break
 		}
 	}
-	var out []*module.Setting
+	var out []trial
 	for _, s := range slices.Backward(of) {
 		if s.Only == nil {
-			return []*module.Setting{s}
+			return []trial{{on: s}}
 		}
-		if !slices.ContainsFunc(out, func(o *module.Setting) bool { return reflect.DeepEqual(o.Only, s.Only) }) {
-			out = append(out, s)
+		if !slices.ContainsFunc(out, func(t trial) bool { return reflect.DeepEqual(t.when, s.Only) }) {
+			out = append(out, trial{on: s, when: s.Only})
+		}
+	}
+	return append(out, untold(party, needed, out)...)
+}
+
+// untold is the Test under each answer that brings up none of those in told, which all rest on
+// one setting of party's: on the last of needed that is asked for under it. A name that is
+// typed wrong is found out there too, with no secret to press it beside.
+func untold(party *module.Party, needed []*module.Setting, told []trial) []trial {
+	if len(told) == 0 || slices.ContainsFunc(told, func(t trial) bool { return t.when.Setting != told[0].when.Setting }) {
+		return nil
+	}
+	by := slices.IndexFunc(party.Settings, func(s module.Setting) bool { return s.Name == told[0].when.Setting })
+	if by < 0 {
+		return nil
+	}
+	var out []trial
+	for _, answer := range party.Settings[by].Answers() {
+		if slices.ContainsFunc(told, func(t trial) bool { return slices.Contains(t.when.Is, answer) }) {
+			continue
+		}
+		under := trial{when: &module.Only{Setting: told[0].when.Setting, Is: []string{answer}}}
+		for _, s := range slices.Backward(needed) {
+			if !under.takes(s) {
+				continue
+			}
+			if at := slices.IndexFunc(out, func(t trial) bool { return t.on == s }); at >= 0 {
+				out[at].when.Is = append(out[at].when.Is, answer)
+			} else {
+				under.on = s
+				out = append(out, under)
+			}
+			break
 		}
 	}
 	return out
 }
 
 // testable puts the check's Test on r where tests has it, with what else has to be
-// typed first, and says of another secret of the check what it is tested with. A form
-// without a Test is tried by the pass after its save.
-func testable(r *setup.Requirement, checked, tests []*module.Setting) {
+// typed first and, where r is asked for under more than the Test's answers, which those
+// are. It says of another secret of the check what it is tested with. A form without a
+// Test is tried by the pass after its save.
+func testable(r *setup.Requirement, checked []*module.Setting, tests []trial) {
 	i := slices.IndexFunc(checked, func(s *module.Setting) bool { return s.Name == r.Field })
 	if i < 0 {
 		return
@@ -410,19 +493,22 @@ func testable(r *setup.Requirement, checked, tests []*module.Setting) {
 	if len(tests) == 0 && r.Kind == setup.KindSecret {
 		r.CheckNote = "Crewlet tries it when you save."
 	}
-	for _, on := range tests {
-		if on.Only != nil && !reflect.DeepEqual(on.Only, checked[i].Only) {
-			continue
-		}
-		if on != checked[i] {
+	for _, t := range tests {
+		if t.on != checked[i] {
+			if t.when != nil && !reflect.DeepEqual(t.when, checked[i].Only) {
+				continue
+			}
 			if r.Kind == setup.KindSecret {
-				r.CheckNote = "It is tested with the " + (setup.Requirement{Field: on.Name, Label: on.Label}).Noun() + "."
+				r.CheckNote = "It is tested with the " + (setup.Requirement{Field: t.on.Name, Label: t.on.Label}).Noun() + "."
 			}
 			return
 		}
 		r.Checkable, r.CheckNote = true, ""
+		if t.when != nil && !reflect.DeepEqual(t.when, t.on.Only) {
+			r.CheckWhen = &setup.Gate{Field: t.when.Setting, In: t.when.Is}
+		}
 		for _, s := range checked {
-			if s != on && !s.Optional && s.Kind != module.SettingToggle && (s.Only == nil || reflect.DeepEqual(s.Only, on.Only)) {
+			if s != t.on && !s.Optional && s.Kind != module.SettingToggle && t.takes(s) {
 				r.CheckWith = append(r.CheckWith, s.Name)
 			}
 		}

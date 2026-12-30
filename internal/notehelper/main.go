@@ -417,12 +417,13 @@ type flags struct {
 	// muse-approved's: the plugin whose approval it takes from now into kept.
 	plugin string
 	// codex-settle's: read the run's sub-agents once rather than until none
-	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered. once is codex-memories' too: look
-	// once rather than until the memory is written.
-	once        bool
-	after       int
-	undelivered string
+	// works, the lines of -rollout an earlier run wrote, the file keeping whose
+	// results the run's turns were handed, and the one for the brief of the turn that
+	// hands over more. after and handed are codex-hold's too, and once codex-memories':
+	// look once rather than until the memory is written.
+	once             bool
+	after            int
+	handed, followUp string
 	// codex-hold's, hermes-hold's and hold-stdio's: the variable holding the
 	// hold route, the record of its tries, where what the engine says is kept,
 	// the last of it the run's agent was given, the run's cap and the turns it
@@ -432,23 +433,29 @@ type flags struct {
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
-	// hermes-hold's: the file the runner's plugin says the run's state in.
+	// hermes-hold's: the file the runner's plugin says the run's state in; and agy's
+	// one-shots': the directory its hooks do ([agyState]).
 	state string
+	// agy-over's: how many commands agy runs, and whether to take the run's end.
+	shells int
+	take   bool
+	// agy-copies': the run directory, thread being the run's conversation.
+	run string
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
 	// turn's beat; the file marked as the engine ends the run, and the
 	// harness's stdout, whose size the mark records ([markEnded]); the file
 	// naming the main record and its lines at the launch; the file marked
 	// while a Stop is in flight; the nonces the beat and the hook are named by
-	// ([procMark]); and where the run's requests are counted ([hookLeft]),
-	// agy's PreInvocation firings among them ([agyFired]), home the box's own.
-	// log is grok-hook's, Grok's own, with stream and daemonStart ([grokNotices]).
+	// ([procMark]); and where the run's requests are counted ([capSteps]), home the
+	// box's own. log is grok-hook's, Grok's own, with stream and daemonStart
+	// ([grokNotices]).
 	holdFile                string
 	hookSeconds             int
 	beat, ended, report     string
 	pointer, asking         string
 	beatNonce, askingNonce  string
-	stream, children, fired string
+	stream, childLines      string
 	daemonStart, daemonLogs string
 	home, log               string
 }

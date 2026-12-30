@@ -110,8 +110,8 @@ const (
 	// ObjectsHeadroomAlarmFraction is how little of the nats object bucket's
 	// byte reservation may remain before an operator is told: twice a log's,
 	// derived from [HeadroomAlarmFraction]: where the broker has no more room
-	// for it, the way out is `crewlet objects migrate --to s3`, which copies
-	// every file first. A full bucket refuses only uploads.
+	// for it, the way out is another store, where every file has to be copied
+	// first. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
 	// EmailSystemStoppedWindow is how long the alarm about a listed system's stopped
@@ -350,6 +350,7 @@ const (
 	KindPoolStarved         Kind = "pool_starved"
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
+	KindObjectStoreShared   Kind = "object_store_shared"
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
@@ -447,6 +448,10 @@ type Reading struct {
 	// long the checkpoint has been frozen while it owed work, whichever is
 	// larger. A log Stopped names is left out of it.
 	ApplyLag time.Duration
+	// ApplyLagUnread is that one of those logs could not be asked how far it goes, as while it has
+	// no leader: this node may be further behind than ApplyLag, so what stood goes on standing
+	// ([Unjudged]).
+	ApplyLagUnread bool
 
 	// Stopped is the stop one log's applier stays at until somebody acts
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
@@ -638,6 +643,11 @@ type Reading struct {
 	// gated record's reason: no threshold makes an unopenable file acceptable.
 	ObjectsMissing int
 
+	// ObjectsBeside is when another company's collector was last in the object
+	// store that this company's works in too, zero where none does: on the node
+	// that holds the collector's duty alone, as ObjectsMissing is.
+	ObjectsBeside time.Time
+
 	// ObjectsBucketBytes is how many bytes the nats object bucket holds, and
 	// ObjectsBucketMaxBytes the reservation the broker holds it to, as the
 	// collector's duty holder last read them: zero on every other node and on a
@@ -739,7 +749,8 @@ type Reading struct {
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
-	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
+	// stream whole, ShortCopyAlike those whose copies are alike where none counts as whole yet,
+	// ShortCopyFor how long it has stood, ShortCopyRefill where its
 	// refill stands, where it says, and ShortCopyHalt how the sentence goes on that says
 	// the stream takes no writes now. Zero where there is none.
 	ShortCopies      int
@@ -747,6 +758,7 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyWhole   []string
+	ShortCopyAlike   []string
 	ShortCopyFor     time.Duration
 	ShortCopyRefill  string
 	ShortCopyHalt    string
@@ -916,6 +928,9 @@ type Reading struct {
 	CodeChecksBacklogMore   bool
 	CodeChecksBacklogOldest time.Duration
 	CodeChecksBacklogCheck  string
+	// CodeChecksUnread is that nobody could count them, as while the code log has no leader: what
+	// stood goes on standing ([Unjudged]).
+	CodeChecksUnread bool
 
 	// CodeMergeRateOver is how many merge queues this node is the home of were
 	// asked to land more changes within CodeMergeRateWindow (internal/gitlet's
@@ -1031,6 +1046,9 @@ type FleetSettingWaits struct {
 	Streams, Done int
 	For           time.Duration
 	Waits         string
+	// Files is whether it says where the company's files are to be, which no stream has: Want is the store, and For how long they haven't
+	// come any nearer to it.
+	Files bool
 }
 
 // FleetSettingNotSet is one that a node's own file gives, nobody has set for the fleet, and the streams don't have:
@@ -1039,6 +1057,8 @@ type FleetSettingNotSet struct {
 	Path, File, Has string
 	With, Streams   int
 	Set             string
+	// Files is whether it says where the company's files are: File is the store that the node's file names, and Has the one that they are in.
+	Files bool
 }
 
 // FeedOutage is one change feed that holds no consumer.
@@ -1317,6 +1337,9 @@ type rule struct {
 	// standing: a wider condition than fires, so a reading hovering at the
 	// raise threshold does not flap.
 	stays func(Reading) (string, bool)
+	// unread, where set, reports that what a node-wide condition is judged by could not be read,
+	// so an alarm that is up stands ([Unjudged]).
+	unread func(Reading) bool
 	// remedy is what an operator does about it.
 	remedy string
 	// onNode, where set, ends an alarm's remedy with figures of the node it
@@ -1332,6 +1355,9 @@ type rule struct {
 	// against what the report raises per log by a test in both directions: a
 	// flag nothing checked would be the second opinion the table prevents.
 	perLog bool
+	// ofStream marks one of those judged by what the log's stream says: unread, it says
+	// nothing, and what stood on that log stands ([ReportInputs.unheard]).
+	ofStream bool
 	// each marks a condition about one of a [family], evaluated once for each of
 	// them and listed under the kind's one alarm ([Alarm.Entries]). fires is
 	// unused.
@@ -1384,6 +1410,7 @@ var table = []rule{
 			return fmt.Sprintf("this node is %s behind the log", spoken(r.ApplyLag)),
 				r.ApplyLag > StallGrace
 		},
+		unread: func(r Reading) bool { return r.ApplyLagUnread },
 		remedy: "Check this node's applier: `crewlet retention status` names the " +
 			"domain and its position. A node that is behind keeps the seats it " +
 			"holds and claims no new ones. Only if its position stops moving for " +
@@ -1488,7 +1515,8 @@ var table = []rule{
 		title: "A data log is almost full",
 		person: "A data log is close to its size limit, and once full it refuses new changes. " +
 			"Raise its limit or unblock its cleanup.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.HeadroomFraction == nil {
 				return "", false
@@ -1518,7 +1546,8 @@ var table = []rule{
 		person: "At its current rate a data log fills before its cleanup may remove anything, " +
 			"and then refuses new changes. " +
 			"Raise its size limit.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.LogBytesPerDay == nil || r.LogMaxBytes == 0 || r.ReplayWindow <= 0 {
 				return "", false
@@ -1593,7 +1622,8 @@ var table = []rule{
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if detail, stuck := r.TrimStuck.said(); stuck {
 				return detail, true
@@ -1970,7 +2000,8 @@ var table = []rule{
 		person: "A data log handles more than twice the reads it was sized for, " +
 			"so its size limit may be too small. " +
 			"Resize that log.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			// A declared zero fires on the first barrier: such a log was sized
 			// with no barrier bytes, so any is a reader nobody counted.
@@ -2009,6 +2040,22 @@ var table = []rule{
 			"status` names them, and what was found of each.",
 	},
 	{
+		kind:  KindObjectStoreShared,
+		title: "Another company uses your file storage",
+		person: "Another Crewlet company, or a copy of this one, keeps its files in the same place. " +
+			"Give one of them a place of its own.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("another company's collector works in this company's object store, and was last there at %s",
+				r.ObjectsBeside.UTC().Format(time.RFC3339)), !r.ObjectsBeside.IsZero()
+		},
+		remedy: "Meanwhile neither deletes anything there, since a file that one of them doesn't know may be the other's, and " +
+			"what nothing uses any more is kept. Find out which company it is: one whose `store.objects.s3` names the same " +
+			"bucket and prefix, or one that was started from a copy of this one's disks. Have one of the two keep its files in a " +
+			"bucket or a prefix of its own, with `crewlet fleet set`, which moves them there while it works. Delete nothing from " +
+			"the old place by hand: thirty days after that one was last there, the other removes what it left (see " +
+			"docs/concepts/object-store.md).",
+	},
+	{
 		kind:  KindObjectsBucketNearCeiling,
 		title: "File storage is almost full",
 		person: "Uploads will be refused once file storage is full. " +
@@ -2023,8 +2070,8 @@ var table = []rule{
 		// (natsobj.FullRemedy).
 		remedy: "Once the bucket is full every upload is refused. Give it more room with " +
 			"`crewlet fleet set store.objects.nats_max_bytes=<size>`, while the company works: " +
-			"`-check` says beforehand whether the broker has it. Or move the files to an S3-compatible bucket with `crewlet " +
-			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
+			"`-check` says beforehand whether the broker has it. Or move the files to an S3-compatible bucket, likewise with " +
+			"`crewlet fleet set store.objects.backend=s3 …` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
 	},
 	{
@@ -2306,6 +2353,8 @@ var table = []rule{
 				"%s, for %s", r.ShortCopies, lacks, spoken(r.ShortCopyFor))
 			if len(r.ShortCopyWhole) > 0 {
 				says += "; held whole by " + words.And(r.ShortCopyWhole)
+			} else if len(r.ShortCopyAlike) > 1 {
+				says += "; the copies of " + words.And(r.ShortCopyAlike) + " are alike, and count as whole once none is short any more"
 			}
 			if r.ShortCopyRefill != "" {
 				says += "; " + r.ShortCopyRefill
@@ -2349,7 +2398,8 @@ var table = []rule{
 		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
-			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
+			"repaired. What is written already can still be read, from the stream's leader on another node, or from " +
+			"this broker where it keeps the only copy. One that no longer writes its list of streams switches all of " +
 			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
 			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
 			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
@@ -2600,7 +2650,10 @@ var table = []rule{
 				if s.For >= FleetSettingAlarmAfter {
 					text := fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of them for %s", s.Done, s.Streams,
 						s.Want, s.Path, spoken(s.For))
-					if s.Streams == 1 {
+					switch {
+					case s.Files:
+						text = fmt.Sprintf("the company's files are to be in %s, and for %s they haven't come any nearer", s.Want, spoken(s.For))
+					case s.Streams == 1:
 						text = fmt.Sprintf("%s asks for %s, and for %s its stream hasn't come to it", s.Path, s.Want, spoken(s.For))
 					}
 					said = append(said, text+prefixed(": ", s.Waits))
@@ -2612,8 +2665,10 @@ var table = []rule{
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
 			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
-			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. To take a " +
-			"change back, set what the streams had before. `crewlet fleet settings` shows how far each setting " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. Where it is the " +
+			"company's files that wait, a server that can't use their store says why, and nothing goes there before " +
+			"all of them can; a file that no store gives back whole is to be restored, uploaded again or deleted. To " +
+			"take a change back, set what was there before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
@@ -2633,13 +2688,19 @@ var table = []rule{
 				}
 				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %s %s: `crewlet fleet set %s` sets it "+
 					"for %s", s.File, s.Path, have, s.Has, s.Set, whom)
+				if s.Files {
+					said[i] = fmt.Sprintf("this node's settings file names %s for the company's files, and they are in %s: `crewlet fleet "+
+						"set %s` moves them there", s.File, s.Has, s.Set)
+				}
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
 		remedy: "What a node's file gives here is what a stream is made with, and counts for none that is there. " +
 			"Run the command that the alarm names, and the fleet brings every stream to it while the company " +
-			"works; or take the setting out of the file, where the streams are to stay as they are. See " +
-			"docs/guides/node-settings.md, Settings of the whole fleet.",
+			"works; or take the setting out of the file, where the streams are to stay as they are. Where it is " +
+			"the store of the company's files, keep its two credentials under the names in the command first, or " +
+			"under others that you name there (`crewlet secrets set`). See docs/guides/node-settings.md, Settings of " +
+			"the whole fleet.",
 	},
 	{
 		// The threshold is the node's own budget, measured: the number that
@@ -2817,6 +2878,7 @@ var table = []rule{
 					count, r.CodeChecksBacklogCheck, spoken(r.CodeChecksBacklogOldest)),
 				r.CodeChecksBacklog > 0
 		},
+		unread: func(r Reading) bool { return r.CodeChecksUnread },
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
@@ -3762,21 +3824,27 @@ func (rule rule) alarm(r Reading, detail string) Alarm {
 	return Alarm{Kind: rule.kind, Title: rule.title, Person: rule.person, Detail: detail, Remedy: remedy}
 }
 
-// AlarmRef names the instances of a per-entry kind an evaluation could not
-// judge: one entry's, or every entry's where Entry is empty.
+// AlarmRef names the instances of a kind an evaluation could not judge: of a
+// per-entry one an entry's, or every entry's where Entry is empty; of a per-log
+// one Domain's log's.
 type AlarmRef struct {
-	Kind  Kind
-	Entry string
+	Kind   Kind
+	Entry  string
+	Domain string
 }
 
-// Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
-// keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
-// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
-// is not a condition cleared, so a standing alarm is not raised again after it.
+// Unjudged is every instance r cannot judge, which [Tracker.Observe] keeps as it
+// stands rather than clearing: a kind whose rows r did not gather at all, a row a
+// rule cannot read ([MCPServerCondition.ChangesUnread]) or not judge yet
+// ([NodeCondition.unheard]), and a node-wide condition whose figures nobody could
+// read ([Reading.ApplyLagUnread]). A source unread, at a boot or a stop too, is
+// not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
+		if rule.unread != nil && rule.unread(r) {
+			out = append(out, AlarmRef{Kind: rule.kind})
+		}
 		if rule.each == nil {
 			continue
 		}

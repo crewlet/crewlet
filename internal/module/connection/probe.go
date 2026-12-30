@@ -3,8 +3,8 @@ package connection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +38,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // named, stored or not, by making the module's check with it.
 func (c *Connection) Probe(agent string, read Lookup, by Means) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(t trial) bool { return t.on.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, by)
@@ -197,7 +197,6 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	if err != nil {
 		return setup.Verdict{}, err
 	}
-	who := c.agents()[agent]
 	if party.Check.Asks() {
 		asker, fault := by.Asker(c, sender, typedIn)
 		if fault == nil {
@@ -207,9 +206,8 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 			return setup.Verdict{}, fault
 		}
 		if agent != "" {
-			member := ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(who.want)}
-			all, no := asker.Accounts(ctx, []ask.Member{member})
-			return c.triedAs(all[agent], no, who.want)
+			seen, no := asker.Account(ctx, ask.Member{Agent: ask.Agent{Handle: agent}, On: true, Access: accessOf(c.agents()[agent].want)})
+			return c.triedAs(agent, seen, no, value, read)
 		}
 		return c.tried(asker.Company(ctx, nil))
 	}
@@ -219,7 +217,7 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	}
 	if !party.Check.Level.IsZero() {
 		held, _ := c.Module.Agent.Access.Held(party.Check.Level.Values(answer.Doc))
-		if no, other := c.other(seataccess.Desired{Level: held.Value}, who.want); other {
+		if no, other := c.other(agent, seataccess.Desired{Level: held.Value}); other {
 			return no, nil
 		}
 	}
@@ -284,24 +282,52 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 
 // outOfReach is a vendor that gave no answer, whose silence somebody told as said.
 func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
-	v := setup.Judge(setup.Failure{App: c.Module.Title, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, "")
+	v := setup.Unanswered(c.Module.Title, no.Err)
 	v.Said = said
 	return v
 }
 
 // plainly is a look's fault with what it comes to in a person's words, where the vendor's
-// silence is all of it.
+// silence is all of it, or an error of the vendor's own.
 func (c *Connection) plainly(err error) error {
 	no, _ := silence(err)
+	bad := failing(err)
 	switch {
 	case host.Unready(err):
 		return &integration.Plain{Says: c.Module.Title + " is still getting ready on this server.", Err: err}
+	case bad != nil:
+		app := c.Module.Title
+		if bad.OfBase {
+			app = c.Base.Module.Title
+		}
+		return &integration.Plain{Says: fmt.Sprintf("%s answered with an error of its own (%d).", app, bad.Status), Err: err, Failing: true}
 	case no == nil:
 		return err
 	case errors.Is(no.Err, context.DeadlineExceeded):
-		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err}
+		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err, Unreached: true}
 	}
-	return &integration.Plain{Says: c.outOfReach(no, "").Summary, Err: err}
+	return &integration.Plain{Says: setup.Silence(c.Module.Title, no.Err), Err: err, Unreached: true}
+}
+
+// told is a fault with what it comes to in a person's words, where the vendor or the module's
+// program is at fault. The engine's own stays as it is.
+func (c *Connection) told(err error) error {
+	err = c.plainly(err)
+	if _, plain := errors.AsType[*integration.Plain](err); plain {
+		return err
+	}
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		return &integration.Plain{Says: "The " + c.Module.Title + " module failed: " + unstopped(run.Why) + ".", Err: err}
+	}
+	no, ok := errors.AsType[*call.Error](err)
+	if !ok || no.Outcome != module.Busy {
+		return err
+	}
+	app := c.Module.Title
+	if no.OfBase {
+		app = c.Base.Module.Title
+	}
+	return &integration.Plain{Says: quoting(app+" asks to wait", no.Says) + ".", Err: err}
 }
 
 // why is how a finding tells that a run came to nothing: that the vendor is out of reach, or
@@ -323,6 +349,18 @@ func silence(err error) (*call.Error, string) {
 		return no, no.Error()
 	}
 	return nil, ""
+}
+
+// failing is the vendor's error of its own behind err, answered to the engine or to the
+// module's program, and nil for any other fault.
+func failing(err error) *call.Error {
+	if bad, ok := errors.AsType[*ask.Failing](err); ok {
+		return bad.No
+	}
+	if no, ok := errors.AsType[*call.Error](err); ok && no.Status != 0 && no.Outcome == module.Down {
+		return no
+	}
+	return nil
 }
 
 // expiry is when the credentials a check was made with end, where its answer

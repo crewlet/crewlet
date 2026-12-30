@@ -49,6 +49,9 @@ var (
 	collectorDecline = declinable{event: "object_collector", duty: "the object collector",
 		hazard: "its passes read the rows that name the files through a read the " +
 			"copy refuses, so it would hold the duty and collect nothing"}
+	filesMoveDecline = declinable{event: "files_move_duty", duty: "the move of the company's files",
+		hazard: "it reads which files there are through a read that the copy refuses, so it " +
+			"would hold the duty and let no store go"}
 	nodeRemovalsDecline = declinable{event: "node_removals_duty", duty: "the nodes' removals",
 		hazard: "deciding from it would take a node for one that no log has evicted, or for " +
 			"one that is evicted still"}

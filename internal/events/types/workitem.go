@@ -6,7 +6,7 @@ package types
 // when a turn is on nothing — belongs to the engine that dispatches the turn;
 // what lives here is the shape every event, row and screen reads it as.
 
-// WorkBackend names the tracker a work item lives in: one of those below, or a
+// WorkBackend names the tracker a work item lives in: [WorkWorklet], or a
 // connected app, by the name of the connection.
 //
 // NOT the company's configured tracker (config.TrackerBackend): that says
@@ -15,15 +15,9 @@ package types
 // here is wider than the trackers a company can choose.
 type WorkBackend string
 
-// The trackers the engine hosts or has an integration of its own for.
-const (
-	// WorkWorklet is a Worklet task. Its value, `native`, is part of every
-	// stored item ref (`native:<task id>`) and every event's `work_item`.
-	WorkWorklet WorkBackend = "native"
-
-	// WorkJira is a Jira issue.
-	WorkJira WorkBackend = "jira"
-)
+// WorkWorklet is a Worklet task. Its value, `native`, is part of every stored
+// item ref (`native:<task id>`) and every event's `work_item`.
+const WorkWorklet WorkBackend = "native"
 
 // Valid reports whether b could name a tracker: small letters, digits and
 // underscores after a letter, as every connection is named. Whether the company has
@@ -35,15 +29,6 @@ func (b WorkBackend) Valid() bool {
 		}
 	}
 	return b != ""
-}
-
-// BuiltIn reports a tracker the engine hosts or has an integration of its own for.
-func (b WorkBackend) BuiltIn() bool {
-	switch b {
-	case WorkWorklet, WorkJira:
-		return true
-	}
-	return false
 }
 
 // MaxAppItemBytes is the most that a connected app's item's id, key and project each
@@ -64,7 +49,7 @@ type WorkItem struct {
 	Backend WorkBackend `json:"backend"`
 	// ID is the item's identity inside that tracker: the value it never
 	// hands to another item and does not change when the item is renamed
-	// or moved: a Worklet task id, a Jira issue id, the id a connected app's
+	// or moved: a Worklet task id, or the id a connected app's
 	// module names, which a code host's makes of its repository's id and the
 	// item's number, `<repository id>#<number>`.
 	// Never a bare number either, which is only unique inside one repository
@@ -76,14 +61,14 @@ type WorkItem struct {
 	// tracker, and the app may have one that Worklet has too.
 	Key string `json:"key"`
 	// Project is the container the item was in when the turn named it: a
-	// Worklet project key, a Jira project, a repository path.
+	// Worklet project key, an app's own project, a repository path.
 	Project string `json:"project"`
 }
 
 // Ref is the item's identity across every backend, `<backend>:<id>`.
 //
-// BACKEND-QUALIFIED because an id alone is not unique: a Worklet task id and a
-// Jira issue id are drawn from different spaces, and nothing stops two of them
+// BACKEND-QUALIFIED because an id alone is not unique: a Worklet task id and an
+// app's issue id are drawn from different spaces, and nothing stops two of them
 // being the same string. Everything that has to decide whether two turns were
 // on the same item — a set of what a turn wrote, a per-item rollup — compares
 // this, never the bare id and never the key.

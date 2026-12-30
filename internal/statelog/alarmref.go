@@ -225,6 +225,11 @@ var alarmMeaning = map[Kind]string{
 		"answer for them twice while it answered for the rest. Those files " +
 		"cannot be downloaded or read until they are restored, or the store " +
 		"serves them again.",
+	KindObjectStoreShared: "The collector of another company works in the object store that this company's " +
+		"files are in: one whose settings name the same bucket and prefix, or a copy of this one that was " +
+		"started from its disks. Each finds marks there that it didn't leave, so neither deletes anything: " +
+		"it would take the other's files for its own leftovers. Raised by the node that holds the object " +
+		"collector's duty, and gone a few hours after one of them has left.",
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
@@ -318,10 +323,12 @@ var alarmMeaning = map[Kind]string{
 	KindFleetSettingWaits: "Some streams don't come to have what a setting of the whole fleet asks for, and no more " +
 		"of them have for " + spoken(FleetSettingAlarmAfter) + ". The node that brings those settings about raises it. " +
 		"It names the setting, how many of the streams have it, and what the next one waits for, and clears as soon " +
-		"as another stream has it.",
+		"as another stream has it. For where the company's files are to be, it is raised once no more of them have come " +
+		"there for as long.",
 	KindFleetSettingNotSet: "This node's settings file asks for something that the whole fleet has one value of, " +
 		"nobody has set it for the fleet, and the streams have another: fewer copies than `stream.replicas` gives, or " +
-		"another age than `stream.event_retention_hours`. It names the command that sets it, and clears once it is " +
+		"another age than `stream.event_retention_hours`. So does a file whose `store.objects` names another store than " +
+		"the one the company's files are in. It names the command that sets it, and clears once it is " +
 		"set for the fleet, whatever to, or the node starts with a file that no longer asks for it.",
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
@@ -331,18 +338,18 @@ var alarmMeaning = map[Kind]string{
 		"clean stop, is named at once, any other once it has been short for a minute, or for half a minute where the " +
 		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
-		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
-		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
+		"names the stream missing the most, how many messages, who holds them, which members hold it whole, " +
+		"or which copies are alike where that is not proven yet, and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
 		"as much again. Stop or restart no other member meanwhile. An external cluster's copies are " +
 		"its operator's, and raise nothing.",
 	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
 		"file it could not write or make, the broker refuses every later write to that stream until it " +
-		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
+		"starts again. What is written already can still be read. The alarm names the stream, says whether other " +
 		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
 		"a broker that switched all its streams off. Meanwhile the node gives up the reading it leads on " +
 		"such a stream to a member that still writes it. Where the list of streams is what stopped, its " +
 		"streams go on, but until its restart every node is refused much of what it asks the broker, such as " +
-		"reading one message or making a stream. It clears after the restart. While the broker can't " +
+		"making a stream or a consumer. It clears after the restart. While the broker can't " +
 		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +

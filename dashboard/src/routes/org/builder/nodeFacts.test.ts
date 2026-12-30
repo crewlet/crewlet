@@ -21,7 +21,6 @@ import {
   derivedUnitOf,
   homeUnitOf,
   identityProblemOf,
-  isConnected,
   isWorking,
   moduleAccounts,
   nameOfHandle,
@@ -31,11 +30,9 @@ import {
   referenceNames,
   seatLabels,
   takenIdentities,
-  TOOL_NAMES,
   toolCredentialNames,
   unitsLedBy,
   unpinnedProvider,
-  vendorIdentities,
 } from "./nodeFacts.ts";
 import { DESK, SUITE, withSuites } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { keyedState, recheck } from "./testState.ts";
@@ -145,19 +142,11 @@ describe("the engine's answers about a node", () => {
   });
 });
 
-describe("integrations", () => {
-  test("a tool is connected when its block is present, whatever it holds", () => {
-    const company = fixtureCompany();
-    expect(isConnected({ integrations: { ssh: {} } }, "ssh")).toBe(true);
-    expect(isConnected(company, "ssh")).toBe(false);
-    expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
-  });
-
+describe("code access", () => {
   // GITLET ALONE READS A SEAT'S CODE ACCESS: a company with other apps
   // connected and no Gitlet has nothing a tier sets.
   test("a seat's code access is read only where the company runs Gitlet", () => {
-    const apps: CompanyDocument = { integrations: { jira: { enabled: true } } };
-    expect(isConnected(apps, "jira")).toBe(true);
+    const apps: CompanyDocument = { integrations: { ssh: { enabled: true } } };
     expect(readsCodeAccess(apps)).toBe(false);
     expect(readsCodeAccess({ ...apps, code: { backend: "gitlet" } })).toBe(true);
     expect(readsCodeAccess({ code: { backend: "gitlet" } })).toBe(true);
@@ -198,50 +187,6 @@ describe("credentials", () => {
     ).toEqual(["PADDED", "WIKI_TOKEN"]);
   });
 
-  // An account exists at a provisioning vendor only for a seat that is on
-  // there in its own `roles[].integrations` block, at a company that
-  // provisions it; a credential in `mcp_env` enrols nobody. A
-  // seat this draft created has nothing.
-  test("a vendor account is named only for an enrolled, saved seat", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      atlassian: { org_id: "acme" },
-    };
-    doc.units![0]!.roles![1]!.integrations = {
-      confluence: { enabled: true },
-    };
-    // The engine refuses a seat key in mcp_env, so it names no account.
-    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
-    const state = keyedState(doc);
-    const seat = (key: string) => {
-      const found = locate(state.draft, key);
-      if (found?.kind !== "seat") throw new Error(key);
-      return found.node;
-    };
-    expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([]);
-    // Connected tools, a block that is off and a stale credential: no enrolment.
-    expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
-
-    const added = builderReducer(state, {
-      type: "record",
-      intent: {
-        type: "addSeat",
-        key: "new:qa",
-        placement: { parent: "unit:sales", after: null },
-        data: {
-          name: "QA",
-          handle: "qa",
-          integrations: { jira: { enabled: true } },
-        },
-      },
-    });
-    const qa = locate(added.draft, "new:qa");
-    expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
   // AN SSH SEAT LEAVES NOTHING BEHIND: it holds only certificates the engine
   // signs for minutes, and nothing is made on a server for it.
   test("an SSH seat names nothing to decommission", () => {
@@ -258,8 +203,7 @@ describe("credentials", () => {
     const on = keyedState(doc);
     const sre = locate(on.draft, "seat:sre");
     if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(TOOL_NAMES.ssh).toBe("SSH");
-    expect(vendorIdentities(on, sre.node)).toEqual([]);
+    expect(moduleAccounts(on, sre.node, [])).toEqual({ left: [], turnedOff: [] });
   });
 
   // AT AN INSTALLED MODULE, what a person made for a seat stays and what its

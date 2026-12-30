@@ -41,7 +41,10 @@ type Hooks struct {
 	punch func(f *os.File, off, n int64) error
 	// pinned is [flock.Pinned].
 	pinned func(probe *os.File) (bool, error)
-	// kill is what ends a child's group: [procgroup.Kill].
+	// cancelled runs between the two halves of a run's end over its output: its call
+	// is cancelled, and its child not killed yet.
+	cancelled func()
+	// kill is what ends a child's group, but for os/exec's own end of it: [procgroup.Kill].
 	kill func(pid int) error
 	// waited runs once a child has exited and was reaped.
 	waited func()

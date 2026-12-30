@@ -595,6 +595,13 @@ export function RetentionPanels({
               cell: (n) =>
                 n.at ? (
                   <TableDateCell value={n.at} now={now} />
+                ) : n.row_unreadable ? (
+                  <span
+                    className="muted"
+                    title="Start it once if it is down, upgrade this node if a newer build runs there, or evict it if it is gone for good."
+                  >
+                    row can’t be read
+                  </span>
                 ) : (
                   // NOT A ZERO AND NOT AN EM-DASH. A live node that has
                   // never published a position is COUNTED — the trim waits
@@ -1028,11 +1035,18 @@ export function donorsCounted(snapshots: RetentionSnapshot[]): number {
  * while nothing is applied is exactly what a retained record produces, and
  * from the position alone it is indistinguishable from being caught up.
  */
+/** Why a node's row shows no figures: ABSENT IS NOT UNREADABLE. */
+export function noPosition(node: RetentionNode): string {
+  return node.row_unreadable
+    ? "This node’s row can’t be read, so where it stands is unknown"
+    : "This node has published no position for any domain";
+}
+
 /** A node's position over every log on one line: how many logs, and how many need a look. */
 export function PositionSummary({ node }: { node: RetentionNode }) {
   const domains = Object.values(node.domains ?? {});
   if (domains.length === 0) {
-    return <EmptyValue label="This node has published no position for any domain" />;
+    return <EmptyValue label={noPosition(node)} />;
   }
   const flagged = domains.filter(
     (d) =>
@@ -1068,7 +1082,7 @@ export function NodePositions({ node }: { node: RetentionNode }) {
     // ABSENT IS NOT ZERO. This node has published nothing for any domain,
     // which the "Reported" column explains; a 0 here would read as a node
     // that has applied nothing, which is a different claim.
-    return <EmptyValue label="This node has published no position for any domain" />;
+    return <EmptyValue label={noPosition(node)} />;
   }
   return (
     <span className="col gap-1">
@@ -1541,6 +1555,28 @@ export function DomainSize({ domain: d }: { domain: RetentionDomain }) {
  * the number is not an answer.
  */
 export function Checks({ domain: d }: { domain: RetentionDomain }) {
+  return (
+    <>
+      <LeftOut domain={d} />
+      <Terms domain={d} />
+    </>
+  );
+}
+
+/** The changes this node left out for what a re-anchor gave up: nothing repairs
+ *  them, so it's a fact beside the checks and no warning. */
+function LeftOut({ domain: d }: { domain: RetentionDomain }) {
+  return d.left_out?.map((left) => (
+    <p key={left.generation} className="t-caption muted">
+      {left.count === 1 ? "1 change" : `${left.count} changes`} made before generation{" "}
+      {left.generation} was opened {left.count === 1 ? "was" : "were"} left out, since something
+      they build on was lost. The newest is {left.newest.subject} at {left.newest.seq}
+      {left.newest.writer && `, written by ${left.newest.writer}`}.
+    </p>
+  ));
+}
+
+function Terms({ domain: d }: { domain: RetentionDomain }) {
   if (d.terms.length === 0) {
     const empty = noConclusion(d);
     return empty ? <p className="t-caption muted">{empty}</p> : null;

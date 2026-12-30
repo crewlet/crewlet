@@ -144,7 +144,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),
-		Status: StatusOf(la, answer.Syncing, false), Account: have.Account, Tool: la.Tool,
+		Status: StatusOf(answer, la, false), Account: have.Account, Tool: la.Tool,
 		CheckedAt: la.ObservedAt, Plan: append([]Step{}, la.Plan...)}
 	out.StatusLabel = out.Status.Label(title)
 	switch {
@@ -175,7 +175,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		out.Scope = scopeWords(offer, want.Scope)
 	}
 	if s := la.Sync; s != nil {
-		out.AppliedAt, out.Outcome = s.At, outcomeWords(s.Outcome)
+		out.AppliedAt, out.Outcome = s.At, outcomeWords(*s)
 		if s.Error != nil {
 			out.Refusal = s.Error.Said
 			if s.Error.Remedy != "" {
@@ -191,10 +191,15 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 // own words: that the vendor refused the last sync, whose own words stay in
 // view.Refusal (a reader hands them to a model only fenced as the vendor's);
 // an entry its scope names that the company's connection does not list (an
-// account missing from the business); or that the seat's own account isn't
-// ready. "" for a lane in sync, off, or that a sync is still taking.
+// account missing from the business); that the seat's own account isn't ready;
+// or that the integration is being disconnected. "" for a lane in sync, off, or
+// that a sync is still taking.
 func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	switch view.Status {
+	case StatusTurningOff:
+		return DisconnectingWords(view.Integration)
+	case StatusTryingAgain:
+		return "The last sync did not finish, and Crewlet tries again by itself."
 	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
 	default:
 		return ""
@@ -257,15 +262,11 @@ func unusedWords(offer Options, grant, ceiling Permissions) string {
 	return strings.Join(parts, ", ")
 }
 
-// levelName is a stored level by the vendor's names for it: one level, or
-// each of a set; the id where the offer names none.
+// levelName is a stored level by the vendor's name for it, or its id where the
+// offer names none.
 func levelName(offer Options, id string) string {
-	if levels, ok := offer.LevelsOf(id); ok {
-		names := make([]string, 0, len(levels))
-		for _, l := range levels {
-			names = append(names, l.Name)
-		}
-		return strings.Join(names, ", ")
+	if level, _, ok := offer.Level(id); ok {
+		return level.Name
 	}
 	return id
 }
@@ -286,14 +287,17 @@ func scopeWords(offer Options, scope []string) string {
 }
 
 // outcomeWords is how the last writing sync ended.
-func outcomeWords(o Outcome) string {
-	switch o {
+func outcomeWords(s SyncResult) string {
+	switch s.Outcome {
 	case OutcomeOK:
 		return "Applied"
 	case OutcomeFailed:
+		if s.Error != nil && s.Error.Actor == ByCrewlet {
+			return "Not finished"
+		}
 		return "Refused"
 	case OutcomeWaiting:
 		return "Waiting on a person"
 	}
-	return string(o)
+	return string(s.Outcome)
 }

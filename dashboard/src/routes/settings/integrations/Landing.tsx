@@ -4,15 +4,14 @@
  * # Only what is active
  *
  * The store is the catalogue, every integration by category; this home and
- * the list beside it are the company's own: the connected apps (Jira and Confluence each
- * as its own product of the one Atlassian connection) and the Crewlet services
+ * the list beside it are the company's own: the connected apps and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
  * and its one action. Services not in use and apps nobody connected are the store's: a
  * home with nothing active says so and points there. The heading's sentence and the count beside In use
  * are `home.ts`'s, which says why the one is fixed and what the other counts.
  *
  * EVERY FIGURE IS ONE THE ENGINE BACKS, or it is not drawn. An app is read by
- * its agents' accounts (x of y ready) where it gives each agent one, and
+ * the agents that are on it (x of y ready) where it gives each an account, and
  * otherwise by its newest delivery, drawn only where this node could read its
  * event log. The activity is the webhook deliveries the event log holds and
  * each app's last reconcile pass.
@@ -39,10 +38,8 @@ import { fixAddress } from "./address.ts";
 import { EntryMark } from "./EntryMark.tsx";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { plural } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { deliveryEvent } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
 import { DIRECTORY, entryOf, moduleLines, type Line } from "./categories.ts";
 import {
@@ -61,7 +58,7 @@ import {
   ServiceMark,
   serviceStatus,
 } from "./parts.tsx";
-import { homeFacts, type InUse } from "./home.ts";
+import { agentsFigure, homeFacts, standing, type InUse } from "./home.ts";
 import { ago } from "~/lib/ago.ts";
 
 /** How many lines the activity shows: a glance, with each app one press away. */
@@ -85,18 +82,14 @@ function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | n
   return best;
 }
 
-/** Whether a line is in use: a service the company runs, or a connected app or product. */
+/** Whether a line is in use: a service the company runs, or a connected app. */
 export function active(
   line: Line,
   model: Model | null,
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
-  const tool = model?.byKey.get(entryOf(line)!.key);
-  if (!tool) return false;
-  return line.kind === "product"
-    ? tool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
-    : tool.configured;
+  return model?.byKey.get(entryOf(line)!.key)?.configured ?? false;
 }
 
 export function Landing({
@@ -116,9 +109,7 @@ export function Landing({
     ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(
-    lines.map((l): InUse =>
-      l.kind === "service" ? "service" : l.kind === "product" ? "product" : "app",
-    ),
+    lines.map((l): InUse => (l.kind === "service" ? "service" : "app")),
     model !== null,
   );
   return (
@@ -172,11 +163,11 @@ function Attention({ model }: { model: Model }) {
     t.issues.filter((i) => i.owner === "you").map((issue) => ({ tool: t, issue })),
   );
   if (owed.length === 0) {
-    return model.tools.some((t) => t.configured) ? (
-      <StatusDot tone="success" wrap>
-        All good. Every connected app is working, and nothing is waiting on you.
+    return standing(model.tools).map((line) => (
+      <StatusDot key={line.words} tone={line.tone} wrap>
+        {line.words}
       </StatusDot>
-    ) : null;
+    ));
   }
   return (
     <Section spacing="tight" title="Needs a look">
@@ -239,7 +230,7 @@ function Card({
   const words = BUCKET_WORDS[tool.bucket];
   const figure = figureOf(tool, model!, now);
   const fix = tool.issues.find((i) => i.owner === "you" && i.fix)?.fix;
-  const name = line.kind === "product" ? line.name : entry.name;
+  const { name } = entry;
   return (
     <CatalogTile
       as="li"
@@ -267,12 +258,9 @@ function Card({
   );
 }
 
-/** The figure an app is read by: its agents, or its newest delivery. */
+/** The figure an app is read by: its agents, or its newest delivery where it gives them no account. */
 function figureOf(tool: Tool, model: Model, now: number): string {
-  if (tool.seats.length > 0) {
-    const ready = tool.seats.filter((s) => s.status === "ready").length;
-    return `${ready} of ${plural(tool.seats.length, "agent")} ready`;
-  }
+  if (tool.seats.length > 0) return agentsFigure(tool);
   if (!model.trafficKnown) return "";
   const last = lastDelivery(tool, model.rows);
   return last ? `Last delivery ${ago(last, now)}` : "Nothing delivered yet";
@@ -305,7 +293,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
         key: `delivery:${e.id}`,
         at: e.timestamp,
         entry,
-        what: `sent ${deliveryEvent(e.type)}${e.summary ? `: ${e.summary}` : ""}`,
+        what: e.summary || "sent something",
       });
     }
     for (const t of model.tools.filter((x) => x.configured)) {

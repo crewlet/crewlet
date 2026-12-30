@@ -141,16 +141,18 @@ func (in ReanchorInputs) losing(refusal error) error {
 		if in.ReadUnread == "" {
 			return refusal
 		}
-		return joined(refusal, fmt.Sprintf("this node came up with no rows of %s, and %s, which may say how far it had read, "+
-			"can't be read (%s). If you can repair that file, this node reads it by itself. If not, its newest backup or another data "+
-			"node may hold more, so look there first. Otherwise re-run with the discard flag, which "+
-			"follows the log as it is and gives up for good what else this node may have read", in.Stream,
-			in.ReadBy.said(), in.ReadUnread))
+		if in.served() {
+			return joined(refusal, fmt.Sprintf("%s. %s. Otherwise re-run with the discard flag", in.ReadBy.unread(in.Stream, in.ReadUnread),
+				takenBack(in.Stream, in.servedBy(), in.AsksEvicted)))
+		}
+		return joined(refusal, fmt.Sprintf("%s. %s, so look there first. Otherwise re-run with the discard flag, which "+
+			"follows the log as it is and gives up for good what else this node may have read",
+			in.ReadBy.unread(in.Stream, in.ReadUnread), in.ReadBy.waysToRead()))
 	}
 	if in.served() {
 		return joined(refusal, fmt.Sprintf("by %s this node had read %s up to %s, and neither the log nor the rows it has "+
 			"now hold that. %s.%s Otherwise re-run with the discard flag", cmp.Or(in.ReadBy, WitnessRegister).said(),
-			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy()), in.lostAsWell()))
+			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy(), in.AsksEvicted), in.lostAsWell()))
 	}
 	which, gone := "this log", fmt.Sprintf("Neither %s nor the rows it has now hold that", in.Stream)
 	if !SameRecord(in.ReadBefore.StreamCreatedAt, in.StreamCreatedAt) {

@@ -26,19 +26,11 @@ import (
 // feeds, chart apply, trim): each is a copy it does not keep or a job a data
 // node does for the whole fleet.
 
-// remoteNative is a stateless node's native runtime: which halves the company
-// runs natively, reached through the router. Written once, like [native],
-// before it is published.
+// remoteNative is a stateless node's native runtime: every service is reached
+// through the router. Written once, like [native], before it is published.
 type remoteNative struct {
-	// tracker, wiki and chat are the halves this company runs natively; a
-	// half run on a vendor is not served from here at all.
-	tracker bool
-	wiki    bool
-	chat    bool
-
-	// built is the choices the three are derived from, which a later
-	// activation is compared against — see [native.built].
-	built builtWith
+	// built is the git host of the company that started it, as [native.built] is.
+	built config.CodeBackend
 }
 
 // startRemote brings up a stateless node's native runtime, over the router
@@ -48,15 +40,10 @@ func (e *Engine) startRemote(c *Company) error {
 		return errors.New("engine: this node holds no data and has no router " +
 			"to reach a node that does")
 	}
-	// THE HALVES DERIVED FROM THE CHOICES, so the two cannot disagree.
-	built := builtFrom(c.Config)
-	e.remote.Store(&remoteNative{
-		tracker: built.runsTracker(), wiki: built.runsWiki(), chat: built.runsChat(),
-		built: built,
-	})
+	built := c.Config.CodeBackendFor()
+	e.remote.Store(&remoteNative{built: built})
 	log.Info("native_backends_remote", "node", e.id,
-		"tracker", built.runsTracker(), "knowledge", built.runsWiki(), "chat", built.runsChat(),
-		"code", built.runsCode(),
+		"code", built == config.CodeGitlet,
 		"detail", "this node holds no data: its seats read and write "+
 			"Worklet, Doclet, Chatlet and Gitlet through a data node")
 	return nil

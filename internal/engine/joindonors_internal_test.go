@@ -37,6 +37,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 		ownServing bool
 		live       []string
 		rows       []coord.NodePositions
+		unread     []coord.NodePositions
 		want       []string
 	}{
 		"every live data node, whether or not its row names an artefact": {
@@ -88,6 +89,14 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 				At: now.Add(-3 * time.Hour)}},
 			want: []string{"joiner", "unstamped"},
 		},
+		// WHAT A ROW THAT CAN'T BE READ NAMES NOBODY KNOWS: a newer build that drains is waited for, a dead node isn't.
+		"a row that can't be read and that the register took just now, not an old one": {
+			ownServing: true,
+			live:       []string{"joiner"},
+			unread: []coord.NodePositions{{NodeID: "newer", StoredAt: stored(now.Add(-5 * time.Second))},
+				{NodeID: "gone", StoredAt: stored(now.Add(-(donorRowFresh + time.Second)))}},
+			want: []string{"joiner", "newer"},
+		},
 		"not a fresh row naming no artefact": {
 			ownServing: true,
 			live:       []string{"joiner"},
@@ -111,7 +120,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 			for _, id := range tc.live {
 				live = append(live, statelog.Presence{NodeID: id})
 			}
-			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows)
+			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows, tc.unread)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("joinDonors = %v, want %v", got, tc.want)
 			}
@@ -303,11 +312,12 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder("")}, statelog.StopNotInstalled},
 		"one that did not, and a donor at its limit": {&statelog.NoOffer{Unfit: true, Busy: true}, nil, ""},
 
-		"the peer's loop has not said":     {unready("holder"), []coord.NodePositions{holder("")}, ""},
-		"it is catching up":                {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
-		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
-		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
-		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		"the peer's loop has not said":      {unready("holder"), []coord.NodePositions{holder("")}, ""},
+		"it is catching up":                 {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
+		"it is starting":                    {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
+		"a beat hasn't judged its new rows": {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnjudged)}, ""},
+		"it counted nobody to donate to":    {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
+		"it holds one too young to retake":  {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
 		"a later reanchor passed it, and it adopts by itself": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipGenerationPassed)}, ""},
 		// OF ANOTHER LOG: the reanchor that brought it here dropped the reason it
@@ -335,8 +345,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 12 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 12 judged here", got)
+	if got := len(statelog.SkipReasons); got != 13 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 13 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)

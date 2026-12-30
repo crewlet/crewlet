@@ -91,6 +91,8 @@ func catalogue() []events.Payload {
 		NodeOrdered{},
 		// fleetsettingschanged.go
 		FleetSettingsChanged{},
+		// objectstoregivenup.go
+		ObjectStoreGivenUp{},
 		// backup.go
 		ScheduledBackupEnded{}, BackupTested{},
 		// nodechanged.go
@@ -138,6 +140,7 @@ var wireTypes = []string{
 	"code_repair_requested",
 	"node_ordered",
 	"fleet_settings_changed",
+	"object_store_given_up",
 	"backup_tested",
 	"node_changed",
 	"model_acted",
@@ -401,6 +404,7 @@ var wireTags = map[string][]string{
 	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "mode", "now", "operator_id", "ordered_node",
 		"outcome", "refusal", "remote", "settings", "without_copies", "without_roles"},
 	"fleet_settings_changed": {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "settings"},
+	"object_store_given_up":  {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "store"},
 	"scheduled_backup_ended": {"dir", "error", "failed", "outcome", "streams"},
 	"backup_tested":          {"dir", "error", "error_kind", "failed", "outcome"},
 	"node_changed":           {"after", "before", "more", "name", "run_in", "what"},
@@ -416,7 +420,7 @@ var wireTags = map[string][]string{
 	"delegated_review":            {"agent_handle", "agent_id", "at", "held_launch", "held_turn", "kind", "panel", "request", "requester", "rule"},
 	"scheduled_fire_superseded":   {"schedule_name", "scheduled_at", "scope_id", "scope_type", "superseded_by", "target_handle", "task_id"},
 	"scheduled_task_fired":        {"requested_by", "schedule_name", "scheduled_at", "scope_id", "scope_name", "scope_type", "target_handle"},
-	"external_notification":       {"addressed", "agent_id", "body", "comment", "fence_boundary", "happened", "messages", "metadata", "notification_source", "origin", "owes", "recipient_email", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
+	"external_notification":       {"addressed", "agent_id", "body", "comment", "fence_boundary", "happened", "messages", "metadata", "notification_source", "origin", "owes", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
 	"turn_trigger_skipped":        {"agent_handle", "agent_id", "disposition", "reason", "trigger_id", "trigger_type", "wake"},
 	"notifications_coalesced":     {"agent_handle", "count", "first_at", "last_at", "notification_source", "partition_key"},
 	"notification_skipped":        {"detail", "handle", "notification_source", "reason"},
@@ -498,8 +502,8 @@ var wireTags = map[string][]string{
 	"turn.guard_breach":             {"agent_id", "detail", "kind", "role", "turn_id", "work_key"},
 	"tool_skill_page_changed":       {"backend", "container", "page_id", "walk"},
 	"operator_tools_changed":        {},
-	"raw_webhook":                   {"body", "body_raw", "first_party", "forge_atlassian_id", "handle", "headers", "query", "replayed", "settings_at", "trigger"},
-	"inbound_delivery":              {"body", "delivery_key", "label", "recipient", "route", "summary"},
+	"raw_webhook":                   {"body", "body_raw", "first_party", "handle", "headers", "query", "replayed", "settings_at", "trigger"},
+	"inbound_delivery":              {"body", "delivery_key", "label", "recipient", "summary"},
 	"iam_session_started":           {"expires_at", "lineage", "login", "method", "person", "remote", "second_factor"},
 	"iam_session_ended":             {"by", "lineage", "operator_id", "person", "reason"},
 	"iam_login_failures":            {"minute", "overflow", "sources"},

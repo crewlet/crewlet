@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -348,32 +349,38 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 	}
 }
 
-// A BACKUP IS REFUSED ON A NODE WHOSE OBJECT STORE IS ANOTHER KIND: files that
-// ride the broker's bucket onto `s3`, and an `s3` backup's directory onto
-// `nats`; and a backup without streams onto a node with no external broker.
+// A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
+// broker's bucket onto `s3`, and onto the node's own broker, one server by
+// itself, a backup without streams or with streams of several copies. Another's
+// broker decides that itself, and files in a directory go wherever the node says.
 func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 	t.Parallel()
-	nats, s3 := testBootstrap(t), testBootstrap(t)
+	nats, s3, external := testBootstrap(t), testBootstrap(t), testBootstrap(t)
 	s3.Store.Objects.Backend = config.ObjectBackendS3
-	streams := []backup.StreamArtifact{{Name: "OBJ_crewlet_files"}}
-	cases := map[string]struct {
-		b *config.Bootstrap
-		m backup.Manifest
+	external.Stream = config.Stream{Type: config.StreamNATS, URL: "nats://broker.example:4222"}
+	streams := func(copies int) []backup.StreamArtifact {
+		return []backup.StreamArtifact{{Name: "CREWLET_A", Config: json.RawMessage("{}"), State: json.RawMessage("{}")},
+			{Name: "OBJ_crewlet_files", Config: json.RawMessage(fmt.Sprintf(`{"num_replicas":%d}`, copies)), State: json.RawMessage("{}")}}
+	}
+	rides, apart := &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}, &backup.ObjectArtifact{Dir: "objects"}
+	for name, c := range map[string]struct {
+		b    *config.Bootstrap
+		m    backup.Manifest
+		want error
 	}{
-		"bucket files onto s3": {&s3, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}},
-		"an s3 directory onto nats": {&nats, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Dir: "objects"}}},
-		"no streams onto an embedded broker": {&nats, backup.Manifest{}},
-	}
-	for name, c := range cases {
-		if err := fits(c.b, c.m); !errors.Is(err, ErrRestoreTarget) {
-			t.Errorf("%s = %v, want ErrRestoreTarget", name, err)
+		"bucket files onto s3":                     {&s3, backup.Manifest{Streams: streams(1), Objects: rides}, ErrRestoreTarget},
+		"bucket files onto nats":                   {&nats, backup.Manifest{Streams: streams(1), Objects: rides}, nil},
+		"an s3 directory onto s3":                  {&s3, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"an s3 directory onto nats":                {&nats, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"no streams onto an embedded broker":       {&nats, backup.Manifest{}, ErrRestoreTarget},
+		"no streams onto an external one":          {&external, backup.Manifest{}, nil},
+		"three copies onto an embedded broker":     {&nats, backup.Manifest{Streams: streams(3)}, ErrRestoreTarget},
+		"three copies onto an external one":        {&external, backup.Manifest{Streams: streams(3)}, nil},
+		"an s3 directory onto an external cluster": {&external, backup.Manifest{Objects: apart}, nil},
+	} {
+		if err := fits(c.b, c.m); !errors.Is(err, c.want) {
+			t.Errorf("%s = %v, want %v", name, err, c.want)
 		}
-	}
-	if err := fits(&nats, backup.Manifest{Streams: streams,
-		Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}); err != nil {
-		t.Errorf("bucket files onto nats = %v, want it to fit", err)
 	}
 }
 
@@ -707,8 +714,9 @@ func TestARestoreThatCannotReachItsObjectStoreLeavesNoMarker(t *testing.T) {
 // A BACKUP WITHOUT STREAMS STILL POINTS THE OBJECT STORE RECORD: a node on an
 // external broker backs up its store files alone, the cluster's streams are
 // restored there (here, they never left), and a restore onto a node whose
-// bucket is another points the record the cluster holds at it. While a node
-// still holds a presence lease on that broker, the restore is refused.
+// bucket is another points the record the cluster holds at it, and takes the
+// old one out of the settings of the whole fleet. While a node still holds a
+// presence lease on that broker, the restore is refused.
 func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -731,7 +739,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	if err != nil {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
-	if err := e.WaitReached(ctx, written.Position); err != nil {
+	if err := e.WaitReached(ctx, written.Result.Position); err != nil {
 		t.Fatalf("apply the identity record: %v", err)
 	}
 	dir, manifest := backUp(t, e)
@@ -801,13 +809,26 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 			"naming the logs", err)
 	}
 
+	fleet, err := kv.OpenFleet(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told, err := json.Marshal(map[string]any{"store": map[string]any{"objects": config.StoreObjects{Backend: config.ObjectBackendS3,
+		S3: config.S3Bucket{Endpoint: bucketA.URL, Region: "us-east-1", Bucket: "acme-files", PathStyle: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, setErr := fleet.SetFleetSettings(ctx, coord.FleetSettings{Settings: told, By: "alice", ByKind: iam.ActorHuman,
+		At: time.Now().UTC()}); setErr != nil || !ok {
+		t.Fatalf("SetFleetSettings = (%v, %v)", ok, setErr)
+	}
 	report, err := Restore(ctx, target, RestoreOptions{From: dir})
 	if err != nil {
 		t.Fatalf("restore a backup without streams: %v", err)
 	}
-	if old := boot.Store.Objects.Identity(); report.MovedObjectStore != old {
-		t.Fatalf("the restore moved the object store record from %q, want the backed-up node's %q",
-			report.MovedObjectStore, old)
+	if old := boot.Store.Objects.Identity(); report.MovedObjectStore != old || report.UntoldObjectStore != old {
+		t.Fatalf("the restore moved the object store record from %q and took %q out of the settings, want the backed-up node's %q for both",
+			report.MovedObjectStore, report.UntoldObjectStore, old)
 	}
 }
 

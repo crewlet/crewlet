@@ -21,7 +21,7 @@ import (
 // shop is a connection to a made-up module whose form is form, and whose one step
 // at the vendor says said.
 func shop(said string, form ...setup.Requirement) plan.Input {
-	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
+	return plan.Input{Vendors: vendors(), ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
 		Module:  &plan.Module{Name: "shop", Title: "Acme Shop"},
 		Prepare: []setup.Step{{ID: "setup-1", Text: vendortext.Plain(said)}}}}
 }
@@ -129,6 +129,11 @@ func TestAModulesSignInComesAfterItsConnection(t *testing.T) {
 		}
 		if s, _ := plan.Step(card, "token"); s.Kind != wire.PlanCrewlet || s.State == wire.PlanDone {
 			t.Errorf("%s: the sign-in is %+v", name, s)
+		}
+		waits := slices.Clone(c.form)
+		waits[len(waits)-1].Before = "Give the Client ID on Acme's page first"
+		if s, _ := plan.Step(plan.Build(shop("Register an app.", waits...)), "token"); s.Text != "Give the Client ID on Acme's page first." {
+			t.Errorf("%s: a sign-in nobody can make yet says %q", name, s.Text)
 		}
 		if s, there := plan.Step(card, "connection.redirect"); there && (len(s.Copy) != 1 || s.Copy[0].Value != back) {
 			t.Errorf("%s: the address to copy is %+v", name, s.Copy)

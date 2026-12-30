@@ -134,10 +134,10 @@ func TestARefusedBearerIsCountedAndNeverPublished(t *testing.T) {
 
 // A CREDENTIAL AN UNGUARDED ROUTE CARRIES IS NOT A FAILED SIGN-IN.
 //
-// The Forge relay posts each delivery to /webhooks/forge with its own
-// `Authorization: Bearer <JWT>`, which that route verifies and no Tier A entry
-// matches; counted, each would be a bearer failure with a DIFFERENT value, so
-// the relay's address would climb toward a spray's distinct-name count. Likewise
+// An app may post each delivery to its route under /webhooks/ with a token of its
+// own as `Authorization: Bearer`, which that route verifies and no Tier A entry
+// matches; counted, each would be a bearer failure, and one whose token changes
+// would climb toward a spray's distinct-name count. Likewise
 // a retired-key cookie on the sign-in page and an open socket re-checking its
 // credential: none is an attempt to authenticate here.
 //
@@ -147,15 +147,14 @@ func TestACredentialNoGuardReliedOnIsNotAFailedAttempt(t *testing.T) {
 	t.Parallel()
 	tr := newAuditTrail(t)
 	g := tierA(t, tr)
-	const forgeJWT = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJmb3JnZSJ9.c2lnbmF0dXJl"
 	for range 3 {
-		if got := call(g, answering(http.StatusOK), auth.WebhookPrefix+"forge",
-			forgeJWT); got != http.StatusOK {
-			t.Fatalf("the forge delivery answered %d, want the route's own 200", got)
+		if got := call(g, answering(http.StatusOK), auth.WebhookPrefix+"desk",
+			"the-apps-own-token"); got != http.StatusOK {
+			t.Fatalf("the delivery answered %d, want the route's own 200", got)
 		}
 	}
 	if got := tr.failed(types.FailBearer); got != 0 {
-		t.Errorf("three Forge deliveries counted %d bearer failures, want 0: "+
+		t.Errorf("three deliveries counted %d bearer failures, want 0: "+
 			"the route verifies its own signature and the guard relied on "+
 			"nothing", got)
 	}

@@ -51,8 +51,7 @@ const nodeAPIFlagName = "api"
 // ONE SPELLING, REGISTERED IN ONE PLACE, so no command names one address two
 // ways (`-api` or `-url`). `-api` is the name kept: more commands took it, and
 // it names WHAT is addressed (the node's API, which Tier A's `api` block is the
-// default for), where `-url` would sit beside a provisioner's `-public-url`
-// naming something else entirely.
+// default for).
 func nodeAPIFlag(fs *flag.FlagSet, usage string) *string {
 	return fs.String(nodeAPIFlagName, "", usage)
 }
@@ -200,7 +199,7 @@ func unclaimedDetail(ctx context.Context, anybody func(context.Context) (bool, e
 	case !running:
 		return nobody + ", and this node has no company yet. Import one " +
 			"with a `kind: human` seat for the first person (`crewlet config " +
-			"import FILE`, or Org chart › Edit org). Then invite them with " +
+			"import FILE`, or Company › Structure). Then invite them with " +
 			invite, true
 	case len(human) == 0:
 		return nobody + ", and the company has no human seats. Add a " +
@@ -214,7 +213,7 @@ func unclaimedDetail(ctx context.Context, anybody func(context.Context) (bool, e
 	}
 	if err != nil {
 		return nobody + ". Invite the first person to a vacant human seat " +
-			"(`crewlet iam seats -unheld`) from Company › Org chart, or with " +
+			"(`crewlet iam seats -unheld`) from Company › Structure, or with " +
 			invite, true
 	}
 	var vacant, invited, bound []string
@@ -252,8 +251,8 @@ func unclaimedDetail(ctx context.Context, anybody func(context.Context) (bool, e
 		}
 	case len(vacant) > 0:
 		detail = nobody + ". Invite the first person to a vacant human " +
-			"seat (" + strings.Join(vacant, ", ") + ") from Company › Org " +
-			"chart › the seat › Invite, or with " + invite
+			"seat (" + strings.Join(vacant, ", ") + ") from Company › " +
+			"Structure › the seat › Invite, or with " + invite
 	default:
 		detail = nobody + ", and every human seat is taken (" +
 			strings.Join(bound, ", ") + "). Free one with `crewlet iam " +

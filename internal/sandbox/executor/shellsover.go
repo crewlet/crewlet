@@ -106,14 +106,15 @@ func claudeResults(paths Paths, end string) string {
 const copilotOverEvent = "crewlet.over"
 
 // copilotOver is [overWatch]'s condition for GitHub Copilot CLI, whose stream
-// lists no background work: the main agent is idle, or its turn failed, after a
-// request made since it was last handed a sub-agent's answer, and every
-// sub-agent that started has ended and been handed, as [copilotEvents] reads
-// both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
-// line says either (1.0.129), so it ends with the turn whose last message asked
-// for no tool. NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
+// lists no background work: the main agent is idle, or its turn failed, and the engine
+// ended the run ([Paths.HoldEnded]); or it is so after a request made since it was last
+// handed a sub-agent's answer, and every sub-agent that started has ended and been
+// handed, as [copilotEvents] reads both, or its prompt was refused, which hands it for
+// good. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent` line says
+// either (1.0.129), so it ends with the turn whose last message asked for no tool.
+// NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
 func copilotOver(paths Paths) string {
-	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
+	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk -v ended="$([ ! -s %[3]s ] || echo 1)" '
     function val(s, k) { return match(s, "\"" k "\":\"[^\"]*\"") ? substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
     function works(a) { work[a] = 1; delete owed[a]; delete said[a] }
     function hand(a) { if (a in owed) { delete owed[a]; told = NR } }
@@ -137,12 +138,14 @@ func copilotOver(paths Paths) string {
       else if (type ~ /^subagent\.(completed|failed)$/ || type == "assistant.turn_end" && (who in said)) ends(who)
       next }
     /"parentToolCallId":"/ { next }
+    type == "session.warning" && /"warningType":"policy_blocked"/ { split("", owed) }
     type == "assistant.turn_start" { done = 0 }
     type == "model.call_start" { asked = NR }
     type == "assistant.idle" || type == "session.error" { done = NR }
     type == "result" { done = 0 }
-    END { for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
-		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths))
+    END { if (ended) exit !(done > asked)
+      for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
+		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths), shellword.Quote(paths.HoldEnded()))
 }
 
 // copilotAsking is the shell condition that the process holding the run open

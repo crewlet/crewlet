@@ -23,7 +23,7 @@ export interface ReconcileFinding {
   seat?: boolean;
   /**
    * The finding's lead, a few words a list sets in bold ahead of `detail`
-   * ("Jira can't reach this engine"). Every advisory carries one, which is
+   * ("The vendor can't reach this engine"). Every advisory carries one, which is
    * what the integration's notes lead with; a finding without one is read by
    * its sentence alone.
    */
@@ -102,7 +102,7 @@ export interface ReconcileFinding {
  * that the surface is healthy.
  */
 export interface ReconcileStatus {
-  /** unconfigured | awaiting_admin | provisioning | activating | degraded | ready */
+  /** unconfigured | awaiting_admin | activating | degraded | ready */
   phase: string;
   /**
    * The phase in a reader's words, from [integration.Phase.Label] in Go.
@@ -119,7 +119,7 @@ export interface ReconcileStatus {
    * the stored phase is still whatever the last reconcile concluded.
    */
   disconnecting?: boolean;
-  /** "" | engine | provider | admin | operator — who has to act. */
+  /** "" | engine | admin | operator — who has to act. */
   actor?: string;
   detail?: string;
   action_url?: string;
@@ -129,6 +129,8 @@ export interface ReconcileStatus {
   last_error?: string;
   /** `last_error` in a person's words, where the engine knows what it comes to. */
   last_problem?: string;
+  /** The last pass failed because the app gave no answer: it refused nothing. */
+  unreached?: boolean;
   /**
    * What the last failed disconnect pass was held by: `vendor` (the
    * third-party app's half) or `settings` (the company's settings refused the
@@ -176,11 +178,14 @@ export interface IntegrationRow {
   key: string;
   configured: boolean;
   /**
+   * Where its app's events arrive, or null for a surface that is sent none, now or
+   * ever. Left out where this node has not read its module, so cannot say.
+   */
+  inbound_path?: string | null;
+  /**
    * Deliveries that arrived at this row's own ingress — one delivery presented
-   * to one seat, counted once across the fleet: a verified webhook. Counted
-   * by INGRESS rather than by integration, so a Forge-relayed Jira event
-   * counts once, under `forge`, and a card summing its surfaces counts it
-   * once. Zero when nothing was measured, which `traffic_known` says.
+   * to one seat, counted once across the fleet: a verified webhook. Zero when
+   * nothing was measured, which `traffic_known` says.
    */
   inbound?: number;
   /**
@@ -213,13 +218,6 @@ export interface IntegrationRow {
   endpoint?: string | null;
   endpoint_current?: boolean | null;
   /**
-   * Why the route refuses every delivery to this surface although its
-   * material resolved, in the route's own words, or null: today a Forge
-   * product with no cloud id. The tool's roll-up carries the same sentence
-   * as its reason.
-   */
-  held?: string | null;
-  /**
    * The installed module this is a connection to, the one of its products where it is to one,
    * and the title of either where this node has read it.
    */
@@ -239,7 +237,6 @@ export interface IntegrationRow {
  * its own body cannot account for.
  */
 export const INTEGRATION_TOOLS = {
-  atlassian: ["atlassian", "confluence", "jira", "forge"],
   ssh: ["ssh"],
 } as const;
 
@@ -249,7 +246,6 @@ export const INTEGRATION_TOOLS = {
  * place named off its own page (an Ask Crewlet card) reads its name, not its key.
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
-  atlassian: "Atlassian",
   ssh: "SSH",
 };
 
@@ -302,13 +298,6 @@ export interface IntegrationsAnswer {
 }
 
 /**
- * The apps a link can belong to, as `link_hosts` names them
- * (`queries.LinkHostKind`): the ones whose addresses the dashboard knows how to
- * read, and `module`, an app that a module connects, whose row says it.
- */
-export type LinkHostKind = "jira" | "confluence" | "module";
-
-/**
  * One kind of page at an app that a module connects (`queries.LinkForm`).
  *
  * `address` has a name in braces wherever it varies, each alone between two
@@ -317,11 +306,14 @@ export type LinkHostKind = "jira" | "confluence" | "module";
  * two or more, or both of those where the address has them; `{number}` is an
  * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
  * that keeps work is `{key}` in both, one part of the path, and a page of one
- * that keeps pages is `{id}`, with `{space}` where its address has the space.
+ * that keeps pages is `{id}`, with `{space}` where its address has the space. A
+ * message in a chat is `{message}`, with `{channel}`, in `address` alone.
  */
 export interface LinkForm {
   address: string;
   shown: string;
+  /** Whether it is a change's to a repository, which a room previews. */
+  change: boolean;
 }
 
 /** An app that a module connects, as links to it are drawn (`queries.LinkApp`). */
@@ -334,31 +326,40 @@ interface LinkApp {
 }
 
 /**
- * Where one of the company's apps lives in a browser: its kind and base
- * address, a code host's owners, and what a module says of its app. Every
- * reader may ask for these (`link_hosts`), where the `integrations` answer is
- * an administrator's, so it carries no repository, project, team, credential
- * or health.
+ * Where one of the company's apps lives in a browser: its base address, a code
+ * host's owners, and what a module says of its app. Every reader may ask for
+ * these (`link_hosts`), where the `integrations` answer is an administrator's,
+ * so it carries no repository, project, team, credential or health.
  *
  * Held against what the engine sends by
  * `internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse`.
  */
 export interface LinkHost {
-  kind: LinkHostKind;
   /** Scheme, host, port and path, with no trailing slash: `https://wiki.example.com/confluence`. */
   url: string;
   /**
    * A code host's organizations or groups, lower case and sorted: the owners
    * a bare `owner/repo` in prose is read as a repository under, and the only
    * owners a reference or an address on the host is linked under, so a host
-   * with none links none (`lib/codeHosts.ts`). Absent on every other kind.
+   * with none links none (`lib/codeHosts.ts`). Absent where the app is no code host.
    */
   owners?: string[];
-  /** The app itself, on kind `module` alone. */
-  app?: LinkApp;
+  /** The app itself, as its module says it. */
+  app: LinkApp;
+}
+
+/** The app of an installed module that the company connects (`queries.ModuleApp`). */
+interface ModuleApp {
+  title: string;
+  /** An SVG file somebody else wrote: drawn as an image alone (`ModuleLogo`).
+   *  Empty where the serving node could not read it. */
+  logo: string;
 }
 
 /** The `link_hosts` answer. */
 export interface LinkHostsAnswer {
   hosts: LinkHost[];
+  /** Every connected module's app, with links or without, by the word it goes
+   *  by: its name, or its product's. The atlas's vendors are these words. */
+  apps: Readonly<Record<string, ModuleApp>>;
 }

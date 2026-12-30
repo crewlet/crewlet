@@ -14,7 +14,7 @@ import { readEntity } from "~/protocol/configWrite.ts";
 import type { McpCheckAnswer, McpServerAnswer } from "~/contract/mcp.ts";
 import { removeServer, restartServer, setEnabled, storeValue, testServer } from "../api.ts";
 import type { McpData } from "../data.ts";
-import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "../fixtures.ts";
+import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "../testkit.ts";
 import { FAILURE } from "../words.ts";
 import { useFlow } from "../parts.tsx";
 import { Flows } from "./Flows.tsx";
@@ -66,7 +66,6 @@ const WITH_VALUE: McpServerAnswer = {
       stored_at: "2026-11-01T11:00:00Z",
       stored_by: "jane.doe",
       optional: false,
-      bound_by: null,
     },
   ],
 };

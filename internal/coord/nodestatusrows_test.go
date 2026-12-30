@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -114,6 +115,10 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	for range 4 * coord.MaxMailTests {
 		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long})
 	}
+	files := &coord.FilesStatus{Version: math.MaxUint64, Puts: math.MinInt, Signed: fleettime.StoredDeadline(widestInstant)}
+	for range 4 * coord.MaxObjectBackends {
+		files.Unopened = append(files.Unopened, coord.UnopenedStore{At: math.MinInt, Why: long})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -125,6 +130,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		Errors:         errs,
 		Alarms:         alarms,
 		Mail:           mail,
+		Files:          files,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -196,6 +202,8 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a mail test's name":  {len(read.Mail.Tests[0].Name), coord.MaxMailWordBytes},
 		"a mail test's words": {len(read.Mail.Tests[0].Said), coord.MaxMailSaidBytes},
 		"a mail address":      {len(read.Mail.Address), coord.MaxMailAddressBytes},
+		"an unopened store":   {len(read.Files.Unopened[0].Why), coord.MaxUnopenedWhyBytes},
+		"the unopened stores": {len(read.Files.Unopened), coord.MaxObjectBackends},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -487,6 +495,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
+		{Class: coord.NodeStatusFiles, Node: "pod.example.com"},
 		{Class: coord.NodeStatusRefusedClock, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},

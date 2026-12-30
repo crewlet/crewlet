@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
@@ -402,8 +403,12 @@ var errSwitchedOff = errors.New("its server has switched its streams off")
 // ownCopies is this member's copies as its server counts them now, each written unless it is
 // known not to be. A server that has switched its streams off counts none, and what they
 // lacked they still lack.
-func (w *Watch) ownCopies() (map[string]streamCopy, error) {
+func (w *Watch) ownCopies() (map[string]streamCopy, error) { return w.ownCopiesBy(false) }
+
+// ownCopiesBy is that, and keeps who reads them where withReaders says so.
+func (w *Watch) ownCopiesBy(withReaders bool) (map[string]streamCopy, error) {
 	opts := asked
+	opts.Consumer = withReaders
 	info, err := w.ns.Jsz(&opts)
 	if err == nil && info.Disabled {
 		err = errSwitchedOff
@@ -421,6 +426,9 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
+	if withReaders {
+		w.record.readers[w.record.self] = readers{time.Now(), readersIn(info)}
+	}
 	return own, nil
 }
 
@@ -936,11 +944,11 @@ func (w *Watch) raise(ctx context.Context, stream string) error {
 }
 
 func (w *Watch) config(ctx context.Context, stream string) (jetstream.StreamConfig, error) {
-	s, err := jsprovision.Read(ctx, func(ctx context.Context) (jetstream.Stream, error) { return w.streams.Stream(ctx, stream) }, nil)
+	info, err := jsapi.LookupStream(ctx, w.streams, stream)
 	if err != nil {
 		return jetstream.StreamConfig{}, err
 	}
-	return s.CachedInfo().Config, nil
+	return info.Config, nil
 }
 
 func (w *Watch) update(ctx context.Context, cfg jetstream.StreamConfig) error {

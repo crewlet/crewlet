@@ -95,10 +95,14 @@ type Leader struct {
 	// them on the bubble's clock.
 	conn   requester
 	stream string
-	// msgGet and info are the stream's MSG.GET and STREAM.INFO subjects in
-	// the API the client speaks.
-	msgGet string
-	info   string
+	// nc and api are the client's connection and where its requests are addressed: what a
+	// pass listens on and asks for its consumer at ([Leader.Newest]). Asked for by a pass
+	// alone, since a reader over a client that answers requests itself has none.
+	nc  func() *nats.Conn
+	api API
+	// msgGet, info, remove and purge are the subjects of the stream's MSG.GET,
+	// INFO, MSG.DELETE and PURGE in the API the client speaks.
+	msgGet, info, remove, purge string
 	// handling and crossing are how long the reply to one of this reader's message reads
 	// takes to reach it whole once the leader takes the request, where the
 	// stream's messages may be large ([Leader.Carrying], [Arrival]) — or,
@@ -138,7 +142,18 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leader{conn: requesterOf(js), stream: stream, msgGet: msgGet, info: info,
+	//metaterm:bound a removal's own ([Leader.Delete])
+	remove, err := api.Subject(fmt.Sprintf(server.JSApiMsgDeleteT, stream))
+	if err != nil {
+		return nil, err
+	}
+	//metaterm:bound a metadata write's ([Leader.Purge])
+	purge, err := api.Subject(fmt.Sprintf(server.JSApiStreamPurgeT, stream))
+	if err != nil {
+		return nil, err
+	}
+	return &Leader{conn: requesterOf(js), stream: stream, nc: js.Conn, api: api,
+		msgGet: msgGet, info: info, remove: remove, purge: purge,
 		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
 }
 
@@ -618,7 +633,7 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm, stated)
 	if err == nil && info.Cluster == nil {
 		err = LeaderlessInfo()
 	}
@@ -655,7 +670,7 @@ func (l *Leader) read(ctx context.Context, q server.JSApiMsgGetRequest, timing j
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: encode the read: %w", err)
 	}
-	reply, err := ask(ctx, l.conn, l.msgGet, req, timing, bound)
+	reply, err := ask(ctx, l.conn, l.msgGet, req, timing, bound, whole)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, err)
 	}
@@ -667,7 +682,7 @@ func (l *Leader) read(ctx context.Context, q server.JSApiMsgGetRequest, timing j
 	case resp.Error != nil && server.IsNatsErr(resp.Error, server.JSNoMessageFoundErr):
 		return Message{}, ErrNoMessage
 	case resp.Error != nil:
-		return Message{}, resp.Error
+		return Message{}, ClientError(resp.Error)
 	case msg == nil:
 		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with neither a "+
 			"message nor an error", l.stream)

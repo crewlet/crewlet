@@ -71,8 +71,7 @@ import { INTEGRATION_TOOLS, INTEGRATION_TOOL_NAMES } from "~/contract/integratio
 import type { ModuleRow } from "~/contract/modules.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
-import type { HumanContactKey } from "~/protocol/index.ts";
-import { VendorMark, type Vendor } from "@crewlethq/icons";
+import { VendorMark } from "@crewlethq/icons";
 import { CREWLET_CHARACTER_GEOMETRY } from "@crewlethq/icons/characters";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import {
@@ -140,7 +139,6 @@ import { kindOf, withoutMasked, type EditPartIntent } from "./model/operations.t
 import type { PlacedProblem } from "./model/problems.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { lanesOn, outsideScope, scopeLimit } from "./model/scope.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { settingsNaming, settingSubject } from "./model/seatSettings.ts";
 import {
   PHASE_MODEL_FIELDS,
@@ -1423,47 +1421,38 @@ function SeatEditor({
                   dashboard has no other system's account to declare, and the
                   engine admits a human seat with none. Not "how agents mention
                   them": on the engine's own chat an agent mentions a person by
-                  their seat. */}
-              <EditorSection
-                title="Contact identities"
-                hint={`The accounts other systems know the person by (a chat vendor's, a code host's or the tracker's), so agents there can reach them and their activity there is attributed to them. Optional: with none, the person is reached through the dashboard only.${keyLimit ? ` ${keyLimit}` : ""}`}
-              >
-                {errorFor(["contact"]) && (
-                  <Callout variant="danger" role="alert">
-                    {errorFor(["contact"])}
-                  </Callout>
-                )}
-                <div className="builder-pair">
-                  {CONTACT_IDENTITIES.map(({ key: identity, label }) => (
-                    <ConfigField
-                      key={identity}
-                      label={label}
-                      mark={<VendorMark vendor={CONTACT_VENDOR[identity]} size="sm" />}
-                      kind="id"
-                      value={form.contact[identity]}
-                      onChange={(value) => set({ contact: { ...form.contact, [identity]: value } })}
-                      required={false}
-                      disabled={disabled || keyLimit !== null}
-                    />
-                  ))}
-                  {accounts.map(({ connection, label, logo, people }) => (
-                    <ConfigField
-                      key={connection}
-                      label={label}
-                      mark={<ModuleLogo logo={logo} size={14} />}
-                      kind="id"
-                      value={form.accounts[connection] ?? ""}
-                      onChange={(value) =>
-                        set({ accounts: { ...form.accounts, [connection]: value } })
-                      }
-                      required={false}
-                      disabled={disabled || keyLimit !== null}
-                      help={people?.hint.length ? <VendorWords text={people.hint} /> : undefined}
-                      error={errorFor(accountPath(connection))}
-                    />
-                  ))}
-                </div>
-              </EditorSection>
+                  their seat. AND ONLY WHERE AN APP ASKS: with none connected
+                  there is no account to name. */}
+              {(accounts.length > 0 || errorFor(["contact"])) && (
+                <EditorSection
+                  title="Contact identities"
+                  hint={`The accounts other systems know the person by (a chat vendor's, a code host's or the tracker's), so agents there can reach them and their activity there is attributed to them. Optional: with none, the person is reached through the dashboard only.${keyLimit ? ` ${keyLimit}` : ""}`}
+                >
+                  {errorFor(["contact"]) && (
+                    <Callout variant="danger" role="alert">
+                      {errorFor(["contact"])}
+                    </Callout>
+                  )}
+                  <div className="builder-pair">
+                    {accounts.map(({ connection, label, logo, people }) => (
+                      <ConfigField
+                        key={connection}
+                        label={label}
+                        mark={<ModuleLogo logo={logo} size={14} />}
+                        kind="id"
+                        value={form.accounts[connection] ?? ""}
+                        onChange={(value) =>
+                          set({ accounts: { ...form.accounts, [connection]: value } })
+                        }
+                        required={false}
+                        disabled={disabled || keyLimit !== null}
+                        help={people?.hint.length ? <VendorWords text={people.hint} /> : undefined}
+                        error={errorFor(accountPath(connection))}
+                      />
+                    ))}
+                  </div>
+                </EditorSection>
+              )}
               <EditorSection title="Availability">
                 <ConfigField
                   label="Working hours"
@@ -2235,11 +2224,6 @@ function DeleteNode({
     </EditorSection>
   );
 }
-
-/** The mark each contact identity is drawn with. */
-const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
-  atlassian_account_id: "atlassian",
-};
 
 /** The executor box's own keys this section edits; the rest stay the document's. */
 const BOX_KEYS = new Set([

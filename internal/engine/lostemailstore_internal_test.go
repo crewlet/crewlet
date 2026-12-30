@@ -70,18 +70,21 @@ func TestTheStopReachesANodeThatRanThroughItsBrokersReturn(t *testing.T) {
 		}
 		return 0
 	}
-	waitUntil(t, 20*time.Second, "both to have heard the last of them", func() bool {
+	// EACH HEARS IT ONLY ONCE IT WATCHES THE STORE ANEW, which it may try as late as this after the broker is back.
+	const heard = seatPauseRewatchCeiling + time.Minute
+	waitUntil(t, heard, "both to have heard the last of them", func() bool {
 		return goesBy(a) == last.Version && goesBy(b) == last.Version
 	})
 	b.lift()
-	waitUntil(t, 20*time.Second, "both to have heard it lifted", func() bool { return goesBy(a) == 0 && goesBy(b) == 0 })
+	waitUntil(t, heard, "both to have heard it lifted", func() bool { return goesBy(a) == 0 && goesBy(b) == 0 })
 
 	srv.RestartAfter(queue.MaxPayloadBytes, func(store string) {
 		if err := errors.Join(os.RemoveAll(store), os.CopyFS(store, os.DirFS(copied))); err != nil {
 			t.Fatalf("put the broker's store back: %v", err)
 		}
 	}, brokerConn(t, a.e), brokerConn(t, b.e))
-	a.s.launchAppliers(a.s.run)
+	// READ ON, or node-a's copy is out of service [statelog.ApplyRetryBudget] after the broker went, and takes no email again.
+	a.s.resumeApplier(t.Context(), a.running.domain.Name())
 	var stop coord.EmailStop
 	waitUntil(t, 60*time.Second, "node-b to stop email for what the log lost", func() bool {
 		b.beat(true)
@@ -95,20 +98,16 @@ func TestTheStopReachesANodeThatRanThroughItsBrokersReturn(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{b.running.domain.Name(): b.here()}}); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := a.e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-b", Force: true, By: gateOperator,
-		OpID: statelog.NewOpID(time.Now(), "gone")}); err != nil {
+	// ON THE LOG OF EMAILS ALONE: on a busy machine others may have lost what node-a had read, and those it can't write to.
+	res, err := a.e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-b", Force: true, By: gateOperator,
+		OpID: statelog.NewOpID(time.Now(), "gone")})
+	if err != nil || !byDomain(res)[a.running.domain.Name()].done() {
 		t.Fatalf("evict node-b: %+v, %v", res, err)
 	}
-	waitUntil(t, 60*time.Second, "node-a to write emails again", func() bool {
-		a.beat(true)
-		if !a.takes(3) {
-			return false
-		}
-		if by := goesBy(a); by != stop.Version {
-			t.Fatalf("node-a writes emails again and goes by the stop of version %d, with %d standing", by, stop.Version)
-		}
-		return true
-	})
+	a.goesOn(3)
+	if by := goesBy(a); by != stop.Version {
+		t.Fatalf("node-a writes emails again and goes by the stop of version %d, with %d standing", by, stop.Version)
+	}
 	a.lift()
 	a.leftAlone("once somebody has lifted it")
 }
@@ -304,9 +303,7 @@ func TestARecordTheBrokerCantReadStopsNoEmail(t *testing.T) {
 		t.Fatalf("the premise: the broker reads the record at %d: %v", b.here().Seq, err)
 	}
 	b.leftAlone("the broker can't read what this node had read")
-	if refused := b.s.lostEmail.refusal(); refused != nil {
-		t.Errorf("every email is refused over a record that the broker can't read: %v", refused)
-	}
+	b.beatsUntil(func() bool { b.refused = b.s.lostEmail.refusal(); return b.refused == nil })
 }
 
 // NOBODY IS TOLD TO DECIDE OVER ROWS THAT WAIT FOR THE STOP OF EMAIL ALONE, since whoever moved the database aside would throw

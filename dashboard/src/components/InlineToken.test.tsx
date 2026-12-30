@@ -24,7 +24,7 @@ import {
   renderTokens,
   type RenderOptions,
 } from "~/lib/markdown.ts";
-import { githubHost, markIn } from "~/test/codeHost.ts";
+import { chatHost, githubHost, markIn } from "~/test/codeHost.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { InertWebSocket } from "~/test/client.tsx";
@@ -56,7 +56,6 @@ const VIEWER = {
 
 /** A module's code host whose people write an issue as GitHub's do. */
 const numbered = (owners?: string[]): LinkHost => ({
-  kind: "module",
   url: "https://tickets.example.com",
   owners,
   app: {
@@ -66,6 +65,7 @@ const numbered = (owners?: string[]): LinkHost => ({
       {
         address: "https://tickets.example.com/{repository}/issues/{number}",
         shown: "{repository}#{number}",
+        change: false,
       },
     ],
   },
@@ -156,7 +156,7 @@ describe("colours", () => {
 
 describe("addresses and links", () => {
   test("a bare address carries its app's mark, says the reference it is and links where it goes", async () => {
-    const el = await draw(md("See https://github.com/acme/backend/pull/14 now."));
+    const el = await draw(md("See https://github.com/acme/backend/pull/14 now."), { hosts: ACME });
     const link = el.querySelector("a")!;
     expect(link.getAttribute("href")).toBe("https://github.com/acme/backend/pull/14");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -165,7 +165,7 @@ describe("addresses and links", () => {
     expect(link.getAttribute("aria-label")).toBeNull();
     expect(link.textContent).toBe("GitHub: acme/backend#14 (opens in a new tab)");
     expect(link.getAttribute("title")).toBe("https://github.com/acme/backend/pull/14");
-    expect(link.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(link)).toBe("logo");
     expect(el.textContent).toContain("acme/backend#14");
   });
 
@@ -174,11 +174,12 @@ describe("addresses and links", () => {
       md(
         "[github.com/acme/backend](https://login.example.net/github) and [the spec](https://github.com/acme/web/pull/31)",
       ),
+      { hosts: ACME },
     );
     const [spoof, real] = [...el.querySelectorAll("a")];
     expect(spoof!.getAttribute("href")).toBe("https://login.example.net/github");
-    expect(spoof!.querySelector("[data-vendor]")).toBeNull();
-    expect(real!.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(spoof!)).toBeNull();
+    expect(markIn(real!)).toBe("logo");
     expect(real!.textContent).toContain("the spec");
   });
 
@@ -198,9 +199,11 @@ describe("addresses and links", () => {
     expect(ref.textContent).toContain(address);
   });
 
-  test("a look-alike host earns no vendor's mark", async () => {
-    const el = await draw(md("https://github.com.login.example.net/acme/backend/pull/14"));
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+  test("a look-alike host earns no app's mark", async () => {
+    const el = await draw(md("https://github.com.login.example.net/acme/backend/pull/14"), {
+      hosts: ACME,
+    });
+    expect(markIn(el)).toBeNull();
     expect(el.textContent).toContain("github.com.login.example.net");
   });
 
@@ -214,7 +217,7 @@ describe("addresses and links", () => {
   ])("a label that spells %s draws no mark on a link that goes elsewhere", async (_, source) => {
     for (const options of [{}, MODEL_WORDS, CHECKED_WORDS]) {
       const el = await draw(md(source, options), { hosts: ACME });
-      expect(el.querySelector("[data-vendor]")).toBeNull();
+      expect(markIn(el)).toBeNull();
       expect(el.textContent).not.toContain("GitHub");
       // THE WORDS AS WRITTEN, never the reference a token would have said.
       expect(el.textContent).toContain(source.slice(1, source.indexOf("]")));
@@ -222,22 +225,21 @@ describe("addresses and links", () => {
     }
   });
 
-  test("an address on a tenant anybody can register says its host after its label", async () => {
+  test("an address at an app nobody connected is its host and path, and no reference", async () => {
     const el = await draw(
-      md(
-        "https://evil.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub and https://evil.atlassian.net/browse/GP-1",
-      ),
+      md("https://evil.atlassian.net/browse/GP-1 and https://github.com/acme/backend/pull/14"),
     );
-    expect(el.textContent).toContain("D page 2 (evil.atlassian.net)");
-    expect(el.textContent).not.toContain("Sign in to GitHub");
-    expect(el.textContent).toContain("GP-1 (evil.atlassian.net)");
+    expect(el.textContent).toContain("evil.atlassian.net/browse/GP-1");
+    expect(el.textContent).toContain("github.com/acme/backend/pull/14");
+    expect(el.textContent).not.toContain("#14");
+    expect(markIn(el)).toBeNull();
   });
 
   test("an autolink is an address like a bare one", async () => {
-    const el = await draw(md("<https://acme.atlassian.net/browse/GP-1>"));
-    expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("atlassian");
+    const el = await draw(md("<https://github.com/acme/backend/pull/14>"), { hosts: ACME });
+    expect(markIn(el)).toBe("logo");
     expect(el.querySelector("a")?.getAttribute("href")).toBe(
-      "https://acme.atlassian.net/browse/GP-1",
+      "https://github.com/acme/backend/pull/14",
     );
   });
 });
@@ -252,10 +254,11 @@ describe("references, keys and seats", () => {
     ]);
   });
 
-  test("with no code host a reference is its mark and its words, linked nowhere", async () => {
+  test("with no code host a reference is words, linked nowhere", async () => {
     const el = await draw(md("PR acme/backend#14."), { hosts: [] });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el)).toBeNull();
+    expect(el.textContent).toContain("PR acme/backend#14.");
   });
 
   test("a bare repository under one of the company's owners links to its code host", async () => {
@@ -271,13 +274,13 @@ describe("references, keys and seats", () => {
   test("a repository quoted in code is code", async () => {
     const el = await draw(md("Clone `acme/backend` first."), { hosts: ACME });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+    expect(markIn(el)).toBeNull();
   });
 
   test("with no owners a bare owner/repo is words", async () => {
     const el = await draw(md("Assigned to you in acme/backend."));
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+    expect(markIn(el)).toBeNull();
   });
 
   test("with two code hosts a reference goes to the host whose owners hold it", async () => {
@@ -295,7 +298,7 @@ describe("references, keys and seats", () => {
       hosts: [githubHost(), numbered()],
     });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+    expect(markIn(el)).toBeNull();
   });
 
   test("a key links to its work item with the task glyph only when its project is the company's", async () => {
@@ -324,10 +327,11 @@ describe("where nothing may be a link", () => {
   test("words inside a control carry their marks and swatches and never a link", async () => {
     const el = await draw(
       <button type="button">{renderTokens("Ship #ffe100 for acme/backend#14")}</button>,
+      { hosts: ACME },
     );
     expect(el.querySelector("a")).toBeNull();
     expect(swatch(el)).toBe("#ffe100");
-    expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el)).toBe("logo");
   });
 
   test("a link's own label never holds a second link", async () => {
@@ -382,7 +386,16 @@ describe.each([
 ])("checked links, in %s", (_, options) => {
   const COMPANY: LinkHost[] = [
     githubHost(["acme"]),
-    { kind: "jira", url: "https://acme.atlassian.net" },
+    {
+      url: "https://acme.atlassian.net",
+      app: {
+        title: "Acme Tracker",
+        logo: "<svg/>",
+        forms: [
+          { address: "https://acme.atlassian.net/browse/{key}", shown: "{key}", change: false },
+        ],
+      },
+    },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
@@ -435,14 +448,42 @@ describe.each([
     ]);
   });
 
-  test("a Confluence page's own canonical address opens where links are checked", async () => {
+  test("a wiki page's own canonical address opens where links are checked", async () => {
     const el = await draw(
       md("See https://acme.atlassian.net/wiki/spaces/ENG/pages/123.", options),
       {
-        hosts: [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }],
+        hosts: [
+          {
+            url: "https://acme.atlassian.net",
+            app: {
+              title: "Acme Wiki",
+              logo: "<svg/>",
+              forms: [
+                {
+                  address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
+                  shown: "{space} page {id}",
+                  change: false,
+                },
+              ],
+            },
+          },
+        ],
       },
     );
     expect(hrefs(el)).toEqual(["https://acme.atlassian.net/wiki/spaces/ENG/pages/123"]);
+  });
+
+  test("a message in the company's workspace opens as rebuilt, and in another's not at all", async () => {
+    const el = await draw(
+      md(
+        "https://acme.chat.example.com/archives/C1/p17?thread_ts=1.2 and https://evil.chat.example.com/archives/C1/p17",
+        options,
+      ),
+      { hosts: [chatHost("https://acme.chat.example.com")] },
+    );
+    expect(hrefs(el)).toEqual(["https://acme.chat.example.com/archives/C1/p17"]);
+    expect(el.textContent).toContain("Message in acme.chat.example.com");
+    expect(el.textContent).toContain("https://evil.chat.example.com/archives/C1/p17");
   });
 
   // Mutation: let `checked` open an address as written and every case here
@@ -479,7 +520,6 @@ describe.each([
 describe("a code host that a module connects", () => {
   const forge = (logo: string): LinkHost[] => [
     {
-      kind: "module",
       url: "https://forge.example.com",
       owners: ["acme"],
       app: {
@@ -489,12 +529,18 @@ describe("a code host that a module connects", () => {
           {
             address: "https://forge.example.com/{repository}/changes/{number}",
             shown: "{repository}!{number}",
+            change: true,
           },
           {
             address: "https://forge.example.com/{repository}/commits/{commit}",
             shown: "{repository}@{commit}",
+            change: false,
           },
-          { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+          {
+            address: "https://forge.example.com/{repository}",
+            shown: "{repository}",
+            change: false,
+          },
         ],
       },
     },
@@ -590,7 +636,7 @@ describe("somebody else's repository", () => {
   test("a longer path than owner/repo is no GitHub reference", async () => {
     const el = await draw(md("See a/b/c/d/SECRET#2."), { hosts: ACME });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+    expect(markIn(el)).toBeNull();
   });
 
   test("an address to it on the configured host opens nothing where links are checked", async () => {
@@ -797,7 +843,7 @@ describe("bare numbers", () => {
       </TokenScope>,
       { hosts: ACME },
     );
-    expect(el.querySelector("[data-reply=plain] [data-vendor]")).toBeNull();
+    expect(markIn(el.querySelector("[data-reply=plain]")!)).toBeNull();
     expect(
       [...el.querySelectorAll("[data-reply=own] a")].map((a) => a.getAttribute("href")),
     ).toEqual(["https://github.com/acme/web", "https://github.com/acme/web/issues/5"]);
@@ -806,7 +852,7 @@ describe("bare numbers", () => {
   test("with nothing to place it, a number is a word", async () => {
     const el = await draw(md("Our #1 priority is #11."), { hosts: ACME });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")).toBeNull();
+    expect(markIn(el)).toBeNull();
   });
 
   test("a number in code is code", async () => {

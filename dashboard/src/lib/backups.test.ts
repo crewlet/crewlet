@@ -294,6 +294,7 @@ describe("why a backup was not taken", () => {
   // sentence of its own, never as a copy that failed on this node.
   test.each([
     [503, "objects_unreachable", /did not answer/],
+    [503, "objects_moved", /began to move/],
     [409, "record_unreadable", /newer build/],
     [409, "record_unverified", /does not hold/],
     [409, "log_recreated", /recreated/],

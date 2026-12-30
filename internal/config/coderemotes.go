@@ -57,7 +57,7 @@ type CodeRemoteCredentials map[string]CodeRemoteCredential
 // included (443 where none is written), so a value declared for github.com never goes to
 // api.github.com, github.com.evil.example or another port.
 type CodeRemoteCredential struct {
-	Hosts []string `yaml:"hosts" json:"hosts" js:"required" desc:"The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once."`
+	Hosts []string `yaml:"hosts" json:"hosts" js:"required" desc:"The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (git.example.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once."`
 }
 
 // zero is a table that declares nothing.

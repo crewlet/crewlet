@@ -27,9 +27,8 @@ var knownKinds = []FindingKind{
 	FindingApprovalRequired,
 	FindingIngressBlocked,
 	FindingIngressPending,
-	FindingIdentityMissing,
 	FindingIdentityFailed,
-	FindingGrantPending,
+	FindingIdentityPending,
 	FindingUnknownTier,
 	FindingGrantShort,
 	FindingGrantExcess,
@@ -315,8 +314,7 @@ func TestOutcomeTurnsOnTheActorNotThePhase(t *testing.T) {
 		{"degraded on an admin", Report{Phase: PhaseDegraded, Actor: ActorAdmin}, OutcomeBlocked},
 		{"degraded on the operator", Report{Phase: PhaseDegraded, Actor: ActorOperator}, OutcomeBlocked},
 		{"degraded on the engine", Report{Phase: PhaseDegraded, Actor: ActorEngine}, OutcomeWaiting},
-		{"activating on the vendor", Report{Phase: PhaseActivating, Actor: ActorProvider}, OutcomeWaiting},
-		{"provisioning", Report{Phase: PhaseProvisioning, Actor: ActorEngine}, OutcomeWaiting},
+		{"activating", Report{Phase: PhaseActivating, Actor: ActorEngine}, OutcomeWaiting},
 		{"awaiting an admin", Report{Phase: PhaseAwaitingAdmin, Actor: ActorAdmin}, OutcomeBlocked},
 	}
 	for _, tc := range cases {
@@ -374,11 +372,12 @@ func TestTheSeverityOrderIsPinned(t *testing.T) {
 		FindingApprovalRequired,
 		FindingIngressBlocked,
 		FindingIngressPending,
-		FindingIdentityMissing,
 		FindingIdentityFailed,
-		FindingGrantPending,
 		FindingUnknownTier,
 		FindingGrantShort,
+		// THE ENGINE'S, and beneath what a person owes: it is of another
+		// agent, so it settles nothing of theirs.
+		FindingIdentityPending,
 		// THE ADVISORIES, the expiring credential first because it is the
 		// only note with a deadline on it.
 		FindingCredentialExpiring,
@@ -404,11 +403,28 @@ func TestTheSeverityOrderIsPinned(t *testing.T) {
 	// report a healthy company as broken; ranked below the advisory, one
 	// spare permission would hide a finding this binary cannot read.
 	unknown := FindingKind("a-kind-from-a-newer-build").severity()
-	if unknown <= FindingGrantShort.severity() || unknown >= FindingCredentialExpiring.severity() {
+	if unknown <= FindingIdentityPending.severity() || unknown >= FindingCredentialExpiring.severity() {
 		t.Errorf("an unknown kind ranks %d, want between the last real problem %s (%d) "+
 			"and the first advisory %s (%d)",
-			unknown, FindingGrantShort, FindingGrantShort.severity(),
+			unknown, FindingIdentityPending, FindingIdentityPending.severity(),
 			FindingCredentialExpiring, FindingCredentialExpiring.severity())
+	}
+}
+
+// WHAT A PERSON OWES FOR ONE AGENT IS NOT HIDDEN by another that Crewlet tries again, which
+// is reported where nothing else is. Mutation: rank it beside the engine's other work.
+func TestAnAgentTriedAgainHidesNoStepOfAnothers(t *testing.T) {
+	t.Parallel()
+	again := Finding{Kind: FindingIdentityPending, Subject: "ada", Detail: "ada waits"}
+	for _, kind := range []FindingKind{FindingApprovalRequired, FindingIdentityFailed, FindingUnknownTier, FindingGrantShort} {
+		got := Classify([]Finding{again, {Kind: kind, Subject: "bob", Detail: "bob's step"}})
+		if got.Detail != "bob's step" || !got.Actor.WaitsOnAPerson() {
+			t.Errorf("beside %s it reports %+v", kind, got)
+		}
+	}
+	got := Classify([]Finding{{Kind: FindingGrantExcess, Subject: "bob"}, again})
+	if got.Detail != "ada waits" || got.Actor != ActorEngine || got.Phase.Label() != "Trying again" {
+		t.Errorf("beside a note it reports %+v", got)
 	}
 }
 
@@ -472,7 +488,7 @@ func TestPromoteLeavesAnOrderedListAlone(t *testing.T) {
 // leave the subject out and two agents' refusals read alike.
 func TestEveryFindingHasALabel(t *testing.T) {
 	t.Parallel()
-	titled := Finding{Kind: FindingIngressBlocked, Title: "Jira can't reach this engine"}
+	titled := Finding{Kind: FindingIngressBlocked, Title: "Acme Desk can't reach this engine"}
 	if got := titled.Label(); got != titled.Title {
 		t.Errorf("a titled finding is labelled %q, want its title", got)
 	}

@@ -39,6 +39,7 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 	}
 	says := func(by ReadWitness, s coord.StoodIn) KnownRead { return KnownRead{By: by, Stood: s} }
 	asks := func(s coord.StoodIn) []KnownRead { return []KnownRead{{By: WitnessNode, Stood: s, Asked: true}} }
+	ofRow := KnownRead{By: WitnessNode, Unread: bad, UnreadOf: WitnessRegister}
 	other := stood(0, 9, 9)
 	other.StreamCreatedAt = gone
 	type rows struct {
@@ -80,6 +81,12 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		"asked, and the snapshot went away":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}}, by: WitnessSnapshot, unread: true},
 		"asked, and it is read, on the log":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 5, 5))}},
 		"asked, and it is read, past the log":    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
+		"its row can't be read":                  {known: []KnownRead{{By: WitnessRegister, Unread: bad}}, by: WitnessRegister, unread: true},
+		"nor can a snapshot":                     {known: []KnownRead{{By: WitnessRegister, Unread: bad}, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"asked over its row, and rows filled up": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot is read":         {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessRegister, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 5, 5))}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot can't be read":   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot reaches further": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
 		"one snapshot is read and another can't": {known: []KnownRead{says(WitnessSnapshot, stood(0, 5, 5)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
 		"asked, and a trim passed it":            {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), by: WitnessNode},
 		"it did, and no rows are left":           {known: asks(stood(0, 2, 2)), by: WitnessNode},
@@ -141,12 +148,17 @@ func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
 	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4}
 	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE")}
 	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said(),
-		"no witness can be read": LostRead{By: WitnessSnapshot, Unread: "cut short"}.err("PROBE").Error()} {
+		"no witness can be read": LostRead{By: WitnessSnapshot, Unread: "cut short"}.err("PROBE").Error(),
+		"nor its row":            LostRead{By: WitnessRegister, Unread: "cut short"}.err("PROBE").Error()} {
 		backup, node := strings.Index(said, "newest backup"), strings.Index(said, "another data node")
 		if way := strings.Index(said, "retention reanchor"); backup < 0 || node < 0 || way < max(backup, node) {
 			t.Errorf("%s says %q, want a backup and another data node before the reanchor", name, said)
 		}
-		if name == "no witness can be read" {
+		// A FILE CAN BE REPAIRED, and a row that the node has written over can't.
+		if strings.Contains(said, "repair that file") != (name == "no witness can be read") {
+			t.Errorf("%s says %q, want the repair of a file only where a file can't be read", name, said)
+		}
+		if name == "no witness can be read" || name == "nor its row" {
 			continue
 		}
 		for _, want := range []string{"emptied the broker on purpose", "where any node raises stream_copy_short or stream_writes_stopped", "copy this node's stream.store_dir before that start"} {
@@ -163,7 +175,7 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	t.Parallel()
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	ctx, stood := t.Context(), coord.StoodIn{StreamCreatedAt: atHour(0), Generation: 2, Seq: 7, StoredAt: atHour(7)}
-	unread := KnownRead{Unread: errors.New("cut short")}
+	unread := KnownRead{Unread: errors.New("cut short"), UnreadOf: WitnessRegister}
 	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": unread}),
 		WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": {Stood: stood}, "SECOND": {Stood: stood, Asked: true}})); err != nil {
 		t.Fatal(err)
@@ -171,7 +183,8 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	known, err := ReadTo(ctx, node)
 	if err != nil || len(known) != 3 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
 		known["FIRST"].Asked || !known["SECOND"].Asked || !SameStood(known["SECOND"].Stood, stood) ||
-		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" {
+		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" ||
+		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" {
 		t.Fatalf("it reads back %+v (%v)", known, err)
 	}
 	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD")); err != nil {
@@ -252,12 +265,56 @@ func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
 func TestTheRefusalNamesTheWayOnWhereOthersServeTheLog(t *testing.T) {
 	t.Parallel()
 	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4, ServedBy: []string{"node-b", "node-c"}}
-	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE"), Way: takenBack("PROBE", read.ServedBy)}
+	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE"), Way: takenBack("PROBE", read.ServedBy, false)}
 	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said()} {
 		way, back := strings.Index(said, "`-discard`"), strings.Index(said, "put it back")
 		if way < 0 || back < way || !strings.Contains(said, `"node-b" and "node-c" serve the log`) ||
 			!strings.Contains(said, "gives up for good") {
 			t.Errorf("%s says %q, want who serves the log, then the flag and what it gives up", name, said)
+		}
+	}
+}
+
+// AN EVICTED NODE that still asks is told what works there. Beside a node that serves the log its reanchor does, but from a
+// database it had before only once it is readmitted, since that opens a generation. While nobody serves it only another eviction does, or a
+// readmission; and no eviction gives up what has no name.
+//
+// Mutations: name the ways of a node that counts; have it evicted once more where its own reanchor answers, or for a witness
+// that can't be read; have it repair a file where that witness is its row.
+func TestAnEvictedNodesQuestionNamesWhatWorksThere(t *testing.T) {
+	t.Parallel()
+	const again, back = "`crewlet retention evict node-b -confirm node-b -force`", "`crewlet retention readmit node-b -confirm node-b`"
+	alone := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4, Evicted: "node-b"}
+	served, unread := alone, LostRead{By: WitnessSnapshot, Unread: "cut short", Evicted: "node-b"}
+	served.ServedBy = []string{"node-a"}
+	rowless := unread
+	rowless.By = WitnessRegister
+	alarm := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: alone.said("PROBE"), Way: alone.way("PROBE")}
+	for name, tc := range map[string]struct {
+		said                    string
+		evicts, readmits, flags bool
+	}{
+		"the refusal":            {alone.err("PROBE").Error(), true, true, false},
+		"the alarm":              {alarm.said(), true, true, false},
+		"unread":                 {unread.err("PROBE").Error(), false, true, false},
+		"its own row unread":     {rowless.err("PROBE").Error(), false, true, false},
+		"while node-a serves it": {served.err("PROBE").Error(), false, false, true},
+	} {
+		if !strings.Contains(tc.said, "`crewlet retention reanchor -stream PROBE`") ||
+			strings.Contains(tc.said, again) != tc.evicts || strings.Contains(tc.said, back) != tc.readmits ||
+			strings.Contains(tc.said, "`-discard`") != tc.flags {
+			t.Errorf("%s: want an eviction named %v, a readmission %v, the flag %v: %s", name, tc.evicts, tc.readmits, tc.flags, tc.said)
+		}
+		if strings.Contains(tc.said, "readmit this node first") != tc.flags {
+			t.Errorf("%s: want the readmission before an older database named %v: %s", name, tc.flags, tc.said)
+		}
+		if strings.Contains(tc.said, "repair that file") != (name == "unread") {
+			t.Errorf("%s: only a file can be repaired, not a row that the node has written over: %s", name, tc.said)
+		}
+		for _, dead := range []string{"replaced database", "put it back"} {
+			if strings.Contains(tc.said, dead) {
+				t.Errorf("%s names %q, which doesn't work on an evicted node: %s", name, dead, tc.said)
+			}
 		}
 	}
 }

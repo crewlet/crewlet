@@ -88,6 +88,7 @@ func control() statelogtest.Candidate {
 		Applier:       controlApplier{},
 		Record:        controlRecord{},
 		Kinds:         []string{"widget"},
+		Lost:          statelogtest.NothingLost("widget"),
 		Rows:          rowsOver(controlDomain{}),
 		Write:         controlWrite(func(s statelog.Stamp) statelog.Stamp { return s }),
 		EncodeGate:    encodeControlGate,
@@ -215,7 +216,8 @@ type controlGate struct {
 	statelog.Envelope
 	Node    string
 	Readmit bool
-	By      string `json:"by"`
+	By      string               `json:"by"`
+	Stands  *statelog.PeerStands `json:"stands,omitempty"`
 }
 
 // encodeControlGate is the control domain's own eviction record.
@@ -339,7 +341,7 @@ func (controlDomain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	if err := json.Unmarshal(payload, &gate); err != nil {
 		return statelog.NodeGate{}, err
 	}
-	return statelog.NodeGate{By: "control", Evicts: !gate.Readmit}, nil
+	return statelog.NodeGate{By: "control", Evicts: !gate.Readmit, Stands: gate.Stands}, nil
 }
 
 // Generations and SetEvictions are the half a reanchor asks for.
@@ -1260,6 +1262,10 @@ func TestTheSuiteCatchesADomainThatMisnamesItsNodeGate(t *testing.T) {
 			mutate: func(c *statelogtest.Candidate) { c.Domain = unprobed{controlBase{}} },
 			names:  "cannot read its node gates off its log",
 		},
+		"a domain that reads its eviction without where that has its node": {
+			mutate: func(c *statelogtest.Candidate) { c.Domain = placeDropped{} },
+			names:  "once that place holds a key a later build added",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1288,6 +1294,16 @@ func (unprobed) NodeGate(env statelog.Envelope) bool     { return env.Kind == co
 type evictionNotANodeGate struct{ controlDomain }
 
 func (evictionNotANodeGate) NodeGate(statelog.Envelope) bool { return false }
+
+// placeDropped reads its eviction without where it has its node, so whoever goes by the record goes past that node
+// whatever its row says.
+type placeDropped struct{ controlDomain }
+
+func (d placeDropped) Evicts(payload []byte) (statelog.NodeGate, error) {
+	gate, err := d.controlDomain.Evicts(payload)
+	gate.Stands = nil
+	return gate, err
+}
 
 // nodeGateWithoutGate names its eviction a node gate and says it installs no
 // apply gate, so a build that cannot decode it would defer it.

@@ -4,14 +4,12 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // KindName is an integration as its vendor names itself, for a sentence a
-// person reads: Atlassian for the account Jira and Confluence share.
+// person reads.
 func KindName(kind integration.Kind) string {
-	if kind == integration.KindAtlassian {
-		return "Atlassian"
-	}
 	if lanes := LanesOf(kind); len(lanes) == 1 {
 		return LaneName(lanes[0])
 	}
@@ -35,4 +33,13 @@ func LaneNameIn(c *config.Company, lane Lane) string {
 		return LaneName(lane)
 	}
 	return KindNameIn(c, integration.Kind(lane))
+}
+
+// KindNamesIn is each of kinds by its name ([KindNameIn]), for a sentence that lists them.
+func KindNamesIn(c *config.Company, kinds []string) []words.Said {
+	names := make([]words.Said, len(kinds))
+	for i, kind := range kinds {
+		names[i] = words.Said(KindNameIn(c, integration.Kind(kind)))
+	}
+	return names
 }

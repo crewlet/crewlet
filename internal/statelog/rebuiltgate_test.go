@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
@@ -25,9 +27,12 @@ func (fencedProbe) EvictionSubject(node string) statelog.Subject {
 }
 
 func (fencedProbe) Evicts(payload []byte) (statelog.NodeGate, error) {
-	var record struct{ Body string }
+	var record struct {
+		Body   string
+		Stands *statelog.PeerStands
+	}
 	err := json.Unmarshal(payload, &record)
-	return statelog.NodeGate{By: "ops", Evicts: record.Body == "evict"}, err
+	return statelog.NodeGate{By: "ops", Evicts: record.Body == "evict", Stands: record.Stands}, err
 }
 
 // newOp is an operation id minted ago before now.
@@ -358,4 +363,38 @@ func TestAnotherNodesCopyOfAGateOnALogBuiltAgain(t *testing.T) {
 	if refusal.CopyWriter != "node-c" || refusal.RetryAfter == 0 || !refusal.Landed() {
 		t.Errorf("the refusal is %+v, want node-c's copy and when to come back", refusal)
 	}
+}
+
+// THE SAME EVICTION ASKED AGAIN ANSWERS WHAT IT DID beside a row that can't be read, which shows nothing against it, whether or not the
+// record names where the node stood. A register that doesn't answer is still an error where there is a place to hold the row to.
+//
+// Mutations: fail the repeat over that row; read the row though the record names no place; pass over a register that doesn't answer.
+func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
+	t.Parallel()
+	h := leftBehind(t)
+	at := statelog.PeerStands{Generation: 7, Seq: 9}
+	reads := func(err error) {
+		h.peers = func(context.Context, string) (statelog.PeerStands, error) { return at, err }
+	}
+	unread, silent := fmt.Errorf("the row: %w", coord.ErrPositionsUnreadable), errors.New("the register doesn't answer")
+
+	named := newOp(0, "evict-b")
+	reads(nil)
+	res, err := h.evicts("node-b", named)
+	stands(t, "the eviction of a node whose row reads", res, err, 1)
+	reads(unread)
+	res, err = h.evicts("node-b", named)
+	stands(t, "the same one, its row gone bad", res, err, 1)
+	reads(silent)
+	if _, err = h.evicts("node-b", named); !errors.Is(err, silent) {
+		t.Errorf("beside a register that doesn't answer the same one = %v, want that it says so", err)
+	}
+
+	unnamed := newOp(0, "evict-c")
+	reads(unread)
+	res, err = h.evicts("node-c", unnamed)
+	stands(t, "the eviction of a node whose row can't be read", res, err, 2)
+	reads(silent)
+	res, err = h.evicts("node-c", unnamed)
+	stands(t, "the same one, which has no place to hold a row to", res, err, 2)
 }

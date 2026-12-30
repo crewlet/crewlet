@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -85,6 +86,8 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
 			"member c holds messages the leader doesn't"},
+		"this one whole, and taken for short": {held("a", 266, 1, 266), leader(held("b", 197, 70, 266)), held("c", 197, 70, 266), 0,
+			"no member that holds more"},
 		"another refill on": {with(short, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0,
 			"leaving or joining"},
 		"a member on its way in": {with(short, func(c *streamCopy) { c.moving = true }), whole, held("c", 266, 1, 266), 0,
@@ -431,7 +434,15 @@ type noStreams struct {
 	err error
 }
 
-func (n noStreams) Stream(context.Context, string) (jetstream.Stream, error) { return nil, n.err }
+func (noStreams) API() (jsapi.API, error) { return jsapi.Embedded(), nil }
+
+func (noStreams) Options() jetstream.JetStreamOptions {
+	return jetstream.JetStreamOptions{DefaultTimeout: jsapi.RequestTerm}
+}
+
+func (n noStreams) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
+	return nil, n.err
+}
 
 // THE MEMBER THAT BOTH ALARMS NAME IS ONE THE OTHERS CAN DO WITHOUT, by the very comparison that
 // a stop of it asks for: named otherwise, the restart is refused, and nothing heals the stream.

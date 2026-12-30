@@ -655,7 +655,7 @@ func TestAStatelessNodesPartyRegistryReadsTheDirectory(t *testing.T) {
 		if reg := agent.Registry(); reg != nil {
 			s := reg.Standing()
 			return fmt.Sprintf("consulted=%v unread=%v withheld=%v",
-				s.Consulted(), s.Unread(), s.Withheld())
+				s.Consulted(), s.Equal(notify.Unread()), s.Withheld())
 		}
 		return "no registry"
 	}

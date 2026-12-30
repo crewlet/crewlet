@@ -205,9 +205,11 @@ with one fewer document. There are two more ways not to cover an assignment.
   own schedule. A node that joined minutes ago holds every document and can find
   none. It answers its range and says so, and the coordinator counts its buckets
   missing rather than merging an almost-empty answer under complete coverage. It
-  clears when that node finishes its first lap. It applies to the asking node
-  too: a freshly booted node reports its own range missing on the search that
-  finds it so, and gives that range to its peers for the half minute after.
+  clears when that node finishes its first lap over what the search reads:
+  neither the pages nor the work items wait for the other's. It applies to the
+  asking node too: a freshly booted node reports its own range missing on the
+  search that finds it so, and gives that range to its peers for the half minute
+  after.
 - **Copy out of service.** A node whose copy is out of service for what the
   search reads (the tracker for a work-item search, the knowledge base for a
   knowledge search) is wrong rather than behind (its applier stopped, its rows
@@ -243,8 +245,8 @@ The two search alarms are kept apart because they cost different things:
 | `search_slow` | The searches this node coordinated (a seat's `search_knowledge` or `search_work_items`, a person's) are over their one-second p95 target. | Nothing yet. The corpus has outgrown what one node's share can scan in the budget. |
 
 Each search is timed in `crewlet.tracker.search.scan.duration` by the node
-that coordinated the scan, whichever node's request asked. A Confluence
-knowledge base is searched by the wiki and not timed.
+that coordinated the scan, whichever node's request asked. A
+connected wiki does its own searching and is not timed.
 
 **The asking data node never needs the broker for what it can scan itself.** It
 scans its own range directly. When it has given itself no range (its last search

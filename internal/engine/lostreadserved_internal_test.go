@@ -88,10 +88,10 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 	return out
 }
 
-// readEarlier has the stopped node have read domain's log up to the same record, but by than it did: in its own database,
-// in its snapshots' manifests, and in the register that runs, where the restore left it no row. The log lacks that record,
-// so nothing else says when it was written.
-func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domain, by time.Duration) {
+// keptEarlier has the stopped node have read domain's log up to the same record, but by than it did, in what it keeps
+// itself: its own database, whose word it returns, and its snapshots' manifests. The log lacks that record, so nothing
+// there says when it was written.
+func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
 	db, err := store.OpenNode(ctx, n.node.Store.Path, storeOptions(&n.node, 0))
@@ -108,15 +108,25 @@ func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domai
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
+	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
+		if statelog.SameRecord(at.Holds.StoredAt, read) {
+			at.Holds.StoredAt = own.Stood.StoredAt
+		}
+	})
+	return own
+}
+
+// manifestsSay has the manifests of the stopped node's snapshots say of domain's log what change makes of it.
+func (n *lostRead) manifestsSay(t *testing.T, domain statelog.Domain, change func(at *statelog.DomainPosition)) {
+	t.Helper()
 	for _, file := range n.manifests(t) {
 		m, err := statelog.ReadManifest(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at := m.Domains[domain.Name()]; statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
-			m.Domains[domain.Name()] = at
-		}
+		at := m.Domains[domain.Name()]
+		change(&at)
+		m.Domains[domain.Name()] = at
 		body, err := json.Marshal(m)
 		if err == nil {
 			err = os.WriteFile(file, body, 0o600)
@@ -125,6 +135,12 @@ func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domai
 			t.Fatal(err)
 		}
 	}
+}
+
+// readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row.
+func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domain, by time.Duration) {
+	t.Helper()
+	ctx, own := t.Context(), n.keptEarlier(t, domain, by)
 	if err := runs.backends.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: n.node.Node.ID, At: own.Stood.StoredAt,
 		Domains: map[string]coord.DomainPosition{domain.Name(): {StreamCreatedAt: own.Stood.StreamCreatedAt,
 			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt,
@@ -204,8 +220,10 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	ask.Discard = true
 	plan, err := e.Reanchor(t.Context(), ask)
-	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil {
-		t.Fatalf("the answer = %+v (%v), want case %s in generation %d", plan, err, statelog.ReanchorServed, before.Generation)
+	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil ||
+		plan.ReadBefore.String() != lost.Read.String() {
+		t.Fatalf("the answer = %+v (%v), want case %s in generation %d, naming %s", plan, err, statelog.ReanchorServed,
+			before.Generation, lost.Read)
 	}
 	if again := running.runner.LostRead(); again != nil {
 		t.Fatalf("answered, it asks %+v", again)
@@ -422,6 +440,154 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 	servesEveryLog(t, "the node, started again,", b)
 }
 
+// A NODE WITH AN EMPTY DISK WHOSE OWN ROW CAN'T BE READ COSTS A HEALTHY FLEET NOTHING. It takes a snapshot of the others and asks
+// nothing where a trim removed what the logs began with. On logs that are whole it reads them from the start and asks about each:
+// every answer is a command of its own that opens no generation, so the other two serve on from the rows they had. Evicting
+// the node and taking it back answers none, since nobody can say whether it read on after that.
+//
+// Mutations: come to a case that opens a generation; say nothing of the other logs.
+func TestAnEmptyNodeWhoseRowCantBeReadGoesOnBesideTheOthers(t *testing.T) {
+	t.Parallel()
+	for name, trimmed := range map[string]bool{"on whole logs": false, "on a trimmed one": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := worklet.Domain{}.Name()
+			n := readsPastACopy(t)
+			third := *n
+			third.aged.Node.ID, third.aged.Store.Path = "node-third", filepath.Join(t.TempDir(), "third", "crewlet.db")
+			if err := os.CopyFS(filepath.Dir(third.aged.Store.Path), os.DirFS(filepath.Dir(n.aged.Store.Path))); err != nil {
+				t.Fatal(err)
+			}
+			n.together(t)
+			third.aged.Stream, third.aged.Coordination = n.aged.Stream, n.aged.Coordination
+
+			others := map[string]*Engine{}
+			for _, node := range []*config.Bootstrap{&n.aged, &third.aged} {
+				e, _ := bootPresent(t, node, n.cfg)
+				quietRetention(t, e)
+				others[node.Node.ID] = e
+			}
+			a := others[n.aged.Node.ID]
+			for id, e := range others {
+				waitUntil(t, 30*time.Second, id+" to admit seats", hydrated(t, e))
+			}
+			retitle(t, a, "op-healthy", "t-1", "written while the node was away")
+			if trimmed {
+				offersItsRows(t, a)
+				trimsTo(t, a.core.Load().log.fleet, a.core.Load().log.Domain(tracker), 3)
+			}
+			for id, e := range others {
+				servesEveryLog(t, id, e)
+			}
+			before := map[string]map[string]uint32{}
+			for id, e := range others {
+				before[id] = generations(e)
+			}
+
+			n.drops(t, true)
+			n.forgetsSnapshots(t)
+			SeedStore(t, &n.node)
+			b, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+				claimPresences(t, back.Coord, map[string][]string{n.node.Node.ID: {"data"}})
+				unreadRow(t, back, n.node.Node.ID, false)
+			})
+			b.startDataView(t.Context())
+			quietRetention(t, b)
+			asks := func() (streams []string) {
+				b.core.Load().log.publishPositions(t.Context())
+				for _, running := range b.core.Load().log.running() {
+					if running.runner.LostRead() != nil {
+						streams = append(streams, running.spec.Name)
+					}
+				}
+				return streams
+			}
+			for _, running := range b.core.Load().log.running() {
+				waitUntil(t, 30*time.Second, "the node to read "+running.spec.Name+" to its end", running.runner.Drained)
+			}
+			open := asks()
+			t.Logf("of %d logs the node asks about %d: %v", len(b.core.Load().log.running()), len(open), open)
+			if trimmed != (len(open) == 0) {
+				t.Fatalf("the node asks about %v, want none: %v", open, trimmed)
+			}
+
+			if !trimmed {
+				gate := a.NodeGate()
+				res, err := gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, OpID: statelog.NewOpID(time.Now(), "out"), By: gateOperator, Force: true})
+				if err != nil || !res.Complete() {
+					t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+				}
+				waitUntil(t, 30*time.Second, "the others to take the node back", func() bool {
+					b.core.Load().log.publishPositions(t.Context())
+					res, err = gate.Readmit(t.Context(), GateRequest{Node: n.node.Node.ID, OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator})
+					return err == nil && res.Complete()
+				})
+				for _, running := range b.core.Load().log.running() {
+					waitApplied(t, running)
+				}
+				if again := asks(); !slices.Equal(again, open) {
+					t.Fatalf("evicted and taken back the node asks about %v, want %v as before", again, open)
+				}
+			}
+			for _, stream := range open {
+				running := b.runningOf(domainOn(t, stream))
+				waitUntil(t, 30*time.Second, "the question to name who serves "+stream, func() bool {
+					b.core.Load().log.publishPositions(t.Context())
+					lost := running.runner.LostRead()
+					return lost != nil && len(lost.ServedBy) == len(others)
+				})
+				refusal := running.runner.StreamIdentity()
+				for _, want := range []string{"serve the log as it is", "opens no new generation", "Each log that this node asks about takes an answer of its own"} {
+					if refusal == nil || !strings.Contains(refusal.Error(), want) {
+						t.Errorf("the refusal of %s says %v, want %q in it", stream, refusal, want)
+					}
+				}
+				view, err := b.ReanchorStatus(t.Context(), stream)
+				if err != nil || view.Case != statelog.ReanchorServed {
+					t.Fatalf("the status of %s says %+v (%v), want case %s", stream, view, err, statelog.ReanchorServed)
+				}
+				ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+				if _, err = b.Reanchor(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "serve the log as it is") {
+					t.Fatalf("with no flag the reanchor of %s says %v, want who serves it", stream, err)
+				}
+				ask.Discard = true
+				if plan, err := b.Reanchor(t.Context(), ask); err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != 0 {
+					t.Fatalf("the answer on %s = %+v (%v), want case %s and no new generation", stream, plan, err, statelog.ReanchorServed)
+				}
+			}
+			servesEveryLog(t, "the node", b)
+			retitle(t, b, "op-back", "t-1", "written by the node that came back")
+			for id, e := range others {
+				waitApplied(t, e.core.Load().log.Domain(tracker))
+				servesEveryLog(t, id, e)
+				if now := generations(e); !maps.Equal(now, before[id]) {
+					t.Errorf("%s stands in %v, want %v as before", id, now, before[id])
+				}
+				if title := taskState(t, e, "t-1").title; title != "written by the node that came back" {
+					t.Errorf("%s reads %q, want what the node that came back wrote", id, title)
+				}
+			}
+
+			stopNode(b, back)
+			b, _ = bootPresent(t, &n.node, n.cfg)
+			asksNothing(t, b)
+			servesEveryLog(t, "the node, started again,", b)
+		})
+	}
+}
+
+// domainOn is the domain whose log stream is.
+func domainOn(t *testing.T, stream string) statelog.Domain {
+	t.Helper()
+	for _, domain := range registeredDomains() {
+		if domain.Stream().Name == stream {
+			return domain
+		}
+	}
+	t.Fatalf("no domain's log is %s", stream)
+	return nil
+}
+
 // ONE NODE CHOSEN FOR A WHOLE RESTORE stays the one that goes on: the other takes its snapshot, asks about a log that the
 // chosen one had nothing to re-anchor on, and one answer there leaves the chosen one serving.
 //
@@ -491,7 +657,7 @@ email:
 				t.Logf("email %d: %v", i, last)
 			}
 		}()
-		waitUntil(t, 20*time.Second, "an email to be accepted", func() bool {
+		waitUntil(t, emailsWithin, "an email to be accepted", func() bool {
 			var s email.Standing
 			s, last = emailBook(t, e).Take(t.Context(), mail)
 			return last == nil && s.State == email.StateAccepted
@@ -524,6 +690,11 @@ email:
 	quietRetention(t, a)
 	servesEveryLog(t, "the other node", a)
 	n.drops(t, false)
+	// SOMEBODY HAS LIFTED THE STOP OF THIS LOSS BEFORE, or the second look of either node stops email itself, five seconds
+	// after its first, and where the questions about the other logs take longer the answer finds that one.
+	if err := tellEmailLoss(t.Context(), a.backends.Fleet, coord.EmailLoss{Upto: time.Now(), Stopped: true}); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	stands := func() coord.EmailStop {
@@ -602,6 +773,230 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node, started again,", b)
+}
+
+// WHAT A NODE GAVE UP OF ONE LOG ANSWERS FOR NO OTHER AS IT STARTS, wherever that one stands in the list. Both its databases
+// are gone and its row can't be read, so nobody can say what it had read, but of the one log that a snapshot of its names: what
+// that lost was given up with the node's eviction. It asks about every other log that holds a record. The one it gives up is
+// THE FIRST IN THE LIST, so that all the others are judged after it.
+//
+// Mutation: have what a log gives up count for the logs after it.
+func TestWhatOneLogGivesUpAtAStartAnswersNoOther(t *testing.T) {
+	t.Parallel()
+	gone := registeredDomains()[0]
+	n := readsPastACopy(t)
+	n.brokerBack(t)
+	n.together(t)
+	n.manifestsSay(t, gone, func(at *statelog.DomainPosition) { at.Holds.StoredAt = at.Holds.StoredAt.Add(-time.Minute) })
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() || len(res.Domains) < 2 {
+		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	}
+
+	n.drops(t, true)
+	SeedStore(t, &n.node)
+	b, _ := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+		claimPresences(t, back.Coord, map[string][]string{n.node.Node.ID: {"data"}})
+		unreadRow(t, back, n.node.Node.ID, false)
+	})
+	s := b.core.Load().log
+	for _, d := range res.Domains {
+		running := s.Domain(d.Domain)
+		lost := running.runner.LostRead()
+		if d.Domain == gone.Name() {
+			if own := s.ownRead(running.spec.Name); lost != nil || own.GivenUp.Seq == 0 {
+				t.Errorf("the node asks about %+v on %s, and gave up %+v, want what its snapshot names given up", lost, d.Domain, own.GivenUp)
+			}
+			continue
+		}
+		if lost == nil || lost.Unread == "" || lost.By != statelog.WitnessRegister {
+			t.Errorf("the node asks about %+v on %s, want the question over its row: nobody can say what it had read there", lost, d.Domain)
+		}
+	}
+}
+
+// evictedAt is when the log took e's eviction of node, forced, which every log holds.
+func evictedAt(t *testing.T, e *Engine, node, op string, on statelog.Domain) time.Time {
+	t.Helper()
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: node, Force: true,
+		OpID: statelog.NewOpID(time.Now(), op), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction of %s = %+v (%v), want every log to hold it", node, res, err)
+	}
+	i := slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Domain == on.Name() })
+	_, _, at, held, err := e.core.Load().log.Domain(on.Name()).log.At(t.Context(), res.Domains[i].Position.Seq)
+	if err != nil || !held {
+		t.Fatalf("the eviction of %s at %s can't be read: %v, %v", node, res.Domains[i].Position, held, err)
+	}
+	return at
+}
+
+// readsJustBefore has the stopped node have read domain's log so shortly before the instant at that an eviction then doesn't
+// give it up, by a millisecond.
+func (n *lostRead) readsJustBefore(t *testing.T, domain statelog.Domain, at time.Time) {
+	t.Helper()
+	read := n.keptEarlier(t, domain, 0).Stood.StoredAt
+	n.keptEarlier(t, domain, read.Sub(at.Add(time.Millisecond-statelog.EvictionRoom))) //fixedwait:stated instants of the model's clock
+}
+
+// asksEvicted waits until node, e, asks about domain's log as one that stands evicted, and answers with its refusal.
+func asksEvicted(t *testing.T, e *Engine, node string, domain statelog.Domain, servedBy ...string) string {
+	t.Helper()
+	runner := e.core.Load().log.Domain(domain.Name()).runner
+	waitUntil(t, 20*time.Second, "the node to ask as an evicted one", func() bool {
+		e.core.Load().log.publishPositions(t.Context())
+		lost := runner.LostRead()
+		return lost != nil && lost.Evicted == node && slices.Equal(lost.ServedBy, servedBy)
+	})
+	return runner.StreamIdentity().Error()
+}
+
+// AN EVICTION THAT CAME WITHIN TEN SECONDS of what the node had read doesn't give that up, so the node asks on once it has
+// the rows of one that serves the log, in the same generation. ITS OWN ANSWER WORKS THERE as on any node, since that opens
+// no generation, and so does another eviction. Readmitted, it is told all that a node that counts is told.
+//
+// Mutations: refuse its answer for the eviction; have the second one not answer either; tell it to put a database back;
+// have the eviction stand once it is undone.
+func TestAnEvictionTooSoonAfterAReadIsStillAskedAbout(t *testing.T) {
+	t.Parallel()
+	identity := iamdomain.Domain{}
+	for name, tc := range map[string]struct{ evicts, readmits bool }{
+		"evicted once more": {evicts: true}, "answered on it": {}, "readmitted before that": {readmits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n, a, _ := oneChosen(t)
+			node := n.node.Node.ID
+			n.readsJustBefore(t, identity, evictedAt(t, a, node, "first", identity))
+			offersItsRows(t, a)
+			b, back := bootPresent(t, &n.node, n.cfg)
+			quietRetention(t, b)
+			takesTheRowsOf(t, b, a)
+			const first, whole = "readmit this node first", "put it back and re-anchor there"
+			said := asksEvicted(t, b, node, identity, n.aged.Node.ID)
+			if !strings.Contains(said, "`-discard`") || !strings.Contains(said, first) || strings.Contains(said, whole) {
+				t.Fatalf("it is refused with %q, want its own answer, and a readmission before an older database", said)
+			}
+			readmit := func() {
+				t.Helper()
+				if res, err := a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: node,
+					OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator}); err != nil || !res.Complete() {
+					t.Fatalf("the readmission = %+v (%v), want every log to hold it", res, err)
+				}
+			}
+			runner := b.core.Load().log.Domain(identity.Name()).runner
+			if tc.readmits {
+				readmit()
+				waitUntil(t, 20*time.Second, "it to ask as one that counts", func() bool {
+					b.core.Load().log.publishPositions(t.Context())
+					lost := runner.LostRead()
+					return lost != nil && lost.Evicted == "" && len(lost.ServedBy) > 0
+				})
+				if said = runner.StreamIdentity().Error(); strings.Contains(said, first) || !strings.Contains(said, whole) {
+					t.Fatalf("readmitted, it is refused with %q, want the whole way", said)
+				}
+			}
+			view, err := b.ReanchorStatus(t.Context(), identity.Stream().Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: identity.Stream().Name, By: reanchorOperator,
+				Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+			if told, _ := statelog.Tell(err); !strings.Contains(told, "serves the log as it is") ||
+				strings.Contains(told, first) == tc.readmits || strings.Contains(told, whole) != tc.readmits {
+				t.Fatalf("with no flag its reanchor says %q (%v), want what the refusal says", told, err)
+			}
+			if tc.evicts {
+				evictedAt(t, a, node, "second", identity)
+			} else if done, err := answersWith(t, b, identity.Stream().Name, false); err != nil || done.Case != statelog.ReanchorServed {
+				t.Fatalf("its own answer = %+v (%v), want case %s", done, err, statelog.ReanchorServed)
+			}
+			waitUntil(t, 20*time.Second, "the question to end", func() bool {
+				b.core.Load().log.publishPositions(t.Context())
+				return runner.LostRead() == nil
+			})
+			if !tc.readmits {
+				readmit()
+			}
+			servesEveryLog(t, "the node, taken back,", b)
+			stopNode(b, back)
+			b, _ = bootPresent(t, &n.node, n.cfg)
+			asksNothing(t, b)
+			servesEveryLog(t, "the node, started again,", b)
+		})
+	}
+}
+
+// WHILE NOBODY SERVES THE LOG an evicted node's own answer would open a generation, which it is refused. The refusal names
+// what works instead, as printed: another eviction, or a readmission, after which it asks as a node that counts.
+//
+// Mutations: name its own answer; have the second eviction not answer either; have the eviction stand once it is undone.
+func TestAnEvictedNodeBesideOneThatAsksIsEvictedOnceMore(t *testing.T) {
+	t.Parallel()
+	identity := iamdomain.Domain{}
+	for name, evicts := range map[string]bool{"evicted once more": true, "readmitted": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := readsPastACopy(t, "read-before-the-restore")
+			n.brokerBack(t)
+			n.together(t)
+			n.keptEarlier(t, worklet.Domain{}, time.Hour) // which the first eviction gives up
+			away := *n
+			away.node = n.twin(t)
+			node := away.node.Node.ID
+			n.drops(t, false)
+			n.removes(t, store.ReplicatedPath(away.node.Store.Path, away.node.Store.ReplicatedPath))
+			a, _ := bootPresent(t, &n.node, n.cfg)
+			quietRetention(t, a)
+			away.readsJustBefore(t, identity, evictedAt(t, a, node, "first", identity))
+			b, back := bootPresent(t, &away.node, n.cfg)
+			quietRetention(t, b)
+			said := asksEvicted(t, b, node, identity)
+			if done, err := answersWith(t, b, identity.Stream().Name, true); err == nil {
+				t.Fatalf("evicted, it goes on in a generation of its own: %+v", done)
+			}
+			asks := func() *statelog.LostRead {
+				b.core.Load().log.publishPositions(t.Context())
+				return b.core.Load().log.Domain(identity.Name()).runner.LostRead()
+			}
+			verb := map[bool]string{true: "evict", false: "readmit"}[evicts]
+			named := regexp.MustCompile("`crewlet retention " + verb + " (\\S+) -confirm (\\S+?)( -force)?`").FindStringSubmatch(said)
+			if named == nil || named[1] != named[2] || (named[3] != "") != evicts {
+				t.Fatalf("it is refused with %q, want the command to %s it", said, verb)
+			}
+			if !evicts {
+				if res, err := a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: named[1],
+					OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator}); err != nil || !res.Complete() {
+					t.Fatalf("the readmission = %+v (%v), want every log to hold it", res, err)
+				}
+				waitUntil(t, 20*time.Second, "it to ask as one that counts", func() bool {
+					lost := asks()
+					return lost != nil && lost.Evicted == ""
+				})
+				return
+			}
+			evictedAt(t, a, named[1], "second", identity)
+			waitUntil(t, 20*time.Second, "the question to end", func() bool { return asks() == nil })
+			stopNode(b, back)
+			b, _ = bootPresent(t, &away.node, n.cfg)
+			asksNothing(t, b)
+		})
+	}
+}
+
+// twin is another node with everything this one has on its disk, which had read as far.
+func (n *lostRead) twin(t *testing.T) config.Bootstrap {
+	t.Helper()
+	other := n.node
+	other.Node.ID, other.Store.Path = "node-other", filepath.Join(t.TempDir(), "other", "crewlet.db")
+	if err := os.CopyFS(filepath.Dir(other.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
+		t.Fatal(err)
+	}
+	return other
 }
 
 // givesUpWhatIsGone holds the answer of an eviction of node, asked of e, to node's row: on each log that lacks the record
@@ -728,7 +1123,7 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 // generation that is open, or in a later one, is named, and so is what it had read of a log that nobody re-anchored.
 //
 // Mutations: name what stood in an earlier generation; pass over what stood in this one; judge by this node's rows alone;
-// name what was read of the log before this one.
+// name what was read of the log before this one; pass over what a row said that can't be read since.
 func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 	t.Parallel()
 	n, a, _ := oneChosen(t)
@@ -776,6 +1171,14 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
 			t.Errorf("what it had read %s: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
 		}
+		// THE SAME ONCE THAT ROW CAN'T BE READ, by what it last said.
+		if _, err := s.readRegister(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		unreadRow(t, a.backends, "node-gone", false)
+		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
+			t.Errorf("what it had read %s, by a row gone bad since: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
+		}
 	}
 	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
 	b, _ := bootPresent(t, &n.node, n.cfg)
@@ -784,7 +1187,7 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 		bs.publishPositions(t.Context())
 		return errors.Is(bs.Domain(worklet.Domain{}.Name()).runner.StreamIdentity(), statelog.ErrGenerationPassed)
 	})
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,30 +1223,42 @@ func losesOnceDown(t *testing.T, e *Engine, node string) (coord.RemovalLoss, []w
 // WHAT A NODE READ AFTER IT WAS EVICTED NOBODY GAVE UP: it was taken back since, or read on as an evicted node does. So it
 // asks about that, and about what nobody can name.
 //
-// Mutations: take any eviction for the decision; take another node's.
+// Mutations: take any eviction for the decision; take another node's; have one stand that was undone.
 func TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt(t *testing.T) {
 	t.Parallel()
 	n := beforeACopy(t)
 	e, _ := bootNode(t, &n.node, n.cfg)
 	s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
-	gives := func(lost statelog.LostRead) bool {
+	judged := func(lost statelog.LostRead) (gone, stands bool) {
 		t.Helper()
-		gone, err := s.gaveUpByEviction(t.Context(), tracker.domain, tracker.log, &lost)
+		gone, stands, err := s.gaveUpByEviction(t.Context(), tracker.domain, tracker.log, &lost)
 		if err != nil {
 			t.Fatal(err)
 		}
+		return gone, stands
+	}
+	gives := func(lost statelog.LostRead) bool {
+		t.Helper()
+		gone, _ := judged(lost)
 		return gone
 	}
 	before := statelog.LostRead{Read: statelog.HeldRecord{Seq: 9, StoredAt: time.Now().Add(-time.Hour)}}
 	after := statelog.LostRead{Read: statelog.HeldRecord{Seq: 9, StoredAt: time.Now().Add(time.Hour)}}
 	appendEviction(t, tracker, "op-evict-other", "node-other")
-	if waitApplied(t, tracker); gives(before) {
-		t.Fatal("another node's eviction gives up what this one had read")
+	waitApplied(t, tracker)
+	if gone, stands := judged(before); gone || stands {
+		t.Fatalf("another node's eviction gives up what this one had read: %v, and has it stand evicted: %v", gone, stands)
 	}
 	appendEviction(t, tracker, "op-evict", n.node.Node.ID)
 	waitApplied(t, tracker)
+	if gone, stands := judged(after); gone || !stands {
+		t.Fatalf("evicted, it gives up what it read since: %v, and it stands evicted: %v; want the second alone", gone, stands)
+	}
 	appendReadmission(t, tracker, "op-back", n.node.Node.ID)
 	waitApplied(t, tracker)
+	if _, stands := judged(after); stands {
+		t.Fatal("taken back, it still stands evicted")
+	}
 	if !gives(before) || gives(after) || gives(statelog.LostRead{Unread: "unexpected end"}) || gives(statelog.LostRead{}) {
 		t.Fatalf("it gives up what was read before: %v, after: %v, what can't be named: %v and %v; want the first alone",
 			gives(before), gives(after), gives(statelog.LostRead{Unread: "unexpected end"}), gives(statelog.LostRead{}))
@@ -1491,6 +1906,7 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 	repeatedOpensNothing(t, b, running, after.LastSeq)
 	goesOn()
 	retitle(t, a, "op-goes-on", "t-1", "written on by the other node")
+	waitApplied(t, running) // from the log's first record on, which it reads once more
 	retitle(t, b, "op-goes-on-here", "t-1", "written on by the node that answered")
 	servesEveryLog(t, "the node that answered", b)
 }
@@ -1620,7 +2036,8 @@ func offersItsRows(t *testing.T, e *Engine) {
 	})
 }
 
-// takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers.
+// takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers, AND A BEAT HAS HELD
+// THEM to what b had read: until then a question from before still stands ([stateLog.judgesReadAgain]).
 func takesTheRowsOf(t *testing.T, b, a *Engine) {
 	t.Helper()
 	s, bs, want := a.core.Load().log, b.core.Load().log, generations(a)
@@ -1630,7 +2047,8 @@ func takesTheRowsOf(t *testing.T, b, a *Engine) {
 		bs.rejoinMu.Unlock()
 		s.publishPositions(t.Context())
 		bs.publishPositions(t.Context())
-		return maps.Equal(generations(b), want)
+		return maps.Equal(generations(b), want) &&
+			!slices.ContainsFunc(bs.running(), func(running *runningLog) bool { return running.unjudged.Load() })
 	})
 }
 
@@ -1729,6 +2147,8 @@ func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
 	asks := func() *statelog.LostRead {
 		t.Helper()
+		s.publishing.Lock() // as a beat does, which judges too
+		defer s.publishing.Unlock()
 		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
 			t.Fatal(err)
 		}
@@ -1805,23 +2225,29 @@ func TestAManifestSaysHowFarItsRowsHoldTheLog(t *testing.T) {
 // TWO NODES THAT BOTH ASK, each of which could evict the other: A NODE THAT RUNS is refused as a healthy node refuses it, and
 // forced, the first eviction on the log decides. The other's applies nowhere, its answer says so, and it opens no
 // generation: it takes the rows of the one that went on, once it is told of its eviction, as one does that was only cut off.
+// Those are of a newer generation, which ends its question though its eviction doesn't answer it.
 //
 // Mutations: evict one that runs without being told to; answer the second eviction by its append alone; let the evicted
-// node re-anchor; ask it again about what the eviction gave up.
+// node re-anchor; ask it again about what the eviction gave up; ask on over rows of a newer generation.
 func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 	t.Parallel()
-	for name, cutOff := range map[string]bool{"both run": false, "one is cut off": true} {
+	for name, tc := range map[string]struct{ cutOff, later bool }{
+		"both run":       {},
+		"one is cut off": {cutOff: true},
+		"both run, and one reads on after its eviction": {later: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			identity := iamdomain.Domain{}
 			n := readsPastACopy(t, "read-before-the-restore")
 			n.brokerBack(t)
 			n.together(t)
-			other := n.node // which had read as far
-			other.Node.ID, other.Store.Path = "node-other", filepath.Join(t.TempDir(), "other", "crewlet.db")
-			if err := os.CopyFS(filepath.Dir(other.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
-				t.Fatal(err)
+			if tc.later {
+				for _, lacks := range []statelog.Domain{worklet.Domain{}, identity} {
+					n.keptEarlier(t, lacks, -time.Hour)
+				}
 			}
+			other := n.twin(t)
 			n.drops(t, false)
 			n.removes(t, store.ReplicatedPath(other.Store.Path, other.Store.ReplicatedPath))
 			a, _ := bootPresent(t, &n.node, n.cfg)
@@ -1842,16 +2268,23 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			if _, err := evicts(a, other.Node.ID, false); !errors.As(err, &runs) {
 				t.Fatalf("the eviction of a node that runs = %v, want it refused", err)
 			}
-			if cutOff {
+			if tc.cutOff {
 				leaves(t, back, other.Node.ID)
 				stopNode(b, back)
 			}
-			res, err := evicts(a, other.Node.ID, !cutOff)
+			res, err := evicts(a, other.Node.ID, !tc.cutOff)
 			if err != nil || !res.Complete() {
 				t.Fatalf("the first eviction = %+v (%v), want every log to hold it", res, err)
 			}
 			givesUpWhatIsGone(t, a, other.Node.ID, res)
-			if !cutOff {
+			if tc.later {
+				waitUntil(t, 20*time.Second, "the evicted node to ask on", func() bool {
+					b.core.Load().log.publishPositions(t.Context())
+					lost := b.core.Load().log.Domain(identity.Name()).runner.LostRead()
+					return lost != nil && lost.Evicted == other.Node.ID
+				})
+			}
+			if !tc.cutOff {
 				second, err := evicts(b, n.node.Node.ID, true)
 				if err != nil || second.Complete() {
 					t.Fatalf("the second eviction = %+v (%v), want it to apply nowhere", second, err)
@@ -1882,7 +2315,7 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			writesIdentity(t, a, "written-on")
 			offersItsRows(t, a)
 			stood := generations(a)
-			if cutOff {
+			if tc.cutOff {
 				b, _ = bootPresent(t, &other, n.cfg)
 				quietRetention(t, b)
 			}

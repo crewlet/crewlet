@@ -89,6 +89,7 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
     <LiveBlock
       kind="cloud"
       field="federation_key"
+      called="setup script"
       view={view}
       typed={{ identity_project: "acme-ids" }}
     />,
@@ -102,13 +103,14 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
     <LiveBlock
       kind="cloud"
       field="federation_key"
+      called="setup script"
       view={view}
       typed={{ identity_project: "Acme IDs" }}
       onRefused={onRefused}
     />,
   );
   await eventually(() =>
-    expect(screen.getByText("Fix the answer above to see the block")).toBeTruthy(),
+    expect(screen.getByText("Fix the answer above to see the setup script")).toBeTruthy(),
   );
   expect(screen.queryByText(/IDENTITY=/)).toBeNull();
   expect(onRefused).toHaveBeenLastCalledWith(
@@ -140,6 +142,7 @@ test("a redraw a gateway refused says who answered and names no field", async ()
     <LiveBlock
       kind="cloud"
       field="federation_key"
+      called="setup script"
       view={{ text: "IDENTITY=crewlet-acme-1a2b", language: "sh", live: true }}
       typed={{ identity_project: "acme-ids" }}
       onRefused={onRefused}
@@ -163,17 +166,18 @@ test("a module's text is listed empty and shown once its program wrote it", asyn
     <LiveBlock
       kind="cloud"
       field="authority"
+      called="public key"
       view={{ text: "", language: "sh", drawn_from: ["slug"], live: true }}
       typed={{ slug: "acme" }}
     />,
   );
-  expect(screen.getByText("Writing this block…")).toBeTruthy();
+  expect(screen.getByText("Writing the public key…")).toBeTruthy();
   await eventually(() => expect(document.body.textContent).toContain("trust acme"));
-  expect(screen.queryByText("Writing this block…")).toBeNull();
+  expect(screen.queryByText("Writing the public key…")).toBeNull();
 });
 
 // WHAT A MODULE'S PROGRAM WRITES waits for the program, which a node readies once. Mutation:
-// say that the block cannot be drawn.
+// say that it cannot be written.
 test("a block is asked for again until its program is ready", async () => {
   vi.useFakeTimers();
   let asked = 0;
@@ -189,13 +193,14 @@ test("a block is asked for again until its program is ready", async () => {
     <LiveBlock
       kind="cloud"
       field="federation_key"
+      called="setup script"
       view={{ text: "", language: "sh", live: true }}
       typed={{}}
     />,
   );
   await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(asked).toBe(1);
-  expect(screen.getByText("Writing this block…")).toBeTruthy();
+  expect(screen.getByText("Writing the setup script…")).toBeTruthy();
   await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(asked).toBe(2);
   expect(document.body.textContent).toContain("IDENTITY=acme");

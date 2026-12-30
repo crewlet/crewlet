@@ -70,31 +70,30 @@ func TestAClaimThatFailsPartWayGivesItsRecordBack(t *testing.T) {
 		fails  write
 		lands  bool
 		cancel bool
-		// ownerEpoch is the epoch the failed claimant's own next claim is
-		// granted; peerHeld says a peer is refused, because the failed
-		// call's tenure did commit.
-		ownerEpoch int64
-		peerHeld   bool
+		// minted says the failed call moved the counter, which the next
+		// claim is above; tenure that its tenure did commit, so a peer is
+		// refused and the owner's next claim renews it at its token.
+		minted, tenure bool
 	}{
 		// The claim landed and the caller gave up before its tenure's
 		// start was read back: the read fails on the dead context with no
 		// token minted, and the record is still this call's claiming one.
-		{name: "the caller gave up before the read-back", fails: theReadBack, cancel: true, ownerEpoch: 1},
-		{name: "the counter cannot be advanced", fails: theEpoch, ownerEpoch: 1},
+		{name: "the caller gave up before the read-back", fails: theReadBack, cancel: true},
+		{name: "the counter cannot be advanced", fails: theEpoch},
 		// The counter moved and nobody was told: that token is a gap, and
 		// the next tenure is fenced above it.
-		{name: "the counter moved and its answer was lost", fails: theEpoch, lands: true, ownerEpoch: 2},
+		{name: "the counter moved and its answer was lost", fails: theEpoch, lands: true, minted: true},
 		// The caller gave up mid-claim: the give-back is a teardown, which
 		// would do nothing on the dead context.
-		{name: "the caller gave up during the epoch step", fails: theEpoch, cancel: true, ownerEpoch: 1},
+		{name: "the caller gave up during the epoch step", fails: theEpoch, cancel: true},
 		// The claiming record landed and the claim was never told: only
 		// the call's own claim can say the record is its.
-		{name: "the claiming record landed unannounced", fails: theClaim, lands: true, ownerEpoch: 1},
-		{name: "the commit never landed", fails: theCommit, ownerEpoch: 2},
+		{name: "the claiming record landed unannounced", fails: theClaim, lands: true},
+		{name: "the commit never landed", fails: theCommit, minted: true},
 		// The commit landed and its answer was lost: a TENURE, which a
 		// give-back would hand to a peer while its owner may be acting on
 		// it. The owner's next claim renews it.
-		{name: "the commit landed unannounced", fails: theCommit, lands: true, ownerEpoch: 1, peerHeld: true},
+		{name: "the commit landed unannounced", fails: theCommit, lands: true, minted: true, tenure: true},
 	}
 	for _, tc := range cases {
 		for _, next := range []string{"the owner", "a peer"} {
@@ -159,6 +158,17 @@ func TestAClaimThatFailsPartWayGivesItsRecordBack(t *testing.T) {
 				if armed {
 					t.Fatal("the case's write was never attempted, so it tested nothing")
 				}
+				var counted resourceValue
+				record, err := s.counter.read.live(t.Context(), encodeResource(resource))
+				if err == nil {
+					err = json.Unmarshal(record.Value(), &counted)
+				}
+				if err != nil && !errors.Is(err, jetstream.ErrKeyNotFound) {
+					t.Fatalf("read the counter: %v", err)
+				}
+				if (counted.Epoch != 0) != tc.minted {
+					t.Fatalf("the failed claim left the counter at %d, want it moved: %v", counted.Epoch, tc.minted)
+				}
 
 				claimant := owner
 				if next == "a peer" {
@@ -171,19 +181,19 @@ func TestAClaimThatFailsPartWayGivesItsRecordBack(t *testing.T) {
 				case err != nil:
 					t.Fatalf("%s's claim straight after answered %v — the failed claim's record "+
 						"still holds the resource", next, err)
-				case next == "a peer" && tc.peerHeld:
+				case next == "a peer" && tc.tenure:
 					if lease != nil {
 						t.Fatalf("a peer took a tenure the failed call committed: %+v", *lease)
 					}
 				case lease == nil:
 					t.Fatalf("%s's claim straight after was refused — the failed claim's "+
 						"record still holds the resource", next)
-				case next == "the owner" && lease.Epoch != tc.ownerEpoch:
-					t.Fatalf("the owner's claim was granted at epoch %d, want %d", lease.Epoch,
-						tc.ownerEpoch)
-				case next == "a peer" && lease.Epoch != tc.ownerEpoch:
-					t.Fatalf("the peer's claim was granted at epoch %d, want %d", lease.Epoch,
-						tc.ownerEpoch)
+				case tc.tenure && lease.Epoch != counted.Epoch:
+					t.Fatalf("the owner's claim was granted at epoch %d, want its own tenure's %d", lease.Epoch,
+						counted.Epoch)
+				case !tc.tenure && lease.Epoch <= counted.Epoch:
+					t.Fatalf("%s's claim was granted at epoch %d, want one above the %d the failed one took",
+						next, lease.Epoch, counted.Epoch)
 				}
 			})
 		}

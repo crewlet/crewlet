@@ -17,29 +17,35 @@ const museShellsEvent = "crewlet.muse_shells"
 // the model in the run's context and its stream nowhere (measured on 1.4.25).
 const museShellEndedEvent = "crewlet.muse_shell_ended"
 
+// museSays parts a field of what a tool says in its session's record from the text that field
+// holds, in an awk pattern: JSON in a string, which 1.4.25 writes with a blank past each colon
+// and 1.5.5 with none (measured).
+const museSays = `\\": ?\\"`
+
 // museShellsJudge is the awk that reads a Muse Code session's records on stdin
 // (its lines from this run) and prints the shells that ended with it, measured
-// on 1.4.25: a shell's task names its command in task_stream_linked's
-// display.prompt_preview, and its output chunks (`exec-` chunk ids, under the
-// task's id) say background_running while it works, then a terminal_status;
-// "cancelled by runtime client" is the status Muse's own end leaves. A record of
-// any other end of one that ran in the background is passed on as it is read
-// ([museShellEndedEvent]). One line,
-// `{"payload_type":…,"stopped":N,"names":[…]}`, names the first max in the
-// order they started, each its preview's first line ([shellNamesAwk]) else
-// its task's id; none where no shell ended so.
+// on 1.4.25 and 1.5.5: a shell's task names its command in task_stream_linked's
+// display.prompt_preview, and its output chunks, `exec-<shell>-<chunk>`, say
+// background_running while it works, then a terminal_status; "cancelled by
+// runtime client" is what Muse's own end leaves. A SHELL IS ITS FIRST CHUNK'S
+// TASK: a look at it, or a stop of it, answers under a task of its own with the
+// shell's next chunk, and a sub-agent's result quotes its shells' in a record
+// that is no `output`. Any other end of one that ran in the background is passed
+// on as it is read ([museShellEndedEvent]). One line,
+// `{"payload_type":…,"stopped":N,"names":[…]}`, names the first max in the order
+// they started, each its preview's first line ([shellNamesAwk]) else its task's id.
 const museShellsJudge = shellNamesAwk + `function task(l) { if (match(l, /"task_id":"[^"\\]*"/)) return substr(l, RSTART + 11, RLENGTH - 12); return "" }
 /"kind":"task_stream_linked"/ {
 	id = task($0)
 	if (id != "" && match($0, /"prompt_preview":"([^"\\]|\\.)*"/)) name[id] = cut(substr($0, RSTART + 18, RLENGTH - 19))
 	next
 }
-/chunk_id\\": \\"exec-/ {
-	id = task($0); if (id == "") next
-	if (!(id in state)) order[++k] = id
-	if ($0 ~ /execution_state\\": \\"background_running/) state[id] = behind[id] = 1
-	else if ($0 ~ /terminal_reason\\": \\"cancelled by runtime client/) state[id] = 1
-	else if ($0 ~ /terminal_status\\": \\"/) {
+/"kind":"output"/ && match($0, /chunk_id` + museSays + `exec-[0-9]+-/) {
+	e = substr($0, RSTART, RLENGTH); id = task($0); if (id == "") next
+	if (!(e in begun)) { begun[e] = 1; order[++k] = id }
+	if ($0 ~ /execution_state` + museSays + `background_running/) state[id] = behind[id] = 1
+	else if ($0 ~ /terminal_reason` + museSays + `cancelled by runtime client/) state[id] = 1
+	else if ($0 ~ /terminal_status` + museSays + `/) {
 		state[id] = 0
 		if (id in behind) print "{\"payload_type\":\"" ended "\",\"line\":" $0 "}"
 	}

@@ -111,6 +111,9 @@ type applier struct {
 	lostReads int
 	lostFrom  int
 
+	// lossOpened is the generation a reanchor that gave records up opened, zero for none.
+	lossOpened uint32
+
 	// auto makes this node apply its own record the instant it is
 	// acknowledged, which is the ordinary branch. Off, the node is
 	// behind and every resolution has to say so.
@@ -198,6 +201,13 @@ func (a *applier) Voided(gen uint32, seq uint64, nodeGate bool) (statelog.Reason
 		return "", false
 	}
 	return rules.Voided(gen, seq, nodeGate)
+}
+
+// MayLeaveOut is whether gen is one from before the staged loss.
+func (a *applier) MayLeaveOut(gen uint32) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return gen < a.lossOpened
 }
 
 // voidedQuestions is every question the reanchor rules were asked.
@@ -751,6 +761,9 @@ type harness struct {
 	reserve *statelog.Reserve
 	gen     atomic.Uint32
 
+	// peers is the register as pub reads it, [noPeers] where nil.
+	peers statelog.PeerReader
+
 	// deps is what pub was built from, for a case that builds a second
 	// publisher over the same seams with one of them changed.
 	deps statelog.Deps
@@ -876,7 +889,12 @@ func harnessOver(t *testing.T, domain statelog.Domain, q *js.Queue, logger *slog
 		// THE LOG READ BY POSITION THROUGH THE SAME KEYRING, as the
 		// engine's publisher reads it: every record on it is a signed
 		// frame, and the resolution decodes a copy's envelope.
-		Standings: log, Peers: noPeers,
+		Standings: log, Peers: func(ctx context.Context, node string) (statelog.PeerStands, error) {
+			if h.peers == nil {
+				return noPeers(ctx, node)
+			}
+			return h.peers(ctx, node)
+		},
 		Records:       statelog.VerifiedLog{Log: h.records, Verifier: testVerifier(t, domain)},
 		Rows:          h.rows,
 		Fence:         h.fence,

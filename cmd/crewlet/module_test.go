@@ -100,18 +100,18 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || n.patched != "" {
 			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
 		}
-		for _, want := range []string{"Made by Acme\n", "Sends requests to\n  api.example.com\n  the address you give as Site address\n", "Links people to pages at\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
+		for _, want := range []string{"Made by Acme\n", "Sends requests to\n  api.example.com\n  the address you give as Site address\n", "Shows links to\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
 			"API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
-			"Has one of you sign in for the company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
-			"Signs git in, in each agent's box and as that agent, to", "git.example.com",
+			"Asks one person to sign in at Acme Tracker for the whole company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
+			"Signs each agent's git in to", "git.example.com",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "  Somebody commented. Answer the comment. You were named.\n",
-			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
-			"Sends you there to approve", "Install at Acme", "Gives you something to run there\n  Setup script\n  It runs with your own rights there.", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
-			"Can be the company's chat", "Reads threads for your agents", "Can keep the company's work",
-			"\nOnce you connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
+			"Runs a program beside Crewlet, which can't read your files or secrets", "Makes an account at Acme Tracker for each agent you turn on", "Cancels an agent's token at Acme Tracker once you turn the agent off or paste another",
+			"Sends you to Acme Tracker to approve each agent", "Install at Acme", "Writes a script for you to run at Acme Tracker, which sets it up\n  Setup script\n  It runs with your own rights there.", "Can be where your company's code lives", trackerDigest, "Lets agents ask to spend money at Acme Tracker\n  An administrator allows each call that does, within the two caps you set",
+			"Can be your company's chat", "Reads threads for your agents", "Can be where your company's tasks are kept",
+			"\nIf you also connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
 			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
@@ -125,6 +125,15 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
 			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
 		}
+	}
+}
+
+func TestAnAddressToAddMayEndWithADigest(t *testing.T) {
+	t.Parallel()
+	const pinned = "ghcr.io/acme/tracker:1.4.0@" + trackerDigest
+	n := &moduleNode{offer: offeredTracker()}
+	if _, err := moduleCmd(t, n, "y\n", "add", pinned); err != nil || n.looked != `{"address":"`+pinned+`","as":""}` {
+		t.Errorf("%v, looked at %s", err, n.looked)
 	}
 }
 
@@ -509,5 +518,15 @@ func TestAVersionIsLookedAtBeforeItIsPublished(t *testing.T) {
 	}
 	if s.pushed != 0 {
 		t.Error("the look published it")
+	}
+}
+
+// A TOOL'S WORDS MAY HAVE LINES OF THEIR OWN in the file, and each tool is one line of the list.
+func TestEachThingAModuleAsksForIsOneLine(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	section(&out, "Lets agents read with", []string{"find: Search the notes.\nNewest first.\n\nAt most 50.\n Only from Read up.", "  a scope"})
+	if want := "\nLets agents read with\n  find: Search the notes. Newest first. At most 50. Only from Read up.\n    a scope\n"; out.String() != want {
+		t.Errorf("it prints %q, want %q", out.String(), want)
 	}
 }

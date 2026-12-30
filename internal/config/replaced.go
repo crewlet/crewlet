@@ -39,6 +39,13 @@ func checkReplaced(p *problems, servers []MCPServer, integration string, replace
 	}
 }
 
+// Launch is the server as the catalogue recognises one: its transport and its
+// address or its command, never a credential.
+func (m *MCPServer) Launch() catalogue.Launch {
+	return catalogue.Launch{Transport: catalogue.Transport(m.Kind()), URL: m.URL, Command: m.Command,
+		Args: slices.Clone(m.Args)}
+}
+
 // isReplaced reports l as the server r names, by the package it launches or by the
 // host and the start of the path it is reached at.
 func isReplaced(r module.Replaced, l catalogue.Launch) bool {

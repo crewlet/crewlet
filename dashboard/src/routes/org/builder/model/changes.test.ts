@@ -371,7 +371,7 @@ describe("what only the log says", () => {
     const masked = fixtureCompany();
     masked.units![0]!.roles![1]!.mcp_env = { git: { TOKEN: "__redacted__", HOST: "${GIT_HOST}" } };
     masked.units![0]!.roles![1]!.integrations = {
-      jira: { tier: "review", token: "__redacted__" },
+      desk: { tier: "review", token: "__redacted__" },
     };
     const replace: Intent = {
       type: "replaceSeat",
@@ -384,7 +384,7 @@ describe("what only the log says", () => {
       {
         ref: { key: "new:d", kind: "seat", name: "Dev" },
         from: "dev",
-        fields: ["mcp_env.git.TOKEN", "integrations.jira.token"],
+        fields: ["mcp_env.git.TOKEN", "integrations.desk.token"],
       },
     ]);
     expect(changes.acknowledgements).toEqual(["credential_servers"]);

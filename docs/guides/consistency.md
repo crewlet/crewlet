@@ -183,7 +183,7 @@ surface that writes to a state log (`/worklet`, `/doclet/pages`, `/chatlet`,
 `/artifacts` with its datastore's `/artifacts/{id}/data`, `/artifact-folders`,
 `/brand`, `/operator/act`, `/iam`, `/auth` and `/assistant`) answers every
 reason `503`, with a `Retry-After` only for the five that clear on their own;
-the other thirteen carry none, because the same write is refused the same
+the other fourteen carry none, because the same write is refused the same
 however often it is sent here.
 
 | Reason | What happened | What to do |
@@ -198,6 +198,7 @@ however often it is sent here.
 | `deleted` | The object carries a permanent deletion marker. | It stays deleted. |
 | `abandoned` | The record was written in a generation a reanchor abandoned (one only a node the fleet has since evicted held, or one opened over a restored broker in place of the re-anchored node's own), so it produces rows nowhere. | Nothing to retry: the rows it was decided from are not the fleet's. Look at the object on a node of the new generation first, since a later restore can [make the first record count after all](retention.md#re-anchoring-a-recreated-or-restored-log). If the change isn't there, make it again as a new operation. |
 | `overtaken` | The record was written after a restored reanchor, by a node the move had overtaken before it learned of it, from rows the reanchor did not keep. | The same: look first, and if the change isn't there, make it again under a fresh operation id, on a node on the new generation. |
+| `row_lost` | The record was written before a reanchor that gave records up, and what it builds on was one of them: a message in a room whose creation is lost. | Nothing to retry: [make again what is missing](retention.md#what-goes-with-a-decided-loss), then make this change under a fresh operation id. |
 | `store_unreadable` | This node could not read its own database, where its eviction row is, so it cannot say whether its rows count. The broker may be fine. It happens for a moment while the node starts or takes over another node's snapshot. | Retry after the hint (one heartbeat, 15 s), or ask another node. If it persists, look at the disk under this node's data directory; the refusal's detail in its log carries the database's error. |
 | `log_full` | The log is at the byte ceiling its ordinary appends are held to, and refuses appends rather than dropping records. On a log that keeps a [gate reserve](retention.md#the-gate-reserve) that is the reserve below the broker's own. | [Raise the ceiling](retention.md#changing-a-logs-ceiling), or unblock the trim; `crewlet retention status` names the term. |
 | `record_too_large` | The record is larger than its log takes in one message, whatever room the log has. Three limits reach it, and the detail names the record's size and which one refused it: (a) the log's own declared largest record, which this node refuses before anything is sent and the broker enforces as the stream's `max_msg_size` for a peer on another build: 8 MiB less 4 KiB on the tracker's, the knowledge base's, the usage log's and the code log's (the largest an 8 MiB message carries once signed), 128 KiB on the identity estate's, 2 MiB on the artifacts log's, 1 MiB plus 64 KiB on the artifact datastore's, 2 MiB on Ask Crewlet's, 512 KiB on chat's and 128 KiB on the executor log's; (b) the NATS server's `max_payload`; (c) the file store's per-record limit. | Splitting the change into smaller writes answers all three. Otherwise: raise `max_payload` to 8 MiB on every server of an external NATS cluster, and on the account the engine signs in to where that states a limit of its own. A node refuses to start against a server that holds it to less, so the refusing one is a server it has reconnected to since: a cluster member configured apart from the others, or one restarted with a smaller limit (the embedded broker's is 8 MiB, and nothing changes it). A limit lowered by a live reload is not told to the client: the server closes the connection over the record, and the node [stops itself](deployment.md#an-external-nats-server), unless the client reconnected without reading why; then it reads the lowered limit on the reconnect and the refusals that follow are this one. Nothing raises a log's declared largest record (its gate reserve is sized by it) or the file store's limit, and no ceiling or trim changes them. |
@@ -209,13 +210,13 @@ however often it is sent here.
 | `superseded` | This operation's record landed, and a later record on the same object has since undone or replaced it (an eviction retried under its id after a readmission took the node back), so a retry is not a new write of it. | If you still want the effect, start a new operation under a fresh id. |
 
 A record already durable on the log that a gate then dropped is refused under
-the gate that dropped it (`evicted`, `deleted`, `abandoned` or `overtaken`),
+the gate that dropped it (`evicted`, `deleted`, `abandoned`, `overtaken` or `row_lost`),
 because the gate says why; republishing it writes another record the same gate
 drops.
 
 Eight write reasons have a read twin spelled the same, agreeing with it about
 waiting: `behind`, `deferred`, `below_floor`, `floor_unknown`, `evicted`,
-`log_full`, `broker_refused` and `wrong_stream`. The other ten only a write
+`log_full`, `broker_refused` and `wrong_stream`. The other eleven only a write
 meets:
 
 - `eviction_unknown`: a write's fence reads this node's own eviction rows
@@ -230,8 +231,8 @@ meets:
   never appended.
 - `deleted`: a create that would bring back an object carrying a permanent
   deletion marker. A read of that object finds nothing.
-- `abandoned` and `overtaken`: what became of a record already durable on the
-  log. A read appends only a barrier, which a gate never drops.
+- `abandoned`, `overtaken` and `row_lost`: what became of a record already
+  durable on the log. A read appends only a barrier, which a gate never drops.
 - `record_too_large`: the one record a read appends, a barrier, is a few
   hundred bytes.
 - `skew`: a read forms no expectation.
@@ -282,7 +283,7 @@ them:
    `linearizable` establishes a position past it and still cannot show what it
    would have written.
 3. **What another company's system did.** A level is a statement about this
-   log. A Jira issue that changed a second ago is not in it.
+   log. An issue at a connected tracker that changed a second ago is not in it.
 
 ## Read-your-trigger is a floor, not the mechanism
 
@@ -317,7 +318,7 @@ yet, and finds it by listing or by its id. `search_messages` is half of each:
 which rooms it may rank over is a chat read and carries the chat log's floor,
 while its ranking index is the node's own and carries none, so a seat woken by a
 message may not find it by search yet and finds it by reading the room. A
-vendor's wake (a chat message, a Jira issue) carries no position, because what
+vendor's wake (a chat message, an issue) carries no position, because what
 changed is in another company's system.
 
 So a seat's `linearizable` reads do not make it see its own trigger. They buy
@@ -338,8 +339,9 @@ began: read-your-writes, whichever node made the write.
 
 It is not `linearizable` in this page's sense, for the reason [How
 `linearizable` actually works](#how-linearizable-actually-works) gives: a leader
-cut off from its quorum answers from its own copy until it notices (ten seconds
-without a quorum, checked every ten) while every write through it fails.
+cut off from its quorum answers a read of one key from its own copy until it notices
+(ten seconds without a quorum, checked every ten), and one whose disk hangs for as long as
+that lasts, while every write through it fails.
 [Coordination § What a leader read does not
 promise](../concepts/coordination.md#what-a-leader-read-does-not-promise) says
 why no coordination read pays a barrier to close that window.

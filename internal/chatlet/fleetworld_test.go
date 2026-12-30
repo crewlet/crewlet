@@ -35,8 +35,10 @@ type fleetRecord struct {
 }
 
 type fleetLog struct {
-	mu      sync.Mutex
-	reads   int // how many records were asked for by their number
+	mu    sync.Mutex
+	reads int // how many records were asked for by their number
+	// created and each record's instant are compared by [statelog.SameRecord] alone: rows, the register and a node's answer
+	// keep them to a microsecond, the log to a nanosecond.
 	created time.Time
 	first   uint64
 	recs    []fleetRecord
@@ -303,6 +305,8 @@ type fleetNode struct {
 	runner *statelog.Runner
 	// drained is told as the applier has read the log to its end.
 	drained chan struct{}
+	// failing is told as the applier only fails ([fleetApplier]).
+	failing chan error
 	gate    *chatlet.GateWriter
 	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
 	// the last sequence up to which they are still this log's.
@@ -375,6 +379,7 @@ type fleetWorld struct {
 	copies   []*fleetNode // [fleetNode.copied]
 	register map[string]fleetStands
 	unread   bool                    // the register can't be read, by a verb
+	damaged  []string                // whose rows there can't be read, by a verb
 	older    bool                    // rows are written by a build that doesn't say where a node stood
 	facts    statelog.ReanchorInputs // what the last verb was decided from
 	signer   *recordseal.Signer
@@ -468,7 +473,7 @@ func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
 func (w *fleetWorld) join(id string) *fleetNode {
 	db, estate := storetest.OpenEstate(w.t, filepath.Join(w.t.TempDir(), id+".db"), store.Options{}, 1)
 	w.t.Cleanup(func() { _ = db.Close() })
-	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1), took: map[string]bool{},
+	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1), failing: make(chan error, 1), took: map[string]bool{},
 		left: map[string]bool{}, given: map[string]bool{}}
 	w.nodes = append(w.nodes, n)
 	n.build()
@@ -503,7 +508,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	created, _ := w.log.CreatedAt(ctx)
 	n.runner, err = statelog.NewRunner(statelog.RunnerDeps{
-		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: chatlet.NewApplier(n.id, nil),
+		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: &fleetApplier{Applier: chatlet.NewApplier(n.id, nil), n: n},
 		Fetch: &fleetFetch{l: w.log}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
@@ -605,6 +610,10 @@ func (n *fleetNode) sync() {
 	_ = n.runner.ObserveStream(created)
 	at := n.runner.Committed()
 	if n.keyed(created) && at.Seq+1 < first {
+		if w.asks != nil {
+			n.judgeRead()
+			n.publish()
+		}
 		return // the trim passed it: it adopts
 	}
 	fleet := uint32(0)
@@ -652,15 +661,16 @@ func (n *fleetNode) sync() {
 }
 
 // wentWithout finds the rooms somebody was told are applied and n's rows went on without, where its
-// operator was told of no such thing. ONE THE LOG STILL HOLDS is named as given up, or its writer
-// is evicted. One it doesn't is asked about where n's own rows had it, and a generation record on
-// the log was written from rows that did: nothing else shows that it ever was.
+// operator was told of no such thing. ONE THE LOG STILL HOLDS is named as given up, whoever wrote it:
+// that its writer is evicted says nothing of what it had been told. One it doesn't is asked about where
+// n's own rows had it, and a generation record on the log was written from rows that did: nothing else
+// shows that it ever was. Mutation: let the eviction of its writer answer for one that the log holds.
 func (n *fleetNode) wentWithout(created time.Time) {
 	w, went := n.w, n.went
 	if went == nil || !n.up() {
 		return
 	}
-	if n.went = nil; !went.created.Equal(created) {
+	if n.went = nil; !statelog.SameRecord(went.created, created) {
 		return
 	}
 	var writers []string
@@ -684,13 +694,13 @@ func (n *fleetNode) wentWithout(created time.Time) {
 		held := sameLog(room.created, created) && on(func(rec fleetRecord) bool { return rec.id == room.op })
 		// AN EVICTED NODE'S RECORD shows nothing that its eviction didn't give up.
 		shows := func(by fleetShown) bool {
-			return on(func(rec fleetRecord) bool { return rec.id == by.id && rec.at.Equal(by.at) }) &&
+			return on(func(rec fleetRecord) bool { return rec.id == by.id && statelog.SameRecord(rec.at, by.at) }) &&
 				(by.by == n.id || !evicted[by.by])
 		}
 		switch {
 		case !held && (!n.had[room.op] || !slices.ContainsFunc(room.shown, shows)):
 			continue
-		case evicted[room.by] || rows[room.by]:
+		case !held && (evicted[room.by] || rows[room.by]):
 		case held && went.void > 0 && slices.Contains(went.gone, room.by):
 			went.void-- // IN THE COUNT that the answer gives, as many as there are
 		case held && room.seq <= went.upTo || !held && went.forced:
@@ -709,7 +719,7 @@ func (n *fleetNode) dropsUnsaid(created time.Time) {
 	if u == nil || n.runner.Stopped() != nil {
 		return
 	}
-	if n.unsaid = nil; !u.created.Equal(created) || len(w.log.recs) < u.last {
+	if n.unsaid = nil; !statelog.SameRecord(u.created, created) || len(w.log.recs) < u.last {
 		return
 	}
 	var gone []string
@@ -735,7 +745,35 @@ func (n *fleetNode) pastEnd() bool {
 	return n.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last
 }
 
-// follow runs the applier until it has read the log to its end, or stops.
+// stuckAfter is how many times in a row a node's applier fails before the case does: not at once, since the store
+// runs a transaction again that met another.
+const stuckAfter = 5
+
+// fleetApplier is the chat log's applier, which tells n once it only fails: a real one tries again for ever, and a
+// case would end in a time-out that names nothing.
+type fleetApplier struct {
+	*chatlet.Applier
+	n      *fleetNode
+	failed int
+}
+
+func (a *fleetApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
+	wrote, err := a.Applier.Apply(ctx, tx, rec, opts)
+	if err == nil || ctx.Err() != nil {
+		a.failed = 0
+		return wrote, err
+	}
+	if a.failed++; a.failed == stuckAfter {
+		select {
+		case a.n.failing <- fmt.Errorf("%s at %s: %w", rec.Kind, rec.Position, err):
+		default:
+		}
+	}
+	return wrote, err
+}
+
+// follow runs the applier until it has read the log to its end, or stops. One that can't get past a record fails
+// the case.
 func (n *fleetNode) follow(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -749,6 +787,10 @@ func (n *fleetNode) follow(ctx context.Context) {
 	case <-n.drained:
 		cancel()
 		<-done
+	case err := <-n.failing:
+		cancel()
+		<-done
+		n.w.fails("%s's log stands still, since its applier can't get past %v", n.id, err)
 	case <-done:
 	}
 }
@@ -1020,6 +1062,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if w.unread {
 		register = nil
 	}
+	if len(w.damaged) > 0 {
+		register = maps.Clone(register)
+		for _, node := range w.damaged {
+			delete(register, node)
+		}
+	}
 	enc := chatlet.GenerationRecord{}
 	db := n.estate.Reader()
 	created, first, last, err := w.log.Span(ctx)
@@ -1028,7 +1076,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	cp, _ := n.checkpoint(ctx)
 	in := statelog.ReanchorInputs{Node: n.id, Stream: spec.Name, StreamCreatedAt: created, KeyedTo: cp.KeyedTo,
-		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: !w.unread}
+		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true,
+		RegisterReadable: !w.unread && len(w.damaged) == 0, UnreadRows: w.damaged}
 	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, w.trimWord()); err != nil {
 		return in, err
 	}
@@ -1415,7 +1464,8 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.must(err)
 	w.sees(&in)
 	w.facts = in
-	landed := len(w.log.recs)
+	landed, by := len(w.log.recs), n.sparedBy(force)
+	w.asksForNothing(n, in)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard
 	deps := n.reanchorDeps(n.stream(), fleetReset{dies})
@@ -1454,13 +1504,13 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
-	if n.answered(plan, landed); plan.Case == statelog.ReanchorServed {
+	if n.answered(plan, by, landed); plan.Case == statelog.ReanchorServed {
 		return plan, nil
 	}
 	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
 		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
 	}
-	if n.went == nil || !n.went.created.Equal(in.StreamCreatedAt) {
+	if n.went == nil || !statelog.SameRecord(n.went.created, in.StreamCreatedAt) {
 		n.went = &fleetWent{created: in.StreamCreatedAt}
 	}
 	n.went.gone, n.went.void = append(n.went.gone, in.GonePeers...), n.went.void+plan.VoidOfEvicted
@@ -1485,6 +1535,37 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	return plan, nil
 }
 
+// asksForNothing finds the question that names, of what an evicted node wrote, a record that everybody
+// refused where the log shows it: the newest word on its writer below it, of its generation, is an
+// eviction that somebody was told is applied.
+func (w *fleetWorld) asksForNothing(n *fleetNode, in statelog.ReanchorInputs) {
+	asked := in.Behind.Evicted.Newest
+	if asked == nil || asked.Seq > uint64(len(w.log.recs)) {
+		return
+	}
+	about := func(seq uint64) statelog.Envelope {
+		body, err := statelog.OpenRecord(w.verifier, w.log.recs[seq-1].frame)
+		w.must(err)
+		env, err := chatlet.Domain{}.Envelope(body)
+		w.must(err)
+		return env
+	}
+	record := about(asked.Seq)
+	for seq := asked.Seq - 1; seq >= max(w.log.first, 1); seq-- {
+		word := about(seq)
+		if !(chatlet.Domain{}).NodeGate(word) || word.Subject.ID != record.Writer || word.Gen != record.Gen {
+			continue
+		}
+		if slices.ContainsFunc(w.accepted, func(a fleetAccepted) bool {
+			return a.applied && a.op == w.log.recs[seq-1].id && a.what == "evict "+record.Writer
+		}) {
+			w.unasked = append(w.unasked, fmt.Sprintf("REFUSED: %s is asked about %s's record at %d, and everybody refused it by the "+
+				"eviction at %d", n.id, record.Writer, asked.Seq, seq))
+		}
+		return
+	}
+}
+
 // evictedBefore is whether some node was told that its eviction of n is applied on the log built
 // at created, below seq, and nobody took it back or gave it up since. ASKED OF WHAT WAS ANSWERED:
 // n's own record can say that n counts.
@@ -1505,7 +1586,7 @@ func (w *fleetWorld) evictedBefore(n *fleetNode, created time.Time, seq uint64) 
 }
 
 var fleetTables = []string{"chat_evictions", "chat_ops", "chat_log_generations", "statelog_cursor", "statelog_anchor",
-	"statelog_consumed", "statelog_reanchored", "chat_channels", "chat_channel_names", "chat_autojoin", "chat_members"}
+	"statelog_consumed", "statelog_reanchored", "statelog_left_out", "chat_channels", "chat_channel_names", "chat_autojoin", "chat_members"}
 
 // adopts installs from's rows, as a snapshot of them does.
 func (n *fleetNode) adopts(from *fleetNode) {
@@ -1757,7 +1838,7 @@ func (w *fleetWorld) truths() []*fleetNode {
 // alikeUpTo is how many records two logs begin with alike.
 func alikeUpTo(a, b []fleetRecord) int {
 	for i := range min(len(a), len(b)) {
-		if !a[i].at.Equal(b[i].at) {
+		if !statelog.SameRecord(a[i].at, b[i].at) {
 			return i
 		}
 	}

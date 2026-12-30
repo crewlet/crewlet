@@ -39,7 +39,7 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 						"workflows": "write"}},
 				ObservedAt: checked,
 				Sync:       &seataccess.SyncResult{At: applied, Outcome: seataccess.OutcomeOK},
-				Tool:       seataccess.ToolLive, Plan: []seataccess.Step{}}}}}}
+				Tool:       seataccess.ToolBuiltin, Plan: []seataccess.Step{}}}}}}
 
 	view, ok := seataccess.ViewOf(answer, "sre", robots, seataccess.ViewQuery{})
 	if !ok {
@@ -52,7 +52,7 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 		Holds:    "Contents Read and write, Pull requests Read and write",
 		AppHolds: "Contents Read and write, Pull requests Read and write, Workflows Read and write",
 		Unused:   "Workflows Read and write", Scope: "acme/api", Account: "acme-sre[bot]",
-		Tool: seataccess.ToolLive, CheckedAt: checked, AppliedAt: applied, Outcome: "Applied",
+		Tool: seataccess.ToolBuiltin, CheckedAt: checked, AppliedAt: applied, Outcome: "Applied",
 		Plan: []seataccess.Step{}}
 	if view.Grant != want.Grant || view.Holds != want.Holds || view.AppHolds != want.AppHolds ||
 		view.Unused != want.Unused || view.Scope != want.Scope || view.StatusLabel != want.StatusLabel ||
@@ -89,6 +89,13 @@ func TestALaneViewWordsALevelAndARefusal(t *testing.T) {
 		view.Refusal != "the key lacks user_access_manage (Grant it to the integration's key)" ||
 		view.Status != seataccess.StatusRefused || len(view.Plan) != 1 || view.AppHolds != "" {
 		t.Fatalf("view = %+v", view)
+	}
+
+	// ONE THAT CREWLET ACTS ON is no refusal, and is nobody else's.
+	answer.Seats[0].Lanes[robots].Sync.Error.Actor = seataccess.ByCrewlet
+	if view, _ = seataccess.ViewOf(answer, "qa", robots, seataccess.ViewQuery{}); view.Outcome != "Not finished" ||
+		view.Status != seataccess.StatusTryingAgain || view.Reason != "The last sync did not finish, and Crewlet tries again by itself." {
+		t.Errorf("a fault on the way: view = %+v", view)
 	}
 }
 

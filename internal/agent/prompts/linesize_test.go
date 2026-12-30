@@ -75,7 +75,7 @@ func TestEveryLineTheEngineWritesAModelIsShort(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range append(slices.Clone(speakers), "internal/assistant", "internal/atlaswake", "internal/jira") {
+	for _, dir := range append(slices.Clone(speakers), "internal/assistant", "internal/atlaswake") {
 		if read[dir] == 0 {
 			t.Errorf("no string of %s was read", dir)
 		}

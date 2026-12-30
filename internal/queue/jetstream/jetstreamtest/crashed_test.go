@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,9 +90,10 @@ func TestAMemberThatCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: look at it no closer; judge it by single looks; or have any clean stop end a crash.
+// Mutation: look at it no closer; judge it by its count alone; or have any clean stop end a crash.
 func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 	const stream, back, other = "MAIL", 1, 2
+	const lost = 2 // One between others, so the copy that lost it begins and ends as a whole one.
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	_, api := memberAPI(t, c, 0)
 	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3, Retention: jetstream.InterestPolicy})
@@ -126,10 +128,23 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 			}
 		})
 	}
+	// The whole copy is looked at while some twenty letters a second come, for the more there are the seldomer two
+	// members rest at the same entry: how long the proof takes under more of them is not shown here. The short one is
+	// looked at while as many come as the members take.
+	var heavy atomic.Bool
 	for range 8 {
 		uses.Go(func() {
+			next := time.NewTicker(400 * time.Millisecond) //fixedwait:simulated the time between two letters of one writer
+			defer next.Stop()
 			for using.Err() == nil {
 				_, _ = api.Publish(using, stream+".busy", make([]byte, 100))
+				if heavy.Load() {
+					continue
+				}
+				select {
+				case <-next.C:
+				case <-using.Done():
+				}
 			}
 		})
 	}
@@ -159,6 +174,7 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 		return len(got.Settling)+len(got.Lacking) == 0 && !slices.Contains(got.Uncompared[stream], name)
 	})
 
+	heavy.Store(true)
 	short := func(got shortcopy.Others) bool {
 		lacks := slices.Contains(got.Lacking[stream], name)
 		if !lacks && !slices.Contains(got.Uncompared[stream], name) {
@@ -166,14 +182,14 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 		}
 		return lacks
 	}
-	crashes(func() { brokertest.LoseBlock(t, dir, stream, 1) })
+	crashes(func() { brokertest.LoseBlock(t, dir, stream, lost) })
 	asked(0, "a mailbox that lost a block to be found short", short)
 	c.StopMember(back)
 	c.StopMember(other)
 	c.restartServer(t, other)
 	c.restartServer(t, back)
 	asked(other, "it to be found short after a clean stop", short)
-	if brokertest.HasBlock(t, dir, stream, 1) {
+	if brokertest.HasBlock(t, dir, stream, lost) {
 		t.Error("the block that was lost is back, so nothing here was short")
 	}
 }

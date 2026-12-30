@@ -96,6 +96,9 @@ func readKnown(result engine.GateResult) string {
 	switch known := result.ReadKnown; {
 	case known == nil:
 		return ""
+	case known.Unread && !known.Report.IsZero():
+		return fmt.Sprintf("%s's row can't be read, so what it had read is known by as much as this node knows of what that row last "+
+			"said, at %s. Whatever else it read and the logs don't hold is given up too", result.Node, known.Report.Format(time.RFC3339))
 	case known.Unread:
 		return fmt.Sprintf("What %s had read couldn't be looked up. Whatever the logs don't hold of it is given up with it", result.Node)
 	case known.Report.IsZero():
@@ -135,6 +138,11 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 		if d.GivesUp != nil {
 			entry.GivesUp = fmt.Sprintf("%s had read %s up to %s, and the log doesn't hold that. What "+
 				"it alone had read there is given up with it", result.Node, d.Stream, d.GivesUp)
+		}
+		if on := d.WentOn; on != nil {
+			entry.GivesUp = fmt.Sprintf("%s had gone on in generation %d of %s after an earlier eviction, by its row of %s, "+
+				"which can't be read now. What it wrote there since is given up with it", result.Node, on.At.Generation, d.Stream,
+				on.Said.Format(time.RFC3339))
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor here — the engine's one judgement, so

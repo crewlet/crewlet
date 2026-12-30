@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
-import type { AccessOptions } from "~/contract/access.ts";
+import type { AccessOptions, AccessPlanAnswer } from "~/contract/access.ts";
 import { Access } from "~/routes/agents/seat/Access.tsx";
 import {
   engineAnswer,
@@ -49,6 +49,12 @@ async function open(
   operator = false,
   levels?: typeof LEVELS,
   says?: Partial<AccessOptions>,
+  /** The module's program makes the accounts, and these are the steps the engine plans. */
+  plans?: AccessPlanAnswer["plans"],
+  /** Somebody asked to disconnect it, and it is not over yet. */
+  disconnecting = false,
+  /** What the engine answers a save of an agent's form with, where it takes none. */
+  refused?: object,
 ): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
@@ -57,25 +63,32 @@ async function open(
       return engineAnswer({ modules: [{ ...DESK, connections: ["desk"] }] }, 200);
     }
     if (path === "/setup/integrations") {
-      return engineAnswer({ tools: [staffedSetup("desk", standings)], external_url: null }, 200);
+      const desk = staffedSetup("desk", standings, levels);
+      if (plans) desk.seats = desk.seats?.map((s) => ({ ...s, requirements: [] }));
+      return engineAnswer({ tools: [desk], external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
-      const answer = deskAccess("desk", standings, levels, says);
+      const answer = { ...deskAccess("desk", standings, levels, says), disconnecting };
       return engineAnswer(operator ? { ...answer, managed_by: "operator" } : answer, 200);
     }
     if (path?.endsWith("/access/plan")) {
-      return engineAnswer({ revision: "r1", plans: [], reviews: [] }, 200);
+      return engineAnswer({ revision: "r1", plans: plans ?? [], reviews: [] }, 200);
     }
     if (path?.endsWith("/verify")) {
       return engineAnswer({ outcome: "works", summary: "Signs in as cto@acme-desk." }, 200);
     }
     if (path?.endsWith("/inputs")) {
+      if (refused) return engineAnswer(refused, 400);
       standings[(call.body as { seat: string }).seat] = "on";
-      return engineAnswer({ revision_id: "r2", state: staffedSetup("desk", standings) }, 201);
+      return engineAnswer(
+        { revision_id: "r2", state: staffedSetup("desk", standings, levels) },
+        201,
+      );
     }
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(["desk"]) }, { hash });
+  const answers = { integrations: connectedAs(["desk"]), settings: { settings: [] } };
+  mountSettings(<Routed />, answers, { hash });
   await act(async () => {});
   return calls;
 }
@@ -96,13 +109,15 @@ test("the Agents tab names the module and has no access to choose", async () => 
 // A MODULE WITH LEVELS HAS THEM TO CHOOSE, in the module's own words.
 test("an agent's level at a module is chosen on its row and named in the review", async () => {
   const calls = await open(TAB, false, LEVELS);
+  const row = { name: "Show QA's Acme Desk access and details" };
+  fireEvent.click(await screen.findByRole("button", row));
   const level = await screen.findByRole("combobox", { name: "QA's Acme Desk access" });
   expect(level.textContent).toContain("Read");
   expect(screen.queryByRole("combobox", { name: "CTO's Acme Desk access" })).toBeNull();
   pick(level, /^Answer/);
   fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
   const review = await screen.findByRole("dialog");
-  expect(review.textContent).toContain("Level changed");
+  expect(review.textContent).toContain("Access changed");
   expect(review.textContent).toMatch(/Read.*Answer/);
   await waitFor(() =>
     expect(JSON.stringify(calls.find((c) => c.path.endsWith("/access/plan"))?.body)).toContain(
@@ -126,7 +141,7 @@ test("a module that makes the accounts has its own words for them and for its sc
   expect(table.textContent).toContain("Every queue");
   fireEvent.click(screen.getByRole("button", { name: "Show CTO's Acme Desk details" }));
   expect(document.body.textContent).toContain("Turning it on has Crewlet make its account here.");
-  fireEvent.click(screen.getByRole("button", { name: "Show QA's Acme Desk details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show QA's Acme Desk access and details" }));
   const facts = await screen.findByLabelText("QA on Acme Desk", { selector: "dl" });
   expect(facts.textContent).toContain("Accountqa@acme-desk");
   fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
@@ -164,6 +179,51 @@ test("an agent that is off is set up on a form of its own, and saving it turns i
   expect(saves(calls)).toEqual([
     { seat: "cto", values: { "connection.enabled": "true", token: "pat-1" }, generate: [] },
   ]);
+  expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+});
+
+// WHAT SAVING GIVES IS SAID BEFORE IT IS SAVED, since the form has nothing to choose a level
+// by. The way to the place that does lands on the agent's own row. A module without levels and
+// an agent that is on have nothing to say. Mutation: draw the line for every agent.
+test("the form of an agent that is off says at which level saving turns it on", async () => {
+  const says = "Saving turns CTO on at Read. To choose another level, open the Agents tab first.";
+  const calls = await open(`${TAB}&seat=cto&edit=agent`, false, LEVELS);
+  expect(await screen.findByRole("heading", { name: "Set up CTO on Acme Desk" })).toBeTruthy();
+  const form = screen.getByRole("form", { name: "Set up CTO on Acme Desk" });
+  expect(form.textContent).toContain(says);
+  expect(within(form).queryByRole("combobox", { name: /access/ })).toBeNull();
+  const way = within(form).getByRole("link", { name: "Agents tab" });
+  expect(way.getAttribute("href")).toBe(`${TAB}&seat=cto`);
+
+  fireEvent.change(screen.getByLabelText("Personal token"), { target: { value: "pat-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
+  await waitFor(() => expect(location.hash).toBe(TAB));
+  // NO LEVEL IS SENT: the engine turns the agent on at the one it said.
+  expect(saves(calls)).toEqual([
+    { seat: "cto", values: { "connection.enabled": "true", token: "pat-1" }, generate: [] },
+  ]);
+
+  cleanup();
+  await open(`${TAB}&seat=qa&edit=agent`, false, LEVELS);
+  expect(await screen.findByRole("heading", { name: "QA on Acme Desk" })).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Saving turns");
+});
+
+// A TOKEN THAT IS NOT WHAT SAVING GIVES is said on the form as the engine words it, and leads
+// nowhere the form does not: the place that it names is linked on the same form.
+test("a token of another level is refused on the form of an agent that is off", async () => {
+  const detail =
+    "Its account has the level Answer, and this turns CTO on at Read. Give its account the " +
+    "level Read at Acme Desk, or choose Answer on the Agents tab first.";
+  await open(`${TAB}&seat=cto&edit=agent`, false, LEVELS, undefined, undefined, false, {
+    error: "invalid_input",
+    field: "token",
+    detail,
+  });
+  fireEvent.change(await screen.findByLabelText("Personal token"), { target: { value: "pat-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
+  expect(await screen.findByText(detail)).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Agents tab" }));
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
 });
 
@@ -229,12 +289,60 @@ test("where the operator writes who is on, only an agent that is on has a form",
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
 });
 
+// AN AGENT'S FORM TURNS IT ON, so it has none while the module is being disconnected, by its row
+// or by its address. Mutation: hand agentSetupFor or agentSection `held` alone.
+test("while it is being disconnected, no agent has a form", async () => {
+  await open(TAB, false, undefined, undefined, undefined, true);
+  expect(await screen.findByText("Crewlet is disconnecting Acme Desk.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^(Set up|Edit setup): / })).toBeNull();
+  cleanup();
+  await open(`${TAB}&seat=cto&edit=agent`, false, undefined, undefined, undefined, true);
+  expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save and turn on" })).toBeNull();
+});
+
 test("disconnecting says that what each agent signs in with goes", async () => {
   await open(TAB);
   fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
   const asked = await screen.findByRole("alertdialog");
-  expect(asked.textContent).toContain("What each agent signs in with is deleted.");
+  expect(asked.textContent).toContain(
+    "What each agent signs in with is deleted. Its account there stays.",
+  );
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+});
+
+// WHAT BECOMES OF AN ACCOUNT IS THE MODULE'S TO SAY: the engine plans the draft in which
+// every agent that is on is off, and one step of several agents stands once. Mutation:
+// ask for no plan, or write a line for each agent.
+test("disconnecting says what the module does to the accounts it made", async () => {
+  const deletes = {
+    lane: "desk",
+    steps: [
+      {
+        op: "disable" as const,
+        verb: "disable" as const,
+        text: "Delete its account",
+        note: "Acme keeps nothing of it",
+        by: "crewlet" as const,
+      },
+    ],
+  };
+  const calls = await open(TAB, false, undefined, {}, [
+    { handle: "dev", ...deletes },
+    { handle: "qa", ...deletes },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("alertdialog");
+  await waitFor(() =>
+    expect(asked.textContent).toContain(
+      "For each of Dev and QA: Delete its account. Acme keeps nothing of it.",
+    ),
+  );
+  expect(within(asked).getByRole("checkbox", { name: /Also remove the accounts/ })).toBeTruthy();
+  expect(calls.find((c) => c.path.endsWith("/access/plan"))?.body).toEqual({
+    seats: { dev: { desk: { enabled: false } }, qa: { desk: { enabled: false } } },
+  });
+  expect(calls.some((c) => c.method === "PUT")).toBe(false);
 });
 
 test("an agent's own page has the module among its integrations, and opens the same form", async () => {

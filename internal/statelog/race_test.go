@@ -571,11 +571,9 @@ func TestLostPubAckIsUnknownNotSuccess(t *testing.T) {
 				"this operation's id, this node applied past it and no gate "+
 				"dropped it", res, landed)
 		}
-		if !res.Collapsed {
-			t.Error("the answer is not marked collapsed — a record this call " +
-				"found rather than was acknowledged for is one it cannot prove " +
-				"its own decision, and a caller computing its answer inside the " +
-				"decision must not report it")
+		if res.Collapsed {
+			t.Error("the answer is marked collapsed, and the record there says " +
+				"exactly what this call decided")
 		}
 		if got := h.rows.snapshots() - decided; got != 1 {
 			t.Fatalf("the write decided %d time(s), want once", got)

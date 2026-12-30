@@ -29,9 +29,9 @@
 //     the monotonic counter and the placement hint, for both lease buckets,
 //     save the taker leases and browser controls, which count on ONE record a
 //     class (coord.CounterResource): one per process start or launch would
-//     never be removed. It survives the lease key's expiry, which is the
-//     entire fencing invariant. Gaps in the counter are harmless; resets are
-//     not. A single node's in-process leases mint from it too, because their
+//     never be removed. It survives the lease key's expiry. A token is the
+//     time, or one above the last ([Epochs.advance]); gaps are harmless.
+//     A single node's in-process leases mint from it too, because their
 //     tokens outlive that process ([Epochs], epochs.go).
 //
 // # Per-key TTL cannot be used for this
@@ -82,7 +82,7 @@
 // committed, and after the lease key expires a zombie from that tenure fences
 // straight through the next one. But advancing the counter first also means
 // every LOSER of the ownership CAS has advanced it, so the winner of a
-// fleet-wide stampede holds whatever it happened to reserve rather than 1.
+// fleet-wide stampede holds whatever it happened to reserve.
 //
 // Both are satisfied by winning ownership in a CLAIMING state first (owner
 // set, epoch 0), then advancing the counter, then committing the token into the
@@ -173,52 +173,56 @@
 // newest revision read, and a failed listing hands over nothing. No state-log
 // read or seat write waits on a listing.
 //
-// The client's ListKeys creates and deletes an ordered consumer per call (two
-// metadata proposals on a clustered bucket) and could not report a short
-// answer: its lister ends on a nil entry, and a receive from the channel its
-// own subscription closes on failure yields exactly that nil, so a listing cut
-// off half way came back TRUNCATED WITH A NIL ERROR. That collapses "not held"
-// and "the store could not be reached" into one fact at every caller, and for
-// the trim's published floor it deletes records a node still needs. The pass
-// ends on one explicit marker and ONLY on it; anything else is
-// [coord.ErrUnavailable]. The marker is not proof of every key.
+// The client's ListKeys cannot report a short answer: its lister ends on a nil
+// entry, and a receive from the channel its own subscription closes on failure
+// yields exactly that nil, so a listing cut off half way came back TRUNCATED WITH A
+// NIL ERROR. That makes one fact of "not held" and "the store could not be reached"
+// at every caller, and for the trim's published floor it deletes records a node
+// still needs. A listing that cannot be finished is [coord.ErrUnavailable].
+//
+// # A pass is read from the leader's own copy
+//
+// The broker puts an ordinary consumer, and so the client's watch, on any member's
+// copy. One whose volume failed is written no more and goes on delivering what held
+// then, as live: a seat reads as held by a node long gone. So a pass has a consumer
+// that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
+// it delivers, a removal's marker too, the leader held as the listing ran. One that did
+// not come to its end is thrown away for another, and after [passesMost] every key the
+// index names is read by itself ([answerUnder]).
+//
+// A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
+// cut off, and the others elect another after four; for as long as its disk hangs where
+// that is why, taken out of the group meanwhile too, when no answer names it any more. So the
+// index is taken only from a leader that heard from a majority within the last three seconds,
+// and a pass ALWAYS SHOWS THAT ITS COPY REACHES the index's last revision ([jsapi.Pass]),
+// which an older leader's doesn't: by the bucket's newest message, read beside the keys asked
+// for, or by a heartbeat. One both deliver to is lost too ([jsapi.ErrLedBefore]). LEFT IS A
+// KEY READ BY ITSELF after passes lost to something else: its answer may be the older one's.
+//
+// ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
+// the pass, so a lease delivered RELEASED or lapsed is asked for again
+// ([Store.listLive]).
 //
 // # A pass cannot tell that it is complete, so it is certified
 //
-// The pass is a key watcher which, as the client's, GUESSES where the initial
-// values end (nats.go jetstream/kv.go WatchFiltered: `received >= initPending
-// || delta == 0`), and neither count is exact on a bucket keeping one revision
-// per key: an overwrite of a key the pass has not reached REMOVES the revision
-// ahead of the cursor and appends one at the tail, and the server's pending
-// count lags the write, so a delivery can report 0 pending while a live key is
-// still ahead. A missed key is a live node that looks gone to every membership
-// read, or a positions row whose absence deletes log records a node needs.
+// A pass ends at the count its consumer began with, and a bucket keeps one revision
+// per key: an overwrite of a key the pass has not reached REMOVES the revision ahead
+// of it and appends one past that count. A missed key is a live node that looks gone
+// to every membership read, or a positions row whose absence deletes log records a node
+// needs.
 //
 // So every listing is certified against the stream's per-subject index. A
 // stream info with a subject filter, answered by the stream LEADER, names every
 // key with a message at one instant, and past the 100,000 keys one answer holds
 // the pages overlap ([jsapi.Leader.Subjects]), since a key removed before a
 // page boundary shifts the next page back across it. Each named key the pass
-// did not deliver LIVE is read by itself from the leader ([certify],
-// [leaderReader]). While a group has no leader, every member answers from its
+// did not deliver is read by itself from the leader ([certify],
+// [leaderReader]), and is absent by an index at least as late as the first
+// ([leaderReader.gone]): keys age and are removed all the time, so a listing
+// does not begin again for one. While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
-//
-// # A tombstone the pass delivered is not an answer
-//
-// The pass reads one random member's copy. A stale value it delivers is only
-// lag; a MARKER is not: a key deleted and re-created before the listing began,
-// read on a member that has applied the delete alone, comes back a tombstone
-// although live throughout. So [certify] treats a delivered marker as an
-// undelivered key: when the index names the key, the leader's answer is what
-// the listing holds; when it does not, absent is correct. A lease delivered
-// RELEASED is asked for too ([Store.listLive]). That read is paid once per
-// marker the leader holds, so markers.go sweeps a bucket the broker never ages
-// of markers older than [coord.MarkerRetention].
-// A swept marker reads as a key never written, here and in [createKey], so the
-// sweep's horizon bounds cost, never correctness
-// (TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster).
 //
 // # The batched direct read, and why it is not here
 //
@@ -240,38 +244,33 @@
 //
 // # Every single-key read is the leader's
 //
-// Every lease read (read-back, renew, release, epoch, hint), Get, and every
-// record the fleet store reads by key (fleet.go) go through ONE read:
-// `$JS.API.STREAM.MSG.GET` with `last_by_subj`, which only the stream leader
-// answers ([leaderReader], [getLatest]). NONE is the bucket handle's own Get,
-// and none may be — TestNothingReadsAKeyThroughADirectGet reads this package's
-// source for one, because the partition case below holds only the call sites
-// it reads through. A listing's certifying read ([certify]) is this same read,
-// so a listing never takes a behind replica's "not found" for "deleted since
-// the index" (TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind).
+// Every lease read (read-back, renew, release, epoch, hint), Get, every record
+// the fleet store reads by key (fleet.go) and a listing's certifying read
+// ([certify]) go through ONE read: `$JS.API.STREAM.MSG.GET` with `last_by_subj`,
+// which only the stream leader answers ([leaderReader], [getLatest]). NONE is the
+// bucket handle's own Get, and none may be: TestNothingReadsAKeyThroughADirectGet
+// reads this package's source for one.
 //
 // A direct get is answered by whichever replica the broker picks, from its own
-// copy, which can be behind a write the quorum has acknowledged. The contract
-// is that a backend serves its own writes per resource (coord.Backend): a
-// behind copy made TryAcquire's read-back refuse a claim that WON, a renew or a
-// release answer FALSE (which a seat host acts on by shedding the seat), and a
-// fleet record's read answer "absent". shared_cluster_test.go holds
-// both: handles on members holding no copy, and a member cut off from its
-// peers, whose reads must fail.
+// copy, which can be behind a write the quorum has acknowledged. A backend serves
+// its own writes per resource (coord.Backend): a behind copy made TryAcquire's
+// read-back refuse a claim that WON, a renew or a release answer FALSE (which a
+// seat host acts on by shedding the seat), and a fleet record's read answer
+// "absent" (shared_cluster_test.go;
+// TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind).
 //
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
-// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS is a leader cut off from its
-// peers that has not yet noticed: it goes on answering its leader reads from
-// its own copy until its group steps down on lost quorum (about ten seconds,
-// nats-server's lostQuorumInterval), while the majority elects a leader and
-// moves on. So through a member on the minority side of a partition, a record
-// the majority wrote reads as absent. Nothing written through that member
-// lands and a tenure is fenced by its epoch; what such a read cannot be trusted
-// with is a decision that writes nothing. Closing the window takes a barrier
-// append per read, which would make every heartbeat's read a write, so a
-// caller deciding on an absence has this bound.
+// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS such a read is that of a leader
+// replaced without its knowing. Cut off from its peers it steps down on lost quorum
+// (ten to twenty seconds, nats-server's lostQuorumInterval at a check every
+// lostQuorumCheck); while its disk hangs it doesn't. Through it a record changed since
+// reads as it was, and one removed before and written again as absent, by its old marker.
+// A key it holds nothing of is unavailable: that absence is held to the index. Nothing
+// written through it lands and a tenure is fenced by its epoch; what such a read cannot
+// be trusted with is a decision that writes nothing. Closing the window takes a barrier
+// append per read, which would make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key
 //
@@ -350,6 +349,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -443,6 +444,9 @@ type Config struct {
 	// and every read are never refused (package doc, "Two clients"). Nil
 	// gates nothing.
 	Carrier func() error
+
+	// Clock is what the leases' tokens are made of ([EpochsConfig.Clock]).
+	Clock fleettime.Clock
 }
 
 func (c *Config) normalize() error {
@@ -460,7 +464,7 @@ func (c *Config) normalize() error {
 	if err := buckets.normalize(); err != nil {
 		return err
 	}
-	c.BucketPrefix, c.Replicas = buckets.BucketPrefix, buckets.Replicas
+	c.BucketPrefix, c.Replicas, c.Clock = buckets.BucketPrefix, buckets.Replicas, buckets.Clock
 	return nil
 }
 
@@ -469,7 +473,7 @@ func (c *Config) normalize() error {
 // opened from the same deployment name the same bucket (see [OpenEpochs]).
 func (c *Config) buckets() EpochsConfig {
 	return EpochsConfig{Clustered: c.Clustered, Replicas: c.Replicas, BucketPrefix: c.BucketPrefix,
-		Reach: c.Reach}
+		Reach: c.Reach, Clock: c.Clock}
 }
 
 // lane is one lease bucket and the rule its records expire by, over both
@@ -706,6 +710,10 @@ func openDuties(ctx context.Context, js jetstream.JetStream, cfg Config) (jetstr
 // lowers it ([openDuties] says why). facts are what [openBucket] read back as
 // in force, and the facts returned are in force once this returns; holds names
 // what the bucket keeps, for the error and the log.
+//
+// WHAT IT WRITES BACK IS READ ANEW BEFORE EACH REQUEST ([jsapi.ChangeSettings]): facts may
+// be a member's word, older than what others have set since. A request on its way as they set
+// something can still take that back.
 func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	bucket jetstream.KeyValue, facts bucketFacts, want jetstream.KeyValueConfig,
 	holds string) (jetstream.KeyValue, bucketFacts, error) {
@@ -715,35 +723,45 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	if facts.age == 0 || facts.age >= want.TTL {
 		return bucket, facts, nil
 	}
-	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
-	// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
-	// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and mark
-	// this may bring back, for the leader to lift: nobody repeats this write, and
-	// nodes that start together lift a mark only later in their start.
-	want.Replicas, want.Metadata = facts.count, facts.metadata
-	// Its own budget and re-ask: a replicated stream-config write against the
-	// same metadata group as every create on this boot, which nats.go's
-	// five-second default would otherwise bound.
-	writeCtx, cancelWrite := context.WithTimeout(ctx,
-		jsprovision.Clustered(clustered).Budget())
-	defer cancelWrite()
-	var updated jetstream.KeyValue
-	err := jsprovision.Place(writeCtx, jsprovision.Clustered(clustered).AskTerm(),
-		func(ctx context.Context) error {
-			var e error
-			updated, e = js.UpdateKeyValue(ctx, want)
-			return e
-		}, nil)
-	if err != nil {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: raise the age of %s from %v to %v so "+
-			"it can hold a %s for its full TTL: %w", want.Bucket, facts.age, want.TTL, holds, err)
+	raise := fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL",
+		want.Bucket, facts.age, want.TTL, holds)
+	raised, from := bucket, time.Duration(0)
+	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
+		func(ctx context.Context, held jetstream.StreamConfig) error {
+			if facts = factsOf(held); facts.age == 0 || facts.age >= want.TTL {
+				return nil // a peer's start raised it since, or a request of this one's did
+			}
+			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
+			// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
+			// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and
+			// mark a request on its way as they are lifted may bring back, for the
+			// leader to lift: nobody repeats this write, and nodes that start together
+			// lift a mark only later in their start.
+			want.Replicas, want.Metadata = facts.count, facts.metadata
+			from = facts.age
+			//metaterm:bound a metadata write's (jsapi.ChangeSettings)
+			updated, err := js.UpdateKeyValue(ctx, want)
+			if err != nil {
+				return err
+			}
+			// The age in force is now the one written; the update carried the stream
+			// and replica count forward.
+			raised, facts.age = updated, want.TTL
+			return nil
+		})
+	if jsprovision.Leaderless(err) {
+		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
+			"what else it is set to, or nobody leads the brokers' metadata, so start this node again once more "+
+			"of its members are up: %w", raise, facts.stream, err)
 	}
-	log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
-		"holds", holds, "from", facts.age, "to", want.TTL)
-	// The age in force is now the one written; the update carried the stream and
-	// replica count forward.
-	facts.age = want.TTL
-	return updated, facts, nil
+	if err != nil {
+		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
+	}
+	if from > 0 {
+		log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
+			"holds", holds, "from", from, "to", facts.age)
+	}
+	return raised, facts, nil
 }
 
 // bucketFacts is what one status read tells the boot path about a bucket:
@@ -759,32 +777,22 @@ type bucketFacts struct {
 	metadata map[string]string
 }
 
-// readBucket reads them, re-asked through [jsprovision.Settle]: a bucket
-// handle can come back before its metadata update is visible here, and one
-// failed lookup in that window fails a clustered boot.
-//
-// Through a stream handle of each request's own, never the bucket's Status,
-// which writes stream info into the shared handle unlocked: a read-back keeps
-// a presumed-lost request outstanding while it asks again
-// ([jsprovision.SettleWith]), so two answers can race.
+// readBucket reads them of what the stream is set to, re-asked while it isn't there
+// ([jsapi.SettledSettings]): a bucket handle can come back before its metadata
+// update is visible here, and one failed lookup in that window fails a
+// clustered boot. NEVER THE BUCKET'S STATUS, which takes the first member's word
+// though a leader has its own, and writes what it reads into the shared handle unlocked.
 func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue) (bucketFacts, error) {
-	info, err := jsprovision.Settle(ctx, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		stream, err := js.Stream(ctx, bucketStream(bucket))
-		if err != nil {
-			return nil, err
-		}
-		return stream.CachedInfo(), nil
-	})
+	set, err := jsapi.SettledSettings(ctx, jsprovision.Clustered(false).Timing(), js, bucketStream(bucket))
 	if err != nil {
 		return bucketFacts{}, fmt.Errorf("coord/kv: read %s status: %w", bucket.Bucket(), err)
 	}
-	return bucketFacts{
-		stream:   info.Config.Name,
-		age:      info.Config.MaxAge,
-		replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata),
-		count:    info.Config.Replicas,
-		metadata: info.Config.Metadata,
-	}, nil
+	return factsOf(set.Config), nil
+}
+
+func factsOf(cfg jetstream.StreamConfig) bucketFacts {
+	return bucketFacts{stream: cfg.Name, age: cfg.MaxAge, replicas: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
+		count: cfg.Replicas, metadata: cfg.Metadata}
 }
 
 // TTL reports the seat lease TTL IN FORCE: the seat lease bucket's own age,
@@ -1075,7 +1083,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 		// On [coord.CounterResource]'s counter: a taker lease names a process and
 		// a browser control a launch, so each shares its class's one rather than
 		// leave a counter record per start or launch.
-		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred)
+		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred, acquiredAt)
 		if err != nil {
 			// A counter value taken is a harmless gap; the claiming record left
 			// behind would hold the resource for its TTL.
@@ -1541,11 +1549,9 @@ func (s *Store) Now(ctx context.Context, class coord.Class) (time.Time, error) {
 // disjoint classes ([Store.laneFor]), so nothing is listed twice. scan is the
 // caller's: a class listing narrows at the broker, an owner listing cannot.
 //
-// THAT NOBODY HOLDS A LEASE IS THE LEADER'S TO SAY, as it is of a marker
-// ([certify]). A release is a value, so the pass of a member that is behind
-// delivers one for a lease taken since: a member back within a lease's term had
-// a held seat, or a node that runs, listed as nobody's. So does a claim it holds
-// half made, and a deadline renewed since.
+// THAT NOBODY HOLDS A LEASE IS ASKED OF THE LEADER ONCE MORE, by key: the clock is
+// read after the pass, so a deadline renewed between the two reads as lapsed, and a
+// claim still half made as the pass went by may have been won.
 func (s *Store) listLive(ctx context.Context, lanes []*lane,
 	scan func(context.Context, *lane) ([]entry, error), keep func(entry) bool) ([]coord.Lease, error) {
 	clk := s.viewClock()

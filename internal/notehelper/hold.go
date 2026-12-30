@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,12 +65,14 @@ const holdAnswerBytes = 256 << 10
 // heldWork is one piece of work still running, as a run's script or an adapter
 // says it: its id the same in every report of the run, and TurnOpened when the
 // main agent's turn that started it opened, in the box's own milliseconds since
-// 1970, zero where nothing says (turnage.go).
+// 1970, zero where nothing says (turnage.go). Wakes is a shell whose end its harness
+// tells a sub-agent of, one already done too, which then works again.
 type heldWork struct {
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
 	Name       string   `json:"name"`
 	TurnOpened openedMS `json:"turn_opened_ms,omitzero"`
+	Wakes      bool     `json:"wakes,omitempty"`
 	// untold is a piece a hook's look found ended with its harness telling the
 	// agent nothing: reported by its id alone ([holdReport.Untold]).
 	untold bool
@@ -87,6 +90,18 @@ type holdReport struct {
 	Deaf      bool       `json:"deaf,omitempty"`
 	StepsLeft *int       `json:"steps_left,omitempty"`
 	Working   bool       `json:"working,omitempty"`
+}
+
+// spent is r saying no step is left once left counts none beside a piece of work that may
+// still ask its model: THE ENGINE WAITS FOR NONE PAST THE RUN'S CAP, so a sub-agent that
+// spends the last step is a change to report at once. How many are left before is none:
+// each report is written to the run's record, and says it as it goes out ([holder.hold]).
+func (r *holdReport) spent(ctx context.Context, left func(context.Context) (*int, error)) *holdReport {
+	asks := func(w heldWork) bool { return w.Kind != "shell" || w.Wakes }
+	if slices.ContainsFunc(r.Work, asks) && stepsSpent(ctx, left) {
+		r.StepsLeft = new(0)
+	}
+	return r
 }
 
 type holdWord struct {
@@ -258,9 +273,10 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 		switch {
 		case ctx.Err() != nil:
 			return holdWord{}, ctx.Err()
-		case once && word.Do == "end" && word.Why == "finished" && len(r.Work) == 0:
+		case once && word.Do == "end" && word.Why == "finished" && len(r.Work) == 0 && len(r.Untold) == 0:
 			// NOTHING RUNS, so there is nothing to stop: the run ends as one that
-			// asks nothing does, its results handed over.
+			// asks nothing does, its results handed over. ONE THAT LEFT AN END UNTOLD
+			// IS ENDED: its harness may yet open a turn to tell of it.
 			return holdWord{Do: "none"}, nil
 		case word.Do == "end", unknown:
 			return holdWord{Do: "end", Why: word.Why, forgot: unknown}, nil

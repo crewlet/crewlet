@@ -129,8 +129,8 @@
 // coord/kv reads every record from its bucket's stream LEADER for exactly this
 // reason, and certifies every listing against the leader's own key index (its
 // kv.go, "Every single-key read is the leader's", and walk.go carry the
-// measurements and the one residue: a leader cut off from its quorum answers
-// from its own copy until it notices, while every write through it fails).
+// measurements and the one residue: a leader replaced without its knowing
+// answers from its own copy until it does, while every write through it fails).
 // The memory twin has one copy and meets it trivially.
 //
 // # A lease a read hands out is the store's word
@@ -184,12 +184,10 @@
 //
 //  2. A FENCING EPOCH MUST SURVIVE THE PAST BEING DELETED, AND A LOG DELETES
 //     ITS PAST BY CONSTRUCTION. Rule 1 above needs the epoch monotone for the
-//     resource's LIFETIME; coord/kv states the same thing from the other end
-//     ("gaps in the counter are harmless; resets are not"). A node that
-//     re-derived an epoch from a trimmed log would derive a LOWER one — the
-//     exact reset the design forbids, produced by the retention mechanism
-//     rather than by a bug. No amount of care in the framework fixes it,
-//     because a log's whole contract is that old records go away.
+//     resource's LIFETIME. A node that re-derived an epoch from a trimmed log
+//     would derive a LOWER one, by the retention mechanism rather than by a
+//     bug. No amount of care in the framework fixes it, because a log's whole
+//     contract is that old records go away.
 //
 //  3. THE ACTIVATION POINTER'S READERS ARE THE NODES THAT ARE BEHIND, so
 //     putting it on a log is circular. Its revision is the epoch, and

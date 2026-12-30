@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -68,6 +69,9 @@ type KnownRead struct {
 	Stood  coord.StoodIn
 	Unread error
 
+	// UnreadOf is the witness that Unread is about, where the node asks since an earlier start ([WitnessNode] alone says it).
+	UnreadOf ReadWitness
+
 	// Asked is that this node asks about Stood already, and nobody has decided ([WitnessNode] alone says it).
 	Asked bool
 
@@ -133,6 +137,10 @@ type LostRead struct {
 
 	// ServedBy is the other nodes that serve the log as it is ([ServedBy]), so that nobody needs a new generation of it.
 	ServedBy []string `json:"served_by,omitempty"`
+
+	// Evicted is this node's id where it stands evicted from the log and that doesn't answer ([LostRead.GivenUpBy]). It opens
+	// no generation then, so its reanchor answers only while others serve the log.
+	Evicted string `json:"evicted,omitempty"`
 }
 
 // EvictionRoom is how much later than a record an eviction is, by the broker's instants, to have been written after the
@@ -149,11 +157,38 @@ func (l LostRead) GivenUpBy(evicted time.Time) bool {
 	return l.Unread == "" && !l.Read.StoredAt.IsZero() && evicted.After(l.Read.StoredAt.Add(EvictionRoom))
 }
 
+// unread is that the witness couldn't be read, for why, over rows of stream that held nothing.
+func (w ReadWitness) unread(stream, why string) string {
+	cant := "can't"
+	if w == WitnessRegister {
+		cant = "couldn't"
+	}
+	return fmt.Sprintf("this node came up with no rows of %s, and %s, which may say how far it had read, %s be read (%s)",
+		stream, w.said(), cant, why)
+}
+
+// waysToRead is what may still say how far the node had read, where the witness couldn't be read. NOBODY READS ITS ROW
+// AGAIN: the node has written over it, as it does with every heartbeat.
+func (w ReadWitness) waysToRead() string {
+	const elsewhere = "its newest backup or another data node may hold more"
+	if w == WitnessRegister {
+		return "The node has written that row anew since, so nothing reads the old one again, but " + elsewhere
+	}
+	return "If you can repair that file, this node reads it by itself. If not, " + elsewhere
+}
+
+// eachLog says that the answer over an unread witness is one for each log, "" where why is: it is unread for all at once.
+func eachLog(why string) string {
+	if why == "" {
+		return ""
+	}
+	return ". Each log that this node asks about takes an answer of its own: `crewlet retention status` names them"
+}
+
 // said is what is known, without a way on.
 func (l LostRead) said(stream string) string {
 	if l.Unread != "" {
-		return fmt.Sprintf("this node came up with no rows of %s, and %s, which may say how far it had read, can't be "+
-			"read (%s)", stream, l.By.said(), l.Unread)
+		return l.By.unread(stream, l.Unread)
 	}
 	return fmt.Sprintf("by %s this node had read %s up to %s, and neither its rows nor the log, which ends at %d, hold "+
 		"that", l.By.said(), stream, l.Read, l.LogEnds)
@@ -169,28 +204,56 @@ const waysOn = "If you still have the replaced database, stop this node, put tha
 	"anything up (docs/guides/retention.md, \"A log that ends before what this node had read\")"
 
 // takenBack is what ends the question where peers serve the log as it is. THE WAY ON COMES FIRST: somebody may have
-// moved the replaced database aside on this node's own word ([MoveAside]), and must not be told to put it back.
-func takenBack(stream string, servedBy []string) string {
+// moved the replaced database aside on this node's own word ([MoveAside]), and must not be told to put it back. AN EVICTED
+// NODE is readmitted before that: a reanchor from an older database opens a generation, which no evicted node does.
+func takenBack(stream string, servedBy []string, evicted bool) string {
 	serves, them := "serves", "it"
 	if len(servedBy) > 1 {
 		serves, them = "serve", "them"
 	}
-	return fmt.Sprintf("%s %s the log as it is, so the other nodes go on without that already. `crewlet retention "+
+	way := fmt.Sprintf("%s %s the log as it is, so the other nodes go on without that already. `crewlet retention "+
 		"reanchor -stream %s` says whether a node may still hold it, and with `-discard` this node goes on beside %s: that "+
 		"gives up for good what neither its rows nor the log hold, and opens no new generation. Only if you need it, look "+
-		"in this node's newest backup or in the database it had before. To go on from one of those instead, put it back "+
-		"and re-anchor there, which gives up what was written to the log since", words.And(servedBy), serves, stream, them)
+		"in this node's newest backup or in the database it had before. To go on from one of those instead, ",
+		words.And(servedBy), serves, stream, them)
+	if evicted {
+		return way + "readmit this node first"
+	}
+	return way + "put it back and re-anchor there, which gives up what was written to the log since"
+}
+
+// evictedAgain is what ends the question on a node that is evicted while nobody serves the log. NO EVICTION GIVES UP what can't be named, so that takes
+// a readmission.
+func (l LostRead) evictedAgain(stream string) string {
+	back := fmt.Sprintf("readmit it there (`crewlet retention readmit %s -confirm %s`) and re-anchor the stream "+
+		"here (`crewlet retention reanchor -stream %s`), which asks about it again", l.Evicted, l.Evicted, stream)
+	if l.Unread != "" {
+		return "This node is evicted, which doesn't answer that. " + l.By.waysToRead() + ". Otherwise go to another node: " + back
+	}
+	return fmt.Sprintf("This node is evicted, but it read that after its eviction or less than ten seconds before it, so the "+
+		"eviction doesn't give it up. To go on without it, evict the node once more from another node: `crewlet retention "+
+		"evict %s -confirm %s -force`. Or %s", l.Evicted, l.Evicted, back)
+}
+
+// way is what ends the question where that is another thing than on a node of its own, "" where it isn't.
+func (l LostRead) way(stream string) string {
+	switch {
+	case len(l.ServedBy) > 0:
+		return takenBack(stream, l.ServedBy, l.Evicted != "")
+	case l.Evicted != "":
+		return l.evictedAgain(stream)
+	}
+	return ""
 }
 
 // err is the refusal of every read and write while the question is open.
 func (l LostRead) err(stream string) error {
-	if len(l.ServedBy) > 0 {
-		return fmt.Errorf("%w: %s. %s", ErrReadBefore, l.said(stream), takenBack(stream, l.ServedBy))
+	if way := l.way(stream); way != "" {
+		return fmt.Errorf("%w: %s. %s%s", ErrReadBefore, l.said(stream), way, eachLog(l.Unread))
 	}
 	way := "re-anchor the stream (`crewlet retention reanchor -stream " + stream + "`), which says what goes for good"
 	if l.Unread != "" {
-		return fmt.Errorf("%w: %s. If you can repair that file, this node reads it by itself. If not, its newest backup or "+
-			"another data node may hold more. Otherwise %s", ErrReadBefore, l.said(stream), way)
+		return fmt.Errorf("%w: %s. %s. Otherwise %s%s", ErrReadBefore, l.said(stream), l.By.waysToRead(), way, eachLog(l.Unread))
 	}
 	return fmt.Errorf("%w: %s. Its database was replaced, and the log came back from an older copy or was built anew. %s. "+
 		"Otherwise, or if you emptied the broker on purpose, %s", ErrReadBefore, l.said(stream), waysOn, way)
@@ -229,24 +292,27 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 	}
 	// A WITNESS THAT CAN'T BE READ opens the question over empty rows alone, and not where the node's own database has a
 	// word, which is as far as any other of this node goes. OPENED, IT STAYS ([WriteReadTo]), though the rows fill up by
-	// the log meanwhile, until the witness is read or somebody decides.
+	// the log meanwhile, until the witness is read or somebody decides. ITS ROW IN THE REGISTER IS NEVER READ AGAIN, since
+	// the node writes over it, so that one waits for somebody, whatever a snapshot says.
 	var asked, unread error
 	read := false
-	by := WitnessSnapshot
+	by, askedOf := WitnessSnapshot, WitnessSnapshot
 	for _, k := range known {
 		switch {
 		case k.By == WitnessNode && k.Unread == nil && k.Stood.Seq > 0:
 			return nil, nil
 		case k.By == WitnessNode:
-			asked = k.Unread
+			asked, askedOf = k.Unread, cmp.Or(k.UnreadOf, WitnessSnapshot)
 		case k.Unread != nil:
-			by, unread = k.By, k.Unread
+			if by != WitnessRegister {
+				by, unread = k.By, k.Unread
+			}
 		case k.By == WitnessSnapshot && k.Stood.Seq > 0:
 			read = true
 		}
 	}
-	if unread == nil && !read {
-		unread = asked // its file went away, which says nothing of what it held
+	if asked != nil && (askedOf == WitnessRegister || unread == nil && !read) {
+		by, unread = askedOf, asked // or its file went away, which says nothing of what it held
 	}
 	if unread == nil || asked == nil && (!empty || last == 0) {
 		return nil, nil // or of a log that nobody has written to
@@ -318,30 +384,31 @@ func WriteReadTo(ctx context.Context, db NodeEstate, known map[string]KnownRead)
 	streams := slices.Sorted(maps.Keys(known))
 	err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, stream := range streams {
-			at, gone, asked, unread := known[stream].Stood, known[stream].GivenUp, 0, ""
+			at, gone, asked, unread, of := known[stream].Stood, known[stream].GivenUp, 0, "", ""
 			if why := known[stream].Unread; why != nil {
-				at, unread = coord.StoodIn{}, why.Error()
+				at, unread, of = coord.StoodIn{}, why.Error(), string(known[stream].UnreadOf)
 			}
 			if known[stream].Asked {
 				asked = 1
 			}
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO statelog_read_to (stream, stream_created_at, generation, seq, stored_at, unread, asked,
+				INSERT INTO statelog_read_to (stream, stream_created_at, generation, seq, stored_at, unread, unread_of, asked,
 					gone_stream_created_at, gone_generation, gone_seq, gone_stored_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (stream) DO UPDATE SET
 					stream_created_at = excluded.stream_created_at,
 					generation        = excluded.generation,
 					seq               = excluded.seq,
 					stored_at         = excluded.stored_at,
 					unread            = excluded.unread,
+					unread_of         = excluded.unread_of,
 					asked             = excluded.asked,
 					gone_stream_created_at = excluded.gone_stream_created_at,
 					gone_generation   = excluded.gone_generation,
 					gone_seq          = excluded.gone_seq,
 					gone_stored_at    = excluded.gone_stored_at`,
 				stream, encodeInstant(at.StreamCreatedAt), int64(at.Generation), int64(at.Seq), encodeInstant(at.StoredAt),
-				unread, asked, encodeInstant(gone.StreamCreatedAt), int64(gone.Generation), int64(gone.Seq),
+				unread, of, asked, encodeInstant(gone.StreamCreatedAt), int64(gone.Generation), int64(gone.Seq),
 				encodeInstant(gone.StoredAt)); err != nil {
 				return fmt.Errorf("%s: %w", stream, err)
 			}
@@ -371,22 +438,22 @@ func ReadTo(ctx context.Context, db NodeEstate) (map[string]KnownRead, error) {
 	out := map[string]KnownRead{}
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT stream, stream_created_at, generation, seq, stored_at, unread, asked,
+			`SELECT stream, stream_created_at, generation, seq, stored_at, unread, unread_of, asked,
 				gone_stream_created_at, gone_generation, gone_seq, gone_stored_at FROM statelog_read_to`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var stream, unread string
+			var stream, unread, of string
 			var created, generation, seq, stored, asked, goneCreated, goneGeneration, goneSeq, goneStored int64
-			if err := rows.Scan(&stream, &created, &generation, &seq, &stored, &unread, &asked,
+			if err := rows.Scan(&stream, &created, &generation, &seq, &stored, &unread, &of, &asked,
 				&goneCreated, &goneGeneration, &goneSeq, &goneStored); err != nil {
 				return err
 			}
 			known := KnownRead{By: WitnessNode, Asked: asked != 0}
 			if unread != "" {
-				known.Unread = errors.New(unread)
+				known.Unread, known.UnreadOf = errors.New(unread), ReadWitness(of)
 			}
 			if seq > 0 {
 				known.Stood = coord.StoodIn{StreamCreatedAt: decodeInstant(created), Generation: uint32(generation),

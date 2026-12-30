@@ -230,6 +230,7 @@ export type AssistantTaintSource =
   | "turn_ending"
   | "server_output"
   | "delegated_request"
+  | "delegated_answer"
   | "atlas"
   | "web_page"
   | "browser_page"

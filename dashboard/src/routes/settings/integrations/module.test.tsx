@@ -9,13 +9,15 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
 import type { AccessOptions } from "~/contract/access.ts";
-import type { ModuleRow } from "~/contract/modules.ts";
+import type { ModuleRow, StoreAnswer } from "~/contract/modules.ts";
+import type { SetupToolState } from "~/contract/setup.ts";
 import {
   engineAnswer,
   mountSettings,
   stubEngine,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Integrations } from "./Directory.tsx";
 import { DESK, SPENDING_DESK, connectedAs, deskAccess, deskSetup } from "./moduleFixtures.ts";
 
@@ -40,6 +42,7 @@ async function open(
     offers,
     document = {},
     engine = () => undefined,
+    viewer,
   }: {
     module?: ModuleRow;
     answers?: Record<string, unknown>;
@@ -47,6 +50,7 @@ async function open(
     document?: Record<string, unknown>;
     /** What answers before the answers below do. */
     engine?: (call: EngineCall) => Response | undefined;
+    viewer?: Record<string, unknown> | undefined;
   } = {},
 ): Promise<EngineCall[]> {
   const keys = [...new Set(["desk", ...connected])];
@@ -78,7 +82,11 @@ async function open(
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(connected), ...answers }, { hash });
+  mountSettings(
+    <Routed />,
+    { integrations: connectedAs(connected), settings: { settings: [] }, ...answers },
+    { hash, ...(viewer ? { viewer } : {}) },
+  );
   await act(async () => {});
   return calls;
 }
@@ -129,6 +137,109 @@ test("a connected module says what is left at its app, in its own words", async 
   expect(left.textContent).toContain("Support");
 });
 
+// NOBODY FILLS IN WHAT CREWLET READS AT THE APP, so one it found nothing for isn't shown as
+// missing; what it makes is for a person to paste, and is. Mutation: show every kept value, or
+// only those there are, and this is red.
+test("a kept value the app has nothing for is left out, and a made one that is missing is not", async () => {
+  const setup = deskSetup("desk", true);
+  const module = setup.module!;
+  const answering = (tool: SetupToolState) => ({
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer({ tools: [tool], external_url: null }, 200)
+        : undefined,
+  });
+  const kept = [
+    { label: "Webhook switched on again", made: false, secret_name: "", present: false },
+    { ...module.kept![1]!, present: false },
+  ];
+  await open(SETTINGS, ["desk"], undefined, answering({ ...setup, module: { ...module, kept } }));
+  const left = (await screen.findByRole("heading", { name: "At Acme Desk" })).closest("section")!;
+  expect(left.textContent).not.toContain("Webhook switched on again");
+  expect(left.textContent).toContain("Signing secret");
+  cleanup();
+
+  // AND NO HEADING STANDS OVER NOTHING.
+  const { public_url: _, ...silent } = setup;
+  const bare = { ...module, announce: [], kept: [kept[0]!] };
+  await open(SETTINGS, ["desk"], undefined, answering({ ...silent, module: bare }));
+  await screen.findByRole("button", { name: "Edit settings" });
+  expect(screen.queryByRole("heading", { name: "At Acme Desk" })).toBeNull();
+});
+
+// AN APP THAT SENDS NO EVENTS HAS NO COUNT OF THEM AND NO EMPTY LIST, which told a person to
+// check that it is sending. Mutation: leave either to show for a row with no path.
+test("a module without a webhook has no deliveries to speak of", async () => {
+  const at = (inbound_path?: string | null) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        ...(inbound_path === undefined ? {} : { inbound_path }),
+      })),
+      events: { events: [] },
+    },
+  });
+  const said = () => document.body.textContent!;
+  // With no word of a path the node hasn't read the module, so it can't say that none come.
+  for (const takes of ["/webhooks/desk", undefined]) {
+    await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(takes));
+    expect(await screen.findByText("Nothing has arrived on Acme Desk")).toBeTruthy();
+    expect(said()).toContain("Delivered");
+    expect(said()).toContain("Dropped");
+    cleanup();
+  }
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null));
+  expect(await screen.findByText("Last check")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+  for (const gone of ["Delivered", "Dropped", "Acme Desk deliveries", "Nothing has arrived"]) {
+    expect(said()).not.toContain(gone);
+  }
+});
+
+// WHY NOTHING ARRIVES IS SAID WHERE IT IS LOOKED FOR: an engine at a loopback address, as the
+// quickstart's is, gets no event from an app outside its machine. Mutations: drop the callout
+// from Activity, show it for a public address, or for an app that sends no events.
+test("an app's deliveries say when only this machine can reach the engine", async () => {
+  const at = (inbound_path: string | null, value: string, loopback: boolean) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        inbound_path,
+      })),
+      events: { events: [] },
+    },
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer(
+            {
+              tools: [deskSetup("desk", true)],
+              external_url: { value, config_path: "api.external_url", loopback },
+            },
+            200,
+          )
+        : undefined,
+  });
+  const home = "http://localhost:8000";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", home, true));
+  const said = await screen.findByText(`Only this machine can reach ${home}`);
+  const list = await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(said.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  const away = "https://crew.example.com";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", away, false));
+  await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+  cleanup();
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null, home, true));
+  await screen.findByText("Last check");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+});
+
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
 test("a made secret is asked for on a press alone, and hidden again on the next", async () => {
   const calls = await open(SETTINGS, ["desk"]);
@@ -168,6 +279,60 @@ test("the list says Not set up until the module is connected, then how each conn
 });
 
 // A SECOND ACCOUNT IS A CONNECTION OF ITS OWN, and the engine judges its name.
+// THE LIST CUTS A LONG NAME, and what it is cut from is somebody else's to choose. Mutation:
+// give the list the bare name and this is red.
+test("a module's whole name is said on pointing at its line", async () => {
+  for (const connected of [[], ["desk"]]) {
+    await open("#/company/integrations", connected);
+    expect(within(await list()).getByTitle("Acme Desk").textContent).toBe("Acme Desk");
+    cleanup();
+  }
+});
+
+// THE PAGE PEOPLE COME BACK TO IS THE CONNECTION'S, so that is where an update is seen; the
+// list is about what works, and says nothing of it.
+test("a connection's page says that the store has a newer version of its module", async () => {
+  const source = "ghcr.io/acme/crewlet-desk";
+  const { name, title, summary, category, logo, readme, licence, asks } = DESK;
+  const listed = { name, title, summary, category, publisher: "acme", logo, readme, licence };
+  const newest = { version: "1.1.0", source, digest: `sha256:${"b".repeat(64)}`, asks };
+  const shelf: StoreAnswer = {
+    off: false,
+    problem: "",
+    read_at: "2026-12-26T09:00:00Z",
+    modules: [{ ...listed, newest: { ...newest, published: "2026-12-14T00:00:00Z", format: 1 } }],
+  };
+  const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
+  const none = { ...shelf, problem: "the registry did not answer", read_at: null, modules: [] };
+  for (const { module = {}, store = engineAnswer(shelf, 200), viewer, says, asked } of [
+    { says: true, asked: 1 },
+    { module: { version: "1.1.0" }, says: false, asked: 1 },
+    { module: { source: "ghcr.io/example/desk" }, says: false, asked: 1 },
+    { module: { source: "" }, says: false, asked: 0 },
+    { store: engineAnswer(none, 200), says: false, asked: 1 },
+    { store: engineAnswer({ error: "unavailable" }, 503), says: false, asked: 1 },
+    { viewer: managed, says: false, asked: 0 },
+  ]) {
+    const calls = await open(PAGE, ["desk"], undefined, {
+      module: { ...DESK, source, ...module },
+      engine: ({ path }) => (path === "/modules/store" ? store.clone() : undefined),
+      viewer,
+    });
+    await screen.findByRole("tab", { name: /Agents/ });
+    const words = "Acme Desk 1.1.0 is in the store, and 1.0.0 is installed.";
+    if (says) {
+      const line = await screen.findByText(words, { exact: false });
+      expect(within(line).getByRole("link").getAttribute("href")).toBe(
+        "#/company/integrations/store/desk",
+      );
+    }
+    expect(calls.filter((c) => c.path === "/modules/store")).toHaveLength(asked);
+    expect(document.body.textContent.includes("is in the store")).toBe(says);
+    expect((await list()).textContent).not.toContain("1.1.0");
+    cleanup();
+  }
+});
+
 test("another account asks for a name, then the same form under it", async () => {
   const calls = await open(PAGE, ["desk"]);
   fireEvent.click(await screen.findByRole("button", { name: "Connect another" }));
@@ -239,11 +404,48 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(asked.textContent).not.toContain("webhooks are removed");
   expect(asked.textContent).toContain("until you remove Crewlet’s address there");
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
   fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
   expect(await screen.findByText(/DESK_API_KEY/)).toBeTruthy();
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
     "/setup/integrations/desk_eu",
   ]);
+});
+
+// THE LOCK IS THERE FROM THE PRESS ON, on a page nobody left: the connection's row knows of the
+// disconnect at once, while the answer about its agents is not read yet.
+// Mutation: hand the access no row, and the switch stays free.
+test("an open Agents tab is locked as soon as a disconnect is asked for", async () => {
+  let leaving = false;
+  const reads: string[] = [];
+  await open(PAGE, ["desk"], undefined, {
+    answers: {
+      integrations: () => {
+        const answer = connectedAs(["desk"]);
+        const [row] = answer.integrations;
+        return {
+          ...answer,
+          integrations: [{ ...row, reconcile: { phase: "ready", disconnecting: leaving } }],
+        };
+      },
+    },
+    engine: (call) => {
+      if (call.method === "DELETE") leaving = true;
+      if (!call.path.endsWith("/access")) return undefined;
+      reads.push(leaving ? "after" : "before");
+      // IT CANNOT BE REACHED once the disconnect runs, which keeps what was read.
+      if (leaving) throw new TypeError("Failed to fetch");
+      return engineAnswer(deskAccess("desk", { sre: "on" }), 200);
+    },
+  });
+  expect(await screen.findByRole("switch")).toHaveProperty("disabled", false);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("alertdialog");
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
+  fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.getByRole("switch")).toHaveProperty("disabled", true));
+  expect(reads).toContain("after");
 });
 
 /** The module with a tool that gives money back, and whether an administrator allows each call. */
@@ -343,7 +545,8 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   expect((await screen.findByRole("row", { name: /Work tracker/ })).textContent).toContain(
     "worklet",
   );
-  expect(screen.getByRole("button", { name: "Change Work tracker" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Work tracker" }));
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Knowledge base/ })).toBeNull();
   cleanup();
 
@@ -351,7 +554,8 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   expect((await screen.findByRole("row", { name: /Knowledge base/ })).textContent).toContain(
     "doclet",
   );
-  expect(screen.getByRole("button", { name: "Change Knowledge base" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Knowledge base" }));
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 
@@ -359,7 +563,7 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   const chat = await screen.findByRole("row", { name: /Company chat/ });
   expect(chat.textContent).toContain("chatlet");
   fireEvent.click(within(chat).getByRole("button", { name: "Change Company chat" }));
-  expect(await screen.findByText(/once each node restarts/)).toBeTruthy();
+  expect(await screen.findByText(/The change counts at once/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 

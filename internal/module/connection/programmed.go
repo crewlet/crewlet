@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -546,7 +547,7 @@ func (s *session) look(
 		return s.refusal(refused)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", s.Module.Title, err)
+		return s.told(fmt.Errorf("%s: %w", s.Module.Title, err))
 	}
 	lane := seataccess.Lane(s.Name)
 	for _, seat := range seats {
@@ -602,6 +603,10 @@ func (s *session) seen(
 	case seen.Refused != nil:
 		return out, s.refusal(seen.Refused)
 	case seen.Failed != "":
+		run := &host.RunError{Module: s.Module.Name, Reason: host.Failed, Why: seen.Failed}
+		if plain, away := errors.AsType[*integration.Plain](s.plainly(seen.Heard.Fault(run, seen.Failed))); away {
+			return out, plain // it is the vendor's, and no agent's
+		}
 		return out, fmt.Errorf("%s did not say what its account is: %s", app, seen.Failed)
 	}
 	makes := s.Module.Makes()
@@ -737,7 +742,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		if _, unfinished := errors.AsType[*ask.Unfinished](err); unfinished {
 			err = fmt.Errorf("%w: %w", seataccess.ErrUnanswered, err)
 		}
-		return res, fmt.Errorf("%s: %w", s.Module.Title, err)
+		return res, s.told(fmt.Errorf("%s: %w", s.Module.Title, err))
 	}
 	res.CredentialID, res.Did = answer.Made, answer.Did
 	if answer.ID != "" && !in.Record.Held() {

@@ -15,8 +15,9 @@ import "github.com/crewlet/crewlet/internal/events/types"
 type subagentLedger struct {
 	open peakMap[string, subagentState]
 	// cut is whether one was stopped from outside, its answer never to come
-	// whatever the main agent replied since.
-	cut bool
+	// whatever the main agent replied since, and unheard whether one's end was kept
+	// from the main agent.
+	cut, unheard bool
 }
 
 // subagentState is how far an unheard sub-agent came: ended, stopped at work
@@ -59,6 +60,12 @@ func (l *subagentLedger) subagentCut(id string) {
 	if _, ok := l.open.take(id); ok {
 		l.cut = true
 	}
+}
+
+// subagentUnheard says the sub-agent id ended and its main agent is never told.
+func (l *subagentLedger) subagentUnheard(id string) {
+	l.open.take(id)
+	l.unheard = true
 }
 
 // subagentHanded says the main agent was handed the end of the sub-agent id, for
@@ -129,7 +136,7 @@ func (l *subagentLedger) mainAnswered() {
 
 // subagentGap implements [subagentGapper].
 func (l *subagentLedger) subagentGap() types.SubagentGap {
-	if l.cut || l.open.len() > 0 {
+	if l.cut || l.unheard || l.open.len() > 0 {
 		return types.SubagentCut
 	}
 	return ""

@@ -2,31 +2,28 @@ package seataccess
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// ScopeKey is a scope entry spelled as the lane's vendor matches it
-// ([config.SeatScopeKey]).
+// ScopeKey is a scope entry as two are compared ([config.SeatScopeKey]).
 //
 // ONE SPELLING ON BOTH SIDES of every comparison: a seat's list, the
-// connection's reach ([Options.Reaches]) and what the vendor holds, so a key
-// typed in lower case is within reach and does not read as drift on every
-// pass.
-func ScopeKey(lane Lane, entry string) string { return config.SeatScopeKey(string(lane), entry) }
+// connection's reach ([Options.Reaches]) and what the vendor holds, so an entry
+// written with a space beside it does not read as drift on every pass.
+func ScopeKey(entry string) string { return config.SeatScopeKey(entry) }
 
-// NormalizedFor is [Desired.Normalized] with each scope entry spelled as the
-// lane's vendor matches it ([ScopeKey]), which is the form the document is
-// read and written in, the ledger records and the plan compares.
-func (d Desired) NormalizedFor(lane Lane) Desired {
+// Keyed is [Desired.Normalized] with each scope entry as two are compared
+// ([ScopeKey]), which is the form the document is read and written in, the
+// ledger records and the plan compares.
+func (d Desired) Keyed() Desired {
 	out := d.Normalized()
 	if len(out.Scope) == 0 {
 		return out
 	}
 	keys := make([]string, 0, len(out.Scope))
 	for _, entry := range out.Scope {
-		keys = append(keys, ScopeKey(lane, entry))
+		keys = append(keys, ScopeKey(entry))
 	}
 	out.Scope = normalSet(keys)
 	return out
@@ -34,29 +31,13 @@ func (d Desired) NormalizedFor(lane Lane) Desired {
 
 // Reaches reports an entry within what the company's connection reaches: any
 // entry where the connection does not list its reach ([Options.ScopeOpen]),
-// and otherwise one of [Options.Scope], both compared as the lane's vendor
-// matches them ([ScopeKey]).
+// and otherwise one of [Options.Scope], both compared by [ScopeKey].
 func (o Options) Reaches(entry string) bool {
 	if o.ScopeOpen {
 		return true
 	}
-	key := ScopeKey(o.Lane, entry)
+	key := ScopeKey(entry)
 	return key != "" && slices.ContainsFunc(o.Scope, func(s string) bool {
-		return ScopeKey(o.Lane, s) == key
+		return ScopeKey(s) == key
 	})
-}
-
-// MissingRequired is [Options.RequiredLevel] where level is a set that names
-// other levels but leaves it out, and false otherwise: an empty level (product
-// access only) and a lane without a required level never miss it.
-func (o Options) MissingRequired(level string) (Level, bool) {
-	ids := strings.Fields(level)
-	if !o.Multiple || o.RequiredLevel == "" || len(ids) == 0 || slices.Contains(ids, o.RequiredLevel) {
-		return Level{}, false
-	}
-	required, _, ok := o.Level(o.RequiredLevel)
-	if !ok {
-		required = Level{ID: o.RequiredLevel, Name: o.RequiredLevel}
-	}
-	return required, true
 }

@@ -61,7 +61,7 @@ type ModuleLinks struct {
 
 // ModuleLinks are the company's, for each connection whose module says how its addresses
 // are written, by name. One whose settings have no answers yet has none. AN APP THAT KEEPS
-// WORK OR PAGES IS ONE whether or not it is the company's tracker or its knowledge base:
+// WORK OR PAGES, OR IS TALKED ON, IS ONE whether or not the company named it for that:
 // people write its links either way.
 func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 	c := e.Company()
@@ -76,7 +76,7 @@ func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 			links.Owners = h.Owners()
 			links.Base, links.Forms = h.Forms()
 		}
-		for _, of := range []func(connection.Lookup) (string, []module.Form){conn.Items, conn.Pages} {
+		for _, of := range []func(connection.Lookup) (string, []module.Form){conn.Items, conn.Pages, conn.Messages} {
 			if base, forms := of(e.LookupSecret); len(forms) > 0 {
 				links.Base, links.Forms = cmp.Or(links.Base, base), append(links.Forms, forms...)
 			}
@@ -84,12 +84,40 @@ func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 		if len(links.Forms) == 0 {
 			continue
 		}
-		page, err := e.modules.Page(ctx, conn.Package)
-		if err != nil {
-			log.DebugContext(ctx, "module_logo_unread", "module", conn.Installed, "error", err)
-		}
-		links.Logo = page.Logo
+		links.Logo = e.logoOf(ctx, conn)
 		out = append(out, links)
 	}
 	return out
+}
+
+// ModuleApp is an app that the company connects, as people know it.
+type ModuleApp struct {
+	Title string
+
+	// Logo is an SVG file and somebody else's, empty where the module's package could not
+	// be read.
+	Logo string
+}
+
+// ModuleApps are the company's, by the word each goes by among vendors: its module's name,
+// or its product's. An app without links is one as well ([Engine.ModuleLinks]).
+func (e *Engine) ModuleApps(ctx context.Context) map[string]ModuleApp {
+	c := e.Company()
+	if c == nil {
+		return nil
+	}
+	out := map[string]ModuleApp{}
+	for _, conn := range connectionsTo(c.Config, func(*module.Definition) bool { return true }) {
+		out[conn.Ref.Own()] = ModuleApp{Title: conn.Module.Title, Logo: e.logoOf(ctx, conn)}
+	}
+	return out
+}
+
+// logoOf is the logo of the very package that the settings name.
+func (e *Engine) logoOf(ctx context.Context, conn *connection.Connection) string {
+	page, err := e.modules.Page(ctx, conn.Package)
+	if err != nil {
+		log.DebugContext(ctx, "module_logo_unread", "module", conn.Installed, "error", err)
+	}
+	return page.Logo
 }

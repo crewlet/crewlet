@@ -282,6 +282,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsMissing: 2},
 			"2 file(s) are missing from the object store, damaged in it, or not answered for by it",
 		},
+		"another company's collector in the object store": {
+			statelog.KindObjectStoreShared,
+			statelog.Reading{ObjectsBeside: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)},
+			"another company's collector works in this company's object store, and was last there at 2026-09-01T12:00:00Z",
+		},
 		"repositories a Gitlet node's memory cannot index": {
 			statelog.KindCodeMaintenanceRefused,
 			statelog.Reading{CodeMaintenanceRefused: 2, CodeMaintenanceLargest: 19 << 30,
@@ -444,6 +449,20 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				Streams: 1, For: 40 * time.Minute, Waits: "the broker has no room"}}},
 			"stream.chat_log_max_bytes asks for 8 GiB, and for 40m its stream hasn't come to it: the broker has no room",
 		},
+		"the company's files that come no nearer to where they are to be": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{{Path: "store.objects.backend", Want: "the bucket acme",
+				Files: true, For: 40 * time.Minute, Waits: "node-c can't use s3:/acme/: no such bucket"}}},
+			"the company's files are to be in the bucket acme, and for 40m they haven't come any nearer: node-c can't use s3:/acme/: " +
+				"no such bucket",
+		},
+		"a file that names another store than the one the company's files are in": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "store.objects.backend", File: "the bucket acme",
+				Has: "the broker's own bucket", Files: true, Set: "store.objects.backend=s3 store.objects.s3.bucket=acme"}}},
+			"names the bucket acme for the company's files, and they are in the broker's own bucket: `crewlet fleet set " +
+				"store.objects.backend=s3 store.objects.s3.bucket=acme` moves them there",
+		},
 		"a file that asks for what the one stream doesn't have": {
 			statelog.KindFleetSettingNotSet,
 			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.chat_log_max_bytes", File: "8 GiB",
@@ -471,6 +490,14 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyMember: "node-b", ShortCopyWhole: []string{"node-b", "node-d"}, ShortCopyFor: 7 * time.Minute,
 				ShortCopyRefill: "not refilled: member node-c is away"},
 			`lacks 69 that node-b holds, for 7m; held whole by "node-b" and "node-d"; not refilled: member node-c is away`,
+		},
+		"a short copy after a power cut, where no other is proven": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "MAIL", ShortCopyMissing: 8,
+				ShortCopyMember: "node-b", ShortCopyAlike: []string{"node-b", "node-c"}, ShortCopyFor: 7 * time.Minute,
+				ShortCopyRefill: "not refilled: the volume has 100 MiB free, and a second copy beside the old one needs 1060"},
+			`MAIL lacks 8 that node-b holds, for 7m; the copies of "node-b" and "node-c" are alike, and count as whole once ` +
+				`none is short any more; not refilled: the volume has 100 MiB free`,
 		},
 		"a short copy whose stream takes no writes until a member is back": {
 			statelog.KindStreamCopyShort,

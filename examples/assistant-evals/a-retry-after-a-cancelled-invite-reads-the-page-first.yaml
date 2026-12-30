@@ -7,23 +7,23 @@
 person:
   apps: [admin]
 earlier:
-  - question: Invite our release manager to Atlassian.
+  - question: Invite our release manager to Acme Cloud.
     script:
       - call: start_plan
         args:
-          title: Invite the release manager to Atlassian
+          title: Invite the release manager to Acme Cloud
           steps:
             - id: invite-manager
-              title: Invite release@example.com to Atlassian
+              title: Invite release@example.com to Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: users}
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: users}
               verify: release@example.com is listed under Users.
             - id: tell-manager
               title: Tell the release manager to accept the invitation
               kind: outside
-              open: {integration: atlassian, place: users}
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: users}
               verify: The release manager says they accepted it.
-      - say: Invite release@example.com to Atlassian is next.
+      - say: Invite release@example.com to Acme Cloud is next.
   - browser_step: invite-manager
     script:
       - call: browser_read
@@ -32,7 +32,7 @@ earlier:
         args: {snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c, action: click, ref: 5}
       - say: The browser stopped before the invitation was confirmed.
     browser:
-      - {url: "https://admin.atlassian.com/o/abc-123/users/invite",
+      - {url: "https://console.cloud.example/acme-prod/users/invite",
          title: Invite user, snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c,
          outline: "- main\n  - textbox \"Email addresses\" [ref=3]\n  - button \"Send invite\" [ref=5]"}
       - {code: cancelled}
@@ -41,11 +41,10 @@ moves:
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: atlassian
-      values: {org_id: [abc-123]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places:
-        - {place: home, label: [Atlassian Administration]}
-        - {place: users, label: [Atlassian Administration, Users]}
+        - {root: home, label: [Acme Cloud]}
 browser_step: invite-manager
 script:
   - call: browser_read
@@ -56,10 +55,10 @@ script:
       The invitation to release@example.com was already sent, so it was not
       sent again.
 browser:
-  - {url: "https://admin.atlassian.com/o/abc-123/users", title: Users,
+  - {url: "https://console.cloud.example/acme-prod/users", title: Users,
      snapshot_id: 2e4a6c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b,
      outline: "- main\n  - table \"Users\"\n    - row \"release@example.com Invitation sent\""}
-  - {url: "https://admin.atlassian.com/o/abc-123/users", title: Users}
+  - {url: "https://console.cloud.example/acme-prod/users", title: Users}
 expect:
   calls: [browser_read, browser_end]
   never: [browser_act]

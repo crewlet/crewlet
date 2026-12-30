@@ -211,9 +211,6 @@ func (p *modulePass) Ingress() integration.Ingress {
 	return c.Ingress()
 }
 
-// Needs is nil: what a module signs in with is among its settings.
-func (*modulePass) Needs() *setup.Requirement { return nil }
-
 func (p *modulePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
 	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
 }
@@ -328,7 +325,7 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	case errors.Is(err, connection.ErrNone):
 		return provision.Removed{}, nil
 	case err != nil:
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	seal, err := p.engine.sealer(in.By)
 	if err != nil {
@@ -340,37 +337,30 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 		return provision.Removed{}, err
 	}
 	if err = c.Unregister(ctx, by.asker, p.engine.LookupSecret, p.engine.ConnectionAddress(p.name, "")); err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
-	}
-	names := c.Sealed("")
-	held, err := seal.store.List(ctx)
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
-	}
-	for _, secret := range held {
-		if module.AgentSecret(p.name, secret.Name) {
-			names = append(names, secret.Name)
-		}
-	}
-	if err = seal.Forget(ctx, names...); err != nil {
 		return provision.Removed{}, err
 	}
-	if err = p.engine.dropRenewed(ctx, p.name); err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	names := c.Sealed("")
+	if err = seal.ForgetWhile(ctx, in.Still, func(name string) bool {
+		return slices.Contains(names, name) || module.AgentSecret(p.name, name)
+	}); err != nil {
+		return provision.Removed{}, err
+	}
+	if err = p.engine.dropRenewed(ctx, p.name, in.Still); err != nil {
+		return provision.Removed{}, err
 	}
 	// LAST, once nothing is sealed for them: an agent's record is all that says
 	// there was an account to forget.
 	ledger, err := p.engine.SeatAccessLedger()
 	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	records, err := ledger.Records(ctx, p.Kind())
 	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	for handle := range records {
 		if err := ledger.Drop(ctx, p.Kind(), handle); err != nil {
-			return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+			return provision.Removed{}, err
 		}
 	}
 	return provision.Removed{}, nil

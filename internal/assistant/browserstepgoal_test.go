@@ -13,14 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// revokePlan is start_plan's call revoking an agent's old key at Atlassian, then
+// revokePlan is start_plan's call revoking an agent's old key at Acme Cloud, then
 // telling the team: two outside steps, neither bringing a file.
 var revokePlan = map[string]any{"title": "Retire the SRE agent's old key", "steps": []any{
-	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Atlassian", "kind": "outside",
-		"open":   map[string]any{"integration": "atlassian", "place": "api_keys"},
+	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Acme Cloud", "kind": "outside",
+		"open":   map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "api-keys"},
 		"verify": "Only the new key is active under API Keys."},
 	map[string]any{"id": "tell-team", "title": "Tell the team the old key is gone", "kind": "outside",
-		"open":   map[string]any{"integration": "atlassian", "place": "api_keys"},
+		"open":   map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "api-keys"},
 		"verify": "The team says so."},
 }}
 
@@ -34,7 +34,7 @@ func goalBrowserRig(t *testing.T, plan map[string]any, rounds ...evals.Round) (*
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, plan), evals.Say("Planned.")},
 			rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Work on the SRE agent's key")
-	accepted, err := f.Ask("plan", "Work on the SRE agent's Atlassian key", nil)
+	accepted, err := f.Ask("plan", "Work on the SRE agent's Acme Cloud key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,10 +2,13 @@ package statelog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // PeerStands is where a node's row on the position register stands on one log: what an
@@ -21,9 +24,13 @@ type PeerStands struct {
 	StoredAt       time.Time `json:"stored_at,omitzero"`
 	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
+	// SaidAt is when the node wrote the row this is read off, where that row could no longer be read: ITS LAST WORD AND NOT WHERE
+	// IT STANDS, since it may have gone further. Zero for a row that read.
+	SaidAt time.Time `json:"said_at,omitzero"`
 }
 
-// Same is whether both are one standing, by the sequences and the broker's instants.
+// Same is whether both are one standing, by the sequences and the broker's instants, whichever way each was read.
 func (p PeerStands) Same(other PeerStands) bool {
 	return p.Generation == other.Generation && p.Seq == other.Seq && p.OpenerSeq == other.OpenerSeq &&
 		sameInstant(p.StreamCreatedAt, other.StreamCreatedAt) && sameInstant(p.StoredAt, other.StoredAt) &&
@@ -39,11 +46,14 @@ func sameInstant(a, b time.Time) bool {
 // node without a row.
 type PeerReader func(ctx context.Context, node string) (PeerStands, error)
 
-// Register is what [Standings.Gone] asks beside the log: where a peer stands now, and what
-// was already read of the log for it, nil to read it afresh.
+// Register is what [Standings.Gone] asks beside the log: where a peer stands now, what was
+// already read of the log for it, nil to read it afresh, and which evictions its row spoke
+// against, nil to remember none. ONLY REMEMBERED HERE: whoever asks may end on an older row than
+// the one that showed it, so taking it back is the heartbeat's ([SpokeAgainst]).
 type Register struct {
-	Stands PeerReader
-	Walks  *GoneWalks
+	Stands  PeerReader
+	Walks   *GoneWalks
+	Against *SpokeAgainst
 
 	// Passing is whether a reanchor of these rows asks. It makes the generations past them
 	// void, so an eviction written in one of those lets it past nobody: the peer would count
@@ -54,6 +64,10 @@ type Register struct {
 	// evictions this node made since would count for nothing.
 	Passing bool
 	Over    uint32
+
+	// Unread is that who passes takes a row that can't be read as this node last read it, and names its node for the operator to
+	// accept. Without it such a row keeps a reanchor from saying who is gone, since it would go past what that row may hold.
+	Unread bool
 }
 
 // PeerGone is [Standings.Gone] of one node, as a reanchor over an open generation asks it
@@ -77,9 +91,9 @@ type NodeGate struct {
 // NOT WHETHER THE EVICTION HOLDS, which every applier decides by the log's order alone
 // ([Standings.Evicted]). A peer that stands past this node may never have applied it, and go on
 // answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
-// the eviction was written by the peer or readmits it; by the register, the peer's row is exactly
-// the one the eviction names, which shows what a restore took off the log. ANYTHING ELSE SAYS NO:
-// evicting it again is the way on, one eviction too many at worst, never a write given up unasked.
+// the eviction was written by the peer or readmits it; by the register, [unchanged].
+// ANYTHING ELSE SAYS NO: evicting it again is the way on, one eviction too many at worst, never a
+// write given up unasked.
 func (s *Standings) Gone(ctx context.Context, node string, reg Register, below uint64) (bool, error) {
 	if !s.gated {
 		return false, nil
@@ -88,8 +102,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if err != nil {
 		return false, err
 	}
+	eviction := word.at
 	if !found {
-		if word.evicts, err = s.rowsEvict(ctx, node); err != nil {
+		if word.evicts, eviction, err = s.rowsEvict(ctx, node); err != nil {
 			return false, err
 		}
 	}
@@ -97,8 +112,12 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		return false, nil
 	}
 	row, err := reg.Stands(ctx, node)
-	if err != nil {
+	unread := errors.Is(err, coord.ErrPositionsUnreadable) && (!reg.Passing || reg.Unread)
+	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
+	}
+	if unread && sameEviction(reg.Against.Eviction(s.gates.stream, node), eviction) {
+		return false, nil // It showed that the node went on, and can't take that back.
 	}
 	stood := word.names
 	if !found {
@@ -121,7 +140,10 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		word = gates.standing[s.gates.subject(node)]
 	}
 	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
-	if !word.evicts || word.names == nil || !word.names.Same(row) {
+	if !word.evicts || !unread && !unchanged(word.names, row) {
+		if !unread && row != (PeerStands{}) { // A row that is gone says nothing.
+			reg.Against.Remember(s.gates.stream, node, eviction)
+		}
 		return false, nil
 	}
 	gates, err := s.ordered(ctx)
@@ -140,6 +162,13 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	wrote, err := s.gates.wroteAfter(ctx, node, word, below, reg.Walks)
 	return !wrote && err == nil, err
 }
+
+// unchanged is whether row is exactly the one an eviction names, which shows what a restore took
+// off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
+// the missing one shows that the register itself came from a copy, the other shows nothing, and
+// then a person's eviction stands while nothing speaks against it: the log, or that row as it
+// last read ([SpokeAgainst]).
+func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && names.Same(row) }
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
 // a register that lost the row can't take that back, or by a generation record of its that
@@ -181,22 +210,75 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	return false, nil
 }
 
-// rowsEvict is whether this node's own rows hold node evicted.
-func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, error) {
+// rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.
+func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time, error) {
 	if s.rows == nil {
-		return false, nil
+		return false, time.Time{}, nil
 	}
 	rows, err := s.rows(ctx)
 	if err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	for _, row := range rows {
 		if row.NodeID == node {
-			return !row.Back, nil
+			return !row.Back, row.At, nil
 		}
 	}
-	return false, nil
+	return false, time.Time{}, nil
 }
+
+// SpokeAgainst remembers which eviction of a peer that peer's row spoke against as it last read:
+// the peer had gone on since. ONE THAT CAN'T BE READ TAKES NOTHING BACK THAT IT SHOWED, so that
+// eviction lets nobody past the peer until the row reads again. A new one does. Whoever judges by
+// the listing of all rows takes it back, once one that reads refuses nothing. Safe for concurrent
+// use; a nil one remembers nothing.
+type SpokeAgainst struct {
+	mu sync.Mutex
+	at map[peerOn]time.Time
+}
+
+// peerOn is a peer on a log, by its stream.
+type peerOn struct{ stream, node string }
+
+// evictionResolution is the coarsest a log's own rows keep an eviction's instant at
+// ([EvictionTable.Instant]).
+const evictionResolution = time.Millisecond
+
+// sameEviction is whether both are the broker's instant of one eviction of a node. NOT BY ITS
+// SEQUENCE: a generation record carries an eviction on under its own ([CarriedEviction]).
+func sameEviction(a, b time.Time) bool {
+	return !a.IsZero() && a.Truncate(evictionResolution).Equal(b.Truncate(evictionResolution))
+}
+
+// Eviction is the instant of the one node's row on stream spoke against, zero for none.
+func (s *SpokeAgainst) Eviction(stream, node string) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.at[peerOn{stream, node}]
+}
+
+// Remember notes that node's row on stream speaks against the eviction stored at at, or none where that is zero.
+func (s *SpokeAgainst) Remember(stream, node string, at time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at.IsZero() {
+		delete(s.at, peerOn{stream, node})
+		return
+	}
+	if s.at == nil {
+		s.at = map[peerOn]time.Time{}
+	}
+	s.at[peerOn{stream, node}] = at
+}
+
+// Forget is that node's row on stream speaks against none.
+func (s *SpokeAgainst) Forget(stream, node string) { s.Remember(stream, node, time.Time{}) }
 
 // cameBack is whether a gate or generation record above sequence after says that node went on:
 // one it wrote, or a readmission of it, whoever wrote that and whatever became of it.

@@ -100,7 +100,7 @@ func TestAPlanThePersonAskedToBeDoneStartsAtOnce(t *testing.T) {
 	for name, call := range map[string]evals.Round{
 		"goal plan": evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		"setup plan": evals.Call("p1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "atlassian", "run": true}),
+			map[string]any{"integration": "acme_cloud", "run": true}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -252,7 +252,7 @@ func TestOneQuestionStartsOnePlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		evals.Call("p2", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "atlassian", "run": true}),
+			map[string]any{"integration": "acme_cloud", "run": true}),
 		evals.Say("Starting with Acme Cloud."))
 	accepted, err := askFrom(f, "do", "Please do both for me in my browser", true)
 	if err != nil {

@@ -81,7 +81,8 @@ type HarnessPendings interface {
 	UpdateHarnessPending(ctx context.Context, p HarnessPending) (HarnessPendingHead, bool, error)
 	// PurgeHarnessPending removes id's record at or below version, reporting
 	// whether it removed one: a newer record stays. It leaves no marker, and a
-	// store at its limit takes it.
+	// store at its limit takes it. False too where it removed one by a request whose
+	// answer was a refusal, or came to nobody: the next finds none.
 	PurgeHarnessPending(ctx context.Context, id HarnessPendingID, version uint64) (bool, error)
 	// PurgeUnreadHarnessPending is [HarnessPendings.PurgeHarnessPending] of a
 	// record that does not read, by its key as a listing named it, which may

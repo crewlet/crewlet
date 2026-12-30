@@ -31,9 +31,11 @@ export type RetentionGenerationState = "current" | "left" | "ahead" | "unknown";
 
 /**
  * How one node's rows stand to a log that lost records: `statelog.RowsStandings`.
- * All but `within` hold what the log lost.
+ * `within` holds nothing that the log lost, and `unread` is a node whose row can't be read; the
+ * others hold some of it.
  */
-export type RetentionRowsStanding = "within" | "past_end" | "other_history" | "other_stream";
+export type RetentionRowsStanding =
+  "within" | "past_end" | "other_history" | "other_stream" | "unread";
 
 /**
  * The six terms of a domain's trim, by the names the engine, the CLI and the

@@ -218,16 +218,21 @@ func (r *NodeRemovals) again(ctx context.Context, all []coord.NodeRemoval, was c
 			return NodeRemovalSaid{}, err
 		}
 		var said []string
-		is, said, _ = n.givesUp(is, ask, goesWith(all, ask.Node))
+		goes := goesWith(all, ask.Node)
+		is, said, _ = n.givesUp(is, ask, goes)
 		out.Warnings = append(out.Warnings, said...)
+		if unseen := n.unseen(goes); unseen != "" && was.Step != coord.RemovalOut {
+			out.Warnings = append(out.Warnings, unseen)
+		}
 	}
 	roles, copies := is.WithoutRoles != was.WithoutRoles, is.WithoutCopies != was.WithoutCopies
 	if is.Now == was.Now && !roles && !copies {
 		return out, nil
 	}
 	is.By, is.ByKind, is.OperatorID = ask.By.Name, ask.By.Kind, ask.By.OperatorID
-	if roles && is.Unless == coord.LosesRoles || copies && is.Unless == coord.LosesCopies {
-		// It goes on from here, and has nothing to wait for that anybody knows of.
+	if roles && is.Unless == coord.LosesRoles || copies {
+		// It goes on from here, and has nothing to wait for that anybody knows of. ONLY OF A NODE THAT IS DOWN are copies given up, so
+		// what else the record says may be from while it ran, as that somebody has to stop it.
 		is.Waits, is.Unless, is.Since = "", "", r.e.FleetTime().Started()
 	}
 	var err error
@@ -454,9 +459,8 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 				"has a copy already.", words.Count(at.stay, "stream goes on", "streams go on")))
 		}
 	}
-	if asking := n.unseenTo(goes); len(asking) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as "+
-			"`crewlet retention status` there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks")))
+	if unseen := n.unseen(goes); unseen != "" {
+		out.Warnings = append(out.Warnings, unseen)
 	}
 	if _, member := n.voter(); member {
 		stay, _, _ := n.stay(goes)
@@ -472,9 +476,16 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
 			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
 	}
-	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id && saysRead(row) }); !n.there() && i >= 0 {
-		out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+n.rows[i].At.UTC().Format(time.RFC3339)+
-			": whatever it read after that and they don't hold is lost with it.")
+	if !n.there() {
+		said := n.said()
+		switch i := slices.IndexFunc(said, func(row coord.NodePositions) bool { return row.NodeID == n.id }); {
+		case i >= 0 && saysRead(said[i]):
+			out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+said[i].At.UTC().Format(time.RFC3339)+
+				": whatever it read after that and they don't hold is lost with it.")
+		case i < 0 && n.unread[n.id]:
+			out.Warnings = append(out.Warnings, "Whether it had read anything that the logs don't hold can't be told, since its row in the "+
+				"position register can't be read: whatever that is is lost with it.")
+		}
 	}
 	if n.keepsData() {
 		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+

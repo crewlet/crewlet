@@ -42,6 +42,7 @@ func (c *countingClaim) giveBack(context.Context) (bool, error) {
 func wrongCopyNode(domain string) *Engine {
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, false, false))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict {
 		return wrongOn(domain)
@@ -245,6 +246,7 @@ func TestADeclinedDutyIsAnnouncedOnceAndResumes(t *testing.T) {
 	set(wrongOn(codeName))
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, false, false))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return *verdict.Load() })
 	rejudge := func() {

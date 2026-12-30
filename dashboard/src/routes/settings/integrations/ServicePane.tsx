@@ -37,7 +37,7 @@
  * A service the company runs elsewhere, or not at all, says what replaces it
  * and what running it here would mean, with the row that brings it back: None is
  * chosen on that row, and an app's own page is there only while one is connected.
- * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
+ * Gitlet is never run elsewhere: another code host is an app a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
  */
@@ -78,7 +78,7 @@ import { workloadWords } from "~/lib/flow.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { FeedRow, ServiceMark, ServiceState } from "./parts.tsx";
-import type { BuiltInService, Model } from "./model.ts";
+import type { BuiltInService } from "./model.ts";
 
 /** What a service gives the company: what running it here would give, or what Chatlet gives. */
 const GIVES: Record<BuiltInService["key"], string[]> = {
@@ -140,20 +140,15 @@ const HOLDS: Record<BuiltInService["key"], string> = {
 const JOB_OF = { worklet: "tracker", doclet: "knowledge", chat: "chat" } as const;
 
 /** What replaces a service the company does not run here. */
-function Elsewhere({ service, model }: { service: BuiltInService; model: Model | null }) {
+function Elsewhere({ service }: { service: BuiltInService }) {
   const by = service.replacedBy;
   const what = HOLDS[service.key];
-  const connection = by?.connection === undefined ? undefined : model?.byKey.get(by.connection);
-  // THE SENTENCE NAMES THE CONNECTION THE APP RIDES: Jira and Confluence
-  // through the one Atlassian integration, a chat vendor as itself. A vendor
-  // nobody named (the `viewer` answer tells it to a holder of Chatlet) is
-  // still a vendor's chat, said in words.
+  // A VENDOR NOBODY NAMED (the `viewer` answer tells it to a holder of the
+  // service it stands in for) is still a vendor's, said in words.
   // GITLET OFF NAMES NOTHING IN ITS PLACE (see the file's doc).
   if (service.key === "gitlet") return <GitletOff service={service} />;
   const how =
-    service.key === "chat"
-      ? `Your agents talk on ${by?.name}`
-      : `Your agents work in ${by?.name} through the Atlassian integration`;
+    service.key === "chat" ? `Your agents talk on ${by?.name}` : `Your agents work in ${by?.name}`;
   return (
     <div className="int-service-off">
       <Callout
@@ -173,18 +168,15 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
       <SettingsTable aria-label={`${service.name} settings`}>
         <JobSetting job={JOB_OF[service.key]} area={service.name} />
       </SettingsTable>
-      {by?.line !== undefined && (
+      {by?.connection !== undefined && (
         <div className="int-row-start">
           <ButtonLink
             size="small"
             variant="secondary"
-            href={href(["company", "integrations", by.line])}
+            href={href(["company", "integrations", by.connection])}
           >
             Open {by.name}
           </ButtonLink>
-          {connection && !connection.configured ? (
-            <span className="t-caption">{connection.entry.name} is not connected.</span>
-          ) : null}
         </div>
       )}
     </div>
@@ -212,16 +204,16 @@ function Gives({ service, would }: { service: BuiltInService; would: boolean }) 
 
 /**
  * Gitlet off: Crewlet hosts none of the company's code. NEVER "nothing does
- * this": a company on GitHub or GitLab keeps its code there, and its agents
- * reach it through those integrations, with Gitlet on or off.
+ * this": a company on another code host keeps its code there, and its agents
+ * reach it through that integration, with Gitlet on or off.
  */
 function GitletOff({ service }: { service: BuiltInService }) {
   return (
     <div className="int-service-off">
       <Callout variant="neutral" title="Crewlet hosts none of your company's code">
         The company document leaves {service.name} off, so its repositories live elsewhere, if
-        anywhere. Your agents reach GitHub and GitLab through their own integrations, with{" "}
-        {service.name} on or off.
+        anywhere. Your agents reach another code host through its integration, with {service.name}{" "}
+        on or off.
       </Callout>
       <Gives service={service} would />
       <p className="t-caption">
@@ -369,7 +361,7 @@ function ServiceTabs({
   );
 }
 
-export function ServicePane({ service, model }: { service: BuiltInService; model: Model | null }) {
+export function ServicePane({ service }: { service: BuiltInService }) {
   const head: Head = (line, actions, facts) => (
     <ObjectHeader
       kind="Built into Crewlet"
@@ -387,7 +379,7 @@ export function ServicePane({ service, model }: { service: BuiltInService; model
     return (
       <div className="int-detail">
         {head(service.sentence)}
-        <Elsewhere service={service} model={model} />
+        <Elsewhere service={service} />
       </div>
     );
   }

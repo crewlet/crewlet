@@ -113,7 +113,10 @@ package configapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -217,9 +220,13 @@ type Service struct {
 
 	// secrets is the company's credential store ([Options.Secrets]).
 	secrets Secrets
+	// fleetReads is what the whole fleet's settings read of it ([Options.FleetReads]).
+	fleetReads func(context.Context) ([]config.Reference, error)
 	// grants is the engine's hold on each MCP server's OAuth grant
 	// ([Options.Grants]).
 	grants Grants
+	// statuses is what is recorded of each connection ([Options.Statuses]).
+	statuses Statuses
 }
 
 // Secrets is the company's credential store as a removal reads and writes it:
@@ -381,10 +388,24 @@ type Options struct {
 	// asked for a credential to go by keeping it.
 	Secrets Secrets
 
+	// FleetReads is what the whole fleet's settings read of the values it
+	// keeps, each by the setting that names it: the credentials of the bucket
+	// that the company's files are in. The reference index has them beside what
+	// the document reads, and no removal deletes one. Nil reads none.
+	FleetReads func(context.Context) ([]config.Reference, error)
+
 	// Grants is the engine's hold on each MCP server's OAuth grant: what a
 	// removal of the server revokes. Required.
 	Grants Grants
+
+	// Statuses is where the fleet records what became of each connection,
+	// taken away with a connection that ends and before one is made.
+	// Required.
+	Statuses Statuses
 }
+
+// errFleetUnread is no word on what the whole fleet's settings read ([Options.FleetReads]).
+var errFleetUnread = errors.New("configapi: read which secrets the whole fleet's settings read")
 
 // New builds the service.
 //
@@ -426,6 +447,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("configapi: Options.Secrets is required: removing an " +
 			"MCP server deletes the stored values only it read, and those live in " +
 			"the fleet's credential store")
+	case opts.Statuses == nil:
+		return nil, errors.New("configapi: Options.Statuses is required: a connection that " +
+			"ends takes its status with it, and one made anew under its name never inherits " +
+			"it, a disconnect that was asked for included")
 	case opts.Clock.IsZero():
 		return nil, errors.New("configapi: Options.Clock is required: a step-up proof is " +
 			"judged on the fleet's time; pass the engine's FleetTime()")
@@ -444,6 +469,17 @@ func New(opts Options) (*Service, error) {
 		withheld:       opts.Withheld,
 		modules:        opts.Modules,
 		node:           opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
+		fleetReads: func(ctx context.Context) ([]config.Reference, error) {
+			if opts.FleetReads == nil {
+				return nil, nil
+			}
+			refs, err := opts.FleetReads(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errFleetUnread, err)
+			}
+			return refs, nil
+		},
+		statuses: opts.Statuses,
 	}
 	if s.raises == nil {
 		s.raises = failClosedRaises
@@ -650,28 +686,48 @@ func (s *Service) getActive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// references serves GET /config/references.
+// references serves GET /config/references: what the document reads, and
+// what the whole fleet's settings do ([Options.FleetReads]).
 //
-// 404 when nothing is active, matching GET /config: a deployment before its
-// first import has no document to reference anything, and reporting that as a
-// failure would make a working new install look broken.
+// 404 when nothing is active and those read nothing, matching GET /config: a
+// deployment before its first import has no document to reference anything,
+// and reporting that as a failure would make a working new install look broken.
 func (s *Service) references(w http.ResponseWriter, r *http.Request) {
 	refs, revision, err := s.References(r.Context())
-	switch {
-	case errors.Is(err, ErrNoActiveRevision):
-		refuseNoCompany(w)
-	case err != nil:
+	none := errors.Is(err, ErrNoActiveRevision)
+	if err != nil && !none {
 		s.fail(w, r, "read the active revision", err)
-	default:
-		// THE SAME VALIDATOR the document itself carries: the index is
-		// derived from the revision and changes exactly when it does.
-		if serveConditional(w, r, revision) {
-			return
+		return
+	}
+	fleet, err := s.fleetReads(r.Context())
+	switch {
+	case err != nil:
+		s.fail(w, r, "read which secrets the whole fleet's settings read", err)
+	case none && len(fleet) == 0:
+		refuseNoCompany(w)
+	case !serveTagged(w, r, referencesTag(revision, fleet)):
+		var of *string
+		if !none {
+			of = &revision.ID
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"revision": revision.ID, "references": refs,
+			"revision": of, "references": slices.Concat(refs, fleet),
 		})
 	}
+}
+
+// referencesTag is the index's entity-tag: the revision's own where the document
+// alone makes the index, and one that changes with fleet, what the whole fleet's
+// settings read, where that is in it too.
+func referencesTag(revision store.Revision, fleet []config.Reference) string {
+	if len(fleet) == 0 {
+		return etagOf(revision)
+	}
+	of := sha256.New()
+	for _, ref := range fleet {
+		fmt.Fprintf(of, "%q %q\n", ref.Path, ref.Name)
+	}
+	return `"` + revision.ID + "." + hex.EncodeToString(of.Sum(nil)) + `"`
 }
 
 // serveConditional stamps the entity-tag and answers 304 when the caller
@@ -683,7 +739,11 @@ func (s *Service) references(w http.ResponseWriter, r *http.Request) {
 // was to read a DIFFERENT resource (/config/revisions), so the read a caller
 // naturally pairs a write with did not carry it.
 func serveConditional(w http.ResponseWriter, r *http.Request, revision store.Revision) bool {
-	tag := etagOf(revision)
+	return serveTagged(w, r, etagOf(revision))
+}
+
+// serveTagged is [serveConditional] for the representation that tag names.
+func serveTagged(w http.ResponseWriter, r *http.Request, tag string) bool {
 	w.Header().Set("ETag", tag)
 	if matchesTag(r.Header.Get("If-None-Match"), tag) {
 		// RFC 9110 §13.1.2: on GET, a matching If-None-Match is 304 with
@@ -1154,6 +1214,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	var withheld *WithheldError
 	var withheldUnread *WithheldUnreadError
 	switch {
+	case RefuseStatusKept(w, err, nil):
 	// THE CREDENTIAL'S REFUSAL FIRST, as [Service.prepare] decides it: a
 	// managed document refuses whoever is asking before anything they sent
 	// is judged, so no other refusal can be answered in its place.
@@ -1798,19 +1859,23 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		return
 	}
 	// THE FLEET'S POINTER COULD NOT BE READ, which every answer here is
-	// about: not a fault of this node's, and retryable within a raft
-	// election, so a client comes back rather than reading a 500 as a
-	// broken install. Retried at the authorizer's own interval, which is
-	// the one every undecided request on this node is answered with.
+	// about, or the whole fleet's settings: not a fault of this node's, and
+	// retryable within a raft election, so a client comes back rather than
+	// reading a 500 as a broken install. Retried at the authorizer's own
+	// interval, which is the one every undecided request on this node is
+	// answered with.
 	//
 	// A READ, before anything was stored: a write whose activation went
 	// unanswered after it was stored is [RefuseActivationUnknown]'s, which
 	// [Service.refuseApply] answers before it gets here.
 	if errors.Is(err, coord.ErrUnavailable) {
 		log.WarnContext(r.Context(), "config_request_unavailable", "what", what, "error", err)
+		unread := "the fleet's activation"
+		if errors.Is(err, errFleetUnread) {
+			unread = "the whole fleet's settings"
+		}
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
-			httpjson.Detail{"reason": "the fleet's activation could not be read " +
-				"from the coordination store"})
+			httpjson.Detail{"reason": unread + " could not be read from the coordination store"})
 		return
 	}
 	if operator.AnswerCondition(r.Context(), w, log, "config_request_unavailable", err, nil,

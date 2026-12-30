@@ -20,6 +20,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -333,10 +334,10 @@ func TestADeleteRemovesNothingWrittenAfterTheMetadataItRead(t *testing.T) {
 	if err := b.Put(t.Context(), name, strings.NewReader("first"), objstore.PutMeta{}); err != nil {
 		t.Fatal(err)
 	}
-	between := &puttingStream{put: func(ctx context.Context) error {
+	between := &puttingClient{put: func(ctx context.Context) error {
 		return b.Put(ctx, name, strings.NewReader("second"), objstore.PutMeta{})
 	}}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { between.Stream = s; return between })
+	natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream { between.JetStream = inner; return between })
 	if err := b.Delete(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
@@ -353,20 +354,20 @@ func TestADeleteRemovesNothingWrittenAfterTheMetadataItRead(t *testing.T) {
 	}
 }
 
-// puttingStream runs put once, before the first purge it forwards: a flag,
+// puttingClient runs put once, before the first purge it forwards: a flag,
 // not a sync.Once, since a failed put purges its leftovers through here.
-type puttingStream struct {
-	jetstream.Stream
+type puttingClient struct {
+	jetstream.JetStream
 	put  func(context.Context) error
 	done atomic.Bool
 	err  error
 }
 
-func (s *puttingStream) Purge(ctx context.Context, opts ...jetstream.StreamPurgeOpt) error {
-	if s.done.CompareAndSwap(false, true) {
-		s.err = s.put(ctx)
+func (c *puttingClient) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.PURGE.") && c.done.CompareAndSwap(false, true) {
+		c.err = c.put(ctx)
 	}
-	return s.Stream.Purge(ctx, opts...)
+	return c.Conn().RequestWithContext(ctx, subject, req)
 }
 
 // A DELETE INTERRUPTED BETWEEN ITS TWO PURGES LEAVES PIECES NOTHING NAMES, and
@@ -744,7 +745,7 @@ func TestAReadAcrossALinkNearTheFloorKeepsItsConsumer(t *testing.T) {
 	// waits for its first message before it returns, so a consumer it
 	// remade in that wait is gone before the reader is handed back.
 	made := &deafStream{}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { made.Stream = s; return made })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { made.Stream = s; return made })
 
 	// THE MEMBER'S OWN CLIENT names the consumers, so asking adds nothing to
 	// the slow link the read is waiting on.
@@ -821,7 +822,7 @@ func TestAReadWhoseFirstPullNeverArrivedRemakesItsConsumer(t *testing.T) {
 			}
 			deaf := &deafStream{}
 			deaf.deaf.Store(1)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { deaf.Stream = s; return deaf })
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { deaf.Stream = s; return deaf })
 			began := time.Now()
 			if err := c.read(t, b); err != nil {
 				t.Fatalf("a read whose first pull never reached its consumer: %v", err)
@@ -853,7 +854,7 @@ func TestAReadRemakesAnUnpulledConsumerOnlySoOften(t *testing.T) {
 	}
 	deaf := &deafStream{}
 	deaf.deaf.Store(1 << 20)
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { deaf.Stream = s; return deaf })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { deaf.Stream = s; return deaf })
 	wait := time.Duration(natsobj.FirstPullRemakes+3) * natsobj.QuietWait
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
@@ -887,7 +888,7 @@ func TestAReadWhoseClientSkippedAPullGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	skip := &skippingStream{after: natsobj.ReadAhead}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { skip.Stream = s; return skip })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { skip.Stream = s; return skip })
 	began := time.Now()
 	if err := readsBack(t, b, 0, data); err != nil {
 		t.Fatalf("a read whose client skipped a pull: %v", err)
@@ -943,7 +944,7 @@ func TestAReadOnAReplicaBehindTheLeaderReadsWhatTheLeaderHolds(t *testing.T) {
 			}
 			lag := &laggingStream{holds: before + uint64(c.holds)}
 			lag.lagging.Store(1)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
 			if err := readsBack(t, b, c.off, data[c.off:]); err != nil {
 				t.Fatalf("a read whose consumer was made on a replica behind the leader: %v", err)
 			}
@@ -992,7 +993,7 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 				t.Fatalf("two one-piece uploads took %d messages, want a piece and a metadata each", got)
 			}
 			lag := &laggingStream{holds: before + c.holds}
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
 
 			lag.lagging.Store(1)
 			var names []string
@@ -1035,7 +1036,7 @@ func TestAReadThatStaysBehindTheLeaderAsksAgainOnlySoOften(t *testing.T) {
 	}
 	lag := &laggingStream{}
 	lag.lagging.Store(1 << 20)
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { lag.Stream = s; return lag })
 	const pauses = 3
 	ctx, cancel := context.WithTimeout(t.Context(), pauses*natsobj.QuietWait+natsobj.QuietWait/2)
 	defer cancel()
@@ -1465,7 +1466,8 @@ type bucketJS struct {
 	writes []string
 	// hidden is how many lookups are told "not found" before the truth.
 	hidden int
-	// silent leaves every lookup unanswered, and asks counts them.
+	// silent leaves every lookup before a create unanswered, and asks
+	// counts them.
 	silent bool
 	asks   int
 	// refusals is how many creates are answered with refusal — before
@@ -1560,8 +1562,12 @@ func (b *bucketJS) reads() (map[string][]time.Duration, map[string][]bool) {
 	return left, reasked
 }
 
-func (b *bucketJS) ObjectStore(ctx context.Context, bucket string) (jetstream.ObjectStore, error) {
-	if call := "bucket " + bucket; b.read(ctx, call) {
+func (b *bucketJS) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if !strings.HasSuffix(subject, ".STREAM.INFO."+natsobj.Stream) {
+		return b.Conn().RequestWithContext(ctx, subject, req)
+	}
+	const call = "the stream's info"
+	if b.read(ctx, call) {
 		<-ctx.Done()
 		b.ended(call)
 		return nil, ctx.Err()
@@ -1578,23 +1584,16 @@ func (b *bucketJS) ObjectStore(ctx context.Context, bucket string) (jetstream.Ob
 	case silent:
 		return nil, nats.ErrTimeout
 	case hide:
-		return nil, jetstream.ErrBucketNotFound
+		body, err := json.Marshal(server.ApiResponse{Error: server.NewJSStreamNotFoundError()})
+		return &nats.Msg{Data: body}, err
 	}
-	return b.JetStream.ObjectStore(ctx, bucket)
-}
-
-func (b *bucketJS) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if call := "stream " + name; b.read(ctx, call) {
-		<-ctx.Done()
-		b.ended(call)
-		return nil, ctx.Err()
-	}
-	return b.JetStream.Stream(ctx, name)
+	return b.Conn().RequestWithContext(ctx, subject, req)
 }
 
 func (b *bucketJS) CreateObjectStore(ctx context.Context, cfg jetstream.ObjectStoreConfig) (jetstream.ObjectStore, error) {
 	b.wrote("create")
 	b.mu.Lock()
+	b.silent = false
 	refuse := b.refusals > 0
 	if refuse {
 		b.refusals--
@@ -1854,7 +1853,7 @@ func TestAFailedCreatesReadBackKeepsBothErrors(t *testing.T) {
 	if !errors.Is(err, inUse) {
 		t.Errorf("the create's own error is not in the report:\n%v", err)
 	}
-	if !errors.Is(err, jetstream.ErrBucketNotFound) {
+	if !errors.Is(err, jetstream.ErrStreamNotFound) {
 		t.Errorf("the read-back's not-found is in the report only as text:\n%v", err)
 	}
 }
@@ -1917,16 +1916,12 @@ func TestEveryReadOpenMakesIsAskedAgainAtTheReadTerm(t *testing.T) {
 			}
 
 			lefts, reasked := w.reads()
-			// THE LOOKUP OF EACH OPEN, AND THE RACE'S READ-BACK: three
-			// reads of the bucket, each with its first request dropped.
-			// Fewer, and one of the three was not held to its term at all.
-			if n := len(reasked["bucket "+natsobj.Bucket]); n < 3 {
-				t.Errorf("%d read(s) of the bucket had a request dropped, want each "+
-					"open's lookup and the lost race's read-back", n)
-			}
-			if n := len(reasked["stream "+natsobj.Stream]); n < 2 {
-				t.Errorf("%d read(s) of the stream had a request dropped, want each "+
-					"open's bind", n)
+			// EACH OPEN'S LOOKUP AND ITS READ OF WHAT IS IN FORCE, AND THE
+			// RACE'S READ-BACK: five reads, each with its first request
+			// dropped. Fewer, and one of them was not held to its term at all.
+			if n := len(reasked["the stream's info"]); n < 5 {
+				t.Errorf("%d read(s) of the bucket's stream had a request dropped, want "+
+					"each open's two and the lost race's read-back", n)
 			}
 			for call, drops := range reasked {
 				for i, again := range drops {
@@ -2331,6 +2326,38 @@ func TestABucketIsCreatedHoldingItsReservation(t *testing.T) {
 	}
 	if usage.MaxBytes != 3*testCeiling || usage.Bytes != 0 {
 		t.Fatalf("an empty bucket reports %+v, want nothing stored against its reservation", usage)
+	}
+}
+
+// WHAT FILES TAKE OF THE BUCKET IS SAID BEFORE THEY GO IN, never less than the broker comes to count against its
+// ceiling, and not much more: a backup's files are given room by it, and refused where there is none.
+//
+// Mutations: leave out what is stored with each piece; or what names each object.
+func TestTheRoomForFilesIsWhatTheyComeToTake(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	var (
+		objects      int
+		stored, held int64
+	)
+	for _, size := range []int64{0, 1, natsobj.MessageBytes - 1, natsobj.MessageBytes, natsobj.MessageBytes + 1,
+		5 * natsobj.MessageBytes / 2, 16 * natsobj.MessageBytes} {
+		body := bytes.NewReader(patterned(int(size)))
+		if err := b.Put(t.Context(), objstore.KeyAt(time.Now()).Name(), body, objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		usage, err := b.Usage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := usage.Bytes - held
+		objects, stored, held = objects+1, stored+size, usage.Bytes
+		if room := natsobj.RoomFor(1, size); took > room || room-took > 1<<10+size/512 {
+			t.Errorf("an object of %d bytes takes %d of the bucket, and %d are said", size, took, room)
+		}
+	}
+	if room := natsobj.RoomFor(objects, stored); held > room {
+		t.Errorf("%d objects of %d bytes take %d of the bucket, and %d are said", objects, stored, held, room)
 	}
 }
 

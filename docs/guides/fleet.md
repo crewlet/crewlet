@@ -108,7 +108,7 @@ rejoin the cluster as this node for one command), so it is refused and told to
 name a running member with `-api URL`, or to start its engine and re-run. Rotate on a live fleet through a running node: that write is stamped with
 the authenticating credential and logged on the node; a direct one records only
 the shell's user.
-`-secret-store` on a provisioner follows the same rule, and both take
+`-secret-store` on `crewlet llm export` follows the same rule, and both take
 `-api URL`. The process environment remains the fallback every node resolves
 from, so a platform secret projected as env still works.
 
@@ -255,6 +255,31 @@ the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
+### A new member counts once the group has taken it in
+
+A new fleet's metadata group doesn't begin with every member in it. The nodes
+elect a leader among those that found each other, and it takes the rest in one
+by one. Until then a majority is made of the members the group counts, not of
+the nodes that run. So a node's start waits until the group's leader counts it,
+ten seconds at most, and once every node of a new fleet is ready one of them
+may be stopped or restarted.
+
+Where the group hasn't taken a node in by then, the start goes on and the log
+says so: `jetstream_member_uncounted`, or `jetstream_member_count_unread` where
+no leader answered, which doesn't say that the node isn't counted. Stop no other
+node while [`crewlet fleet broker list`](../reference/cli.md#crewlet-fleet-broker-list)
+shows one as **NOT COUNTED**. A node that somebody
+[took out](#a-member-that-is-gone-for-good) and had back is taken in again about
+five minutes after it was taken out.
+
+**A fleet left without a leader this way** has most of its nodes running, and
+each start ends saying that the node's embedded server `is not ready to serve`
+its streams. Start the stopped node again, with the data it had: the group
+counts it, so it has its majority back and takes the others in. Start no other
+node in its place, and not this one without its data: in a fleet of three, either
+can make a group with the node that was never counted, and the node that ran on
+can't join that one with the store it has.
+
 ### A member that is gone for good
 
 Two records say who the members are and can disagree: the presence leases, and
@@ -329,7 +354,7 @@ node:
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all fourteen (the
@@ -419,9 +444,9 @@ the broker:
   goes to a data node's event log, where `GET /events` on that node shows it.
 - **Its files go straight to the object store.** Bytes travel to and from the
   one [object store](../concepts/object-store.md) the fleet shares (the
-  broker's bucket across its leaf link, or the S3 bucket directly), so it
-  carries the same `store.objects` block as every other node; none are kept on
-  the stateless node.
+  broker's bucket across its leaf link, or the S3 bucket directly), so it needs
+  to reach that store as every other node does; none are kept on the stateless
+  node.
 - **It is never counted as a copy.** The trim waits on data nodes' positions
   only, and the search fan-out divides its buckets between data nodes only (a
   stateless node publishes to no state log).
@@ -981,7 +1006,12 @@ you accept, and the check names each thing that is lost:
 |---|---|
 | A role that the company needs | `-without-roles` |
 | A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
-| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), and it is down | `-without-copies` |
+| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), but for what an eviction of it gave up already, and it is down | `-without-copies` |
+
+**One whose [row can't be read](retention.md#a-node-whose-row-cant-be-read)** goes like any other
+while a node that stays has all of the company's data. Else nobody can tell what is lost with it, and it
+takes `-without-copies` once it is down. The check says by which earlier report it is known what
+the node had read, or that nobody knows.
 
 A role is given up by its name: another that only this node has later is asked for again.
 Copies and records are given up only for as long as the node is down. Of one that runs none
@@ -1205,6 +1235,10 @@ nodes.
   names them. Check the store's health. On `nats` another member may still
   [hold them whole](../concepts/object-store.md#unfinished-uploads); otherwise
   restore them from a backup, or upload them again.
+- **`object_store_shared`**: another company, or a copy of this one, keeps its
+  files in the same bucket and prefix, so [neither's collector deletes
+  anything](../concepts/object-store.md#another-company-in-the-same-place). Give
+  one of them a place of its own.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.
@@ -1398,7 +1432,7 @@ A node down long enough, or never run, can wake below what the log holds; waitin
 
 Three things make that work, all per data node (a node without `data` holds no copy to fall behind with):
 
-- **Every data node publishes its own position**, every ten seconds and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
+- **Every data node publishes its own position**, every ten seconds, also while a log has no leader, and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
 - **Every data node takes snapshots**, into `store.snapshot_dir` (default `snapshots/` beside the store file), no more often than `stream.tracker_retention.snapshot_interval` (default 24h). It declines while catching up, holding a record it cannot decode, short of disk, or counting no other data node, and retries shortly rather than waiting out the interval.
 - **Every data node serves them.** There is no designated donor: one that was down would leave nothing to give.
 

@@ -206,6 +206,36 @@ test("a sign-in waits for the connection to be saved, and says so", () => {
   expect(button.getAttribute("aria-disabled") ?? button.hasAttribute("disabled")).toBeTruthy();
   fireEvent.click(button);
   expect(sent).not.toHaveBeenCalled();
+  // IN PLAIN SIGHT, beside the button, and not only for whoever points at it.
+  expect(button.parentElement?.textContent).toContain("Connect Acme Club first.");
+});
+
+// THE ENGINE KNOWS WHAT IS MISSING where a saved connection still can't sign anybody in, and
+// its words win over the form's own. Mutation: hold the button back before the connect alone.
+test.each([
+  ["connected", true, "Give the Client ID on Acme Cloud's page first", true],
+  ["not connected yet", false, "Give the Client ID on Acme Cloud's page first", true],
+  ["connected, with nothing missing", true, undefined, false],
+])("a sign-in at a product that is %s says what comes first", (_what, configured, before, held) => {
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: unknown) => {
+      asked.push(String(url));
+      return engineJson({ error: "conflict", message: "No." }, 409);
+    }),
+  );
+  const club = acmeClub();
+  form({
+    ...club,
+    configured,
+    requirements: club.requirements.map((r) => (r.kind === "consent" ? { ...r, before } : r)),
+  });
+  const button = screen.getByRole("button", { name: "Sign in" });
+  if (before) expect(button.parentElement?.textContent).toContain(`${before}.`);
+  expect(button.parentElement?.textContent).not.toContain("Connect Acme Club first");
+  fireEvent.click(button);
+  expect(asked.some((url) => url.endsWith("/consent"))).toBe(!held);
 });
 
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {

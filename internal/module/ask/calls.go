@@ -50,6 +50,7 @@ type calls struct {
 
 	asks    atomic.Int64
 	wrote   atomic.Bool // a request left that may have changed something
+	heard   atomic.Bool // the vendor answered one, whatever it said
 	held    held
 	brought brought
 	keeping sync.Mutex // held while something is sealed
@@ -89,7 +90,12 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	ended := c.silence.asking(r)
 	answer, err := c.asker.Sender.Pass(ctx, passed)
 	ended(err)
-	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil {
+	c.silence.answered(r, answer, err)
+	no, ok := errors.AsType[*call.Error](err)
+	if err == nil || ok && no.Status != 0 {
+		c.heard.Store(true)
+	}
+	if c.may.busy != nil {
 		switch {
 		case ok && no.Outcome == module.Busy:
 			c.may.busy.asked(no.Wait)

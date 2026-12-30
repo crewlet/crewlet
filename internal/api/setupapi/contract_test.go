@@ -31,12 +31,12 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 	}{
 		{"SetupStep", reflect.TypeFor[setup.Step](), nil},
 		{"VendorTextPart", reflect.TypeFor[vendortext.Part](), nil},
-		{"SetupCaution", reflect.TypeFor[setup.Caution](), nil},
 		{"SetupRequirement", reflect.TypeFor[setup.Requirement](), map[string]bool{"value": true, "multiline": true, "accept": true}},
 		{"SetupToolState", reflect.TypeFor[setupapi.ToolState](), nil},
 		{"SetupModule", reflect.TypeFor[setupapi.ModuleState](), nil},
 		{"SetupKept", reflect.TypeFor[connection.Kept](), nil},
 		{"SetupSeatModule", reflect.TypeFor[setupapi.AgentState](), nil},
+		{"SetupTurnsOn", reflect.TypeFor[connection.TurnsOn](), nil},
 		{"SetupSeatState", reflect.TypeFor[setupapi.SeatState](), nil},
 		{"SetupSSHServers", reflect.TypeFor[setupapi.SSHServers](), nil},
 		{"SetupSSHServer", reflect.TypeFor[setupapi.SSHServer](), nil},

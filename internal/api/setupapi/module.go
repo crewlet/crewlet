@@ -65,6 +65,9 @@ type AgentState struct {
 
 	// Kept are the values the engine keeps for the agent that nobody typed.
 	Kept []connection.Kept `json:"kept,omitempty"`
+
+	// TurnsOn is what a save of the agent's form turns it on with, of one that is off.
+	TurnsOn *connection.TurnsOn `json:"turns_on,omitempty"`
 }
 
 // moduleSeats is every agent's own part of a connection, one that is off among
@@ -90,7 +93,13 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 			InboundPath: c.Pasted(handle),
 			Module: &AgentState{
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
+				TurnsOn: c.TurnsOn(handle),
 			},
+		}
+		if !c.Made {
+			// Nothing reads what an agent holds for an app the company is not
+			// connected to.
+			state.Satisfied, state.Detail = false, "Waiting for "+c.Module.Title+" to be connected"
 		}
 		if s.webhookBase != "" && state.InboundPath != "" {
 			state.PublicURL = s.webhookBase + state.InboundPath
@@ -145,7 +154,11 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	}
 	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
 		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
+	detail := map[string]string{"detail": inWords(verdict), "field": field}
+	if link := linkOf(verdict); link != "" {
+		detail["action_url"] = link
+	}
+	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, detail)
 	return false
 }
 
@@ -193,6 +206,18 @@ func inWords(v setup.Verdict) string {
 	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), " ")
 }
 
+// linkOf is where a verdict is put right, for an answer that holds one address beside its
+// text. THE FIRST WARNING THAT NAMES ONE COUNTS: the text begins with that warning, and an
+// answer with one button has one place to send a person to.
+func linkOf(v setup.Verdict) string {
+	for _, w := range v.Warnings {
+		if w.ActionURL != "" {
+			return w.ActionURL
+		}
+	}
+	return ""
+}
+
 // left is what a teardown would have deleted with the connection, by name: what
 // the engine kept for it, and all that is its agents'.
 func (s ToolState) left() []string {
@@ -232,12 +257,12 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at.
-func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil {
-		return state.Module.of.Ingress()
+// ingress says who keeps the address the integration's events arrive at.
+func (s ToolState) ingress() integration.Ingress {
+	if s.Module != nil {
+		return s.Module.of.Ingress()
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // refuseUnread answers for a module this node has not read yet, which works

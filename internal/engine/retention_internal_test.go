@@ -782,14 +782,14 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	}
 }
 
-// THE NEWEST RECORD STAYS, also right after a restore from an older copy, when every
-// position on the register stands past the log's end and every record there is older than the age.
+// THE NEWEST RECORD STAYS, whatever the terms permit. Judged by the end the purge goes by, they never permit it: every
+// position past that end blocks. Judged by an end the log no longer has, as from before a restore, they do.
 //
 // Mutation: remove what the terms permit.
 func TestATrimLeavesTheNewestRecord(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: 90,
-		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 5}
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 90}
 	if permitted := statelog.Trim(in.Terms()); permitted.Blocked() || permitted.To != 6 {
 		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 6, which is all of it",
 			permitted.To, permitted.BlockedBy, permitted.Detail)
@@ -800,6 +800,69 @@ func TestATrimLeavesTheNewestRecord(t *testing.T) {
 	}
 	if d, _ := decideTrim(in, statelog.LogEnds{First: 5, Last: 5}, at); removes(d, statelog.LogEnds{First: 5, Last: 5}) {
 		t.Errorf("it removes below %d of a log that holds one record at 5", d.To)
+	}
+}
+
+// AFTER A RESTORE A TICK REMOVES NOTHING by a position or a backup from before it, says whose it is, and looks for no
+// record to name: neither says anything of what was written since.
+//
+// Mutation: judge no log by its end but the usage log.
+func TestATickRemovesNothingByWhatStandsPastTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	ends := statelog.LogEnds{First: 1, Last: 5}
+	for term, c := range map[statelog.TermName]struct {
+		node, backup uint64
+		says         string
+	}{
+		statelog.TermApplied:     {90, 5, "node-a's last reported position is at 90, past this log's end at 5"},
+		statelog.TermBackupFloor: {5, 90, "is at 90, past this log's end at 5, so it counts records the log lost; take a new backup"},
+	} {
+		in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: c.backup,
+			Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: c.node}}, LogEnd: ends.Last}
+		asked := false
+		d, _ := decideTrim(in, ends, func(uint64) (trimEdge, error) { asked = true; return trimEdge{}, nil })
+		if d.BlockedBy != term || !strings.Contains(d.Detail, c.says) || asked {
+			t.Errorf("by %s past the end it removes below %d, blocked by %q: %q, and looked for a record: %v; want it blocked by "+
+				"that, which says %q", term, d.To, d.BlockedBy, d.Detail, asked, c.says)
+		}
+	}
+}
+
+// THE TICK HAS EVERY LOG'S END, an identity log's above all, and says of a backup what this deployment has to do about it:
+// under `backup_floor: operator` another copy moves nothing until somebody acknowledges it.
+//
+// Mutations: hand the end to the usage log's trim alone; leave out which policy decides.
+func TestATickHoldsWhatAnIdentityLogsTrimGoesByAgainstItsEnd(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	r := quietRetention(t, e)
+	for _, running := range identityLogs(t, e.core.Load().log) {
+		endsInABarrier(t, running) // a log that holds nothing has nothing to trim, and its end is held against nobody
+		name, at := running.domain.Name(), running.runner.Committed()
+		if err := r.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-ahead-on-" + name, At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{name: {Seq: 1_000_000, Generation: at.Generation}}}); err != nil {
+			t.Fatal(err)
+		}
+		if term := termAfterTick(t, r, running, statelog.TermApplied); term.Known || !strings.Contains(term.Detail, "past this log's end") {
+			t.Errorf("%s: with a node past the log's end the applied term reads %+v, want it unknown and why", name, term)
+		}
+	}
+	running := identityLogs(t, e.core.Load().log)[0]
+	stream := running.spec.Name
+	for policy, owner := range map[config.BackupFloor]string{
+		config.BackupFloorEngine: e.id, config.BackupFloorOperator: coord.OperatorBackupOwner} {
+		r.cfg.BackupFloor = policy
+		if err := r.fleet.PutBackupPoint(t.Context(), coord.BackupPoint{Owner: owner, At: provedAt(time.Now()), Verified: true,
+			Streams: map[string]coord.Position{stream: {Stream: stream, Seq: 1_000_000,
+				Generation: running.runner.Committed().Generation}}}); err != nil {
+			t.Fatal(err)
+		}
+		term := termAfterTick(t, r, running, statelog.TermBackupFloor)
+		if acks := strings.Contains(term.Detail, "crewlet retention ack"); term.Known || !strings.Contains(term.Detail, "take a new backup") ||
+			acks != (policy == config.BackupFloorOperator) {
+			t.Errorf("under %s a backup past the log's end reads %+v, want it unknown, a new one asked for, and an acknowledgement "+
+				"where one counts", policy, term)
+		}
 	}
 }
 
@@ -1353,7 +1416,7 @@ func TestABackupFromBeforeAReanchorStandsForNoLaterOne(t *testing.T) {
 		t.Errorf("beside a peer's older copy of the log as it is the term says %+v", got)
 	}
 	// WHERE THE FLEET'S GENERATION IS UNREAD no copy is skipped for being ahead of it.
-	present, upTo := r.presentGenerations(t.Context(), s.running(), nil, readFloorsOf(t.Context(), nil, registeredNames()))
+	present, upTo := r.presentGenerations(t.Context(), s.running(), s.statsNow(), registerRows{}, readFloorsOf(t.Context(), nil, registeredNames()))
 	if name := tracker.domain.Name(); present[name] != was || upTo[name] != statelog.MaxGeneration {
 		t.Errorf("with every floor unread the log is at %d and counts copies up to %d, want %d and every one", present[name], upTo[name], was)
 	}
@@ -1717,6 +1780,8 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		first  uint64 // where the log begins afterwards
 
 		was, now uint64 // where that node's row stood as the tick listed them and stands now, zero for no row
+
+		before, since bool // that row can't be read as the tick listed them, and now
 	}{
 		"none":                {first: 4},
 		"put since":           {holdAt: 1, first: 1},
@@ -1727,6 +1792,13 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		"put and released, and its node went back": {was: 5, now: 2, first: 2},
 		"put and released, and its node is new":    {now: 1, first: 1},
 		"its node read on":                         {was: 1, now: 5, first: 4},
+		// IT WENT BACK TO ROWS FROM BEFORE A RESTORE: where they stand says nothing of what they lack.
+		"put and released, and its rows end past the log": {now: 1_000, first: 1},
+		// WHERE THAT NODE STANDS NOW NOBODY CAN TELL, so it may have gone back. One whose row the tick couldn't read
+		// either is the tick's own to count, which wouldn't have got here beside it but for its eviction.
+		"its node's row can't be read since": {was: 5, now: 5, since: true, first: 1},
+		"its node's row couldn't be read":    {was: 5, now: 5, before: true, since: true, first: 4},
+		"its node's row reads again":         {was: 5, now: 1, before: true, first: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1753,11 +1825,19 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			hides := func(is bool) {
+				r.fleet = e.backends.Fleet
+				if is {
+					r.fleet = rowUnread{e.backends.Fleet, "node-holder"}
+				}
+			}
 			stands(c.was)
-			if shared.positions, err = r.fleet.Positions(ctx); err != nil {
+			hides(c.before)
+			if shared.positions, shared.unread, err = r.fleet.ReadablePositions(ctx); err != nil {
 				t.Fatal(err)
 			}
 			stands(c.now)
+			hides(c.since)
 			if c.holdAt > 0 {
 				if err = r.fleet.PutHold(ctx, coord.TrimHold{Owner: "node-holder/join", Reason: "a join",
 					Streams: map[string]coord.Position{stream: {Stream: stream, Generation: generation, Seq: c.holdAt}}}); err != nil {

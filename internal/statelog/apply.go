@@ -332,6 +332,8 @@ type Runner struct {
 	// [Runner.loadCursor]: a record one of them made void is consumed into no row
 	// ([reanchorRows.voids]).
 	reanchors reanchorRows
+	// leftOut is what these rows left out, by the generation it was written in ([tables.readLeftOut]).
+	leftOut   map[uint32]LeftOut
 	deferred  Deferral
 	hasDefer  bool
 	appliedAt time.Time
@@ -944,6 +946,22 @@ func (r *Runner) Identity() IdentityReading {
 	}
 }
 
+// KnownHealth is what this process found about how the rows stand on their log, the last time
+// anybody looked, and asks nobody: EVERY finding by itself, where [Runner.StreamIdentity] names
+// the first. No verdict at all on rows a swap has just put in place, which only the next
+// heartbeat holds to the log.
+func (r *Runner) KnownHealth() Health {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := Health{Position: r.cursor, StreamRecreated: r.foreign != nil, GenerationPassed: r.passed != nil,
+		LogDiverged: r.diverged != nil, ReadBefore: r.lostRead != nil}
+	if r.ahead != nil {
+		last := r.ahead.last
+		h.Position, h.LastSeq, h.OpenerLost = r.ahead.at, &last, r.ahead.opener > r.ahead.at.Seq
+	}
+	return h
+}
+
 // identityOf is [Runner.StreamIdentity]'s order over one reading.
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
 	diverged *divergedLog, lost *LostRead, ahead *aheadOfLog) error {
@@ -1430,6 +1448,9 @@ type GenerationHolders struct {
 	Fleet   uint32
 	Evicted uint32
 
+	// Said is who shows Fleet by a row that can't be read now, where nobody's that reads does.
+	Said PeerSaid
+
 	// Runs is whether a node runs, and Openers who wrote the records that opened
 	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
@@ -1459,7 +1480,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		return false, false, nil
 	}
 	next := *held
-	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
+	next.holder, next.vanished, next.unread, next.said = passedByEvicted, false, failures{}, PeerSaid{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
 		openers, err := now.Openers(ctx, own)
@@ -1501,7 +1522,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	}
 	switch {
 	case now.Fleet >= next.fleet:
-		next.holder = passedByPeer
+		next.holder, next.said = passedByPeer, now.Said
 	case next.writer == r.nodeID && next.writer != "":
 		next.holder = passedByOwnAttempt
 	case next.writer != "" && r.evicted == nil:
@@ -2330,6 +2351,10 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			return err
 		}
 		at, created := row.at, row.created
+		leftOut, err := r.tables.readLeftOut(ctx, tx)
+		if err != nil {
+			return err
+		}
 		d, hasDefer, err := r.tables.oldestDeferred(ctx, tx)
 		if err != nil {
 			return err
@@ -2338,7 +2363,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		defer r.mu.Unlock()
 		// The abandoned generations travel with the checkpoint: this loop may be
 		// resuming part-way through them, after a restart or over a peer's snapshot.
-		r.reanchors = row.reanchors
+		r.reanchors, r.leftOut = row.reanchors, leftOut
 		if found {
 			if at.Packed() != r.cursor.Packed() {
 				r.stopped = nil // another file's rows: the stop was over the last one's
@@ -3078,6 +3103,13 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
+	lacks, err := r.lacks(ctx, tx, rec)
+	if err != nil {
+		return applyResult{}, err
+	}
+	if lacks {
+		return applyResult{gated: true, reason: ReasonRowLost}, r.tables.nameLeftOut(ctx, tx, rec)
+	}
 	var out applyResult
 	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
@@ -3202,6 +3234,9 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 	r.countWith(metrics.StatelogRecordsGated, metrics.Attrs{
 		"gate": string(reason), "subject_kind": rec.Subject.Kind,
 	})
+	if reason == ReasonRowLost {
+		r.noteLeftOut(rec)
+	}
 }
 
 // malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.

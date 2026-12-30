@@ -327,7 +327,7 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		}
 		c := company()
 		c.Integrations.SSH.Provisioning = &config.SSHProvisioning{CertificateAuthority: plant()}
-		c.Integrations.Jira = &config.Jira{WebhookSecret: ref()}
+		c.Integrations.Connections = map[string]config.Connection{"desk": {Settings: map[string]any{"key": ref()}}}
 		c.SkillVariables = map[string]string{"TOKEN": plant()}
 		c.MCPServers = []config.MCPServer{{Name: "sentry", Env: map[string]string{"KEY": plant()},
 			Headers: map[string]string{"Authorization": ref()}}}

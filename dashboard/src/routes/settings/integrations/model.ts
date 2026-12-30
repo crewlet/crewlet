@@ -43,7 +43,6 @@ import {
   credentialFindings,
   disconnectOrder,
   formBlocked,
-  heldProducts,
   rosterOf,
   sectionsFor,
   stuckDisconnecting,
@@ -59,9 +58,9 @@ import {
   presentSurfaces,
   type Entry,
   type EntryState,
+  type Present,
 } from "./entries.ts";
 import { useInstalled } from "./store/modules.ts";
-import type { HeldSurface } from "../SetupForm.tsx";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
@@ -86,14 +85,6 @@ export interface ToolStory {
 }
 
 export const STORIES: Record<string, ToolStory> = {
-  atlassian: {
-    does: [
-      "Work Jira issues they are assigned",
-      "Read and write Confluence pages",
-      "Hear about changes as they happen",
-    ],
-    identity: "Crewlet makes an Atlassian account for each agent.",
-  },
   ssh: {
     does: [
       "Run each server's allowlisted read commands, such as service status, disk and logs",
@@ -104,19 +95,23 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet signs a certificate for each agent's session that names the agent and its turn, so each server's log says which agent ran each command.",
     byHand: [
       {
-        text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
+        text: "Save to create Crewlet's certificate authority, or to keep the one it has, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
     ],
   },
 };
 
-/** Where a tool stands, in the four words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "ready";
+/** Where a tool stands, in the few words a person sorts by. */
+export type Bucket =
+  "available" | "attention" | "working" | "retrying" | "leaving" | "away" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
+  retrying: { label: "Trying again", tone: "info" },
+  leaving: { label: "Disconnecting", tone: "info" },
+  away: { label: "Can't be reached", tone: "info" },
   ready: { label: "Connected", tone: "success" },
 };
 
@@ -141,7 +136,7 @@ export interface SeatRow {
 export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
 
 /** Who the next move belongs to. */
-export type Owner = "you" | "crewlet" | "vendor";
+export type Owner = "you" | "crewlet";
 
 /** What a finding is about, as the page names it: an issue's and a note's alike. */
 export interface About {
@@ -172,8 +167,10 @@ export interface Issue extends About {
   keyAt?: string;
   /** What the app or its module said, word for word, where `problem` says it in a person's. */
   said?: string;
+  /** The connection it is put right at, for what is wrong with the one that this rests on. */
+  at?: { key: string; name: string };
   /** Where it is fixed at the vendor, when nothing here can. */
-  external?: { label: string; href: string };
+  external?: string;
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -257,17 +254,13 @@ export interface Tool {
   delivered: number | null;
   /** What to have ready to connect, when the setup listing says: see [haveReadyOf]. */
   haveReady: string[];
-  /** Every product the tool reaches, where something else holds each: nothing is left to connect. */
-  held: HeldSurface[];
 }
 
 /** What does a built-in service's work instead. */
 export interface ReplacedBy {
-  /** How a sentence names it: "Jira", or "a vendor's chat" where nobody named it. */
+  /** How a sentence names it: "Slack", or "a vendor's chat" where nobody named it. */
   name: string;
-  /** Its line in the directory, by key. Absent where nobody named it. */
-  line?: string;
-  /** The integration it is connected by: Jira and Confluence ride the one Atlassian connection. */
+  /** The connection it is, whose name is its line in the directory. Absent where nobody named it. */
   connection?: string;
 }
 
@@ -275,8 +268,8 @@ export interface BuiltInService {
   key: "worklet" | "doclet" | "chat" | "gitlet";
   name: string;
   /**
-   * Who makes it, where the directory names a product beside its maker (Jira
-   * beside Atlassian): Crewlet, for Worklet, Doclet, Chatlet and Gitlet.
+   * Who makes it, as the directory says beside its name: Crewlet, for Worklet,
+   * Doclet, Chatlet and Gitlet.
    */
   vendor?: string;
   /** Whether the engine has said what the company runs: false on a node running no company. */
@@ -315,11 +308,17 @@ export interface Model {
   trafficKnown: boolean;
   trafficSince: string | null;
   avatarOf: (handle: string) => AgentAvatar | null;
-  /** Ask the reconcile loop to look at one tool now. */
-  check: (tool: Tool) => Promise<string>;
+  /** Asks the loop to look at the app now. A refusal says why, and whether it is a pass already at work. */
+  check: (tool: Tool) => Promise<CheckRefusal | null>;
   /** What the disconnect dialog needs for one tool. */
   dropFor: (tool: Tool) => DropPlan;
   watch: () => void;
+}
+
+export interface CheckRefusal {
+  words: string;
+  /** A look at the app is under way, so the words are over once it has ended. */
+  running: boolean;
 }
 
 export interface DropPlan {
@@ -328,8 +327,23 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
+  /** A person entered a key or a token, which stays under Secrets. */
+  keys: boolean;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
-  module?: { address: boolean; agents: boolean } | undefined;
+  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+}
+
+/**
+ * Whose the accounts are that agents have at a module's app: a form that asks
+ * for an agent's own secret, or for its sign-in, is a person giving it an
+ * account of theirs, and with none the module's program makes it.
+ */
+function accountsOf(seats: readonly SetupSeatState[]): "gave" | "made" | undefined {
+  if (seats.length === 0) return undefined;
+  const asks = seats.some((a) =>
+    a.requirements.some((r) => r.kind === "secret" || r.kind === "consent"),
+  );
+  return asks ? "gave" : "made";
 }
 
 /** A finding about one agent, read off its subject. */
@@ -343,16 +357,8 @@ function seatFindingsOf(issuesSource: ReconcileFinding[]): Map<string, Reconcile
 }
 
 function ownerOf(actor: string | undefined): Owner {
-  if (actor === "engine") return "crewlet";
-  if (actor === "provider") return "vendor";
-  return "you";
+  return actor === "engine" ? "crewlet" : "you";
 }
-
-export const OWNER_WORDS: Record<Owner, string> = {
-  you: "You",
-  crewlet: "Crewlet",
-  vendor: "The app",
-};
 
 /** What a finding kind is called in a sentence, when the engine sends no detail. */
 const KIND_WORDS: Record<string, string> = {
@@ -362,9 +368,8 @@ const KIND_WORDS: Record<string, string> = {
   approval_required: "Something is waiting on a person",
   ingress_blocked: "Deliveries cannot reach this engine",
   ingress_pending: "Deliveries are being set up",
-  identity_missing: "An agent has no account yet",
   identity_failed: "An agent's account could not be made",
-  grant_pending: "A permission is waiting on approval",
+  identity_pending: "An agent's account is not in line yet",
   grant_short: "An agent has less access than it needs",
 };
 
@@ -385,6 +390,7 @@ function issuesOf(
   state: EntryState,
   seatOf: SeatOf,
   asked: readonly SetupRequirement[],
+  base: Issue["at"],
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
@@ -394,8 +400,10 @@ function issuesOf(
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
       // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
       const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
+      const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
       let fix: Issue["fix"];
-      if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
+      if (at) fix = undefined;
+      else if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
         fix = { label: "Add the key", intent: "continue" };
       out.push({
@@ -416,9 +424,8 @@ function issuesOf(
         owner,
         fix,
         ...(key ? { keyAt: key.config_path } : {}),
-        // THE BUTTON SAYS THE FIX: the address is where the person the
-        // finding names goes to make it, so it is the fix, at the vendor.
-        external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
+        ...(at ? { at } : {}),
+        external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),
@@ -503,27 +510,40 @@ function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   }
   // A PASS THAT FAILED WITH NOTHING TO SHOW FOR IT is still a failed pass: the
   // loop tries again on its own, so the next move is Crewlet's. Where the engine
-  // knows what the fault comes to, that is the problem and the fault its detail.
+  // knows what the fault comes to, that is the problem and the fault its detail,
+  // as it is of a disconnect in any case: no check failed there.
   const { last_error: fault, last_problem: plain } = row.reconcile ?? {};
   if (fault && kinds.size === 0 && !heldBySettings) {
+    const told =
+      plain ||
+      (row.reconcile?.disconnecting ? `Disconnecting ${surface.name} hasn’t finished yet` : "");
     add("pass", {
       tone: "warning",
-      problem: plain
-        ? asSentence(plain)
-        : asSentence(`The last check of ${surface.name} failed: ${fault}`),
-      ...(plain ? { remedy: "Crewlet tries again by itself.", said: fault } : {}),
+      problem: asSentence(told || `The last check of ${surface.name} failed: ${fault}`),
+      ...(told ? { remedy: "Crewlet tries again by itself.", said: fault } : {}),
       owner: "crewlet",
     });
   }
   return out;
 }
 
-function bucketOf(configured: boolean, state: EntryState, issues: Issue[]): Bucket {
-  if (!configured) return "available";
+function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucket {
+  if (present.length === 0) return "available";
+  // BEING TAKEN AWAY IS NOT BEING SET UP: a key is given back only once this word
+  // is gone. One the settings hold waits for a person instead.
+  const leaving = present.some(
+    ({ row }) => row.reconcile?.disconnecting && row.reconcile.teardown_held_by !== "settings",
+  );
+  if (leaving) return "leaving";
   if (issues.some((i) => i.owner === "you")) return "attention";
-  if (state.busy || state.tone === "warning")
-    return issues.length > 0 || state.busy ? "working" : "attention";
-  return "ready";
+  // NOTHING IS BEING SET UP while the app gives no answer: Crewlet asks again.
+  if (present.some(({ row }) => row.reconcile?.unreached)) return "away";
+  if (!state.busy && state.tone !== "warning") return "ready";
+  // WITH NO ISSUE this is the engine saying that a person has to act and not for what: it
+  // still asks for one, and the sidebar counts it.
+  if (issues.length === 0 && !state.busy) return "attention";
+  // SET UP ONCE, what Crewlet is at now is no setup.
+  return present.some(({ row }) => row.reconcile?.settled_at) ? "retrying" : "working";
 }
 
 function seatRowsOf(
@@ -595,14 +615,11 @@ export function builtIns(
       known: tracker !== undefined,
       on: tracker === "worklet",
       sentence: tracker === undefined ? NO_COMPANY : "Projects, tasks, your inbox and My work.",
-      ...(tracker === "jira"
-        ? { replacedBy: { name: "Jira", line: "jira", connection: "atlassian" } }
-        : {}),
       ...(tracker === "vendor"
         ? {
             replacedBy: {
               name: trackerVendorName(trackerVendor),
-              ...(trackerVendor && { line: trackerVendor.name, connection: trackerVendor.name }),
+              ...(trackerVendor && { connection: trackerVendor.name }),
             },
           }
         : {}),
@@ -615,17 +632,11 @@ export function builtIns(
       known: knowledge !== undefined,
       on: knowledge === "doclet",
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
-      ...(knowledge === "confluence"
-        ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
-        : {}),
       ...(knowledge === "vendor"
         ? {
             replacedBy: {
               name: knowledgeVendorName(knowledgeVendor),
-              ...(knowledgeVendor && {
-                line: knowledgeVendor.name,
-                connection: knowledgeVendor.name,
-              }),
+              ...(knowledgeVendor && { connection: knowledgeVendor.name }),
             },
           }
         : {}),
@@ -644,7 +655,7 @@ export function builtIns(
           {
             replacedBy: {
               name: chatVendorName(chatVendor),
-              ...(chatVendor && { line: chatVendor.name, connection: chatVendor.name }),
+              ...(chatVendor && { connection: chatVendor.name }),
             },
           }
         : {}),
@@ -707,11 +718,11 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const present = presentSurfaces(entry, what.rows);
   const configured = present.length > 0;
   const sections = sectionsFor(entry, what.setup);
-  const held = heldProducts(entry, sections);
   const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
+  const restsOn = entry.module?.base;
   const issues = configured
     ? issuesOf(
         entry,
@@ -719,6 +730,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
         state,
         what.seatOf,
         setupTools.flatMap((t) => t.requirements),
+        restsOn ? { key: restsOn, name: what.rows.get(restsOn)?.title ?? restsOn } : undefined,
       )
     : [];
   const roster = rosterOf(setupTools);
@@ -732,7 +744,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     configured,
     state,
     action,
-    bucket: bucketOf(configured, state, issues),
+    bucket: bucketOf(present, state, issues),
     sections,
     roster,
     seats: seatRowsOf(roster, findings, what.avatarOf),
@@ -742,12 +754,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
         .filter(advisory)
         .map((f) => ({ ...f, ...aboutOf(f, what.seatOf) })),
     ),
-    blocked:
-      formBlocked(sections, what.guarded) ??
-      (held.length > 0
-        ? `Crewlet's own services run in ${entry.name}'s place, so there is nothing to connect.`
-        : undefined),
-    held,
+    blocked: formBlocked(sections, what.guarded),
     delivered: what.trafficKnown ? total(present, (r) => r.inbound) : null,
     haveReady,
   };
@@ -814,7 +821,7 @@ export function useIntegrations(): Model {
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
   const check = useCallback(
-    async (tool: Tool): Promise<string> => {
+    async (tool: Tool): Promise<CheckRefusal | null> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
       // does not, which is no answer to "look".
       const kinds = tool.entry.surfaces
@@ -823,13 +830,22 @@ export function useIntegrations(): Model {
       try {
         for (const kind of kinds)
           await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        watch();
-        return "";
+        return null;
       } catch (err) {
+        // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
+        // no longer waited for.
+        const running =
+          err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
-        return err instanceof RestError && !err.unanswered
-          ? err.detail || err.sentence || "Refused."
-          : refusalText(err);
+        const words =
+          err instanceof RestError && !err.unanswered
+            ? err.detail || err.sentence || "Refused."
+            : refusalText(err);
+        return { words, running };
+      } finally {
+        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
+        // found: left unread, that stands under this one's answer as if it were its own.
+        watch();
       }
     },
     [setup.byKey, watch],
@@ -841,11 +857,14 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
+      keys: tool.sections.some((s) =>
+        s.tool.requirements.some((r) => r.kind === "secret" && r.present),
+      ),
       module: tool.entry.module && {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
         ),
-        agents: tool.sections.some((s) => (s.tool.seats ?? []).length > 0),
+        agents: accountsOf(tool.sections.flatMap((s) => s.tool.seats ?? [])),
       },
     }),
     [rows],

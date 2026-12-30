@@ -66,9 +66,16 @@ func TestAReanchorThatGivesEmailsUpStopsEmail(t *testing.T) {
 
 	rebuilt("a company with no email", stream, true, false)
 	// ONE NODE'S COPY IS PUT BACK INTO SERVICE after its log has caught up, so the first emails can be refused unwritten.
-	waitUntil(t, 20*time.Second, "an email to be accepted", func() bool {
-		s, err := emailBook(t, e).Take(t.Context(), emailToSWE(t, 1))
-		return err == nil && s.State == email.StateAccepted
+	var refused error
+	defer func() {
+		if refused != nil {
+			t.Logf("the first email was refused last over: %v", refused)
+		}
+	}()
+	waitUntil(t, emailsWithin, "an email to be accepted", func() bool {
+		var s email.Standing
+		s, refused = emailBook(t, e).Take(t.Context(), emailToSWE(t, 1))
+		return refused == nil && s.State == email.StateAccepted
 	})
 	rebuilt("a reanchor that gives nothing up", stream, false, false)
 	rebuilt("one of another log", worklet.Domain{}.Stream(), true, false)

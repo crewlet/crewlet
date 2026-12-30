@@ -25,7 +25,9 @@ var kimiDriverCases = []func(*testing.T){
 	TestACappedHeldKimiRunSaysWhatItsCapLeaves,
 	TestAContinuedKimiSessionIsRenewedByItsBindAndReportsNothing,
 	TestAHandAHookKeepsNeverEndsAKimiRun,
+	TestAHeldKimiRunAsksBesideAnEndItsAgentIsNotTold,
 	TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord,
+	TestAHeldKimiRunEndsAsASubAgentSpendsItsCap,
 	TestAHeldKimiRunSaysWhichTurnStartedItsWork,
 	TestAHeldKimiRunStopsEverySubAgentItReported,
 	TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt,
@@ -39,19 +41,32 @@ var kimiDriverCases = []func(*testing.T){
 	TestAKimiRunAskedToEndWaitsForNoSocket,
 	TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks,
 	TestAKimiRunEndsWhereKimiDeniesItsOwnTool,
+	TestAKimiRunFinishesItsLastAllowedRequest,
 	TestAKimiRunGoesOnWhereAHookKeepsAPersonsNoteFromTheModel,
 	TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls,
 	TestAKimiRunHearsItsEventsOnceARefusedSocketOpens,
 	TestAKimiRunHeldByASubAgentEndsOnRequest,
 	TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns,
 	TestAKimiRunIsOverThoughAShellStillRuns,
+	TestAKimiRunRefusesTheEnginesNoteOnceItsRequestsAreSpent,
+	TestAKimiRunSaysHowManySubAgentsItsCapStopped,
+	TestAKimiRunShortOfRequestsIsHandedNoCheckout,
+	TestAKimiRunShortOfRequestsTakesNoTurnOnWorkThatEnded,
 	TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt,
 	TestAKimiRunTheEngineEndedIsHandedNoCheckout,
+	TestAKimiRunWithdrawsANoteStillQueuedAtItsCap,
 	TestAKimiRunWorksOnWhereItsEventsCannotBeHeard,
 	TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns,
+	TestAKimiShellItsServerLeftIsEndedAndNamed,
 	TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded,
 	TestAKimiSteerThatLostTheRaceIsSaid,
+	TestAKimiStepsEndSaidLateCutsNoStepAfterIt,
+	TestAKimiSubAgentFinishesTheLastAllowedRequest,
 	TestAKimiSubAgentHoldsNoRunPastItsTurnCap,
+	TestAKimiTurnAfterTheEnginesEndIsCutAtTheCap,
+	TestAPersonsNoteIsNeverSteeredIntoARefusedKimiTurn,
+	TestARefusedKimiTurnIsNoneOfTheRuns,
+	TestATurnKimiOpensOnceTheRunIsOverIsRefused,
 	TestKimisDriverWatchAndCollectionCountAlike,
 	TestTheKimiDriverEndsOnRequestByCancellingTheTurn,
 	TestTheKimiDriverMarksALostRequestOfAnyAgent,
@@ -84,7 +99,7 @@ func TestTheKimiDriversCasesHoldOnTheFloorNode(t *testing.T) {
 				continue
 			}
 			ast.Inspect(fn, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "kimiDriverRun" && !slices.Contains(run, fn.Name.Name) {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "kimiDriverRun" || id.Name == "kimiPlayed") && !slices.Contains(run, fn.Name.Name) {
 					run = append(run, fn.Name.Name)
 				}
 				return true

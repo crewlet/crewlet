@@ -115,6 +115,10 @@ type ChatIndexer struct {
 	// scan is how many of a word's postings a search reads: [maxChatPostings],
 	// or a test's.
 	scan int64
+
+	// uses is whether the company uses Chatlet ([ChatIndexer.WithUse]); nil where
+	// every sweep walks.
+	uses func() bool
 }
 
 // NewChatIndexer builds one over this node's own store and the replicated
@@ -122,6 +126,15 @@ type ChatIndexer struct {
 // nothing outside it reaches the estate through the node's own handle.
 func NewChatIndexer(db *store.DB, estate store.ReplicatedReader) *ChatIndexer {
 	return &ChatIndexer{db: db, estate: estate, scan: maxChatPostings}
+}
+
+// WithUse has this index walk the transcript only while uses says that the
+// company uses Chatlet, asked at every sweep for [Indexer.WithUse]'s reason. A
+// rebuild asked for meanwhile stands, and the first sweep after begins it.
+// Called once, before [ChatIndexer.Run].
+func (x *ChatIndexer) WithUse(uses func() bool) *ChatIndexer {
+	x.uses = uses
+	return x
 }
 
 // RequestRebuild asks the index to drop everything it holds and walk the
@@ -214,10 +227,13 @@ type chatDoc struct {
 // and neither a backfill nor a drop (tens of millions of postings at a year of
 // chat) holds this node's only writer. A zero with no error means both walks
 // are caught up, no drop is under way and this rotation step found nothing
-// pruned. A followed marker and a walked row count whatever they changed,
-// because a backlog of erasures or tombstones for messages never indexed is
-// work the caller must come straight back for, not an idle tick's.
+// pruned, or that the company does not use Chatlet ([ChatIndexer.WithUse]). A
+// followed marker and a walked row count whatever they changed: a backlog of
+// erasures for messages never indexed is work to come straight back for.
 func (x *ChatIndexer) Sweep(ctx context.Context, now time.Time) (int, error) {
+	if x.uses != nil && !x.uses() {
+		return 0, nil
+	}
 	// WHICH COPY OF THE ESTATE THIS IS, read before anything is decided, so
 	// a rebuild begun below records the copy it will walk.
 	instance, err := x.estateInstance(ctx)

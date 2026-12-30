@@ -237,11 +237,12 @@ var chatReadsValueCases = []fleetCase{
 var integrationsValueCases = []fleetCase{
 	{"an integrations record past its class's bound is refused as too large, and at it is written", func(h *fleetHarness) {
 		status, findings := coord.MaxIntegrationStatusBytes, coord.MaxIntegrationFindingsBytes
-		h.tooLarge("a status", h.f.PutIntegrationStatus(h.ctx, "hub", paddedValue(status+1)))
-		h.tooLarge("a pass's status", h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status+1),
-			paddedValue(findings)))
-		h.tooLarge("a pass's findings", h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status),
-			paddedValue(findings+1)))
+		_, err := h.f.PutIntegrationStatus(h.ctx, "hub", paddedValue(status+1), 0)
+		h.tooLarge("a status", err)
+		_, err = h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status+1), paddedValue(findings), 0)
+		h.tooLarge("a pass's status", err)
+		_, err = h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status), paddedValue(findings+1), 0)
+		h.tooLarge("a pass's findings", err)
 		if got := h.integrations(); len(got) != 0 {
 			h.t.Errorf("after the refused writes the statuses read %d records, want none", len(got))
 		}
