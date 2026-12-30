@@ -217,12 +217,13 @@ export function useAccess(
     setRow(leaving === undefined ? null : { leaving, over: fresh });
     void reload({ quiet: true });
   }, [leaving, fresh, reload]);
-  const looked = status?.last_attempt_at;
+  // "" is an integration that no pass has looked at yet, and undefined none that is here.
+  const looked = integration && (status?.last_attempt_at ?? "");
   const seen = useRef(looked);
   useEffect(() => {
     const before = seen.current;
     seen.current = looked;
-    if (before && before !== looked) void reload({ quiet: true });
+    if (before !== undefined && before !== looked) void reload({ quiet: true });
   }, [looked, reload]);
   const told = row && row.over === fresh ? row.leaving : undefined;
   const data = useMemo(

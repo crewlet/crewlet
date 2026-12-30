@@ -203,7 +203,8 @@ test("a save's answer stands until a read made after it lands", async () => {
 
 // A PASS THAT ENDED HAS THE ACCESS READ AGAIN, whoever ran it: a tab left open would say "Next
 // sync" for as long as nobody comes back to it, though the sync has been. The row's own first
-// arrival is no pass. Mutation: read it again only while a sync runs.
+// arrival is no pass, and the first pass of a new connection is one.
+// Mutations: read it again only while a sync runs, or only where a pass had been before.
 test("a pass that ended has the access read again", async () => {
   const calls = stub(200, pagerAnswer());
   const row = (at?: string): IntegrationRow => ({
@@ -216,11 +217,15 @@ test("a pass that ended has the access read again", async () => {
   });
   await waitFor(() => expect(result.current.data).not.toBeNull());
   const read = calls.length;
-  rerender({ at: row("2026-03-01T12:00:00Z") });
-  rerender({ at: row("2026-03-01T12:00:00Z") });
+  rerender({ at: row() });
+  rerender({ at: row() });
   expect(calls).toHaveLength(read);
-  await act(async () => rerender({ at: row("2026-03-01T12:01:30Z") }));
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
   expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
+  expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:01:30Z") }));
+  expect(calls).toHaveLength(read + 2);
 });
 
 // THE ROW'S WORD HOLDS UNTIL THE ANSWER IS READ AGAIN, both ways: a disconnect locks at once
