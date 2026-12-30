@@ -779,8 +779,15 @@ func (s *session) eachItsOwn(
 	}
 }
 
-// Apply takes the one step the engine has, and says what a person's waits for.
+// Apply takes one step. WHICHEVER IT IS, one that the vendor did not answer, or answered with
+// an error of its own, says that to whoever reads the agent's row, and never which request it was.
 func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
+	res, err := s.take(ctx, in)
+	return res, s.told(err)
+}
+
+// take takes the one step the engine has, and says what a person's waits for.
+func (s *session) take(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
 	if s.Module.Makes() {
 		return s.change(ctx, in)
 	}
