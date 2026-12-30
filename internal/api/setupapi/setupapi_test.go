@@ -105,6 +105,23 @@ type vault struct {
 	// replaced is what the next Set of a name stores in place of its value:
 	// another writer's value winning the store.
 	replaced map[string]string
+	// unread is what Resolve answers: a store that could not be asked, or a
+	// row no key opens.
+	unread error
+}
+
+// Resolve reads one sealed value, as the fleet store's does.
+func (v *vault) Resolve(_ context.Context, name string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unread != nil {
+		return "", v.unread
+	}
+	value, ok := v.values[name]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", secrets.ErrNotFound, name)
+	}
+	return value, nil
 }
 
 // override makes the next Set of name store value instead.

@@ -483,10 +483,10 @@ func (prov *SSHProvisioning) validate(p *problems, path Path, enabled bool) {
 	switch {
 	case ca == "" && enabled:
 		p.add(at(path, "certificate_authority"), ErrMissing,
-			"must be a reference to a sealed value such as ${SSH_CERTIFICATE_AUTHORITY}, which Save mints")
+			"must be a reference to a sealed value such as ${SSH_CERTIFICATE_AUTHORITY}, which connecting SSH mints")
 	case ca != "" && !caRef:
 		p.add(at(path, "certificate_authority"), ErrConflict,
-			"must be a reference to a sealed value such as ${SSH_CERTIFICATE_AUTHORITY}, which Save mints")
+			"must be a reference to a sealed value such as ${SSH_CERTIFICATE_AUTHORITY}, which connecting SSH mints")
 	}
 	if next := strings.TrimSpace(prov.NextCertificateAuthority); next != "" {
 		switch nextName, nextRef := envref.Whole(next); {
