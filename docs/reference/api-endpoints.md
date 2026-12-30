@@ -296,7 +296,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/remove/{node}` | Take a node out of the fleet for good: others are given its copies, it goes down, and nothing counts it any more. `?confirm=` repeats the node id; `?dry_run=true` says what that comes to and does nothing. **Takes `admin`** and a recent proof (see [Removing a node](#removing-a-node)) |
 | `POST` | `/fleet/readmit/{node}` | Have a removed node back, so that it may start again. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
-| `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams and the company's files are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
@@ -970,7 +970,7 @@ exemption list and nothing ever will be.
 | `GET /iam/credentials[?person=]` | the person themselves, or `admin` |
 | `POST /iam/credentials[?person=]` | the person themselves, from their own session; `admin` for a **service account** only; never a request presenting a machine token |
 | `DELETE /iam/credentials/{id}[?person=]` | the person themselves, or `admin`; revoking a password, a second factor or the recovery codes needs a person present, so a machine token revokes machine tokens only (`403 token_refused`, nothing written, whether or not the node had listed the credential before). Revoking a person's **last** authenticator app revokes their recovery codes in the same record, each announced, because codes alone are a second factor every sign-in would ask for with only those single-use answers |
-| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token** |
+| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. A node that hasn't measured its clock yet waits for that first, up to 30 seconds, and makes the end also if the caller is gone by then. If it still can't, the answer carries `clock_unmeasured: true` and a `detail`: after a restore, send it once more later, under a new key. Where an earlier try under the same key may have made it, the answer carries `clock_unknown: true` instead: whether that one was measured isn't known ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
 | `GET /iam/seats[?unheld=true]` | **everybody**: each holder's name and kind to every reader, their person id, login and stage to an administrator and the holder themselves, and the open invitations and `?unheld=true` to an administrator alone (`403` naming `["admin"]` otherwise) |
 | `GET /iam/check` | `admin` |
 | `GET /iam/node-tokens` | `admin` |
@@ -1508,7 +1508,7 @@ could not be read: never an answer from this node's own store (whose `ETag` ever
 | `GET` | `/config/revisions` | Paginated history of the revisions this node holds (newest first), metadata only; the fleet's revision is marked `is_active` |
 | `GET` | `/config/revisions/{id}` | Single revision including its payload |
 | `GET` | `/config/revisions/{id}/diff?against=<uuid\|active>` | Structural diff |
-| `GET` | `/config/references` | Every `${VAR}` the active document names, and every variable it reads without naming it, each with the config path of the field that reads it, plus the `revision` they were read from |
+| `GET` | `/config/references` | Every `${VAR}` the active document names, and every variable it reads without naming it, each with the config path of the field that reads it, plus the `revision` they were read from. The secrets that the [whole fleet's settings](#changing-the-whole-fleets-settings) read are among them, by their setting (`store.objects.s3.secret_access_key`), and with no document yet they are the whole answer, its `revision` null |
 | `GET` | `/config/charter` | The company's mission, vision and policies, with an `ETag` of their content. See [The charter](#the-charter-mission-vision-and-policies) |
 
 The dashboard reads four of those facts over the query channel instead: `config`, `config_audit`, `config_diff` and `config_entities`, each operator-gated like the prefix. The reference index has no query; the Secrets screen reads it over REST beside `/secrets`.
@@ -1520,7 +1520,7 @@ The index is built from the unredacted document and answers names and paths only
 (`ANTHROPIC_API_KEY`; never a variable other vendors' keys share, such as Qwen
 Code's `OPENAI_API_KEY`, which such an entry names in `auth.api_key`), and `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` for the bundle `crewlet llm export -secret-store` stores.
 
-Each is reported at the empty field (`providers.llm.default.auth.token`), where a reference would be written instead; removing that row signs the entry out as surely as removing one it names. The index carries the document's own `ETag`, because it changes exactly when the revision does.
+Each is reported at the empty field (`providers.llm.default.auth.token`), where a reference would be written instead; removing that row signs the entry out as surely as removing one it names. The index carries the document's own `ETag`, because it changes exactly when the revision does; where the whole fleet's settings read something too, it carries one of its own, which changes with either.
 
 **Full-document write:**
 
@@ -1946,7 +1946,7 @@ In `mcp_env` and `mcp_limits`, `kind` is `seat` (its `key` the handle) or `unit`
 
 - `deleted`: the store held it and no longer does;
 - `absent`: the store held nothing under that name;
-- `kept`: the fleet's revision still reads it (something else did all along, or a write landed after the removal), and `read_by` names the paths, so it stays;
+- `kept`: something still reads it (another entry or a setting of the whole fleet did all along, or a write landed after the removal), and `read_by` names the paths, so it stays;
 - `failed`: the store, or the fleet's revision, did not answer, so the value may still be there, and `DELETE /secrets/{name}` deletes it.
 
 The status stays `201` whatever became of a value, since the server is removed either way. Each value deleted logs `secret_removed` with its name, the server (`provider` for a model) and who removed it, as `DELETE /secrets/{name}` does.
@@ -2061,7 +2061,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 | `GET` | `/secrets/{name}` | The same fields for one name. `404 not_found` when it is unset, or the name is past the 255 bytes no row is stored under |
 | `GET` | `/secrets/{name}?reveal=true` | **Break-glass.** The decrypted value, `Cache-Control: no-store`, logged by name against the authenticated operator. The longest answer is some 384 KiB (the largest value a write admits, in the characters JSON spells longest) |
 | `POST` | `/secrets/reveal` | **Break-glass, for several names at once.** Body `{"names": ["GITHUB_TOKEN_SWE", …]}`, at most 64 names, each an environment-variable name; answer `{"values": {"<name>": "<value>"}, "missing": ["<name>"]}`: every name asked that is held, with its decrypted value (an empty one included), and every name nothing holds. Nothing beside the names asked is opened. `Cache-Control: no-store`, logged by every name asked against the authenticated operator, and decided on the reveal's own row before the body is read. A [CLI run resolving a company document through a running node](cli.md#where-a-command-reads-the-companys-values) uses it: having listed the names with `GET /secrets`, it asks for the variables its command reads that the node lists in requests of at most 64, never one reveal per name. `400 invalid_body` for no names, more than 64, a field it does not read or a body that is not JSON; `400 invalid_name` for a name no `${VAR}` reference can hold or one past 255 bytes; `400 invalid_query` for any query parameter; `403 reserved_name` for the engine's own key. The longest answer is about 24 MiB (64 values of the largest size a write admits, each in the characters JSON spells longest) |
-| `PUT` | `/secrets/{name}` | Store or rotate one value. **The request body is the value**, raw bytes, up to 64 KiB (the size every store holds a value to, a direct write with the engine stopped included, and what every reveal is sized from); a longer body is `413 body_too_large`. The author is the caller the guard resolved and `source` is this route's own, `api`, never anything the request names; the answer carries `updated_by`, `updated_by_kind`, `operator_id` and `source` as the row records them. `400 invalid_name` when the name is not an environment-variable name or is past 255 bytes, the most a record keeps ([the secret store](../concepts/secret-store.md#the-design)); `400 invalid_query` when the request carries any query parameter but `defer_reload=true|false` (`?source=` included), with a `detail` naming each and a `hint` saying where provenance comes from instead, checked after the name and before the body is read. `?defer_reload=true` seals the value and re-activates nothing, as the batch's `defer_reload` does (`reload` is `{"deferred": true}`; it asks `secrets.write` alone): for a value the JSON batch cannot carry, one that is not UTF-8, sealed first so the batch after it re-activates once for both. The answer also carries `read_by`, the paths of the active revision that read the name (empty when none does), and `reload`, what the [re-activation](#a-secret-write-re-activates-the-revision-that-reads-it) did |
+| `PUT` | `/secrets/{name}` | Store or rotate one value. **The request body is the value**, raw bytes, up to 64 KiB (the size every store holds a value to, a direct write with the engine stopped included, and what every reveal is sized from); a longer body is `413 body_too_large`. The author is the caller the guard resolved and `source` is this route's own, `api`, never anything the request names; the answer carries `updated_by`, `updated_by_kind`, `operator_id` and `source` as the row records them. `400 invalid_name` when the name is not an environment-variable name or is past 255 bytes, the most a record keeps ([the secret store](../concepts/secret-store.md#the-design)); `400 invalid_query` when the request carries any query parameter but `defer_reload=true|false` (`?source=` included), with a `detail` naming each and a `hint` saying where provenance comes from instead, checked after the name and before the body is read. `?defer_reload=true` seals the value and re-activates nothing, as the batch's `defer_reload` does (`reload` is `{"deferred": true}`; it asks `secrets.write` alone): for a value the JSON batch cannot carry, one that is not UTF-8, sealed first so the batch after it re-activates once for both. The answer also carries `read_by`, the paths that read the name, the active revision's and the whole fleet's settings' (empty when none does), and `reload`, what the [re-activation](#a-secret-write-re-activates-the-revision-that-reads-it) did |
 | `PUT` | `/secrets` | Store or rotate **several** values as one write. Body `{"values": {"NAME": "value", …}}`, at most 64 names, each held to the name grammar, at most 255 bytes, and the 64 KiB value bound; any fault refuses the whole body, `400 invalid_body` with `invalid` mapping each bad name to its reason, and nothing is stored. `403 reserved_name` for the engine's own key, `400 invalid_query` for any query parameter. Every value is sealed and the active revision is re-activated **once** when it reads any of them. With `"defer_reload": true` the values are sealed and nothing is re-activated: `reload` is `{"deferred": true}`, saying the values are **not active yet**, and `read_by` says what a later re-activation will reach. A deferred batch asks `secrets.write` alone, never `config.write`, since it changes nothing the company runs: `config.write` is asked of the re-activation that follows (`POST /config/reload`). It is for a writer that seals values one at a time, each durable once it exists, and re-activates once with its last write. Nothing reads a deferred value until a re-activation: a writer that dies before it leaves its values sealed and inactive until the company is next re-activated, by anyone (`POST /config/reload`, or any apply). `200 {"names": [...], "bytes": {"NAME": n}, "read_by": {"NAME": [paths]}, "reload": {...}\|null}`. A seal that fails part way answers `500 internal_error` with `sealed` (the names stored before it) and the `reload` those were given |
 | `DELETE` | `/secrets/{name}` | Remove one value. `200` either way, with `{"removed": true\|false, "read_by": [paths], "reload": {...}\|null}`: removing a name the active revision reads re-activates it, so whatever read it falls back or signs out now |
 | `POST` | `/secrets/rekey` | Re-seal every record not already under this node's `secrets.active_key_id` (the engine's own keys included) and every person's sealed values in the identity estate, one record per person, answering the names of yours it moved, `engine_keys_moved`, a count of the engine's, and `identity`: `{"people": n, "values": n}`, or `null` with no identity estate. It also moves every SSH command's sealed text and every verdict's sealed words in the access log, one record each, answering `access`, `{"commands": n, "verdicts": n}`, or `null` with no access log. An outstanding invitation's address is not moved (only a re-issue could carry it again) and is counted by the listing instead. A person or command whose record nobody could confirm, or whose value would not open, is `500 rekey_incomplete` carrying what did move; run it again, which moves only what is still under an old key. `?key_id=` is refused with `409` when it names a different key |
@@ -2850,6 +2850,8 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `mintable` means the engine can generate the value, so nobody is asked to invent it. **No route here ever returns a credential.** A minted value is a key the engine signs with: an ES256 key (an ECDSA P-256 private key in PKCS#8 PEM) or a certificate authority, sealed whole and never shown. Where a person must hand the vendor something made from a minted value, the field carries `public`: `{"text": ..., "language": "sh"}`, text rendered from the public half alone (a key set, or a command block holding it), drawn as code to copy, with `drawn_from`: the fields whose saved answers the text is drawn from, so a form puts the block away while one of them holds an unsaved change. A `live` view is instead redrawn from what the form holds through `POST /setup/integrations/{kind}/draw`, so it never waits on a save; a `mint_first` value is generated when the form opens (an `inputs` call carrying only `generate`), so its block shows before anything is typed. A requirement whose public view would hold the value itself or any private key is never sent.
 
+`format` is the one form a value has at the app, in words, and `pattern` the same as a regular expression for JavaScript's `u` flag that the whole value has to match, so a form can mark a wrong one as its field is left. The engine writes `pattern` from the module's own, so that a browser reads it alike, and leaves it out where a browser reads one otherwise or could take very long over a wrong value. The save judges every value either way.
+
 `printed_by` names the field whose `public` block, run at the vendor, prints this value. Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
 
 `multiline` marks a value that spans lines, a PEM private key, which a form draws in a box that keeps line breaks; `accept` names the file types it comes in (`.pem,.key`), for a file picker. A PEM key whose line breaks a one-line box dropped, or turned into spaces, is taken: its line breaks are written back before it is judged and sealed, and anything that is not one key of the field's kind is still refused.
@@ -3024,6 +3026,14 @@ block (some other rule the removal breaks, which `last_error` names by path).
 Forcing writes the same revision, so a disconnect the settings hold is moved by
 changing the setting, then disconnecting again.
 
+**An agent's access there can't be changed meanwhile**, since the disconnect
+turns every agent off. A save of the Agents tab (its dry run too), `keep`,
+`rotate`, `restore`, `retry` and `done`, a trip, an agent's own form and a
+requested grant are refused with `409 conflict`, "Crewlet is disconnecting
+Jira.", writing nothing. Reading, `/access/plan`, `remove`, every action on an
+agent that left the company, `check`, the company's own form and `/config` stay
+open, and somebody already at the vendor on a trip still comes back from it.
+
 **A connection that a module's [products](../getting-started/configuration.md#connecting-a-modules-products)
 rest on is not disconnected**, forced or not: `409 conflict`, its `detail`
 naming them, before anything is recorded or taken away.
@@ -3197,6 +3207,7 @@ The agent's credential is never in the document or a request. The engine seals i
   "name": "Acme Tracker",
   "revision": "01J9...",
   "unconnected": false,
+  "disconnecting": false,
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
   "options": [{"lane": "acme_tracker", "live": true, "levels": [
@@ -3218,6 +3229,7 @@ Where a lane gives permissions one by one, its option has `permissions` in place
 Each seat lane's `status` is the lane as one word, computed by the engine so the tab and Ask Crewlet read a lane alike. It is the first of these that holds:
 
 - `departed`: the seat left the document.
+- `turning_off`: the agent is on, or has steps to take, and the integration is [being disconnected](#disconnecting), which the answer's own `disconnecting` says too.
 - `unconnected`: the agent is on, and SSH is absent, off or without its certificate authority, which the answer's own `unconnected` says too. The agent has no access until it is connected.
 - `syncing`: steps to take while a sync of the integration runs.
 - `refused`: the last sync failed.
@@ -5767,7 +5779,7 @@ The authority is the [authority table's](#which-permission-a-route-needs), decid
 | `PUT` | `/worklet/people/{handle}/priorities` | `set_priorities` (`{"items": [...]}`) | the person, whoever leads them, or `admin`, with `worklet`; never a seat reordering a colleague |
 | `POST` | `/doclet/pages` | `write_page` | `doclet`, and only in a space the company declares ([Who may write where](../concepts/knowledge-system.md#who-may-write-where)) |
 | `PUT` | `/doclet/pages/{id}` | `save_page`. `If-Match` is its required `base_version`; a page saved since is `412 version_moved`. A `status` of `published` publishes a draft and `draft` takes a published page back to one; a page in the trash is refused (`422`), since a restore brings it back | `doclet`; a `title` in the body is a rename and asks what a rename asks; a `status` other than the page's own is a publish (`pages.publish`): the page's **creator**, the lead of its container, or `admin` |
-| `POST` | `/doclet/pages/{id}/rename` | Move the page to a new title (its address): `{"title": …, "quiet": false}` | the page's **creator**, the lead of the page's container, or `admin`, with `doclet` |
+| `POST` | `/doclet/pages/{id}/rename` | Move the page to a new title (its address): `{"title": …, "quiet": false}`. The answer has the page's `title`, except where an earlier copy of the same request landed and this node has not applied it yet (`pending`) | the page's **creator**, the lead of the page's container, or `admin`, with `doclet` |
 | `POST` | `/doclet/pages/{id}/comments` | `comment_on_page` | `doclet` |
 | `PATCH` | `/doclet/pages/{id}/comments/{cid}` | Rewrite a remark: `{"body": …}` | its **author**, with `doclet`, for the work comment's reason |
 | `DELETE` | `/doclet/pages/{id}/comments/{cid}` | Take a remark down | its author, or `admin` as a moderator, with `doclet` |
@@ -9430,7 +9442,7 @@ node that reads no record.
 `state` is `unavailable` (the coordination store did not answer), `not_yet` (no
 collector has finished a pass on the store the files are in: a new fleet, no
 data node running the duty, or a fleet whose files
-[moved](../concepts/object-store.md#one-store-per-fleet) since the last report,
+[moved](../concepts/object-store.md#moving-the-files-to-a-bucket) since the last report,
 which describes the old store and is never shown as the new one's) or
 `reported`. Only a report carries the other fields.
 
@@ -9827,6 +9839,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
     {
       "path": "logging.level",
       "class": "open",
+      "person": false,
       "type": "string",
       "enum": ["debug", "info", "warn", "error"],
       "minimum": null,
@@ -9839,6 +9852,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       "path": "stream.replicas",
       "class": "fleet",
       "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "person": false,
       "type": "integer",
       "minimum": 0,
       "maximum": 5,
@@ -9858,7 +9872,25 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       }
     }
   ],
-  "fleet": {"tag": "7", "by": "jane-founder", "at": "2026-04-16T08:58:11Z"}
+  "fleet": {"tag": "7", "by": "jane-founder", "at": "2026-04-16T08:58:11Z"},
+  "files": {
+    "in": "s3:https://s3.eu-west-1.amazonaws.com/acme-files/",
+    "also": ["nats"],
+    "next": "",
+    "count": {"files": 1204, "bytes": 3221225472, "at": "2026-04-16T09:00:12Z"},
+    "met": false,
+    "since": "2026-04-16T09:00:20Z",
+    "waits": "",
+    "goes_by": false,
+    "pass": {
+      "held": {"files": 310, "bytes": 829030400},
+      "copied": {"files": 96, "bytes": 257949696},
+      "damaged": {"count": 0, "first": []},
+      "failed": {"count": 0, "first": []},
+      "lost": {"count": 0, "first": []},
+      "ended": null
+    }
+  }
 }
 ```
 
@@ -9867,6 +9899,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `path` | The setting: a list or a map is one |
 | `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `fleet`: who changes an `open` one, but [for the whole fleet](#changing-the-whole-fleets-settings) and on no node. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart) |
 | `how` | The page that says how one of the last two classes is changed. Left out for the others |
+| `person` | Whether one of class `fleet` too takes a person who is there, or a token of the node's own file |
 | `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
 | `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
 | `minimum`, `maximum` | A number's bounds, `null` for none |
@@ -9874,6 +9907,8 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) in its own file |
 | `settings[].fleet` | What the fleet has of one of class `fleet`; the others have none. `value` is what it is to be, `null` where nobody set it, and `is` what the stream furthest from that has, or without a value the least that one has: `null` until a node has looked. `done` of the `streams` it is about are known to have the value, or what `is` says. `met` is whether nothing is left to come, `since` when one more stream last came to have it, and `waits` a sentence on what has to come first. `holds_more` is whether that is only for a log or bucket to hold less than it does, which needs nobody. Until `looked` is `true` no node has looked at the streams, and the rest says nothing yet |
 | `fleet` | The last change of those: its `tag`, for the `If-Match` of the next one and the answer's `ETag` too, `by` whom, and `at` when, `""` and `null` where nobody ever made one. `null` where the store that keeps them can't be read, and then `fleet_error` says so |
+| `files` | [Where the company's files are](../concepts/object-store.md#one-store-per-fleet), `null` where that can't be read. `in` is the store that new ones go into, `also` each other that may still hold some, and `next` the one they are to go into once every node has it open, `""` for none, each named as `backend` in [`GET /fleet`](#get-fleet)'s `objects` is. `count` is how many there are and what they take, `null` before anybody counted. `met`, `since` and `waits` say how far they are as they do of a setting, and `goes_by` whether what they wait for is over by itself before long |
+| `files.pass` | What the node that moves them has found on its way through all that the stores hold, or found last (`ended`): what was there already (`held`), what it `copied`, what no store gives back whole (`damaged`), what it couldn't copy and tries again (`failed`), and what no store had any more (`lost`), with the `first` of each. `null` before the first time |
 
 **Takes `admin`.** The node that answers says it of its own release. No cache keeps an answer (`Cache-Control: no-store`).
 
@@ -9883,13 +9918,13 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 PATCH /fleet/settings[?dry_run=true]
 ```
 
-Sets [what the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet). No file changes and nothing restarts: the fleet keeps the value, and the running streams are brought to it. `crewlet fleet set` without a node is a client.
+Sets [what the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet). No node's file changes and nothing restarts: the fleet keeps the value, and the running streams are brought to it. The settings under `store.objects` but for the bucket's size say together where the company's files are, and [those are moved](../concepts/object-store.md#moving-the-files-to-a-bucket). `crewlet fleet set` without a node is a client.
 
 ```json
 {"settings": {"stream": {"replicas": 3}}}
 ```
 
-`settings` is a JSON merge patch (RFC 7396) shaped like a node's settings file, and `null` takes back what was set, which leaves the streams as they are. `dry_run=true` judges the change and does nothing. `If-Match` is the `fleet.tag` that the change was made from.
+`settings` is a JSON merge patch (RFC 7396) shaped like a node's settings file, and `null` takes back what was set, which leaves the streams and the files as they are. `dry_run=true` judges the change and does nothing. `If-Match` is the `fleet.tag` that the change was made from.
 
 ```json
 {
@@ -9899,18 +9934,20 @@ Sets [what the whole fleet has one value of](../guides/node-settings.md#settings
       "path": "stream.replicas",
       "class": "fleet",
       "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "person": false,
       "after": 3
     }
   ],
+  "files": "",
   "deletes": "",
   "warnings": [],
   "tag": "8"
 }
 ```
 
-It is `202` where something changed: [the settings' `fleet`](#the-settings-there-are) says how far the streams are. It is `200` for a check, and where the fleet has all of it set already, for which nothing is written. `moves` is each setting that comes to hold something else, with its `class` and `how`, what it was (`before`) and is to be (`after`), each left out where it is nothing. `deletes` is a sentence on what goes for good by it, `""` for nothing, and `warnings` is what else is worth knowing beforehand, as [for a node](#changing-a-nodes-settings).
+It is `202` where something changed: [the settings' `fleet`](#the-settings-there-are) says how far the streams are. It is `200` for a check, and where the fleet has all of it set already, for which nothing is written. `moves` is each setting that comes to hold something else, with its `class` and `how`, what it was (`before`) and is to be (`after`), each left out where it is nothing. `files` is what becomes of the company's files, `""` where the change is not about them. `deletes` is a sentence on what goes for good by it, `""` for nothing, and `warnings` is what else is worth knowing beforehand, as [for a node](#changing-a-nodes-settings).
 
-**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are).
+**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Where the company's files are also takes a person who is there, or a token of the node's own file, a check of it too: `403 unauthorized`, with the paths in `settings`.
 
 | Status | `error` | When |
 |---|---|---|
@@ -9921,7 +9958,7 @@ It is `202` where something changed: [the settings' `fleet`](#the-settings-there
 | `412` | `version_moved` | Somebody changed them since the `fleet.tag` that `If-Match` names |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
-| `503` | `unavailable` | The store that keeps them gave no answer: `detail` says whether the change may have been made |
+| `503` | `unavailable` | The store that keeps them, or where the files are, gave no answer: `detail` says whether the change may have been made |
 | `500` | `fleet_settings_failed` | Anything else |
 
 ### A node's settings

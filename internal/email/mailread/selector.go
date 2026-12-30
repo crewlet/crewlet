@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // selector is what a rule asks of an element and of those around it.
@@ -238,7 +239,9 @@ const (
 )
 
 // everyNth is what stands in the brackets of nth-child and its like.
-var everyNth = regexp.MustCompile(`^\s*(even|odd|[+-]?\d*n(\s*[+-]\s*\d+)?|[+-]?\d+)\s*$`)
+var everyNth = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*(even|odd|[+-]?\d*n(\s*[+-]\s*\d+)?|[+-]?\d+)\s*$`)
+})
 
 // pseudo reads what a selector asks for behind a colon. known is whether that can be told
 // from the names of elements. It returns false where a browser does not know it.
@@ -290,7 +293,7 @@ func (c *styleReader) pseudo(part *compound, s *selector, depth int) (known, ok 
 		from := c.at
 		c.skip(t)
 		which, _, _ := strings.Cut(lowered(c.css[from:max(from, c.at-1)]), " of ")
-		return false, everyNth.MatchString(which)
+		return false, everyNth().MatchString(which)
 	case "lang", "dir", "state", "active-view-transition-type":
 		return false, c.names() == 1
 	}

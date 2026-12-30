@@ -80,8 +80,7 @@ type nodeRemovalsDuty struct {
 	told  map[string]NodeOrder
 	quiet int
 
-	heard       chan struct{}
-	loop, watch *loop
+	loop *wakeful
 }
 
 // startNodeRemovals looks from now on, on every node that may hold the duty.
@@ -116,67 +115,24 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 // stopNodeRemovals ends it, waiting out a look in flight. Nil-safe.
 func (e *Engine) stopNodeRemovals() {
 	if d := e.nodeRemovals; d != nil {
-		d.stop()
+		d.loop.stop()
 		e.nodeRemovals = nil
 	}
 }
 
 // start has it look from now on, and as soon as the record changes.
 func (d *nodeRemovalsDuty) start(ctx context.Context) {
-	d.heard = make(chan struct{}, 1)
 	said := ""
-	d.loop = startLoop(ctx, d.wait, func(ctx context.Context) time.Duration {
-		next, err := d.look(ctx)
-		if ctx.Err() == nil {
-			said = sayFailing(ctx, said, err, "node_removals_not_looked_at", "node_removals_looked_at_again",
-				"a node that is to go, or to come back, stays as it is until a node can look")
-		}
-		return next
-	})
-	attempt := 0
-	d.watch = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
-		attempt++
-		if d.hear(ctx) {
-			attempt = 1
-		}
-		return backoff.Doubling(attempt, seatPauseRewatchBase, seatPauseRewatchCeiling)
-	})
-}
-
-// stop ends that, waiting out a look in flight.
-func (d *nodeRemovalsDuty) stop() {
-	d.watch.stop()
-	d.loop.stop()
-}
-
-// wait is [sleep], ended early by a change of the record.
-func (d *nodeRemovalsDuty) wait(ctx context.Context, span time.Duration) {
-	ctx, cancel := context.WithTimeout(ctx, span)
-	defer cancel()
-	select {
-	case <-ctx.Done():
-	case <-d.heard:
-	}
-}
-
-// hear wakes the loop at each change until the watch ends, reporting whether it ever gave a complete answer. A change it misses is
-// found at the next look.
-func (d *nodeRemovalsDuty) hear(ctx context.Context) (current bool) {
-	updates, err := d.records.WatchNodeRemovals(ctx)
-	if err != nil {
-		return false
-	}
-	for u := range updates {
-		current = current || u.Current
-		select {
-		case d.heard <- struct{}{}:
-		default:
-		}
-		if d.tells != nil {
-			d.tells()
-		}
-	}
-	return current
+	d.loop = newWakeful()
+	startWakeful(ctx, d.loop, "node_removals", d.records.WatchNodeRemovals, func(u coord.NodeRemovalUpdate) bool { return u.Current },
+		func(ctx context.Context) time.Duration {
+			next, err := d.look(ctx)
+			if ctx.Err() == nil {
+				said = sayFailing(ctx, said, err, "node_removals_not_looked_at", "node_removals_looked_at_again",
+					"a node that is to go, or to come back, stays as it is until a node can look")
+			}
+			return next
+		}, d.tells)
 }
 
 // look takes one look, and answers when the next is due.

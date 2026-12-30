@@ -311,6 +311,7 @@ var (
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsStandClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.FilesMoveClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CollectorMarksClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}

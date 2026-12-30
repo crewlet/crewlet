@@ -237,6 +237,49 @@ func TestALifecycleRequestWhoseOutcomeIsUnknownIsAnsweredSo(t *testing.T) {
 	}
 }
 
+// A REQUEST THAT ANOTHER TRY OF IT OVERTOOK IS ANSWERED PENDING while this node's rows don't hold what that wrote: two
+// tries at once, the second decided before the first one's record landed, so a replicated broker calls it a duplicate. Read back
+// anyway, a settings change is answered applied with the settings it replaced, and a create fails with no such
+// repository. The same where the second's answer is lost.
+//
+// Mutation: read back what an earlier try wrote before asking whether it has applied here.
+func TestALifecycleRequestNotAppliedHereYetIsAnsweredPending(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("its answer lost %v", lost), func(t *testing.T) {
+			t.Parallel()
+			n := newNode(t)
+			n.chart = testChart()
+			id := n.made(lcPerson, "eng-first", unitOwned("eng"))
+			ctx := statelog.WithResolveBudget(t.Context(), 300*time.Millisecond)
+			n.hold()
+			n.answers.Replicated.Store(true)
+			for name, req := range map[string]gitlet.LifecycleRequest{
+				"eng-first":  lcSettings(lcPerson, id, gitlet.RepoChange{Description: new("changed")}),
+				"eng-second": lcCreate(lcPerson, "eng-second", unitOwned("eng")),
+			} {
+				said := func(which string, res gitlet.LifecycleResult, err error) {
+					if err != nil || res.Outcome != statelog.OutcomePending || res.Repo.Name != name {
+						t.Errorf("%s for %s = %+v, %v, want it pending with the repository's name", which, name, res, err)
+					}
+				}
+				overtaken := false
+				n.answers.Before(func() {
+					overtaken = true
+					res, err := n.store.Lifecycle(ctx, req)
+					said("the first try", res, err)
+					n.answers.Lose.Store(lost)
+				})
+				res, err := n.store.Lifecycle(ctx, req)
+				n.answers.Lose.Store(false)
+				if said("the second try", res, err); !overtaken {
+					t.Fatalf("the second try for %s appended nothing", name)
+				}
+			}
+		})
+	}
+}
+
 // WHO MAY CHANGE A REPOSITORY is one judgement over the chart, every kind's: a
 // person maintains every tool-made repository and creates projects for any
 // owner the chart holds, never a seat's scratch; a seat what its grant

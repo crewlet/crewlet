@@ -9,10 +9,10 @@ import { moveGroups } from "./settingsChange.ts";
 test("a change goes from what each setting had, on the card that it is on", () => {
   const had: Record<string, unknown> = { "stream.replicas": 3, "node.max_concurrent": 4 };
   const moves = [
-    { path: "stream.replicas", class: "fleet", after: 5 },
-    { path: "node.max_concurrent", class: "open", after: 4 },
-    { path: "stream.event_retention_hours", class: "fleet", before: 24 },
-    { path: "node.roles", class: "open", after: ["data"] },
+    { path: "stream.replicas", class: "fleet", person: false, after: 5 },
+    { path: "node.max_concurrent", class: "open", person: false, after: 4 },
+    { path: "stream.event_retention_hours", class: "fleet", person: false, before: 24 },
+    { path: "node.roles", class: "open", person: false, after: ["data"] },
   ];
   expect(moveGroups(moves, (path) => had[path], "Not set")).toEqual([
     {

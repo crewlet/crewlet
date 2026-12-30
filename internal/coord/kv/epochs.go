@@ -253,9 +253,11 @@ func (e *Epochs) advance(ctx context.Context, resource, preferred string, stampe
 	return 0, "", contended("advance", resource)
 }
 
-// past is the token after last ([Epochs.advance]).
+// past is the token after last ([Epochs.advance]). NO CLAIM WAITS FOR A CLOCK THAT IS MEASURED: each has the broker's instant,
+// which holds one that isn't, and without a lease no seat runs.
 func (e *Epochs) past(last int64, stamped time.Time) int64 {
-	return int64(e.clock.NumberPast(uint64(max(last, 0)), stamped))
+	next, _ := e.clock.NumberPast(uint64(max(last, 0)), stamped)
+	return int64(next)
 }
 
 // pin records a placement hint without moving the counter, the case where

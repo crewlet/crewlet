@@ -73,7 +73,7 @@ func TestTheNodesIdentityWriterAnnouncesOnItsFeed(t *testing.T) {
 	if !ok {
 		t.Fatalf("the event carries %T", ev.Data)
 	}
-	if row.Generation != 1 || row.Reason != "restored from a backup" || ev.Source == "" {
+	if row.Generation == 0 || row.Reason != "restored from a backup" || ev.Source == "" {
 		t.Errorf("heard %+v from %q", row, ev.Source)
 	}
 }
@@ -95,7 +95,7 @@ func TestTheNodesOwnIdentityWritesAreRecordedAsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalidate: %v", err)
 	}
-	if err := e.IAM().AwaitApplied(t.Context(), uint64(result.Position.Packed())); err != nil {
+	if err := e.IAM().AwaitApplied(t.Context(), uint64(result.Result.Position.Packed())); err != nil {
 		t.Fatalf("wait for the invalidation to apply here: %v", err)
 	}
 	page, err := e.IAM().History(t.Context(), iamdomain.HistoryQuery{

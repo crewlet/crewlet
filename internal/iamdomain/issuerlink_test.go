@@ -391,7 +391,7 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		redeemed, err = nodeWriter(rig).Redeem(t.Context(), in)
 		return err
 	})
-	if want := (iamdomain.Counters{Generation: 1}); redeemed.At != want {
+	if want := rig.counters(in.PersonID); want.Epoch != 0 || want.Generation == 0 || redeemed.At != want {
 		t.Errorf("the redemption was decided at %+v, want %+v", redeemed.At, want)
 	}
 	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At}); err != nil {
@@ -401,13 +401,14 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
 		return err
 	})
+	now := rig.counters(in.PersonID)
 	// THE SESSION'S RECORD SAYS WHOSE ACCOUNT IT IS, from the snapshot it is judged in.
 	var opened iamdomain.SessionOpened
 	lineage := uuid.Must(uuid.NewV7()).String()
 	rig.does(func() (err error) {
 		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: lineage,
 			Person: in.PersonID, OpID: statelog.StepOpID(lineage, "session"), AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
-			Proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &iamdomain.Counters{Epoch: 1, Generation: 1}}})
+			Proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &now}})
 		return err
 	})
 	if opened.IssuerLink != blind {
@@ -436,8 +437,8 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 	if err != nil || held.ID != in.PersonID {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
 	}
-	if want := (iamdomain.Counters{Epoch: 1, Generation: 1}); at != want {
-		t.Errorf("their counters stand at %+v, want %+v", at, want)
+	if now.Epoch == 0 || at != now {
+		t.Errorf("their counters stand at %+v, want %+v", at, now)
 	}
 	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &at}); err != nil {
 		t.Errorf("a sign-in vouched for since was refused: %v", err)

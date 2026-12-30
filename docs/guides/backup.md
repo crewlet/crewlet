@@ -264,22 +264,16 @@ whose manifest's `taken_at` is earlier holds the purged objects.
 **An agents' email that was erased is the same.** A backup taken before keeps its row and its file, sealed under the company's key, for as long as the backup is kept. Restoring it brings the email back, and the [stop](#restoring) that the restore sets keeps it where it is until an administrator has looked. One taken after brings nothing back, though on `nats` its stream snapshot still carries the sealed file for the day until the store deletes it.
 ## Moving the files to a bucket
 
-`crewlet objects migrate --to s3` moves the company's files from the fleet's
-NATS bucket to an S3-compatible bucket ([the
-procedure](../concepts/object-store.md#moving-the-files-to-a-bucket)). Take a
-backup on each side of it:
+`crewlet fleet set` [moves the company's files](../concepts/object-store.md#moving-the-files-to-a-bucket)
+to another store while the company works, and backups go on meanwhile:
 
-- **Take a backup before the final pass.** Until the move, the objects ride
-  the `OBJ_crewlet_files` stream snapshot, so that backup holds every file.
-- **After the move, the next backup copies the objects into `objects/`**, as
-  every backup on `s3` does, and leaves `OBJ_crewlet_files` out. Restoring a
-  pre-move backup restores the fleet onto the NATS bucket, and its nodes must
-  start with the old `store.objects` block.
-- **Delete the old bucket only after the first backup on the bucket** has
-  finished.
-
-The move never deletes anything: a stopped migration resumes by running it
-again, and the fleet keeps working on the NATS bucket until the final pass.
+- **While files are in more than one store, a backup copies each into `objects/`**, as every
+  backup on `s3` does, and leaves `OBJ_crewlet_files` out. One that had begun to take them with
+  the streams is refused as the first new file goes elsewhere (`503 objects_moved`): take it
+  again. The node's own schedule does, five minutes later.
+- **Delete the old bucket only after the first backup on the new store** has finished.
+- **A backup from before is restored to where the node's own file says**, like any other
+  ([Restoring](#restoring)), and not to where the files went after it.
 
 ## The cold backup runbook
 
@@ -439,7 +433,10 @@ It restores, a line of progress for each step:
    every node would refuse to boot against the new one. The restore points the
    record at the configured store, and at no other that the backup's may name,
    and says so, whether the record came back with the backup's streams or with
-   the cluster's own restore.
+   the cluster's own restore. Where [the whole fleet was told](node-settings.md#settings-of-the-whole-fleet)
+   to keep its files in another store, the restore takes that out of its
+   settings too, and names it: a company that still keeps its files there would
+   lose some to this one. Where none does, set it again once a node runs.
 5. **What the coordination store counts of the logs**: a wake feed's mark, a
    node's backup point or a person's read cursor past a log's end goes back to
    that end ([why](#what-crewlet-backup-produces)), also after a cluster's own
@@ -748,14 +745,20 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 endpoint, bucket or prefix), or the backup was taken while its files were being
 moved, delete the fleet's record of where the files are once the streams are
 restored and before any node starts:
-`nats kv del crewlet_statelog_positions object_backends.fleet`. Restored, it
-names the old store, and every node refuses to boot against the new one, naming
-both (see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
-With it gone, the first node to boot records the new store. The object
-collector's last report describes the old one too: the collector sets it aside,
-so its first two passes are a collection and an
-[audit](../concepts/object-store.md#collection-and-audit) of the new store, and
-an object the sync missed is reported as `objects_missing`.
+`nats kv del crewlet_statelog_positions object_backends.fleet`. Where [the whole
+fleet was told](node-settings.md#settings-of-the-whole-fleet) where they are,
+delete its settings too, and set the others again once a node runs:
+`nats kv del crewlet_statelog_positions fleet_settings.fleet`.
+
+**Restored, both name the old store.** A fleet that was told of it goes back there
+whatever its nodes' own files say, beside a company that may still use it. The
+nodes of one that wasn't told refuse to boot against the new store, naming both
+(see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)). With
+both gone, the first node to boot records the new store. The object collector's
+last report describes the old one too: the collector sets it aside, so its first
+two passes are a collection and an
+[audit](../concepts/object-store.md#collection-and-audit) of the new store, and an
+object the sync missed is reported as `objects_missing`.
 
 A restore into the **same** bucket keeps the record. A **cold copy** of an
 embedded member's `stream.store_dir` carries it in the broker's own files, so for
@@ -779,7 +782,8 @@ forward:
 crewlet iam invalidate-all -api http://127.0.0.1:8000
 ```
 
-Every bearer minted before it (cookie, session, machine token) is invalid:
+Every bearer minted before it (cookie, session, machine token) is invalid,
+whether it was minted before the artefact was taken or after:
 everybody signs in again once, and every pipeline holding a token minted with
 `crewlet iam token` needs a new one (a token revoked after the artefact was
 taken is live again, and nothing says which). The Tier A tokens in the
@@ -792,6 +796,11 @@ finished. It takes `admin`, a person present and a proof of identity inside
 satisfies this by construction; a machine token never can, whatever it
 carries: the authority table refuses it on this row, and the identity domain
 refuses the record.
+
+**If it says that the server's clock wasn't measured, or that this isn't
+known, run it again in a minute.** And if the servers' clocks were ever ahead and were put
+right, a bearer from that time can outlast it: run it once more when the time
+that those clocks showed has passed.
 
 **Before you run it, put back what took access away.** The generation ends
 *bearers* only. Every other identity-directory change made after the artefact
@@ -869,8 +878,11 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   Each would remove what its own database doesn't name, and so what the other
   has stored since the backup. Once they notice each other [neither removes
   anything](../concepts/object-store.md#another-company-in-the-same-place), which
-  a copy can't while the company is stopped: give the copy's `store.objects`
-  another bucket or prefix, or none.
+  a copy can't while the company is stopped. Make the copy with [`crewlet
+  restore`](#restoring), under a `store.objects` that names another bucket or
+  prefix, or none. One made of the disks or volumes keeps its files where the
+  company does, whatever its own `crewlet.yaml` says, once [the whole fleet was
+  told](node-settings.md#settings-of-the-whole-fleet) where they are.
 - **Do not let a copy of a running company reach its apps.** The backup holds
   what an MCP server's sign-in and [an app's token that works
   once](../getting-started/configuration.md#connecting-an-installed-module) are
@@ -888,7 +900,8 @@ this and gets no such guarantee.
 
 Delete [`<store.path>.start`](#restoring-by-hand) from what you put back, before
 its first start, and `<store.path>.engine-id` too where the copy will run
-[beside the original](deployment.md#where-a-box-writes).
+[beside the original](deployment.md#where-a-box-writes). With the company's files
+in a bucket, such a copy [would keep its own there too](#what-not-to-do).
 
 Treat snapshots as defense in depth: restoring one is crash recovery, the
 least-proven surface of a pre-1.0 database engine, and the store's vendor
