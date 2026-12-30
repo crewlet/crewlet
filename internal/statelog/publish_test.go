@@ -1762,6 +1762,40 @@ func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 	}
 }
 
+// A WRITE OVER A RECORD BELOW THE CHECKPOINT THAT NO ANCHOR NAMES ASKS THE FENCE AS A FIRST ONE DOES: on a restored log it can be
+// another history's, which these rows never read. NOT ON A LOG THAT CLAIMS NO IDENTITY: every write comes this way there, and would
+// pay for the question, and its domain joins another node's record itself before it writes over it.
+//
+// Mutations: ask nothing there; ask whatever the domain claims.
+func TestAWriteOverACoveredRecordAsksTheFenceWhereALogClaimsIdentity(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		domain statelog.Domain
+		asks   int64
+	}{"a log that claims identity": {probeDomain{}, 1}, "one that claims none": {anonymousProbe{}, 0}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessFor(t, tc.domain)
+			subject := probeSubject("a")
+			first, err := h.write(subject, "op-0", "one")
+			if err != nil {
+				t.Fatalf("the first write: %v", err)
+			}
+			// A reanchor: the checkpoint at the log's end, and the row's anchor in the generation before.
+			h.gen.Store(2)
+			h.applier.advance(statelog.Position{Stream: probeStream, Generation: 2, Seq: first.Position.Seq})
+			h.rows.pin(subject, statelog.Position{Stream: probeStream, Generation: 1, Seq: 1_000})
+			before := h.fence.zeroes.Load()
+			if res, err := h.write(subject, "op-1", "two"); err != nil || res.Outcome != statelog.OutcomeApplied {
+				t.Fatalf("the write over it is %s: %v", res.Outcome, err)
+			}
+			if asked := h.fence.zeroes.Load() - before; asked != tc.asks {
+				t.Errorf("the fence was asked %d times, want %d", asked, tc.asks)
+			}
+		})
+	}
+}
+
 // AN AMBIGUOUS PUBLISH IS JUDGED AGAINST THIS GENERATION'S ANCHOR, never one a
 // reanchor left in the generation before.
 //

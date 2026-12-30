@@ -16,7 +16,7 @@ import (
 //  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a
 //     follow-up (ADR-0212), a wake on a change implementing one (ADR-0097), a
 //     connected app's event about one.
-//  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
+//  2. CALLED_BY: a seat a meet's call started inherits the item it is met on.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: its writes committed to exactly one, which only its end can
 //     say ([completedWorkItem]); 1-3 resolve at dispatch and stamp every event.
@@ -93,9 +93,9 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *task.FollowUp.WorkItem
 		return &item, types.BasisTrigger
 	}
-	// A MEET'S START is charged to its caller's item: a meet held on a task is
-	// work on it. A COPY: the event is shared with every reader of this
-	// delivery.
+	// A MEET'S START is charged to the item its seat is met on: the caller's, or the
+	// one of the session of the seat's the meet is about (meettopic.go). A COPY: the
+	// event is shared with every reader of this delivery.
 	if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 		if start.Message.WorkItem == nil || start.Message.WorkItem.ID == "" {
 			return nil, ""
@@ -103,7 +103,7 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *start.Message.WorkItem
 		return &item, types.BasisCalledBy
 	}
-	// A MEET'S MESSAGE is work on the item the meet is about, the caller's.
+	// A MEET'S MESSAGE is work on the item its reader is met on, as its start is.
 	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
 		if msg.WorkItem == nil || msg.WorkItem.ID == "" {
 			return nil, ""

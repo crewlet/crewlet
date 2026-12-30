@@ -97,6 +97,9 @@ type MeetParticipant struct {
 	Reason   string `json:"reason,omitempty"`
 	LaunchID string `json:"launch_id,omitempty"`
 	TurnID   string `json:"turn_id,omitempty"`
+	// Session is the turn of the seat whose session it is met in, empty for the meet's
+	// own conversation and for a run, which is met in itself.
+	Session string `json:"session,omitempty"`
 	// ClaimedBy is the holder that claimed a called seat's slot.
 	ClaimedBy *MeetClaim `json:"claimed_by,omitempty"`
 	Since     int        `json:"since,omitempty"`
@@ -256,10 +259,10 @@ const MaxMeetPeople = 4
 // numbers, and the widest record must fit its key's class.
 const MaxMeetSeq = math.MaxInt32
 
-// MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,
-// as the engine mints every turn id. Held apart from [MaxMeetIDBytes] since
-// every participant may carry one and the widest record must fit its key's
-// class.
+// MaxMeetRunBytes is the most the turn a participant is, or is met in the
+// session of, takes: a UUID's 36, as the engine mints every turn id. Held apart
+// from [MaxMeetIDBytes] since every participant may carry one of the two and the
+// widest record must fit its key's class.
 const MaxMeetRunBytes = 36
 
 // MaxMeetKeyBytes is the most a participant's key takes, as the closer is
@@ -279,9 +282,9 @@ const MaxMeetWorkItemBytes = 1 << 10
 const MaxMeetWorkingForBytes = 1 << 10
 
 // Check refuses a meet that names no id, holds more participants than
-// [MaxMeetParticipants], names one twice (a seat, or a run of it), or has a
-// field past its bound
-// as stored ([ErrValueTooLarge]). It reads no code: internal/meet holds the
+// [MaxMeetParticipants], names one twice (a seat, or a run of it) or as a run met
+// in another turn's session, or has a field past its bound as stored
+// ([ErrValueTooLarge]). It reads no code: internal/meet holds the
 // vocabularies, and a newer build's code rides this build's writes whole.
 func (m Meet) Check() error {
 	switch {
@@ -395,8 +398,13 @@ func (w MeetWord) check(participants int) error {
 	return holdField("a meet's word", "reason", w.Reason, MaxMeetCodeBytes)
 }
 
-// check refuses a participant with a field past its bound as stored.
+// check refuses a participant with a field past its bound as stored, or that holds
+// a run and a session at once: the widest record has room for one of the two.
 func (p MeetParticipant) check() error {
+	if p.Run != "" && p.Session != "" {
+		return fmt.Errorf("%w: a meet's participant is run %q and met in the session of turn %q, where it holds one",
+			ErrValueTooLarge, p.Run, p.Session)
+	}
 	var claim MeetClaim
 	if p.ClaimedBy != nil {
 		claim = *p.ClaimedBy
@@ -411,7 +419,8 @@ func (p MeetParticipant) check() error {
 	}{
 		{"seat", p.Seat, iam.MaxLogin}, {"run", p.Run, MaxMeetRunBytes}, {"state", p.State, MaxMeetCodeBytes},
 		{"way of joining", p.How, MaxMeetCodeBytes}, {"launch", p.LaunchID, MaxMeetIDBytes},
-		{"turn", p.TurnID, MaxMeetIDBytes}, {"claiming node", claim.Node, MaxNodeIDBytes},
+		{"turn", p.TurnID, MaxMeetIDBytes}, {"session", p.Session, MaxMeetRunBytes},
+		{"claiming node", claim.Node, MaxNodeIDBytes},
 		{"reason", p.Reason, MaxMeetCodeBytes}, {"waiting job", waiting.Job, MaxMeetIDBytes},
 	} {
 		if err := holdField("a meet's participant", f.field, f.value, f.max); err != nil {

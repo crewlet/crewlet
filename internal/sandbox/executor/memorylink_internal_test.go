@@ -84,6 +84,16 @@ func linkedStores(t *testing.T) map[string]linkedStore {
 	return out
 }
 
+// storesButFolders is linkedStores without a harness's own folder: it stands in the home
+// itself, and a link there stays whoever made it and is named for that alone
+// (TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot).
+func storesButFolders(t *testing.T) map[string]linkedStore {
+	t.Helper()
+	stores := linkedStores(t)
+	maps.DeleteFunc(stores, func(_ string, s linkedStore) bool { return s.scope.Around })
+	return stores
+}
+
 // memory is the seat's stored set: the store's two files.
 func (s linkedStore) memory() *sandbox.HarnessMemory {
 	first := "the first note\n"
@@ -161,18 +171,19 @@ func moveBehindLink(t *testing.T, dir, target string) {
 const theOwnFile, theOwnText = "a-persons-own.txt", "a person's own\n"
 
 // A MEMORY DIRECTORY THE RUN MADE A LINK IS READ THROUGH IT, AND ONE THAT
-// CANNOT BE READ LOSES NOTHING: over every store of the harness memory table, a
+// CANNOT BE READ LOSES NOTHING: over every store but a harness's own folder, a
 // take reads the files behind the scope's own link, or changes nothing and
 // names it unlisted. The next launch replaces the link and restores the seat's
 // files, touching nothing it led to; one no clear lists is left out.
 //
 // Mutations, each red: list with no -H; end a scope whose link leads nowhere,
 // or whose directory will not open; report no unlisted scope; let the clear's
-// listing enter the link, or miss a dangling one; restore into a link.
+// listing enter the link, or miss a dangling one; restore into a link; refuse a
+// scope another harness loads from too as that one's own.
 func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 	t.Parallel()
 	const secret = "sk-test-handed-to-the-job-0123456789"
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		for _, lead := range linkLeads {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
@@ -465,6 +476,9 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 	const gone, aFile, fileItself = "gone above", "a file above", "a file in its place"
 	for name, s := range linkedStores(t) {
 		for _, lead := range []string{leadsNowhere, leadsClosed, gone, aFile, fileItself} {
+			if s.scope.Around && lead != fileItself {
+				continue // above a harness's own folder is the home
+			}
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
 				box, mem := storesBox(t), s.memory()
@@ -593,10 +607,11 @@ func (s linkedStore) below(paths Paths) (belowStore, *sandbox.HarnessMemory, boo
 }
 
 // A LINK BELOW A MEMORY DIRECTORY DELETES NOTHING BEHIND IT AND IS NEVER
-// ENTERED, over every store that carries directories: a take keeps what the seat
-// holds behind it, a skill whole where any part of it is, and takes the rest but
-// its removals, their text maybe behind the link. They land again the next turn,
-// the link replaced or, in a scope no clear empties, still standing.
+// ENTERED, but by a take at a skill's place in a folder that reads one
+// ([memoryStore.linkedSkills]), over every store that carries directories: a take keeps
+// what the seat holds behind it, a skill whole where any part of it is, and takes the rest
+// but its removals, their text maybe behind the link; a configuration file's land. They
+// land again the next turn, the link replaced or, where no clear empties, standing.
 //
 // Mutations, each red: judge what is behind a link as deleted; keep every file
 // of the scope; take the rest of a skill half of which is; let a clear keep a
@@ -647,7 +662,10 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					}
 					scope := s.scope.stored() + "/"
 					want, left := map[string]bool{scope + b.old: true}, map[string]executorkeep.LeftOutReason{}
+					read := s.scope.Folder != nil && s.scope.Folder.Links && at == b.sub && lead == leadsHome
 					switch {
+					case read:
+						want[scope+b.top], want[scope+b.beside] = false, false
 					case at == b.beside && skill:
 						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUntaken
 					case at == b.beside:
@@ -668,8 +686,8 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 						t.Errorf("the take changes %v (true for removed) and leaves out %v, want %v and %v", got,
 							leftByPath(take), want, left)
 					}
-					if !take.LeftOut.HoldRemovals() {
-						t.Error("the turn's removals land, though what it removed may lie behind the link alone")
+					if held := take.LeftOut.HoldRemovals(); held == (read || s.scope.Kind == executorkeep.FileConfig) {
+						t.Errorf("the turn's removals wait: %v, want it but for a harness's configuration and a link read through", held)
 					}
 
 					launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})

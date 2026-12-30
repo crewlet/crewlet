@@ -52,6 +52,11 @@ type Access interface {
 	// the integration's notice.
 	Answer(ctx context.Context, q AccessQuery) (seataccess.Answer, error)
 
+	// LastNamed is what the vendor of one of c's connections called its levels and
+	// scope entries when it last named them, of those that an agent has. It asks no
+	// vendor, and an id in it has no name.
+	LastNamed(ctx context.Context, c *config.Company, kind integration.Kind) (seataccess.Options, error)
+
 	// Plan is what draft would do at the vendor on q's company, writing
 	// nothing: every seat's lane the draft changes, with its steps and
 	// whether saving it needs a fresh step-up. The SAME function the sync
@@ -865,7 +870,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			for _, level := range o.Levels {
 				offered = append(offered, level.ID+" ("+level.Name+")")
 			}
-			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %q is not one the vendor lists", want.Level))
+			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %q is not one the vendor lists", o.LevelName(want.Level)))
 			r.Offered = offered
 			return r
 		}
@@ -903,7 +908,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 		for _, entry := range want.Scope {
 			if !o.Reaches(entry) {
 				r := refuse(seataccess.FieldScope, fmt.Sprintf("%q is outside what the "+
-					"company's connection reaches", entry))
+					"company's connection reaches", o.ScopeName(entry)))
 				r.Offered = o.Scope
 				return r
 			}

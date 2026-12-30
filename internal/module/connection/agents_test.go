@@ -415,28 +415,45 @@ func TestARefusedCredentialIsAPersonsToReplace(t *testing.T) {
 	s.want("ada", "ok as U1 ")
 }
 
-// AN APP IN TROUBLE SAYS NOTHING OF THE AGENT it is asked about, and the others are read.
-// Mutation: say it of that agent as well, and it is no longer the app's.
-func TestAnAppInTroubleSaysNothingOfAnAgent(t *testing.T) {
+// AN APP'S OWN ERROR FOR ONE AGENT IS SAID OF THAT AGENT, where another's account was read:
+// the app is there, and nobody would learn whose account never answers. Where it has one for
+// all of them it is the app's. Mutation: say it of the app both times.
+func TestAnErrorOfTheAppsForOneAgentNamesIt(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		s := newStaff(t)
-		s.users["pat-1"] = answers(http.StatusBadGateway, ``)
-		s.user("pat-2", "U2", "")
-		s.seal(adasToken, "pat-1")
-		s.seal(bobsToken, "pat-2")
-		report, err := seataccess.Sync(t.Context(), s.input(s.company(ada, bob)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := integration.Problem(report.Away); got != "Acme Desk answered with an error of its own (502)." || len(report.Findings) != 0 {
-			t.Errorf("a person is told %q beside %+v", got, report.Findings)
-		}
-		if got := s.is("ada"); got != "nobody" {
-			t.Errorf("ada is %q", got)
-		}
-		s.want("bob", "ok as U2 ")
-	})
+	const says = "Acme Desk answered with an error of its own (502)"
+	for name, all := range map[string]bool{"for one": false, "for all": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newStaff(t)
+				s.users["pat-1"] = answers(http.StatusBadGateway, ``)
+				s.user("pat-2", "U2", "")
+				if all {
+					s.users["pat-2"] = answers(http.StatusBadGateway, ``)
+				}
+				s.seal(adasToken, "pat-1")
+				s.seal(bobsToken, "pat-2")
+				report, err := seataccess.Sync(t.Context(), s.input(s.company(ada, bob)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if all {
+					if integration.Problem(report.Away) != says+"." || len(report.Findings) != 0 || s.is("ada") != "nobody" {
+						t.Errorf("it says %v, %+v; ada is %q", report.Away, report.Findings, s.is("ada"))
+					}
+					return
+				}
+				if f := report.Findings; report.Away != nil || len(f) != 1 || f[0].Subject != "ada" || f[0].Detail != says ||
+					f[0].Kind != integration.FindingIdentityPending {
+					t.Errorf("it says %v, %+v", report.Away, f)
+				}
+				if got := s.is("ada"); !strings.HasPrefix(got, "failed: "+says) {
+					t.Errorf("ada is %q", got)
+				}
+				s.want("bob", "ok as U2 ")
+			})
+		})
+	}
 }
 
 // WHAT THE DESK ANSWERS IS A PERSON'S TO REPAIR ONLY WHERE IT SAID NO, and one

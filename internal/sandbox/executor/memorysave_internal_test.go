@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -39,26 +40,29 @@ func restoredBox(t *testing.T, files map[string]string) (*Runner, sandbox.Sandbo
 	return r, box, dir, digest
 }
 
-// A SAVE IS READ AS A TAKE OF THE SAME FILES IS: scrubbed of what the job was handed,
-// each against what the launch restored, and a file outside the directory saved, or
-// that no set may hold, passed over.
+// A SAVE IS READ AS A TAKE OF THE SAME FILES IS: scrubbed of what the job was handed and
+// of a password written in it, a script that only names where its password is whole, each
+// against what the launch restored, and a file outside the directory saved, or that no set
+// may hold, passed over.
 //
-// Mutations, each red: skip the scrub; hand back no base; take a file of another
-// directory.
+// Mutations, each red: skip the scrub; redact a file as what people are shown is; judge it
+// without its name; hand back no base; take a file of another directory.
 func TestASaveIsReadAsATakeIs(t *testing.T) {
 	t.Parallel()
 	r, box, dir, digest := restoredBox(t, map[string]string{"build.md": "make build\n", "gone.md": "old\n"})
 	const secret = "sk-test-handed-to-the-job-0123456789"
-	text := "make build\nmake test, token " + secret + "\n"
+	text := "make build\nmake test, token " + secret + "\nPASSWORD=hunter2 PGPASSWORD=$DB_PASSWORD ./run\n"
+	const script = "password = chosen\nlogin(password)\n"
 	got, err := r.SaveMemory(t.Context(), box, []string{secret}, sandbox.MemorySave{Files: []sandbox.MemorySent{
 		{Path: cm + "gone.md", Removed: true}, {Path: cm + "build.md", Content: text}, {Path: cm + "new.md", Content: "new"},
-		{Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
+		{Path: cm + "login.py", Content: script}, {Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
 		{Path: claudeUserAgentStored + "/x/a.md", Content: "a"}, {Path: cm + "new.md.tmp.41.0a1b2c3d", Content: "ne"}, {Path: cm + "binary.md", Content: "\xff"}}})
 	if err != nil || got.Launch != digest {
 		t.Fatalf("SaveMemory = launch %q, %v, want %q", got.Launch, err, digest)
 	}
 	put(t, dir, "build.md", text)
 	put(t, dir, "new.md", "new")
+	put(t, dir, "login.py", script)
 	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +75,15 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 		raw, _ := json.Marshal(files)
 		return string(raw)
 	}
-	if saved, taken := asJSON(got.Changes), asJSON(take.Changes); saved != taken || strings.Contains(saved, secret) {
+	saved, taken := asJSON(got.Changes), asJSON(take.Changes)
+	if saved != taken || strings.Contains(saved, secret) {
 		t.Errorf("a save read\n%s\nwhere a take reads\n%s", saved, taken)
+	}
+	want := strings.NewReplacer(secret, scrubMarker, "hunter2", redact.Marker+"password]").Replace(text)
+	for _, c := range got.Changes {
+		if c.Path == cm+"build.md" && *c.Captured != want || c.Path == cm+"login.py" && *c.Captured != script {
+			t.Errorf("%s is kept as\n%s", c.Path, *c.Captured)
+		}
 	}
 }
 

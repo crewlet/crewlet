@@ -13,7 +13,7 @@
   - `internal/agent/runner.TestALaunchListsTheRunsAroundItAndOffersTheirToolsOnlyWhenThereAreSome`
   - `internal/engine.TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate`
   - `internal/engine.TestAWaitCycleThroughAnotherSeatsRunIsRefused`
-  - `internal/sandbox.TestOtherSeatsRunsOnTheWorkAreOneBoundedListing`
+  - `internal/engine.TestTheRunsAroundARunAreOneBoundedListing`
   - `internal/engine.TestARunAndTheRunOnTheTicketItFiledSeeEachOther`
   - `internal/sandbox.TestWhatEitherRunWroteFindsItInOneListingOfTheRows`
   - `internal/engine.TestAJobParkedOnItsOwnCallIsAnsweredOnceAtItsPark`
@@ -33,6 +33,12 @@
   - `internal/engine.TestATurnWhoseEndIsNotLoggedYetIsTold`
   - `internal/engine.TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow`
   - `internal/engine.TestAStoppedRunIsInFlightUntilItsEndIsSaid`
+  - `internal/engine.TestARunIsShownAColleaguesSessionsAMeetCanBeAbout`
+  - `internal/engine.TestAColleaguesSessionsAreShownWithinWhatTheTurnMayRead`
+  - `internal/engine.TestAColleaguesSessionsAreRefusedWhereTheyCannotBeMet`
+  - `internal/engine.TestARunIsShownWhoWorksOnAnotherPartOfItsGoal`
+  - `internal/agent/prompts.TestARunIsToldWhoIsOnAnotherPartOfItsGoal`
+  - `internal/worklet.TestTheTasksInOnesTreeAreTheLiveOnesUnderItsTopLevelTask`
 - **Cost-when-tried:** with a cap above one ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)) a seat runs several runs at once, and nothing told one of the others: two could take the same work item, push the same branch or answer one person twice, each finding out only from the wreckage.
 - **Tag-status:** unreleased
 
@@ -103,3 +109,21 @@ A run that waited (on a question, a held call, another run, or a review that sen
 - **The newest sixteen, within 16,000 bytes, the rest counted**, naming no tool to read them with: `list_sessions` and `read_session` show none whose row a later turn's end took.
 
 **Reading the runs' rows instead** finds nothing: a run's row goes with its end. **Telling them since the park** misses what ended between a brief and the park, which the run was never told either.
+
+## Amendment: a run lists a colleague's sessions
+
+**`list_runs` with a colleague's handle answers that seat's sessions**, its runs in flight and the newest ten it ended with a session kept, so that a run about to call the colleague judges which of them the meet is about ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-called-seat-is-met-in-its-own-session-on-the-work)). It is offered wherever `call_meet` may call colleagues, whatever runs are around, and answers only for a seat the chart's `meet.call` row lets the caller call, and only the sessions that call could name.
+
+**Each is named by its work.** Its item and that item's title are read as whom the caller works for may read the tracker, since a title is the tracker's to show and not the session's. What was asked of a session follows whom it worked for, as every line of another seat's run does, so one of another requester that is on no item is left out: nothing of it could be judged.
+
+## Amendment: a run is shown who works on another part of its goal
+
+Agents often work towards one goal together, each on an item of its own under one top-level item. Shown only the runs on their own work, those on different parts did not know of each other, and each settled alone what the others then had to live with.
+
+**A run is also shown other seats' runs on an item under the same top-level item as its own**, at any depth, or on that item itself, after those on its own work and within the same eight. The line says so (`same_top_level_item`) and names the part by its item's title, where whom the caller works for may read the tracker. The brief says why such a run is listed and leaves to the agent whether to talk, which it does in a meet ([ADR-0216](0216-agents-meet-live.md)).
+
+**The top-level item is what says that two runs share a goal**: somebody filed the parts under it. A project says no such thing, since it holds all of a team's work, and neither does a likeness between two items' words. Only Worklet's tree is known to the engine, so with another tracker a run is shown the runs on its own work.
+
+**The tracker is asked which of the items being worked on now are in the tree**, by their ids, never for the tree, which holds the work of months. A read that fails costs the run these lines alone, and is logged.
+
+**A standing conversation for the goal, read by every agent on it,** would put each one's words into the sessions of all the others, whatever part they are on, and nothing would say when it ends. Who is on what is told to all of them; what one says reaches those it is said to.

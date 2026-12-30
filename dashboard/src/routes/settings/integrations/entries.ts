@@ -143,6 +143,8 @@ export interface EntryState {
    * a card whose state is about to change under them.
    */
   busy?: boolean;
+  /** Whether nobody signs in there yet, so that nothing says it works. */
+  unused?: boolean;
   /** The engine's one sentence on why, about `surface`. */
   reason?: string;
   /** The surface the state was taken from. */
@@ -233,11 +235,13 @@ export function entryState(
   }
   return {
     tag: tool.label,
-    tone: TOOL_TONE[tool.state] ?? "neutral",
+    // NOTHING SAYS THAT IT WORKS before somebody signs in there, so it is not green.
+    tone: tool.unused ? "neutral" : (TOOL_TONE[tool.state] ?? "neutral"),
     outline: tool.state === "not_in_use",
     // NOT CONNECTED IS THE ENGINE MID-FLIGHT, or a node that cannot say:
     // nothing a person does moves the card, so it offers nothing.
     busy: tool.state === "not_connected",
+    unused: tool.unused,
     reason: tool.reason,
     surface: tool.surface,
   };

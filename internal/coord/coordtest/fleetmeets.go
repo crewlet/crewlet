@@ -24,7 +24,7 @@ import (
 func WidestMeet(id uuid.UUID) coord.Meet {
 	at := time.Date(2026, 11, 24, 10, 0, 0, 123456789, time.UTC)
 	code, ident := escapedText(coord.MaxMeetCodeBytes), escapedText(coord.MaxMeetIDBytes)
-	run := escapedText(coord.MaxMeetRunBytes)
+	session := escapedText(coord.MaxMeetRunBytes)
 	ref := coord.MeetRef{Kind: code, ID: escapedText(coord.MaxMeetRefBytes)}
 	m := coord.Meet{ID: id, Work: ref, Summary: escapedText(coord.MaxMeetSummaryBytes),
 		Conversation: escapedText(coord.MaxConversationIDBytes),
@@ -37,7 +37,8 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
-		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: run, Needed: true,
+		// A SESSION, never a run beside it: one holds either, and this key is the longer.
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Session: session, Needed: true,
 			State: code, How: code, LaunchID: ident, TurnID: ident,
 			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
 			Reason:    code, Since: coord.MaxMeetSeq, Spoke: coord.MaxMeetSeq, Asked: coord.MaxMeetSeq,
@@ -515,7 +516,8 @@ var meetRecordCases = []fleetCase{{
 			"a seat more":      func(m *coord.Meet) { m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "x"}) },
 			"a reason":         func(m *coord.Meet) { m.Participants[1].Reason += "<" },
 			"a turn":           func(m *coord.Meet) { m.Participants[2].TurnID += "<" },
-			"a run":            func(m *coord.Meet) { m.Participants[5].Run += "<" },
+			"a session":        func(m *coord.Meet) { m.Participants[6].Session += "<" },
+			"a run's session":  func(m *coord.Meet) { m.Participants[5].Run = "run-1" },
 			"a node":           func(m *coord.Meet) { m.Participants[2].ClaimedBy.Node += "n" },
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
 			"the caller":       func(m *coord.Meet) { m.Caller.Seat += "<" },
@@ -529,6 +531,9 @@ var meetRecordCases = []fleetCase{{
 			"the requester":    func(m *coord.Meet) { m.WorkingFor = widestJSON(coord.MaxMeetWorkingForBytes + 6) },
 			"the conversation": func(m *coord.Meet) { m.Conversation += "<" },
 			"its words unsent": func(m *coord.Meet) { m.Unsent = append(m.Unsent, m.Unsent[0]) },
+			"a run": func(m *coord.Meet) {
+				m.Participants[5].Run, m.Participants[5].Session = m.Participants[5].Session+"<", ""
+			},
 			"whom a word is for": func(m *coord.Meet) {
 				m.Participants, m.Unsent = m.Participants[:coord.MaxMeetParticipants-1], m.Unsent[:1]
 				m.Unsent[0].About = 0

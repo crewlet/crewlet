@@ -1321,16 +1321,13 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 	// reports whether it started anything.
 	request := func(t *testing.T, h *harness) bool {
 		t.Helper()
-		h.s.requestRejoin(time.Now())
-		h.s.rejoinMu.Lock()
-		started := h.s.rejoining
-		h.s.rejoinMu.Unlock()
+		began := h.s.requestRejoin(time.Now())
 		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
 			h.s.rejoinMu.Lock()
 			defer h.s.rejoinMu.Unlock()
 			return !h.s.rejoining
 		})
-		return started
+		return began
 	}
 	pause := func(h *harness) (time.Duration, time.Time) {
 		h.s.rejoinMu.Lock()

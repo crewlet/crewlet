@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
+import PUBLISHED from "../../../../../../internal/module/testdata/browserpatterns.json";
 import {
   PAGER_LANE,
   SSH_LANE,
@@ -52,6 +53,7 @@ import {
   withLevel,
   withoutGrant,
   type Lane,
+  takesTyped,
 } from "./logic.ts";
 import type { AccessLaneStatus, AccessSeatLane, AccessStep } from "~/contract/access.ts";
 import { laneWords } from "./words.ts";
@@ -372,6 +374,22 @@ describe("a scope entry's name", () => {
   });
 });
 
+// AN ENTRY TYPED BY HAND is held to the pattern as the engine writes one for a browser, from
+// the file that the engine's own suite writes them from. Mutation: read Go's `\A(?:…)\z`,
+// and no entry is ever taken: a first agent could be given nothing.
+test.each(PUBLISHED)("a typed entry is held to $pattern", ({ browser, fits, wrong }) => {
+  const lane: Lane = { ...HARBOR_LANE, scope_open: true, scope_typed: browser };
+  expect(takesTyped(lane, ` ${fits} `)).toBe(true);
+  expect(takesTyped(lane, wrong)).toBe(false);
+});
+
+test("an entry the page has no pattern for is the save's to judge", () => {
+  const lane: Lane = { ...HARBOR_LANE, scope_open: true, scope_typed: undefined };
+  expect(takesTyped(lane, "acme/web")).toBe(true);
+  expect(takesTyped(lane, "  ")).toBe(false);
+  expect(takesTyped({ ...lane, scope_open: false }, "acme/web")).toBe(false);
+});
+
 // A PICKER WITH NOTHING TO OFFER SAYS WHY: the list could not be read, which
 // says nothing about what exists, or it was read and holds nothing. An open
 // connection takes typed entries, so it always has something to offer.
@@ -504,7 +522,7 @@ test("an empty server list links to adding one, only once the list was read", ()
 test("a lane whose roles are not read says so", () => {
   const unread: Lane = { ...SSH_LANE, levelled: true, levels: [], permissions: undefined };
   expect(levelsUnread({ ...unread, reading: true })).toBe("Reading the roles");
-  expect(levelsUnread(unread)).toBe("Crewlet could not read the roles");
+  expect(levelsUnread(unread)).toBe(`Crewlet could not read what ${unread.name} offers`);
   expect(levelsUnread({ ...unread, levelled: false })).toBeNull();
   expect(levelsUnread(SSH_LANE)).toBeNull();
 });

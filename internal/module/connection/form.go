@@ -605,21 +605,6 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
-// Receives reports whether anybody's events could arrive yet: at the company's address, or
-// at that of an agent with an account there. Before that nobody lacks a secret to prove one.
-func (c *Connection) Receives() bool {
-	hook := c.Module.Webhook
-	if hook == nil || hook.Has(module.AddressCompany) {
-		return hook != nil
-	}
-	for handle := range c.agents() {
-		if c.HasOwn(handle) {
-			return true
-		}
-	}
-	return false
-}
-
 // Ingress is who keeps those addresses current at the vendor: the module's program, where
 // it sees to each of them at every pass, or a person. Nobody else moves one that a person
 // pasted, or that came with an agent's account and is registered by nobody since.

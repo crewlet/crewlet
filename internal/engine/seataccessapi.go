@@ -132,6 +132,20 @@ func (a *SeatAccessAPI) Answer(ctx context.Context, q setupapi.AccessQuery) (sea
 	return answer, err
 }
 
+// LastNamed is what the ledger has of one connection's names.
+func (a *SeatAccessAPI) LastNamed(ctx context.Context, c *config.Company, kind integration.Kind) (seataccess.Options, error) {
+	none := seataccess.Options{Lane: seataccess.Lane(kind)}
+	ledger, err := a.engine.SeatAccessLedger()
+	if err != nil {
+		return none, err
+	}
+	records, err := ledger.Records(ctx, kind)
+	if err != nil {
+		return none, err
+	}
+	return seataccess.NamedFrom(c, []seataccess.Options{none}, records)[0], nil
+}
+
 // Plan is what a draft would do, from the same composition.
 func (a *SeatAccessAPI) Plan(ctx context.Context, q setupapi.AccessQuery,
 	draft seataccess.Draft) (seataccess.PlanAnswer, error) {
@@ -174,6 +188,8 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	} else {
 		answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
 	}
+	// A NAME ONCE KNOWN STAYS while the app is silent or no longer lists what it is of.
+	answer.Options = seataccess.NamedFrom(q.Company, answer.Options, records)
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o

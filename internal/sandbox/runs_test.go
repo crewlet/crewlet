@@ -2,13 +2,11 @@ package sandbox_test
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -153,6 +151,46 @@ func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
 	}
 }
 
+// AN ENDED TURN'S WORDS ARE FOR A RUN OF WHOM IT WORKED FOR, as its end names them: a seat, a
+// credential, or the seat itself for work of its own. An outsider has no name there and a
+// stranger is nobody's requester, so neither shares any; and a run held to a pin shares none,
+// since an end does not say which pin its turn was under.
+//
+// Mutations, each red: read a pinned run as its requester's own; take a credential for the
+// seat of its name; or read a seat's own work as anybody's.
+func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
+	t.Parallel()
+	seat, own := executorkeep.WorkedForSeat, executorkeep.WorkedForOwn
+	credential := executorkeep.WorkedForCredential
+	forAna := sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}
+	forQA := sandbox.PendingRun{AgentHandle: "swe", Requester: "qa"}
+	pinned := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat,
+		Seat: "ana", Grants: &[]iam.Grant{iam.GrantWorklet}}}
+	byToken := sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "ci", RequesterApps: iam.Apps}
+	outsiders := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: types.OutsiderOf(uuid.New())}
+	strangers := sandbox.PendingRun{AgentHandle: "swe", WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}
+	for name, tc := range map[string]struct {
+		run    sandbox.PendingRun
+		worked *executorkeep.WorkedFor
+		same   bool
+	}{
+		"one person":                    {forAna, &executorkeep.WorkedFor{Kind: seat, Name: "ana"}, true},
+		"two people":                    {forAna, &executorkeep.WorkedFor{Kind: seat, Name: "bob"}, false},
+		"one person, under a pin":       {pinned, &executorkeep.WorkedFor{Kind: seat, Name: "ana"}, false},
+		"work the seat gave itself":     {forAna, &executorkeep.WorkedFor{Kind: own}, false},
+		"work for that seat":            {forQA, &executorkeep.WorkedFor{Kind: own}, true},
+		"one credential":                {byToken, &executorkeep.WorkedFor{Kind: credential, Name: "ci"}, true},
+		"a seat by a credential's name": {byToken, &executorkeep.WorkedFor{Kind: seat, Name: "ci"}, false},
+		"two outsiders":                 {outsiders, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}, false},
+		"two strangers":                 {strangers, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}, false},
+		"an end that says nobody":       {forAna, nil, false},
+	} {
+		if got := sandbox.SameRequesterAs(tc.run, "qa", tc.worked); got != tc.same {
+			t.Errorf("%s: SameRequesterAs = %v, want %v", name, got, tc.same)
+		}
+	}
+}
+
 // A WAIT CLOSING A CYCLE OF RUNS IS FOUND, through any number of runs up to the
 // walk's bound and as a cycle past it; a chain ending in a run waiting on
 // nobody, or one not listed, is none.
@@ -227,55 +265,30 @@ func TestAWaitIsAQuestionPutToNobodyRecordedOnItsJob(t *testing.T) {
 	}
 }
 
-// OTHER SEATS' RUNS ON THE WORK ARE ONE BOUNDED LISTING. A run's item, the items
-// linked to it and its conversation find other seats' unfinished runs on them,
-// never the caller's own seat's nor a run on other work, oldest first and at
-// most [sandbox.MaxRunsAround]; work naming nothing finds none.
+// A RUN IS FOUND ON THE WORK BY WHAT IT IS ON: the work's item or one linked to it, or its
+// conversation; never one on other work, nor any where the work names nothing.
 //
-// Mutation: list the caller's own seat too (no-except), or drop the bound, and
-// this goes red.
-func TestOtherSeatsRunsOnTheWorkAreOneBoundedListing(t *testing.T) {
+// Mutation: drop one of the ways, or find a run by an item or a conversation neither names,
+// and this goes red.
+func TestARunIsFoundOnTheWorkByWhatItIsOn(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
-	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
-	launch := func(turn, seat, item, conversation string, n int) {
-		t.Helper()
-		run := sandbox.PendingRun{TurnID: turn, AgentHandle: seat, Status: sandbox.StatusLaunching,
-			ConversationKey: conversation, CreatedAt: at.Add(time.Duration(n) * time.Minute)}
-		if item != "" {
-			run.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: item}
+	task := func(id string) *types.WorkItem { return &types.WorkItem{Backend: types.WorkWorklet, ID: id} }
+	on := sandbox.RunsOn{Item: task("i-1").Ref(), Linked: []string{task("i-2").Ref()}, Conversation: "chatlet:c1"}
+	for name, tc := range map[string]struct {
+		on   sandbox.RunsOn
+		run  sandbox.PendingRun
+		want bool
+	}{
+		"its item":               {on, sandbox.PendingRun{WorkItem: task("i-1")}, true},
+		"a linked item":          {on, sandbox.PendingRun{WorkItem: task("i-2"), ConversationKey: "chatlet:c2"}, true},
+		"its conversation":       {on, sandbox.PendingRun{WorkItem: task("i-9"), ConversationKey: "chatlet:c1"}, true},
+		"other work":             {on, sandbox.PendingRun{WorkItem: task("i-9"), ConversationKey: "chatlet:c9"}, false},
+		"a run on nothing":       {on, sandbox.PendingRun{}, false},
+		"neither names anything": {sandbox.RunsOn{}, sandbox.PendingRun{}, false},
+	} {
+		if got := tc.on.Finds(tc.run); got != tc.want {
+			t.Errorf("%s: found %v, want %v", name, got, tc.want)
 		}
-		if _, err := store.BeginLaunch(ctx, run, sandbox.Fence{}); err != nil {
-			t.Fatalf("BeginLaunch %s: %v", turn, err)
-		}
-	}
-	launch("own", "swe", "i-1", "chatlet:c1", 0)
-	launch("same-item", "qa", "i-1", "", 3)
-	launch("same-conversation", "pm", "", "chatlet:c1", 2)
-	launch("linked", "ops", "i-2", "", 1)
-	launch("elsewhere", "qa", "i-9", "chatlet:c9", 4)
-	item := func(id string) string { return types.WorkItem{Backend: types.WorkWorklet, ID: id}.Ref() }
-	on := sandbox.RunsOn{Item: item("i-1"), Linked: []string{item("i-2")}, Conversation: "chatlet:c1", Except: "swe"}
-	runs, err := store.ListActiveOn(ctx, on)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, run := range runs {
-		got = append(got, run.TurnID)
-	}
-	if want := []string{"linked", "same-conversation", "same-item"}; !slices.Equal(got, want) {
-		t.Errorf("the runs on the work are %v, want %v", got, want)
-	}
-	for i := range sandbox.MaxRunsAround + 2 {
-		launch(fmt.Sprintf("many-%02d", i), "qa", "i-1", "", 10+i)
-	}
-	if runs, err := store.ListActiveOn(ctx, on); err != nil || len(runs) != sandbox.MaxRunsAround {
-		t.Errorf("a crowded item listed %d runs (%v), want %d", len(runs), err, sandbox.MaxRunsAround)
-	}
-	if runs, err := store.ListActiveOn(ctx, sandbox.RunsOn{Except: "swe"}); err != nil || len(runs) != 0 {
-		t.Errorf("work naming nothing listed %d runs (%v)", len(runs), err)
 	}
 }
 
@@ -351,21 +364,23 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	runs.listings.Store(0)
 	runs.reads.Store(0)
 	for _, c := range []struct {
-		name string
-		on   sandbox.RunsOn
-		want string
+		name, turn string
+		on         sandbox.RunsOn
+		want       string
 	}{
-		{"the ticket's run", sandbox.RunsOn{Item: ticket.Ref(), Conversation: "worklet:T-1", Except: "qa"}, "thread"},
-		{"the thread's run", sandbox.RunsOn{Conversation: "chatlet:room-1:msg-0", Wrote: row.WroteKeys,
-			Except: "swe"}, "ticket"},
+		{"the ticket's run", "ticket", sandbox.RunsOn{Item: ticket.Ref(), Conversation: "worklet:T-1"}, "thread"},
+		{"the thread's run", "thread", sandbox.RunsOn{Conversation: "chatlet:room-1:msg-0", Wrote: row.WroteKeys},
+			"ticket"},
 	} {
-		found, err := store.ListActiveOn(ctx, c.on)
+		runs, err := store.ListActive(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, run := range found {
-			got = append(got, run.TurnID)
+		for _, run := range runs {
+			if run.TurnID != c.turn && c.on.Finds(run) {
+				got = append(got, run.TurnID)
+			}
 		}
 		if !slices.Equal(got, []string{c.want}) {
 			t.Errorf("%s finds %v, want %s alone", c.name, got, c.want)
@@ -374,6 +389,87 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	if listings, reads := runs.listings.Load(), runs.reads.Load(); listings != 2 || reads != 0 {
 		t.Errorf("two lookups made %d listings and %d reads of a run, want one listing each and no read",
 			listings, reads)
+	}
+}
+
+// keysOf is what a run's row keeps of records its calls wrote
+// ([sandbox.PendingRun.WroteKeys]), read off one that wrote them.
+func keysOf(t *testing.T, records ...types.WrittenRecord) []string {
+	t.Helper()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "wrote", AgentHandle: "swe",
+		Status: sandbox.StatusLaunching}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if _, err := store.AppendBridgeCall(t.Context(), run.TurnID, sandbox.BridgeAppend{Launch: run.LaunchID,
+		Round: run.Round, Call: sandbox.BridgeCall{Name: "comment", Seq: 1}, Wrote: records}); err != nil {
+		t.Fatalf("AppendBridgeCall: %v", err)
+	}
+	row, _, err := store.Get(t.Context(), run.TurnID)
+	if err != nil || len(row.WroteKeys) != len(records) {
+		t.Fatalf("premise: the row keeps %d keys of %d records (%v)", len(row.WroteKeys), len(records), err)
+	}
+	return row.WroteKeys
+}
+
+// A RUN IS ON THE WORK BY ITS CONVERSATION, ITS ITEM, OR WHAT WAS WRITTEN WHERE THAT
+// ALONE CAN SAY. A link makes no run of another task one of this work's, and neither does
+// a comment either way: a meet that joined it would bring a colleague in from work of
+// their own. A pull request, a page or a thread is no task, so a write on either side is
+// what ties it to one, and a write in the other's conversation ties two tasks too: a
+// review with a task of its own is on the change it reviews.
+//
+// Mutation: have [sandbox.RunsOn.Near] call a linked item near, take a comment on another
+// task of the same tracker, or read what was written one way only, and this goes red.
+func TestARunIsOnTheWorkByItsConversationItsItemOrWhatWasWritten(t *testing.T) {
+	t.Parallel()
+	task := func(id string) *types.WorkItem { return &types.WorkItem{Backend: types.WorkWorklet, ID: id} }
+	pull := &types.WorkItem{Backend: "forge", ID: "7#12"}
+	on := func(item *types.WorkItem, conversation string, wrote ...string) sandbox.RunsOn {
+		return sandbox.RunsOn{Item: item.Ref(), Conversation: conversation, Wrote: wrote,
+			Linked: []string{task("T-2").Ref()}}
+	}
+	run := func(item *types.WorkItem, conversation string, wrote ...string) sandbox.PendingRun {
+		return sandbox.PendingRun{WorkItem: item, ConversationKey: conversation, WroteKeys: wrote}
+	}
+	const change, thread, forge = "gitlet:change:c-1", "chatlet:room-1:msg-0", "forge:acme/api#12"
+	onT1, onPull := keysOf(t, types.ItemWritten(*task("T-1"))), keysOf(t, types.ItemWritten(*pull))
+	onT2 := keysOf(t, types.ItemWritten(*task("T-2")))
+	inChange, inThread := keysOf(t, types.ConversationWritten(change)), keysOf(t, types.ConversationWritten(thread))
+	for name, tc := range map[string]struct {
+		on   sandbox.RunsOn
+		run  sandbox.PendingRun
+		want sandbox.Nearness
+	}{
+		"its conversation, under another item": {on(task("T-1"), "task:T-1"), run(task("T-2"), "task:T-1"),
+			sandbox.InItsConversation},
+		"its item, in another conversation": {on(task("T-1"), "task:T-1"), run(task("T-1"), change), sandbox.OnItsItem},
+		"a linked task":                     {on(task("T-1"), "task:T-1"), run(task("T-2"), "task:T-2"), sandbox.NotOnIt},
+		"another task the work's run commented on": {on(task("T-1"), "task:T-1", onT2...), run(task("T-2"), "task:T-2"),
+			sandbox.NotOnIt},
+		"another task whose run commented on this one": {on(task("T-1"), "task:T-1"),
+			run(task("T-2"), "task:T-2", onT1...), sandbox.NotOnIt},
+		"a pull request whose run commented on the task": {on(task("T-1"), "task:T-1"), run(pull, forge, onT1...),
+			sandbox.ByWriting},
+		"a pull request the task's run commented on": {on(task("T-1"), "task:T-1", onPull...), run(pull, forge),
+			sandbox.ByWriting},
+		"the task of a pull request's work": {on(pull, forge, onT2...), run(task("T-2"), "task:T-2"),
+			sandbox.ByWriting},
+		"a thread the work's run posted in": {on(task("T-1"), "task:T-1", inThread...), run(nil, thread),
+			sandbox.ByWriting},
+		"a thread's run that commented on the task": {on(task("T-1"), "task:T-1"), run(nil, thread, onT1...),
+			sandbox.ByWriting},
+		"a change the reviewer's own task wrote in": {on(task("T-1"), "task:T-1", inChange...), run(task("T-2"), change),
+			sandbox.ByWriting},
+		"a reviewer on a task of their own, reviewed": {on(task("T-1"), change), run(task("T-2"), "task:T-2", inChange...),
+			sandbox.ByWriting},
+		"nothing in common":      {on(task("T-1"), "task:T-1"), run(pull, forge), sandbox.NotOnIt},
+		"neither names anything": {sandbox.RunsOn{}, sandbox.PendingRun{}, sandbox.NotOnIt},
+	} {
+		if got := tc.on.Near(tc.run); got != tc.want {
+			t.Errorf("%s: %d near, want %d", name, got, tc.want)
+		}
 	}
 }
 

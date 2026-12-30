@@ -142,17 +142,17 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	}
 }
 
-// NO MEMORY SCOPE IS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A HOOK OR A
-// LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A
+// NO MEMORY SCOPE HOLDS A SESSION'S PATH, A PLAN, A SETTINGS FILE, A RUN'S HOOK
+// OR A LOGIN: the reverse of [TestNoPlanPathIsSettingsHooksLoginOrMemory]. A
 // memory is the seat's, restored into every box its next turn runs in, so a
 // scope may not hold what travels with one session (its record, its plans)
-// or what the engine writes for a run or keeps apart (a run's settings,
-// hooks and configs, the harness's own settings and held instructions, a
-// profile's login). What a launch delivers into a scope at run time is kept
-// out by its manifest (harnesscarry.go).
+// or what the engine writes for a run or keeps apart (its settings, hooks and
+// configs, the instructions it holds, a profile's login). What a launch puts
+// into a scope is kept out by its manifest (harnesscarry.go), and a harness's own
+// instructions and hook scripts are in the folder around the others alone.
 //
-// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/,
-// its settings.json or its CLAUDE.md.
+// Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/, its settings.json
+// or, as a memory, its CLAUDE.md; drop sessions, tasks or settings.json from the folder's own.
 func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	t.Parallel()
 	const session = "11111111-2222-4333-8444-0000000000b1"
@@ -192,11 +192,16 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 	claude := paths.ClaudeConfigDir()
 	apart = append(apart, claude+"/projects/"+claudeProjectDir+"/"+session+".jsonl",
 		claude+"/projects/"+claudeProjectDir+"/"+session, claude+"/tasks/"+session, claude+"/settings.json",
-		claude+"/settings.local.json", claude+"/hooks", claude+"/plugins", claude+"/CLAUDE.md",
-		claude+"/.credentials.json", paths.Home+"/.claude.json")
+		claude+"/settings.local.json", claude+"/plugins", claude+"/.credentials.json", paths.Home+"/.claude.json")
 	if len(apart) < 20 {
 		t.Fatalf("found %d paths to keep apart; the sweep reads nothing", len(apart))
 	}
+	for _, k := range apart {
+		if folder := folderHolding(paths, k); folder != "" {
+			t.Errorf("%s would be kept as one of %s's files, and travels with a session or is the engine's", k, folder)
+		}
+	}
+	apart = append(apart, claude+"/hooks", claude+"/CLAUDE.md")
 	scopes := memoryScopePaths(paths)
 	if len(scopes) == 0 {
 		t.Fatal("no runner carries a memory scope; the sweep reads nothing")
@@ -212,7 +217,7 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 }
 
 // memoryScopePaths is every carried scope of every memoryOn row, as a path in
-// a box at paths.
+// a box at paths, but for a folder around others ([folderHolding]).
 func memoryScopePaths(paths Paths) []string {
 	var out []string
 	for _, row := range harnessMemory {
@@ -220,10 +225,27 @@ func memoryScopePaths(paths Paths) []string {
 			continue
 		}
 		for _, s := range row.Scopes {
-			out = append(out, path.Join(row.Root(paths), s.Dir))
+			if !s.Around {
+				out = append(out, path.Join(row.Root(paths), s.Dir))
+			}
 		}
 	}
 	return out
+}
+
+// folderHolding is the folder around others that would keep p, a path or a glob in a box at
+// paths, as the seat's; "" for none.
+func folderHolding(paths Paths, p string) string {
+	for _, row := range harnessMemory {
+		if row.State != memoryOn {
+			continue
+		}
+		rel, below := strings.CutPrefix(p, row.Root(paths)+"/")
+		if s, in := row.scopeOf(paths, rel); below && in && s.Around {
+			return s.stored()
+		}
+	}
+	return ""
 }
 
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
@@ -1180,6 +1202,7 @@ func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 		"notes.tmp":                      false,
 		"deploys.md.tmp.4711.17660":      true,
 		"team/deploys.md.tmp.4711.17660": true,
+		"team/deploy.sh.tmp.4711.0a1b2c": true,
 		".MEMORY.md.backfill-4711.tmp":   true,
 	} {
 		if got := claude.neverCarried(claudeAutoMemoryStored + "/" + name); got != never {

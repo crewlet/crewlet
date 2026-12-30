@@ -530,6 +530,7 @@ export function SetupForm({
   onStepsOpen,
   rotate,
   rotateAt,
+  atSignIn = false,
   to,
   onClose,
   onDone,
@@ -565,6 +566,8 @@ export function SetupForm({
   rotate?: string;
   /** Where the settings hold the key to replace, where the reason names one: its field is brought in view. */
   rotateAt?: string | undefined;
+  /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
+  atSignIn?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -802,9 +805,11 @@ export function SetupForm({
   }
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
-  // is refused for a field inside it, unless the key to replace is there.
-  const [moreOpen, setMoreOpen] = useState(
-    () => rotateAt !== undefined && folded.some(({ r }) => r.config_path === rotateAt),
+  // is refused for a field inside it, unless what the form was opened for is there.
+  const [moreOpen, setMoreOpen] = useState(() =>
+    folded.some(({ r }) =>
+      r.kind === "consent" ? atSignIn : rotateAt !== undefined && r.config_path === rotateAt,
+    ),
   );
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
@@ -1642,6 +1647,7 @@ export function SetupForm({
               r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
             }
             help={help}
+            focused={atSignIn}
           />
         ) : r.kind === "redirect" ? (
           <RedirectStep r={r} integrations={[section.tool.key]} />
@@ -1962,6 +1968,7 @@ export function ConsentSignIn({
   signedIn,
   first,
   help,
+  focused = false,
 }: {
   kind: string;
   label: string;
@@ -1971,7 +1978,13 @@ export function ConsentSignIn({
   /** What a person does before they can: the vendor is told what is saved, not what is typed. */
   first?: string;
   help: ReactNode;
+  /** The form was opened for it, so the button is where the keyboard and the eye land. */
+  focused?: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focused) button.current?.focus();
+  }, [focused]);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
   async function start() {
@@ -1993,7 +2006,12 @@ export function ConsentSignIn({
   return (
     <FormField as="fieldset" label={label} optional={optional} helper={help}>
       <div className="row gap-2">
-        <Button onClick={() => !first && void start()} disabled={busy} disabledReason={first}>
+        <Button
+          ref={button}
+          onClick={() => !first && void start()}
+          disabled={busy}
+          disabledReason={first}
+        >
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}

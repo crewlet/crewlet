@@ -152,6 +152,17 @@
   - `internal/engine.TestALaunchIsGivenWhatStillWaits`
   - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
   - `internal/estate.TestASetsInstantsAtTheirCapsCrossTheEstateRouter`
+  - `internal/sandbox/executor.TestWhatARunWritesInClaudeCodesFolderIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheFoldersOwnNamesAreTheCloudRunners`
+  - `internal/sandbox/executor.TestAMemoryInsideTheFolderIsTheMemorysAlone`
+  - `internal/sandbox/executor.TestWhatTheFolderCannotKeepHoldsNoNoteBack`
+  - `internal/sandbox/executor.TestAConfigurationFileWithASecretIsLeftOutWhole`
+  - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
+  - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
+  - `internal/executorkeep.TestASeatsNotesKeepRoomInItsSet`
+  - `internal/executordomain.TestASkillIsKeptWholeOrNotAtAll`
+  - `internal/sandbox/executor.TestASkillARunLinkedInIsTakenAsItsFiles`
+  - `internal/sandbox/executor.TestALinkedSkillIsReadOnlyWhereItCanBeTheSeats`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -430,7 +441,8 @@ those are judged together:
   keeps the line it was stored with, never the turn's.
 - **A skill is one entry.** Where another change met any file of it, one the
   turn left alone included, all of it stands as stored: one run's `SKILL.md`
-  beside another's script is a skill neither wrote.
+  beside another's script is a skill neither wrote. So it does where the set has
+  room for some of its files alone.
 
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the
@@ -701,3 +713,48 @@ naming the line, so the take of a run that ended by itself removes it.
   merge but their reader's.
 - **Saving on a clock.** A hook after a batch of tool calls sees each write once
   and costs a run that writes nothing no request.
+
+## Amendment: a harness's own folder is the seat's
+
+What a harness writes for itself is its configuration as well as its memory: a
+subagent, a command, a hook's script, its CLAUDE.md. On a person's machine that
+lasts, and with a box that goes it did not. So a harness's folder is the seat's,
+Claude Code's `~/.claude` first: a scope around the others, of kind `config`.
+Each file is kept, listed and deleted as a note is, by the turn that wrote it,
+since **what one run writes there, every later one runs with**, and a person has
+to be able to find it and take it out.
+
+**The folder is told by what is not the seat's in it.** A harness finds most
+files by where they lie, and a run names a hook's script as it likes, so a list
+of what to keep would lose the script the kept hook calls. What is left out is
+what the vendor's own runner leaves out of the folder it seeds a session with,
+measured and committed as a fixture: sign-ins, sessions, caches, logs, the state
+of the machine.
+
+**It costs nothing but itself.** The harness works in the folder whether or not
+the seat's files are there. So one that is a link, or holds more than a launch
+lists, is left alone and named, where any other shared directory fails the launch
+or costs the box; no file of it that was not kept holds back what the turn
+removed; and its files take half of the set at most, or three quarters with the
+seat's skills, so what one command installs leaves the notes their room.
+
+**A skill a run linked in is taken as the files behind the link.** An installer
+keeps a skill once and links it into each harness's folder, so to pass a link over
+is to lose what the run installed. Only a take reads through one, and only where it
+leads to files that may be the seat's: not into a repository's checkout, out of the
+home, or to a harness's own files. A stored file has no link, so every later box has
+the skill as a directory.
+
+**A file with a secret in it is kept nowhere**, where a note is kept redacted. A
+script or a definition with a word missing fails in every later run.
+
+**Refused:**
+
+- **The folder as one archive**, as the vendor's runner copies a host's: two runs
+  of a seat overlap, and the second would put back what the first removed.
+- **Carrying what a program fetched there.** One `node_modules` holds more files
+  than a set does, and the program fetches it again.
+- **Keeping an installer's directory and its links as they are.** A link is a path
+  of one box, and the installer's directory is shared by every harness in it.
+- **Asking a person before a file is kept.** On their own machine nobody asks,
+  and what it could do is held by the box it runs in.

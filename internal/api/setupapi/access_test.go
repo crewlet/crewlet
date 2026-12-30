@@ -39,6 +39,8 @@ type fakeAccess struct {
 	options []seataccess.Options
 	// shown is [setupapi.AccessQuery.Shown] of each answer asked for, in order.
 	shown []bool
+	// lastNamed is what the ledger has of a connection's names.
+	lastNamed seataccess.Options
 	// observed is what the vendor shows, by handle and lane.
 	observed map[string]map[seataccess.Lane]seataccess.Observed
 	// stepUp is what every plan answers.
@@ -70,6 +72,12 @@ type fakeAccess struct {
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
 	grants   []seataccess.GrantChange
+}
+
+func (f *fakeAccess) LastNamed(context.Context, *config.Company, integration.Kind) (seataccess.Options, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastNamed, f.answerErr
 }
 
 func (f *fakeAccess) GrantRequest(_ context.Context, id string) (seataccess.GrantRequest, error) {

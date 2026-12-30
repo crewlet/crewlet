@@ -12,8 +12,8 @@ import { MAX_LOGIN, SEAT_HANDLE } from "~/contract/identity.ts";
 import { INTEGRATION_TABS, type IntegrationTab } from "~/app/routes.ts";
 import type { Intent } from "./model.ts";
 
-/** The forms the Settings tab opens in place: its settings, or Replace key. */
-export const INTEGRATION_FORMS = ["settings", "key"] as const;
+/** The forms the Settings tab opens in place: its settings, Replace key, or its settings at the sign-in. */
+export const INTEGRATION_FORMS = ["settings", "key", "signin"] as const;
 export type IntegrationForm = (typeof INTEGRATION_FORMS)[number];
 
 /**
@@ -97,8 +97,15 @@ export function isAgentForm(value: string | null): boolean {
   return value === AGENT_FORM;
 }
 
-/** Where an issue's fix is made: Replace key, the settings form, or the Agents tab. */
+/** The form that answers an intent, which every one but the Agents tab has. */
+export function formFor(intent: Exclude<Intent, "agents">): IntegrationForm {
+  return intent === "rotate" ? "key" : intent === "signin" ? "signin" : "settings";
+}
+
+/** Where an issue's fix is made: one of the app's forms, or the Agents tab. */
 export function fixAddress(kind: string, intent: Intent): string {
-  if (intent === "agents") return integrationAddress(kind, { tab: "agents" });
-  return integrationAddress(kind, { edit: intent === "rotate" ? "key" : "settings" });
+  return integrationAddress(
+    kind,
+    intent === "agents" ? { tab: "agents" } : { edit: formFor(intent) },
+  );
 }

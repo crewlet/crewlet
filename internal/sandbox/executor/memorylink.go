@@ -35,6 +35,14 @@ const memoryLinkedMaxNames = 2 * memoryListingMaxFiles
 var linkRefusals = map[byte]executorkeep.LeftOutReason{'C': executorkeep.LeftInCheckout,
 	'H': executorkeep.LeftHoldsHarnessFiles, 'U': executorkeep.LeftUnlisted}
 
+// linkShell are the shell functions a link is judged with: `real` sets r to the physical path
+// of the directory at its argument, and fails where none is there to enter; `in_dir` says
+// whether its first argument is its second or lies in it.
+const linkShell = `LC_ALL=C; export LC_ALL
+real() { r=$(cd -P -- "$1" 2>/dev/null && pwd -P && echo .) || return 1; r=${r%??}; r=${r%/}; }
+in_dir() { case $1/ in "$2"/*) return 0 ;; esac; return 1; }
+`
+
 // harnessOwnDirs is every directory, under the box's home, a link at a scope may
 // neither lead to, into nor around: what any runner loads its configuration
 // from ([homeLoads]), where a profile keeps a login, and the executor's own.
@@ -55,12 +63,13 @@ func harnessOwnDirs(paths Paths) []string {
 // passLinkedAway adds to passed, and names in left, each scope of row a take
 // would enter through a link of its own that leads where a directory standing
 // there would be refused ([linkLeadsCommand]): nothing in it is read, so nothing
-// is taken or read as deleted.
+// is taken or read as deleted. A folder around others is judged apart
+// ([memoryStore.scopesElsewhere]), and a link into it leads to the scope's own.
 func (row memoryStore) passLinkedAway(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string, passed map[string]bool, left *executorkeep.LeftOuts) error {
 	at := map[string]string{} // each scope looked in, stored: its directory in the box
 	for _, s := range row.Scopes {
-		if dir, ok := s.inBox(places); ok && !s.File {
+		if dir, ok := s.inBox(places); ok && !s.File && !s.Around {
 			at[s.stored()] = path.Join(row.Root(paths), dir)
 		}
 	}
@@ -106,11 +115,11 @@ func (row memoryStore) passLinkedAway(ctx context.Context, box sandbox.Sandbox, 
 // letter and the scope, NUL-ended, where the directory is a link and what it
 // leads to, on its physical path, lies in a checkout (a `.git` at it or above
 // it, up to the home, which is the box's own), is, holds or lies in the home or
-// one of own, or holds a checkout or more than maxNames names. own is resolved
-// too, since a person may keep `~/.claude` behind a link, and is matched by name
-// at any depth, as [homeLoads.holds] matches it, so another home's is found.
-// Another scope that is itself a link has no directory of its own. A link the
-// box cannot enter is the listing's to name.
+// one of own, the scope itself aside, or holds a checkout or more than maxNames
+// names. own is resolved too, since a person may keep `~/.claude` behind a link,
+// and is matched by name at any depth, as [homeLoads.holds] matches it, so
+// another home's is found. Another scope that is itself a link has no directory
+// of its own. A link the box cannot enter is the listing's to name.
 func linkLeadsCommand(home string, own []string, maxNames int) string {
 	q := shellword.Quote
 	dirs := make([]string, len(own))
@@ -118,13 +127,10 @@ func linkLeadsCommand(home string, own []string, maxNames int) string {
 		dirs[i] = q(d)
 	}
 	most := strconv.Itoa(maxNames + 1)
-	return `LC_ALL=C; export LC_ALL
-real() { r=$(cd -P -- "$1" 2>/dev/null && pwd -P && echo .) || return 1; r=${r%??}; r=${r%/}; }
-in_dir() { case $1/ in "$2"/*) return 0 ;; esac; return 1; }
-meets() { real "$1" && { in_dir "$p" "$r" || in_dir "$r" "$p"; }; }
+	return linkShell + `meets() { real "$1" && { in_dir "$p" "$r" || in_dir "$r" "$p"; }; }
 real ` + q(home) + ` || exit 1; h=$r
 leads() {
-	s=$1; { [ -L "$2" ] && real "$2"; } || return 0
+	s=$1 o=$2; { [ -L "$o" ] && real "$o"; } || return 0
 	p=$r a=$r v=$r; shift 2
 	while [ "$a" != "$h" ]; do
 		if [ -e "$a/.git" ] || [ -L "$a/.git" ]; then printf 'C%s\0' "$s"; return 0; fi
@@ -134,6 +140,7 @@ leads() {
 	if in_dir "$h" "$p"; then printf 'H%s\0' "$s"; return 0; fi
 	if in_dir "$p" "$h"; then v=${p#"$h"}; fi
 	for d in ` + strings.Join(dirs, " ") + `; do
+		[ "$o" != ` + q(home) + `"/$d" ] || continue
 		case $v/ in */"$d"/*) printf 'H%s\0' "$s"; return 0 ;; esac
 		if [ -e "$p/$d" ] || meets "$h/$d"; then printf 'H%s\0' "$s"; return 0; fi
 	done

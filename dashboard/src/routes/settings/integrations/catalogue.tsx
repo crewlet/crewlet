@@ -63,9 +63,11 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
+import { useViewer } from "~/lib/viewer.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
+import type { SetupRequirement } from "~/contract/setup.ts";
 import {
   CATALOG,
   entryState,
@@ -78,6 +80,7 @@ import {
 import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
 import { NotHere } from "./NotHere.tsx";
+import { useInstalled } from "./store/modules.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -593,10 +596,52 @@ export const ROTATE_FINDINGS: ReadonlySet<string> = new Set([
   "credential_rejected",
 ]);
 
-/** The credential findings the loop holds on a tool, across its surfaces. */
-export function credentialFindings(present: Present[]): ReconcileFinding[] {
+/** What answers a finding about what a connection signs in with, and its row on the form. */
+export interface CredentialFix {
+  by: "key" | "signin";
+  /** The row the finding names, absent where it is about the connection as a whole. */
+  row?: SetupRequirement;
+}
+
+/**
+ * What answers a finding about what the connection `key` signs in with, for every place that
+ * offers it: a new key, the form's sign-in, or null for nothing on this form.
+ *
+ * WHAT SOMEBODY SIGNED IN FOR IS NEVER REPLACED, since there is nothing to paste. The engine
+ * names the form's row where it knows which it is about. A finding about the connection as a
+ * whole is about the one it can't do without: a required key, or else a required sign-in. One
+ * about an agent's own key, or the connection this one rests on, is not put right here, and a
+ * form that was not read says of neither.
+ */
+export function credentialFix(
+  key: string,
+  f: ReconcileFinding,
+  asked: readonly SetupRequirement[],
+): CredentialFix | null {
+  const connection = `integrations.${key}`;
+  const signIns = asked.filter((r) => r.kind === "consent");
+  const signIn = signIns.find((r) => f.subject === `${connection}.${r.field}`);
+  if (signIn) return { by: "signin", row: signIn };
+  const held = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
+  if (held) return { by: "key", row: held };
+  if (!ROTATE_FINDINGS.has(f.kind) || (f.subject && f.subject !== connection)) return null;
+  // ONE THAT CREWLET MADE has no box to paste another into.
+  if (asked.some((r) => r.kind === "secret" && r.required && r.present && !r.mintable)) {
+    return { by: "key" };
+  }
+  const needed = signIns.find((r) => r.required);
+  return needed ? { by: "signin", row: needed } : null;
+}
+
+/** The findings that a new key answers, across a tool's surfaces: what the page's head offers. */
+export function credentialFindings(
+  present: Present[],
+  asked: readonly SetupRequirement[],
+): ReconcileFinding[] {
   return present.flatMap((p) =>
-    (p.row.reconcile?.findings ?? []).filter((f) => ROTATE_FINDINGS.has(f.kind)),
+    (p.row.reconcile?.findings ?? []).filter(
+      (f) => ROTATE_FINDINGS.has(f.kind) && credentialFix(p.surface.key, f, asked)?.by === "key",
+    ),
   );
 }
 
@@ -1680,13 +1725,15 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const entry = [...CATALOG, ...moduleEntries(rows)].find(
     (e) => e.key === kind || e.surfaces.some((s) => s.key === kind),
   );
+  const viewer = useViewer();
+  const modules = useInstalled(viewer.admin && kind !== "" && !entry && data !== null);
 
   if (!entry) {
     // NOT HERE IS SAID ONCE THE ROWS ARE READ, which hold the modules' connections.
     if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <QueryState error={error} refusal={refusal} loading={loading}>
-        <NotHere kind={kind} />
+        <NotHere kind={kind} modules={modules} rows={rows} />
       </QueryState>
     );
   }
@@ -1695,6 +1742,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const state = entryState(entry, rows, data?.tools);
   const findings = openFindings(present);
   const notShown = findingsNotShown(present, findings.length);
+  const delivering = entry.surfaces.filter((s) => takesEvents(rows.get(s.key)));
 
   return (
     <>
@@ -1828,23 +1876,25 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                 {notShown && <span className="t-caption">{notShown}</span>}
               </Card>
 
-              {/* IS ANYTHING ARRIVING, per surface — the question the facts
-                  above count and this one dates. */}
-              <Card>
-                <Card.Header icon={<InboxGlyph size="sm" />}>
-                  <Card.Title>Last delivery</Card.Title>
-                </Card.Header>
-                <ul className="int-rows">
-                  {entry.surfaces.map((surface) => (
-                    <LastDelivery
-                      key={surface.key}
-                      surface={surface.key}
-                      name={surface.name}
-                      now={now}
-                    />
-                  ))}
-                </ul>
-              </Card>
+              {/* IS ANYTHING ARRIVING, per surface that is sent something: the
+                  question the facts above count and this one dates. */}
+              {delivering.length > 0 && (
+                <Card>
+                  <Card.Header icon={<InboxGlyph size="sm" />}>
+                    <Card.Title>Last delivery</Card.Title>
+                  </Card.Header>
+                  <ul className="int-rows">
+                    {delivering.map((surface) => (
+                      <LastDelivery
+                        key={surface.key}
+                        surface={surface.key}
+                        name={surface.name}
+                        now={now}
+                      />
+                    ))}
+                  </ul>
+                </Card>
+              )}
             </>
           )}
         </QueryState>

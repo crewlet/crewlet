@@ -16,10 +16,12 @@
  * app is said under Needs a look, never folded into this number.
  */
 
+import { ago } from "~/lib/ago.ts";
 import { plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import type { Tone } from "@crewlethq/ui";
-import type { Tool } from "./model.ts";
+import { takesEvents } from "./catalogue.tsx";
+import type { Model, Tool } from "./model.ts";
 
 /** The hint an Admin reads under the cards while no app is connected. */
 export const CONNECT_HINT = "Apps you add and connect will show here too.";
@@ -55,19 +57,48 @@ export function homeFacts(items: readonly InUse[], admin: boolean): HomeFacts {
 const onAt = (tool: Tool) => tool.seats.filter((s) => s.seat?.enrolled);
 
 /** Whether the app gives each agent an account and none has one: connected, and used by nobody. */
-const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
+const unused = (tool: Tool) =>
+  tool.bucket === "unused" ||
+  (tool.bucket === "ready" && tool.seats.length > 0 && onAt(tool).length === 0);
 
 /**
  * An app's agents in a card's words, or nothing for an app that gives them no account.
  * NOR FOR ONE OUT OF REACH, TRIED AGAIN OR LEAVING: what each agent has there was read before, and
- * none of them is ready to work there now.
+ * none of them is ready to work there now. One that is unused says so as its state.
  */
 export function agentsFigure(tool: Tool): string {
-  if (tool.seats.length === 0 || ["away", "retrying", "leaving"].includes(tool.bucket)) return "";
-  if (unused(tool)) return "No agent on it yet";
+  const silent = ["away", "retrying", "leaving", "unused"].includes(tool.bucket);
+  if (silent || tool.seats.length === 0) return "";
   const on = onAt(tool);
+  if (on.length === 0) return "No agent on it";
   const ready = on.filter((s) => s.status === "ready").length;
   return `${ready} of ${plural(on.length, "agent")} ready`;
+}
+
+/** The newest instant one app's rows carry for its deliveries. */
+function lastDelivery(tool: Tool, rows: Model["rows"]): string | null {
+  let best: string | null = null;
+  for (const s of tool.entry.surfaces) {
+    const at = rows.get(s.key)?.last_at;
+    if (typeof at === "string" && at !== "" && (best === null || at > best)) best = at;
+  }
+  return best;
+}
+
+/**
+ * The figure an app's card is read by: its agents, or its newest delivery where it gives them no
+ * account. ONE THAT SENDS NOTHING HAS NONE: that nothing was delivered yet would promise that
+ * something will be.
+ */
+export function cardFigure(
+  tool: Tool,
+  { rows, trafficKnown }: Pick<Model, "rows" | "trafficKnown">,
+  now: number,
+): string {
+  if (tool.seats.length > 0) return agentsFigure(tool);
+  if (!trafficKnown || !tool.entry.surfaces.some((s) => takesEvents(rows.get(s.key)))) return "";
+  const last = lastDelivery(tool, rows);
+  return last ? `Last delivery ${ago(last, now)}` : "Nothing delivered yet";
 }
 
 /** One line of how the connected apps stand. */
@@ -90,7 +121,7 @@ export function standing(tools: readonly Tool[]): Standing[] {
   const leaving = connected.filter((t) => t.bucket === "leaving");
   const away = connected.filter((t) => t.bucket === "away");
   const retrying = connected.filter((t) => t.bucket === "retrying");
-  const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
+  const idle = connected.filter(unused);
   const lines: Standing[] = [];
   if (attention.length > 0)
     lines.push({
