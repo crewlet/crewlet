@@ -47,8 +47,10 @@
 .agent-access-quiet {
   color: var(--color-text-secondary);
 }
-/* Why the engine refused one seat's control, under its row. */
+/* Why the engine refused one seat's control, under its row. Its size is said
+   here: beside `.t-caption`, whose sheet comes after this one, it was grey. */
 .agent-access-refused {
+  font-size: var(--font-size-xs);
   color: var(--color-feedback-danger-ink);
 }
 /* What a row is waiting on, and a quiet hint, in the row's accessory strip. */

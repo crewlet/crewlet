@@ -1,19 +1,23 @@
 // AN AGENT'S CHOICES, LAID OUT in its opened row: they are there at every
 // width, whatever columns the table had to give up, and a scope's first chip,
 // the count of the rest and the control share one line at any name's length.
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { screen } from "@testing-library/react";
 import { LayerHost } from "@crewlethq/ui";
 import "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
+import { accessApi } from "~/lib/seatAccess/api.ts";
+import { RestError } from "~/protocol/rest.ts";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
 import {
+  cloudAnswer,
   cloudGrantsAnswer,
   harborAnswer,
   robotsGrantsAnswer,
@@ -43,6 +47,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   flushSync(() => root?.unmount());
   host?.remove();
   root = null;
@@ -266,6 +271,55 @@ test.each([1440, 390])(
     expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
   },
 );
+
+/** The colour a token has, as a browser computes it. */
+function colourOf(token: string): string {
+  const probe = document.createElement("i");
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const { color } = getComputedStyle(probe);
+  probe.remove();
+  return color;
+}
+
+// WHAT THE ENGINE REFUSED IS SEEN, in the row and again in the dialog that changes it. The app's
+// sheet comes after this screen's, so beside `.t-caption` the words were as grey as a hint.
+// Mutation: put `t-caption` back on either.
+test.each([684, 390])("a refused choice says why in the error colour at %ipx", async (width) => {
+  const why = "Choose at least one project for sre: an agent in no project can reach nothing";
+  vi.spyOn(accessApi, "plan").mockRejectedValue(
+    new RestError(
+      400,
+      { error: "access_not_offered", detail: why, seat: "sre", lane: "cloud", field: "scope" },
+      null,
+      true,
+    ),
+  );
+  const data = cloudAnswer();
+  data.options = [{ ...data.options[0]!, scope_required: false }];
+  await mount(width, data);
+  document.querySelector<HTMLElement>('[role="switch"]:not(:checked)')!.click();
+  await laidOut();
+  const press = (words: string) =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === words)!.click();
+  press("Review changes");
+  const said = await screen.findByText(`${why}.`);
+  await laidOut();
+  const danger = colourOf("--color-feedback-danger-ink");
+  expect(danger).not.toBe(colourOf("--color-text-tertiary"));
+  expect(getComputedStyle(said).color).toBe(danger);
+  document.querySelector<HTMLElement>(`[aria-label="Edit SRE's Acme Cloud projects"]`)!.click();
+  await laidOut();
+  const again = document.querySelector<HTMLElement>('[role="dialog"] [role="alert"]')!;
+  expect(again.textContent).toBe(`${why}.`);
+  expect(getComputedStyle(again).color).toBe(danger);
+  // AT A CAPTION'S SIZE, which the dialog's own text is not.
+  const caption = document.createElement("p");
+  caption.className = "t-caption";
+  again.after(caption);
+  expect(getComputedStyle(again).fontSize).toBe(getComputedStyle(caption).fontSize);
+  caption.remove();
+});
 
 // THE LEVEL PICKER'S LIST IS READ AT A READING WIDTH, not at its cell's. Each
 // level is a name over the sentence saying what it grants, and a list as wide

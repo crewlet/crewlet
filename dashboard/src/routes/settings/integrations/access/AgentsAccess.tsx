@@ -874,11 +874,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             <div className="agent-access-under">
               {message}
               {placed && (
-                <p
-                  id={refusalId(row.seat, row.lane)}
-                  className="t-caption agent-access-refused"
-                  role="alert"
-                >
+                <p id={refusalId(row.seat, row.lane)} className="agent-access-refused" role="alert">
                   {placed.words}
                 </p>
               )}
