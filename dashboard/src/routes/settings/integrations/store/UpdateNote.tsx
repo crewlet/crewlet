@@ -14,7 +14,9 @@ export function UpdateNote({ installed }: { installed: ModuleRow | undefined }) 
   return (
     <p className="t-caption">
       {installed.title} {update.version} is in the store, and {installed.version} is installed.{" "}
-      <a href={storeHref(installed.name)}>See the update</a>
+      <a className="prose-link" href={storeHref(installed.name)}>
+        See the update
+      </a>
     </p>
   );
 }
