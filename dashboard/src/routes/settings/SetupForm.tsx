@@ -248,6 +248,15 @@ export function exampleIn(r: SetupRequirement): string | undefined {
   return fieldKind(r) === "url" ? r.example?.replace(/^https:\/\//i, "") : r.example;
 }
 
+/**
+ * What a box now holds, as this form's answer. A SCHEME ALONE IS NO ADDRESS: the
+ * kit's box draws `https://` in front of what is typed, and an emptied one
+ * reports that and nothing after it.
+ */
+export function answerIn(r: SetupRequirement, held: string): string {
+  return fieldKind(r) === "url" && held === "https://" ? "" : held;
+}
+
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -1630,7 +1639,7 @@ export function SetupForm({
               accept={r.accept}
               rows={r.multiline ? 4 : undefined}
               value={values[key] ?? ""}
-              onChange={(v) => changeValue(section, r, v)}
+              onChange={(v) => changeValue(section, r, answerIn(r, v))}
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].

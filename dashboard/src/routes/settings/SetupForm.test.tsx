@@ -33,6 +33,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   HELD,
   SetupForm,
+  answerIn,
   exampleIn,
   fieldsFor,
   gateOpen,
@@ -461,6 +462,56 @@ test("untouched dots are not submitted", async () => {
   };
   expect(body.values.url).toBe("https://forge.example.org");
   expect("admin_token" in body.values).toBe(false);
+});
+
+// AN ADDRESS SOMEBODY EMPTIED IS NO ADDRESS. The kit's box draws the scheme in front of
+// what is typed, and reports `https://` for a box with nothing in it. Mutation: take what
+// the box reports as it comes.
+test.each([
+  ["the company's own", { present: true, value: "https://forge.example.com" }, [""]],
+  ["the one offered", { default: "https://forge.example.com" }, []],
+])("an optional address emptied of %s is sent empty", async (_, holds, tested) => {
+  const bodies: { values?: Record<string, string> }[] = [];
+  stubFetch((path, init) => {
+    if (String(init?.method ?? "GET").toUpperCase() === "GET") return engineJson({}, 200);
+    bodies.push(JSON.parse(String(init?.body)));
+    return path.endsWith("/verify")
+      ? engineJson({ outcome: "works", summary: "Forge has it." }, 200)
+      : engineJson({ revision_id: "r", wrote_secrets: [] }, 201);
+  });
+  const url = req({
+    field: "url",
+    label: "Forge address",
+    kind: "url",
+    connect: true,
+    required: false,
+    ...holds,
+  });
+  const group = req({ field: "group", label: "Group", connect: true, checkable: true });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Forge",
+          tool: { ...tool, requirements: [url, { ...group, check_with: ["url"] }] },
+        },
+      ]}
+      title="Forge"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Forge address/) as HTMLInputElement;
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box.value).toBe("");
+  fireEvent.change(screen.getByLabelText("Group"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Test/ }));
+  await screen.findByText("Forge has it.");
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await eventually(() => expect(bodies).toHaveLength(2));
+  // A test is told of an emptied box only where the company holds something for it.
+  expect(bodies[0]!.values?.url).toBe(tested[0]);
+  expect(bodies[1]!.values?.url).toBe("");
 });
 
 // TWO SURFACES, ONE FIELD NAME, TWO DIFFERENT VALUES.
@@ -1467,6 +1518,17 @@ test("an address's example is shown without the scheme its box draws", () => {
   const url = req({ field: "url", kind: "url", example: "https://acme.example.com" });
   expect(exampleIn(url)).toBe("acme.example.com");
   expect(exampleIn({ ...url, kind: "text" })).toBe("https://acme.example.com");
+});
+
+// ONLY THE SCHEME THE BOX DRAWS ITSELF is nobody's answer: one somebody types goes on
+// under their hands, and other fields hold what they hold.
+test("a box that holds only its own scheme holds nothing", () => {
+  const url = req({ field: "url", kind: "url" });
+  expect(answerIn(url, "https://")).toBe("");
+  for (const held of ["http://", "https://a", "${SITE}", ""]) {
+    expect(answerIn(url, held)).toBe(held);
+  }
+  expect(answerIn({ ...url, kind: "text" }, "https://")).toBe("https://");
 });
 
 test("fillTemplate passes text with no placeholder through unchanged", () => {
