@@ -165,6 +165,15 @@ const MaxBody = 64 << 10
 // out.
 const RetryBusy = disconnectRetryFor
 
+// Secrets is the sealed store as these routes use it: what [setup.Writer]
+// writes, and the read and removal the SSH authority takes. Nothing read is
+// answered to anybody.
+type Secrets interface {
+	setup.Secrets
+	Resolve(ctx context.Context, name string) (string, error)
+	Unset(ctx context.Context, name string) (bool, error)
+}
+
 // Options wire the service.
 //
 // Every field but Now is required and [New] refuses a missing one by name: a
@@ -176,7 +185,7 @@ type Options struct {
 	Config *configapi.Service
 
 	// Secrets seals a submitted credential under the fleet keyring.
-	Secrets setup.Secrets
+	Secrets Secrets
 
 	// Resolve turns a ${VAR} name into what this process resolved, through the
 	// engine's own chain.
@@ -292,7 +301,7 @@ type Service struct {
 	// A key it is read from. See [Options.WebhookBase].
 	webhookBase, webhookBaseKey string
 	consents                    ConsentSignIns
-	secrets                     setup.Secrets
+	secrets                     Secrets
 	passes                      *setup.Runner
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
@@ -1106,8 +1115,12 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		// that is off, the next pass forgets it.
 		values[connection.OnField] = "true"
 	}
+	generate, ok := s.keepAuthority(w, r, kind, against, values, req.Generate)
+	if !ok {
+		return
+	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := mintInto(values, against, req.Generate); err != nil {
+	if err := mintInto(values, against, generate); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})

@@ -68,8 +68,9 @@ type part struct {
 	on      bool
 	company bool // it works there as the company, with no account of its own
 	answers map[string]any
-	want    seataccess.Desired
-	named   []string // its scope as the company wrote it, in that order, which want's is not
+	want    seataccess.Desired // of one the document has nothing of, what a save of its form makes
+	level   bool               // the document says its level
+	named   []string           // its scope as the company wrote it, in that order, which want's is not
 }
 
 // Of is the company's connection of that name, or the one that its installed module of
@@ -122,9 +123,13 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 			for role := range c.EachRole() {
 				if role.Kind != org.KindHuman {
 					own := role.Integrations.Connections[name]
-					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
+					want, there := seataccess.DesiredOf(c, role, seataccess.Lane(name))
+					if !there {
+						want = seataccess.Unchosen(c, seataccess.Lane(name))
+					}
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), company: own.WorksAsCompany(d), answers: own.Settings, want: want, named: own.Scope,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), company: own.WorksAsCompany(d), answers: own.Settings,
+						want: want, level: own.Level != "", named: own.Scope,
 					}
 				}
 			}
@@ -371,8 +376,8 @@ func (c *Connection) signsIn() bool {
 	}) || c.Base.signsIn()
 }
 
-// Level is what the agent with this handle may do there, empty for the module's first
-// level.
+// Level is what the agent with this handle may do there, the module's first level where nobody
+// chose one. It is empty where the vendor has the levels and nobody chose, and for nobody's handle.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
 // Offers reports whether the level of the agent with this handle has the module's tool t, and

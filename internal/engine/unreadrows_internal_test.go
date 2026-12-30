@@ -1407,3 +1407,148 @@ func TestEmailGoesOnOverALossThatNoRowNamesUntilOneDoes(t *testing.T) {
 		t.Fatalf("two beats after the row that names the loss reads again email is stopped by %+v", stop)
 	}
 }
+
+// A NODE THAT IS GONE FOR GOOD CAN BE REMOVED THOUGH ITS ROW CAN'T BE READ, by the request that every sentence about that row names, and with
+// that all of it is over: the logs let go of the node, and no other keeps what its row last said, or goes by it, though the row stays.
+// Had back, it is one whose row can't be read again.
+//
+// Mutations: judge no removal beside such a row; take its node for one that no log counts, or for one that surely has all of the data; say
+// nothing of what it last said; keep that once the removal is over.
+func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
+	t.Parallel()
+	for name, newer := range map[string]bool{"a damaged row": false, "a newer build's": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := openRejoinNode(t)
+			e := n.start(t)
+			waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+			s := e.core.Load().log
+			readsOne(t, s.Domain(worklet.Domain{}.Name()))
+			s.publishPositions(t.Context())
+			standsX(t, n.back, e.id, false)
+			// WHAT IT HAD READ IS ON THE LOG, up to the record that this node read last: nothing is lost with it.
+			row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := row.Domains[worklet.Domain{}.Name()]
+			at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+			row.Domains[worklet.Domain{}.Name()] = at
+			if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+			s.publishPositions(t.Context())
+			unreadRow(t, n.back, "node-x", newer)
+			knows := func(when string, want bool) {
+				t.Helper()
+				s.publishPositions(t.Context())
+				kept, err := statelog.PeersShown(t.Context(), s.db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.rowsRead.Lock()
+				unread, last := slices.Contains(s.unreadRows, "node-x"), len(s.lastRows["node-x"].Domains)
+				s.rowsRead.Unlock()
+				if unread != want || last > 0 != want || len(kept) > 0 != want {
+					t.Errorf("%s the node goes by node-x's row: %v, knows %d places it said and keeps %d, want any of that: %v", when, unread, last,
+						len(kept), want)
+				}
+			}
+			knows("beside the row", true)
+
+			fleet, err := e.fleetSight(t.Context())
+			if err == nil {
+				err = e.copiesOn(t.Context(), fleet, "node-x")
+			}
+			if err != nil || len(fleet.data) == 0 {
+				t.Fatalf("beside the row the fleet can't be seen: %+v (%v)", fleet, err)
+			}
+			for _, on := range fleet.data {
+				if on.unread != nil || !on.nodes[e.id] || on.nodes["node-x"] {
+					t.Errorf("of the %s log %v are said to have all (%v), want %s alone", on.log, on.nodes, on.unread, e.id)
+				}
+			}
+
+			said, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-x", By: ada})
+			if err != nil {
+				t.Fatalf("the removal beside the row is refused: %v", err)
+			}
+			if !slices.ContainsFunc(said.Warnings, func(w string) bool {
+				return strings.HasPrefix(w, "What it had read of the logs is known by its report of ")
+			}) {
+				t.Errorf("the answer says %q, want by which report what it had read is known", said.Warnings)
+			}
+			var is coord.NodeRemoval
+			waitUntil(t, time.Minute, "the removal to be over", func() bool {
+				var err error
+				if is, _, err = n.back.Fleet.NodeRemoval(t.Context(), "node-x"); err != nil {
+					t.Fatal(err)
+				}
+				return is.Step == coord.RemovalOut
+			})
+			if missing := unevictedOn(t, e, "node-x"); len(missing) > 0 {
+				t.Errorf("the removal is over, and the logs of %v haven't let go of node-x", missing)
+			}
+			knows("once it is over", false)
+
+			if _, err := e.NodeRemovals().Readmit(t.Context(), "node-x", ada); err != nil {
+				t.Fatal(err)
+			}
+			s.publishPositions(t.Context())
+			s.rowsRead.Lock()
+			defer s.rowsRead.Unlock()
+			if !slices.Contains(s.unreadRows, "node-x") {
+				t.Error("had back, node-x isn't one whose row can't be read")
+			}
+		})
+	}
+}
+
+// unreadRecords is a fleet's store in which no positions row decodes.
+type unreadRecords struct{ *removalStore }
+
+func (r unreadRecords) NodeRecords(ctx context.Context, ask coord.NodeRecordsRead) (coord.NodeRecords, error) {
+	if r.unread != nil {
+		return coord.NodeRecords{}, r.unread
+	}
+	out, err := r.removalStore.NodeRecords(ctx, ask)
+	for _, row := range out.Positions {
+		out.Unread = append(out.Unread, coord.NodePositions{NodeID: row.NodeID, StoredAt: row.StoredAt})
+	}
+	out.Positions = nil
+	return out, err
+}
+
+// A REMOVAL THAT ISN'T OVER, OR THAT NOBODY CAN READ, CHANGES NOTHING of what this node goes by beside a row that can't be read. Nor does
+// one that the row was written after, and the node's own row is judged whatever somebody has done with it.
+//
+// Mutations: go by any removal there is; take one that can't be read for one that is over; leave out the node's own row; go by the step
+// alone.
+func TestOnlyARemovalThatIsOverEndsWhatARowSaid(t *testing.T) {
+	t.Parallel()
+	e, records := askedFleet(t)
+	s := &stateLog{fleet: unreadRecords{records}, nodeID: e.id}
+	unread := func() []string { return []string{e.id, "node-b", "node-c", "node-d", "node-e", "node-f"} }
+	writes := func(node string) {
+		t.Helper()
+		if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, node := range unread() {
+		writes(node)
+	}
+	for node, step := range map[string]coord.RemovalStep{e.id: coord.RemovalOut, "node-b": coord.RemovalLeaves, "node-c": coord.RemovalOut,
+		"node-d": coord.RemovalReturns, "node-f": coord.RemovalOut} {
+		asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = step }, node)
+	}
+	records.JumpStoreClock(time.Second)
+	writes("node-f")
+	if got, want := s.stillCounted(t.Context(), unread()), []string{e.id, "node-b", "node-d", "node-e", "node-f"}; !slices.Equal(got, want) {
+		t.Errorf("of %v it goes by %v, want %v", unread(), got, want)
+	}
+	records.unread = errors.New("no answer")
+	if got := s.stillCounted(t.Context(), unread()); !slices.Equal(got, unread()) {
+		t.Errorf("while no removal can be read it goes by %v, want all of %v", got, unread())
+	}
+}

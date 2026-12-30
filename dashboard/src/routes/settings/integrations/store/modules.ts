@@ -13,6 +13,7 @@ import type {
   ModuleRow,
   ModulesAnswer,
   StoreAnswer,
+  StoreModule,
 } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { moduleConnections } from "~/lib/connectedApps.ts";
@@ -56,7 +57,7 @@ export function useConnectedModules(
   return useInstalled(viewer.admin && moduleConnections(company).length > 0).data?.modules;
 }
 
-/** What the store offers, asked for on its own pages alone. */
+/** What the store offers, asked for only by a page that shows some of it. */
 export function useShelf(asked: boolean): RestResult<StoreAnswer> {
   return useRest(
     asked ? "/modules/store" : null,
@@ -155,6 +156,21 @@ export function snippetOf(m: { name: string; source: string; version: string; di
     `    version: ${m.version}`,
     `    digest: ${m.digest}`,
   ].join("\n");
+}
+
+/**
+ * Whether what is installed is the listed module: one of its name from another
+ * address, or from a file, is somebody else's.
+ */
+export function isListed(installed: ModuleRow, listed: StoreModule | undefined): boolean {
+  return !!installed.source && installed.source === listed?.newest?.source;
+}
+
+/** The version the store has for an installed module that is newer, or null. */
+export function updateOf(installed: ModuleRow | undefined, listed: StoreModule | undefined) {
+  const newest = listed?.newest;
+  if (!installed || !newest || !isListed(installed, listed)) return null;
+  return newer(newest.version, installed.version) ? newest : null;
 }
 
 /** Whether version `a` is newer than `b`, both three plain numbers. */

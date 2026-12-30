@@ -548,6 +548,7 @@ pages:
 // levelled is the desk whose agents have one of two levels, each still signing in with
 // what a person fills in.
 var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
+  steps: ["For {agent.level}, make a token."]
   access:
     levels:
       - {value: read, label: Read}
@@ -777,8 +778,8 @@ func (s *surface) answersAt(t *testing.T, who func(token string) string) {
 }
 
 // WHAT AN AGENT'S VENDOR REFUSES IS NEVER SAVED, since all that is saved goes into the
-// agent's box: a token it does not know, one of an account that may do something else than
-// was chosen, one that is another agent's, and one it did not answer about.
+// agent's box: a token it does not know, one of an account that may do something else than the
+// agent is turned on with, one that is another agent's, and one it did not answer about.
 func TestARefusedTokenIsNotSaved(t *testing.T) {
 	t.Parallel()
 	const sealed = "MODULE_DESK__TOKEN__SRE_LEAD"
@@ -792,10 +793,10 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 		says  string
 	}{
 		"unknown": {"pat-gone", http.StatusBadRequest, "Acme Desk refused it. Acme Desk said: No such token."},
-		"more than was chosen": {"pat-answer", http.StatusBadRequest,
-			"Its account has the level Answer, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+		"more than it is turned on with": {"pat-answer", http.StatusBadRequest,
+			"Its account has the level Answer, and this turns SRE Lead on at Read. Give its account the level Read at Acme Desk, or choose Answer on the Agents tab first."},
 		"no level": {"pat-owner", http.StatusBadRequest,
-			"Its account has no level that Crewlet knows, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+			"Its account has no level that Crewlet knows, and this turns SRE Lead on at Read. Give its account the level Read at Acme Desk."},
 		"another agent's": {"pat-cto", http.StatusBadRequest,
 			"This is what CTO signs in to Acme Desk with. Paste what an account of its own signs in with."},
 		"the company's": {"sk-1", http.StatusBadRequest,
@@ -833,7 +834,86 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 
 	s.answersAt(t, known)
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
-		t.Errorf("a token with the level that was chosen answered %d: %s", res.Code, res.Body)
+		t.Errorf("a token with the level that it is turned on with answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// THE FORM OF AN AGENT THAT IS OFF READS AS WHAT SAVING IT MAKES. The document has nothing of
+// this one at the desk, so nobody chose a level for it, and a save turns it on at the desk's
+// first. The form's steps, its Test and the save all go by that one: a token of an account at
+// another is refused in words that say so, and one at that level turns the agent on.
+//
+// Mutation: read an agent without a block as one that is to have no level.
+func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
+	t.Parallel()
+	const refused = "Its account has the level Answer, and this turns CTO on at Read."
+	const remedy = "Give its account the level Read at Acme Desk, or choose Answer on the Agents tab first."
+	s := staffedBy(t, levelledDigest, "true")
+	s.answersAt(t, func(token string) string {
+		return map[string]string{"pat-read": `{"id": "U1", "role": "read"}`, "pat-answer": `{"id": "U2", "role": "answer"}`}[token]
+	})
+	block := func() string {
+		for role := range s.activeCompany(t).EachRole() {
+			if held, there := role.Integrations.Connections["desk"]; there && role.Handle == "cto" {
+				said, _ := json.Marshal(held)
+				return string(said)
+			}
+		}
+		return "none"
+	}
+	if got := block(); got != "none" {
+		t.Fatalf("the document has %s for it already", got)
+	}
+	form := func(state map[string]any, handle string) map[string]any {
+		held, _ := seat(t, state, handle)["module"].(map[string]any)
+		return held
+	}
+	before := s.state(t, "desk")
+	if got, _ := json.Marshal(form(before, "cto")["turns_on"]); string(got) != `{"choose":"another level","says":"Saving turns CTO on at Read."}` {
+		t.Errorf("its form says of what saving it does %s", got)
+	}
+	if steps := fmt.Sprint(form(before, "cto")["steps"]); !strings.Contains(steps, "For Read, make a token.") {
+		t.Errorf("its steps are %s", steps)
+	}
+	if got, there := form(before, "sre-lead")["turns_on"]; there {
+		t.Errorf("the form of an agent that is on says that saving it turns the agent on: %v", got)
+	}
+
+	tried := func(token string) map[string]any {
+		return decode(t, s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+			`{"seat": "cto", "field": "token", "value": "`+token+`"}`, nil))
+	}
+	no := tried("pat-answer")
+	if warned := fmt.Sprint(no["warnings"]); no["outcome"] != "refused" || no["summary"] != refused || !strings.Contains(warned, remedy) {
+		t.Errorf("a token of another level tests as %v", no)
+	}
+	if yes := tried("pat-read"); yes["outcome"] != "works" {
+		t.Errorf("a token of the level that saving gives tests as %v", yes)
+	}
+
+	save := func(token string) *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+			`{"seat": "cto", "values": {"connection.enabled": "true", "token": "`+token+`"}}`, nil)
+	}
+	res := save("pat-answer")
+	if body := decode(t, res); res.Code != http.StatusBadRequest || body["field"] != "token" || body["detail"] != refused+" "+remedy {
+		t.Errorf("saving a token of another level answered %d: %s", res.Code, res.Body)
+	}
+	if _, there := s.vault.get("MODULE_DESK__TOKEN__CTO"); there || block() != "none" {
+		t.Errorf("a refused save left the document with %s, and the token is sealed: %v", block(), there)
+	}
+
+	res = save("pat-read")
+	if res.Code != http.StatusCreated {
+		t.Fatalf("saving a token of the level that it gives answered %d: %s", res.Code, res.Body)
+	}
+	// THE DOCUMENT NEED NOT NAME IT: an unsaid level is the first.
+	if got := block(); got != `{"enabled":true}` {
+		t.Errorf("the document holds %s for it", got)
+	}
+	after, _ := decode(t, res)["state"].(map[string]any)
+	if held := seat(t, after, "cto"); held["enrolled"] != true || form(after, "cto")["turns_on"] != nil {
+		t.Errorf("once saved its form says %v", held)
 	}
 }
 
