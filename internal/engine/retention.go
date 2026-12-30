@@ -986,6 +986,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
 		BackupMaxAge:    r.cfg.BackupMaxAge(),
+		BackupAcked:     r.cfg.Floor() == config.BackupFloorOperator,
 		HoldStale:       statelog.TrimHoldStale,
 		EachOwn:         !running.domain.ClaimsIdentity(),
 		LogEnd:          stats.LastSeq,
@@ -1202,7 +1203,7 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 
 // heldSince is what the holds, and the nodes that went back since, permit once the floor is published. A HOLDER PUTS ITS
 // HOLD AND THEN READS THE FLOOR, so of the two one always sees the other: a hold put after this tick listed them is found
-// here, and one put later than that finds the floor ([stateLog.stillUsable], [stateLog.ownStillFits]). THE POSITIONS ARE
+// here, and one put later than that finds the floor ([stateLog.stillUsable], [stateLog.ownSnapshotFits]). THE POSITIONS ARE
 // LISTED AFTER THE HOLDS: a holder releases its own once its row says where it stands now, so whichever hold is gone by
 // then left that row.
 func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, generation uint32, ends statelog.LogEnds,
@@ -1323,9 +1324,9 @@ func edgeAt(ctx context.Context, log *jetstream.DomainLog, domain statelog.Domai
 // trimmed past.
 //
 // THE NEWEST RECORD STAYS: it alone shows whether the log is still the one some rows were of, and
-// what the row says of it is held to the first record left. The applied term keeps it as a rule.
-// Right after a restore from an older copy the register's positions can stand past the log's end,
-// and every record left be older than the age.
+// what the row says of it is held to the first record left. The applied term keeps it where the
+// terms were judged by the end the purge goes by. A purge can't be taken back, so this holds
+// where they were judged by another.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 	find func(to uint64) (trimEdge, error)) (statelog.TrimDecision, trimEdge) {
 

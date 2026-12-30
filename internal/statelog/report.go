@@ -956,7 +956,7 @@ func (in ReportInputs) remedy(t Term) string {
 			"running, or a crashed one is still heartbeating. It clears itself " +
 			"when the holder finishes or goes stale."
 	case TermBackupFloor:
-		said := "No complete backup inside `backup_max_age`. Run `crewlet backup`, then " +
+		said := "No complete backup inside `backup_max_age` that this log goes on from. Run `crewlet backup`, then " +
 			"find why the data nodes' own schedule took none (`backup_schedule_skipped` " +
 			"or `backup_schedule_failed` in their logs, unless `backup.enabled` is " +
 			"false); or set `backup_floor: operator` and run `crewlet retention ack`."

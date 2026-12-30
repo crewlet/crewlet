@@ -376,6 +376,9 @@ type stateLog struct {
 	// Buffered by one: a second pending nudge adds nothing.
 	snapshotNudge chan struct{}
 
+	// left is what was last said of each log that left this node's snapshot ([leftLogs]).
+	left leftLogs
+
 	// wants is what the last peer to ask needed of a snapshot that this node's newest
 	// was too old for ([stateLog.snapshotAskedFor]), nil before any.
 	wants atomic.Pointer[snapshotWants]
@@ -602,7 +605,7 @@ var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 // errJoinUnable reports a runtime join that ended on a fault of this node's own
 // before anything was installed ([statelog.ErrJoinerFault]), which it wraps.
 // Retried like [errNoDonor]; separate so the retry's line says whose fault it was.
-var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
+var errJoinUnable = errors.New("engine: this node could not adopt a " +
 	"snapshot, for a fault of its own")
 
 // errKeptOut reports a runtime join that left this node its rows for what only they are
@@ -2588,7 +2591,7 @@ const (
 	joinDonorUnready joinOutcome = "donor_unready"
 
 	// joinUnfit: this node is behind, and the artefact it was offered did not
-	// survive the transfer or its inspection.
+	// survive the transfer or its inspection, or its donor knows that a log left it.
 	joinUnfit joinOutcome = "unfit"
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
@@ -2778,11 +2781,11 @@ func namesArtefact(row coord.NodePositions) bool {
 //
 //  1. The appliers end: each pins a connection on the file to be replaced.
 //     Their waiters are told, so a read in flight refuses `behind`.
-//  2. The boot's own join ([Engine.join]).
-//  3. Each runner is re-keyed to the file's checkpoint
-//     ([statelog.Runner.Rejoined]) and its consumer reset there
-//     ([stateLog.resetConsumers]), even after a CURRENT join: the file may be
-//     an artefact an earlier rejoin installed and could not open.
+//  2. The boot's own join ([Engine.join]), and where that found no snapshot to take,
+//     a lone data node's own one ([Engine.goesBackAlone]).
+//  3. Each runner is re-keyed to the file's checkpoint ([statelog.Runner.Rejoined])
+//     and its consumer reset there ([stateLog.resetConsumers]), even after a CURRENT
+//     join: the file may be an artefact an earlier rejoin installed and couldn't open.
 //  4. The appliers start again whatever happened: none is worse than one below
 //     the floor. A beat asked for then judges adopted rows ([runningLog.unjudged]).
 func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
@@ -2826,6 +2829,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}()
 
 	outcome, need, err := e.join(ctx, s, s.openLogs())
+	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
+		outcome, err = e.goesBackAlone(ctx, s, outcome)
+	}
 	switch {
 	case outcome != "":
 		s.snapshotAsked(outcome, need)
@@ -3502,12 +3508,18 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 	var out logWeighed
 	from, consumed := at.Seq, at.CheckpointStoredAt
 	if domain.ClaimsIdentity() {
-		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
+		standing, readErr := statelog.StandingOfCopy(ctx, l, at,
 			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, removed)
 		switch {
 		case readErr != nil:
 			return logWeighed{unread: readErr}
-		case diverged:
+		case standing == statelog.CopyPastEnd:
+			// A member of the log that lags looks the same for a moment, and the node's next ask
+			// finds it level.
+			return logWeighed{refused: fmt.Errorf("%s's log ends at %d and the artefact's rows at %d, so it was "+
+				"restored from an older copy since and adopting them would install records it does not have",
+				name, stats.LastSeq, at.Seq)}
+		case standing == statelog.CopyDiverged:
 			return logWeighed{refused: fmt.Errorf("%s's log holds another record at %d than the "+
 				"artefact's rows applied there, or held one until it was trimmed, so it was restored from an older copy since "+
 				"and adopting them would install a history it does not have", name, at.Seq)}
@@ -3769,6 +3781,12 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 			}
 			return health
 		}
+		entry.Known = func() statelog.Health {
+			unjudged := running.unjudged.Load() // first, for [stateLog.observeWith]'s reason
+			known := running.runner.KnownHealth()
+			known.Unjudged = unjudged
+			return known
+		}
 		out[name] = entry
 	}
 	return out
@@ -3906,6 +3924,13 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 		NodeID: s.nodeID,
 		Dial:   dial,
 		Newest: func() (statelog.Manifest, bool) { return newestSnapshot(root) },
+		Left: func(ctx context.Context, m statelog.Manifest) []string {
+			left := s.leftByItsLog(ctx, m)
+			if len(left) > 0 {
+				s.nudgeSnapshot()
+			}
+			return left
+		},
 		Path: func(m statelog.Manifest) string {
 			// The name the manifest carries, never re-derived: a second take
 			// could land on the previous pair's name ([statelog.Manifest.Artifact]).
@@ -3937,6 +3962,7 @@ func (e *Engine) snapshotterOf(s *stateLog, dir string, interval time.Duration) 
 		},
 		Interval: interval,
 		Asked:    s.wantsNewer,
+		Left:     s.leftByItsLog,
 	})
 }
 
