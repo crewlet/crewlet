@@ -567,6 +567,77 @@ test("an issue a control here answers offers it, and holds it where the form can
   expect(onFix).toHaveBeenCalledTimes(1);
 });
 
+// WHAT IS PUT RIGHT AT ANOTHER CONNECTION LEADS THERE: a product rests on its base, whose
+// page asks for what is missing or refused, and nothing on the product's own page answers it.
+// Mutation: offer the product's own Replace key, or its own page.
+test.each([
+  ["credential_missing", "Nobody is signed in"],
+  ["credential_rejected", "Crewlet can't sign in to Acme Cloud"],
+])("a %s of the connection it rests on opens that one's page", (kind, title) => {
+  const product: Entry = {
+    key: "acme_ads",
+    name: "Acme Ads",
+    description: "",
+    module: {
+      name: "acme_cloud",
+      product: "ads",
+      base: "acme_cloud",
+      category: "advertising",
+      logo: "",
+      asks: false,
+      spend: null,
+    },
+    surfaces: [{ key: "acme_ads", name: "Acme Ads" }],
+  };
+  const about = (subject: string) =>
+    deriveTool(
+      product,
+      inputs({
+        rows: rowsOf(
+          { key: "acme_cloud", title: "Acme Cloud", configured: true },
+          {
+            key: "acme_ads",
+            configured: true,
+            reconcile: {
+              phase: "unconfigured",
+              actor: "operator",
+              findings: [
+                {
+                  kind,
+                  subject,
+                  title,
+                  detail: "Acme Ads does not work until somebody signs in there for the company",
+                  remedy: "Give the Client ID on Acme Cloud's page first",
+                  phase: "unconfigured",
+                },
+              ],
+            },
+          },
+        ),
+        setup: new Map([["acme_ads", listing("acme_ads")]]),
+      }),
+    );
+  const show = (tool: ReturnType<typeof about>) =>
+    render(
+      <Router>
+        <IssueRow
+          tool={tool}
+          issue={tool.issues[0]!}
+          onFix={() => {}}
+          go="#/company/integrations/acme_ads"
+        />
+      </Router>,
+    );
+  show(about("integrations.acme_cloud"));
+  expect(screen.getByRole("link", { name: "Open Acme Cloud" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_cloud",
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  cleanup();
+  show(about("integrations.acme_ads"));
+  expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
+});
+
 // AN AGENT'S OWN WAIT IS ITS ROW'S: the engine marks it `seat`, so the issue
 // says so for the app's page to leave it there, and it offers no control of
 // its own, whatever the vendor.

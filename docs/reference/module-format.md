@@ -179,7 +179,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
 | `shape` | | What a text, a secret or each entry of a list looks like |
 | `options` | | A choice's answers, at most 64 |
-| `run` | | A text a person runs at the vendor, whose last line is the answer. The company's alone |
+| `run` | | A text a person runs or pastes at the vendor, which then shows the answer. The company's alone |
 | `units` | | For a list of the company's: `project` or `space`. While nobody fills it in, it is each one that the company's units and seats name |
 
 A setting that nothing uses is refused, unless the module has a program, which is told every answer but the secrets.
@@ -206,7 +206,7 @@ A **run** sets the vendor up to trust a key of the company's own. The person see
 |---|---|---|
 | `by` | *needed* | `program`, which writes the text as the form is filled in |
 | `label` | *needed* | What the form calls it |
-| `language` | *needed* | `sh`, `json`, `yaml`, `sql`, or `text` for none |
+| `language` | *needed* | `sh` or `sql` for a script, whose last line is the answer; `json`, `yaml`, or `text` for none of them, for what is pasted as it stands |
 | `from` | *needed* | What the program is told: open settings, and at most one key the engine makes, each as `company.<name>` |
 | `hint`, `more` | | *Words* on where to run it, and what else to know |
 

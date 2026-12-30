@@ -203,6 +203,29 @@ func TestTheFormHasBesideATextWhatItIsWrittenFrom(t *testing.T) {
 	}
 }
 
+// ONLY A SCRIPT PRINTS ANYTHING. What proves a text that is pasted at the vendor is what the
+// vendor's page shows then, so the form names the boxes that it goes in.
+func TestTheFormSaysWhatProvesATextToRun(t *testing.T) {
+	t.Parallel()
+	const written = "        language: sh\n"
+	more := "    team: {kind: text, label: Team ID}\n    note: {kind: text, label: Note, optional: true}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    anchor:\n"
+	checked := strings.Replace(moduletest.Cloud, "    key: {secret: true, make: es256}\n", "    key: {secret: true, make: es256}\n  check: {by: program}\n", 1)
+	in := func(language, definition string) string {
+		return strings.Replace(definition, written, "        language: "+language+"\n", 1)
+	}
+	for name, c := range map[string]struct{ definition, note string }{
+		"a script":               {checked, "It is tested with the last line that the script prints."},
+		"one for a database":     {in("sql", checked), "It is tested with the last line that the script prints."},
+		"a key to paste":         {in("text", checked), "It is tested with the trust anchor."},
+		"one that brings three":  {in("text", strings.Replace(checked, "    anchor:\n", more, 1)), "It is tested with the team ID and the trust anchor."},
+		"where nothing is asked": {moduletest.Cloud, "Nothing proves it before it is used."},
+	} {
+		if note := asked(t, connected(t, c.definition, ""), nil)["authority"].CheckNote; note != c.note {
+			t.Errorf("%s: it says %q, want %q", name, note, c.note)
+		}
+	}
+}
+
 // WHAT IS TYPED IS HELD TO THE MODULE'S OWN RULE before it is saved, in the
 // module's words. A name to read it from is judged when it is read.
 func TestTheFormJudgesWhatIsTyped(t *testing.T) {

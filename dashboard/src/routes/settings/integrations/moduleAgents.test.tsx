@@ -116,7 +116,7 @@ test("an agent's level at a module is chosen on its row and named in the review"
   pick(level, /^Answer/);
   fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
   const review = await screen.findByRole("dialog");
-  expect(review.textContent).toContain("Level changed");
+  expect(review.textContent).toContain("Access changed");
   expect(review.textContent).toMatch(/Read.*Answer/);
   await waitFor(() =>
     expect(JSON.stringify(calls.find((c) => c.path.endsWith("/access/plan"))?.body)).toContain(

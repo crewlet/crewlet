@@ -415,7 +415,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(word(qa)).toBe("Turned on");
   expect(qa.className).not.toContain("crewlet-card--rail-danger");
   expect(states(qa)).toEqual(["default", "default"]);
-  expect(word(sre)).toBe("Level changed");
+  expect(word(sre)).toBe("Access changed");
   expect(sre.className).not.toContain("crewlet-card--rail-danger");
   expect(states(sre)).toEqual(["default", "default"]);
 });

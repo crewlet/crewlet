@@ -313,6 +313,56 @@ func TestAProductPointsAtItsBasesSignIn(t *testing.T) {
 	}
 }
 
+// NOBODY CAN SIGN IN BEFORE THE APP THEY DO IT AS IS THERE. Whoever looks at the connection
+// or opens its form is told every part of it that is missing, by the form's own names for
+// them, and is sent to the page that asks for them.
+func TestASignInSaysWhatItWaitsFor(t *testing.T) {
+	t.Parallel()
+	optional := strings.NewReplacer("label: Client ID}", "label: Client ID, optional: true}",
+		"label: Client secret}", "label: Client secret, optional: true}").Replace(moduletest.Clubs())
+	clubWith := func(settings string) string {
+		return strings.Replace(theClub, "{client_id: crewlet, client_secret: \"${SECRET}\"}", settings, 1)
+	}
+	const both, idAlone, secretAlone = "{}", "{client_id: crewlet}", `{client_secret: "${SECRET}"}`
+	for name, c := range map[string]struct{ at, club, field, subject, before string }{
+		"at the club, both":              {"club", both, "token", "integrations.club", "Fill in Client ID and Client secret and save them first"},
+		"at the club, the secret":        {"club", idAlone, "token", "integrations.club", "Fill in Client secret and save it first"},
+		"at its shop, both":              {"club_shop", both, "session", "integrations.club", "Give the Client ID and the Client secret on Acme Club's page first"},
+		"at its shop, the ID":            {"club_shop", secretAlone, "session", "integrations.club", "Give the Client ID on Acme Club's page first"},
+		"at its shop, an unset variable": {"club_shop", `{client_id: crewlet, client_secret: "${NOBODY_SET}"}`, "session", "integrations.club", "Give the Client secret on Acme Club's page first"},
+		"at its shop, neither":           {"club_shop", `{client_id: crewlet, client_secret: "${SECRET}"}`, "session", "integrations.club_shop", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := visitTo(t, c.at, optional, clubWith(c.club))
+			if c.at != "club" {
+				v.signed["club"] = somebody("members.read", "invitations.write")
+			}
+			found := v.found(t)
+			remedy := c.before
+			if remedy == "" {
+				remedy = "Sign in"
+			}
+			if len(found) != 1 || found[0].Title != "Nobody is signed in" || found[0].Subject != c.subject || found[0].Remedy != remedy {
+				t.Errorf("a look says %+v, want %q about %s", found, remedy, c.subject)
+			}
+			for _, read := range []connection.Lookup{appsSecret.read, nil} {
+				before := c.before
+				if read == nil {
+					before = "" // whoever can't tell whether a variable is set says nothing of it
+				}
+				at := slices.IndexFunc(v.Requirements("", read), func(r setup.Requirement) bool { return r.Field == c.field })
+				if at < 0 {
+					t.Fatal("the form has no sign-in")
+				}
+				if said := v.Requirements("", read)[at].Before; said != before {
+					t.Errorf("its form says %q, want %q", said, before)
+				}
+			}
+		})
+	}
+}
+
 // THE SIGN-IN ASKS AS THE SETUP IS NOW: at the company's own address, as its app, and for
 // what the levels of the agents that are on need.
 func TestASignInIsMadeOfTheSetup(t *testing.T) {
