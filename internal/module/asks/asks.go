@@ -209,11 +209,6 @@ type Run struct {
 	Text bool `json:"text"`
 }
 
-// textOf is whether what is written in l is pasted, where nothing runs it.
-func textOf(l module.Language) bool {
-	return slices.Contains([]module.Language{module.LanguageText, module.LanguageJSON, module.LanguageYAML}, l)
-}
-
 // Trip is one way a person is sent to the vendor and back, by what its button says.
 type Trip struct {
 	Name  string `json:"name"`
@@ -373,7 +368,7 @@ func Of(d *module.Definition) Asks {
 		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
 	}
 	for _, s := range d.Runs() {
-		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label, Text: textOf(s.Run.Language)})
+		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label, Text: !s.Run.Language.Prints()})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
