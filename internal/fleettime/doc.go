@@ -138,6 +138,8 @@
 //   - Clock.AskedAt: one reading's two edges for a read pinned across nodes,
 //     its horizon counted back from the earliest and its newest rows capped
 //     at the latest, so neither end hides a row early.
+//   - Clock.NumberPast: a counter's next number, which no node reads as an
+//     instant again and only ever compares with another of the counter's.
 //   - Clock.Outside: one reading to take or refuse an instant somebody outside
 //     dates on their own clock, a token's issuer say, which is judged once and
 //     never handed on: gone by at the earliest edge, still to come at the latest,

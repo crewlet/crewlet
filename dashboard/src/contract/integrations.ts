@@ -129,6 +129,8 @@ export interface ReconcileStatus {
   last_error?: string;
   /** `last_error` in a person's words, where the engine knows what it comes to. */
   last_problem?: string;
+  /** The last pass failed because the app gave no answer: it refused nothing. */
+  unreached?: boolean;
   /**
    * What the last failed disconnect pass was held by: `vendor` (the
    * third-party app's half) or `settings` (the company's settings refused the
@@ -304,7 +306,8 @@ export interface IntegrationsAnswer {
  * two or more, or both of those where the address has them; `{number}` is an
  * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
  * that keeps work is `{key}` in both, one part of the path, and a page of one
- * that keeps pages is `{id}`, with `{space}` where its address has the space.
+ * that keeps pages is `{id}`, with `{space}` where its address has the space. A
+ * message in a chat is `{message}`, with `{channel}`, in `address` alone.
  */
 export interface LinkForm {
   address: string;

@@ -243,6 +243,7 @@ func (suiteWaiter) Truncated() error                                     { retur
 
 // Voided voids nothing: no reanchor places a rule on the suite's log.
 func (suiteWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (suiteWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 func (suiteWaiter) WaitApplied(context.Context, statelog.ScopeSet, statelog.Position) error {
 	return errNoApplier

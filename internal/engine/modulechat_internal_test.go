@@ -2,9 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +18,9 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -242,7 +247,7 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 		t.Errorf("ada, bo, cy and nobody can post on %q, want %q", got, want)
 	}
 	e.mode = statelog.ModeNormal
-	e.native.Store(chatRuntime(&native{}))
+	e.native.Store(&native{})
 	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != chatlet.Source {
 		t.Errorf("with the engine's own chat, beside the connection, ada can post on %q", got)
@@ -250,5 +255,40 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	e.epoch.current.Store(loungeCompany(t, e, "chat: {backend: none}\n"+connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != "" {
 		t.Errorf("with no chat ada can post on %q", got)
+	}
+}
+
+// LINKS TO MESSAGES ARE DRAWN IN THE WORKSPACE THAT THE PROGRAM KEPT, the company's chat or
+// not. None is while no agent has one, and none where it kept another site.
+//
+// Mutation: leave the chat's out of [Engine.ModuleLinks].
+func TestLinksToMessagesAreDrawnWhereAnAgentIs(t *testing.T) {
+	t.Parallel()
+	e, _ := loungeEngine(t, asktest.Program{})
+	e.modules = &modulekeep.Packages{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
+	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.LoungeLinked()))
+	for _, kept := range []struct{ site, host string }{
+		{"", ""},
+		{"https://evil.example.net/", ""},
+		{"https://acme-team.lounge.example.com/", "acme-team.lounge.example.com"},
+	} {
+		if kept.site != "" {
+			sink, err := e.SetupSink(testParty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(sink.Record(t.Context(), "CONNECTION_TEAM_TALK__LOUNGE__SITE__BO", kept.site), sink.Flush(t.Context())); err != nil {
+				t.Fatal(err)
+			}
+			e.refreshSecrets(t.Context())
+		}
+		var want []ModuleLinks
+		if kept.host != "" {
+			at := "https://" + kept.host + "/archives"
+			want = []ModuleLinks{{Title: "Acme Lounge", Base: at, Forms: []module.Form{{Address: at + "/{channel}/{message}", Shown: "Message in " + kept.host}}}}
+		}
+		if got := e.ModuleLinks(t.Context()); !reflect.DeepEqual(got, want) {
+			t.Errorf("with %q kept, links are drawn as\n%+v\nwant\n%+v", kept.site, got, want)
+		}
 	}
 }

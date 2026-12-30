@@ -354,6 +354,68 @@ func TestASnapshotFromAnEarlierGenerationIsNotCounted(t *testing.T) {
 	}
 }
 
+// NOTHING FROM BEFORE A RESTORE LICENSES A TRIM of what was written since, below it: a backup holds
+// none of that, a node past the end applied none of it, and what a hold there pins is unknown.
+//
+// Mutations: go by the generation alone; or judge a log that ends at zero, which has nothing to trim.
+func TestATrimGoesByNothingPastTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[statelog.TermName]func(in *statelog.TrimInputs, seq uint64){
+		statelog.TermApplied:     func(in *statelog.TrimInputs, seq uint64) { in.Counted[0].Seq = seq },
+		statelog.TermBackupFloor: func(in *statelog.TrimInputs, seq uint64) { in.BackupFloor = seq },
+		statelog.TermMinHold: func(in *statelog.TrimInputs, seq uint64) {
+			in.Holds = []statelog.Hold{{Owner: "n0/join", Generation: 1, Seq: seq}}
+		},
+	} {
+		in := baseInputs()
+		in.LogEnd = 9_000
+		c(&in, in.LogEnd)
+		if d := statelog.Trim(in.Terms()); d.Blocked() {
+			t.Errorf("%s AT the end blocks the trim: %+v", name, d)
+		}
+		c(&in, in.LogEnd+1)
+		if d := statelog.Trim(in.Terms()); d.BlockedBy != name || !strings.Contains(d.Detail, "past this log's end") {
+			t.Errorf("%s past the end leaves the trim at %+v, want it blocked and the reason said", name, d)
+		} else if name == statelog.TermBackupFloor && (!strings.Contains(d.Detail, "take a new backup") ||
+			!strings.Contains(d.Detail, in.BackupAt.Shown().UTC().Format(time.RFC3339))) {
+			t.Errorf("a backup from before the restore is told as %q, want which one and what to do", d.Detail)
+		} else if name == statelog.TermBackupFloor {
+			in.BackupAcked = true
+			if told := statelog.Trim(in.Terms()).Detail; strings.Contains(d.Detail, "retention ack") ||
+				!strings.Contains(told, "crewlet retention ack") {
+				t.Errorf("a copy a person acknowledged is told as %q and one that nobody has to as %q, want the first alone to "+
+					"ask for another acknowledgement", told, d.Detail)
+			}
+		}
+		if in.LogEnd = 0; statelog.Trim(in.Terms()).Blocked() {
+			t.Errorf("%s blocks the trim of a log that holds nothing", name)
+		}
+	}
+}
+
+// A SNAPSHOT PAST THE LOG'S END IS NO DONOR: every joiner refuses it, so records trimmed on its
+// account would be in no snapshot anybody can adopt. Nor is it a block while enough others are.
+//
+// Mutation: count it by its generation alone.
+func TestATrimCountsNoSnapshotPastTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	in := baseInputs()
+	in.LogEnd = 9_000
+	if d := statelog.Trim(in.Terms()); d.Blocked() {
+		t.Fatalf("the control, a log that reaches past every snapshot: %+v", d)
+	}
+	for i := range in.Counted[1:] {
+		in.Counted[1+i].SnapshotSeq = in.LogEnd + 1
+	}
+	if d := statelog.Trim(in.Terms()); d.BlockedBy != statelog.TermSnapshotFloor || !strings.Contains(d.Detail, "past its end") {
+		t.Errorf("with one snapshot left that a node could adopt the trim is %+v, want it blocked and the reason said", d)
+	}
+	in.Counted[1].SnapshotSeq = in.LogEnd
+	if d := statelog.Trim(in.Terms()); d.Blocked() {
+		t.Errorf("one AT the end is refused by nobody, and the trim is %+v", d)
+	}
+}
+
 // ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, two generations number one stream, so
 // every term counts across them: judged by the generation, that log's trim stayed
 // blocked for as long as the nodes stood at two. A sequence past the log's end is

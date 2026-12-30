@@ -223,7 +223,7 @@ func (e *Engine) fleetUsesDoclet(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return company != nil && company.Config != nil && builtFrom(company.Config).runsWiki(), nil
+	return company != nil && company.Config != nil && usesDoclet(company.Config), nil
 }
 
 // PurgeTrashed purges one page past its term as the engine, under the

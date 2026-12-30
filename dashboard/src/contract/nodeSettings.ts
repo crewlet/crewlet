@@ -48,6 +48,8 @@ export interface NodeSetting {
   class: string;
   /** The page that says how one is changed that no node's file is changed for, and its heading. */
   how?: string;
+  /** Only a person who signed in as themselves changes it, never Ask Crewlet. */
+  person: boolean;
   /** One of [SETTING_TYPES], and `items` the same of each entry of a list or a map. */
   type: string;
   items?: string;
@@ -123,6 +125,7 @@ export interface NodeSettingMove {
   /** One of [SETTING_CLASSES]. */
   class: string;
   how?: string;
+  person: boolean;
   /** What the file gives before and after, absent where it gives nothing. */
   before?: unknown;
   after?: unknown;
@@ -156,6 +159,8 @@ export interface FleetSettings {
   settings: FleetSetting[];
   /** The last change of those that the whole fleet has one value of, null where that can't be read now. */
   fleet: FleetSettingsSet | null;
+  /** Where the company's files are, which several of them say together, null where that can't be read now. */
+  files: FilesSaid | null;
   /** Why it can't. */
   fleet_error?: string;
 }
@@ -195,10 +200,63 @@ export interface FleetSettingsSet {
   at: string | null;
 }
 
+/**
+ * Where the company's files are, and how far they have come to where the fleet is told to keep
+ * them, `engine.FilesSaid`. A store is named as the fleet's record of it names it.
+ */
+export interface FilesSaid {
+  /** The store that new files go into, and the others that may still hold some. */
+  in: string;
+  also: string[];
+  /** The one that they are to go into once every node that runs has it open, "" for none. */
+  next: string;
+  /** Those of the others that somebody said are gone for good: what they don't give back is lost. */
+  given_up: string[];
+  /** How many there are, as a node last counted them, null before the first time. */
+  count: FilesCounted | null;
+  /** Each of them is where it is to be. */
+  met: boolean;
+  /** When they last came any nearer, null where nothing is left to come. */
+  since: string | null;
+  /** What they don't go on without, "" while they do, and whether that is over by itself. */
+  waits: string;
+  goes_by: boolean;
+  /** What whoever copies them has found, or found last, null before the first time. */
+  pass: FilesPassSaid | null;
+}
+
+interface FilesAmount {
+  files: number;
+  bytes: number;
+}
+
+interface FilesCounted extends FilesAmount {
+  at: string;
+}
+
+/** One walk through all that the stores hold, `engine.FilesPassSaid`. */
+interface FilesPassSaid {
+  held: FilesAmount;
+  copied: FilesAmount;
+  /** What no store gives back whole, what couldn't be copied, and what no store had any more. */
+  damaged: FilesFoundSaid;
+  failed: FilesFoundSaid;
+  lost: FilesFoundSaid;
+  ended: string | null;
+}
+
+/** How many files there are of a kind, and the first of them. */
+interface FilesFoundSaid {
+  count: number;
+  first: string[];
+}
+
 /** What a change of them does, or a check says that it would: `PATCH /fleet/settings`. */
 export interface FleetSettingsChanged {
   changed: boolean;
   moves: NodeSettingMove[];
+  /** What becomes of the company's files by it, "" where it says nothing of them. */
+  files: string;
   /** What is deleted for good by it, in a sentence, "" for nothing. */
   deletes: string;
   /** What else is worth knowing about it, each a `ConfigWarning`. */

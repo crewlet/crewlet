@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -30,7 +31,8 @@ type fleetWideView struct {
 		By string    `json:"by"`
 		At time.Time `json:"at"`
 	} `json:"fleet"`
-	FleetError string `json:"fleet_error"`
+	FleetError string      `json:"fleet_error"`
+	Files      *fleetFiles `json:"files"`
 }
 
 type fleetWideSetting struct {
@@ -72,6 +74,8 @@ func (s fleetWideSetting) is() string {
 	at := s.Fleet
 	is, to := sizeSaid(s.Path, given(at.Is)), sizeSaid(s.Path, given(at.Value))
 	switch {
+	case at.Looked && config.OfFiles(s.Path):
+		return cmp.Or(is, "not set")
 	case at.Looked && at.Streams == 0:
 		return "no stream has it"
 	case is == "":
@@ -82,6 +86,18 @@ func (s fleetWideSetting) is() string {
 		return fmt.Sprintf("%s in %d of %d streams, more in the others", is, at.Done, at.Streams)
 	}
 	return fmt.Sprintf("%s, and %s in %d of %d streams", is, to, at.Done, at.Streams)
+}
+
+// on is how far the streams are with having want of it, a sentence without its full stop.
+func (s fleetWideSetting) on(want string) string {
+	says := fmt.Sprintf("%s: %d of %d streams have %s", s.Path, s.Fleet.Done, s.Fleet.Streams, sizeSaid(s.Path, want))
+	if s.Fleet.Streams == 1 {
+		says = fmt.Sprintf("%s isn't %s yet", s.Path, sizeSaid(s.Path, want))
+	}
+	if s.Fleet.Waits != "" {
+		says += ". It waits: " + s.Fleet.Waits
+	}
+	return says
 }
 
 // fleetWideNow is what the fleet has now, by the node that client reaches.
@@ -111,15 +127,22 @@ func fleetWideSettings(client *nodeClient, asJSON bool, w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tIS TO BE\tIS")
 	for _, s := range view.Settings {
+		// NOTHING OF A BUCKET THAT NOBODY SPEAKS OF: each of its settings would say what store.objects.backend does.
+		if strings.HasPrefix(s.Path, "store.objects.s3.") && given(s.Fleet.Value) == "" && given(s.Fleet.Is) == "" {
+			continue
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Path, cmp.Or(sizeSaid(s.Path, given(s.Fleet.Value)), "not set"), s.is())
 	}
 	if err = tw.Flush(); err != nil {
 		return err
 	}
 	for _, s := range view.Settings {
-		if s.Fleet.Waits != "" {
+		if s.Fleet.Waits != "" && !config.OfFiles(s.Path) {
 			fmt.Fprintf(w, "\n%s waits: %s.\n", s.Path, s.Fleet.Waits)
 		}
+	}
+	if files := view.Files.said(); files != "" {
+		fmt.Fprint(w, "\n", files)
 	}
 	if view.Fleet.By != "" {
 		fmt.Fprintf(w, "\n%s changed these last, at %s.\n", view.Fleet.By, view.Fleet.At.Local().Format(time.DateTime))
@@ -203,15 +226,12 @@ func followFleetWide(ctx context.Context, client *nodeClient, says settingsChang
 			case s.Fleet.HoldsMore:
 				lessens++
 			}
-			line := fmt.Sprintf("%s: %d of %d streams have %s", s.Path, s.Fleet.Done, s.Fleet.Streams, sizeSaid(s.Path, want))
-			if s.Fleet.Streams == 1 {
-				line = fmt.Sprintf("%s isn't %s yet", s.Path, sizeSaid(s.Path, want))
+			of, line := s.Path, s.on(want)
+			if config.OfFiles(s.Path) { // WHICH THE FILES COME TO TOGETHER, so that one line is of them all.
+				of, line = "store.objects", now.Files.on()
 			}
-			if s.Fleet.Waits != "" {
-				line += ". It waits: " + s.Fleet.Waits
-			}
-			if line != said[s.Path] {
-				said[s.Path] = line
+			if line != said[of] {
+				said[of] = line
 				fmt.Fprintln(stdout, line+".")
 			}
 			if !s.Fleet.Since.Equal(since[s.Path]) {

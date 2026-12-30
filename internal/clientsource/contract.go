@@ -388,6 +388,9 @@ var contract = []Entry{
 	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 
+	// moduleAsks.ts
+	{"ASK_LINES", ReadLiteral, "internal/module/asks.TestTheDashboardAsksInTheSameWords"},
+
 	// config.ts
 	{"ENTITY_KINDS", ReadLiteral, "internal/api/configapi.TestEntityKindsMatchTheClient"},
 	{"BUDGET_WINDOWS", ReadLiteral, "internal/config.TestTheBudgetEditorOffersExactlyTheEnginesWindows"},
@@ -1155,6 +1158,11 @@ var contract = []Entry{
 	{"FleetSettingSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FleetSettingsSet", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"FleetSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesAmount", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesCounted", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesPassSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FilesFoundSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},

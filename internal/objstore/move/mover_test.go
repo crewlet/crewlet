@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,9 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/move"
 	"github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
+
+// toB has the files go into b.
+var toB = new(entry("b"))
 
 // gate is a store that takes an object once it is open, and says how many wait for that.
 type gate struct {
@@ -36,11 +40,35 @@ func (g *gate) Put(ctx context.Context, name string, r io.Reader, m objstore.Put
 	return g.Backend.Put(ctx, name, r, m)
 }
 
-// nobodys is rows that name nothing.
-type nobodys struct{}
+// mute is a store that lists what it holds and gives nothing back.
+type mute struct{ *memobj.Backend }
 
-func (nobodys) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
+func (*mute) Get(context.Context, string, int64, int64) (io.ReadCloser, error) { return nil, errDenied }
+
+// nobodys is rows that name nothing but what a reader goes on without, which is everything, and how often they were asked what a store lacks. The time
+// that is unread, counted from 1, they can't be.
+type nobodys struct {
+	asked  atomic.Int32
+	unread int32
+}
+
+func (*nobodys) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
 	return nil, true, nil
+}
+
+func (*nobodys) Expendable(_ context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error) {
+	all := map[objstore.Key]struct{}{}
+	for _, k := range among {
+		all[k] = struct{}{}
+	}
+	return all, nil
+}
+
+func (n *nobodys) Lacking(context.Context, objstore.Backend, func(objstore.Reference, bool) error) (string, error) {
+	if n.asked.Add(1) == n.unread {
+		return "", errors.New("the database is closed")
+	}
+	return "", nil
 }
 
 // moving is a company whose files are on their way from a to b, closed or not, with somebody who moves them.
@@ -49,8 +77,10 @@ type moving struct {
 	fleet   *coordmemory.Fleet
 	from    *memobj.Backend
 	to      *gate
+	rows    nobodys
 	kept    objstore.Kept
-	nodes   error // why nobody can say which nodes run
+	nodes   error  // why nobody can say which nodes run
+	told    string // the record that they were last asked for
 	changed int
 	says    whereabouts.State
 }
@@ -76,8 +106,9 @@ func newMoving(t *testing.T, said string, files int) (*moving, *move.Mover) {
 }
 
 func (m *moving) config() move.Config {
-	return move.Config{Records: m.fleet, Rows: nobodys{}, Name: nameOf, Now: time.Now, Kept: func() objstore.Kept { return m.kept },
-		Changed: func() { m.changed++ }, Nodes: func(context.Context) ([]move.Node, error) {
+	return move.Config{Records: m.fleet, Rows: &m.rows, Name: nameOf, Now: time.Now, Kept: func() objstore.Kept { return m.kept },
+		Changed: func() { m.changed++ }, Nodes: func(_ context.Context, record coord.ObjectBackends) ([]move.Node, error) {
+			m.told = saidOf(record)
 			return []move.Node{{Name: "node-a", Says: &m.says}}, m.nodes
 		}}
 }
@@ -129,8 +160,8 @@ func TestAPassGoesOnBetweenTwoLooks(t *testing.T) {
 			}
 		}
 		for look := 1; look <= 2; look++ {
-			at, err := mover.Look(t.Context(), entry("b"))
-			if says := at.Report != nil && at.Report.Held.Objects == 1; err != nil || !at.Pass || says != (look == 2) {
+			at, err := mover.Look(t.Context(), toB)
+			if says := at.Report != nil && at.Report.Held.Objects == 1; err != nil || !at.Pass || says != (look == 2) || !at.Ended.IsZero() {
 				t.Fatalf("look %d answers %+v, %v, want a pass that the second one says has found the third file held", look, at, err)
 			}
 			synctest.Wait()
@@ -143,8 +174,8 @@ func TestAPassGoesOnBetweenTwoLooks(t *testing.T) {
 		if m.changed != 1 || m.is() != "b, a (closed)" {
 			t.Errorf("with the pass over somebody was told %d times, and the record says %s", m.changed, m.is())
 		}
-		at, err := mover.Look(t.Context(), entry("b"))
-		if err != nil || at.Write == nil || at.Report == nil || at.Report.Copied.Objects != 2 || m.is() != "b" {
+		at, err := mover.Look(t.Context(), toB)
+		if err != nil || at.Write == nil || at.Report == nil || at.Report.Copied.Objects != 2 || !at.Ended.Equal(time.Now()) || m.is() != "b" {
 			t.Errorf("the look after it answers %+v, %v, and the record says %s", at, err, m.is())
 		}
 	})
@@ -161,7 +192,7 @@ func TestAPassEndsWithTheRecordItBeganAt(t *testing.T) {
 		m.says.Puts = 1
 		look := func() move.Progress {
 			t.Helper()
-			at, err := mover.Look(t.Context(), entry("b"))
+			at, err := mover.Look(t.Context(), toB)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,34 +226,319 @@ func TestAPassEndsWithTheRecordItBeganAt(t *testing.T) {
 	})
 }
 
+// WHETHER A STORE IS SPARED WHAT A READER GOES ON WITHOUT IS ASKED OF THE ONE THAT NEW FILES GO INTO, and none is where nobody is asked.
+//
+// Mutations: ask nobody; ask of the store that is left; spare it where nobody is asked.
+func TestTheStoreThatFilesGoIntoIsWhatIsSpared(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		spares func(coord.ObjectBackend) bool
+		copied int
+	}{
+		{"where nobody is asked", nil, 1},
+		{"one with a place for it", func(o coord.ObjectBackend) bool { return o.Same(entry("a")) }, 1},
+		{"one without", func(o coord.ObjectBackend) bool { return o.Same(entry("b")) }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := newMoving(t, "b, a (closed)", 1)
+				close(m.to.open)
+				config := m.config()
+				config.Spares = tc.spares
+				mover, err := move.NewMover(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = mover.Look(t.Context(), toB); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				at, err := mover.Look(t.Context(), toB)
+				if err != nil || at.Report == nil || at.Report.Copied.Objects != tc.copied || at.Report.Left != 1-tc.copied || m.is() != "b" {
+					t.Errorf("the look after the pass answers %+v (%+v), %v, and the record says %s", at, at.Report, err, m.is())
+				}
+			})
+		})
+	}
+}
+
+// THE ROWS ARE ASKED BY THE PASS AFTER WHICH THE OTHER STORES ARE LET GO, which is one that began once they were closed: what is put there
+// while one goes ahead of it nobody has asked for.
+//
+// Mutations: have each pass ask; have none.
+func TestTheRowsAreAskedByTheLastPass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, mover := newMoving(t, "b, a", 1)
+		m.says.Puts = 1
+		close(m.to.open)
+		for _, step := range []struct {
+			is    string
+			asked int32
+		}{{"b, a", 0}, {"b, a (closed)", 1}} {
+			if m.is() != step.is {
+				m.writes(step.is)
+			}
+			at, err := mover.Look(t.Context(), toB)
+			synctest.Wait()
+			if n := m.rows.asked.Load(); err != nil || !at.Pass || n != step.asked {
+				t.Errorf("as the record says %s: %+v, %v, and the rows were asked %d times, want %d", step.is, at, err, n, step.asked)
+			}
+		}
+		if _, err := mover.Look(t.Context(), toB); err != nil || m.is() != "b" || m.changed != 2 {
+			t.Errorf("after it the record says %s, %v, and %d passes were over", m.is(), err, m.changed)
+		}
+	})
+}
+
 // NO PASS BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come only minutes later. The look says which one it is and
 // why, and the first after it opens begins one.
 //
-// Mutations: begin it all the same; look at the one that the files go into alone; say nothing of it.
+// Mutations: begin it all the same; look at the one that the files go into alone; say nothing of it; name another, or one that is only being opened, to be
+// given up.
 func TestNoPassBeginsWithAStoreOutOfReach(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m, mover := newMoving(t, "b, a (closed)", 1)
 		reached := m.kept
-		out := objstore.Place{Name: "it", Backend: m.from, Shut: errors.New("access denied")}
-		for at, kept := range map[string]objstore.Kept{
-			"where they go":        {In: out, Also: reached.Also, Version: reached.Version},
-			"where they come from": {In: reached.In, Also: []objstore.Place{out}, Version: reached.Version},
+		out := objstore.Place{Name: "it", Backend: m.from, Shut: errDenied}
+		untried := objstore.Place{Name: "it", Backend: m.from, Shut: whereabouts.ErrNotYet}
+		for at, tc := range map[string]struct {
+			kept   objstore.Kept
+			why    error
+			silent string // the store that somebody may give up for it
+		}{
+			"where they go":        {kept: objstore.Kept{In: out, Also: reached.Also}, why: errDenied},
+			"where they come from": {kept: objstore.Kept{In: reached.In, Also: []objstore.Place{out}}, why: errDenied, silent: "it"},
+			"that is being opened": {kept: objstore.Kept{In: reached.In, Also: []objstore.Place{untried}}, why: whereabouts.ErrNotYet},
 		} {
-			m.kept = kept
-			is, err := mover.Look(t.Context(), entry("b"))
+			m.kept = tc.kept
+			m.kept.Version = reached.Version
+			is, err := mover.Look(t.Context(), toB)
 			synctest.Wait()
-			if err != nil || !strings.Contains(is.Waits, "(it): access denied") || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
+			if err != nil || !strings.HasSuffix(is.Waits, "(it): "+tc.why.Error()) || is.Silent != tc.silent || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
 				t.Errorf("without the store %s: %+v, %v, and %d copies are under way", at, is, err, m.to.waits.Load())
 			}
 		}
 		m.kept = reached
-		is, err := mover.Look(t.Context(), entry("b"))
+		is, err := mover.Look(t.Context(), toB)
 		if synctest.Wait(); err != nil || is.Waits != "" || m.to.waits.Load() != 1 {
 			t.Errorf("with each in reach: %+v, %v, and %d copies are under way", is, err, m.to.waits.Load())
 		}
 		mover.End()
 	})
+}
+
+// A STORE THAT WAS GIVEN UP KEEPS NO PASS FROM BEGINNING once this node has tried to open it, and is let go by the first that it leaves nothing open to, or by
+// the third that asks for everything: what it gives back to any of them is copied.
+//
+// Mutations: wait for it; begin before it was tried; let it go after the first, or never; count a pass that ended early, or one that went ahead of them.
+func TestAStoreThatWasGivenUpIsAskedSoManyTimes(t *testing.T) {
+	t.Parallel()
+	const twice, once = "is asked 2 more times for what it hasn't given back: access denied", "is asked 1 more time for what it hasn't given back: access denied"
+	for name, tc := range map[string]struct {
+		shut   []error  // why this node can't use it as each pass is to begin, and from the last of them on
+		ahead  bool     // whether one went ahead of them, before it was closed
+		unread int32    // which of them can't read the rows, counted from 1, 0 for none
+		says   []string // what each look after that says, until it is let go
+		passes int
+		copied bool
+	}{
+		"it works":                       {shut: []error{nil}, passes: 1, copied: true},
+		"it is out of reach":             {shut: []error{errDenied}, says: []string{twice, once}, passes: 3},
+		"it comes back":                  {shut: []error{errDenied, nil}, says: []string{twice}, passes: 2, copied: true},
+		"it comes back for the last one": {shut: []error{errDenied, errDenied, nil}, says: []string{twice, once}, passes: 3, copied: true},
+		"it is being opened":             {shut: []error{whereabouts.ErrNotYet, nil}, says: []string{whereabouts.ErrNotYet.Error()}, passes: 1, copied: true},
+		"a pass ends early":              {shut: []error{errDenied}, unread: 2, says: []string{twice, "the database is closed", once}, passes: 4},
+		"a pass went ahead":              {shut: []error{errDenied}, ahead: true, says: []string{twice, once}, passes: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, mover := newMoving(t, "b, a! (closed)", 1)
+				close(m.to.open)
+				m.rows.unread = tc.unread
+				if tc.ahead {
+					m.writes("b, a!")
+					m.says.Puts, m.kept.Also[0].Shut = 1, tc.shut[0]
+					if at, err := mover.Look(t.Context(), toB); err != nil || !at.Pass || at.Last {
+						t.Fatalf("while one may still put there: %+v, %v", at, err)
+					}
+					synctest.Wait()
+					m.says.Puts = 0
+					m.writes("b, a! (closed)")
+				}
+				var says []string
+				for look := 0; ; look++ {
+					m.kept.Also[0].Shut = tc.shut[min(look, len(tc.shut)-1)]
+					if _, err := mover.Look(t.Context(), toB); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					at, err := mover.Look(t.Context(), toB)
+					if err != nil || at.Silent != "" {
+						t.Fatalf("look %d answers %+v, %v", look, at, err)
+					}
+					if m.is() == "b" {
+						break
+					}
+					if says = append(says, at.Waits); len(says) > len(tc.says) {
+						t.Fatalf("they wait for %q, want it let go by then", says)
+					}
+					time.Sleep(move.Again)
+				}
+				for i, want := range tc.says {
+					if i >= len(says) || !strings.Contains(says[i], want) {
+						t.Fatalf("they waited for %q, want %q", says, tc.says)
+					}
+				}
+				copied := false
+				if err := m.to.List(t.Context(), func(objstore.Info) error { copied = true; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				if m.changed != tc.passes || copied != tc.copied {
+					t.Errorf("it was let go after %d passes, and what it held is copied: %v; want %d, %v", m.changed, copied, tc.passes, tc.copied)
+				}
+			})
+		})
+	}
+}
+
+// WHICH STORE THE FILES WAIT FOR IS SAID BY ITS NAME, wherever the record has it: somebody may give that one up. One that was isn't waited for.
+//
+// Mutations: name another; name the one that was given up; name none.
+func TestTheStoreThatTheFilesWaitForIsNamed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ is, mute, waits, silent string }{
+		{"b, a, z (closed)", "a", "couldn't be copied: ", "a"},
+		{"b, a, z (closed)", "z", "couldn't be copied: ", "z"},
+		{"b, a!, z (closed)", "z", "couldn't be copied: ", "z"},
+		{"b, a, z! (closed)", "a", "couldn't be copied: ", "a"},
+		{"b, a!, z (closed)", "a", "a, which was given up, is asked", ""},
+		{"b, a, z! (closed)", "z", "z, which was given up, is asked", ""},
+	} {
+		t.Run(tc.is+" without "+tc.mute, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, mover := newMoving(t, tc.is, 1)
+				close(m.to.open)
+				z := memobj.New()
+				if err := z.Put(t.Context(), objstore.KeyAt(time.Now().Add(time.Second)).Name(), strings.NewReader("z"), objstore.PutMeta{}); err != nil {
+					t.Fatal(err)
+				}
+				m.kept.Also = append(m.kept.Also, objstore.Place{Name: "z", Backend: z})
+				for i, p := range m.kept.Also {
+					if p.Name == tc.mute {
+						m.kept.Also[i].Backend = &mute{p.Backend.(*memobj.Backend)}
+					}
+				}
+				if _, err := mover.Look(t.Context(), toB); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				at, err := mover.Look(t.Context(), toB)
+				if err != nil || !strings.Contains(at.Waits, tc.waits) || at.Silent != tc.silent || at.Report == nil || at.Report.Copied.Objects != 1 {
+					t.Errorf("the look after the pass answers %+v (%+v), %v; want it to wait for %q", at, at.Report, err, tc.silent)
+				}
+			})
+		})
+	}
+}
+
+// ONLY A STORE THAT EVERY NODE HAS OPEN IS ASKED WHETHER IT HAS THE ROOM, once for the turn and never for what isn't one: nobody knows how large
+// the company's files are without counting them all. Without the room they stay where they are, and without an answer nothing is written.
+//
+// Mutations: ask at each look; ask before a node has the store open; go by an answer that there is none of; turn all the same.
+func TestTheTurnWaitsForWhatElseTheStoreNeeds(t *testing.T) {
+	t.Parallel()
+	m, _ := newMoving(t, "a", 0)
+	hinders, asked, errSilent := "b has no room", 0, errors.New("no answer")
+	cfg := m.config()
+	cfg.Hinders = func(_ context.Context, wish coord.ObjectBackend, _ bool) (string, error) {
+		if name, err := nameOf(wish); err != nil || name != "b" {
+			t.Errorf("it is asked of %q, %v", name, err)
+		}
+		if asked++; hinders == "" {
+			return "", errSilent
+		}
+		return strings.TrimPrefix(hinders, "nothing"), nil
+	}
+	mover, err := move.NewMover(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		what, hinders string
+		cant          bool
+		is, waits     string
+		asked         int
+		fails         bool
+	}{
+		{what: "first", hinders: "b has no room", is: "a > b"},
+		{what: "where a node can't open it", hinders: "b has no room", cant: true, is: "a > b", waits: `node-a can't use b: access denied`},
+		{what: "without the room", hinders: "b has no room", is: "a > b", waits: "b has no room", asked: 1},
+		{what: "without an answer", is: "a > b", asked: 2, fails: true},
+		{what: "with the room", hinders: "nothing", is: "b, a", asked: 3},
+		{what: "once they go there", hinders: "nothing", is: "b, a (closed)", asked: 3},
+	} {
+		hinders, m.says.Unopened = step.hinders, nil
+		if step.cant {
+			cant("b")(&m.says)
+		}
+		at, lookErr := mover.Look(t.Context(), toB)
+		if (lookErr != nil) != step.fails || step.fails && !errors.Is(lookErr, errSilent) || at.Waits != step.waits || m.is() != step.is || asked != step.asked {
+			t.Fatalf("%s: %+v, %v, after which the record says %s and it was asked %d times, want %q, %s and %d", step.what, at, lookErr, m.is(), asked,
+				step.waits, step.is, step.asked)
+		}
+		record, _, err := m.fleet.ObjectBackends(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.says.Version = record.Version
+	}
+}
+
+// WHETHER ANY FILE WENT INTO THE STORE YET IS SAID WITH THE QUESTION, as the record has it: none did into one that is only to be the next, and one
+// that they are on their way out of has some.
+//
+// Mutations: say that none did of each, or of none.
+func TestTheTurnIsAskedAboutWithWhetherAnyFileWentThereYet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		is, wish string
+		anew     bool
+	}{{"a > b", "b", true}, {"b, a", "a", false}, {"a, b > c", "b", false}, {"a, b > c", "c", true}} {
+		m, _ := newMoving(t, tc.is, 0)
+		cfg, asked := m.config(), []bool(nil)
+		cfg.Hinders = func(_ context.Context, _ coord.ObjectBackend, anew bool) (string, error) {
+			asked = append(asked, anew)
+			return "", nil
+		}
+		mover, err := move.NewMover(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at, lookErr := mover.Look(t.Context(), new(entry(tc.wish))); lookErr != nil || at.Write == nil || !slices.Equal(asked, []bool{tc.anew}) {
+			t.Errorf("from %s into %s: %+v, %v, asked with %v, want %v once", tc.is, tc.wish, at, lookErr, asked, tc.anew)
+		}
+	}
+}
+
+// WHERE NOBODY WANTS THEM ELSEWHERE THEY COME TO BE WHERE NEW ONES GO, out of every store that they were on the way out of and never into the one
+// that was next. The nodes are asked as the record is that the look goes by.
+//
+// Mutations: go on into the next one; take the store that they came from for the wish; ask the nodes of another record.
+func TestFilesThatNobodyWantsElsewhereStayWhereNewOnesGo(t *testing.T) {
+	t.Parallel()
+	for is, want := range map[string]string{"a": "a", "a > b": "a", "b, a": "b, a (closed)", "b, a > c": "b, a"} {
+		m, mover := newMoving(t, is, 0)
+		at, err := mover.Look(t.Context(), nil)
+		if err != nil || m.is() != want || (at.Step == move.Step{}) != (is == want) || m.told != is {
+			t.Errorf("from %s: %+v, %v, after which the record says %s, want %s, by nodes asked of %s", is, at, err, m.is(), want, m.told)
+		}
+	}
 }
 
 // outrun is a record that somebody else always writes first.
@@ -232,15 +548,15 @@ func (outrun) SetObjectBackends(context.Context, coord.ObjectBackends) (coord.Ob
 	return coord.ObjectBackends{}, false, nil
 }
 
-// A LOOK THAT CAN'T TELL MOVES NOTHING AND SAYS SO, and one whose write came second leaves it to the next.
+// A LOOK THAT CAN'T TELL MOVES NOTHING AND SAYS SO, with the record that it couldn't go on from, and one whose write came second leaves it to the next.
 //
-// Mutations: go by no node where nobody can say which run; take the other's write for a failure; begin without a part.
+// Mutations: go by no node where nobody can say which run; leave out the record; take the other's write for a failure; begin without a part.
 func TestALookThatCannotTellMovesNothing(t *testing.T) {
 	t.Parallel()
 	m, mover := newMoving(t, "a > b", 0)
 	errSilent := errors.New("no answer")
 	m.nodes = errSilent
-	if at, err := mover.Look(t.Context(), entry("b")); !errors.Is(err, errSilent) || m.is() != "a > b" {
+	if at, err := mover.Look(t.Context(), toB); !errors.Is(err, errSilent) || m.is() != "a > b" || at.Step != (move.Step{}) || at.Record.Version == 0 {
 		t.Errorf("with nobody to say which nodes run: %+v, %v, and the record says %s", at, err, m.is())
 	}
 	m.nodes = nil
@@ -250,14 +566,14 @@ func TestALookThatCannotTellMovesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at, lookErr := second.Look(t.Context(), entry("b")); lookErr != nil || at.Write == nil || m.is() != "a > b" {
+	if at, lookErr := second.Look(t.Context(), toB); lookErr != nil || at.Write == nil || m.is() != "a > b" {
 		t.Errorf("with another's write before it: %+v, %v, and the record says %s", at, lookErr, m.is())
 	}
 	cfg.Records = coordmemory.NewFleet()
 	if second, err = move.NewMover(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if at, lookErr := second.Look(t.Context(), entry("b")); lookErr == nil || !strings.Contains(lookErr.Error(), "no record") {
+	if at, lookErr := second.Look(t.Context(), toB); lookErr == nil || !strings.Contains(lookErr.Error(), "no record") {
 		t.Errorf("with no record: %+v, %v, want that said", at, lookErr)
 	}
 	for part, without := range map[string]func(*move.Config){

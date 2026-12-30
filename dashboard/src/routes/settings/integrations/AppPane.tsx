@@ -38,7 +38,9 @@ import {
   SetupPasses,
   SurfaceDeliveries,
   appHeading,
+  disconnectLabel,
   integrationFacts,
+  lastCheckOf,
   takesEvents,
 } from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
@@ -46,6 +48,7 @@ import { AtTheApp } from "./AtTheApp.tsx";
 import {
   agentsWaiting,
   connectionUnfinished,
+  type CheckRefusal,
   type Intent,
   type Model,
   type Tool,
@@ -58,6 +61,7 @@ import {
   BucketTag,
   DocsLink,
   IssueRow,
+  OnlyThisMachine,
   Notes,
   SettingsSummary,
 } from "./parts.tsx";
@@ -65,7 +69,7 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
-import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
+import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
 function PrimaryAction({
@@ -219,7 +223,10 @@ export function AppPane({
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  const [refused, setRefused] = useState("");
+  // WHY CHECK NOW WAS REFUSED, and the check it was refused beside: one refused
+  // for a pass at work is over once a later check stands.
+  const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
+  const lastCheck = lastCheckOf(tool.entry, model.rows);
   const access = useAccess(tool.configured ? tool.entry.key : null);
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
@@ -228,14 +235,18 @@ export function AppPane({
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
-  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  const formHeld = held ?? disconnectHold(data);
+  const setupFor = useMemo(
+    () => agentSetupFor(tool, formHeld, readOnly),
+    [tool, formHeld, readOnly],
+  );
   // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
   // that says who may change it is read.
   const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
   const agentForm = useMemo(() => {
-    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    const section = askedAgent && agentSection(tool, askedAgent, formHeld, readOnly);
     return section ? [section] : undefined;
-  }, [askedAgent, tool, held, readOnly]);
+  }, [askedAgent, tool, formHeld, readOnly]);
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
     () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
@@ -296,6 +307,7 @@ export function AppPane({
   // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
   const staying =
     model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
+  const dropLabel = disconnectLabel(tool.entry, model.rows);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -315,7 +327,7 @@ export function AppPane({
               Connect another
             </Button>
           )}
-          {tool.configured && (
+          {tool.configured && dropLabel !== "" && (
             <Button
               size="small"
               variant="danger"
@@ -324,7 +336,7 @@ export function AppPane({
                 if (!staying) onDisconnect();
               }}
             >
-              Disconnect
+              {dropLabel}
             </Button>
           )}
         </>
@@ -381,13 +393,22 @@ export function AppPane({
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
+  const delivering = tool.entry.surfaces.filter((s) => takesEvents(model.rows.get(s.key)));
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
   const issues = tool.issues.filter((i) => !i.seat);
-  const wrong = issues.length > 0 && (
+  // ABOVE THE TABS, since it is true on each of them: a save lands on Settings,
+  // which would say that something is wrong and leave what to another tab. The key's
+  // form says its own reason, and no form is offered the button that opens it.
+  const wrong = issues.length > 0 && open !== "key" && (
     <div className="int-issues">
       {issues.map((issue, at) => (
-        <IssueRow key={`${issue.key}:${at}`} tool={tool} issue={issue} onFix={setOpen} />
+        <IssueRow
+          key={`${issue.key}:${at}`}
+          tool={tool}
+          issue={issue}
+          {...(open ? {} : { onFix: setOpen })}
+        />
       ))}
     </div>
   );
@@ -404,6 +425,7 @@ export function AppPane({
           onClose={() => setAnother(false)}
         />
       )}
+      {wrong}
       {/* THE TAB BAR AND ITS PANEL, one step apart (`.tab-detail`). */}
       <div className="tab-detail">
         <Tabs
@@ -417,7 +439,9 @@ export function AppPane({
               label: "Agents",
               // THE AGENTS THAT ARE ON, said once the access answer has.
               ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 || (counts?.waiting ?? 0) > 0 || waiting.length > 0
+              ...(tool.issues.some((i) => i.seat) ||
+              (counts?.waiting ?? 0) > 0 ||
+              waiting.length > 0
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
@@ -441,7 +465,8 @@ export function AppPane({
                   try {
                     // A REFUSAL IS SAID in the loop's own words; the button's
                     // own busy state is the rest of the answer.
-                    setRefused(await model.check(tool));
+                    const no = await model.check(tool);
+                    setRefused(no && { ...no, beside: lastCheck });
                   } finally {
                     void access.reload({ quiet: true });
                     setChecking(false);
@@ -453,9 +478,9 @@ export function AppPane({
             )
           }
         />
-        {refused && (
+        {refused && !(refused.running && refused.beside !== lastCheck) && (
           <p className="t-caption" role="status">
-            {refused}
+            {refused.words}
           </p>
         )}
         {/* A TAB'S SECTIONS HEAD ONE LEVEL UNDER THE PAGE'S TITLE. */}
@@ -502,7 +527,6 @@ export function AppPane({
                 </Callout>
               )}
               {waiting.length > 0 && <WaitingCallout app={tool.entry.name} waiting={waiting} />}
-              {wrong}
               {!unfinished && (
                 <QueryState
                   error={access.code}
@@ -536,11 +560,10 @@ export function AppPane({
               {kinds.length > 0 && (
                 <SetupPasses key={`passes:${tool.entry.key}`} entry={tool.entry} kinds={kinds} />
               )}
-              {tool.entry.surfaces
-                .filter((s) => takesEvents(model.rows.get(s.key)))
-                .map((s) => (
-                  <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
-                ))}
+              {delivering.length > 0 && <OnlyThisMachine base={model.base} />}
+              {delivering.map((s) => (
+                <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
+              ))}
             </div>
           )}
           {tab === "settings" && (

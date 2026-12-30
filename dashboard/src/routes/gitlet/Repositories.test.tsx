@@ -21,6 +21,7 @@ import { UNBOUND } from "~/lib/repoWrites.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store, type OrgProjection } from "~/protocol/index.ts";
+import { markIn } from "~/test/codeHost.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
@@ -547,7 +548,7 @@ test("a row says its marks, owner, branch, size, pushes and last push in words",
 
   const web = await rowOf("web");
   expect(within(web).getByText("Push mirror")).toBeTruthy();
-  expect(web.querySelector("[data-vendor]")).toBeNull();
+  expect(markIn(web)).toBeNull();
   expect(within(web).getByText("Engineering")).toBeTruthy();
   expect(within(web).getByText("main")).toBeTruthy();
   expect(within(web).queryByText("0123456")).toBeNull();

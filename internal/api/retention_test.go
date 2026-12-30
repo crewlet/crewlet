@@ -954,6 +954,16 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
 		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
 	}
+	// AND THAT WHAT BUILDS ON THE LOSS GOES WITH IT, before anybody accepts one.
+	node.view.LeavesOut = "Records that build on it may be left out too"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["leaves_out"] != node.view.LeavesOut {
+		t.Fatalf("a reanchor that gives records up answered %v, want what goes with them", body)
+	}
+	// AND WHAT IT GIVES BACK to somebody it was taken from.
+	node.view.GivesBack = "Go through who lost access lately"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["gives_back"] != node.view.GivesBack {
+		t.Fatalf("a reanchor that gives access back answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {
@@ -1068,6 +1078,7 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	// So is how much evicted nodes had written in the generations it skipped.
 	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
 	node.plan.OpenerGone = 2
+	node.plan.NewestVoid, node.plan.VoidWriters = &statelog.TailRecord{Seq: 9}, []string{"node-d"}
 	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2023-11-14T22:13:20Z&force=true")
 	past, _ := body["given_up"].([]any)
@@ -1084,6 +1095,9 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 	if body["void_of_evicted"] != float64(7) {
 		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+	if writers, _ := body["void_writers"].([]any); len(writers) != 1 || writers[0] != "node-d" {
+		t.Errorf("a reanchor that skipped records of node-d's answers %v, want it named", body["void_writers"])
 	}
 	if body["opener_gone"] != float64(2) {
 		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)

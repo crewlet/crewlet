@@ -883,8 +883,16 @@ test("a search of the catalogue finds its servers and the store's integrations",
     "Open Acme Suite in the store #/company/integrations/store/acme_suite",
   ]);
 
+  expect(screen.getByText("With Jira. Work and pages")).toBeDefined();
+
   await search("sentry");
   expect(screen.getByRole("radio", { name: /Sentry/ })).toBeDefined();
+  expect(inTheStore()).toEqual([]);
+
+  // As the store finds: from the start of a word, for a server as for an integration.
+  await search("entry");
+  expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
+  await search("orge");
   expect(inTheStore()).toEqual([]);
 
   await search("nobody has this");

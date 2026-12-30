@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
@@ -195,5 +196,59 @@ func TestAThreadThatIsNotReadIsNoEmptyOne(t *testing.T) {
 		if ok || len(got.Messages) != 0 || asked != c.asked {
 			t.Errorf("%s: it reads as %+v (%v), asked %d times, want %d", name, got, ok, asked, c.asked)
 		}
+	}
+}
+
+// LINKS TO MESSAGES ARE DRAWN FOR EVERY WORKSPACE AN AGENT IS IN, each once: two agents may
+// be in two. An agent whose program kept nothing yet has none, and neither has an app nobody
+// talks on.
+//
+// Mutations: stop at the first agent that has one; give out the same one twice.
+func TestLinksToMessagesAreDrawnForEveryWorkspace(t *testing.T) {
+	t.Parallel()
+	connected := func(file string) *connection.Connection {
+		company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "lounge") +
+			"integrations: {lounge: {}}\nroles:\n" +
+			"  - {name: Ada, handle: ada, integrations: {lounge: {enabled: true}}}\n" +
+			"  - {name: Bo, handle: bo, integrations: {lounge: {enabled: true}}}\n" +
+			"  - {name: Cy, handle: cy, integrations: {lounge: {enabled: true}}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := connection.Of(company, "lounge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := connected(moduletest.LoungeLinked())
+	of := func(agent string) string { return c.SecretName("site", agent) }
+	at := func(workspace string) string { return "https://" + workspace + ".lounge.example.com/" }
+	for name, tt := range map[string]struct {
+		kept variables
+		want []string
+	}{
+		"nobody has one":     {variables{}, nil},
+		"one is new":         {variables{of("bo"): at("acme")}, []string{"acme"}},
+		"all in one":         {variables{of("ada"): at("acme"), of("bo"): at("acme"), of("cy"): at("acme")}, []string{"acme"}},
+		"in two":             {variables{of("ada"): at("acme"), of("bo"): at("acme-labs")}, []string{"acme", "acme-labs"}},
+		"one is elsewhere":   {variables{of("ada"): "https://evil.example.net/", of("bo"): at("acme")}, []string{"acme"}},
+		"no host's own name": {variables{of("ada"): at("evil.example.net/x")}, nil},
+	} {
+		var want []module.Form
+		for _, workspace := range tt.want {
+			host := workspace + ".lounge.example.com"
+			want = append(want, module.Form{Address: "https://" + host + "/archives/{channel}/{message}", Shown: "Message in " + host})
+		}
+		base, forms := c.Messages(tt.kept.read)
+		if !slices.Equal(forms, want) || (base == "") != (len(want) == 0) {
+			t.Errorf("%s: under %q they are\n%+v\nwant\n%+v", name, base, forms, want)
+		}
+	}
+	if base, forms := connected(moduletest.Desk).Messages(variables{}.read); base != "" || forms != nil {
+		t.Errorf("a desk that nobody talks on has %q %+v", base, forms)
 	}
 }

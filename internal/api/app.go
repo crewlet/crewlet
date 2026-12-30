@@ -1685,6 +1685,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	mount("POST /backup", authz.EffectCreates, a.serveBackup)
 	// The move of the company's files to an S3 bucket. See objectsmigrate.go.
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
+	// A store that they were in and that is gone for good. See objectsgiveup.go.
+	mount(giveUpStore, authz.EffectDestroys, a.giveUpObjectStore)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
 	// A log's reanchor. See retention.go.
@@ -1714,7 +1716,7 @@ func deploymentPolicy(pattern string) authz.Policy {
 	switch method, _, _ := strings.Cut(pattern, " "); {
 	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
-	case method == http.MethodPatch, pattern == removeNode: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}
@@ -2060,9 +2062,12 @@ func (a *App) Queries() *queries.Registry { return a.queries }
 func (a *App) answer(ctx context.Context, what string, params map[string]any) (any, error) {
 	data, err := a.queries.Answer(ctx, what, params)
 	var refusal *queries.Refusal
+	var off *queries.Off
 	switch {
 	case err == nil:
 		return data, nil
+	case errors.As(err, &off):
+		return nil, &stream.OffError{What: what, Detail: off.Detail}
 	case errors.Is(err, queries.ErrUnknown):
 		return nil, fmt.Errorf("%w: %s", stream.ErrUnknownQuery, what)
 	case errors.As(err, &refusal):
@@ -2142,7 +2147,11 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, what string, err er
 	var revision *stream.RevisionError
 	var unserved *stream.Unserved
 	var withheld *coord.FeatureWithheldError
+	var off *queries.Off
 	switch {
+	case errors.As(err, &off):
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownQuery,
+			map[string]string{"detail": off.Detail})
 	case errors.Is(err, queries.ErrUnknown):
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeUnknownQuery)
 	case errors.As(err, &withheld):

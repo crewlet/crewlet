@@ -440,6 +440,10 @@ type kb struct {
 	moderat []bool
 
 	err error
+
+	// elsewhere is that every write landed as another copy that isn't applied
+	// here yet, which the store answers with the page's id alone.
+	elsewhere bool
 }
 
 func newKB() *kb {
@@ -463,6 +467,11 @@ func (k *kb) record(actor doclet.Actor, what string) (doclet.Written, error) {
 	k.did = append(k.did, what)
 	if k.err != nil {
 		return doclet.Written{}, k.err
+	}
+	if k.elsewhere {
+		return doclet.Written{Page: doclet.Page{ID: k.page.Page.ID}, Revision: 9, Outcome: statelog.Result{
+			Outcome: statelog.OutcomePending, Collapsed: true,
+		}}, nil
 	}
 	return doclet.Written{Page: k.page.Page, Revision: 9, Outcome: statelog.Result{
 		Outcome: statelog.OutcomeApplied,

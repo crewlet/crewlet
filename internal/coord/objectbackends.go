@@ -51,6 +51,10 @@ type ObjectBackend struct {
 	// told of it. Else a node's file named it, and only one whose file names the same can, by what that says.
 	Told bool `json:"told"`
 
+	// GivenUp is whether somebody said that it is gone for good, of one that files may still be in: what it gives back all
+	// the same is copied, and nothing waits for the rest.
+	GivenUp bool `json:"given_up"`
+
 	// Extra is what a later build says of it that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -98,7 +102,7 @@ func (b *ObjectBackend) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Same reports whether b is reached just as o is.
+// Same reports whether b is reached just as o is, whatever somebody said of either.
 func (b ObjectBackend) Same(o ObjectBackend) bool {
 	return b.Told == o.Told && bytes.Equal(b.Settings, o.Settings)
 }
@@ -134,6 +138,8 @@ func (b ObjectBackends) Validate() error {
 			MaxObjectBackends)
 	case b.Closed && len(b.Also) == 0:
 		return fmt.Errorf("%w: it closes the other object stores and names none", ErrInvalidObjectBackends)
+	case b.In.GivenUp || b.Next != nil && b.Next.GivenUp:
+		return fmt.Errorf("%w: it gives up an object store that files go into", ErrInvalidObjectBackends)
 	}
 	for _, one := range named {
 		stored, err := json.Marshal(one.Settings)
@@ -172,8 +178,8 @@ func ObjectBackendsStandKey() string {
 	return DocumentKey(ObjectBackendsStandClass, objectBackendsEntry)
 }
 
-// ObjectStores is what the whole fleet has to agree on about the object store (ADR-0026): where its files are, and
-// what its collector last found.
+// ObjectStores is what the whole fleet has to agree on about the object store (ADR-0026): where its files are, how far
+// they have come to where they are to be, which marks its collectors left there, and what they last found.
 //
 // No lock (ADR-0027): an object's key is minted for its one upload, so no writer re-uses an object the collector
 // could be deleting.
@@ -197,6 +203,19 @@ type ObjectStores interface {
 	// answered by a member that lost the others and has not heard of a later record: the object would be named, and
 	// be in a backend that nobody looks into any more.
 	ObjectBackendsStand(ctx context.Context, version uint64) (bool, error)
+
+	// FilesMove reads how far the files have come to the store that they are to be in, false where no node ever looked.
+	FilesMove(ctx context.Context) (FilesMove, bool, error)
+
+	// SetFilesMove writes m, as [ObjectStores.SetObjectBackends] does the record.
+	SetFilesMove(ctx context.Context, m FilesMove) (FilesMove, bool, error)
+
+	// CollectorMarks reads which marks the company's own collectors left: a record for each object store that they ever left
+	// one in.
+	CollectorMarks(ctx context.Context) ([]CollectorMarks, error)
+
+	// SetCollectorMarks writes m as that of its store, as [ObjectStores.SetObjectBackends] does its record.
+	SetCollectorMarks(ctx context.Context, m CollectorMarks) (CollectorMarks, bool, error)
 
 	// RecordObjectCollection stores what the collector last found, an
 	// opaque value its owner (internal/engine) encodes, replacing the last

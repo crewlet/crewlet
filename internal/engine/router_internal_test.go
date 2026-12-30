@@ -148,7 +148,8 @@ func TestTheLocalEstateServesItsCopyWithWhatItRuns(t *testing.T) {
 		t.Fatalf("a copy with a core and no company = (%+v, %v), want its directory, "+
 			"its usage rows and no halves", b, ok)
 	}
-	e.native.Store(&native{built: onOurs(true, false, false), trackerReader: &worklet.Reader{}})
+	e.epoch.current.Store(onOurs(true, false, false))
+	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	if b, ok = judged(t.Context(), l, trackerName); !ok || b.Tracker == nil || b.Identity == nil ||
 		b.Answers == nil || !b.Answers(t.Context()) {
 		t.Fatalf("a copy with its halves = (%+v, %v), want its directory and its "+
@@ -185,7 +186,8 @@ func TestEveryCopyThisNodeServesCarriesItsConfigurationPosture(t *testing.T) {
 	e.SetAdmits(func() bool { return false })
 	current("no company, shed", bare, false)
 
-	e.native.Store(&native{built: onOurs(true, false, false), trackerReader: &worklet.Reader{}})
+	e.epoch.current.Store(onOurs(true, false, false))
+	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	built, ok := judged(t.Context(), l, trackerName)
 	if !ok {
 		t.Fatal("a sound copy with a runtime was not served")
@@ -205,7 +207,8 @@ func TestAWrongCopyStopsServingAndTheSeatsStay(t *testing.T) {
 	verdict := soundCopy()
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
-	e.native.Store(&native{built: onOurs(true, false, false), trackerReader: &worklet.Reader{}})
+	e.epoch.current.Store(onOurs(true, false, false))
+	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	l := localWith(e, func() time.Time { return now },
 		func(context.Context, *core) copyVerdict { return verdict })
 
@@ -526,7 +529,8 @@ func dataNodeOver(t *testing.T, view *coord.LeaseView, now func() time.Time,
 	t.Helper()
 	e := &Engine{backends: &Backends{}, dataView: view}
 	withCore(e)
-	e.native.Store(&native{built: onOurs(true, false, false), trackerReader: &worklet.Reader{}})
+	e.epoch.current.Store(onOurs(true, false, false))
+	e.native.Store(&native{trackerReader: &worklet.Reader{}})
 	e.local = localWith(e, now, read)
 	router, err := estate.NewRouter(estate.RouterOptions{
 		Self: "data-self", Queue: silentAsker{}, Placement: e.estatePlacement(), Git: e.gitPlacement(),
@@ -584,7 +588,8 @@ func TestANodeServingItsSeatsItselfNeedsNoViewToKeepOrClaimThem(t *testing.T) {
 
 	// A node holding no data, on the same view, sheds.
 	stateless := &Engine{dataView: view}
-	stateless.remote.Store(&remoteNative{built: onOurs(true, false, false)})
+	stateless.epoch.current.Store(onOurs(true, false, false))
+	stateless.remote.Store(&remoteNative{})
 	if ok, reason := stateless.serviceable(t.Context(), now()); ok ||
 		!strings.Contains(reason, "cannot say who serves the estate") {
 		t.Fatalf("a node holding no data kept its seats over a view that cannot route (%v, %q)",
@@ -592,6 +597,7 @@ func TestANodeServingItsSeatsItselfNeedsNoViewToKeepOrClaimThem(t *testing.T) {
 	}
 	// A company entirely on vendors routes nothing, so nothing sheds.
 	vendors := &Engine{dataView: view}
+	vendors.epoch.current.Store(onOurs(false, false, false))
 	vendors.remote.Store(&remoteNative{})
 	if ok, reason := vendors.serviceable(t.Context(), now()); !ok {
 		t.Fatalf("a company routing nothing shed its seats: %s", reason)
@@ -610,10 +616,10 @@ func TestANodeServingItsSeatsItselfNeedsNoViewToKeepOrClaimThem(t *testing.T) {
 // [halves.any], and the steps where chat alone is missing admit a seat.
 func TestASeatIsAdmittedOnlyWhereEveryHalfItRunsIsServed(t *testing.T) {
 	t.Parallel()
-	all := remoteNative{built: onOurs(true, true, true)}
+	all := onOurs(true, true, true)
 	for _, step := range []struct {
 		name   string
-		runs   remoteNative
+		runs   *Company
 		served estate.Served
 		want   bool
 	}{
@@ -626,23 +632,23 @@ func TestASeatIsAdmittedOnlyWhereEveryHalfItRunsIsServed(t *testing.T) {
 		{name: "the data node runs every half",
 			runs: all, served: estate.Served{Tracker: true, Pages: true, Chat: true}, want: true},
 		{name: "the company's wiki and chat are on vendors",
-			runs: remoteNative{built: onOurs(true, false, false)}, served: estate.Served{Tracker: true}, want: true},
+			runs: onOurs(true, false, false), served: estate.Served{Tracker: true}, want: true},
 		{name: "the company's tracker is on a vendor",
-			runs:   remoteNative{built: onOurs(false, true, true)},
-			served: estate.Served{Pages: true, Chat: true}, want: true},
+			runs: onOurs(false, true, true), served: estate.Served{Pages: true, Chat: true}, want: true},
 		{name: "only chat is native, and the data node serves it",
-			runs: remoteNative{built: onOurs(false, false, true)}, served: estate.Served{Chat: true}, want: true},
+			runs: onOurs(false, false, true), served: estate.Served{Chat: true}, want: true},
 		{name: "only chat is native, and the data node does not serve it",
-			runs: remoteNative{built: onOurs(false, false, true)}, served: estate.Served{Tracker: true, Pages: true}},
+			runs: onOurs(false, false, true), served: estate.Served{Tracker: true, Pages: true}},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			t.Parallel()
 			e, answer := statelessOver(t)
-			e.remote.Store(&step.runs)
+			e.epoch.current.Store(step.runs)
+			e.remote.Store(&remoteNative{})
 			answer(step.served)
 			if got := e.StateLogHydrated(t.Context()); got != step.want {
-				t.Fatalf("a node running %+v, asking a data node serving %+v, admitted "+
-					"a seat: %v, want %v", step.runs, step.served, got, step.want)
+				t.Fatalf("a node whose company uses %+v, asking a data node serving %+v, admitted "+
+					"a seat: %v, want %v", e.inUse(), step.served, got, step.want)
 			}
 		})
 	}
@@ -650,7 +656,8 @@ func TestASeatIsAdmittedOnlyWhereEveryHalfItRunsIsServed(t *testing.T) {
 	// Asked again once its trust runs out: a data node that comes to serve
 	// the half it lacked admits the next sweep's seat.
 	e, answer := statelessOver(t)
-	e.remote.Store(&all)
+	e.epoch.current.Store(all)
+	e.remote.Store(&remoteNative{})
 	answer(estate.Served{Tracker: true, Pages: true})
 	if e.StateLogHydrated(t.Context()) {
 		t.Fatal("a seat was admitted on a data node that does not run the chat the company runs")
@@ -766,11 +773,11 @@ func TestADataNodeSaysWhereTheIdentityLogEnds(t *testing.T) {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
 	b := e.estateBackend(e.core.Load(), e.native.Load())
-	lost := written.Position
+	lost := written.Result.Position
 	lost.Seq += 1 << 20
 	end, beyond, err := b.Beyond(t.Context(), lost, time.Now())
-	if err != nil || !beyond || end.Seq <= written.Position.Seq {
-		t.Fatalf("a position past the end = %s, %v, %v, want the end, after %s", end, beyond, err, written.Position)
+	if err != nil || !beyond || end.Seq <= written.Result.Position.Seq {
+		t.Fatalf("a position past the end = %s, %v, %v, want the end, after %s", end, beyond, err, written.Result.Position)
 	}
 	if err := b.Reached(t.Context(), end); err != nil {
 		t.Fatalf("reach the log's end: %v", err)
@@ -778,7 +785,7 @@ func TestADataNodeSaysWhereTheIdentityLogEnds(t *testing.T) {
 	if at := b.Identity.Through().At; at.Packed() < end.Packed() {
 		t.Errorf("the identity rows are at %s once the end at %s is reached", at, end)
 	}
-	if _, beyond, err := b.Beyond(t.Context(), written.Position, time.Now()); err != nil || beyond {
+	if _, beyond, err := b.Beyond(t.Context(), written.Result.Position, time.Now()); err != nil || beyond {
 		t.Errorf("a position the log holds = %v, %v, want it not past the end", beyond, err)
 	}
 	if _, _, err := b.Beyond(t.Context(), statelog.Position{Stream: "CREWLET_NO_LOG", Seq: 1}, time.Now()); err == nil {

@@ -1626,7 +1626,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "The S3 API's base URL: http or https, a host, and a port of 1..65535 if it has one; empty is Amazon S3's own for the region. At most 2048 characters.",
+          "description": "The S3 API's base URL: http or https, a host, a port of 1..65535 if it has one, and no user name or password; empty is Amazon S3's own for the region. At most 2048 characters.",
           "type": [
             "string",
             "number",

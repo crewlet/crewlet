@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -320,7 +321,7 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 			strings.TrimSpace(*login), iamTokenBody(granted, *label, *days),
 			stdin, stderr))
 	}
-	client, err := newIAMClient(environ, boot, *apiURL)
+	client, err := newIAMClient(environ, boot, *apiURL, sub)
 	if err != nil {
 		return err
 	}
@@ -454,6 +455,8 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 		return out.written(client.post(ctx,
 			"/iam/people/"+subject+"/mfa/reset", nil))
 	case "invalidate-all":
+		fmt.Fprintf(stderr, "Signing everyone out. A server that just started measures its clock first, "+
+			"which can take up to %s.\n", statelog.Spoken(iamapi.MeasureWait))
 		return out.written(client.post(ctx, "/iam/invalidate-all", nil))
 	case "check":
 		return out.check(client.get(ctx, "/iam/check", nil))
@@ -784,7 +787,8 @@ type iamClient struct {
 	keyed bool
 }
 
-func newIAMClient(environ config.Source, boot *config.Bootstrap, override string) (*iamClient, error) {
+// newIAMClient is the client that sub calls the node with.
+func newIAMClient(environ config.Source, boot *config.Bootstrap, override, sub string) (*iamClient, error) {
 	base, err := nodeBaseURL(boot, override, "the company's identity directory")
 	if err != nil {
 		return nil, err
@@ -793,8 +797,12 @@ func newIAMClient(environ config.Source, boot *config.Bootstrap, override string
 	if err != nil {
 		return nil, err
 	}
-	return &iamClient{base: base, token: token,
-		http: httpx.Client(apiTimeout)}, nil
+	limit := apiTimeout
+	if sub == "invalidate-all" {
+		// THE NODE MAY WAIT for its clock first.
+		limit += iamapi.MeasureWait
+	}
+	return &iamClient{base: base, token: token, http: httpx.Client(limit)}, nil
 }
 
 func (c *iamClient) get(ctx context.Context, path string, query url.Values) (
@@ -1148,7 +1156,7 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 			line += " -" + name
 			continue
 		}
-		line += " -" + name + " " + shellWord(again.Get(name))
+		line += " -" + name + " " + shellword.Word(again.Get(name))
 	}
 	fmt.Fprintf(p.w, "\nmore: %s\n", line)
 }
@@ -1156,22 +1164,6 @@ func (p *iamPrinter) more(sub string, asked url.Values, cursor, next string) {
 // iamBoolParams are the query parameters a bool flag sets, which a next-page
 // line names bare: `-all true` would be read as `-all` and a stray argument.
 var iamBoolParams = map[string]bool{"all": true}
-
-// shellWord quotes a value for a line an operator pastes into a shell, and
-// leaves one with nothing a shell would read specially as it is.
-func shellWord(value string) string {
-	special := func(r rune) bool {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return false
-		}
-		return !strings.ContainsRune("-_.:@+/=,%", r)
-	}
-	if value != "" && strings.IndexFunc(value, special) < 0 {
-		return value
-	}
-	return shellword.Quote(value)
-}
 
 // personName is what to show where a name would go.
 //
@@ -1204,7 +1196,6 @@ func (p *iamPrinter) one(answer map[string]any, err error) error {
 		{"email", dash(str(answer["email"]))},
 		{"seat", dash(str(answer["seat"]))},
 		{"grants", dash(joinAny(answer["grants"]))},
-		{"sign-out count", str(answer["revocation_epoch"])},
 		{"version", str(answer["version"])},
 	} {
 		fmt.Fprintf(tw, "%s\t%s\n", field.label, field.value)

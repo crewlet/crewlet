@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -68,6 +69,9 @@ func (s *Service) accessTrip(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
 			"detail": "no agent seat " + handle + " on " + string(kind),
 		})
+		return
+	}
+	if !s.accessStays(w, r, q) {
 		return
 	}
 	if !waitsForTrip(seat.Lanes[lane], req.Trip) {
@@ -154,10 +158,17 @@ func (s *Service) leg(ctx context.Context, t trips.Trip) (trips.Leg, error) {
 			if !c.On(t.Agent) {
 				return trips.Way{}, &seataccess.Refusal{Said: agent + " is not on there any more", Remedy: "Turn it on and begin again"}
 			}
+			var leaving *leavingError
+			if err := s.stays(ctx, q); errors.As(err, &leaving) {
+				return trips.Way{}, &seataccess.Refusal{Said: strings.TrimSuffix(leaving.Error(), "."),
+					Remedy: "Connect it again and begin again there"}
+			} else if err != nil {
+				return trips.Way{}, err
+			}
 			return s.access.SetOut(ctx, q, t, state)
 		},
-		// FOR AN AGENT THAT IS OFF BY NOW AS WELL: the sync finds what they made for it, and
-		// takes it away.
+		// FOR AN AGENT THAT IS OFF BY NOW AS WELL, or whose integration is being
+		// disconnected: what they made for it is recorded, so that it can be taken away.
 		CameBack: func(ctx context.Context, query url.Values, by iam.Actor) (string, error) {
 			landed, err := s.access.CameBack(ctx, q, t, query, by)
 			s.startSync(ctx, AccessSync{

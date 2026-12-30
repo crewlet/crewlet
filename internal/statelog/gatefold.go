@@ -63,6 +63,10 @@ type gateView struct {
 	// ignored is the gates dropped for their writer's standing, by sequence.
 	ignored map[uint64]bool
 
+	// applied is the gates that are known to have applied, by sequence: neither dropped, nor one of whose writer the log
+	// can't say where it stood.
+	applied map[uint64]bool
+
 	// unplaced is the nodes evicted on a log that lost its beginning, each by which record.
 	unplaced map[string]standingRecord
 }
@@ -142,31 +146,27 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 	if unread != nil {
 		return foldedGates{}, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, unread)
 	}
-	filters := []string{wireSubject(g.prefix, Subject{Kind: g.probe.EvictionSubject("").Kind, ID: ">"})}
+	kinds := []string{g.probe.EvictionSubject("").Kind}
 	if opener, keeps := g.probe.Generations().GenerationSubject(1); keeps {
-		filters = append(filters, wireSubject(g.prefix, Subject{Kind: opener.Kind, ID: ">"}))
+		kinds = append(kinds, opener.Kind)
 	}
-	for i, filter := range filters {
-		for from := uint64(1); ; {
-			seq, found, err := g.log.Next(ctx, filter, from)
-			if err != nil {
-				return foldedGates{}, fmt.Errorf("statelog: read %s's next gate record from %d: %w", g.stream, from, err)
-			}
-			if !found {
-				break
-			}
-			from = seq + 1
+	for i, kind := range kinds {
+		err := g.each(ctx, kind, func(seq uint64) error {
 			event, subject, held, err := g.event(ctx, seq, i > 0)
 			switch {
 			case err != nil:
-				return foldedGates{}, err
+				return err
 			case !held:
 				f.whole = false
-				continue
+				return nil
 			case !event.opens:
 				f.last[subject] = seq
 			}
 			f.events = append(f.events, event)
+			return nil
+		})
+		if err != nil {
+			return foldedGates{}, err
 		}
 	}
 	slices.SortFunc(f.events, func(a, b gateEvent) int { return cmp.Compare(a.seq, b.seq) })
@@ -186,6 +186,23 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 	}
 	f.gateView = f.replay(f.events, f.seeded)
 	return f, nil
+}
+
+// each hands take where every record of kind stands on the log, in its order.
+func (g gateReader) each(ctx context.Context, kind string, take func(seq uint64) error) error {
+	for from := uint64(1); ; {
+		seq, found, err := g.log.Next(ctx, wireSubject(g.prefix, Subject{Kind: kind, ID: ">"}), from)
+		if err != nil {
+			return fmt.Errorf("statelog: read %s's next gate record from %d: %w", g.stream, from, err)
+		}
+		if !found {
+			return nil
+		}
+		if err := take(seq); err != nil {
+			return err
+		}
+		from = seq + 1
+	}
 }
 
 // event is the record at seq as [gateReader.fold] takes it, false where the log no longer
@@ -250,6 +267,11 @@ func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 			for seq := range view.ignored {
 				if seq < e.decided.Gates.Since {
 					again.ignored[seq] = true // judged there, not read again
+				}
+			}
+			for seq := range view.applied {
+				if seq < e.decided.Gates.Since {
+					again.applied[seq] = true
 				}
 			}
 			view, void, placed = again, passed, stood
@@ -344,7 +366,7 @@ func (f foldedGates) brought(ctx context.Context, node string, from uint64,
 
 func newGateView() gateView {
 	return gateView{standing: map[string]standingRecord{}, dropped: map[uint32]standingRecord{},
-		unplaced: map[string]standingRecord{}, ignored: map[uint64]bool{}}
+		unplaced: map[string]standingRecord{}, ignored: map[uint64]bool{}, applied: map[uint64]bool{}}
 }
 
 // newView is what stood before the log's first record, but for the generations void.
@@ -404,7 +426,7 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 		return
 	}
 	delete(v.unplaced, e.node)
-	v.standing[g.subject(e.node)] = e.standingRecord
+	v.standing[g.subject(e.node)], v.applied[e.seq] = e.standingRecord, true
 }
 
 // saidOf is who evicted a node by word, and where, for a refusal.
