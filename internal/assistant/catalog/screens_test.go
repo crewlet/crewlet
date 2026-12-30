@@ -36,6 +36,7 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		"POST /fleet/restart/{node}":            "#/settings/nodes/node-b",
 		"POST /fleet/remove/{node}":             "#/settings/nodes",
 		"POST /fleet/readmit/{node}":            "#/settings/nodes",
+		"POST /objects/give-up":                 "#/settings/nodes",
 		"POST /fleet/broker/remove-peer/{peer}": "#/settings/nodes",
 	} {
 		link := catalog.ScreenOf(generic, map[string]any{"route": route,

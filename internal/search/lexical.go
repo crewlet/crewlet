@@ -853,11 +853,12 @@ func (x *Indexer) Pending(ctx context.Context) (int, error) {
 	return max(published-indexed, 0), nil
 }
 
-// Ready reports whether this node's FIRST INDEX BUILD has finished.
+// Ready reports whether this node's FIRST INDEX BUILD has finished, over every
+// corpus it covers. A search asks [Indexer.ReadyFor] for the ones it reads.
 //
-// THE SEARCH GATE: "no results" and "not indexed yet" differ, so during the
-// first build the knowledge block renders "index building" and the searcher
-// declines rather than tell a seat the company has written nothing down.
+// THE SEARCH GATE: "no results" and "not indexed yet" differ, so until then a
+// searcher says "index building" rather than tell a seat the company has written
+// nothing down.
 //
 // It is the first LAP, not "nothing is pending" ([Indexer.Pending]): a page
 // saved a moment ago would make every empty search answer "still building" and,
