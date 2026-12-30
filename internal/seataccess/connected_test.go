@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -303,6 +304,23 @@ func TestAnAgentsLevelAtAConnection(t *testing.T) {
 	}
 	if got := c.Roles[0].Integrations.Connections["desk"].Level; got != "run" {
 		t.Errorf("set to run, the document has %q", got)
+	}
+}
+
+// AN AGENT WITHOUT A BLOCK HAS NOTHING CHOSEN, so whoever turns it on where levels are chosen
+// chooses one. Turned on without that it has what a block with no word on its level has, which
+// [seataccess.Unchosen] says before there is a block.
+func TestAnAgentWithoutABlockHasNothingChosen(t *testing.T) {
+	t.Parallel()
+	c := levelledDesk(t, "", true)
+	nobody := &config.Role{Name: "Ada"}
+	if d, present := seataccess.DesiredOf(c, nobody, desk); present || d.Level != "" {
+		t.Errorf("without a block it is %+v (%v)", d, present)
+	}
+	said, _ := seataccess.DesiredOf(c, &c.Roles[0], desk)
+	said.Enabled = false
+	if got := seataccess.Unchosen(c, desk); got.Level != "read" || !reflect.DeepEqual(got, said) {
+		t.Errorf("turned on by nobody's choice it would have %+v, want %+v", got, said)
 	}
 }
 

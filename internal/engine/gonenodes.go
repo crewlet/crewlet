@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -20,18 +21,18 @@ import (
 // row is that node's own, shown and never judged. A node that is live without the estate is
 // there, and what still counts it is the broker listing's and the trim's to say. ONE THAT
 // SOMEBODY REMOVED IS NONE OF THESE until they have it back: its removal sees to what counts
-// it ([NodeRemovals]).
-//
-// ANYTHING UNREAD IS AN ERROR, never a node left out or put in: a caller that took a
-// failed read for "nobody is gone" would close what it said of one that is.
+// it ([NodeRemovals]). One whose row can't be read is told like any other. ANYTHING ELSE
+// UNREAD IS AN ERROR, never a node left out or put in: a caller that took a failed read for
+// "nobody is gone" would close what it said of one that is.
 func (e *Engine) GoneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil, errors.New("engine: this node has no coordination store to tell which nodes are gone")
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	rows, unread, err := readRegister(ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the positions register: %w", err)
 	}
+	rows = withUnread(rows, unread)
 	now, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the positions register's clock: %w", err)
@@ -99,6 +100,44 @@ func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 		}
 	}
 	return evicted
+}
+
+// standingEvictions is that of the nodes called one of ids, but only where the eviction gives up what its node had: nobody was
+// told of what one read that went on after it ([statelog.Standings.Gone]). ASKED OF THE NODE'S ROW AS IT IS NOW, never by what a
+// beat found alone, since a removal may be asked for before this node's first. One that nobody can say it of isn't among them, so
+// what its node had read is held to the log and named.
+func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []string) logEvictions {
+	evicted, running := e.readEvictions(ctx), s.running()
+	gone, failed, asked := make([]map[string]bool, len(running)), make([]error, len(running)), false
+	var asks sync.WaitGroup
+	for i, on := range running {
+		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()][id] })
+		if len(nodes) == 0 {
+			continue
+		}
+		asked = true
+		asks.Go(func() {
+			out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false)
+			if err != nil {
+				failed[i] = fmt.Errorf("%s: %w", on.domain.Name(), err)
+				return
+			}
+			gone[i] = out
+		})
+	}
+	asks.Wait()
+	if err := errors.Join(failed...); asked && !errors.Is(err, context.Canceled) { // or whoever asked went away
+		s.evictionsRead.Lock()
+		s.evictionsSaid = sayFailing(ctx, s.evictionsSaid, err, "node_removal_eviction_unread", "node_removal_eviction_read_again",
+			"whether a node went on after these logs evicted it couldn't be read, so what it had read of them counts as lost with it "+
+				"where they don't hold it")
+		s.evictionsRead.Unlock()
+	}
+	stand := make(logEvictions, len(running))
+	for i, on := range running {
+		stand[on.domain.Name()] = gone[i]
+	}
+	return stand
 }
 
 // on is how many of the logs have evicted the node.

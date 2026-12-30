@@ -374,13 +374,14 @@ func evictionRecord(stamp statelog.Stamp, subject statelog.Subject, scope statel
 	opID, body string) []byte {
 	payload, err := json.Marshal(struct {
 		statelog.Envelope
-		Body string
+		Body   string
+		Stands *statelog.PeerStands `json:",omitempty"`
 	}{
 		Envelope: statelog.Envelope{
 			Kind: "eviction", Op: "evict", Subject: subject, OpID: opID,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
-		Body: body,
+		Body: body, Stands: stamp.Stands,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("encode an eviction record: %v", err))

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -114,7 +116,7 @@ roles: [{name: Ada}]
 		levels int
 	}{{fails, 0}, {nil, 3}} {
 		fails = c.fails
-		offers := e.seatOffers(t.Context(), robots.Kind, robots.Company, robots.Roster, robots.Revision)
+		offers := e.seatOffers(t.Context(), robots.Kind, robots.Company, robots.Roster, robots.Revision, false)
 		if len(offers) != 1 || len(offers[0].Levels) != c.levels || kept(robots) != (c.fails == nil) {
 			t.Fatalf("the program failing with %v, the robots offer %+v (kept %t), want %d levels, kept only where read",
 				c.fails, offers, kept(robots), c.levels)
@@ -125,8 +127,65 @@ roles: [{name: Ada}]
 		}
 	}
 	off := sshQuery(t, false)
-	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision); len(offers) != 1 || !kept(off) {
+	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision, false); len(offers) != 1 || !kept(off) {
 		t.Errorf("SSH switched off offers %+v (kept %t), want it kept", offers, kept(off))
+	}
+}
+
+// AN APP THAT IS BEING DISCONNECTED IS NOT ASKED WHAT IT OFFERS, since one that never answers
+// would hold back the word that it is leaving. What it said last stands, however old it is.
+//
+// Mutation: ask it all the same, and the answer waits; keep to the cache's time, and the levels go.
+func TestAnAppThatIsLeavingIsNotAsked(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	var asked atomic.Int32
+	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+		asked.Add(1)
+		return map[string]any{}, nil
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	levels := func(revision string, leaving bool) int {
+		t.Helper()
+		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision, leaving)
+		if len(offers) != 1 {
+			t.Fatalf("the robots offer %+v", offers)
+		}
+		return len(offers[0].Levels)
+	}
+	if got := levels("rev-1", true); got != 0 || asked.Load() != 0 {
+		t.Errorf("leaving and never read, it offers %d levels and was asked %d times", got, asked.Load())
+	}
+	if got := levels("rev-1", false); got != 3 || asked.Load() != 1 {
+		t.Fatalf("connected, it offers %d levels and was asked %d times", got, asked.Load())
+	}
+	e.offers.mu.Lock()
+	for key, kept := range e.offers.byKey {
+		kept.at = kept.at.Add(-2 * optionsTTL)
+		e.offers.byKey[key] = kept
+	}
+	e.offers.mu.Unlock()
+	if got := levels("rev-1", true); got != 3 || asked.Load() != 1 {
+		t.Errorf("leaving, it offers %d levels and was asked %d times, want what it said last", got, asked.Load())
+	}
+	if got := levels("rev-1", false); got != 3 || asked.Load() != 2 {
+		t.Errorf("connected again, it offers %d levels and was asked %d times, want it asked anew", got, asked.Load())
+	}
+
+	// THE ANSWER'S OWN WORD OF IT DECIDES, by the fleet's status.
+	store, err := e.IntegrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordPass(t.Context(), integration.AskTeardown(integration.State{}, "desk", false, iam.Actor{})); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), setupapi.AccessQuery{Kind: "desk",
+		Company: e.Company().Config, Roster: e.Company().Org, Revision: "rev-2"})
+	if err != nil || !answer.Disconnecting || len(answer.Options) != 1 || asked.Load() != 2 {
+		t.Errorf("while it is disconnected the tab reads %+v (%v), and the app was asked %d times", answer, err, asked.Load())
 	}
 }
 
@@ -182,6 +241,44 @@ func TestAnAgentWaitsForSSHToBeConnected(t *testing.T) {
 			t.Errorf("%s: the assistant reads %q, want %q", name, view.StatusLabel, c.label)
 		}
 	}
+}
+
+// AN AGENT IS TURNING OFF WHILE ITS INTEGRATION IS BEING DISCONNECTED, as the fleet's status of
+// it says, and the assistant is told why. A status left over once the company is no longer
+// connected there says nothing.
+//
+// Mutation: take the answer's Disconnecting from anything but the status, and a case fails.
+func TestAnAgentIsTurningOffDuringADisconnect(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://desk.example.com")
+	q := sshQuery(t, true)
+	if err := seataccess.SetDesired(&q.Company.Roles[0], seataccess.LaneSSH,
+		seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.IntegrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := func(when string, leaving bool, label, reason string) {
+		t.Helper()
+		answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), q)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		view, _ := seataccess.RowOf(answer, "cto", seataccess.LaneSSH)
+		if answer.Disconnecting != leaving || view.StatusLabel != label || view.Reason != reason {
+			t.Errorf("%s: disconnecting %t, and the row reads %q for %q; want %t, %q for %q", when,
+				answer.Disconnecting, view.StatusLabel, view.Reason, leaving, label, reason)
+		}
+	}
+	if err := store.RecordPass(t.Context(), integration.AskTeardown(integration.State{}, integration.KindSSH, false,
+		iam.Actor{})); err != nil {
+		t.Fatal(err)
+	}
+	reads("during it", true, "Turning off", "Crewlet is disconnecting SSH.")
+	q.Company.Integrations.SSH = nil
+	reads("with its status left over", false, "Waiting for SSH to be connected", "")
 }
 
 // A VENDOR'S ANSWER KEEPS THE CATALOG'S FACTS and marks a scoped lane's scope

@@ -274,6 +274,11 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	}
 	defer release()
 
+	// READ BEFORE THE PASS, whose outcome is written over this status or not
+	// at all: one read after it may be of a connection made meanwhile, which
+	// this pass never saw.
+	was, unread := s.currentState(bounded, kind)
+
 	run, err := s.passes.Execute(bounded, kind, in, uuid.NewString())
 	if errors.Is(err, setup.ErrNoPass) {
 		return nil, err
@@ -293,7 +298,7 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	// cancellation this write had.
 	recordCtx, cancelRecord := context.WithTimeout(detached, setup.RecordDeadline)
 	defer cancelRecord()
-	s.record(recordCtx, kind, run, err)
+	s.record(recordCtx, kind, was, unread, run, err)
 	return run, err
 }
 
@@ -440,24 +445,26 @@ func (s *Service) currentState(
 	return state, err
 }
 
-// record folds a pass's outcome into the fleet's integration status.
-func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.Run, passErr error) {
+// record folds a pass's outcome into the fleet's integration status, over
+// current: the row this integration had as the pass began, so attempts and
+// settled-at carry across rather than resetting because a person pressed a
+// button. unread is why it could not be read.
+func (s *Service) record(
+	ctx context.Context, kind integration.Kind, current integration.State, unread error,
+	run *setup.Run, passErr error,
+) {
 	if run == nil {
 		return
 	}
 	now := s.now()
-	// The row this integration already has, so attempts and settled-at
-	// carry across rather than resetting because a person pressed a
-	// button.
-	current, err := s.currentState(ctx, kind)
-	if err != nil {
+	if unread != nil {
 		// NOTHING IS WRITTEN. See [Service.currentState]: without the
 		// prior row this would save a state built from an empty one,
 		// erasing the attempts, the cadence and the address the surface
 		// had. The pass itself happened and its work is durable; what is
 		// lost is the record of it, which the loop's next tick rebuilds.
 		log.WarnContext(ctx, "setup_status_unreadable",
-			"integration", kind, "error", err,
+			"integration", kind, "error", unread,
 			"detail", "the pass ran; its outcome is not recorded, and the "+
 				"loop's next tick reports it")
 		return
