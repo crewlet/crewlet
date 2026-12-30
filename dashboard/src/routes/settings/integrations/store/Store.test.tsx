@@ -496,7 +496,7 @@ test("an install says in a line each what it asks for", async () => {
     "Can be where your company's code lives",
     "Can be where your company's tasks are kept",
     "Can be where your company's pages are kept",
-    "Makes an account at Stripe for each agent you turn on",
+    "Gives each agent you turn on access of its own at Stripe",
     "Cancels an agent's token at Stripe once you turn the agent off or paste another",
     "Signs each agent's own commands in to Stripe",
     "Signs each agent's git in to git.stripe.example.com",
@@ -571,23 +571,28 @@ test("a text to paste is told from a script to run", () => {
 // them there makes none.
 test("whose account an agent works with is said", () => {
   const some = { accounts: true, accounts_chosen: true };
-  const words = opened(some, /^Makes an account at Stripe for each agent you give one of its own$/);
+  const words = opened(some, /^Gives access of its own at Stripe to each agent you choose$/);
   expect(words).toContain("The others work there with your company's account.");
-  expect(words).not.toContain("for each agent you turn on");
+  expect(words).not.toContain("each agent you turn on");
   const permissions = [{ name: "issues", label: "Issues" }];
-  const every = opened({ accounts: true, permissions }, /for each agent you turn on$/);
+  const every = opened(
+    { accounts: true, permissions },
+    /^Gives each agent you turn on access of its own at Stripe$/,
+  );
   expect(every).not.toContain("The others");
   expect(every).toContain("You choose for each: Issues.");
   expect(every).not.toContain("Can give agents");
   const moved = opened(
     { accounts_chosen: true, permissions },
-    /^Has agents work at Stripe with your company's account until you give them one of their own$/,
+    /^Has agents work at Stripe with your company's account until you give them access of their own$/,
   );
-  expect(moved).toContain("An agent whose account you never chose moves to it from its own");
+  expect(moved).toContain("An agent whose access you never chose moves to it from its own");
   expect(moved).toContain("Can give agents 1 permission at Stripe");
-  expect(moved).not.toContain("Makes an account");
+  expect(moved).not.toContain("access of its own");
   const tax = { ...ASKS.products[0]!, asks: { ...NOTHING, accounts_chosen: true } };
   opened({ products: [tax] }, /^If you also connect Stripe Tax: your company's account for agents/);
+  const own = { ...tax, asks: { ...NOTHING, accounts: true } };
+  opened({ products: [own] }, /^If you also connect Stripe Tax: access for agents/);
 });
 
 // NOBODY HAS TO GIVE IT, so a line that only counts it would ask for too much.
@@ -678,7 +683,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "reaches nothing but the addresses this integration sends requests to",
-    "It turns the account off or deletes it with the agent.",
+    "It turns that access off, or takes it away with the agent.",
     "it stops working everywhere",
     "Setup script",
     "Install at Stripe",
@@ -784,7 +789,9 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain(
     "Also runs a program beside Crewlet, which can't read your files or secrets",
   );
-  expect(asked.textContent).toContain("Also makes an account at Stripe for each agent you turn on");
+  expect(asked.textContent).toContain(
+    "Also gives each agent you turn on access of its own at Stripe",
+  );
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
