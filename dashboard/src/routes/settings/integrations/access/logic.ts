@@ -27,6 +27,7 @@ import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
+import { inForm } from "../../wrongForm.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { PERMISSION_LEVEL_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
@@ -460,12 +461,13 @@ export function scopeQuiet(lane: Lane, id: string): string {
 /**
  * Whether `text` may be added as an entry a person typed: the lane takes typed
  * entries and the text has the shape the engine holds entries to
- * (`scope_typed`), so a name typed to search is never stored as an ID.
+ * (`scope_typed`), so a name typed to search is never stored as an ID. A shape
+ * the page can't judge is the save's to refuse.
  */
 export function takesTyped(lane: Lane, text: string): boolean {
   const entry = text.trim();
   if (!lane.scope_open || entry === "") return false;
-  return lane.scope_typed ? new RegExp(lane.scope_typed).test(entry) : true;
+  return inForm(lane.scope_typed, entry) !== false;
 }
 
 /** What a scope picker says in place of itself, and where a person makes an entry to offer. */

@@ -308,7 +308,7 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 		return out, nil
 	}
 	if reach.Shape != nil {
-		out.ScopeTyped = reach.Shape.Pattern.String()
+		out.ScopeTyped, out.ScopeFormat = reach.Shape.InBrowser(), reach.Shape.Says
 	}
 	if answer.Scope == nil {
 		out.ScopeUnlisted = s.Module.Title + " did not say what there is to choose"
