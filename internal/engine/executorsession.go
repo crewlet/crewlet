@@ -236,7 +236,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
-	policy.ShedRead, policy.WorkedForRead = media.shed, media.workedFor
+	policy.ShedRead, policy.WorkedForRead, policy.WordsRead = media.shed, media.workedFor, media.words
 	return policy, nil
 }
 
@@ -286,8 +286,9 @@ type mediaAnswer struct {
 	// sealed box's records (executordomain.BoxArchiveNeeds), and shed a
 	// capture naming the plan files its pack shed
 	// (executordomain.ShedCaptureNeeds), and workedFor an end naming whom its
-	// turn worked for (executordomain.WorkedForEndNeeds), whatever the rest answer.
-	plain, keptOn, boxArchive, shed, workedFor bool
+	// turn worked for (executordomain.WorkedForEndNeeds), and words whose words came
+	// with that (executordomain.WordsEndNeeds), whatever the rest answer.
+	plain, keptOn, boxArchive, shed, workedFor, words bool
 
 	// harness is whether every log reader reads a record of a seat's
 	// harness files (executordomain.HarnessRecordNeeds), which a take of
@@ -380,6 +381,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 		a.boxArchive = readers.Read(executordomain.BoxArchiveNeeds()...)
 		a.shed = readers.Read(executordomain.ShedCaptureNeeds()...)
 		a.workedFor = readers.Read(executordomain.WorkedForEndNeeds()...)
+		a.words = readers.Read(executordomain.WordsEndNeeds()...)
 		a.harness = harness(executordomain.HarnessRecordNeeds(), "a seat's harness files")
 		a.late = harness(executordomain.HarnessLateRecordNeeds(), "harness memory that waited")
 		return a

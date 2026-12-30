@@ -314,8 +314,14 @@ type SessionPolicy struct {
 	// naming its turn's work item and whom it worked for
 	// (executordomain.WorkedForEndNeeds), read in the same pass: until then
 	// an end names neither, a run carried on is told that whom such a turn
-	// worked for is not recorded, and no colleague's meet goes on in its session.
+	// worked for is not recorded, and a colleague's meet in another
+	// conversation does not go on in its session.
 	WorkedForRead bool
+
+	// WordsRead says the same of an end naming whose words from outside the
+	// company came with that work (executordomain.WordsEndNeeds): until then
+	// one that such words came with names nobody.
+	WordsRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
 	// box's records (executordomain.BoxArchiveNeeds), read in the same pass:
@@ -4866,6 +4872,11 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 		WorkKey: end.WorkKey, Minted: minted, Ask: end.Ask, Ending: end.Ending, Served: end.Served, Emails: end.Emails}
 	if c.logReads(ctx, func(p SessionPolicy) bool { return p.WorkedForRead }) {
 		record.WorkItem, record.WorkedFor = end.WorkItem, end.WorkedFor
+	}
+	// WITHOUT THE WORDS IT CAME WITH an end would say that none did, so it names nobody.
+	if w := record.WorkedFor; w != nil && w.WordsOf != "" &&
+		!c.logReads(ctx, func(p SessionPolicy) bool { return p.WordsRead }) {
+		record.WorkedFor = nil
 	}
 	var lastErr error
 	ended := false

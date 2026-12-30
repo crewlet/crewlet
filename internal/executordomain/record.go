@@ -71,9 +71,12 @@ func ShedCaptureNeeds() []string { return []string{fieldShedPlans} }
 func KeptOnEndNeeds() []string { return []string{fieldKeptOn} }
 
 // WorkedForEndNeeds is what an end naming its turn's work item, or whom it worked for,
-// with whose words, needs. Nearly every end names the first two; one that named whom and
-// left the words off would say that none came.
-func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor, fieldWorkedWords} }
+// needs, as nearly every end does.
+func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor} }
+
+// WordsEndNeeds is what one needs that names whose words from outside the company came with
+// that: any other's, and those.
+func WordsEndNeeds() []string { return append(WorkedForEndNeeds(), fieldWorkedWords) }
 
 // HarnessRecordNeeds is what a record of a seat's harness files applied in order may
 // need, all of it, because the seat is every such record's scope: one a node retains

@@ -84,6 +84,8 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 	keptOn := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}
 	workedOn := ending(seat, conversation, turn, "", completed)
 	workedOn.WorkItem, workedOn.WorkedFor = "jira:A-1", everyFieldOf[*executorkeep.WorkedFor](t)
+	wordless, whom := workedOn, *workedOn.WorkedFor
+	whom.WordsOf, wordless.WorkedFor = "", &whom
 	late := everyFieldOf[HarnessFiles](t)
 	harness := late
 	harness.AsOf = time.Time{}
@@ -114,7 +116,9 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		})}},
 		"an end naming the node that kept its box": {KeptOnEndNeeds(), [][]string{part(OpEnd,
 			ending(seat, conversation, turn, "", keptOn), ending(seat, conversation, turn, "", completed))}},
-		"an end naming whom its turn worked for": {WorkedForEndNeeds(), [][]string{part(OpEnd, workedOn,
+		"an end naming whom its turn worked for": {WorkedForEndNeeds(), [][]string{part(OpEnd, wordless,
+			ending(seat, conversation, turn, "", completed))}},
+		"an end naming whose words came with that": {WordsEndNeeds(), [][]string{part(OpEnd, workedOn,
 			ending(seat, conversation, turn, "", completed))}},
 		"a seat's harness files": {HarnessRecordNeeds(), [][]string{
 			whole(HarnessSubject(seat, "claude-code"), OpHarnessApply, harness),
