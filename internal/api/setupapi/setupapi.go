@@ -1405,7 +1405,12 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuse maps a write failure onto this surface's answers.
-func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result) {
+//
+// draft is what an access save was to change, none for any other write: a document refused for
+// one setting of it says which, so that the tab marks that control ([draftFault]).
+func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result,
+	draft ...accessChange) {
+
 	var literal *setup.ErrLiteralInConfig
 	var stale *setup.ErrStaleBase
 	var raced *configapi.RacedError
@@ -1480,6 +1485,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 				"produce, so a field that is fine on its own is still refused " +
 				"when it leaves the company invalid"
 		}
+		maps.Copy(fields, draftFault(invalid.Err, draft))
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, fields)
 	case errors.As(err, &patchErr):
 		// validation_error, not invalid_patch: the caller submitted values and

@@ -447,7 +447,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	if check {
 		checked, checkErr := s.config.CheckSeats(r.Context(), req)
 		if checkErr != nil {
-			s.refuse(w, r, checkErr, setup.Result{})
+			s.refuse(w, r, checkErr, setup.Result{}, changed...)
 			return
 		}
 		httpjson.Write(w, http.StatusOK, accessCheck{PlanAnswer: plan,
@@ -456,7 +456,7 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	applied, err := s.config.ApplySeats(r.Context(), req)
 	if err != nil {
-		s.refuse(w, r, err, setup.Result{})
+		s.refuse(w, r, err, setup.Result{}, changed...)
 		return
 	}
 	// HANDLES AND LANES, NEVER VALUES: a seat's access is not a secret, and
@@ -948,6 +948,40 @@ func refusalFields(r seataccess.OfferRefusal) httpjson.Detail {
 		out["offered"] = r.Offered
 	}
 	return out
+}
+
+// draftFault is the one control of a draft's that a refused document is about, as the
+// `seat`, `lane` and `field` that a [seataccess.OfferRefusal] names it with, so that the tab
+// marks it: what a person typed and the document can't hold (a project's short name).
+//
+// NONE WHERE A PROBLEM IS ABOUT ANYTHING ELSE (a second control, a setting the draft left as
+// it was, the company): beside one control the words would blame it for all of them.
+func draftFault(refused error, draft []accessChange) httpjson.Detail {
+	type control struct {
+		seat  string
+		lane  seataccess.Lane
+		field seataccess.RefusalField
+	}
+	var at control
+	for i, p := range config.Problems(refused) {
+		here := control{seat: p.Seat}
+		if block := slices.Index(p.Segments, any("integrations")); block >= 0 && len(p.Segments) > block+2 {
+			lane, _ := p.Segments[block+1].(string)
+			key, _ := p.Segments[block+2].(string)
+			here.lane = seataccess.Lane(lane)
+			here.field = seataccess.FieldAt(here.lane, key)
+		}
+		if here.field == "" || (i > 0 && here != at) || !slices.ContainsFunc(draft, func(c accessChange) bool {
+			return c.handle == here.seat && c.lane == here.lane
+		}) {
+			return nil
+		}
+		at = here
+	}
+	if at.field == "" {
+		return nil
+	}
+	return httpjson.Detail{"seat": at.seat, "lane": string(at.lane), "field": string(at.field)}
 }
 
 // laneSpec is what company's lane can hold, as its vendor says; empty for one that

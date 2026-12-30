@@ -543,13 +543,15 @@ export interface AccessPlanAnswer {
   reviews?: AccessSeatReview[];
 }
 
-/** The control of one seat's lane an `access_not_offered` refusal is about. */
+/** The control of one seat's lane that a refusal is about. */
 export type AccessRefusalField = "level" | "permissions" | "scope" | "grants";
 
 /**
  * An `access_not_offered` refusal's body, beside the envelope's `error` and
  * `message`: the first seat whose draft asks for what the vendor does not
- * offer, on which lane and control, and why.
+ * offer, on which lane and control, and why. A save's `validation_error` names
+ * a `seat`, `lane` and `field` too, where one control of the draft is all that
+ * the document can't hold.
  */
 export interface AccessRefusal {
   seat: string;

@@ -3356,6 +3356,7 @@ A draft names each seat by handle and each lane by its key; a seat or lane it le
 - The revision records the caller as its author and a history line naming what changed (`agents' access on acme_tracker: turn on QA Engineer`), with an optional `summary` after it.
 - The answer is the tab, as `GET` answers it, with `syncing` while the sync runs. Where the tab cannot be read again just after a save landed, the answer is the tab as read before the save, at the revision the save wrote, with the saved settings and the steps they take in place, not an error.
 - A seat removed from the document between the tab's read and the save is `404 no_such_seat`, and nothing is written.
+- A setting the document can't hold (a project's short name where its whole path is needed) is `400 validation_error` with the [`problems`](#refusals-carry-located-problems) of any refused document. Where every one of them is about one control of one agent the draft changes, `seat`, `lane` and `field` name it too, as `access_not_offered` does, and the tab marks it.
 - A save made while a sync runs is not refused: it lands, and a sync follows.
 - `?dry_run=true` answers the plan, `step_up` and the `warnings` the revision would introduce, and stores nothing (see [Dry runs](#dry-runs)).
 

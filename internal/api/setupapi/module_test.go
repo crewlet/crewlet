@@ -1294,6 +1294,53 @@ func TestAnAgentHasTheLevelScopeAndGrantsAModulesProgramLists(t *testing.T) {
 	}
 }
 
+// A SETTING THE DOCUMENT CAN'T HOLD IS SAID AT ITS CONTROL, as one the vendor does not offer
+// is: the refused save, and its check, name the agent, the lane and the field beside the
+// document's own problems. Two agents' settings are no one control's, and one the draft left as
+// it was is none of its.
+//
+// Mutation: name the first problem's control whatever the others are about, or one the draft
+// does not change, and a row goes red.
+func TestADocumentRefusedForOneControlNamesIt(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/robots/access"
+	long := strings.Repeat("a", 300)
+	on := func(handle, scope string) string {
+		return `"` + handle + `": {"robots": {"enabled": true, "level": "build", "scope": ["` + scope + `"]}}`
+	}
+	for name, c := range map[string]struct {
+		stored, draft string
+		problems      int
+		at            map[string]any
+	}{
+		"one agent's scope": {robotsCompany, on("sre-lead", long), 1,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two entries of it": {robotsCompany, on("sre-lead", long+`", "b`+long), 2,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two agents' scopes": {robotsCompany, on("sre-lead", long) + ", " + on("cto", long), 2, map[string]any{}},
+		"one the draft leaves": {strings.Replace(robotsCompany, `"level": "build"`, `"level": "build", "scope": ["`+long+`"]`, 1),
+			on("cto", "shop"), 1, map[string]any{}},
+	} {
+		s := newSurface(t)
+		s.access.options = []seataccess.Options{{Lane: robots, Live: true, Levelled: true, Scoped: true,
+			Levels: []seataccess.Level{{ID: "build", Name: "Build"}}}}
+		s.seedDocument(t, c.stored)
+		for _, query := range []string{"", "?dry_run=true"} {
+			res := s.do(t, http.MethodPut, route+query, `{"seats": {`+c.draft+`}}`, nil)
+			body := decode(t, res)
+			problems, _ := body["problems"].([]any)
+			if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeValidationError) || len(problems) != c.problems {
+				t.Fatalf("%s%s answered %d: %.400s", name, query, res.Code, res.Body)
+			}
+			for _, part := range []string{"seat", "lane", "field"} {
+				if body[part] != c.at[part] {
+					t.Errorf("%s%s names the %s %v, want %v", name, query, part, body[part], c.at[part])
+				}
+			}
+		}
+	}
+}
+
 // refusedAt is a save of the Agents tab at route that is refused for its field, saying
 // says, and moves nothing.
 func refusedAt(t *testing.T, s *surface, route, draft, field, says string) {
