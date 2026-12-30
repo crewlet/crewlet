@@ -2,6 +2,7 @@ package logging
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 )
@@ -39,6 +40,19 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 func RequestIDFrom(ctx context.Context) string {
 	id, _ := ctx.Value(requestKey{}).(string)
 	return id
+}
+
+// UnreadLevel is the level at which a read that failed is logged, made for whoever ctx is of:
+// WARN, since a node that can't read its stores is one an operator should hear about, but
+// DEBUG where whoever asked has gone, whose leaving ended the read and says nothing of the
+// store. A browser gives up the reads it has under way with every page that is left.
+//
+// FOR A READ ALONE: a write that ended because its caller left is one that somebody lost.
+func UnreadLevel(ctx context.Context) slog.Level {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }
 
 // ValidRequestID reports whether id is one token of 1 to 128 bytes of letters,

@@ -967,7 +967,7 @@ func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
 //
 // Mutations: say of the form what a module without a required reach has it say; have
 // [configWriter.CheckSeat] take every seat; set aside before the writer runs; answer the
-// problem's Message.
+// problem's Message; speak of the document beside it.
 func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
 	t.Parallel()
 	const token, past = "MODULE_ROBOTS__TOKEN__CTO", "MODULE_ROBOTS__RETIRED__CTO"
@@ -994,7 +994,7 @@ func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
 	res := save()
 	body := decode(t, res)
 	if want := "Choose at least one project for CTO at Acme Robots first: an agent turned on with none can reach nothing there."; res.Code != http.StatusBadRequest ||
-		body["error"] != "validation_error" || body["detail"] != want || body["wrote_secrets"] != nil {
+		body["error"] != "validation_error" || body["detail"] != want || body["hint"] != nil || body["wrote_secrets"] != nil {
 		t.Errorf("the save answered %d: %s", res.Code, res.Body)
 	}
 	if held, _ := s.vault.get(token); held != "pat-1" {

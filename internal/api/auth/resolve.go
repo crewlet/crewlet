@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // HOW A TIER A TOKEN BECOMES A PRINCIPAL. A Tier A token is the DEPLOYMENT's
@@ -131,7 +132,7 @@ func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
 	}
 	row, err := g.bindings.Directory.BoundSeat(ctx, p.Login)
 	if err != nil {
-		log.Log(ctx, UnreadLevel(ctx), "api_token_binding_unavailable",
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_token_binding_unavailable",
 			"login", p.Login, "error", err)
 		return iam.Principal{}, iam.Unknown, nil
 	}
@@ -143,7 +144,7 @@ func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
 	binding := session.ResolveSeat(ctx, g.bindings.Chart, row)
 	switch binding.Answer() {
 	case session.AnswerUnavailable:
-		log.Log(ctx, UnreadLevel(ctx), "api_token_seat_unavailable",
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_token_seat_unavailable",
 			"login", p.Login, "seat", row.Seat,
 			"detail", binding.Detail, "error", errText(binding.Err))
 		return iam.Principal{}, iam.Unknown, nil

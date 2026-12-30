@@ -85,19 +85,26 @@ type Paced interface {
 	DueBy(now time.Time) time.Time
 }
 
-// nextAttempt is when a surface is due again: its cadence's wait, or sooner
-// where its reconciler names a lapse before that ([Paced]), never in the past.
+// nextAttempt is when a surface is due again, sooner where its reconciler names a
+// lapse before its cadence's wait is over ([Paced]).
 func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
-	next := now.Add(wait)
 	if paced, ok := r.(Paced); ok {
-		if due := paced.DueBy(now); !due.IsZero() && due.Before(next) {
-			next = due
-			if next.Before(now) {
-				next = now
-			}
-		}
+		return DueAt(now, wait, paced.DueBy(now))
 	}
-	return next
+	return now.Add(wait)
+}
+
+// DueAt is when a surface is due again: after wait, or at lapse where that is sooner,
+// never in the past. The zero lapse is nothing that lapses.
+func DueAt(now time.Time, wait time.Duration, lapse time.Time) time.Time {
+	next := now.Add(wait)
+	switch {
+	case lapse.IsZero() || lapse.After(next):
+		return next
+	case lapse.Before(now):
+		return now
+	}
+	return lapse
 }
 
 // ErrNotConfigured reports a surface whose block has left the company.
@@ -1013,7 +1020,7 @@ func (w *Worker) tearDown(
 
 	log.WarnContext(ctx, "integration_teardown_failed",
 		"integration", kind.String(), "attempts", state.Attempts, "error", err)
-	state.NextAttemptAt = now.Add(w.spread(w.scheduleNow().Next(state.Report, state.Attempts)))
+	state.Again(now.Add(w.spread(w.scheduleNow().Next(state.Report, state.Attempts))))
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := w.store.RecordPass(ctx, state); err != nil {
 		// The third-party app work that DID land is durable; what is lost is
@@ -1095,7 +1102,7 @@ func (w *Worker) reconcile(
 			"integration", kind.String(), "attempts", state.Attempts, "error", err)
 	}
 
-	state.NextAttemptAt = nextAttempt(reg.Reconciler, now, w.spread(w.scheduleNow().Next(state.Report, state.Attempts)))
+	state.Again(nextAttempt(reg.Reconciler, now, w.spread(w.scheduleNow().Next(state.Report, state.Attempts))))
 
 	if err := w.store.RecordPass(ctx, state); err != nil {
 		// The pass still happened, and its work at the third-party app is durable.

@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -467,15 +468,16 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.startSync(r.Context(), AccessSync{Kind: kind, Revision: applied.RevisionID, By: attributionOf(r),
 		Handles: changedHandles(changed), AfterSave: true})
-	s.writeSaved(w, r, current, changed, applied.RevisionID)
+	s.writeSaved(w, r, current, changed, plan, applied.RevisionID)
 }
 
 // writeSaved answers a save that landed: the tab read again at the revision it
 // wrote, or, where that read fails, the tab as it was read before the save with
-// the saved settings in place, marked as syncing. NEVER A FAILURE: the revision
-// is the company's now, and an error here would have the person save again.
+// the saved settings and their steps (plan's) in place, marked as syncing. NEVER
+// A FAILURE: the revision is the company's now, and an error here would have the
+// person save again.
 func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
-	before seataccess.Answer, changed []accessChange, revision string) {
+	before seataccess.Answer, changed []accessChange, plan seataccess.PlanAnswer, revision string) {
 
 	fc, err := s.readCompany(r.Context())
 	if err == nil {
@@ -502,6 +504,11 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 			}
 			la := lanes[c.lane]
 			la.Desired, la.Plan = c.after, []seataccess.Step{}
+			for _, p := range plan.Plans {
+				if p.Handle == c.handle && p.Lane == c.lane {
+					la.Plan = p.Steps // Nothing of it is at the app yet.
+				}
+			}
 			lanes[c.lane] = la
 		}
 		saved.Seats[i].Lanes = lanes
@@ -564,7 +571,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	seat, found := seatOf(current, handle)
 	if !found {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-			"detail": "no agent seat " + handle + " on " + string(kind),
+			"detail": noAgent(q.Company, kind, handle),
 		})
 		return
 	}
@@ -649,7 +656,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	}
 	if seat.Departed || !held.Observed.Exists {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": "the vendor shows no account for " + seat.Handle + " on " + string(lane) +
+			"detail": seataccess.LaneNameIn(q.Company, lane) + " shows no account of " + cmp.Or(seat.Name, seat.Handle) +
 				", so there is no setting of its to keep",
 		})
 		return
@@ -686,7 +693,8 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 	// the tab and the integration's status read the kept setting.
 	s.startSync(r.Context(), AccessSync{Kind: q.Kind, Revision: applied.RevisionID, By: attributionOf(r),
 		Handles: []string{seat.Handle}, AfterSave: true})
-	s.writeSaved(w, r, current, []accessChange{change}, applied.RevisionID)
+	// WITH NO STEPS, since the vendor is at what was kept.
+	s.writeSaved(w, r, current, []accessChange{change}, seataccess.PlanAnswer{}, applied.RevisionID)
 }
 
 // offerOf is what lane offers on an access answer: an offer nobody read where
@@ -791,7 +799,7 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 		seat, found := seatOf(current, handle)
 		if !found || seat.Departed {
 			httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-				"detail": "no agent seat " + handle + " to set " + string(kind) + " access for",
+				"detail": noAgent(company, kind, handle),
 				"hint":   "a person's seat holds no agent account, and a seat that left the company is only removed",
 			})
 			return false
@@ -829,6 +837,11 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 		}
 	}
 	return true
+}
+
+// noAgent is that the company has no agent of this handle at an integration.
+func noAgent(company *config.Company, kind integration.Kind, handle string) string {
+	return "the company has no agent " + handle + " at " + seataccess.KindNameIn(company, kind)
 }
 
 // notOffered is why want is not something o offers on company's lane, called

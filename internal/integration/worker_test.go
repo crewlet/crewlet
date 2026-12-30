@@ -235,6 +235,26 @@ func TestAChangedConfigurationMakesEverySurfaceDue(t *testing.T) {
 	}
 }
 
+// WHOEVER SAVES WHILE THE APP IS AWAY MAKES NOBODY WAIT LONGER: each save has every surface
+// looked at, and those looks are no tries of the loop's own ([State.paced]).
+//
+// Mutation: set the next try to the wait's end whatever stood.
+func TestASaveWhileTheAppIsAwayLengthensNoWait(t *testing.T) {
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	store := newStore(State{Kind: KindSSH, Report: Report{Phase: PhaseActivating, Actor: ActorEngine},
+		Attempts: 3, NextAttemptAt: now.Add(90 * time.Second)})
+	r := &fakeReconciler{kind: KindSSH, err: errors.New("dial tcp: connection refused")}
+	w := at(t, now, store, nil, Registration{Reconciler: r})
+	for range 3 {
+		w.MarkStale()
+		w.Tick(context.Background())
+	}
+	got := store.get(t, KindSSH)
+	if r.count() != 3 || got.Attempts != 3 || !got.NextAttemptAt.Equal(now.Add(90*time.Second)) {
+		t.Errorf("after %d looks it counts %d tries, and the next is at %s", r.count(), got.Attempts, got.NextAttemptAt)
+	}
+}
+
 // THE SINGLETON'S POINT. A coordination store that could not say whether this
 // node holds the duty must not be read as "it is mine". Two nodes reconciling
 // one surface both see a seat with no account and both create one, and the
