@@ -61,8 +61,8 @@ func fromIntegration(kind integration.Kind, name string, f integration.Finding, 
 		case out.Fix.URL == "":
 			// A REMEDY IS WORDED FOR THE INTEGRATION'S OWN PAGE ("paste it here"), and
 			// with no address there is no press that leads there.
-			out.Fix.Sentence = strings.TrimRight(out.Fix.Sentence, ".") + ". Its page is under Settings, Integrations, " +
-				name + "."
+			out.Fix.Sentence = strings.TrimRight(out.Fix.Sentence, ".") + ". Its page is " +
+				seataccess.ConnectionPlace(name) + "."
 		}
 	}
 	out.WordsCut = cut && f.Title == "" && f.Detail == "" && f.Remedy == "" && f.ActionURL == ""
