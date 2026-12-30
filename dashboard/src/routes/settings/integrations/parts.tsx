@@ -23,7 +23,9 @@ import {
 } from "@crewlethq/ui";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
-import type { SetupRequirement } from "~/contract/setup.ts";
+import type { SetupRequirement, SetupToolState } from "~/contract/setup.ts";
+import { useRest } from "~/lib/useRest.ts";
+import { rest } from "~/protocol/index.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { FixAtVendor, WordForWord } from "../VerdictResult.tsx";
@@ -470,6 +472,15 @@ export function useDisconnect(model: Model | null) {
   return { disconnect, node };
 }
 
+/** How many servers SSH lists, once read, for the question about taking them away. */
+function useServersListed(ssh: boolean): number | undefined {
+  const state = useRest(
+    ssh ? "/setup/integrations/ssh" : null,
+    async (signal) => (await rest.get("/setup/integrations/ssh", signal)) as SetupToolState | null,
+  );
+  return state.data?.ssh?.hosts.length;
+}
+
 /** The dialog over one plan, with the jobs the company has given the app read as it opens. */
 function Disconnecting({
   plan,
@@ -489,6 +500,7 @@ function Disconnecting({
       keys={plan.keys}
       jobs={useJobsHeldBy(plan.kinds)}
       module={plan.module}
+      servers={useServersListed(plan.kinds.includes("ssh"))}
       // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it.
       accounts={useAccountsThere(plan.module?.agents === "made" ? plan.kinds[0] : undefined)}
       onClose={onClose}

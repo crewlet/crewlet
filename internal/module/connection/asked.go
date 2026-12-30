@@ -281,7 +281,7 @@ func (c *Connection) triedAs(agent string, seen *ask.Seen, err error, value func
 		return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
 	}
 	has := seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}
-	if no, other := c.other(has, c.agents()[agent].want); other {
+	if no, other := c.other(agent, has); other {
 		return no, nil
 	}
 	details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
@@ -333,22 +333,4 @@ func (c *Connection) keyPage(agent string, read Lookup) string {
 		}
 	}
 	return page
-}
-
-// other refuses an account that may do something else at the vendor than its agent is to
-// have there.
-func (c *Connection) other(has, want seataccess.Desired) (setup.Verdict, bool) {
-	v := vendor{c}
-	var said string
-	switch {
-	case v.hasLevels() && has.Level == "":
-		said = "Its account has no level that Crewlet knows, and you chose " + v.levelNamed(want.Level) + "."
-	case v.hasLevels() && !want.SameLevel(has):
-		said = "Its account has the level " + v.levelNamed(has.Level) + ", and you chose " + v.levelNamed(want.Level) + "."
-	case c.Module.Reach() != nil && !want.SameScope(has), c.Module.Grantable() != nil && !seataccess.SameGrants(want.Grants, has.Grants):
-		said = "Its account may do something else than you chose here."
-	default:
-		return setup.Verdict{}, false
-	}
-	return setup.Refused(said, setup.Warning{Action: "Change that at " + c.Module.Title + ", or choose here what it has there."}), true
 }

@@ -30,6 +30,8 @@ export interface Offer {
   publisher?: string;
   /** What comes with it, which people look for by its own name. */
   products?: readonly { title: string; summary: string; category: string }[];
+  /** Found by its own words alone ([searched]). */
+  apart?: boolean;
   status?: CatalogTileStatus | undefined;
 }
 

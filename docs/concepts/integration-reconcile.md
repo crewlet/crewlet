@@ -19,6 +19,7 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 | `ingress_blocked` | Deliveries cannot reach this engine, and it will not fix itself. A `project` of a unit or an agent that the company's tracker does not show is one, on [a tracker from a module](../getting-started/configuration.md#tracker) whose program says which projects there are: work there reaches nobody. So is a page space that the settings name and [a module's wiki](../getting-started/configuration.md#knowledge) lacks. |
 | `ingress_pending` | The delivery path is not established yet; the next pass tries again. |
 | `identity_failed` | A seat's account could not be created or its credential was refused, or a lane's access names more scope entries and grants than its record in the fleet's ledger holds (256 KiB: some 700 entries of 60 bytes on a lane whose vendor names them apart from their ids, 1,400 where it does not): that lane takes no step until its scope or grants are narrowed, while the seat's other lanes, and a lane being turned off, are synced. The record keeps each sentence and name a vendor or a step writes cut to a kilobyte. |
+| `identity_pending` | A pass could not look at a seat's account or bring it in line, for a fault that nobody was asked to put right; the next pass tries again. |
 | `unknown_tier` | The company document names something the app does not have. |
 | `grant_short` | A seat holds less access than its role asks for. |
 | `deliveries_missed` | Events the app may not have sent this engine: it stopped calling the webhook, or switched the app's events off, while the engine could not take them. What an installed module's program or its file says of the app are the cases ([webhook catch-up](webhook-catch-up.md)). Actor: the **admin**, at the app. |
@@ -253,6 +254,8 @@ There is no `disconnected` phase:
 - An integration nobody has connected is a company document with no block, so there is no row and no phase. The screen shows **no status badge**, only a Connect button.
 
 `unreached` is true where the last pass failed because the app gave no answer: an address that doesn't resolve, a refused connection, or a timeout. The app refused nothing and nobody has anything to do, so the label is **Can't be reached** until a pass gets an answer. The fact is the engine's own, never read out of `last_error`. An answer that says no, a `5xx` included, is not silence.
+
+**An app that is away for an agent's account is away for the integration.** A pass that gets no answer, or a `5xx`, as it looks at an agent's account or changes it ends on that fault, said once in `last_problem` ("Acme Desk answered with an error of its own (503).") however many agents there are. An agent it could not look at keeps what was last known of it. Where another finding waits on a person, that stays what the integration reports, and the app's trouble stands beside it as an `identity_pending` of the engine's.
 
 `disconnecting` sorts **first**, so it wins a tool row's tag over every other surface: disconnect asks the app to remove what the engine registered before the block leaves the document, so a surface sits in it as long as that takes and reports a failure.
 

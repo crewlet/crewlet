@@ -96,19 +96,21 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet signs a certificate for each agent's session that names the agent and its turn, so each server's log says which agent ran each command.",
     byHand: [
       {
-        text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
+        text: "Save to create Crewlet's certificate authority, or to keep the one it has, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
     ],
   },
 };
 
 /** Where a tool stands, in the few words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "leaving" | "away" | "ready";
+export type Bucket =
+  "available" | "attention" | "working" | "retrying" | "leaving" | "away" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
+  retrying: { label: "Trying again", tone: "info" },
   leaving: { label: "Disconnecting", tone: "info" },
   away: { label: "Can't be reached", tone: "info" },
   ready: { label: "Connected", tone: "success" },
@@ -368,6 +370,7 @@ const KIND_WORDS: Record<string, string> = {
   ingress_blocked: "Deliveries cannot reach this engine",
   ingress_pending: "Deliveries are being set up",
   identity_failed: "An agent's account could not be made",
+  identity_pending: "An agent's account is not in line yet",
   grant_short: "An agent has less access than it needs",
 };
 
@@ -543,11 +546,12 @@ function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucke
   if (issues.some((i) => i.owner === "you")) return "attention";
   // NOTHING IS BEING SET UP while the app gives no answer: Crewlet asks again.
   if (present.some(({ row }) => row.reconcile?.unreached)) return "away";
+  if (!state.busy && state.tone !== "warning") return "ready";
   // WITH NO ISSUE this is the engine saying that a person has to act and not for what: it
   // still asks for one, and the sidebar counts it.
-  if (state.busy || state.tone === "warning")
-    return issues.length > 0 || state.busy ? "working" : "attention";
-  return "ready";
+  if (issues.length === 0 && !state.busy) return "attention";
+  // SET UP ONCE, what Crewlet is at now is no setup.
+  return present.some(({ row }) => row.reconcile?.settled_at) ? "retrying" : "working";
 }
 
 function seatRowsOf(

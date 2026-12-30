@@ -32,6 +32,11 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// saidWithin is how long a case waits for a node to say what keeps it from adopting. The
+// node asks every log first and may take [statelog.WeighBudget] over that; the rest is for
+// the pass that asks, on a loaded machine.
+const saidWithin = statelog.WeighBudget + 20*time.Second
+
 // A NODE WHOSE ROWS HOLD WHAT ONE LOG LOST KEEPS THEM WHEN A PEER RE-ANCHORS
 // ANOTHER LOG.
 //
@@ -142,7 +147,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 			t.Logf("B last said %+v (%v) of why it adopts nothing; A re-anchored %v", halt, stands, reanchored)
 		}
 	}()
-	waitUntil(t, 20*time.Second, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
+	waitUntil(t, saidWithin, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
 		func() bool {
 			halt, stands = on.Halted(time.Now())
 			return stands && halt.Cause == statelog.StopUndecided &&
@@ -289,7 +294,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what only B held, and nobody decided that", got, last)
 	}
 	b.publishPositions(t.Context())
-	waitUntil(t, 20*time.Second, "B to say what keeps it from adopting", func() bool {
+	waitUntil(t, saidWithin, "B to say what keeps it from adopting", func() bool {
 		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
 	})

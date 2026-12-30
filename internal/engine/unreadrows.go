@@ -90,6 +90,7 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	if err != nil {
 		return registerRows{}, err
 	}
+	unread = s.stillCounted(ctx, unread)
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
 	out, known := registerRows{read: rows, unread: unread}, make(map[string]coord.NodePositions, len(rows))
@@ -121,10 +122,31 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	for _, node := range was {
 		if node != s.nodeID && !slices.Contains(unread, node) {
 			log.InfoContext(ctx, "statelog_peer_row_readable", "node", s.nodeID, "peer", node,
-				"detail", node+"'s row in the positions register can be read again, or is gone")
+				"detail", node+"'s row in the positions register can be read again, or is gone, or its node was removed")
 		}
 	}
 	return out, nil
+}
+
+// stillCounted is unread without each node whose removal is over, WHICH ENDS ALL THAT IS KEPT OF ITS ROW. The row stays, since nothing but a
+// restore of the register takes one out, but every log has let go of its node, and nobody is going to write it again. One that was written
+// since is a node that runs ([coord.NodeRemoval.Gone]). WHILE A REMOVAL CAN'T BE READ each stays among them: this node goes on as it did
+// beside that row. It costs one listing, and only beside such a row.
+func (s *stateLog) stillCounted(ctx context.Context, unread []string) []string {
+	if !slices.ContainsFunc(unread, func(node string) bool { return node != s.nodeID }) {
+		return unread
+	}
+	records, err := s.fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true, Removals: true})
+	if err != nil {
+		return unread
+	}
+	over := map[string]bool{}
+	for _, row := range records.Unread {
+		over[row.NodeID] = row.NodeID != s.nodeID && slices.ContainsFunc(records.Removals, func(is coord.NodeRemoval) bool {
+			return is.Node == row.NodeID && is.Gone(row.StoredAt)
+		})
+	}
+	return slices.DeleteFunc(unread, func(node string) bool { return over[node] })
 }
 
 // lastRow is node's row as this node last read it, or else as far as it keeps it. Under rowsRead.

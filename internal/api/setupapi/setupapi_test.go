@@ -105,6 +105,23 @@ type vault struct {
 	// replaced is what the next Set of a name stores in place of its value:
 	// another writer's value winning the store.
 	replaced map[string]string
+	// unread is what Resolve answers: a store that could not be asked, or a
+	// row no key opens.
+	unread error
+}
+
+// Resolve reads one sealed value, as the fleet store's does.
+func (v *vault) Resolve(_ context.Context, name string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unread != nil {
+		return "", v.unread
+	}
+	value, ok := v.values[name]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", secrets.ErrNotFound, name)
+	}
+	return value, nil
 }
 
 // override makes the next Set of name store value instead.
@@ -2140,6 +2157,8 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	}{
 		"out of reach": {&integration.Plain{Says: away, Err: errors.New("dial tcp"), Unreached: true}, http.StatusBadGateway,
 			httpjson.CodeVendorUnreached, away + " Try again."},
+		"in trouble": {&integration.Plain{Says: "Desk answered with an error of its own (503).", Err: errors.New("503"), Failing: true},
+			http.StatusBadGateway, httpjson.CodeVendorUnreached, "Desk answered with an error of its own (503). Try again."},
 		"not ready": {&integration.Plain{Says: "Desk is still getting ready.", Err: &host.RunError{Reason: host.NotReady}}, http.StatusServiceUnavailable,
 			httpjson.CodeModuleNotReady, nil},
 		"the engine's own": {errors.New("the ledger is closed"), http.StatusInternalServerError, httpjson.CodePassFailed, nil},

@@ -36,6 +36,7 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 		{"SetupModule", reflect.TypeFor[setupapi.ModuleState](), nil},
 		{"SetupKept", reflect.TypeFor[connection.Kept](), nil},
 		{"SetupSeatModule", reflect.TypeFor[setupapi.AgentState](), nil},
+		{"SetupTurnsOn", reflect.TypeFor[connection.TurnsOn](), nil},
 		{"SetupSeatState", reflect.TypeFor[setupapi.SeatState](), nil},
 		{"SetupSSHServers", reflect.TypeFor[setupapi.SSHServers](), nil},
 		{"SetupSSHServer", reflect.TypeFor[setupapi.SSHServer](), nil},
