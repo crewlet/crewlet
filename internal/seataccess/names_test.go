@@ -163,6 +163,29 @@ func TestAChangeAtTheVendorIsNamedOnceItIsSilent(t *testing.T) {
 	}
 }
 
+// WHAT AN AGENT THAT IS TURNED OFF HAS AT THE VENDOR KEEPS ITS NAME, though its sync reads no
+// offer: nothing is chosen for one that is off.
+//
+// Mutation: name what is shown by the offer this sync read alone, and the level is an id again.
+func TestTurningAnAgentOffKeepsTheNamesOfWhatItHas(t *testing.T) {
+	t.Parallel()
+	h := named()
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "r7", Scope: []string{"p1"}}), nil)
+	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Level[robots] = "r8" }); err != nil {
+		t.Fatal(err)
+	}
+	h.v.Refuse[seataccess.OpLevel] = &seataccess.Refusal{Said: "not today", Actor: seataccess.ByYou}
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "r7", Scope: []string{"p1"}}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: no(), Level: "r7", Scope: []string{"p1"}}), nil)
+	lane := h.record(t).Lanes[robots]
+	if lane.Observed.Enabled || lane.Observed.Level != "r8" {
+		t.Fatalf("turned off, it has %+v at the vendor, want an account that is off at r8", lane.Observed)
+	}
+	if got := h.known(t).LevelName("r8"); got != "Reader" {
+		t.Errorf("its level there reads %q", got)
+	}
+}
+
 // narrow is a ledger with no room for what a record names beside the grant.
 type narrow struct{ *seataccesstest.Ledger }
 
