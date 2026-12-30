@@ -864,7 +864,8 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			for _, level := range o.Levels {
 				offered = append(offered, level.ID+" ("+level.Name+")")
 			}
-			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %q is not one the vendor lists", o.LevelName(want.Level)))
+			r := refuse(seataccess.FieldLevel, fmt.Sprintf("level %s is not one the vendor lists",
+				seataccess.SaidName(o.LevelName(want.Level))))
 			r.Offered = offered
 			return r
 		}
@@ -901,8 +902,8 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 		// entry against the vendor instead of a refusal on a guess.
 		for _, entry := range want.Scope {
 			if !o.Reaches(entry) {
-				r := refuse(seataccess.FieldScope, fmt.Sprintf("%q is outside what the "+
-					"company's connection reaches", o.ScopeName(entry)))
+				r := refuse(seataccess.FieldScope, fmt.Sprintf("%s is outside what the "+
+					"company's connection reaches", seataccess.SaidName(o.ScopeName(entry))))
 				r.Offered = o.Scope
 				return r
 			}

@@ -124,11 +124,7 @@ func integrationLine(in Integration, name string, how asking) string {
 	}
 	var parts []string
 	if in.Level != "" {
-		level := nameOr(in.LevelName, in.Level) + "."
-		if in.LevelNote != "" {
-			level += " " + in.LevelNote
-		}
-		parts = append(parts, level)
+		parts = append(parts, in.levelSaid()+"."+in.noteSaid(name))
 	}
 	if len(in.PermissionNames) > 0 || len(in.Permissions) > 0 {
 		parts = append(parts, permissionWords(in, name)...)
@@ -151,6 +147,27 @@ func integrationLine(in Integration, name string, how asking) string {
 		parts = append(parts, commandsSentence(hc))
 	}
 	return head + ": " + strings.Join(parts, " ")
+}
+
+// levelSaid is the lane's level as a line says it. A NAME THE VENDOR'S SIDE CHOSE IS
+// QUOTED, since whoever may name a role there writes into every line that says it.
+func (in Integration) levelSaid() string {
+	if in.LevelFixed {
+		return nameOr(in.LevelName, in.Level)
+	}
+	return seataccess.SaidLevel(in.Level, in.LevelName)
+}
+
+// noteSaid is what the level means, ready to follow the line that names it, and ""
+// where nothing says. The vendor's own sentence is told as the vendor's, called name.
+func (in Integration) noteSaid(name string) string {
+	switch {
+	case in.LevelNote == "":
+		return ""
+	case in.LevelFixed:
+		return " " + in.LevelNote
+	}
+	return " " + name + " says of it: " + seataccess.SaidName(in.LevelNote) + "."
 }
 
 // grantSentence is where a lane's level, permissions and scope are decided (the

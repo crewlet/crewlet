@@ -113,7 +113,7 @@ func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
 // the names of its scope entries the vendor names apart from their ids.
 type GrantWords struct {
 	Level      *Level            `json:"level,omitempty"`
-	ScopeNames map[string]string `json:"scope_names,omitempty"`
+	ScopeNames map[string]string `json:"scope_names,omitempty" untrusted:"name"`
 }
 
 // GrantWordsOf is d's words in offer, nil where offer names neither its level
