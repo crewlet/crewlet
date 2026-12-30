@@ -22,6 +22,8 @@ type reader struct {
 	page  int // bytes
 	tags  int // tags and texts between them
 	steps int // comparisons of an element with a rule of a style sheet
+	work  int // of its documents ([maxWork]),
+	room  int // and the bytes of text that the copy may have of them
 
 	files []File
 	about []string // what the copy says about each
@@ -39,14 +41,15 @@ type reader struct {
 func newReader() *reader {
 	return &reader{
 		signs: map[SignKind]*Sign{}, places: map[string]int{},
-		page: maxPage, tags: maxTags, steps: maxSteps,
+		page: maxPage, tags: maxTags, steps: maxSteps, work: maxWork, room: MaxText,
 	}
 }
 
 // Read takes a message apart: message is what came over SMTP, its lines ended by CRLF. It
 // always returns, whatever stands in it, and what it returns passes [Message.Validate].
-func Read(message []byte) Message {
-	r := newReader()
+func Read(message []byte) Message { return newReader().read(message) }
+
+func (r *reader) read(message []byte) Message {
 	p := r.message(message, 0)
 	if r.broken != "" {
 		return Message{Broken: r.broken}

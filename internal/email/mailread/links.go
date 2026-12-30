@@ -249,42 +249,60 @@ type link struct {
 
 // linkOf is where the address in an attribute of e leads.
 func (w *walk) linkOf(e *start, attribute string) *link {
-	if e.leads != nil {
-		return e.leads
+	if e.leads == nil {
+		address, _ := e.get(attribute)
+		e.leads = w.r.linkTo(targetOf(w.page.base, address))
 	}
-	address, _ := e.get(attribute)
-	to := targetOf(w.page.base, address)
+	return e.leads
+}
+
+// linkTo notes where a link of the message leads.
+func (r *reader) linkTo(to target) *link {
 	l := &link{place: -1, host: to.host, site: site(to.host)}
-	e.leads = l
 	if to.address == "" {
 		return l
 	}
-	address, _ = cleaned(to.address)
+	address, _ := cleaned(to.address)
 	// Of both one byte more is kept than is used, by which it shows that something is
 	// missing: of the words of a link a line's length, and in the copy an address of maxLink.
 	l.bare = strings.Clone(textcut.Bytes(bare(address), maxLine+1))
 	address = strings.Clone(textcut.Bytes(strings.ReplaceAll(address, " ", "%20"), maxLink+1))
 	if name, err := idna.Punycode.ToUnicode(l.host); err == nil && isMixed(name) {
-		l.mixed = w.r.name(name, maxExample)
+		l.mixed = r.name(name, maxExample)
 	}
 	var known bool
-	if l.place, known = w.r.places[address]; !known {
-		l.place = len(w.r.addresses)
-		w.r.places[address] = l.place
-		w.r.addresses = append(w.r.addresses, address)
+	if l.place, known = r.places[address]; !known {
+		l.place = len(r.addresses)
+		r.places[address] = l.place
+		r.addresses = append(r.addresses, address)
 	}
 	return l
 }
 
 // leads writes where a link leads, behind the words of it that are seen. line is how many
 // lines there were before them.
-func (w *walk) leads(e *start, attribute, words string, line int) {
-	to := w.linkOf(e, attribute)
-	if to.place < 0 {
+func (s *sheet) leads(to *link, words string, line int) {
+	mark := s.linkMark(to, words)
+	if mark == "" {
 		return
 	}
+	if len(s.now) == 0 && len(s.lines) > line { // its words were a paragraph
+		s.lines[len(s.lines)-1].text += " " + mark
+		return
+	}
+	s.blank = true
+	s.put(mark)
+	s.blank = false
+}
+
+// linkMark is the remark about a link with these words, or nothing where it leads nowhere or
+// its words are its address. What is odd about it is counted.
+func (s *sheet) linkMark(to *link, words string) string {
+	if to.place < 0 {
+		return ""
+	}
 	if to.mixed != "" {
-		w.r.sign(SignMixedLetters, 1, to.mixed)
+		s.r.sign(SignMixedLetters, 1, to.mixed)
 	}
 	all := strings.Fields(words)
 	for _, word := range all {
@@ -293,21 +311,14 @@ func (w *walk) leads(e *start, attribute, words string, line int) {
 			named = hostNamed(word, true)
 		}
 		if named != "" && to.host != "" && site(named) != to.site {
-			w.r.sign(SignLinkElsewhere, 1, w.r.name(named+" opens "+to.host, maxExample))
+			s.r.sign(SignLinkElsewhere, 1, s.r.name(named+" opens "+to.host, maxExample))
 			break
 		}
 	}
 	if bare(strings.Join(all, "")) == to.bare {
-		return // its words are the address
+		return ""
 	}
-	mark := linkMark + strconv.Itoa(to.place) + markShut
-	if len(w.now) == 0 && len(w.lines) > line { // its words were a paragraph
-		w.lines[len(w.lines)-1].text += " " + mark
-		return
-	}
-	w.blank = true
-	w.put(mark)
-	w.blank = false
+	return linkMark + strconv.Itoa(to.place) + markShut
 }
 
 // bare is an address without what does not change where it leads: how it begins, the case

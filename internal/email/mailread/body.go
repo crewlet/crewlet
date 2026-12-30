@@ -258,8 +258,8 @@ func isUnspaced(c rune) bool {
 	return unicode.In(c, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
-// file lists a file of the message that in names, and reads it where it is a text or a
-// message. shown is whether it stands in the text of that message already.
+// file lists a file of the message that in names, and reads it where it is a text, a document
+// or a message. shown is whether it stands in the text of that message already.
 func (r *reader) file(p *part, in int, shown bool) {
 	if len(r.files) == MaxFiles {
 		r.fail(BrokenTooManyFiles)
@@ -288,22 +288,29 @@ func (r *reader) file(p *part, in int, shown bool) {
 		v = verdict{kind: KindMessage, closed: true}
 	}
 	f.Kind, f.Shown, f.Holds, f.Closed, f.Sealed, f.Size = v.kind, v.shown, v.holds, v.closed, v.sealed, len(data)
-	r.files = append(r.files, f)
-	if f.Kind != KindText || shown {
-		r.about = append(r.about, f.about(shown))
+	s, about := &sheet{r: r}, "a text, which stands below"
+	switch {
+	case shown:
+		s, about = nil, f.about("which is shown as text")
+	case f.Kind == KindText:
+		s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))
+		r.page -= len(data)
+	default:
+		var end string
+		s, end = r.document(&f, data)
+		about = f.about(end)
+	}
+	r.files, r.about = append(r.files, f), append(r.about, about)
+	if s == nil {
 		return
 	}
-	r.about = append(r.about, "a text, which stands below")
-	s := &sheet{r: r}
-	s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))
-	r.page -= len(data)
 	r.sections = append(r.sections, section{"text of file " + strconv.Itoa(number), s.lines})
 	r.left += s.left + s.uncounted
 }
 
-// about is what the copy says about a file whose text does not stand below. shown is
-// whether it is part of the text of its message.
-func (f *File) about(shown bool) string {
+// about is what the copy says about a file that is no text, or one that stands in the text of
+// its message already. It ends with what became of what stands in it.
+func (f *File) about(end string) string {
 	var what string
 	switch f.Kind {
 	case KindText:
@@ -342,8 +349,5 @@ func (f *File) about(shown bool) string {
 	if f.Closed {
 		what += ", which could not be looked through"
 	}
-	if shown {
-		return what + ", which is shown as text"
-	}
-	return what + ", not read"
+	return what + ", " + end
 }

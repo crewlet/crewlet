@@ -167,8 +167,9 @@ const (
 	KindMacros Kind = "macros"
 	// KindLockedArchive is an archive that needs a password.
 	KindLockedArchive Kind = "locked_archive"
-	// KindLockedDocument is a document that is encrypted. Many a PDF is one and opens
-	// without a password all the same: only changing it takes one.
+	// KindLockedDocument is a document that is encrypted and was not read. Many a PDF opens
+	// without a password all the same, since only changing it takes one, and is a
+	// [KindDocument] once it was read.
 	KindLockedDocument Kind = "locked_document"
 	// KindMessage is a message sent as a file.
 	KindMessage Kind = "message"
@@ -200,7 +201,7 @@ type Sign struct {
 // SignKind is what is odd.
 type SignKind string
 
-// The signs. The first six are text that a person does not see, by how it is hidden.
+// The signs. The first eight are text that a person does not see, by how it is hidden.
 const (
 	// SignNotShown is text that a style or an element keeps off the page.
 	SignNotShown SignKind = "hidden_not_shown"
@@ -214,6 +215,10 @@ const (
 	SignOffPage SignKind = "hidden_off_page"
 	// SignSameColor is text in the color of what is behind it, or nearly.
 	SignSameColor SignKind = "hidden_same_color"
+	// SignCovered is text in a file that a picture or a box was put over.
+	SignCovered SignKind = "hidden_covered"
+	// SignDeleted is text in a file that its writer deleted, and that stands in it still.
+	SignDeleted SignKind = "hidden_deleted"
 	// SignLinkElsewhere is a link whose words name another host than it opens.
 	SignLinkElsewhere SignKind = "link_elsewhere"
 	// SignNoWidth is characters that take no room and that nobody sees.
@@ -224,6 +229,8 @@ const (
 	SignTagLetters SignKind = "tag_letters"
 	// SignMixedLetters is a host with letters of several alphabets in one word.
 	SignMixedLetters SignKind = "mixed_letters"
+	// SignOtherLetters is text in a file that shows other letters than the file says they are.
+	SignOtherLetters SignKind = "other_letters"
 	// SignUnknownSet is text in a character set that nobody knows.
 	SignUnknownSet SignKind = "unknown_character_set"
 	// SignContradiction is a plain text that says other things than the page beside it.
@@ -239,9 +246,9 @@ const (
 
 // signKinds are the signs in the order that a message has them in.
 var signKinds = []SignKind{
-	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignLinkElsewhere, SignNoWidth,
-	SignDirection, SignTagLetters, SignMixedLetters, SignUnknownSet, SignContradiction, SignSecondSubject,
-	SignBrokenPart, SignBrokenLine,
+	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignCovered, SignDeleted,
+	SignLinkElsewhere, SignNoWidth, SignDirection, SignTagLetters, SignMixedLetters, SignOtherLetters, SignUnknownSet,
+	SignContradiction, SignSecondSubject, SignBrokenPart, SignBrokenLine,
 }
 
 // Valid is whether this is one of the signs.

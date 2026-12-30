@@ -111,10 +111,10 @@ func isJoined(c, joiner rune) bool {
 }
 
 // isLeftward is whether text has letters that are written from right to left.
-func isLeftward(text string) bool {
-	return strings.ContainsFunc(text, func(c rune) bool {
-		return c >= firstLeftward && unicode.In(c, unicode.Hebrew, unicode.Arabic, unicode.Syriac, unicode.Thaana, unicode.Nko)
-	})
+func isLeftward(text string) bool { return strings.ContainsFunc(text, isLeftwardLetter) }
+
+func isLeftwardLetter(c rune) bool {
+	return c >= firstLeftward && unicode.In(c, unicode.Hebrew, unicode.Arabic, unicode.Syriac, unicode.Thaana, unicode.Nko)
 }
 
 // plainASCII is whether text is characters that stand for themselves, which most text is.
