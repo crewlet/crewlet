@@ -120,6 +120,7 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 		"it asks nothing by one, no word by other": {asks(false), nothing, nothing},
 		"it asks nothing by both":                  {asks(false), asks(false), asks(false)},
 		"it had read further by one":               {stood(12, atHour(4)), stood(11, atHour(3)), stood(12, atHour(4))},
+		"it had read further in the same instant":  {stood(12, atHour(4)), stood(11, atHour(4)), stood(12, atHour(4))},
 		"it had read more by one alone":            {stood(12, atHour(4)), nothing, stood(12, atHour(4))},
 		"it had read an earlier log":               {on(-1, 0, 2), on(0, 0, 9), on(-1, 0, 2)},
 		"it opened a generation after that":        {on(-1, 0, 9), on(0, 1, 2), on(0, 1, 2)},
