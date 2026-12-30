@@ -185,7 +185,7 @@ func TestWhatMayHaveCostMessagesIsSetAside(t *testing.T) {
 // ONLY THE FIRST LETTER OF A MAILBOX MAY BE GONE THERE, for a moment, since a member drops that by itself once it was read.
 //
 // Mutation: take any later agreement for that; let one lack letters there; call it a loss at the first count; wait for it for good; forget
-// who begins to lead, or a start; or this member's own stop.
+// who begins to lead, or which of them held fewer before, or a start; or this member's own stop.
 func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 	t.Parallel()
 	const at = relookEvery
@@ -260,6 +260,8 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 		"the short one leads after it":          {happens: []func(m *mender){differ, alike, elects("S", "b", (*Watch).consumerElected)}},
 		"this one held fewer, and leads first":  {happens: []func(m *mender){isShort, full, elects("S", "a", (*Watch).consumerElected), alike}, kept: true},
 		"this one held fewer":                   {happens: []func(m *mender){isShort, full, elects("S", "b", (*Watch).consumerElected), alike, soon}},
+		"b did, then this one, and b leads":     {happens: []func(m *mender){differ, isShort, full, elects("S", "b", (*Watch).consumerElected), alike}, kept: true},
+		"this one did, then b, and b leads":     {happens: []func(m *mender){isShort, full, differ, elects("S", "b", (*Watch).consumerElected), alike}, kept: true},
 		"the other one starts anew first":       {happens: []func(m *mender){differ, startsAs("b", run{server: "b2", after: "b1"}), alike}, kept: true},
 		"this one stops first":                  {happens: []func(m *mender){differ, soon}, stops: true, kept: true},
 		"alike, and this one stops":             {happens: []func(m *mender){differ, alike}, stops: true},
