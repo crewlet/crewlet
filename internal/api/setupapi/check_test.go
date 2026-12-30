@@ -108,6 +108,7 @@ func (n *deskNode) check(t *testing.T) time.Time {
 	}
 	said, _ := decode(t, res)["since"].(string)
 	since, err := time.Parse(time.RFC3339, said)
+	//fixedwait:stated the case's own clock, which only the case moves, and what the route derives from it
 	if now := n.desk.clock(); err != nil || since.After(now) || since.Before(now.Add(-5*time.Second)) || since.Nanosecond() != 0 {
 		t.Fatalf("a check asked for at %s is a look since %q (%v)", now, said, err)
 	}
@@ -124,6 +125,7 @@ func (d *checkedDesk) begun(calls int) {
 // looked refuses a status without a look that began at since or later.
 func (d *checkedDesk) looked(t *testing.T, since time.Time) {
 	t.Helper()
+	//fixedwait:stated two instants of the case's own clock, which only the case moves
 	if state, ok := d.status.get("desk"); !ok || state.LastAttemptAt.Before(since) {
 		t.Errorf("the desk was last looked at %s, want since %s", state.LastAttemptAt, since)
 	}
