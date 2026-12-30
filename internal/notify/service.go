@@ -1159,9 +1159,8 @@ func (s *Service) skip(ctx context.Context, source, handle string, reason SkipRe
 // senderName is the name on the chart of whoever caused a wake, and "" for anybody the company doesn't know. It
 // titles the turn the wake starts ([types.ExternalNotification.PhraseFor]).
 //
-// BY THE SEAT A FIRST-PARTY NOTICE'S WRITER HOLDS, which a credential and the engine have none of, never by the
-// sender of one, which may be a node's name that is spelled like a seat's handle. ELSE BY [CausedBy], as [writerOf]
-// tells writers apart.
+// BY THE SEAT A FIRST-PARTY NOTICE'S WRITER HOLDS, which a credential and the engine have none of. Such a notice's
+// sender can be a node's name, spelled like a seat's handle. ELSE BY [CausedBy], as [writerOf] tells writers apart.
 func senderName(reg *Registry, in Inbound) string {
 	if reg == nil {
 		return ""
