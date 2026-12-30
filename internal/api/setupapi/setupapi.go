@@ -1323,10 +1323,10 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// from a `${VAR}` in the document, and both paths end with that block gone
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
-	var plain []string
+	var found []string
 	if req.Force {
 		var named []string
-		named, plain = state.left() // no teardown runs
+		named, found = state.left(s.resolve) // no teardown runs
 		orphaned = append(orphaned, named...)
 	}
 
@@ -1384,7 +1384,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	// AFTER THE BLOCK IS GONE, so a disconnect that was refused loses nothing. One
 	// that the store keeps is named with the rest.
-	for _, name := range plain {
+	for _, name := range found {
 		if _, err := s.secrets.Unset(context.WithoutCancel(r.Context()), name); err != nil {
 			log.WarnContext(r.Context(), "setup_disconnect_value_kept", "kind", kind, "name", name, "error", err.Error())
 			orphaned = append(orphaned, name)

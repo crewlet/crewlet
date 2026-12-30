@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -617,6 +618,7 @@ var (
 	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
 	unaskingDigest     = strings.ReplaceAll(moduletest.Digest, "11", "17")
 	openKeyDigest      = strings.ReplaceAll(moduletest.Digest, "11", "18")
+	hookedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "20")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
@@ -1351,6 +1353,33 @@ func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T
 		res := s.do(t, http.MethodDelete, "/setup/integrations/desk", body, nil)
 		if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); string(got) != want {
 			t.Errorf("DELETE %s answered %d and names %s, want %s", body, res.Code, got, want)
+		}
+	}
+}
+
+// AN AGENT'S ACCOUNT STAYS WHOLE through a forced disconnect, so that it can be turned on
+// again: the ID beside its secret is there as before. Every secret that still works is
+// named, one that no form shows too.
+//
+// Mutations: delete the agent's ID with what a check found; name only what a form shows.
+func TestAForcedDisconnectLeavesAnAgentsAccountWhole(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, hookedDigest, 1))
+	held := map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1",
+		"MODULE_ROBOTS__HOOK__SRE_LEAD": "made", "MODULE_ROBOTS__NUMBER__SRE_LEAD": "7"}
+	s.vault.values = maps.Clone(held)
+	if said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead")); strings.Contains(string(said), "HOOK") {
+		t.Fatalf("the form shows the webhook's secret, so this shows nothing: %s", said)
+	}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/robots", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_ROBOTS__KEY","MODULE_ROBOTS__HOOK__SRE_LEAD","MODULE_ROBOTS__TOKEN__SRE_LEAD"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+	for name, value := range held {
+		if there, _ := s.vault.get(name); there != value {
+			t.Errorf("%s is %q after a forced disconnect, want %q", name, there, value)
 		}
 	}
 }
