@@ -134,8 +134,14 @@ func (c *offerCache) accountsChanged(kind integration.Kind) {
 
 // keep replaces what was last read of kind, unless an account changed since that read
 // began; the caller holds mu.
+//
+// ONE THAT HAD NOT BEGUN REPLACES NO ANSWER of the app's: what is here stays, as old as
+// it was, so the next look asks again.
 func (c *offerCache) keep(kind integration.Kind, read offerRead) {
 	if read.accounts != c.accounts(kind) {
+		return
+	}
+	if last, held := c.read[kind]; read.unbegun && held && !last.unbegun {
 		return
 	}
 	if c.read == nil {

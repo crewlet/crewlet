@@ -270,15 +270,19 @@ roles: [{name: Ada}]
 
 // A PROGRAM THAT THIS NODE HAS NOT BEGUN WITH IS NO ANSWER of the app's, as in a small node's
 // first minutes: the tab goes on saying that it is being read, and each look asks again at
-// once, until the app has answered. Mutation: let it stand as a silent app's answer does.
+// once, until the app has answered. What it answered then stays while a later read has not
+// begun. Mutations: let it stand as a silent app's answer does; let it replace an answer.
 func TestTheAgentsTabGoesOnReadingUntilTheProgramHasBegun(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
 	start := time.Now()
-	e.offers.now = func() time.Time { return start } // nothing grows old by itself
-	var asked atomic.Int64
+	var later time.Duration // changed only while nothing reads
+	e.offers.now = func() time.Time { return start.Add(later) }
+	var asked, busy atomic.Int64
+	busy.Store(2)
 	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
-		if asked.Add(1) < 3 {
+		asked.Add(1)
+		if busy.Add(-1) >= 0 {
 			return nil, &host.RunError{Module: "robots", Reason: host.NotReady, Why: "it has not begun", Err: context.DeadlineExceeded}
 		}
 		return map[string]any{"scope": map[string]any{"entries": []any{map[string]any{"value": "alpha"}}}}, nil
@@ -287,22 +291,31 @@ func TestTheAgentsTabGoesOnReadingUntilTheProgramHasBegun(t *testing.T) {
 roles: [{name: Ada}]
 `, moduletest.Robots)
 	api := e.SeatAccessAPI(nil)
-	for look, want := range []struct {
-		pending  bool
-		projects []string
-	}{{true, nil}, {true, nil}, {true, nil}, {false, []string{"alpha"}}} {
+	look := func(when string, pending bool, projects ...string) {
+		t.Helper()
 		answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config,
 			Roster: e.Company().Org, Revision: "rev-1", Shown: true})
 		if err != nil || len(answer.Options) != 1 {
-			t.Fatalf("the tab reads %+v (%v)", answer, err)
+			t.Fatalf("%s the tab reads %+v (%v)", when, answer, err)
 		}
-		if got := answer.Options[0].Scope; answer.OptionsPending != want.pending || !slices.Equal(got, want.projects) {
-			t.Errorf("look %d reads pending %t with %v, want %+v", look+1, answer.OptionsPending, got, want)
+		if got := answer.Options[0].Scope; answer.OptionsPending != pending || !slices.Equal(got, projects) {
+			t.Errorf("%s it reads pending %t with %v, want %t with %v", when, answer.OptionsPending, got, pending, projects)
 		}
 		e.offers.reads.Wait()
 	}
-	if got := asked.Load(); got != 3 {
-		t.Errorf("the program was asked %d times, want 3", got)
+
+	look("at first", true)
+	look("with a program that had not begun", true)
+	look("with one that had not begun twice", true)
+	look("once the app has answered", false, "alpha")
+
+	later = optionsTTL
+	busy.Store(1)
+	look("with an old answer", true, "alpha")
+	look("with a read of it that had not begun", true, "alpha")
+	look("once it is read again", false, "alpha")
+	if got := asked.Load(); got != 5 {
+		t.Errorf("the program was asked %d times, want 5", got)
 	}
 }
 
