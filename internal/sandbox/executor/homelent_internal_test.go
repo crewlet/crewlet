@@ -1375,3 +1375,96 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 		})
 	}
 }
+
+// A SAVE MADE BEFORE A RUN LAUNCHED IS NO CHANGE OF WHAT CAME AFTER IT: with the path a link to a link, one saved over the first and one over
+// the second, and another run's hold of that second by then, the launch finds both, and each counts for what it changed itself. A save made
+// from what the second held by then counts by that.
+func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "a = 1\nc = 1\n"
+	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s23456789abcdef0.c2VhdA\"\n"
+	near, far := func(h *placedHome) string { return h.live }, func(h *placedHome) string { return h.root + "/dotfiles/config.toml" }
+	type step struct {
+		run     string // "hold one", "launch two", "end one"
+		at      func(*placedHome) string
+		was, is string // what a save changes in the text it reads there
+	}
+	hold1, hold2, launch1, launch2 := step{run: "hold one"}, step{run: "hold two"}, step{run: "launch one"}, step{run: "launch two"}
+	adds, sets := step{at: near, was: "c = 1\n", is: "c = 1\nb = 1\n"}, step{at: far, was: "a = 1", is: "a = 7"}
+	for name, c := range map[string]struct {
+		steps []step
+		want  string
+	}{
+		"both before the launch, another run between": {[]step{hold1, adds, sets, hold2, launch1}, "a = 7\nb = 1\nc = 1\n"},
+		"the second saved first":                      {[]step{hold1, sets, adds, hold2, launch1}, "a = 7\nb = 1\nc = 1\n"},
+		"that run launched since":                     {[]step{hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"that run launched first":                     {[]step{hold1, adds, sets, hold2, launch2, launch1}, "a = 7\nb = 1\nc = 1\n"},
+		"no other run":                                {[]step{hold1, adds, sets, launch1}, "a = 7\nb = 1\nc = 1\n"},
+		"launched before both":                        {[]step{hold1, launch1, adds, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"launched between them":                       {[]step{hold1, adds, launch1, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"one read from the second takes out its own":  {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, hold2, {at: near, was: "b = 1\n", is: "d = 1\n"}, launch1}, "a = 1\nc = 1\nd = 1\n"},
+		"so where it was read before that run's hold": {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch1}, "a = 1\nc = 1\nd = 1\n"},
+		"and that run launched first":                 {[]step{hold1, {at: far, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: near, was: "b = 1\n", is: "d = 1\n"}, hold2, launch2, launch1}, "a = 1\nc = 1\nd = 1\n"},
+	} {
+		for _, ends := range [][]string{{"one", "two"}, {"two", "one"}} {
+			t.Run(name+"/"+ends[0]+" ends first", func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					root, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					h := &placedHome{t: t, argv: argv, root: root, own: own, live: root + "/one/config.toml", target: root + "/elsewhere/tool.toml"}
+					putAt(t, h.target, own)
+					linkTo(t, h.target, far(h))
+					program := t.TempDir() + "/helper"
+					writeHostProgram(t, program, helper, 0o700)
+					runs := map[string]homeSettings{}
+					for _, box := range []string{"one", "two"} {
+						s := h.settingsOf(box, root+"/holds/"+box+"/config.toml")
+						s.harness, s.helper, s.live = "codex", program, root+"/"+box+"/config.toml"
+						linkTo(t, far(h), s.live)
+						runs[box] = s
+					}
+					said, at := "", time.Now().Add(-time.Hour)
+					for _, one := range c.steps {
+						what, box, _ := strings.Cut(one.run, " ")
+						s := runs[box]
+						switch what {
+						case "hold":
+							h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+						case "launch":
+							p := Paths{Home: root + "/" + box, Box: box}
+							putAt(t, p.LaunchedSettings(), readAt(s.held)+fmt.Sprintf(table, box))
+							h.runsWhole(launchedStands(s, p) + "ownhome")
+						default:
+							path := one.at(h)
+							read := readAt(path)
+							if !strings.Contains(read, one.was) {
+								t.Fatalf("%q reads %q, without %q", path, read, one.was)
+							}
+							h.savedOver(path, strings.Replace(read, one.was, one.is, 1))
+							at = at.Add(time.Minute)
+							h.do(os.Chtimes(path, at, at))
+						}
+					}
+					for _, box := range ends {
+						code, words := h.runs(runs[box].putBack())
+						if said += words; code != 0 {
+							t.Fatalf("%s's end exited %d saying %q", box, code, said)
+						}
+					}
+					lines := strings.SplitAfter(readAt(h.target), "\n")
+					slices.Sort(lines)
+					if got := strings.Join(lines, ""); got != c.want {
+						t.Errorf("the file reads %q, want %q; said %q", got, c.want, said)
+					}
+				})
+			})
+		}
+	}
+}
