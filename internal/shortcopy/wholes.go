@@ -633,17 +633,23 @@ func (w *Watch) keepsUntold(stream string, was lastwhole.Copy, names []string, g
 	return a, nil
 }
 
-// makesRoom has whole sets go, the one that names most first, until the volume has free what others need there and what the
-// rest may still take ([lastwhole.Sets.GiveWay]). One of renews that is to go gets no names. Where that isn't enough, what was set
-// aside goes too ([untoldGo]).
+// makesRoom has whole sets go, the one that names most first, until the volume has free what others need there, what copies that
+// have no set are still to be sent, and what the rest may still take ([lastwhole.Sets.GiveWay]). One of renews that is to go gets
+// no names. Where that isn't enough, what was set aside goes too ([untoldGo]).
 func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCopy, now time.Time) error {
 	w, k := m.w, &m.w.wholes
-	leads := map[string]int64{}
+	leads, sent := map[string]int64{}, int64(0)
 	w.mu.Lock()
 	needed := w.needed
-	for _, stream := range slices.Concat(k.sets.Streams(), slices.Collect(maps.Keys(renews))) {
-		if leader, led := leading(w.record.copiesOf(stream, own, now)); led {
+	for _, stream := range slices.Concat(k.sets.Streams(), slices.Collect(maps.Keys(own))) {
+		leader, led := leading(w.record.copiesOf(stream, own, now))
+		_, kept := k.sets.Of(stream)
+		_, renewed := renews[stream]
+		switch {
+		case led && (kept || renewed):
 			leads[stream] = int64(leader.bytes)
+		case led:
+			sent += max(int64(leader.bytes)-int64(own[stream].bytes), 0)
 		}
 	}
 	w.mu.Unlock()
@@ -662,7 +668,7 @@ func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCop
 	if k.counted.IsZero() {
 		owes, err = gapsOwed(w.storeDir)
 	}
-	way, unread := roomOn(w.storeDir, max(k.needs, k.wanted), owes)
+	way, unread := roomOn(w.storeDir, max(k.needs, k.wanted)+sent, owes)
 	if err = errors.Join(err, unread); err != nil {
 		clear(renews) // Nobody can tell whether they fit.
 		return err

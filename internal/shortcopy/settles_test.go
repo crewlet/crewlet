@@ -267,6 +267,34 @@ func TestASetLeavesRoomForWhatTheLeaderHolds(t *testing.T) {
 	}
 }
 
+// AND FOR A COPY THAT HAS NO SET YET, as one that is filled for the first time: what it is still to be sent comes before any set.
+//
+// Mutation: leave it out; or count all that its leader holds, which the volume has already.
+func TestASetLeavesRoomForACopyWithoutOne(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		here, leads uint64
+		kept        bool
+	}{
+		"it has all": {here: 1 << 61, leads: 1 << 61, kept: true},
+		"it is sent more than the volume has yet": {here: 6, leads: 1 << 61},
+	} {
+		m, own, _, _ := wholeSince(t, nil)
+		of := func(member string, bytes uint64) streamCopy {
+			return with(own["S"], func(x *streamCopy) {
+				x.group, x.server, x.bytes, x.msgs, x.last = "T-1", member+"1", bytes, 200+bytes, 200+bytes
+			})
+		}
+		own["T"] = of("a", c.here)
+		looks(t, m, own, func(member string, said *report) {
+			said.copies["T"] = with(of(member, c.leads), func(x *streamCopy) { x.leads = member == "b" })
+		}, noon.Add(relookEvery))
+		if got := len(inside(t, m.w.wholes.sets.Blocks("S"))) > 0; got != c.kept {
+			t.Errorf("%s: the set of the other stream stays: %v, want %v", name, got, c.kept)
+		}
+	}
+}
+
 // A MESSAGE CAN GO WITHOUT ITS BLOCK, and the renewed set would show the block without it. So where nobody can tell why a copy has
 // fewer than it had and was given, the blocks that may have held them are set aside as they were, and nobody is alarmed: it is one
 // line in the log and counts in the report.
