@@ -62,11 +62,33 @@ type syncMark struct {
 	n     int
 }
 
-// offerCache is each integration's offer by the revision it was read for
-// ([Engine.seatOffers]): only an offer read whole is kept.
+// offerCache is each integration's offer by the revision it was read for.
 type offerCache struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	// byKey is what is judged by ([Engine.seatOffers]): only an offer read whole.
 	byKey map[string]cachedOffer
+
+	// shown is what somebody is shown ([Engine.shownOffers]): the last read of
+	// a key, whole or not, and last the last of an integration under any key.
+	// asking holds the keys being read now, each with what ends its read.
+	shown  map[string]cachedOffer
+	last   map[integration.Kind][]seataccess.Options
+	asking map[string]context.CancelFunc
+
+	// The reads under way, which [offerCache.stop] ends and waits for.
+	reads  sync.WaitGroup
+	closed bool
+}
+
+// stop ends every read under way, and starts none from then on.
+func (c *offerCache) stop() {
+	c.mu.Lock()
+	c.closed = true
+	for _, end := range c.asking {
+		end()
+	}
+	c.mu.Unlock()
+	c.reads.Wait()
 }
 
 type cachedOffer struct {
@@ -126,7 +148,11 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	}
 	answer.Disconnecting = seataccess.Disconnecting(q.Company, q.Kind, state)
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
-	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
+	if q.Shown && draft == nil && !answer.Disconnecting {
+		answer.Options, answer.OptionsPending = a.engine.shownOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
+	} else {
+		answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision, answer.Disconnecting)
+	}
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -306,6 +332,52 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 // offerInput opens the session an offer is read from.
 func (e *Engine) offerInput(company *config.Company, roster *org.Organization) seataccess.OpenInput {
 	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver()}
+}
+
+// shownOffers is seatOffers for an answer somebody is only shown, which never
+// waits for the app: what was last read of it, and the static offer where
+// nothing was, while it is read in the background. pending says that no read of
+// this revision has ended, so it is worth asking again.
+func (e *Engine) shownOffers(ctx context.Context, kind integration.Kind, company *config.Company,
+	roster *org.Organization, revision string) (options []seataccess.Options, pending bool) {
+
+	if revision == "" { // nothing to keep a read by
+		return e.seatOffers(ctx, kind, company, roster, revision, false), false
+	}
+	key := string(kind) + "\x00" + revision
+	c := &e.offers
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if whole, ok := c.byKey[key]; ok && time.Since(whole.at) < optionsTTL {
+		return whole.options, false
+	}
+	shown, read := c.shown[key]
+	// A READ THAT DID NOT ANSWER IS ASKED AGAIN by the next person who looks,
+	// and by nobody polling: what it found stands.
+	if _, asking := c.asking[key]; !asking && !c.closed {
+		if c.asking == nil {
+			c.shown, c.asking = map[string]cachedOffer{}, map[string]context.CancelFunc{}
+			c.last = map[integration.Kind][]seataccess.Options{}
+		}
+		// ITS OWN END, NOT THE ASKER'S: the answer is back before the app is.
+		reading, end := context.WithCancel(context.WithoutCancel(ctx))
+		c.asking[key] = end
+		c.reads.Go(func() {
+			defer end()
+			options := e.seatOffers(reading, kind, company, roster, revision, false)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.shown[key], c.last[kind] = cachedOffer{at: time.Now(), options: options}, options
+			delete(c.asking, key)
+		})
+	}
+	switch {
+	case read:
+		return shown.options, false
+	case c.last[kind] != nil:
+		return c.last[kind], true
+	}
+	return e.seatOffers(ctx, kind, company, roster, "", true), true // no app asked
 }
 
 // seatOffers is what each of kind's lanes offers now on company, read live and

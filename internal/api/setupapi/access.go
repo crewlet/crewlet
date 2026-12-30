@@ -100,6 +100,11 @@ type AccessQuery struct {
 	Company  *config.Company
 	Roster   *org.Organization
 	Revision string
+
+	// Shown says the answer is only shown to somebody, so it does not wait for
+	// the app to say what it offers ([seataccess.Answer.OptionsPending]).
+	// Whatever judges a change leaves it unset.
+	Shown bool
 }
 
 // AccessSync is one sync asked for.
@@ -260,6 +265,7 @@ func (s *Service) accessQuery(w http.ResponseWriter, r *http.Request,
 // tag, which a save sends back as If-Match.
 func (s *Service) writeAccess(w http.ResponseWriter, r *http.Request, q AccessQuery) {
 
+	q.Shown = true
 	answer, err := s.access.Answer(r.Context(), q)
 	if err != nil {
 		s.accessFault(w, r, q.Kind, "setup_access_unread", err)
@@ -469,7 +475,7 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 	fc, err := s.readCompany(r.Context())
 	if err == nil {
 		q := AccessQuery{Kind: before.Kind, Company: fc.company, Roster: fc.roster,
-			Revision: fc.revision}
+			Revision: fc.revision, Shown: true}
 		answer, answerErr := s.access.Answer(r.Context(), q)
 		if answerErr == nil {
 			s.writeAnswer(w, answer)

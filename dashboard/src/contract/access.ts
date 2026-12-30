@@ -473,6 +473,8 @@ export interface AccessAnswer {
   unconnected: boolean;
   /** Crewlet is disconnecting it: no agent's access there can be changed. */
   disconnecting: boolean;
+  /** The app is still being asked what it offers: read again for its answer. */
+  options_pending?: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;

@@ -176,7 +176,8 @@ export interface AccessRead extends RestResult<AccessAnswer> {
 
 /**
  * One integration's access, read on mount and again every [SYNC_POLL_MS] while
- * a sync is running, so a row's Syncing settles on its own. Off (`kind` null)
+ * a sync is running or the app has not said what it offers, so a row's Syncing
+ * and the pickers settle on their own. Off (`kind` null)
  * for a tool that is not connected, which has no access to read.
  *
  * THE INTEGRATION'S ROW KNOWS FIRST that it is being disconnected, or no longer is:
@@ -223,7 +224,7 @@ export function useAccess(
         : standing,
     [standing, told],
   );
-  const running = data?.syncing ?? false;
+  const running = (data?.syncing || data?.options_pending) ?? false;
   useEffect(() => setSyncing(running), [running]);
   const adopt = useCallback((answer: AccessAnswer) => setAdopted({ answer, over: fresh }), [fresh]);
   return { ...read, data, adopt };

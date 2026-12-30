@@ -132,6 +132,58 @@ roles: [{name: Ada}]
 	}
 }
 
+// THE AGENTS TAB DOES NOT WAIT FOR WHAT THE APP OFFERS: it answers with the agents at once, saying
+// the offer is still being read, and a later read has it. Another revision shows what was last
+// read while it is read again. Whatever judges a change waits.
+//
+// Mutation: read the offer as a write does, and the first answer is not pending; show only this
+// revision's, and the next one has no levels.
+func TestTheAgentsTabDoesNotWaitForWhatTheAppOffers(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	var gate atomic.Pointer[chan struct{}]
+	closed := func() chan struct{} {
+		c := make(chan struct{})
+		gate.Store(&c)
+		return c
+	}
+	release := closed()
+	(&standInHost{Program: asktest.Program{"options": func(ctx context.Context, _ asktest.Question) (any, error) {
+		select {
+		case <-*gate.Load():
+		case <-ctx.Done():
+		}
+		return map[string]any{}, ctx.Err()
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	api := e.SeatAccessAPI(nil)
+	tab := func(revision string) seataccess.Answer {
+		t.Helper()
+		answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config,
+			Roster: e.Company().Org, Revision: revision, Shown: true})
+		if err != nil || len(answer.Seats) != 1 || len(answer.Options) != 1 {
+			t.Fatalf("the tab reads %+v (%v)", answer, err)
+		}
+		return answer
+	}
+	if got := tab("rev-1"); !got.OptionsPending || len(got.Options[0].Levels) != 0 {
+		t.Errorf("with the app silent the offer is pending %t with %d levels", got.OptionsPending, len(got.Options[0].Levels))
+	}
+	close(release)
+	eventually(t, "the tab has what the app offers", func() bool { return !tab("rev-1").OptionsPending })
+	if got := tab("rev-1"); len(got.Options[0].Levels) != 3 {
+		t.Errorf("once the app answered it offers %+v", got.Options)
+	}
+	release = closed()
+	if got := tab("rev-2"); !got.OptionsPending || len(got.Options[0].Levels) != 3 {
+		t.Errorf("at the next revision the offer is pending %t with %d levels, want what was last read", got.OptionsPending, len(got.Options[0].Levels))
+	}
+	close(release)
+	e.offers.stop()
+}
+
 // AN APP THAT IS BEING DISCONNECTED IS NOT ASKED WHAT IT OFFERS, since one that never answers
 // would hold back the word that it is leaving. What it said last stands, however old it is.
 //
