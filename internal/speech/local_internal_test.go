@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,9 +20,9 @@ func scriptedLocal(t *testing.T, capacity int, mode string) (*Local, *atomic.Int
 	l.native = nativePin{}
 	l.library = func(context.Context, func(float64)) (string, error) { return "scripted", nil }
 	l.locate = func(context.Context, func(float64)) (string, error) { return t.TempDir(), nil }
-	l.command = func(string, string) (*exec.Cmd, error) {
+	l.command = func(string, string) []string {
 		spawns.Add(1)
-		return exec.Command(os.Args[0], scriptedWorkerCommand, mode), nil //nolint:gosec // the test binary
+		return []string{os.Args[0], scriptedWorkerCommand, mode}
 	}
 	t.Cleanup(l.Close)
 	return l, &spawns
@@ -83,6 +82,29 @@ func TestAStreamCarriesPartialsThenItsFinal(t *testing.T) {
 	}
 	if err := s.Err(); err != nil {
 		t.Errorf("a clean finish reported %v", err)
+	}
+}
+
+// A WORKER IS HANDED NOTHING OF THE ENGINE'S ENVIRONMENT, which holds its
+// secrets: no variable at all.
+//
+// Mutation: start it with its environment unset, and it is handed every name.
+func TestAWorkerIsHandedNoSecret(t *testing.T) {
+	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
+	l, _ := scriptedLocal(t, 1, scriptedEnviron)
+	s := open(t, l)
+	if err := s.Send(FakeSpeech(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	got := drain(t, s)
+	if len(got) != 2 {
+		t.Fatalf("results = %+v, want its environment and a final", got)
+	}
+	if got[0].Text != "" {
+		t.Errorf("a worker's environment holds %s, want nothing", got[0].Text)
 	}
 }
 

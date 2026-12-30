@@ -21,12 +21,14 @@
 // allocation the kernel kills) would end the engine and every seat it runs.
 // [Local] therefore runs the recognizer in a worker: this same binary
 // re-executed as `crewlet speech-worker` ([WorkerCommand]), speaking a framed
-// protocol over its stdin and stdout (wire.go). A worker that dies fails only
-// the dictations it was serving, is logged as `speech_worker_exited` with its
-// status, and is started again by the next dictation. The worker also makes
-// the idle unload real: when no stream has been open for [UnloadAfter] the
-// worker exits and the operating system takes back every page of the model,
-// which freeing it inside a long-lived process does not guarantee.
+// protocol over its stdin and stdout (wire.go). It is handed no environment,
+// since the engine's holds its secrets: it opens the library and the model by
+// path and needs nothing else. A worker that dies fails only the dictations it
+// was serving, is logged as `speech_worker_exited` with its status, and is
+// started again by the next dictation. The worker also makes the idle unload
+// real: when no stream has been open for [UnloadAfter] the worker exits and
+// the operating system takes back every page of the model, which freeing it
+// inside a long-lived process does not guarantee.
 //
 // # One recognizer, a capacity, and a lazy start
 //
