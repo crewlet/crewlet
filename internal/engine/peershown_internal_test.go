@@ -916,6 +916,34 @@ func (p *besidePeer) readsTo(at coord.DomainPosition, asks *bool) {
 	p.beats()
 }
 
+// A NODE'S REMOVAL SAYS THAT NOBODY TAKES IT ON where the one node left refuses a log over what the node that goes did to it: to whoever
+// asks for it, and on its record, where the alarm finds it. Before that nothing said so, and it waited for good.
+//
+// Mutations: leave it out of the answer; write nothing on the record.
+func TestARemovalBesideTheOneNodeThatRefusesALogSaysSo(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[slices.IndexFunc(rowRefusals, func(r rowRefusal) bool { return errors.Is(r.is, statelog.ErrGenerationPassed) })])
+	evictsX(t, p.e)
+	p.says("node-x", true)
+	p.beats()
+	p.refuses("beside its row", true)
+	waitUntil(t, time.Minute, "this node to leave the removal to another", func() bool { return p.e.declinesRemovals(t.Context()).key != "" })
+	leaves := p.e.id + " leaves it to another one, since its copy of the " + worklet.Domain{}.Name() + " log is out of service, and `crewlet retention " +
+		"status` there says what to do"
+	said, err := p.removesX(NodeRemovalAsk{WithoutCopies: true})
+	if err != nil || !slices.Contains(said.Warnings, "Nobody sees to it yet: "+leaves+".") {
+		t.Fatalf("whoever asks for it is told %q (%v)", said.Warnings, err)
+	}
+	d := &nodeRemovalsDuty{node: p.e.id, records: p.back.Fleet, hands: removalByEngine{p.e}, clock: clockHere, declines: p.e.declinesRemovals,
+		holder: p.e.dutyHolder(nodeRemovalsDutyName), free: seenFree{span: nodeRemovalsDutyTTL}}
+	if _, err := d.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if is := removalOf(t, p.back.Fleet, "node-x"); is.Waits != "nobody has taken it on: "+leaves {
+		t.Errorf("its record says %q", is.Waits)
+	}
+}
+
 // removesX asks for node-x's removal, and has what comes of it.
 func (p *besidePeer) removesX(ask NodeRemovalAsk) (NodeRemovalSaid, error) {
 	ask.Node, ask.By = "node-x", ada

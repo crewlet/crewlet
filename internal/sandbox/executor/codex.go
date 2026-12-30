@@ -263,6 +263,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
 	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
+	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
 	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
@@ -327,6 +328,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	b.WriteString(codexAskOwnThread(paths))
 	b.WriteString(codexMemoryCounted(paths, times.memory))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
@@ -473,7 +475,7 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		bridges = append(bridges, b)
 	}
 	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges},
+		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges, "missing": paths.mcpMissing()},
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 

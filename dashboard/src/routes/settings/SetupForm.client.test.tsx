@@ -210,6 +210,31 @@ test("a sign-in waits for the connection to be saved, and says so", () => {
   expect(button.parentElement?.textContent).toContain("Connect Acme Club first.");
 });
 
+// WHO IS SIGNED IN IS THREE ANSWERS: somebody, nobody, and that the engine could not read it,
+// which is never told as nobody. Mutation: draw null as false.
+test.each([
+  ["somebody", true, true, "Sign in again", "Signed in"],
+  ["nobody", false, false, "Sign in", null],
+  [
+    "not known",
+    false,
+    null,
+    "Sign in",
+    "Crewlet can’t tell just now whether somebody is signed in.",
+  ],
+])("%s signed in reads as itself", (_who, present, resolved, button, said) => {
+  form({
+    ...acmeClub(),
+    configured: true,
+    requirements: [
+      req({ field: "session", label: "Sign in to Acme Club", kind: "consent", present, resolved }),
+    ],
+  });
+  expect(screen.getByRole("button", { name: button })).toBeTruthy();
+  const words = ["Signed in", "Crewlet can’t tell just now whether somebody is signed in."];
+  expect(words.filter((w) => screen.queryByText(w))).toEqual(said ? [said] : []);
+});
+
 // THE ENGINE KNOWS WHAT IS MISSING where a saved connection still can't sign anybody in, and
 // its words win over the form's own. Mutation: hold the button back before the connect alone.
 test.each([

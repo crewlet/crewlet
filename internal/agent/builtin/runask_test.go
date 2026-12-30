@@ -395,11 +395,14 @@ func (g *gatedTool) Call(context.Context, map[string]any) (tools.Result, error) 
 // job's question is on its row, its `submit_work` is refused with the
 // instruction to end its turn and never reaches the submission: accepted, the
 // harness would end believing it delivered while the turn waits on a person
-// (ADR-0068). A job that has not asked, and a call no job makes, submit as
-// usual; a row that cannot be read refuses the call as the node's fault, so
-// the run calls again.
+// (ADR-0068). One whose person has the question while the run works on is told how to
+// withdraw it, where it is offered the tool. A job that has not asked, and a call no job
+// makes, submit as usual; a row that cannot be read refuses the call as the node's
+// fault, so the run calls again.
 //
-// Mutation: drop the gate's row read, and the asking job's submission lands.
+// Mutations, each red: drop the gate's row read, and the asking job's submission lands;
+// offer the withdrawal of a question no person has yet, or by a tool the run is not
+// offered; or offer none of one it cannot ask beside.
 func TestAJobThatAskedCannotSubmit(t *testing.T) {
 	t.Parallel()
 	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
@@ -431,11 +434,18 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 	if got, err := ask.CallForTurn(job, turn, branchAsk()); err != nil || got.Failed {
 		t.Fatalf("ask_and_wait: %+v, %v", got, err)
 	}
-	parked := call(job, turn)
+	offered := tools.WithOffered(job, []string{builtin.WithdrawAskTool})
+	parked := call(offered, turn)
 	if !parked.Failed || tools.RefusalOf(parked) != tools.RefusalNotRunning ||
-		!strings.Contains(parked.Output, "END YOUR TURN") || inner.called != 1 {
+		!strings.Contains(parked.Output, "END YOUR TURN") || strings.Contains(parked.Output, builtin.WithdrawAskTool) ||
+		inner.called != 1 {
 		t.Fatalf("the asking job's submission answered %+v (called %d); want a not-running "+
 			"refusal telling it to end its turn", parked, inner.called)
+	}
+	if again, err := ask.CallForTurn(offered, turn, branchAsk()); err != nil || !again.Failed ||
+		strings.Contains(again.Output, builtin.WithdrawAskTool) {
+		t.Fatalf("a second question before a person has the first answered %+v, %v; want it refused, with nothing to "+
+			"withdraw", again, err)
 	}
 	// PUT WHILE THE RUN HOLDS (ADR-0213), it is refused as not parked yet.
 	if got, err := store.ClaimPut(t.Context(), "run-1", run.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
@@ -444,10 +454,18 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 	if ok, err := store.MarkPut(t.Context(), "run-1", run.LaunchID, sandbox.Audience{}, time.Now()); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
-	if held := call(job, turn); !held.Failed || !strings.Contains(held.Output, "while the work you kept the run "+
-		"open for goes on") || strings.Contains(held.Output, "parked") || inner.called != 1 {
+	if held := call(job, turn); !held.Failed || !strings.Contains(held.Output, "still waits for their answer") ||
+		strings.Contains(held.Output, "parked") || strings.Contains(held.Output, builtin.WithdrawAskTool) ||
+		inner.called != 1 {
 		t.Fatalf("the held job's submission answered %+v (called %d); want it refused as not parked yet",
 			held, inner.called)
+	}
+	const withdraw = "withdraw it with `" + builtin.WithdrawAskTool + "` (`run`: `run-1`)"
+	second, err := ask.CallForTurn(offered, turn, branchAsk())
+	if held := call(offered, turn); err != nil || !second.Failed || !strings.Contains(second.Output, withdraw) ||
+		!strings.Contains(held.Output, withdraw) {
+		t.Fatalf("a second question answered %+v, %v, and the submission %+v; want each told how to withdraw the first",
+			second, err, held)
 	}
 	// ANSWERED WHILE HELD, the answer not yet said: the submission and a new
 	// question are refused, the answer named as the agent's next prompt.
@@ -457,12 +475,12 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 		t.Fatalf("RecordAnswer = %v, %v", ok, err)
 	}
 	if answered := call(job, turn); !answered.Failed || !strings.Contains(answered.Output,
-		"their answer is your next prompt") || inner.called != 1 {
+		"was answered, or withdrawn, and your next prompt says which") || inner.called != 1 {
 		t.Fatalf("the answered job's submission answered %+v (called %d); want it told its answer comes next",
 			answered, inner.called)
 	}
 	if got, err := ask.CallForTurn(job, turn, branchAsk()); err != nil || !got.Failed ||
-		!strings.Contains(got.Output, "their answer is your next prompt") {
+		!strings.Contains(got.Output, "was answered, or withdrawn, and your next prompt says which") {
 		t.Fatalf("a question before the answer was said answered %+v, %v; want it told its answer comes next",
 			got, err)
 	}

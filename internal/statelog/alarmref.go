@@ -503,7 +503,8 @@ var alarmMeaning = map[Kind]string{
 	KindNodeRemovalWaits: "A node that somebody removed can't leave, or one that was taken back can't come back, " +
 		"until somebody does what the detail names: another node is away that has to be asked, no other has the room " +
 		"for what this one keeps or a role of its that is needed, this one runs and asks about more that it had read " +
-		"than a log holds, or it is down and may have something that no other has. It clears as soon as the removal gets further.",
+		"than a log holds, or it is down and may have something that no other has. Or nobody has taken the removal on, since " +
+		"each node that could sees to none for now. It clears as soon as the removal gets further.",
 }
 
 // perLogNote says which alarms are evaluated once per log, rendered from the

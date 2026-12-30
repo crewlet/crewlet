@@ -45,6 +45,9 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memorySavesURLFresh":    Paths.memorySavesURLFresh,
 	"claudeMemoryPlugin":     Paths.claudeMemoryPlugin,
 	"sessionReportStaging":   Paths.sessionReportStaging,
+	"mcpNetwork":             Paths.mcpNetwork,
+	"mcpMissing":             Paths.mcpMissing,
+	"mcpServerFile":          func(p Paths) string { return p.mcpServerFile("x") },
 }
 
 // workDirPaths is every path of [Paths] in the work directory, by the name of

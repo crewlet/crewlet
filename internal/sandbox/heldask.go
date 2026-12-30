@@ -144,6 +144,7 @@ func (r *PendingRun) takeHeldAnswer(at time.Time) {
 	r.Answer = &answer
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.HarnessPrompt = "", "", nil, "", nil
 	r.Questions, r.WaitsFor, r.MeetWait, r.AudienceHandles, r.AudienceFallback = nil, nil, nil, nil, false
+	r.MeetBeside = nil
 }
 
 // TakeHeldAnswer records that the agent of the job a claim collects was given
@@ -248,7 +249,7 @@ var withdrawnNamespace = uuid.MustParse("4f8a1c63-9e2d-5b70-8c14-d3a6e95b0f21")
 // put's claim, both off the row, so every collection that withdraws it agrees.
 func withdrawnRecord(run PendingRun) recordIdentity {
 	h := run.JobHold()
-	put := heldPutEventID(run.TurnID, run.LaunchID, h.AskedAt)
+	put := heldPutEventID(run.TurnID, run.QuestionJob(), h.AskedAt)
 	return recordIdentity{id: uuid.NewSHA1(withdrawnNamespace, put[:]), at: h.PutAt.Shown().UTC()}
 }
 
@@ -317,7 +318,7 @@ func (r *PendingRun) askAgain() {
 		return
 	}
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.WaitsFor = "", "", nil, "", nil
-	r.Questions, r.HarnessPrompt, r.MeetWait = nil, nil, nil
+	r.Questions, r.HarnessPrompt, r.MeetWait, r.MeetBeside, h.AskedIn = nil, nil, nil, nil, ""
 	h.Open = h.Open && h.Why != WhyAnswered
 	h.PutAt, h.Put, h.Answered, h.AnswerSaid, h.AnswerTaken = coord.Stored[coord.InRuns]{}, false, false, 0, false
 	r.Hold = &h
@@ -333,12 +334,23 @@ func (r PendingRun) heldAnswerSaid() bool {
 }
 
 // QuestionWaits reports whether run's question waits for a person's answer
-// now: parked on it ([Awaiting]), or held with it put to them
-// ([PendingRun.AwaitsHeldAnswer]), and not ending. What a surface offering the
+// now: parked on it ([Awaiting]), held with it put to them
+// ([PendingRun.AwaitsHeldAnswer]), or between two jobs with it standing
+// ([PendingRun.betweenJobs]), and not ending. What a surface offering the
 // question to its answerers reads; a held run is still a running turn
 // ([PendingRun.WaitsOnPerson]).
 func (r PendingRun) QuestionWaits() bool {
-	return r.Ending == nil && (slices.Contains(Awaiting, r.Status) || r.AwaitsHeldAnswer(r.LaunchID))
+	return r.Ending == nil &&
+		(slices.Contains(Awaiting, r.Status) || r.AwaitsHeldAnswer(r.LaunchID) || r.betweenJobs())
+}
+
+// betweenJobs reports whether run is between two jobs, the person it asked still
+// having its question: its job over and being collected to park on it, or claimed to
+// go on in a meet beside it (meetbeside.go). THE ROW TAKES NO ANSWER MEANWHILE, since
+// a claim holds it, so one given then is kept and offered again: minutes at most.
+func (r PendingRun) betweenJobs() bool {
+	return r.Status == StatusResumed && r.AsksInWords() && r.Answer == nil && r.Ending == nil &&
+		(r.JobHold().Put || claimedWaitOver(r))
 }
 
 // AnsweredHeld reports whether the run's answer was given while it was held

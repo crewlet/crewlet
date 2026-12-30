@@ -21,6 +21,9 @@ type run struct {
 	wrote func([]byte) (json.RawMessage, error)
 	done  func()
 
+	// gone is why its caller waits no longer, nil while it does.
+	gone func() error
+
 	mu    sync.Mutex
 	waits waiting // what the program waits for
 	given uint64  // how many frames of input it was sent
@@ -102,8 +105,15 @@ func (r *run) ready() {
 
 // feed gives a program that waits what there is for it, and keeps its clock: it stands
 // still while the program waits for a call, and for nothing else. r.mu is held.
+//
+// A CALLER THAT LEFT ENDS THE RUN HERE, since its leaving is what the open calls came to.
+// A program told so would answer nobody, or be at fault for what its caller did.
 func (r *run) feed() {
 	if r.isOver() {
+		return
+	}
+	if err := r.gone(); err != nil {
+		r.finish(nil, err)
 		return
 	}
 	if r.waits != waitingNot {

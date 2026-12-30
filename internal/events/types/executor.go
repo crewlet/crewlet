@@ -75,6 +75,10 @@ type ExecutorLaunched struct {
 	// names it.
 	LaunchID  string    `json:"launch_id,omitempty"`
 	StartedAt time.Time `json:"started_at,omitzero"`
+	// AskedIn is the job whose question to a person still waits, where a meet carried
+	// the run on beside it (internal/sandbox's meetbeside.go): nothing asks it again, so a
+	// live view goes on showing it while this job works. Absent otherwise.
+	AskedIn string `json:"asked_in,omitempty"`
 	// SessionNotContinued is the launch's verdict on the newest session its turn
 	// or conversation left that its run does not continue: the loss, what the
 	// run did instead and the turns either side, said in the engine's

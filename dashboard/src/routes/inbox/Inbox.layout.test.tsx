@@ -267,6 +267,7 @@ function heldRun() {
   return {
     turn_id: "turn-9",
     launch_id: "q9",
+    asked_in: "q9",
     agent_handle: "sre",
     status: "awaiting_clarification",
     question_waits: true,
@@ -394,6 +395,7 @@ function askingRun() {
   return {
     turn_id: "turn-8",
     launch_id: "q8",
+    asked_in: "q8",
     agent_handle: "sre",
     status: "awaiting_clarification",
     question_waits: true,

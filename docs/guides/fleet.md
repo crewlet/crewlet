@@ -255,6 +255,62 @@ the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
+### From one node to several
+
+**The embedded broker of a node that ran alone can't become a member of a cluster
+with what it holds.** A cluster goes by its own list of streams, which knows none
+of them: it would delete them, or make empty ones in their place. So a node that
+last ran alone, and has streams in its `stream.store_dir`, doesn't start with
+`stream.cluster` set. It says so and changes nothing. Take the block out again,
+and it goes on as before.
+
+**A member that ran alone meanwhile doesn't start in its cluster either**: what it
+did alone would stand in its copies where the others have something else. **Where it
+is all that is left of that cluster**, it has the only copy of the company, and new
+servers beside it hold nothing to copy: it goes the way of a company on one node,
+below. To have it back while its cluster still runs:
+
+1. While it still runs alone, copy out by hand what somebody needs of what it did
+   alone: nothing brings that into the others' logs.
+2. Stop it. Give it a new `stream.store_dir` and a new `store.replicated_path`, and
+   leave `store.path` as it is: its [own history](backup.md#what-state-exists-and-where)
+   is there alone. Keep the old ones, which alone have what it did alone.
+3. Start it as a member. It copies what the others hold.
+4. If it wrote to a log while it was alone, it remembers records that the others don't
+   have, and [asks about each such log](retention.md#a-log-that-ends-before-what-this-node-had-read)
+   before it serves it. `crewlet retention status` there names them, and `crewlet
+   retention reanchor -stream <log> -discard` answers one. **That gives up for good
+   what was written to this log on it alone**: on the tracker's the tasks, on the
+   chat's the messages, on the code log the pushes.
+
+A company on one node, or on the last one of a cluster, moves to several over an
+external NATS server:
+
+1. Set up [the server or cluster](deployment.md#an-external-nats-server).
+2. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
+   with `stream.replicas: 1`. Its broker makes each log anew there, so it serves none of
+   them at first. `crewlet retention status` names them, and `crewlet retention reanchor
+   -stream <log>` [says how each goes on](retention.md#re-anchoring-a-recreated-or-restored-log)
+   from what this node had read. Do that for every log before the backup. The tasks and
+   the chat are served again then, and the files and the messages that still wait for an
+   agent are kept.
+3. [Back the node up](backup.md) and stop it right after: what the company does
+   later isn't in the backup.
+4. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`. The
+   old files stay as they are, and with the old Tier A the node still starts on
+   them. Never run both: they are the same company twice.
+5. [Restore the backup](backup.md#restoring) on that node and start it.
+6. Start the other nodes, each with an id of its own, an empty database and the
+   same `secrets.keys`. They take the company from the first.
+7. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
+   [its copies](node-settings.md#settings-of-the-whole-fleet).
+
+**Changing `stream.type` alone doesn't move the company either.** The streams stay
+in `stream.store_dir`, and the external server has none of them.
+
+A new company that is to run on three embedded members starts with all three.
+
 ### A new member counts once the group has taken it in
 
 A new fleet's metadata group doesn't begin with every member in it. The nodes
@@ -1055,9 +1111,11 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
 ([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
-be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
-removal, and nothing but the answer to your request says so: re-anchor what one of them asks
-about, and it goes on. After half an hour without a step forward,
+be re-anchored on them. A node sees to removals only while its own copy of every log that
+says who counts is in service and up to date, and leaves them to another otherwise. Where
+every node left does that, nobody has taken the removal on: it says so within a few
+minutes, names one of them and why, and goes on once one of them is back in order. The
+answer to your request says it at once, where the node you ask can tell. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

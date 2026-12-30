@@ -239,3 +239,37 @@ func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
 		t.Errorf("the run on its way to a park reads %+v, want no question shown", e)
 	}
 }
+
+// A QUESTION KEEPS ITS NAME, AND STAYS PUT, WHILE ITS RUN GOES ON IN A MEET BESIDE IT: the
+// job at work shows it under the job that asked it, and the moments between two jobs read as
+// waiting for the person who has it, never as a run that is over.
+//
+// Mutations, each red: name the question by the job at work; leave a run between two jobs
+// out; keep in one that is over.
+func TestAQuestionStaysPutWhileItsRunGoesOnInAMeet(t *testing.T) {
+	t.Parallel()
+	beside := func(turn, status string) sandbox.PendingRun {
+		return sandbox.PendingRun{
+			TurnID: turn, Role: "Coder", AgentHandle: "coder", Status: status, LaunchID: "l-2",
+			Question: "which ceiling?", Audience: "founder", AudienceHandles: []string{"cto"},
+			Hold: &sandbox.RunHold{Launch: "l-2", AskedIn: "l-1", Put: true},
+		}
+	}
+	records := observe.SandboxRecords([]sandbox.PendingRun{beside("tn-meet", sandbox.StatusRunning),
+		beside("tn-between", sandbox.StatusResumed),
+		{TurnID: "tn-over", AgentHandle: "coder", Status: sandbox.StatusResumed, LaunchID: "l-9"}})
+	got := map[string]livestate.ExecutorEntry{}
+	for _, rec := range records {
+		got[rec.Entry.TurnID] = rec.Entry
+	}
+	for turn, status := range map[string]livestate.ExecutorStatus{
+		"tn-meet": livestate.ExecutorRunning, "tn-between": livestate.ExecutorAwaiting} {
+		if e := got[turn]; e.Status != status || !e.QuestionWaits || e.LaunchID != "l-2" || e.AskedIn != "l-1" ||
+			e.Question != "which ceiling?" || !slices.Equal(e.AudienceHandles, []string{"cto"}) {
+			t.Errorf("%s reads %+v, want it %s with l-1's question waiting", turn, e, status)
+		}
+	}
+	if e, listed := got["tn-over"]; listed {
+		t.Errorf("a run that is over is listed as %+v", e)
+	}
+}

@@ -325,7 +325,7 @@ func TestAQuotaThatCouldNotBeReadIsNoFullOne(t *testing.T) {
 			Needs: podRun}); claim != nil || again || !errors.Is(err, away) || errors.Is(err, ErrNoRoom) {
 			t.Errorf("a turn asking an unread quota = %v, %v, %v, want its error alone", claim, again, err)
 		}
-		if room, err := c.HasRoom(t.Context(), "swe", podRun); room || !errors.Is(err, away) {
+		if room, err := c.HasRoom(t.Context(), "swe", "", podRun); room || !errors.Is(err, away) {
 			t.Errorf("whether an unread quota has room = %v, %v, want its error", room, err)
 		}
 		if id, err := c.ClaimMeet(t.Context(), MeetAsk{Handle: "swe", Conversation: "c", Meet: uuid.New(),
