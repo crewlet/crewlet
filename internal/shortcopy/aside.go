@@ -123,20 +123,22 @@ func (a *aside) short() Short {
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.
-// THE BLOCKS OF AN OLDER STREAM OF THAT NAME say nothing of this one, whose copy is is.
+// NO TRY is what was set aside of whole copies ([outcomeUntold]), nor are the blocks of an
+// older stream of that name, which say nothing of this one, whose copy is is.
 func refusal(kept []*aside, is streamCopy) string {
-	cut := 0
+	tries := 0
 	for _, a := range kept {
 		switch {
-		case a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
-			cut++
+		case a.Outcome == outcomeUntold, a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
 		case a.used:
 			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
 		case a.Outcome == outcomeWhole:
 			return fmt.Sprintf("it was refilled within the last days and the old blocks are still in %s, so this volume keeps losing files", a.dir)
+		default:
+			tries++
 		}
 	}
-	if tries := len(kept) - cut; tries > 1 {
+	if tries > 1 {
 		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then copy %s elsewhere and remove it here to have it tried again",
 			tries, filepath.Dir(kept[0].dir))
 	}

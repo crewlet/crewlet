@@ -316,6 +316,37 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 	}
 }
 
+// A START EMPTIES A SHORT COPY OF A STREAM WHOSE BLOCKS WERE KEPT AS NOBODY COULD TELL OF THEM. One look sets two such sets aside, the
+// blocks that the server dropped and what may lack letters, and neither is a refill that came out short. Both stay beside the old copy.
+//
+// Mutation: count them among the tries.
+func TestAStartEmptiesACopyBesideUntoldBlocks(t *testing.T) {
+	t.Parallel()
+	m, own, storeDir, msgs := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks = true })
+	next := noon.Add(lookEvery)
+	if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
+		t.Fatal(err)
+	}
+	read := func(c *streamCopy) { c.msgs, c.first = 90, 101 } // Ten letters of the other block too.
+	own["S"] = with(own["S"], read)
+	m.w.ns = reads{leaders: map[string]string{"r": "c"}} // Another member leads the reader, so what it read isn't known.
+	looks(t, m, own, func(member string, said *report) {
+		said.copies = copies(with(said.copies["S"], read), member == "b")
+	}, next)
+	kept, err := setAsideIn(storeDir, never, next)
+	if err != nil || len(kept) != 2 || kept[0].Outcome != outcomeUntold || kept[1].Outcome != outcomeUntold {
+		t.Fatalf("premise: one look sets aside %+v (%v), want the dropped block, and what may lack letters", kept, err)
+	}
+	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, kept,
+		map[string]found{"S": {may: true, leader: leader(held("b", 200, 1, 200))}}, next.Add(lookEvery))
+	if len(left) > 0 || there(msgs) {
+		t.Errorf("left short: %+v; its blocks are still there: %t", left, there(msgs))
+	}
+	if now, err := setAsideIn(storeDir, never, next.Add(lookEvery)); err != nil || len(now) != 3 {
+		t.Errorf("set aside are %+v (%v), want the emptied copy beside the two", now, err)
+	}
+}
+
 // A SET KEEPS TO ITS STREAM while a member is away: one whose raft group got another name is found by that at the next start, and one
 // whose stream is deleted goes, for nobody will ever see its copies whole.
 //
