@@ -32,7 +32,14 @@ import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { andList } from "~/lib/words.ts";
 import { useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
+import {
+  agentArrivalOf,
+  formFor,
+  formOf,
+  isAgentForm,
+  tabOf,
+  type IntegrationForm,
+} from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
 import {
   SetupPasses,
@@ -173,9 +180,10 @@ export function AppPane({
   const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
-  // document but for Replace key) lands on the page, which says why.
+  // document) lands on the page, which says why. A new key and a sign-in change
+  // nothing in the document.
   const holds = (form: IntegrationForm) =>
-    tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
+    tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
   const open: IntegrationForm | null =
     askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
@@ -187,9 +195,7 @@ export function AppPane({
   }, [defaultForm, nav, route.path]);
   const setTab = (next: string) => nav.to(route.path, { tab: next });
   const setOpen = (intent: Intent) =>
-    intent === "agents"
-      ? setTab("agents")
-      : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
+    intent === "agents" ? setTab("agents") : nav.replace(route.path, { edit: formFor(intent) });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
   // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
@@ -373,6 +379,7 @@ export function AppPane({
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
       rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
+      atSignIn={open === "signin"}
       onClose={closeForm}
       onDone={afterWrite}
     />

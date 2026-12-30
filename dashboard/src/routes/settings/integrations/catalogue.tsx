@@ -66,6 +66,7 @@ import { useRest } from "~/lib/useRest.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
+import type { SetupRequirement } from "~/contract/setup.ts";
 import {
   CATALOG,
   entryState,
@@ -593,10 +594,30 @@ export const ROTATE_FINDINGS: ReadonlySet<string> = new Set([
   "credential_rejected",
 ]);
 
-/** The credential findings the loop holds on a tool, across its surfaces. */
-export function credentialFindings(present: Present[]): ReconcileFinding[] {
+/**
+ * The sign-in at `key` that a finding is about, or undefined. The engine names it by its
+ * row on the form, as it names a key by its setting.
+ */
+export function signInOf(
+  key: string,
+  f: ReconcileFinding,
+  asked: readonly SetupRequirement[],
+): SetupRequirement | undefined {
+  return asked.find((r) => r.kind === "consent" && f.subject === `integrations.${key}.${r.field}`);
+}
+
+/**
+ * The findings about a key that the loop holds on a tool, across its surfaces. A sign-in
+ * that ended is no key: there is nothing to paste, and its issue has its own button.
+ */
+export function credentialFindings(
+  present: Present[],
+  asked: readonly SetupRequirement[],
+): ReconcileFinding[] {
   return present.flatMap((p) =>
-    (p.row.reconcile?.findings ?? []).filter((f) => ROTATE_FINDINGS.has(f.kind)),
+    (p.row.reconcile?.findings ?? []).filter(
+      (f) => ROTATE_FINDINGS.has(f.kind) && !signInOf(p.surface.key, f, asked),
+    ),
   );
 }
 

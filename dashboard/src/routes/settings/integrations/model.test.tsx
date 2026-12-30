@@ -636,6 +636,58 @@ test.each([
   expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
 });
 
+// A SIGN-IN IS NO KEY: what ended, was refused or allows too little is put right with the
+// form's own button, and there is nothing to paste. A key of the same connection keeps its
+// own. Mutation: read a sign-in by its kind alone.
+test.each([
+  ["credential_missing", "token", {}, { label: "Sign in", intent: "signin" }, "manage"],
+  ["credential_rejected", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
+  ["credential_expiring", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
+  ["grant_short", "token", {}, { label: "Sign in again", intent: "signin" }, "manage"],
+  [
+    "credential_missing",
+    "token",
+    { before: "Fill in Client ID and save it first" },
+    { label: "Finish setup", intent: "continue" },
+    "manage",
+  ],
+  ["credential_rejected", "settings.key", {}, { label: "Replace key", intent: "rotate" }, "rotate"],
+])("a %s about %s has the control that answers it", (kind, about, over, fix, action) => {
+  const row = { hint: [], required: true, present: true, resolved: true };
+  const signIn = { ...row, field: "token", label: "Sign in", kind: "consent", config_path: "" };
+  const key = { ...row, field: "key", label: "Key", kind: "secret" };
+  const tool = deriveTool(
+    acme,
+    inputs({
+      rows: rowsOf({
+        key: "acme_crm",
+        configured: true,
+        reconcile: {
+          phase: "unconfigured",
+          actor: "operator",
+          findings: [
+            { kind, subject: `integrations.acme_crm.${about}`, detail: "x", phase: "unconfigured" },
+          ],
+        },
+      }),
+      rollups: rolled("acme", "attention", "Action required"),
+      setup: new Map([
+        [
+          "acme_crm",
+          listing("acme_crm", {
+            requirements: [
+              { ...signIn, ...over },
+              { ...key, config_path: "integrations.acme_crm.settings.key" },
+            ] as SetupToolState["requirements"],
+          }),
+        ],
+      ]),
+    }),
+  );
+  expect(tool.issues[0]?.fix).toEqual(fix);
+  expect(tool.action.kind).toBe(action);
+});
+
 // AN AGENT'S OWN WAIT IS ITS ROW'S: the engine marks it `seat`, so the issue
 // says so for the app's page to leave it there, and it offers no control of
 // its own, whatever the vendor.

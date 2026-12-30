@@ -885,6 +885,70 @@ test("what is wrong with a connection is said once above its tabs, on each of th
   expect(document.querySelector(".int-issue")).toBeNull();
 });
 
+// THE WAY TO A SIGN-IN ENDS AT ITS BUTTON, also where the form folds the row away and where
+// others write the document, which a sign-in doesn't change. The page's head offers no key.
+// Mutation: open the settings at the top, or hold the form with the document.
+test.each([
+  ["an administrator", ADMIN],
+  [
+    "one who can't write the document",
+    { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] },
+  ],
+])("a sign-in that ended leads %s to the form's own button", async (_who, viewer) => {
+  const ended = "The company's sign-in at Acme Ads came to its end.";
+  const [ads, ...rest] = answer.integrations;
+  const integrations = {
+    ...answer,
+    integrations: [
+      {
+        ...ads!,
+        reconcile: {
+          phase: "unconfigured",
+          findings: [
+            {
+              kind: "credential_rejected",
+              subject: "integrations.acme_ads.session",
+              detail: ended,
+              remedy: "Sign in again",
+              phase: "unconfigured",
+            },
+          ],
+        },
+      },
+      ...rest,
+    ],
+  } as IntegrationsAnswer;
+  const held = tool("acme_ads", true);
+  const [token] = held.requirements;
+  const requirements = [
+    { ...token!, connect: true },
+    {
+      field: "session",
+      label: "Sign in with Acme",
+      kind: "consent",
+      config_path: "",
+      required: false,
+      present: true,
+      resolved: true,
+    },
+  ];
+  const body = { ...listing, tools: [{ ...held, requirements }] };
+  mount(viewer, undefined, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const links = await screen.findAllByRole("link", { name: "Sign in again Acme Ads" });
+  expect(links[0]!.getAttribute("href")).toBe("#/company/integrations/acme_ads?edit=signin");
+  cleanup();
+  location.hash = "#/company/integrations/acme_ads";
+  mount(viewer, ROUTED, BUILT_IN, { status: 200, body }, undefined, { integrations });
+  const issue = (await screen.findByText(ended)).closest(".int-issue") as HTMLElement;
+  expect(screen.queryByRole("button", { name: /^Replace key/ })).toBeNull();
+  fireEvent.click(within(issue).getByRole("button", { name: "Sign in again" }));
+  const form = await screen.findByRole("form", { name: "Acme Ads settings" });
+  expect(location.hash).toBe("#/company/integrations/acme_ads?edit=signin");
+  const button = within(form).getByRole("button", { name: "Sign in again" });
+  expect(button.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(button);
+});
+
 // THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: an agent at Acme Ads has a step left, so
 // the tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.

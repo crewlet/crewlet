@@ -41,6 +41,7 @@ import {
   actionFor,
   advisory,
   credentialFindings,
+  signInOf,
   disconnectOrder,
   formBlocked,
   rosterOf,
@@ -131,7 +132,7 @@ export interface SeatRow {
 }
 
 /** What opening the connect flow is for. */
-export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
+export type Intent = "connect" | "continue" | "rotate" | "signin" | "settings" | "agents";
 
 /** Who the next move belongs to. */
 export type Owner = "you" | "crewlet";
@@ -376,7 +377,7 @@ const KIND_WORDS: Record<string, string> = {
  * one control that answers it.
  *
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
- * replace or add. A wait on a person has its control on the agent's own row
+ * replace or add, or a sign-in. A wait on a person has its control on the agent's own row
  * (the engine marks it `seat`), and one at the vendor its link; "Create app"
  * was offered for every wait at a code host, a permission to accept included, and
  * opened the settings form.
@@ -398,8 +399,15 @@ function issuesOf(
       // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
       const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
       const at = base && f.subject === `integrations.${base.key}` ? base : undefined;
+      const signIn = signInOf(p.surface.key, f, asked);
       let fix: Issue["fix"];
       if (at) fix = undefined;
+      else if (signIn?.before) fix = { label: "Finish setup", intent: "continue" };
+      else if (signIn)
+        fix = {
+          label: f.kind === "credential_missing" ? "Sign in" : "Sign in again",
+          intent: "signin",
+        };
       else if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
         fix = { label: "Add the key", intent: "continue" };
@@ -716,7 +724,10 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const sections = sectionsFor(entry, what.setup);
   const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
-  const credentials = credentialFindings(present);
+  const credentials = credentialFindings(
+    present,
+    setupTools.flatMap((t) => t.requirements),
+  );
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
   const restsOn = entry.module?.base;
   const issues = configured
