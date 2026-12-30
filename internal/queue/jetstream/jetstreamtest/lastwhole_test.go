@@ -370,16 +370,8 @@ func TestAMemberKeepsItsLastWholeCopyThroughACrash(t *testing.T) {
 		}
 		return copied
 	}
-	stopEmptied(t, c, api, back, stream)
-	if n := starts(); n > 1 { // None, where the set was renewed since.
-		t.Errorf("after a clean stop %d blocks are copied, want the last one alone", n)
-	}
-	settle(t, c, api, back, stream)
-	eventually(t, 3*time.Minute, "the kept blocks to be names again, as every copy is whole", linked)
-	c.StopMember(0) // From here on no look finds every copy, and none renews the names.
-	held := blocksUnder(t, dir)
-	_, api = memberAPI(t, c, back)
-	for crash := range 2 {
+	put := func() {
+		t.Helper()
 		eventually(t, time.Minute, "a write", func() bool {
 			_, err := kv.Put(t.Context(), "late", []byte("in the raft log"))
 			if err != nil {
@@ -390,14 +382,33 @@ func TestAMemberKeepsItsLastWholeCopyThroughACrash(t *testing.T) {
 			return err == nil
 		})
 		settle(t, c, api, back, stream)
-		names := linked()
+	}
+	stopEmptied(t, c, api, back, stream)
+	started := time.Now()
+	if n := starts(); n > 1 { // None, where the set was renewed since.
+		t.Errorf("after a clean stop %d blocks are copied, want the last one alone", n)
+	}
+	settle(t, c, api, back, stream)
+	put()
+	eventually(t, 3*time.Minute, "a renewal since that start, as every copy is whole", func() bool {
+		sets, err := lastwhole.Open(c.Configs[back].StoreDir)
+		of, _ := sets.Of(stream)
+		return err == nil && of.At.After(started) && linked() //fixedwait:stated the start and the look, both by this machine's clock
+	})
+	c.StopMember(0) // From here on no look finds every copy, and none renews the names.
+	held := blocksUnder(t, dir)
+	if !linked() {
+		t.Fatal("premise: the kept blocks are the server's own files right after a renewal")
+	}
+	for crash := range 2 {
 		crashes(t, c, back)
-		if n := starts(); names && n == 0 || crash > 0 && n > 0 {
+		if n := starts(); crash == 0 && n == 0 || crash > 0 && n > 0 {
 			t.Errorf("crash %d has %d blocks copied, want the last ones by the first, and none by the next", crash+1, n)
 		}
 		beginsAlike(t, "after a crash", held, blocksUnder(t, dir))
 		_, api = memberAPI(t, c, back)
 		settle(t, c, api, back, stream)
+		put()
 	}
 }
 
