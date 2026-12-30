@@ -99,12 +99,14 @@ func (e *Engine) accountChanged(ctx context.Context, u coord.SeatAccessUpdate, a
 	log.InfoContext(ctx, "module_account_changed", "source", u.Kind, "handle", u.Handle, "known", held)
 }
 
-// tellAccountsLocked tells the live registry who the agents are. The caller
-// holds [notifications.rebuilding], so no rebuild beside it brings back others.
+// tellAccountsLocked tells the live registry who the agents are, and only then has what
+// an app offers read again, which a module may do as them. The caller holds
+// [notifications.rebuilding], so no rebuild beside it brings back others.
 func (e *Engine) tellAccountsLocked() {
 	if reg := e.Registry(); reg != nil {
 		reg.SetAccounts(e.notify.accounts)
 	}
+	e.offers.accountsChanged()
 }
 
 // signedInAs is who a record says its agent is, false where nobody has said.

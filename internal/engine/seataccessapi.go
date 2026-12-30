@@ -67,11 +67,23 @@ type syncMark struct {
 type offerCache struct {
 	mu    sync.Mutex
 	byKey map[string]cachedOffer
+	// accounts counts the changes of who the agents are at the apps. A module may look
+	// as them, so an offer read before a change can lack what one more agent sees. No
+	// revision tells: the page asks at the save, and the sync after it finds the account.
+	accounts int
 }
 
 type cachedOffer struct {
-	at      time.Time
-	options []seataccess.Options
+	at       time.Time
+	accounts int // [offerCache.accounts] as the read began
+	options  []seataccess.Options
+}
+
+// accountsChanged has every offer read again that was read before now.
+func (c *offerCache) accountsChanged() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.accounts++
 }
 
 var _ setupapi.Access = (*SeatAccessAPI)(nil)
@@ -325,9 +337,9 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 }
 
 // seatOffers is what each of kind's lanes offers now on company, read live and
-// reused for [optionsTTL] per revision: the Agents tab's pickers and every
-// write's raise ([seataccess.AsksStepUp]) judge by it. A lane the engine does
-// not provision is marked external and offers no rotation.
+// reused for [optionsTTL] per revision while the agents' accounts stay as they were:
+// the Agents tab's pickers and every write's raise ([seataccess.AsksStepUp]) judge by
+// it. A lane the engine does not provision is marked external and offers no rotation.
 //
 // FAIL CLOSED, NEVER CACHED WHEN IT FAILED: an unanswered vendor's level lane
 // offers no levels, so a turn-on or level change asks a step-up
@@ -340,13 +352,11 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	company *config.Company, roster *org.Organization, revision string, leaving bool) []seataccess.Options {
 
 	key := string(kind) + "\x00" + revision
-	if revision != "" {
-		e.offers.mu.Lock()
-		cached, ok := e.offers.byKey[key]
-		e.offers.mu.Unlock()
-		if ok && (leaving || time.Since(cached.at) < optionsTTL) {
-			return cached.options
-		}
+	e.offers.mu.Lock()
+	accounts, cached := e.offers.accounts, e.offers.byKey[key]
+	e.offers.mu.Unlock()
+	if !cached.at.IsZero() && (leaving || cached.accounts == accounts && time.Since(cached.at) < optionsTTL) {
+		return cached.options
 	}
 	vendor, registered := seataccess.VendorOf(company, kind)
 	provisioned := company.SeatAccessProvisioned(string(kind))
@@ -409,7 +419,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		if e.offers.byKey == nil {
 			e.offers.byKey = map[string]cachedOffer{}
 		}
-		e.offers.byKey[key] = cachedOffer{at: time.Now(), options: out}
+		e.offers.byKey[key] = cachedOffer{at: time.Now(), accounts: accounts, options: out}
 		e.offers.mu.Unlock()
 	}
 	return out

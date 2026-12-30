@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -10,10 +12,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -191,6 +196,90 @@ roles: [{name: Ada, integrations: {desk: {enabled: true, level: `+tc.level+`, sc
 				}
 			}
 		})
+	}
+}
+
+// WHAT A MODULE LISTS AS THE AGENTS IS READ AGAIN ONCE AN ACCOUNT OF THEIRS CHANGES, on the
+// same revision: an agent's sync ends after its save, and the page has asked in between. So
+// the second agent's projects are there to pick, and those of the third that only the second
+// sees. An answer that was on its way when an account changed is not kept either.
+//
+// Mutation: keep the offer for its minute whoever the agents are; or note the change as the
+// read ends.
+func TestAnOfferFollowsTheAgentsAccounts(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	account := func(handle, id string) {
+		t.Helper()
+		on := seataccess.Desired{Enabled: true}
+		value, err := json.Marshal(seataccess.Record{Account: &seataccess.Account{ID: id, Name: handle},
+			Lanes: map[seataccess.Lane]seataccess.LaneRecord{desk: {Observed: seataccess.Observed{Exists: true, Enabled: true}, Applied: &on}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := coord.SeatAccessUpdate{Kind: string(desk), Handle: handle, Value: value}
+		if id == "" {
+			u.Value = nil // its record is gone
+		}
+		is, held, err := signedInAs(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.accountChanged(t.Context(), u, is, held)
+	}
+	var asked int
+	var meanwhile func()
+	(&standInHost{Program: asktest.Program{"options": func(_ context.Context, q asktest.Question) (any, error) {
+		asked++
+		var as ask.OptionsQuestion
+		if err := q.Into(&as); err != nil {
+			return nil, err
+		}
+		var sees []any
+		for _, a := range as.Agents {
+			sees = append(sees, map[string]any{"value": "of-" + a.Handle})
+		}
+		if meanwhile != nil {
+			meanwhile()
+		}
+		return map[string]any{"scope": map[string]any{"entries": sees}}, nil
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles:
+  - {name: Ada, integrations: {desk: {enabled: true, level: view}}}
+  - {name: Ben, integrations: {desk: {enabled: true, level: view}}}
+`, strings.Replace(moduletest.Robots, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1))
+	e.notify.accounts = notify.Accounts{} // read, and nobody has one
+	e.refreshParties(t.Context(), e.Company())
+
+	for _, step := range []struct {
+		name      string
+		change    func()
+		meanwhile func()
+		want      []string
+		asked     int
+	}{
+		{name: "nobody has an account yet"},
+		{name: "Ada's is known", change: func() { account("ada", "R-1") }, want: []string{"of-ada"}, asked: 1},
+		{name: "a sync says the same of her", change: func() { account("ada", "R-1") }, want: []string{"of-ada"}, asked: 1},
+		{name: "Ben's is known too", change: func() { account("ben", "R-2") }, want: []string{"of-ada", "of-ben"}, asked: 2},
+		{name: "Ada has another, and Ben loses his while the module answers", change: func() { account("ada", "R-3") },
+			meanwhile: func() { account("ben", "") }, want: []string{"of-ada", "of-ben"}, asked: 3},
+		{name: "after that", want: []string{"of-ada"}, asked: 4},
+		{name: "and nothing changes", want: []string{"of-ada"}, asked: 4},
+	} {
+		if step.change != nil {
+			step.change()
+		}
+		meanwhile = step.meanwhile
+		offers := e.seatOffers(t.Context(), integration.Kind(desk), e.Company().Config, e.Company().Org, "rev-1", false)
+		if len(offers) != 1 {
+			t.Fatalf("%s: the robots offer %+v", step.name, offers)
+		}
+		if got := offers[0]; !slices.Equal(got.Scope, step.want) || asked != step.asked || (got.ScopeUnlisted == "") != (step.want != nil) {
+			t.Errorf("%s: it lists %q (%q) and the module was asked %d times, want %q and %d", step.name,
+				got.Scope, got.ScopeUnlisted, asked, step.want, step.asked)
+		}
 	}
 }
 
