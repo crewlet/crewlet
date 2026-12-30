@@ -100,7 +100,7 @@ import {
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
-import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
+import { fillTemplate, midSentence, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
@@ -183,6 +183,9 @@ function fieldRefusal(err: RestError): { path: string; said: string } | undefine
   }
   return undefined;
 }
+
+/** The languages of a text that prints its answer as it runs (`module.Language.Prints`). */
+const SCRIPTS: ReadonlySet<string> = new Set(["sh", "sql"]);
 
 /**
  * A field's words: its hint, then More and the check note behind a disclosure.
@@ -528,6 +531,7 @@ export function SetupForm({
   onStepsOpen,
   rotate,
   rotateAt,
+  atSignIn = false,
   to,
   onClose,
   onDone,
@@ -563,6 +567,8 @@ export function SetupForm({
   rotate?: string;
   /** Where the settings hold the key to replace, where the reason names one: its field is brought in view. */
   rotateAt?: string | undefined;
+  /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
+  atSignIn?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -800,9 +806,11 @@ export function SetupForm({
   }
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
-  // is refused for a field inside it, unless the key to replace is there.
-  const [moreOpen, setMoreOpen] = useState(
-    () => rotateAt !== undefined && folded.some(({ r }) => r.config_path === rotateAt),
+  // is refused for a field inside it, unless what the form was opened for is there.
+  const [moreOpen, setMoreOpen] = useState(() =>
+    folded.some(({ r }) =>
+      r.kind === "consent" ? atSignIn : rotateAt !== undefined && r.config_path === rotateAt,
+    ),
   );
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
@@ -1553,12 +1561,15 @@ export function SetupForm({
    * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
    * follows the box. But a reference is not an address: `${ACCOUNT_ID}`
    * names the account rather than being it, so the path takes what the
-   * engine reads for it.
+   * engine reads for it. And a value in the wrong form is none yet: the words
+   * keep their example, and a link waits, until it is right.
    */
   function addressed(section: SetupSection, field: string, settled?: string): string {
     if (settled !== undefined) return placed(section, field, settled);
     const typed = (values[refKey(section, field)] ?? "").trim();
-    return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+    const asked = siblingOf(section, field);
+    if (isWholeReference(typed)) return asked?.resolved_value ?? "";
+    return asked && wrongForm(asked, typed) ? "" : typed;
   }
 
   /** A section's words with their places filled in. */
@@ -1633,8 +1644,11 @@ export function SetupForm({
             label={r.label}
             optional={!r.required}
             signedIn={r.present}
-            first={section.tool.configured ? undefined : `Connect ${section.name} first`}
+            first={
+              r.before ?? (section.tool.configured ? undefined : `Connect ${section.name} first`)
+            }
             help={help}
+            focused={atSignIn}
           />
         ) : r.kind === "redirect" ? (
           <RedirectStep r={r} integrations={[section.tool.key]} />
@@ -1741,25 +1755,31 @@ export function SetupForm({
     // A LIVE BLOCK FOLLOWS WHAT IS TYPED, so a change never waits on a save;
     // after a run, the new block is still to run again.
     if (shown.live) {
+      const called = midSentence(r.label);
       return (
-        <>
-          {changed.length > 0 && printed?.present && (
-            <Callout variant="warning" title="This block changed" live="polite">
-              {`You changed ${listed(changed)}. Run the new block, then paste its new last line into ${printed.label}.`}
-            </Callout>
-          )}
-          <LiveBlock
-            kind={section.tool.key}
-            field={r.field}
-            view={shown}
-            typed={typedIn(section, shown.drawn_from ?? [])}
-            to={to}
-            onRefused={(field, said) => {
-              const at = own.find((o) => o.field === field);
-              if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
-            }}
-          />
-        </>
+        <LiveBlock
+          kind={section.tool.key}
+          field={r.field}
+          called={called}
+          view={shown}
+          again={
+            changed.length > 0 &&
+            printed?.present && (
+              <Callout variant="warning" title={`The ${called} changed`} live="polite">
+                {`You changed ${listed(changed)}. ` +
+                  (SCRIPTS.has(shown.language)
+                    ? `Run the new ${called}, then paste its new last line into ${printed.label}.`
+                    : `Paste the new ${called} at ${section.name}, then check ${printed.label}.`)}
+              </Callout>
+            )
+          }
+          typed={typedIn(section, shown.drawn_from ?? [])}
+          to={to}
+          onRefused={(field, said) => {
+            const at = own.find((o) => o.field === field);
+            if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
+          }}
+        />
       );
     }
     if (changed.length > 0) {
@@ -1949,6 +1969,7 @@ export function ConsentSignIn({
   signedIn,
   first,
   help,
+  focused = false,
 }: {
   kind: string;
   label: string;
@@ -1958,7 +1979,13 @@ export function ConsentSignIn({
   /** What a person does before they can: the vendor is told what is saved, not what is typed. */
   first?: string;
   help: ReactNode;
+  /** The form was opened for it, so the button is where the keyboard and the eye land. */
+  focused?: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focused) button.current?.focus();
+  }, [focused]);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
   async function start() {
@@ -1980,10 +2007,17 @@ export function ConsentSignIn({
   return (
     <FormField as="fieldset" label={label} optional={optional} helper={help}>
       <div className="row gap-2">
-        <Button onClick={() => !first && void start()} disabled={busy} disabledReason={first}>
+        <Button
+          ref={button}
+          onClick={() => !first && void start()}
+          disabled={busy}
+          disabledReason={first}
+        >
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
+        {/* IN PLAIN SIGHT: a reason that only pointing at the button shows is one most never read. */}
+        {first && <span className="t-caption">{first}.</span>}
       </div>
       {refused && <Callout variant="danger">{refused}</Callout>}
     </FormField>

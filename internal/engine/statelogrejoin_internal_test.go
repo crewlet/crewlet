@@ -302,13 +302,6 @@ type refusingPositions struct {
 // can tell the refusal it staged from a failure the fixture made by accident.
 var errPositionsRefused = errors.New("the coordination store refused the positions read")
 
-func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if r.armed.Load() {
-		return nil, errPositionsRefused
-	}
-	return r.fleetRegister.Positions(ctx)
-}
-
 func (r *refusingPositions) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if r.armed.Load() {
 		return nil, nil, errPositionsRefused
@@ -1328,16 +1321,13 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 	// reports whether it started anything.
 	request := func(t *testing.T, h *harness) bool {
 		t.Helper()
-		h.s.requestRejoin(time.Now())
-		h.s.rejoinMu.Lock()
-		started := h.s.rejoining
-		h.s.rejoinMu.Unlock()
+		began := h.s.requestRejoin(time.Now())
 		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
 			h.s.rejoinMu.Lock()
 			defer h.s.rejoinMu.Unlock()
 			return !h.s.rejoining
 		})
-		return started
+		return began
 	}
 	pause := func(h *harness) (time.Duration, time.Time) {
 		h.s.rejoinMu.Lock()

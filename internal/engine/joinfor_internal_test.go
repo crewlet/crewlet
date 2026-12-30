@@ -497,7 +497,7 @@ func meetMessagesJoinTheirOwn(t *testing.T) {
 			Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined}, {Seat: "swe", State: meet.StateJoined}}}
 		run := onWork
 		run.WorkingFor = tc.run
-		s := meetSeat{handle: "swe", key: "swe", runs: []sandbox.PendingRun{run},
+		s := meetSeat{handle: "swe", key: "swe", conversation: m.Conversation, runs: []sandbox.PendingRun{run},
 			c:     inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true},
 			takes: func(sandbox.PendingRun) bool { return true }}
 		got := decideMeet(m, s, "lead", func() meetVerdict { return meetVerdict{act: meetStart} })

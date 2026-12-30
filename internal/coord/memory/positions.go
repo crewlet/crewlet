@@ -42,9 +42,9 @@ func (f *Fleet) PutPositions(_ context.Context, p coord.NodePositions) error {
 	return nil
 }
 
-// Positions reads every node's row, each with the instant it was stored, in
-// node order so two captures of one estate are diffable.
-func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
+// ReadablePositions reads every node's row, each with the instant it was stored, in
+// node order so two captures of one estate are diffable. None is unread: nothing here has to decode.
+func (f *Fleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]coord.NodePositions, 0, len(f.positions))
@@ -53,13 +53,7 @@ func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
 		row.Domains = maps.Clone(row.Domains)
 		out = append(out, row)
 	}
-	return out, nil
-}
-
-// ReadablePositions is [Fleet.Positions]: nothing here has to decode.
-func (f *Fleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	rows, err := f.Positions(ctx)
-	return rows, nil, err
+	return out, nil, nil
 }
 
 // PositionsOf reads one node's row.
@@ -338,7 +332,7 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 // See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (out coord.NodeRecords, err error) {
 	if read.Positions {
-		if out.Positions, err = f.Positions(ctx); err != nil {
+		if out.Positions, _, err = f.ReadablePositions(ctx); err != nil {
 			return out, err
 		}
 	}

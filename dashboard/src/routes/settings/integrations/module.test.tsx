@@ -84,7 +84,7 @@ async function open(
   });
   mountSettings(
     <Routed />,
-    { integrations: connectedAs(connected), ...answers },
+    { integrations: connectedAs(connected), settings: { settings: [] }, ...answers },
     { hash, ...(viewer ? { viewer } : {}) },
   );
   await act(async () => {});

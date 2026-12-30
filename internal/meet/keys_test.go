@@ -83,10 +83,11 @@ func TestAKeyNamesOneParticipantAndNeverCollidesWithAHandle(t *testing.T) {
 // A CALL NAMES ITS OWN SEAT'S RUNS BESIDE SEATS, and its row says which: each
 // run is a participant of the caller's seat, never claimed (no holder is
 // asked for a run), counted with the seats against the call's bound. A run of
-// another seat, the calling run itself, or one run twice is refused.
+// another seat, the calling run itself, one run twice, or a run in another's
+// session is refused.
 //
-// Mutation: let Open take another seat's run, or the caller's own, or count
-// runs apart from seats, and a case goes red.
+// Mutation: let Open take another seat's run, the caller's own or a run's
+// session, or count runs apart from seats, and a case goes red.
 func TestACallNamesItsOwnSeatsRunsBesideSeats(t *testing.T) {
 	t.Parallel()
 	caller := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1", LaunchID: "launch-1"}, Summary: "x"}
@@ -118,6 +119,7 @@ func TestACallNamesItsOwnSeatsRunsBesideSeats(t *testing.T) {
 		"a run named twice":          {called("lead", "turn-2"), called("lead", "turn-2")},
 		"seats and runs past bound":  full,
 		"the caller's seat, unkeyed": {called("lead", "")},
+		"a run met in a session":     {{Seat: "lead", Run: "turn-2", Session: "turn-3", State: meet.StateCalled}},
 	} {
 		if _, _, err := meet.Open(uuid.New(), caller, ps, opened); err == nil {
 			t.Errorf("%s: the call was made", name)

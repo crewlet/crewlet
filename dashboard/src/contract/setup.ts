@@ -77,6 +77,8 @@ export interface SetupRequirement {
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
   resolved_value?: string;
+  /** What a person does before they can sign in at a `consent`, absent once they can. */
+  before?: string;
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
   /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
@@ -331,6 +333,22 @@ export interface SetupConsentSignIn {
   /** Where the browser goes to consent: on the start's answer alone. */
   authorize_url?: string;
 }
+
+/**
+ * A check's answer, sent before the app is asked: the first look at the integration that
+ * began no earlier than `since` is the check, which has ended once its row's
+ * `last_attempt_at` is one.
+ */
+export interface SetupCheckAsked {
+  since: string;
+}
+
+/**
+ * The longest a check is at work after its answer: `setupapi.CheckBound`, held to it
+ * by `internal/api/setupapi.TestTheDashboardFollowsACheckToItsEnd`. The wait for
+ * whoever holds the integration, then the look itself, each five minutes at most.
+ */
+export const CHECK_BOUND_MS = 600_000;
 
 /** A consent grant given up with its integration's block, on a forced disconnect's answer (`oauth`). */
 export interface SetupConsentRevocation {

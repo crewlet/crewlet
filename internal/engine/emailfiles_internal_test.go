@@ -288,6 +288,8 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	if _, err := e.Objects().Put(t.Context(), strings.NewReader("a file in the clear"), 19, objstore.PutMeta{}); err != nil {
 		t.Fatal(err)
 	}
+	// STOPPED FIRST: a running node writes on behind the walk, which then misses what it wrote.
+	e.Stop(context.Background())
 	// is what is there to be found, so that a disk nobody can read proves nothing.
 	is := map[string]bool{"a file in the clear": false, in.ID.String(): false, out.ID.String(): false}
 	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby", "possum"}
@@ -297,6 +299,10 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 			return err
 		}
 		held, err := os.ReadFile(path)
+		if name, temporary := strings.CutSuffix(path, ".tmp"); temporary && errors.Is(err, fs.ErrNotExist) {
+			// Renamed since the walk listed it, as a broker may once it has stopped ([copyStoppedBroker]).
+			held, err = os.ReadFile(name)
+		}
 		if err != nil {
 			return err
 		}

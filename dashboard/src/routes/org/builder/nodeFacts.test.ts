@@ -227,14 +227,15 @@ describe("credentials", () => {
     const role = company.units![0]!.children![0]!.roles![0]!;
     const on = { enabled: true };
     role.integrations = { desk: on, meter: on, meter_eu: on, ledger: on } as never;
-    const asks = { ...DESK.asks, secrets: [{ name: "token", label: "Token", agents: true }] };
+    const token = { name: "token", label: "Token", agents: true, optional: false };
+    const asks = { ...DESK.asks, secrets: [token] };
     const installed = [
       { name: "desk", title: "Acme Desk", asks },
       { name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
       {
         name: "ledger",
         title: "Ledger",
-        asks: { ...DESK.asks, secrets: [{ name: "key", label: "Key", agents: false }] },
+        asks: { ...DESK.asks, secrets: [{ ...token, name: "key", label: "Key", agents: false }] },
       },
     ];
     const at = (list?: typeof installed) => {

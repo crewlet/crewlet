@@ -213,10 +213,11 @@ type settingsCase struct {
 	noHelper  bool                    // the box's note helper is gone by the end
 	// over has the file a link to one elsewhere in the home, the change saved over that link, and end
 	// is one made before it in the file the link leads to.
-	over bool
-	end  settingsChange
-	kept bool // what stood there is kept beside the file
-	said bool // the end says it, naming the file
+	over   bool
+	end    settingsChange
+	kept   bool // what stood there is kept beside the file
+	beside bool // the file the link leads to is kept beside itself as it stood
+	said   bool // the end says it, naming the file
 }
 
 func hasServers(h settingsHarness) bool { return h.servers != "" }
@@ -250,13 +251,13 @@ var settingsCases = map[string]settingsCase{
 	"a value changed, saved over a link": {over: true,
 		edit:  func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
 		stays: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
-	"a value changed, saved over a link, and another where it leads": {over: true,
+	"a value changed, saved over a link, and another where it leads": {over: true, said: true, // the save lacks the other
 		end:  func(_ settingsHarness, m map[string]any, _ string) { m["added"] = "a" },
 		edit: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
 		stays: func(_ settingsHarness, m map[string]any, _ string) {
 			m["added"], m["model"] = "a", "new-value"
 		}},
-	"a value changed, saved over a link, and otherwise where it leads": {over: true, said: true,
+	"a value changed, saved over a link, and otherwise where it leads": {over: true, said: true, beside: true,
 		end:   func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "where-it-leads" },
 		edit:  func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
 		stays: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
@@ -566,6 +567,10 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 					kept, err := filepath.Glob(file + ".crewlet-kept-*")
 					if err != nil || len(kept) > 1 || (len(kept) == 1) != c.kept {
 						t.Fatalf("kept beside the file: %q (%v), want it %t", kept, err, c.kept)
+					}
+					// THE LINKED FILE HAS ONE BESIDE IT only where a change somebody made is not in it.
+					if beside, err := filepath.Glob(box.Home() + "/" + elsewhere + ".crewlet-kept-*"); err != nil || (len(beside) == 1) != c.beside || len(beside) > 1 {
+						t.Errorf("kept beside the linked file: %q (%v), want it %t", beside, err, c.beside)
 					}
 					if c.kept {
 						if text := hostFile(t, kept[0]); strings.Contains(text, "run-token") || len(text) < len(left)/2 {

@@ -815,13 +815,6 @@ func onRead(ctx context.Context, happens func()) context.Context {
 	return context.WithValue(ctx, onReadKey{}, happens)
 }
 
-func (r readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
-		happens()
-	}
-	return r.fleetRegister.Positions(ctx)
-}
-
 func (r readBetween) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
 		happens()

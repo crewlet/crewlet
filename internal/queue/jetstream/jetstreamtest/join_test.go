@@ -136,11 +136,17 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 		if g, err := c.Servers[0].MetaGroup(); err != nil || !two(g) {
 			t.Errorf("as it asks the group counts %+v (%v), want the other two", g.Peers, err)
 		}
-		seen, err := others.Stream(ctx, records)
+		// ASKED AGAIN WHILE NOBODY ANSWERS, as the engine's reads are ([jsprovision.Lookup]): the guest has only just come,
+		// and one request of its own may reach nobody, which sent once takes all the time there is to ask.
+		seen, err := jsprovision.Lookup(ctx, func(ctx context.Context) (jetstream.Stream, error) {
+			return others.Stream(ctx, records)
+		})
 		if err != nil {
 			return err
 		}
-		said, err := seen.GetLastMsgForSubject(ctx, out)
+		said, err := jsprovision.Lookup(ctx, func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
+			return seen.GetLastMsgForSubject(ctx, out)
+		})
 		if err == nil && string(said.Data) == c.Configs[goes].ServerName {
 			return errOut
 		}
@@ -172,14 +178,20 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 		stays = group
 		return errOut
 	}
-	c.restartServer(t, goes)
-	t.Logf("started after %s", took(at))
-	// It follows the others at once. They count it as one of them five minutes after they took it out, and no sooner
-	// (raft.go's peerRemoveTimeout).
-	awaitGroup(t, c.Servers[goes], func(g js.MetaGroup) bool { return g.Leader != "" })
-	if asked != 2 {
-		t.Errorf("it asked %d times, want once at each start", asked)
+	// STARTED AS THE ENGINE STARTS IT ([js.Join]), up to its client: where the others' log still holds the removal, the member hears of it as
+	// it follows them, its JetStream goes down, and it is started over, asking each time.
+	began := 0
+	if _, client, err := js.Join(t.Context(), c.Configs[goes], func(*js.Server) { began++ }); !errors.Is(err, errOut) {
+		if err == nil {
+			_ = client.Stop(t.Context())
+		}
+		t.Fatalf("a member that may join again ends with %v, want it as far as its client", err)
 	}
+	t.Logf("followed them with start %d after %s", began, took(at))
+	if asked != 1+began {
+		t.Errorf("it asked %d times, want once at each of %d starts", asked, 1+began)
+	}
+	asked, stays = 0, js.MetaGroup{}
 
 	for i := range c.Servers {
 		c.StopMember(i)
@@ -192,8 +204,8 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 	at = time.Now()
 	c.restartServer(t, goes) // One listens, and can't answer.
 	t.Logf("started beside one that has no quorum after %s", took(at))
-	if asked != 2 {
-		t.Errorf("it asked %d times, want no more where nobody answers", asked)
+	if asked != 0 {
+		t.Errorf("it asked %d times, want none where nobody answers", asked)
 	}
 	c.restartServer(t, 1)
 	awaitGroup(t, c.Servers[goes], func(g js.MetaGroup) bool { return g.Leader != "" })
@@ -205,8 +217,12 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 		}
 		t.Errorf("a server that may not stay gets its client with %v", err)
 	}
-	if !stays.Counts(peer) || len(stays.Peers) != 3 {
-		t.Errorf("as it asks the group is %+v, want all three", stays.Peers)
+	// Whether it counts the one that went by then is not this test's to say: a member that starts on a log which still holds the
+	// removal keeps it out for five minutes more, and one whose log was compacted past it counts it at once.
+	for i := range c.Servers[:goes] {
+		if !stays.Counts(raftpeer.IDOf(c.Configs[i].ServerName)) {
+			t.Errorf("as it asks the group is %+v, want the other two among them", stays.Peers)
+		}
 	}
 	_, api = memberAPI(t, c, 1)
 	for name := range api.StreamNames(t.Context()).Name() {

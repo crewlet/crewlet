@@ -31,9 +31,9 @@ import (
 )
 
 // The runs in flight around an executor's run, as it sees and waits on them
-// (ADR-0176): the read its launch's brief lists and `list_runs` answers, and the
-// park `wait_for_run` records, answered by this node once the run waited for
-// leaves its seat's slots (runwaits.go).
+// (ADR-0176): the read its launch's brief lists and `list_runs` answers, which answers
+// a colleague's sessions too (seatsessions.go), and the park `wait_for_run` records,
+// answered by this node once the run waited for leaves its seat's slots (runwaits.go).
 // Every refusal is decided here, on the rows; the tools only word the call.
 
 // runsDesk is the engine's [builtin.RunsDesk] and the runner's
@@ -46,6 +46,10 @@ type runsDesk struct {
 	// links is the references of the items linked to an item; nil is the
 	// engine's tracker ([runsDesk.linkedTo]), and a case hands its own.
 	links func(ctx context.Context, item types.WorkItem) []string
+
+	// item is the item a reference names and its title; nil is the engine's own
+	// ([Engine.itemOfRef]), and a case hands its own.
+	item func(ctx context.Context, ref string) (*types.WorkItem, string)
 
 	// ended is the seat's turns that ended meanwhile; nil is the executor log
 	// ([runsDesk.endedSince]), and a case hands its own.
@@ -139,10 +143,10 @@ func (d *runsDesk) count(ctx context.Context, tool runCallTool, outcome runCallO
 	log.InfoContext(ctx, "seat_run_call", attrs...)
 }
 
-// refuse is a wait's refusal for reason, said as said: only a wait is refused.
-func (d *runsDesk) refuse(ctx context.Context, caller, target string, reason builtin.RunRefusal,
+// refuse is the refusal of a call of tool for reason, said as said.
+func (d *runsDesk) refuse(ctx context.Context, tool runCallTool, caller, target string, reason builtin.RunRefusal,
 	said string) error {
-	d.count(ctx, runToolWait, refusedOutcome(reason), caller, target, nil)
+	d.count(ctx, tool, refusedOutcome(reason), caller, target, nil)
 	return &builtin.RunRefused{Reason: reason, Said: said}
 }
 
@@ -557,38 +561,38 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 		d.count(ctx, runToolWait, runFailed, turnID, target, err)
 		return fmt.Errorf("engine: reading the runs around run %s: %w", turnID, err)
 	case caller == nil:
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
 			"This run's record is gone, so it waits on nothing. End your turn.")
 	case target == turnID:
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedSelf,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedSelf,
 			"That turn is this run's own: a run waits for another.")
 	}
 	run, ok := runs[target]
 	switch {
 	case !ok:
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedUnknown,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedUnknown,
 			"No run in flight around this one has turn "+target+": call `"+builtin.ListRunsTool+
 				"` for the runs there are.")
 	case run.AgentHandle != caller.AgentHandle && sandbox.PinApart(*caller, run):
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedRequester,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
 			"Run "+target+" is another seat's, working for your requester under other permissions than this "+
 				"run's: a run waits on another seat's run only where both work for one requester under the "+
 				"same permissions. Tell your requester instead.")
 	case run.AgentHandle != caller.AgentHandle && !sandbox.SameRequester(*caller, run):
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedRequester,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
 			"Run "+target+" is another seat's, working for another requester: a run waits on another seat's "+
 				"run only where both work for one requester. Tell your requester instead.")
 	case run.AgentHandle != caller.AgentHandle && !d.reaches(ctx, caller.AgentHandle, run.AgentHandle):
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedUnreachable, unreachableSaid(run))
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedUnreachable, unreachableSaid(run))
 	case !slices.Contains(sandbox.Holding, run.Status) && !run.WaitsOnOwnCalls():
 		// A RUN PARKED ON ITS OWN CALLS is carried straight on, so it is
 		// waited for as a working one (internal/sandbox's callwait.go).
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedNotWorking,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedNotWorking,
 			"Run "+target+" is "+strings.ReplaceAll(string(sandbox.StageOf(run)), "_", " ")+", so it holds no "+
 				"slot of its seat, and nothing says when it would carry on. Carry on with your own work, or ask "+
 				"your requester.")
 	case d.waitCycle(ctx, turnID, target, withRun(runs, *caller)):
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedCycle,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCycle,
 			"Run "+target+" waits, directly or through other runs, on this one: waiting for it would leave "+
 				"each run waiting on the other. Carry on with your own work, and say what you need from it in "+
 				"your final reply.")
@@ -600,7 +604,7 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 	if invalid := ask.Validate(); invalid != nil {
 		// THE RUN'S BRANCH, the one thing it wrote that the ask checks beside
 		// the reason the tool held already.
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedInvalid,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedInvalid,
 			"The wait was refused: "+invalid.Error()+". Nothing was recorded.")
 	}
 	rt := d.engine.sandbox.Load()
@@ -610,11 +614,11 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 		d.count(ctx, runToolWait, runFailed, turnID, target, err)
 		return fmt.Errorf("engine: recording run %s's wait: %w", turnID, err)
 	case outcome == sandbox.AskAlreadyAsked:
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
 			"This run already asked a question, or waits on a run or on a call of its own, in this launch, and "+
 				"that stands. End your turn.")
 	case outcome != sandbox.AskRecorded:
-		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
 			"This run is no longer working in the launch that called, so it waits on nothing. End your turn.")
 	}
 	d.count(ctx, runToolWait, runWaited, turnID, target, nil)

@@ -159,7 +159,8 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := meetSeat{handle: "swe", key: cmp.Or(tc.key, "swe"), runs: tc.runs, c: tc.c,
+			s := meetSeat{handle: "swe", key: cmp.Or(tc.key, "swe"), conversation: tc.m.Conversation,
+				item: tc.m.WorkItem, runs: tc.runs, c: tc.c,
 				takes: func(run sandbox.PendingRun) bool { return run.Status == sandbox.StatusRunning }}
 			asked := false
 			got := decideMeet(tc.m, s, tc.from, func() meetVerdict {
@@ -174,6 +175,41 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 				t.Errorf("rule 5 asked %v, want %v", asked, tc.asked)
 			}
 		})
+	}
+}
+
+// A SEAT MET IN A SESSION OF OTHER WORK GETS ITS MESSAGE THERE: its run on that work, in
+// its conversation or on its item, joins with the message, and one on the meet's own work
+// is no run of the seat's in this meet.
+//
+// Mutation: look for the seat's runs by the meet's own work, and this goes red.
+func TestAMeetMessageAboutASeatsOwnWorkReachesItsRunThere(t *testing.T) {
+	t.Parallel()
+	mine, theirs := &types.WorkItem{ID: "t-1", Key: "ENG-1"}, &types.WorkItem{ID: "t-9", Key: "ENG-9"}
+	m := meet.Meet{ID: uuid.New(), Conversation: "chatlet:c1", WorkItem: mine, Budget: meet.MessageBudget,
+		Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
+			{Seat: "swe", State: meet.StateJoined, Session: "ended"}}}
+	run := func(turn, conversation string, item *types.WorkItem) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: turn, Status: sandbox.StatusRunning, ConversationKey: conversation,
+			WorkItem: item}
+	}
+	onMine, inMine := run("on-mine", "chatlet:c4", mine), run("in-mine", "chatlet:c1", nil)
+	for name, tc := range map[string]struct {
+		runs []sandbox.PendingRun
+		want string
+	}{
+		"in its conversation":       {[]sandbox.PendingRun{onMine, inMine, run("there", "chatlet:c9", nil)}, "there"},
+		"on its item":               {[]sandbox.PendingRun{onMine, inMine, run("there", "chatlet:c5", theirs)}, "there"},
+		"on the meet's work, alone": {[]sandbox.PendingRun{onMine, inMine}, ""},
+	} {
+		s := meetSeat{handle: "swe", key: "swe", conversation: "chatlet:c9", item: theirs, runs: tc.runs,
+			c:     inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true},
+			takes: func(sandbox.PendingRun) bool { return true }}
+		got := decideMeet(m, s, "lead", func() meetVerdict { return meetVerdict{act: meetStart} })
+		if joined := got.act == meetNote && got.joins; joined != (tc.want != "") || got.run.TurnID != tc.want ||
+			!joined && got.act != meetStart {
+			t.Errorf("%s: a message about the seat's own work is decided %+v, want its run %q", name, got, tc.want)
+		}
 	}
 }
 

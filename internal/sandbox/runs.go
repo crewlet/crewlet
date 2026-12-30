@@ -128,6 +128,25 @@ func SameRequester(a, b PendingRun) bool {
 	return pa.kind != principalStranger && pa == pb && types.SamePin(a.WorkingFor.Pin(), b.WorkingFor.Pin())
 }
 
+// SameRequesterAs reports whether run works for whom an end says that a turn of seat's worked
+// for, as [SameRequester] compares two runs. Never for a run held to a pin: an end does not
+// say which pin its turn was under.
+func SameRequesterAs(run PendingRun, seat string, worked *executorkeep.WorkedFor) bool {
+	if worked == nil || run.WorkingFor.Pin() != nil {
+		return false
+	}
+	p := requesterOf(run)
+	switch worked.Kind {
+	case executorkeep.WorkedForOwn:
+		return p == principal{kind: principalSeat, id: seat}
+	case executorkeep.WorkedForSeat:
+		return p == principal{kind: principalSeat, id: worked.Name}
+	case executorkeep.WorkedForCredential:
+		return p == principal{kind: principalCredential, id: worked.Name}
+	}
+	return false
+}
+
 // PinApart reports whether a and b work for one requester under two pins: not
 // [SameRequester], for a reason a refusal names on its own.
 func PinApart(a, b PendingRun) bool {
@@ -368,18 +387,73 @@ func (on RunsOn) Works(run PendingRun) bool {
 // that on's caller created or wrote: a ticket its calls filed, a thread they
 // posted in.
 func (on RunsOn) OnWritten(run PendingRun) bool {
-	if run.WorkItem != nil && slices.Contains(on.Wrote, writtenKey(types.ItemWritten(*run.WorkItem))) {
+	if run.WorkItem != nil && wroteOne(on.Wrote, types.ItemWritten(*run.WorkItem)) {
 		return true
 	}
-	return slices.Contains(on.Wrote, writtenKey(types.ConversationWritten(run.ConversationKey)))
+	return wroteOne(on.Wrote, types.ConversationWritten(run.ConversationKey))
 }
 
 // WrittenBy reports whether run's calls created or wrote on's item or
 // conversation: the run that filed the ticket on's caller works on.
 func (on RunsOn) WrittenBy(run PendingRun) bool {
 	item := types.WrittenRecord{Kind: types.WrittenItem, ID: on.Item}
-	return slices.Contains(run.WroteKeys, writtenKey(item)) ||
-		slices.Contains(run.WroteKeys, writtenKey(types.ConversationWritten(on.Conversation)))
+	return wroteOne(run.WroteKeys, item) || wroteOne(run.WroteKeys, types.ConversationWritten(on.Conversation))
+}
+
+// Nearness is how a run is on one piece of work, the nearer the greater: what a meet
+// goes by to find the session of a called seat's that is on the work it is about
+// (ADR-0169's amendment), where [RunsOn.Finds] says which runs are worth telling a run of.
+type Nearness int
+
+// The ways a run is on the work, after the zero for one on other work.
+const (
+	NotOnIt Nearness = iota
+	// ByWriting is a run that what was written ties to it ([RunsOn.Near]).
+	ByWriting
+	// OnItsItem is one charged to the work's item, in another conversation.
+	OnItsItem
+	// InItsConversation is one in the work's own conversation.
+	InItsConversation
+)
+
+// Near is how run is on the work on names: in its conversation, on its item, or by what
+// one of the two wrote in the other's conversation or, where they are on no two items of
+// one tracker, on the other's item. A pull request at a code host, a page or a thread is
+// no task, so only what was written says whose work it is; TWO TASKS OF ONE TRACKER ARE
+// TWO PIECES OF WORK, each with sessions of its own, however they are linked and whoever
+// of the two commented on the other.
+func (on RunsOn) Near(run PendingRun) Nearness {
+	conversation, item := types.ConversationWritten(run.ConversationKey), types.WrittenRecord{}
+	if run.WorkItem != nil {
+		item = types.ItemWritten(*run.WorkItem)
+	}
+	mine := types.WrittenRecord{Kind: types.WrittenItem, ID: on.Item}
+	switch {
+	case on.Conversation != "" && run.ConversationKey == on.Conversation:
+		return InItsConversation
+	case item.ID != "" && item == mine:
+		return OnItsItem
+	case wroteOne(on.Wrote, conversation) || wroteOne(run.WroteKeys, types.ConversationWritten(on.Conversation)):
+		return ByWriting
+	case !oneTracker(item.ID, mine.ID) && (wroteOne(on.Wrote, item) || wroteOne(run.WroteKeys, mine)):
+		return ByWriting
+	}
+	return NotOnIt
+}
+
+// wroteOne reports whether keys, as a run's row keeps them ([PendingRun.WroteKeys]),
+// hold r.
+func wroteOne(keys []string, r types.WrittenRecord) bool {
+	key := writtenKey(r)
+	return key != "" && slices.Contains(keys, key)
+}
+
+// oneTracker reports whether a and b, two items' references ([types.WorkItem.Ref]), are
+// of one tracker: false where either names no item.
+func oneTracker(a, b string) bool {
+	of, _, one := strings.Cut(a, ":")
+	other, _, two := strings.Cut(b, ":")
+	return one && two && of == other
 }
 
 // writtenKeyBytes is how much of a written record's digest its key keeps

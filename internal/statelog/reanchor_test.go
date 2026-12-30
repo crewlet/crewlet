@@ -683,6 +683,32 @@ func TestARefusalBesideAnUnreadRowNamesEverybodyTheForceFlagPasses(t *testing.T)
 	}
 }
 
+// WHERE A NODE WHOSE ROW CAN'T BE READ HOLDS THE LOG UP BY WHAT IT LAST SAID, a reanchor with nothing to do says that, and how the row
+// reads again. Of one whose row reads it says neither.
+//
+// Mutations: leave it out; say it of every node that re-anchored the log.
+func TestAReanchorWithNothingToDoSaysWhoseUnreadRowHoldsTheLogUp(t *testing.T) {
+	t.Parallel()
+	const goesBy = "That goes by an earlier reading of the register: node-x's row in the positions register can't be read. Start node-x, which writes it again"
+	for name, tc := range map[string]struct {
+		peers, unread []string
+		said          bool
+	}{
+		"its row can't be read":     {[]string{"node-x"}, []string{"node-x"}, true},
+		"another's reads beside it": {[]string{"node-c", "node-x"}, []string{"node-x"}, true},
+		"only another's can't":      {[]string{"node-x"}, []string{"node-c"}, false},
+	} {
+		in := reanchorInputs()
+		in.KeyedTo, in.FirstSeq, in.LastSeq = in.StreamCreatedAt, 1, in.Position+1
+		in.ReanchoredPeers, in.UnreadRows, in.RegisterReadable = tc.peers, tc.unread, false
+		which, _, err := in.Case()
+		said, _ := statelog.Tell(err)
+		if which != "" || !strings.Contains(said, "nothing to re-anchor") || strings.Contains(said, goesBy) != tc.said {
+			t.Errorf("%s: it is case %q and says %q, want that it goes by a row that can't be read: %v", name, which, said, tc.said)
+		}
+	}
+}
+
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same

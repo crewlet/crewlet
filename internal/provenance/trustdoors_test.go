@@ -295,6 +295,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/engine/runsaround.go:aroundOf": {vendor, []string{
 		"internal/engine.TestARunIsShownItsOwnSeatsRunsWhole",
 	}},
+	// A COLLEAGUE'S ENDED SESSIONS, as a run that may meet them about one is
+	// shown them (ADR-0176): by the same rule.
+	"internal/engine/seatsessions.go:endedAround": {vendor, []string{
+		"internal/engine.TestARunIsShownAColleaguesSessionsAMeetCanBeAbout",
+	}},
 	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
 	// scheduled it (ADR-0212): its own model's earlier words, so the rule for
 	// a kept session (ExecutorSession), read at the least trust.

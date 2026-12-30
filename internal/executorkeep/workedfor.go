@@ -30,10 +30,11 @@ var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCrede
 // Valid reports whether k is one of [WorkedForKinds].
 func (k WorkedForKind) Valid() bool { return slices.Contains(WorkedForKinds, k) }
 
-// WorkedFor is whom a turn worked for, as its end records it: said to the
-// seat's other runs, and what decides nothing that they are shown but that a
-// conversation goes on after an email that the same had written there
-// (executordomain.HeadSight).
+// WorkedFor is whom a turn worked for, as its end records it: said to the seat's other
+// runs, and what decides nothing that they are shown but that a conversation goes on after
+// an email that the same had written there (executordomain.HeadSight). It tells a
+// colleague's run too whether the two worked for one requester (internal/sandbox's
+// SameRequesterAs).
 type WorkedFor struct {
 	Kind WorkedForKind `json:"kind"`
 

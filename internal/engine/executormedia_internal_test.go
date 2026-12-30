@@ -783,10 +783,6 @@ func (f fleetAnswers) Target(ctx context.Context) (coord.Activation, bool, error
 // the nodes' records in one, which is all its room is counted for.
 var errListedApart = errors.New("the gate listed one class of the register by itself")
 
-func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
-	return nil, errListedApart
-}
-
 func (mediaFleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
 	return nil, nil, errListedApart
 }

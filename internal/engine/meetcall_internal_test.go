@@ -425,7 +425,7 @@ func (r *meetRig) startedIn(t *testing.T, conversation string) (uuid.UUID, func(
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, ""))
 	return m.ID, func() {
-		r.e.runMeetStart(t.Context(), "swe", m, "run-1",
+		r.e.runMeetStart(t.Context(), "swe", m.ID, m.Conversation, "run-1",
 			[]*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
 	}
 }

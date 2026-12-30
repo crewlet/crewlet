@@ -176,6 +176,8 @@ func wireAPI(
 	if err != nil {
 		return fail("setup surface", err)
 	}
+	// The checks people asked for end before the engine, as cmd/crewlet has them.
+	stops = append(stops, func() { setupSurface.Stop(context.WithoutCancel(ctx)) })
 
 	// THE HUMAN SURFACES ARE NOT COPIED, the exception that shows the cure: the
 	// sign-in surface, the identity directory, the human write surface and the

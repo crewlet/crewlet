@@ -18,8 +18,8 @@ const ASKS: ModuleAsks = {
   hosts: ["api.payments.example.com", "<Workspace>.a-rather-long-name-of-a-host.example.com"],
   links: ["dash.payments.example.com"],
   secrets: [
-    { name: "key", label: "Secret key", agents: false },
-    { name: "token", label: "Restricted key", agents: true },
+    { name: "key", label: "Secret key", agents: false, optional: false },
+    { name: "token", label: "Restricted key", agents: true, optional: true },
   ],
   people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
   box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
@@ -44,17 +44,22 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
   program: true,
   accounts: true,
+  accounts_chosen: true,
   permissions: [
     { name: "contents", label: "Contents" },
     { name: "pull_requests", label: "Pull requests" },
   ],
   ends: true,
-  runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
+  runs: [
+    { name: "anchor", label: "Setup script for the account agents work in", text: false },
+    { name: "key", label: "Public key of the account agents work in", text: true },
+  ],
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
   sign_in: {
     label: "Sign in with Payments",
     hint: [],
     scopes: ["https://www.example.com/auth/payments.accounts.readonly", "payments.write"],
+    optional: true,
   },
   spend: {
     label: "Billing account",
@@ -72,7 +77,7 @@ const ASKS: ModuleAsks = {
       asks: {
         hosts: ["tax.a-rather-long-name-of-a-host.example.com"],
         links: [],
-        secrets: [{ name: "token", label: "Tax token", agents: true }],
+        secrets: [{ name: "token", label: "Tax token", agents: true, optional: false }],
         people: null,
         box: [],
         git: [],
@@ -84,6 +89,7 @@ const ASKS: ModuleAsks = {
         servers: [],
         program: false,
         accounts: false,
+        accounts_chosen: false,
         permissions: [],
         ends: false,
         runs: [],

@@ -3034,17 +3034,19 @@ func (s *stateLog) tellLost(why error) {
 // tries again, or a node would come back minutes after its logs do. A
 // lost estate is logged at ERROR, naming the file, as the one outcome an
 // operator may fix by hand.
-func (s *stateLog) requestRejoin(now time.Time) {
+//
+// It reports whether it began an attempt: one can be over before a caller reads rejoining.
+func (s *stateLog) requestRejoin(now time.Time) bool {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
 	rejoin := s.rejoin
 	if rejoin == nil || s.rejoining {
-		return
+		return false
 	}
 	lost := !s.estateOpen()
 	ask := !now.Before(s.rejoinAfter)
 	if !lost && !ask {
-		return
+		return false
 	}
 	s.rejoining = true
 	s.done.Add(1)
@@ -3113,6 +3115,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		log.WarnContext(s.run, "statelog_rejoin_deferred",
 			"node", s.nodeID, "retry_in", retry, "error", err.Error())
 	}()
+	return true
 }
 
 // joinNeed is what a join asks the fleet for and why ([stateLog.replayable]),

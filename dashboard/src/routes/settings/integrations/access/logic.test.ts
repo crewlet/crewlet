@@ -277,7 +277,7 @@ test("an operator-written document holds only a reader who is not an admin; any 
 
 test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: true })).toBe(
-    "Choose a role at Pager for every agent that is on.",
+    "Choose the access at Pager for every agent that is on.",
   );
   expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
@@ -498,8 +498,9 @@ test("an empty server list links to adding one, only once the list was read", ()
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader
 // scanning several agents looks for first. One part that moved is named by
-// the lane's own noun; two at once are "Access changed", and the card's rows
-// say which. Mutation: name the level for every edit and the projects and
+// the lane's own noun, a level by its column's, Access; two at once are "Access
+// changed" too, and the card's rows say which. Mutation: name the level for every
+// edit and the projects and
 // Harbor's permissions are miscalled.
 describe("a review card's change in a word", () => {
   const [prod, staging] = CLOUD_LANE.scope!;
@@ -518,7 +519,7 @@ describe("a review card's change in a word", () => {
 
   test("one part that moved is named in the lane's words", () => {
     expect(changeSummary(CLOUD_LANE, on, { ...on, level: "administer" }).label).toBe(
-      "Level changed",
+      "Access changed",
     );
     expect(changeSummary(CLOUD_LANE, on, { ...on, scope: [prod!, staging!] }).label).toBe(
       "Projects changed",
@@ -533,7 +534,10 @@ describe("a review card's change in a word", () => {
   });
 
   test("two parts at once are a change of access", () => {
-    expect(changeSummary(CLOUD_LANE, on, { ...on, level: "operate", scope: [staging!] })).toEqual({
+    // Neither of them its level, which alone is said the same way.
+    const grants = robotsGrantsAnswer().seats.find((s) => s.handle === "sre")!.lanes.robots!.desired
+      .grants;
+    expect(changeSummary(CLOUD_LANE, on, { ...on, grants, scope: [staging!] })).toEqual({
       label: "Access changed",
       tone: "info",
     });

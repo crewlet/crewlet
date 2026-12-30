@@ -94,7 +94,7 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 	seats := make([]meetInvite, 0, len(call.Colleagues)+len(call.Runs))
 	for _, c := range call.Colleagues {
 		needed[c.Seat] = needed[c.Seat] || c.Needed
-		seats = append(seats, meetInvite{Seat: c.Seat, Needed: c.Needed})
+		seats = append(seats, meetInvite{Seat: c.Seat, Session: c.Session, Needed: c.Needed})
 	}
 	for _, r := range call.Runs {
 		in := meetInvite{Seat: t.Seat.Handle(), Run: r.Turn, Needed: r.Needed}
@@ -117,7 +117,7 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 	out := builtin.MeetCalled{Seats: make([]builtin.MeetSeat, 0, len(called.Seats))}
 	for _, s := range called.Seats {
 		out.Seats = append(out.Seats, builtin.MeetSeat{Seat: s.Seat, Needed: needed[s.Seat], State: s.State,
-			How: s.How, Reason: s.Reason})
+			How: s.How, On: s.On, Reason: s.Reason})
 	}
 	if called.Meet == nil {
 		d.count(ctx, tool, meetCallNotStarted, t, "", nil)

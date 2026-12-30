@@ -539,6 +539,14 @@ every log that hasn't evicted it, at no known place**:
 - `crewlet retention status` shows the node with `row can't be read` in place of its
   figures, and the retention answer marks it `row_unreadable`.
 - The node can't be readmitted while its row can't be read. Another node can.
+- A [reanchor](#re-anchoring-a-recreated-or-restored-log) judges the node by what its row last
+  said, if the node you ask still knows that, or by what its latest readmission recorded of it.
+  It names the node and takes `-force`, evicted or not, since nobody can say how far it had
+  read. Where the row last said that the node re-anchored the log itself, the reanchor is
+  refused until that node is evicted, with `-force` or without. Only where the node you ask
+  can evict nobody does `-force` go past it, as on
+  [a restored log that ends before its rows](#a-restored-log-that-ends-before-the-last-nodes-rows).
+  Once the node is removed it asks no more.
 
 Whichever of these fits ends it:
 

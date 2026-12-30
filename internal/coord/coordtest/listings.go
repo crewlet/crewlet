@@ -29,7 +29,7 @@ var listingCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		h.putPositions("n0", 3)
 		h.putPositions("n1", 5)
-		rows, err := h.f.Positions(h.ctx)
+		rows, _, err := h.f.ReadablePositions(h.ctx)
 		if err != nil || len(rows) != 2 {
 			h.t.Fatalf("Positions = %+v, %v, want two rows", rows, err)
 		}
@@ -90,7 +90,7 @@ var listingCases = []fleetCase{{
 			})
 		})
 		raced, wrong := c.readThrough(h.ctx, func() (string, bool) {
-			rows, err := h.f.Positions(h.ctx)
+			rows, _, err := h.f.ReadablePositions(h.ctx)
 			if err != nil {
 				return fmt.Sprintf("Positions: %v", err), true
 			}
@@ -133,7 +133,7 @@ var listingCases = []fleetCase{{
 				h.t.Fatalf("PutPositions (write %d): %v", write+1, err)
 			}
 			after := time.Now().UTC()
-			rows, err := h.f.Positions(h.ctx)
+			rows, _, err := h.f.ReadablePositions(h.ctx)
 			if err != nil {
 				h.t.Fatalf("Positions: %v", err)
 			}

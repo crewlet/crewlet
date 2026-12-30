@@ -61,22 +61,30 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 // eviction asks it on its way to the log and may not wait on a listing of the register.
 func (s *stateLog) standsOn(domain statelog.Domain) statelog.PeerReader {
 	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
-		row, _, err := s.fleet.PositionsOf(ctx, node)
-		if err != nil {
-			return statelog.PeerStands{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
-		}
-		return standingIn(row, domain), nil
+		row, err := s.rowOf(ctx, node)
+		return standingIn(row, domain), err
 	}
 }
 
-// lastStandsOn is [stateLog.standsOn] for the record of an eviction: of a row that can't be read, it is what this node
-// knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]), and an error where it knows of none on
-// this log: after a restart it may know that of some logs alone. An eviction that named nothing would let this node past
-// whatever the row says once it reads again.
+func (s *stateLog) rowOf(ctx context.Context, node string) (coord.NodePositions, error) {
+	row, _, err := s.fleet.PositionsOf(ctx, node)
+	if err != nil {
+		return coord.NodePositions{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
+	}
+	return row, nil
+}
+
+// lastStandsOn is [stateLog.standsOn] for the record of a gate, with what else the row says ([statelog.PeerStands.Row]). Of a row
+// that can't be read, it is what this node knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]),
+// and an error where it knows of none on this log: after a restart it may know that of some logs alone. An eviction that
+// named nothing would let this node past whatever the row says once it reads again.
 func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
-	now := s.standsOn(domain)
 	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
-		at, err := now(ctx, node)
+		row, err := s.rowOf(ctx, node)
+		at := standingIn(row, domain)
+		if said, runs := row.Domains[domain.Name()]; runs {
+			at.Row = &statelog.RowSaid{Stood: statelog.RowStood(said.Stood), Asks: said.Asks, LogDiverged: said.LogDiverged}
+		}
 		if errors.Is(err, coord.ErrPositionsUnreadable) {
 			if last := s.lastSaid([]string{node}); len(last) > 0 {
 				if _, runs := last[0].Domains[domain.Name()]; runs {
@@ -179,7 +187,7 @@ func (s *stateLog) gatedOn(ctx context.Context, running *runningLog) ([]string, 
 func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
 	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
-			statelog.Register{Passing: true, Over: over, Unread: true}, below)
+			statelog.Register{Passing: true, Over: over}, below)
 		return out[node], err
 	}
 }
@@ -197,7 +205,7 @@ func (d *runningLog) evictionsOf(s *stateLog) func(context.Context) ([]statelog.
 }
 
 // readersOf is what every other node that counts on running's log says it reads there: each the
-// register holds or that is live, but for those evicted from it. Not the trim's counted set,
+// register holds, by a row that can't be read too, or that is live, but for those evicted from it. Not the trim's counted set,
 // which goes on counting an evicted node for its fence window.
 func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.LogReaders, error) {
 	name := running.domain.Name()
@@ -205,13 +213,13 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true})
+	rows, unread, err := readRegister(ctx, e.backends.Fleet)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the position register: %w", err)
 	}
 	c := e.core.Load()
 	ids := map[string]bool{}
-	for _, row := range nodes.Positions {
+	for _, row := range withUnread(rows, unread) {
 		if _, runs := row.Domains[name]; runs {
 			ids[row.NodeID] = true
 		}

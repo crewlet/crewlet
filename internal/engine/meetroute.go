@@ -80,16 +80,19 @@ type meetVerdict struct {
 
 // meetSeat is what the node holding a seat knows of it as it decides one
 // message: the participant it is for (key, the seat's own or one of its
-// runs'), its runs here (the whole listing), which of them reads a note now,
+// runs'), the work the seat is met on, as the message names it (conversation and
+// item), its runs here (the whole listing), which of them reads a note now,
 // its conditions as every delivery reads them, and hear, rules 2 and 3 for
 // the message being decided ([Engine.meetHearing]; nil hears nothing).
 type meetSeat struct {
-	handle string
-	key    string
-	runs   []sandbox.PendingRun
-	takes  func(sandbox.PendingRun) bool
-	c      inbox.Conditions
-	hear   func(meet.Meet) (meetVerdict, bool)
+	handle       string
+	key          string
+	conversation string
+	item         *types.WorkItem
+	runs         []sandbox.PendingRun
+	takes        func(sandbox.PendingRun) bool
+	c            inbox.Conditions
+	hear         func(meet.Meet) (meetVerdict, bool)
 }
 
 // meetStaleFor reports whether a message of m says nothing to the participant
@@ -138,10 +141,10 @@ func meetHeld(c inbox.Conditions) (meetVerdict, bool) {
 	return meetVerdict{}, false
 }
 
-// onMeetWork reports whether run works m's work: its conversation, or its
-// work item ([sameItem]).
-func onMeetWork(run sandbox.PendingRun, m meet.Meet) bool {
-	return (m.Conversation != "" && run.ConversationKey == m.Conversation) || sameItem(run.WorkItem, m.WorkItem)
+// onMeetWork reports whether run, one of s's, is on the work s is met on: in its
+// conversation, or on its work item ([sameItem]).
+func onMeetWork(run sandbox.PendingRun, s meetSeat) bool {
+	return s.conversation != "" && run.ConversationKey == s.conversation || sameItem(run.WorkItem, s.item)
 }
 
 // runInMeet is whether run is the run in m of the participant key names: the
@@ -164,8 +167,8 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 	})
 }
 
-// meetRuleNote is rule 4: a note into s's run in m, or into its run on m's
-// work, which joins m with it (#2823: "a seat already on that work joins in
+// meetRuleNote is rule 4: a note into s's run in m, or into its run on the work it is
+// met on, which joins m with it (#2823: "a seat already on that work joins in
 // that run") where the two may talk ([mayMeet]). A run in m that waits
 // on its own calls takes it in its next job, for which it waits ([meetWaits]);
 // any other run of s in m or on its work that reads no note now leaves the seat
@@ -187,7 +190,7 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 		return meetLastNote(m, s, from, live)
 	}
 	for _, run := range live {
-		if onMeetWork(run, m) && s.takes(run) && mayMeet(whomOf(m.WorkingFor), runsFor(run)) {
+		if onMeetWork(run, s) && s.takes(run) && mayMeet(whomOf(m.WorkingFor), runsFor(run)) {
 			return meetVerdict{act: meetNote, run: run, joins: true}, true
 		}
 	}
@@ -195,7 +198,7 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 		switch in := runInMeet(run, m, s.key); {
 		case in && (from == "" || run.WaitsOnOwnCalls()) && goesOn(run):
 			return meetVerdict{act: meetWaits, run: run}, true
-		case from != "" && (in || onMeetWork(run, m)):
+		case from != "" && (in || onMeetWork(run, s)):
 			return meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, true
 		}
 	}
@@ -294,11 +297,13 @@ func meetWake(ev *events.Event) (*types.MeetMessage, bool) {
 	return msg, ok && msg != nil
 }
 
-// meetSeatOf is handle's runs here under its conditions c, for a decision of a
-// message for its participant key.
-func (e *Engine) meetSeatOf(handle, key string, listed []sandbox.PendingRun, c inbox.Conditions) meetSeat {
+// meetSeatOf is handle's runs here under its conditions c, for a decision of msg, for its
+// participant key.
+func (e *Engine) meetSeatOf(handle, key string, msg *types.MeetMessage, listed []sandbox.PendingRun,
+	c inbox.Conditions) meetSeat {
+
 	desk := &runsDesk{engine: e}
-	return meetSeat{handle: handle, key: key, runs: listed, c: c,
+	return meetSeat{handle: handle, key: key, conversation: msg.Conversation, item: msg.WorkItem, runs: listed, c: c,
 		takes: func(run sandbox.PendingRun) bool { return run.LaunchID != "" && desk.takesMessages(run) }}
 }
 
@@ -328,7 +333,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 			continue
 		}
-		s := e.meetSeatOf(handle, key, listed, e.conditionsFor(nil)(handle))
+		s := e.meetSeatOf(handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 		e.actOnMeet(ctx, s, ev, msg, m,
 			decideMeet(m, s, msg.From, func() meetVerdict {
@@ -375,9 +380,9 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	if err != nil {
 		return nil, nakFailure(ctx, err), true
 	}
-	s := e.meetSeatOf(handle, key, listed, c)
+	s := e.meetSeatOf(handle, key, msg, listed, c)
 	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
-	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, c, handle) })
+	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, s) })
 	switch e.actOnMeet(ctx, s, ev, msg, m, v) {
 	case meetWaits:
 		return nil, e.meetWordAside(ctx, handle, v.run), true
@@ -447,22 +452,22 @@ func (e *Engine) handBackWords(ctx context.Context, handle, turn string) {
 }
 
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
-// its own where the seat has room for one, else the seat leaves with why.
+// its own where s has room for one, else the seat leaves with why.
 // The seat's cap and the turn's own checks ([Engine.meetMayStart]) are the
 // ones a meet's call is decided by. ITS RUN'S ROOM IS TAKEN HERE: asked for
 // again as the turn starts it could be gone, and the message would stand in
 // line in a meet that is told nothing.
-func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, handle string) meetVerdict {
+func (e *Engine) meetRoom(ctx context.Context, s meetSeat) meetVerdict {
 	switch {
-	case c.SeatHeldBySandbox:
+	case s.c.SeatHeldBySandbox:
 		return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
-	case !c.AdmitsTriggers:
+	case !s.c.AdmitsTriggers:
 		return meetVerdict{act: meetUndecided}
 	}
-	if why := e.meetMayStart(ctx, m.Conversation, handle); why != "" {
+	if why := e.meetMayStart(ctx, s.conversation, s.handle); why != "" {
 		return meetVerdict{act: meetLeave, why: why}
 	}
-	room, err := e.meetRunRoom(ctx, handle, "")
+	room, err := e.meetRunRoom(ctx, s.handle, "")
 	if err != nil {
 		return meetVerdict{act: meetLeave, why: claimRefusal(err)}
 	}
@@ -874,7 +879,8 @@ func meetAddressees(m meet.Meet, from string, to []string) meetAddressed {
 // deliverMeet publishes msg of m to each participant of to, by key, one wake
 // each on its seat's inbox naming it ([types.MeetMessage.For]) and the outcome m waits
 // for its word on, under the id the meet, seq and key derive, so a retried delivery is
-// the same delivery: a partition of its own, decided alone, on the meet's conversation.
+// the same delivery: a partition of its own, decided alone, about the work that
+// participant is met on ([Engine.aboutWork]).
 // A participant's message is one hop past by, its writer's seat, as a meet's start is
 // past its caller, so a turn it starts is held to the depth cap, and so is a person's
 // ([meetWriter.Person]); the engine's word carries no hop and starts no turn. It
@@ -902,6 +908,8 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 			missed(key, err)
 			continue
 		}
+		p, _ := m.Participant(key)
+		msg = e.aboutWork(ctx, m, p, msg)
 		msg.For, msg.Awaits = key, m.Awaits(key)
 		ev := events.New(msg, tracing.TraceOf(ctx))
 		ev.ID = meetDeliveryID(m, msg.Seq, key)

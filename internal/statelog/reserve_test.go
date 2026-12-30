@@ -381,7 +381,7 @@ func evictionRecord(stamp statelog.Stamp, subject statelog.Subject, scope statel
 			Kind: "eviction", Op: "evict", Subject: subject, OpID: opID,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
-		Body: body, Stands: stamp.Stands,
+		Body: body, Stands: stamp.Stands(false),
 	})
 	if err != nil {
 		panic(fmt.Sprintf("encode an eviction record: %v", err))
