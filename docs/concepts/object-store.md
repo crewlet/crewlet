@@ -179,7 +179,7 @@ To renew credentials that the whole fleet was told, [store the new ones](../refe
 
 ### Moving the files to a bucket
 
-One request moves them while the company works. No node restarts, and no node's file changes:
+One request moves them while the company works. No node restarts, and no node's file changes. In the dashboard, change the store on **Settings › File storage**. By command:
 
 ```sh
 crewlet secrets set FILES_KEY_ID
