@@ -236,14 +236,15 @@ func (e leaseUnread) Unwrap() error { return e.err }
 // check every access sync ends in ([Service.recheck]), are one machine. ctx is
 // never a request's own, which ends with whoever asked.
 //
-// over, where it is set, is the look the pass was asked for over: one made since
-// is as good, and no pass runs ([errLookedSince]).
+// since, where it is set, answers since when a look is the pass asked for: where the
+// status has one that began then or later, no pass runs ([errLookedSince]). It is
+// called once, as the pass's turn comes.
 //
 // It answers the run and the pass's own error; [errSurfaceHeld] or a
 // [leaseUnread] where no pass ran; [errStopping] where this node's stop cut it
 // off; and [setup.ErrNoPass] for a kind this build runs none for.
 func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.PassInput,
-	over *time.Time,
+	since func() time.Time,
 ) (*setup.Run, error) {
 	// THE GUARD IS TAKEN HERE AND HELD PAST THE RECORD: [setup.Runner.Execute]
 	// used to take it and give it back the moment the pass returned, leaving
@@ -269,10 +270,10 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	// this pass never saw.
 	was, unread := s.currentState(bounded, kind)
 	switch {
-	case over == nil:
+	case since == nil:
 	case unread != nil: // whether it was looked at since, nobody can say
 		return nil, leaseUnread{err: unread}
-	case !was.LastAttemptAt.Equal(*over):
+	case !was.LastAttemptAt.Before(since()):
 		return nil, errLookedSince
 	}
 
@@ -483,7 +484,10 @@ func (s *Service) record(
 		return
 	}
 	integration.LogWhole(ctx, kind, run.Findings, passErr)
-	next, forget := integration.Observe(current, kind, run.Findings, passErr, now)
+	// AS OF WHEN THE PASS BEGAN, which is what the loop writes of its own: a look can't
+	// have seen what changed at the app after that, and a check asks for one that began
+	// since ([CheckAsked]).
+	next, forget := integration.Observe(current, kind, run.Findings, passErr, run.StartedAt)
 	next.Module = s.passes.Module(kind)
 	// THE ADDRESS THIS PASS RAN AGAINST, and only where this pass is what
 	// keeps that address current — the same three-way rule the loop applies,

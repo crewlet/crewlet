@@ -323,12 +323,12 @@ export interface SetupConsentSignIn {
 }
 
 /**
- * A check's answer, sent before the app is asked: when the integration was last looked
- * at then, null where it never was. The check has ended once its row has another
- * `last_attempt_at`.
+ * A check's answer, sent before the app is asked: the first look at the integration that
+ * began no earlier than `since` is the check, which has ended once its row's
+ * `last_attempt_at` is one.
  */
 export interface SetupCheckAsked {
-  last_attempt_at: string | null;
+  since: string;
 }
 
 /**

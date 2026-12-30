@@ -217,7 +217,7 @@ function mount(
         );
       }
       if (method === "POST" && path.endsWith("/check"))
-        return extra.check?.() ?? engineJson({ last_attempt_at: null }, 202);
+        return extra.check?.() ?? engineJson({ since: "2026-06-01T10:00:00Z" }, 202);
       return new Response(JSON.stringify({}), { status: 200 });
     }),
   );
@@ -706,15 +706,16 @@ function lookedAt(
   };
 }
 
-const LOOKED = "2026-06-01T10:00:00.25Z";
+const LOOKED = "2026-06-01T10:00:00Z";
+const PRESSED = "2026-06-01T10:05:00Z";
 
-/** Acme Ads looked at once before, on a clock that only the case moves. */
+/** Acme Ads looked at once before the press, on a clock that only the case moves. */
 async function beforeACheck(check?: () => Response, kind: string | typeof ROUTED = "acme_ads") {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const read = lookedAt(LOOKED);
   const { asked, fetched } = mount(ADMIN, kind, BUILT_IN, undefined, undefined, {
     integrations: read,
-    check: check ?? (() => engineJson({ last_attempt_at: LOOKED }, 202)),
+    check: check ?? (() => engineJson({ since: PRESSED }, 202)),
   });
   const reads = () => asked.length + fetched.length;
   await settled(reads);
@@ -748,7 +749,7 @@ test("Check now is at work until the app was looked at, and the state turns with
   const away = "Acme Ads did not answer in time.";
   at.now(
     lookedAt(
-      "2026-06-01T10:00:55.5Z",
+      PRESSED,
       { phase: "activating", actor: "engine", unreached: true, last_problem: away },
       { state: "not_connected", label: "Can't be reached", reason: away },
     ),
@@ -762,17 +763,15 @@ test("Check now is at work until the app was looked at, and the state turns with
   expect(at.fetched.filter((path) => path.endsWith("/check"))).toHaveLength(1);
 });
 
-// A LOOK FROM BEFORE THE PRESS IS NO ANSWER TO IT: a page read a minute ago lacks the
-// one the engine names, and the next read brings that. Mutation: end the check on any
-// look the page did not hold.
-test("a look the page had not read yet does not end the check", async () => {
-  const unread = "2026-06-01T10:04:00Z";
-  const at = await beforeACheck(() => engineJson({ last_attempt_at: unread }, 202));
-  at.now(lookedAt(unread));
+// A LOOK AT WORK BEFORE THE PRESS IS NO ANSWER TO IT: it may have read the app before
+// the person put it right. Mutation: end the check on any look the page did not hold.
+test("a look that had begun before the press does not end the check", async () => {
+  const at = await beforeACheck();
   await at.press();
+  at.now(lookedAt("2026-06-01T10:04:59Z"));
   await at.pass(SYNC_POLL_MS);
   expect(screen.getByRole("button", { name: "Checking" })).toBeTruthy();
-  at.now(lookedAt("2026-06-01T10:04:09Z"));
+  at.now(lookedAt("2026-06-01T10:05:09Z"));
   await at.pass(SYNC_POLL_MS);
   expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
 });
@@ -910,7 +909,7 @@ test("a check that failed takes the earlier look's findings off the page", async
         last_attempt_at: LOOKED,
       };
       seen.tools![0]!.reason = away;
-      return engineJson({ last_attempt_at: null }, 202);
+      return engineJson({ since: LOOKED }, 202);
     },
   });
   expect(await screen.findByText(expiring)).toBeTruthy();

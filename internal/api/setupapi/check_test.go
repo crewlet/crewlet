@@ -18,8 +18,8 @@ import (
 )
 
 // checkedDesk is a company with the desk connected, on as many nodes as a case
-// takes: one status and one lease a surface between them, and a clock that moves
-// a second with every reading. The desk's pass is one, whoever runs it.
+// takes: one status and one lease a surface between them, and one clock that only
+// the case moves. The desk's pass is one, whoever runs it.
 type checkedDesk struct {
 	*surface
 	pass   *recordingPass
@@ -38,11 +38,16 @@ func newCheckedDesk(t *testing.T) *checkedDesk {
 		now: pinned, taken: map[integration.Kind]bool{}}
 }
 
-func (d *checkedDesk) tick() time.Time {
+func (d *checkedDesk) clock() time.Time {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.now = d.now.Add(time.Second)
 	return d.now
+}
+
+func (d *checkedDesk) later(by time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.now = d.now.Add(by)
 }
 
 // lease is the fleet's, one holder at a time.
@@ -85,37 +90,43 @@ type deskNode struct {
 
 func (d *checkedDesk) node(t *testing.T) *deskNode {
 	t.Helper()
-	n := &deskNode{desk: d, runner: setup.NewRunner([]setup.Pass{d.pass}, d.lease, d.tick), mux: http.NewServeMux()}
+	n := &deskNode{desk: d, runner: setup.NewRunner([]setup.Pass{d.pass}, d.lease, d.clock), mux: http.NewServeMux()}
 	n.setup = newService(t, setupapi.Options{Config: d.config, Secrets: d.vault, Access: d.access,
-		Resolve: d.vault.get, Passes: n.runner, Status: d.status, Now: d.tick,
+		Resolve: d.vault.get, Passes: n.runner, Status: d.status, Now: d.clock,
 		WebhookBase: d.webhookBase, WebhookBaseKey: d.webhookBaseKey})
 	mount(t, n.mux, n.setup, d.config)
 	return n
 }
 
-// check presses Check now, and expects the look it was asked over ("" for none).
-func (n *deskNode) check(t *testing.T, over string) {
+// check presses Check now, and answers since when a look is the one asked for.
+func (n *deskNode) check(t *testing.T) time.Time {
 	t.Helper()
 	res := httptest.NewRecorder()
 	n.mux.ServeHTTP(res, n.desk.as(request(http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)))
 	if res.Code != http.StatusAccepted {
 		t.Fatalf("the check answers %d: %s", res.Code, res.Body)
 	}
-	body := decode(t, res)
-	at, there := body["last_attempt_at"]
-	if got, _ := at.(string); !there || got != over {
-		t.Errorf("the check was asked for over the look of %v, want %q", at, over)
+	said, _ := decode(t, res)["since"].(string)
+	since, err := time.Parse(time.RFC3339, said)
+	if now := n.desk.clock(); err != nil || since.After(now) || since.Before(now.Add(-5*time.Second)) || since.Nanosecond() != 0 {
+		t.Fatalf("a check asked for at %s is a look since %q (%v)", now, said, err)
+	}
+	return since
+}
+
+// begun returns once the desk's pass has begun for the calls-th time.
+func (d *checkedDesk) begun(calls int) {
+	for at := 0; at < calls; runtime.Gosched() {
+		_, at = d.pass.last()
 	}
 }
 
-// looked is when the desk was last looked at, as the check's answer writes it.
-func (d *checkedDesk) looked(t *testing.T) string {
+// looked refuses a status without a look that began at since or later.
+func (d *checkedDesk) looked(t *testing.T, since time.Time) {
 	t.Helper()
-	state, ok := d.status.get("desk")
-	if !ok || state.LastAttemptAt.IsZero() {
-		t.Fatalf("nobody has looked at the desk: %+v", state)
+	if state, ok := d.status.get("desk"); !ok || state.LastAttemptAt.Before(since) {
+		t.Errorf("the desk was last looked at %s, want since %s", state.LastAttemptAt, since)
 	}
-	return state.LastAttemptAt.UTC().Format(time.RFC3339Nano)
 }
 
 // A CHECK IS ANSWERED BEFORE THE APP IS, and what it found is the status's: an app
@@ -126,56 +137,75 @@ func TestACheckIsAnsweredBeforeTheAppIs(t *testing.T) {
 	d := newCheckedDesk(t)
 	n := d.node(t)
 	d.pass.release = make(chan struct{})
-	n.check(t, "")
+	pressed := d.clock()
+	since := n.check(t)
 	if state, found := d.status.get("desk"); found {
 		t.Errorf("the status says %+v of a check that has not ended", state)
 	}
+	d.begun(1)
+	d.later(time.Minute)
 	d.pass.err = &integration.Plain{Says: "Desk did not answer in time.", Err: context.DeadlineExceeded, Unreached: true}
 	close(d.pass.release)
 	n.setup.ChecksEnded()
+	d.looked(t, since)
 	state, _ := d.status.get("desk")
-	if !state.Unreached || state.LastProblem != "Desk did not answer in time." {
-		t.Errorf("the status says %+v, want what the check found", state)
-	}
-
-	// THE NEXT ONE IS ASKED FOR OVER THIS ONE'S LOOK, and leaves its own.
-	first := d.looked(t)
-	d.pass.err = nil
-	n.check(t, first)
-	n.setup.ChecksEnded()
-	if second := d.looked(t); second == first {
-		t.Errorf("the status still has the look of %s", first)
+	if !state.Unreached || state.LastProblem != "Desk did not answer in time." || !state.LastAttemptAt.Equal(pressed) {
+		t.Errorf("the status says %+v, want what the check found, as of when it began", state)
 	}
 }
 
-// TWO PRESSES ARE ONE CHECK, on one node or two: a look that ended after the press
-// is the look it asked for.
+// TWO PRESSES AT ONCE ARE ONE CHECK, on one node or two.
 func TestTwoPressesAtOnceAreOneCheck(t *testing.T) {
 	t.Parallel()
 	d := newCheckedDesk(t)
 	here, there := d.node(t), d.node(t)
-	here.check(t, "")
-	here.setup.ChecksEnded()
-	before := d.looked(t)
-
 	d.pass.release = make(chan struct{})
-	here.check(t, before)
-	here.check(t, before)
-	if on := here.setup.ChecksOnTheirWay(); on != 1 {
-		t.Errorf("two presses on one node have %d checks on their way", on)
-	}
-	there.check(t, before)
+	since := here.check(t)
+	d.begun(1)
+	here.check(t)
+	there.check(t)
 	d.met()
 	close(d.pass.release)
 	here.setup.ChecksEnded()
 	there.setup.ChecksEnded()
-	if _, calls := d.pass.last(); calls != 2 {
-		t.Errorf("the app was asked %d times, want once before and once for the three presses", calls)
+	if _, calls := d.pass.last(); calls != 1 {
+		t.Errorf("three presses at once asked the app %d times", calls)
+	}
+	d.looked(t, since)
+}
+
+// A LOOK AT WORK BEFORE THE PRESS IS NOT THE CHECK: it may have read the app before
+// the person put it right, so its answer is no answer to them.
+func TestALookThatBeganBeforeThePressIsNotTheCheck(t *testing.T) {
+	t.Parallel()
+	for where, other := range map[string]bool{"on this node": false, "on another": true} {
+		t.Run(where, func(t *testing.T) {
+			t.Parallel()
+			d := newCheckedDesk(t)
+			at := d.node(t)
+			pressed := at
+			if other {
+				pressed = d.node(t)
+			}
+			d.pass.release = make(chan struct{})
+			at.check(t)
+			d.begun(1)
+			d.later(10 * time.Second)
+			since := pressed.check(t)
+			close(d.pass.release)
+			at.setup.ChecksEnded()
+			pressed.setup.ChecksEnded()
+			if _, calls := d.pass.last(); calls != 2 {
+				t.Errorf("the app was asked %d times, want once before the press and once for it", calls)
+			}
+			d.looked(t, since)
+		})
 	}
 }
 
-// A WRITER THAT LEAVES NO LOOK IS WAITED FOR: what it holds the integration for is
-// not the check, which is made as soon as it is let go.
+// ONE CHECK WAITS HOWEVER OFTEN IT IS ASKED FOR, and it is the last press's: whoever
+// holds the integration leaves a look that is as good for the first press alone, or
+// none, and the app is asked once.
 func TestACheckIsMadeOnceWhoeverHoldsTheIntegrationLetsGo(t *testing.T) {
 	t.Parallel()
 	d := newCheckedDesk(t)
@@ -184,7 +214,15 @@ func TestACheckIsMadeOnceWhoeverHoldsTheIntegrationLetsGo(t *testing.T) {
 	if err != nil || !held {
 		t.Fatalf("the premise is wrong: held %t, %v", held, err)
 	}
-	n.check(t, "")
+	n.check(t)
+	if err := d.status.RecordPass(t.Context(), integration.State{Kind: "desk", LastAttemptAt: d.clock()}); err != nil {
+		t.Fatal(err)
+	}
+	d.later(10 * time.Second)
+	since := n.check(t)
+	if on := n.setup.ChecksOnTheirWay(); on != 1 {
+		t.Errorf("%d checks wait for the desk", on)
+	}
 	d.met()
 	if _, calls := d.pass.last(); calls != 0 {
 		t.Errorf("the app was asked %d times while another writer held the desk", calls)
@@ -194,7 +232,7 @@ func TestACheckIsMadeOnceWhoeverHoldsTheIntegrationLetsGo(t *testing.T) {
 	if _, calls := d.pass.last(); calls != 1 {
 		t.Errorf("the app was asked %d times, want once", calls)
 	}
-	d.looked(t)
+	d.looked(t, since)
 }
 
 // A NODE THAT STOPS HANDS ITS CHECK ON: the pass is cut off and says nothing of the
@@ -203,7 +241,7 @@ func TestACheckTheNodesStopCutsOffIsLeftToTheLoop(t *testing.T) {
 	t.Parallel()
 	d := newCheckedDesk(t)
 	n := d.node(t)
-	n.check(t, "")
+	n.check(t)
 	n.setup.ChecksEnded()
 	before, _ := d.status.get("desk")
 	if before.NextAttemptAt.IsZero() {
@@ -211,10 +249,9 @@ func TestACheckTheNodesStopCutsOffIsLeftToTheLoop(t *testing.T) {
 	}
 
 	d.pass.release, d.pass.watchCtx = make(chan struct{}), make(chan error, 1)
-	n.check(t, d.looked(t))
-	for calls := 0; calls < 2; runtime.Gosched() {
-		_, calls = d.pass.last()
-	}
+	d.later(time.Minute)
+	n.check(t)
+	d.begun(2)
 	n.setup.Stop(t.Context())
 	if cut := <-d.pass.watchCtx; !errors.Is(cut, context.Canceled) {
 		t.Errorf("the pass ended on %v, want to be cut off", cut)

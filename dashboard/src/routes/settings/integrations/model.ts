@@ -62,7 +62,7 @@ import {
   type EntryState,
   type Present,
 } from "./entries.ts";
-import { lookOf, useLooked } from "./looks.ts";
+import { useLooked } from "./looks.ts";
 import { useInstalled } from "./store/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
@@ -831,13 +831,10 @@ export function useIntegrations(): Model {
       let refused: CheckRefusal | null = null;
       try {
         for (const kind of kinds) {
-          // WHAT THE PAGE HOLDS IS NO ANSWER EITHER: it may be older than the look
-          // the engine names, which the next read then brings.
-          const shown = lookOf(rows.get(kind));
           const asked = (await rest.post(
             `/setup/integrations/${pathSegment(kind)}/check`,
           )) as SetupCheckAsked;
-          looks.push(looked(kind, [shown, asked.last_attempt_at]));
+          looks.push(looked(kind, asked.since));
         }
       } catch (err) {
         refused = {
@@ -863,7 +860,7 @@ export function useIntegrations(): Model {
         watch();
       }
     },
-    [setup.byKey, rows, looked, watch],
+    [setup.byKey, looked, watch],
   );
 
   const dropFor = useCallback(

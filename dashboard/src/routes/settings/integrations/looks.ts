@@ -2,21 +2,19 @@
  * Waiting for the look at an app that a check asked for.
  *
  * THE ENGINE ANSWERS A CHECK BEFORE THE APP DOES: an app that is silent keeps one
- * for a minute or more, which no request waits out. It answers with the look the
- * check was asked for over, and the check has ended once the app's row has another,
- * whichever node made it.
+ * for a minute or more, which no request waits out. It answers since when a look is the
+ * one asked for, and the check has ended once the app's row has such a look, whichever
+ * node made it. One that was at work already doesn't end it: it may have read the app
+ * before the person put it right.
  */
 
 import { useCallback, useEffect, useRef } from "react";
 import type { IntegrationRow } from "~/contract/integrations.ts";
 import { CHECK_BOUND_MS } from "~/contract/setup.ts";
 
-/** When something was last looked at, as the engine wrote it; null where it never was. */
-export type Look = string | null;
-
-/** The look a surface's row holds. */
-export const lookOf = (row: IntegrationRow | undefined): Look =>
-  row?.reconcile?.last_attempt_at ?? null;
+/** Whether a surface was looked at since an instant, by when its last look began. */
+const lookedSince = (row: IntegrationRow, since: string) =>
+  Date.parse(row.reconcile?.last_attempt_at ?? "") >= Date.parse(since);
 
 interface Waiting {
   /** Reads the rows as they stand now. */
@@ -25,16 +23,13 @@ interface Waiting {
 }
 
 /**
- * useLooked answers with a wait for one surface's next look: true once its row
- * holds one that is none of `over`, or is gone, false once {@link CHECK_BOUND_MS} is
- * over without. The rows are the caller's to read again meanwhile.
- *
- * `over` IS A LIST, never a comparison of two instants: each node writes its own
- * clock's, so a later look may be written as the earlier one.
+ * useLooked answers with a wait for a look at one surface: true once its row holds one
+ * that began at `since` or later, or is gone, false once {@link CHECK_BOUND_MS} is over
+ * without. The rows are the caller's to read again meanwhile.
  */
 export function useLooked(
   rows: ReadonlyMap<string, IntegrationRow>,
-): (key: string, over: readonly Look[]) => Promise<boolean> {
+): (key: string, since: string) => Promise<boolean> {
   const now = useRef(rows);
   const waiting = useRef(new Set<Waiting>());
 
@@ -53,12 +48,12 @@ export function useLooked(
   }, []);
 
   return useCallback(
-    (key, over) =>
+    (key, since) =>
       new Promise((resolve) => {
         const one: Waiting = {
           read: () => {
             const row = now.current.get(key);
-            if (!row || !over.includes(lookOf(row))) end(true);
+            if (!row || lookedSince(row, since)) end(true);
           },
           bound: setTimeout(() => end(false), CHECK_BOUND_MS),
         };
