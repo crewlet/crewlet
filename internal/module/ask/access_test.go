@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -394,6 +395,33 @@ func TestAPassKeepsTimeForItsChanges(t *testing.T) {
 		}
 		cancel()
 	}
+}
+
+// TestAFormHasAllOfItsTime holds that the look at one agent for somebody at a form has the
+// whole of what they wait, and a pass's look half of it. Mutation: ask for both alike.
+func TestAFormHasAllOfItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := benchOf(t, []byte(moduletest.Robots))
+		b.now = time.Now
+		var asked json.RawMessage
+		b.program[string(DoAccounts)] = says(`{"agents":{"ada":{"there":false}}}`, &asked)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, form := b.Account(ctx, ada())
+		has := func() time.Duration {
+			var q Question
+			if err := json.Unmarshal(asked, &q); err != nil {
+				t.Fatal(err)
+			}
+			return q.Until.Sub(q.Now)
+		}
+		if got := has(); form != nil || got != 10*time.Second {
+			t.Errorf("a form has %s, %v", got, form)
+		}
+		if _, err := b.Accounts(ctx, []Member{ada()}); err != nil || has() != 5*time.Second {
+			t.Errorf("a pass has %s, %v", has(), err)
+		}
+	})
 }
 
 // TestPermissionsAreJudgedByTheDefinition holds what an account has, and what can't be

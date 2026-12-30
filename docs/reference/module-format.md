@@ -159,7 +159,7 @@ A module may hold several products that share one connection to the vendor. Each
 
 | Key | | What it holds |
 |---|---|---|
-| `steps` | | What a person does at the vendor first: at most 12 *words* of 300 |
+| `steps` | | What a person does at the vendor first: at most 12 *words* of 300. Where an agent's link one page alone, a Test whose key the vendor does not accept sends the person there for a new one |
 | `settings` | | What a person fills in, by name, in the form's order. At most 40 |
 | `keeps` | | What nobody types: made by the engine, or found in an answer. At most 24 |
 | `check` | | The request that says whether the credentials work |

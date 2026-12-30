@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // asked has the module's program look at what the company gave, and keeps what it
@@ -260,9 +261,9 @@ func (c *Connection) no(r *ask.Refused) setup.Verdict {
 		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + ".", ActionURL: r.URL})
 }
 
-// triedAs is [Connection.tried] for the form of an agent, of whose account the program
-// said seen and who is to have want there.
-func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired) (setup.Verdict, error) {
+// triedAs is [Connection.tried] for the form of agent, with what value has in it, of whose
+// account the program said seen.
+func (c *Connection) triedAs(agent string, seen *ask.Seen, err error, value func(string) string, read Lookup) (setup.Verdict, error) {
 	app := c.Module.Title
 	switch {
 	case err != nil:
@@ -270,13 +271,17 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 	case seen.Refused != nil:
 		return c.untold(seen.Refused)
 	case seen.Failed != "":
+		if no := seen.Heard.Behind(seen.Failed); no != nil {
+			return c.outOfReach(no, seen.Failed), nil
+		}
 		return c.undecided(seen.Failed), nil
 	case !seen.There:
-		return setup.Refused(app + " has no account for this."), nil
+		return c.nobody(agent, seen.Heard, value, read), nil
 	case !seen.On:
 		return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
 	}
-	if no, other := c.other(seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}, want); other {
+	has := seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}
+	if no, other := c.other(has, c.agents()[agent].want); other {
 		return no, nil
 	}
 	details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
@@ -284,6 +289,50 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 		details = append(details, setup.Expiry(seen.Ends, time.Now())...)
 	}
 	return c.accepted(seen.Heard, "Nothing to test yet. Crewlet asks "+app+" once this agent works there.", details), nil
+}
+
+// nobody is a program's word that the vendor has no account for what value has in agent's form.
+// It counts for nothing where the vendor did not answer.
+//
+// IT IS SAID OF THE KEY WHERE ONE STANDS THERE. A program answers so for one that is good no
+// longer, and a pass then asks for another ([session.seen]); whoever is at the form has just
+// pasted it. Without one the form only names an account, and there is none by that name.
+func (c *Connection) nobody(agent string, heard ask.Heard, value func(string) string, read Lookup) setup.Verdict {
+	if !heard.Anything && heard.Silent != nil {
+		return c.outOfReach(heard.Silent, heard.Silent.Error())
+	}
+	app := c.Module.Title
+	var keys []words.Said
+	for _, s := range (vendor{c}).provedBy() {
+		if value(s.Name) != "" {
+			keys = append(keys, words.Said("this "+(setup.Requirement{Field: s.Name, Label: s.Label}).Noun()))
+		}
+	}
+	again := "Make a new one at " + app + " and paste it here."
+	switch len(keys) {
+	case 0:
+		return setup.Refused(app+" has no account for this.", setup.Warning{Action: c.fix("") + "."})
+	case 1:
+	default:
+		again = "Make new ones at " + app + " and paste them here."
+	}
+	return setup.Refused(app+" did not accept "+words.And(keys)+".", setup.Warning{Action: again, ActionURL: c.keyPage(agent, read)})
+}
+
+// keyPage is where a person makes what agent signs in with: the page that its form's steps
+// link. It is "" where they link several, since nothing says which of them is the key's, and
+// where the address takes an answer that the form has yet to put there ([Connection.wording]).
+func (c *Connection) keyPage(agent string, read Lookup) string {
+	page := ""
+	for _, step := range c.Steps(agent, read) {
+		for _, link := range step.Text.URLs() {
+			if page != "" && link != page || strings.Contains(link, "{") {
+				return ""
+			}
+			page = link
+		}
+	}
+	return page
 }
 
 // other refuses an account that may do something else at the vendor than its agent is to
