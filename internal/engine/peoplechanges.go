@@ -180,7 +180,7 @@ func (c peopleChanges) EndEveryone(ctx context.Context, by estate.ChangeAuthor, 
 	if err != nil {
 		return iamdomain.Ended{}, err
 	}
-	return w.EndEveryone(ctx, in.OpID, in.Reason)
+	return w.InvalidateAll(ctx, in.OpID, in.Reason)
 }
 
 // Suspend is `PATCH /iam/people/{id}` to the stage suspended.
@@ -498,7 +498,7 @@ func (w PeopleWriter) Revoke(ctx context.Context, person, opID, reason string) (
 }
 
 // InvalidateAll ends everybody's ([iamdomain.Writer.InvalidateAll]).
-func (w PeopleWriter) InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error) {
+func (w PeopleWriter) InvalidateAll(ctx context.Context, opID, reason string) (iamdomain.Ended, error) {
 	if !w.out(ctx) {
 		return w.Writer.InvalidateAll(ctx, opID, reason)
 	}
@@ -510,7 +510,7 @@ func (w PeopleWriter) InvalidateAll(ctx context.Context, opID, reason string) (s
 		w.engine.endedThrough.everybody(ended.Generation, ended.Result.Position)
 		w.engine.identityMoved(iamdomain.Moved{Everyone: true})
 	}
-	return ended.Result, err
+	return ended, err
 }
 
 // SetStage suspends a person or lets them act again ([iamdomain.Writer.SetStage]).

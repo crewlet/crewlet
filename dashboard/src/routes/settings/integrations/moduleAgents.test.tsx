@@ -51,6 +51,8 @@ async function open(
   says?: Partial<AccessOptions>,
   /** The module's program makes the accounts, and these are the steps the engine plans. */
   plans?: AccessPlanAnswer["plans"],
+  /** Somebody asked to disconnect it, and it is not over yet. */
+  disconnecting = false,
 ): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
@@ -64,7 +66,7 @@ async function open(
       return engineAnswer({ tools: [desk], external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
-      const answer = deskAccess("desk", standings, levels, says);
+      const answer = { ...deskAccess("desk", standings, levels, says), disconnecting };
       return engineAnswer(operator ? { ...answer, managed_by: "operator" } : answer, 200);
     }
     if (path?.endsWith("/access/plan")) {
@@ -233,6 +235,18 @@ test("where the operator writes who is on, only an agent that is on has a form",
   cleanup();
   await open(`${TAB}&seat=cto&edit=agent`, true);
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+});
+
+// AN AGENT'S FORM TURNS IT ON, so it has none while the module is being disconnected, by its row
+// or by its address. Mutation: hand agentSetupFor or agentSection `held` alone.
+test("while it is being disconnected, no agent has a form", async () => {
+  await open(TAB, false, undefined, undefined, undefined, true);
+  expect(await screen.findByText("Crewlet is disconnecting Acme Desk.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^(Set up|Edit setup): / })).toBeNull();
+  cleanup();
+  await open(`${TAB}&seat=cto&edit=agent`, false, undefined, undefined, undefined, true);
+  expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save and turn on" })).toBeNull();
 });
 
 test("disconnecting says that what each agent signs in with goes", async () => {

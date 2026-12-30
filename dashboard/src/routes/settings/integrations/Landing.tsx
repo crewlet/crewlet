@@ -319,10 +319,9 @@ function Card({
   );
 }
 
-/** The figure an app is read by: its agents, or its newest delivery. */
+/** The figure an app is read by: its agents, or its newest delivery where it gives them no account. */
 function figureOf(tool: Tool, model: Model, now: number): string {
-  const agents = agentsFigure(tool);
-  if (agents) return agents;
+  if (tool.seats.length > 0) return agentsFigure(tool);
   if (!model.trafficKnown) return "";
   const last = lastDelivery(tool, model.rows);
   return last ? `Last delivery ${ago(last, now)}` : "Nothing delivered yet";

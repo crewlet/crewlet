@@ -119,6 +119,7 @@ const (
 	labelExpiring          = "Credential expiring"
 	labelPaused            = "Paused"
 	labelConnecting        = "Connecting"
+	labelUnreached         = "Can't be reached"
 	labelStatusUnavailable = "Status unavailable"
 	labelNotInUse          = "Not in use"
 )
@@ -260,7 +261,7 @@ func judge(s SurfaceStatus, name string) verdict {
 	}
 	if s.Known && s.State != nil && s.State.Observed() {
 		r := s.State.Reported()
-		v.phase, v.label, v.reason = r.Phase, r.Phase.Label(), r.Detail
+		v.phase, v.label, v.reason = r.Phase, s.State.Label(), r.Detail
 		switch r.Outcome() {
 		case OutcomeSettled:
 			v.state = ToolConnected
