@@ -323,13 +323,13 @@ func TestACallGivenUpIsOver(t *testing.T) {
 						return answer(http.StatusOK, "")
 					case strings.Contains(a.body, "cancelled"):
 						giveUp()
-						if forgotten && q.Header.Get("Mcp-Session-Id") == "s-1" {
+						mu.Unlock()
+						time.Sleep(time.Second) // what the call still does comes before the cancel is taken
+						mu.Lock()
+						if forgotten {
 							return answer(http.StatusNotFound, "")
 						}
 						seen = append(seen, "cancel")
-						mu.Unlock()
-						time.Sleep(time.Second) // the call's stream closes before the cancel is taken
-						mu.Lock()
 					}
 					return answer(http.StatusAccepted, "")
 				})}, func(mcphttp.Outcome) {})
@@ -344,7 +344,11 @@ func TestACallGivenUpIsOver(t *testing.T) {
 				if err := <-done; err != nil {
 					t.Error(err)
 				}
-				if want := []string{"call", "cancel"}; !slices.Equal(seen, want) {
+				want := []string{"call", "cancel"}
+				if forgotten {
+					want = want[:1] // the new session knows no such call
+				}
+				if !slices.Equal(seen, want) {
 					t.Errorf("the server got %q, want %q", seen, want)
 				}
 				if got := strings.Count(heard.String(), "\n"); got != 1 {
@@ -355,68 +359,121 @@ func TestACallGivenUpIsOver(t *testing.T) {
 	}
 }
 
-// A SESSION BEGUN AGAIN IS BEGUN WHOLE though the call that met it forgotten is
-// given up meanwhile: a server may refuse every later message until it hears that
-// the session is initialized.
+// A SESSION WHOSE NEW BEGINNING THE SERVER LEAVES UNANSWERED HOLDS NO LATER CALL:
+// it ends with the request it was for, given up or at its limit, and after half a
+// minute where nobody gives that one up. A call that waited behind it begins a session whole.
+// Nothing is said in one half begun, which a server may refuse, and a message
+// nobody waits for begins none.
 //
-// Mutation: begin it again under the call's own context.
-func TestAGivenUpCallCutsNoNewSession(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var mu sync.Mutex
-		var seen []string
-		begun := 0
-		relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com"}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
-			var body []byte
-			if q.Body != nil {
-				body, _ = io.ReadAll(q.Body)
-			}
-			text, session := string(body), q.Header.Get("Mcp-Session-Id")
-			mu.Lock()
-			defer mu.Unlock()
-			answer := func(status int, text string) (*http.Response, error) {
-				return &http.Response{StatusCode: status, Request: q, Body: io.NopCloser(strings.NewReader(text)),
-					Header: http.Header{"Content-Type": {"application/json"}, "Mcp-Session-Id": {fmt.Sprintf("s-%d", begun)}}}, nil
-			}
-			switch {
-			case q.Method == http.MethodGet:
-				return answer(http.StatusMethodNotAllowed, "")
-			case strings.Contains(text, `"initialize"`):
-				begun++
-				return answer(http.StatusOK, agreed)
-			case strings.Contains(text, "notifications/initialized") && session == "s-2":
-				mu.Unlock()
-				select {
-				case <-time.After(10 * time.Second):
-				case <-q.Context().Done():
-				}
-				mu.Lock()
-				if q.Context().Err() != nil {
-					return nil, q.Context().Err()
-				}
-				seen = append(seen, "initialized")
-			case strings.Contains(text, "tools/call"):
-				httptrace.ContextClientTrace(q.Context()).WroteRequest(httptrace.WroteRequestInfo{})
-				return answer(http.StatusNotFound, "")
-			case strings.Contains(text, "cancelled"):
-				seen = append(seen, "cancel in "+session)
-			}
-			return answer(http.StatusAccepted, "")
-		})}, func(mcphttp.Outcome) {})
-		in, out := io.Pipe()
-		done := make(chan error, 1)
-		go func() { done <- relay.Run(t.Context(), in, io.Discard) }()
-		_, _ = io.WriteString(out, hello+"\n"+ready+"\n"+`{"jsonrpc":"2.0","id":7,"method":"tools/call"}`+"\n")
-		synctest.Wait()
-		_, _ = io.WriteString(out, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`+"\n")
-		time.Sleep(time.Minute)
-		_ = out.Close()
-		if err := <-done; err != nil {
-			t.Error(err)
+// Mutations, each red: begin it again under the relay's own context, or until the
+// call's cancel is out; count the new session from its id on; begin one for a
+// notification or a cancel too; give the beginning no limit.
+func TestABeginningLeftUnansweredHoldsNoLaterCall(t *testing.T) {
+	for _, stuck := range []string{"initialize", "notifications/initialized"} {
+		for name, c := range map[string]struct {
+			method string
+			limit  int64
+			within time.Duration
+		}{
+			"a call given up":        {"tools/call", 0, 3 * time.Second},
+			"a call at its limit":    {"tools/call", 5, 3 * time.Second},
+			"a list nobody gives up": {"tools/list", 0, 30 * time.Second},
+		} {
+			t.Run(stuck+", "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var mu sync.Mutex
+					var heard bytes.Buffer
+					begun, down, whole := 0, false, map[string]bool{}
+					relay := mcphttp.New(mcphttp.Server{URL: "http://mcp.example.com", CallLimitSeconds: c.limit}, &http.Client{Transport: carrier(func(q *http.Request) (*http.Response, error) {
+						var a struct {
+							Method string
+							ID     json.RawMessage
+						}
+						if q.Body != nil {
+							body, _ := io.ReadAll(q.Body)
+							_ = json.Unmarshal(body, &a)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						in := q.Header.Get("Mcp-Session-Id")
+						answer := func(status int, text string) (*http.Response, error) {
+							return &http.Response{StatusCode: status, Request: q, Body: io.NopCloser(strings.NewReader(text)),
+								Header: http.Header{"Content-Type": {"application/json"}, "Mcp-Session-Id": {fmt.Sprintf("s-%d", begun)}}}, nil
+						}
+						if a.Method == "initialize" {
+							begun++
+						}
+						// Until that is cut it takes no cancel either, so nothing may wait for one.
+						if first := !down && begun == 2 && a.Method == stuck; first || down && a.Method == "notifications/cancelled" {
+							down = true
+							mu.Unlock()
+							<-q.Context().Done()
+							mu.Lock()
+							if first {
+								down = false
+							}
+							return nil, q.Context().Err()
+						}
+						switch {
+						case q.Method == http.MethodGet:
+							return answer(http.StatusMethodNotAllowed, "")
+						case a.Method == "initialize":
+							return answer(http.StatusOK, agreed)
+						case a.Method == "notifications/initialized":
+							whole[in] = true
+							return answer(http.StatusAccepted, "")
+						case in == "s-1":
+							if trace := httptrace.ContextClientTrace(q.Context()); trace != nil {
+								trace.WroteRequest(httptrace.WroteRequestInfo{}) // so its cancel goes out
+							}
+							return answer(http.StatusNotFound, "")
+						case !whole[in]:
+							t.Errorf("%s was said in %s, which is half begun", a.Method, in)
+							return answer(http.StatusBadRequest, "")
+						case a.Method == "tools/call":
+							return answer(http.StatusOK, `{"jsonrpc":"2.0","id":`+string(a.ID)+`,"result":{}}`)
+						}
+						return answer(http.StatusAccepted, "")
+					})}, func(mcphttp.Outcome) {})
+					in, out := io.Pipe()
+					done := make(chan error, 1)
+					go func() { done <- relay.Run(t.Context(), in, &heard) }()
+					say := func(line string) {
+						_, _ = io.WriteString(out, line+"\n")
+						synctest.Wait()
+					}
+					say(hello)
+					say(ready)
+					say(`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`)
+					say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":6}}`)
+					mu.Lock()
+					if begun != 1 {
+						t.Errorf("a message nobody waits for began session %d", begun)
+					}
+					mu.Unlock()
+					say(`{"jsonrpc":"2.0","id":7,"method":"` + c.method + `"}`)
+					time.Sleep(3 * time.Second)
+					say(`{"jsonrpc":"2.0","id":8,"method":"tools/call"}`)
+					if name == "a call given up" {
+						say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
+					}
+					time.Sleep(c.within)
+					synctest.Wait()
+					if !strings.Contains(heard.String(), `"id":8,"result"`) {
+						t.Errorf("the call that waited has no answer: heard\n%s", heard.String())
+					}
+					say(`{"jsonrpc":"2.0","id":9,"method":"tools/call"}`)
+					_ = out.Close()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+					if !strings.Contains(heard.String(), `"id":9,"result"`) {
+						t.Errorf("the next call has no answer: heard\n%s", heard.String())
+					}
+				})
+			})
 		}
-		if want := []string{"cancel in s-2", "initialized"}; !slices.Equal(seen, want) {
-			t.Errorf("the server heard %q, want %q", seen, want)
-		}
-	})
+	}
 }
 
 // A HARNESS THAT READS NO MORE HOLDS THE END for two seconds, no longer.
@@ -863,7 +920,7 @@ func TestTheEndIsHeardWhateverIsUnanswered(t *testing.T) {
 						_, _ = io.WriteString(out, ready+"\n"+`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`+"\n"+
 							`{"jsonrpc":"2.0","id":2,"method":"tools/call"}`+"\n")
 					}
-					time.Sleep(time.Minute)
+					time.Sleep(10 * time.Second) // less than a session has to begin again
 					began := time.Now()
 					if signal {
 						stop()

@@ -22,7 +22,8 @@
 //   - An answer that comes as a stream is read to its end, and one cut short is
 //     taken up again where the server numbers its events.
 //   - A server that forgot the session is given the same two first messages
-//     again, and the message it refused after them.
+//     again, and the request it refused after them. Another message is not sent
+//     again: it was about the session that is gone.
 //   - A cancelled call reaches the server: as the harness's own notification, sent
 //     after the call it names, or in a revision without one by the call's
 //     stream being closed. For a harness that stops its stdio server with a
@@ -115,9 +116,8 @@ type Relay struct {
 	}
 
 	mu sync.Mutex
-	// session and version are the session's own, "" before there is one and
-	// for a server that keeps none.
-	session, version string
+	// at is the session requests are made in.
+	at session
 	// first and second are the messages the session began with, for another one.
 	first, second []byte
 	// renewed is closed once the session was begun again, and replaced.
@@ -133,13 +133,18 @@ type Relay struct {
 	// every later one to go after them. [Relay.take]'s alone.
 	begun chan struct{}
 
-	// renewing is held while a forgotten session is begun again.
-	renewing sync.Mutex
+	// renewing is full while a forgotten session is begun again. A channel, since
+	// whoever waits may be given up meanwhile.
+	renewing chan struct{}
 
 	// under is what a message set going, which [Relay.Run] waits for, and
 	// notes the messages that want no answer, let out before the session ends.
 	under, notes sync.WaitGroup
 }
+
+// session is what the server gave to state of one: its id and its revision, each
+// "" before there is one and for a server that keeps none.
+type session struct{ id, version string }
 
 // call is a request under way.
 type call struct {
@@ -150,8 +155,9 @@ type call struct {
 	version string
 	// answered is set by whoever answers it: the server, or the relay at the limit.
 	answered atomic.Bool
-	// dropped is set once it is given up: a session begun again gets it no more.
-	dropped atomic.Bool
+	// drop says that it is given up, ahead of stop: no session is begun again for
+	// it, and one begun again gets it no more.
+	drop context.CancelFunc
 }
 
 // New is a relay to server over client, telling told how each start of a session went.
@@ -159,7 +165,7 @@ func New(server Server, client *http.Client, told func(Outcome)) *Relay {
 	c := *client
 	c.CheckRedirect = redirected
 	r := &Relay{server: server, client: &c, told: told, renewed: make(chan struct{}), calls: map[string]*call{},
-		bound: map[string][]binding{}, begun: make(chan struct{})}
+		bound: map[string][]binding{}, begun: make(chan struct{}), renewing: make(chan struct{}, 1)}
 	close(r.begun)
 	return r
 }
@@ -314,7 +320,7 @@ func (r *Relay) take(ctx context.Context, line []byte) {
 				return
 			}
 			r.mu.Lock()
-			r.first, r.second, r.session, r.version = line, nil, "", ""
+			r.first, r.second, r.at = line, nil, session{}
 			r.mu.Unlock()
 			r.send(ctx, line, m)
 		})
@@ -359,13 +365,14 @@ func came(ctx context.Context, done <-chan struct{}) bool {
 // for [Relay.cancelled].
 func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan struct{}) {
 	ctx, stop := context.WithCancel(whole)
+	wanted, drop := context.WithCancel(ctx)
 	sent := make(chan struct{})
 	written := sync.OnceFunc(func() { close(sent) })
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteRequest: func(httptrace.WroteRequestInfo) { written() }})
 	id := string(m.ID)
 	r.mu.Lock()
-	c := &call{sent: sent, stop: stop, version: m.Params.Meta.Version}
+	c := &call{sent: sent, stop: stop, drop: drop, version: m.Params.Meta.Version}
 	r.calls[id] = c
 	r.mu.Unlock()
 	if limit := r.server.CallLimitSeconds; limit > 0 && m.Method == "tools/call" {
@@ -388,7 +395,7 @@ func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan
 		if !came(ctx, begun) {
 			return
 		}
-		r.sendFor(ctx, whole, line, m, c.dropped.Load, func(text []byte) {
+		r.sendFor(ctx, wanted, line, m, func(text []byte) {
 			var said message
 			_ = json.Unmarshal(text, &said)
 			if said.answers(m.ID) && !c.answered.CompareAndSwap(false, true) {
@@ -403,6 +410,7 @@ func (r *Relay) call(whole context.Context, line []byte, m message, begun <-chan
 // it there. It says no more than that: the server may have done what it was asked.
 func (r *Relay) overdue(ctx context.Context, c *call, id json.RawMessage) {
 	defer c.stop()
+	c.drop()
 	r.refuse(id, errors.New("none came within the call's time limit, so the call was cancelled, "+
 		"and the server may have done its work already"), r.give)
 	select {
@@ -419,7 +427,7 @@ func (r *Relay) cancelled(ctx context.Context, line []byte, m message) {
 	c := r.calls[string(m.Params.RequestID)]
 	r.mu.Unlock()
 	if c != nil {
-		c.dropped.Store(true)
+		c.drop()
 	}
 	r.notes.Go(func() { r.giveUp(ctx, c, line) })
 }
@@ -444,20 +452,22 @@ func (r *Relay) giveUp(ctx context.Context, c *call, line []byte) {
 
 // send posts line and hands on what the server says to it.
 func (r *Relay) send(ctx context.Context, line []byte, m message) {
-	r.sendFor(ctx, ctx, line, m, func() bool { return false }, r.give)
+	r.sendFor(ctx, ctx, line, m, r.give)
 }
 
-// sendFor is [Relay.send] with every message for the harness handed to give, and
-// line not sent again once it is dropped. A FORGOTTEN SESSION IS BEGUN AGAIN UNDER
-// whole, the relay's own context: every later message needs it, and line's ctx
-// ends with a call given up.
-func (r *Relay) sendFor(ctx, whole context.Context, line []byte, m message, dropped func() bool, give func([]byte)) {
+// sendFor is [Relay.send] with every message for the harness handed to give.
+// wanted ends once line is given up, ctx once its request is to be cut too.
+//
+// ONLY A REQUEST BEGINS A FORGOTTEN SESSION AGAIN: somebody waits for it and gives
+// it up, which ends a beginning the server never answers, and any other message
+// was about the session that is gone.
+func (r *Relay) sendFor(ctx, wanted context.Context, line []byte, m message, give func([]byte)) {
 	r.mu.Lock()
-	session := r.session
+	was := r.at.id
 	r.mu.Unlock()
 	err := r.post(ctx, line, m, give)
-	if errors.Is(err, errForgotten) {
-		if err = r.renew(whole, session); err == nil && !dropped() {
+	if errors.Is(err, errForgotten) && m.asks() {
+		if err = r.renew(wanted, was); err == nil && wanted.Err() == nil {
 			err = r.post(ctx, line, m, give)
 		}
 	}
@@ -465,7 +475,7 @@ func (r *Relay) sendFor(ctx, whole context.Context, line []byte, m message, drop
 	if starts && !errors.Is(err, context.Canceled) {
 		r.tell(m.Method, err)
 	}
-	if ctx.Err() != nil || dropped() {
+	if wanted.Err() != nil {
 		return // given up, or the relay is ending: nobody waits
 	}
 	var refused refusal
@@ -532,31 +542,49 @@ func (r *Relay) give(text []byte) {
 
 // renew begins the session again that the server forgot, with the two messages
 // it began with, whose answer the harness has already. was is the forgotten one:
-// another request may have begun it again meanwhile.
+// another request may have begun it again meanwhile. THE NEW ONE COUNTS ONCE THE
+// SERVER HAS BOTH: cut before that, the next request finds the old one forgotten
+// and begins again, where a server may refuse all in a session half begun.
+//
+// IT ENDS WITH ctx, the request it is for, and within [handshake] where nobody
+// gives that up, since the others wait behind it.
 func (r *Relay) renew(ctx context.Context, was string) error {
-	r.renewing.Lock()
-	defer r.renewing.Unlock()
+	select {
+	case r.renewing <- struct{}{}:
+		defer func() { <-r.renewing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	r.mu.Lock()
-	first, second, renewed := r.first, r.second, r.session != was
+	first, second, renewed := r.first, r.second, r.at.id != was
 	r.mu.Unlock()
 	if renewed || first == nil {
 		return nil
 	}
-	defer func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
+	ctx, cancel := context.WithTimeoutCause(ctx, handshake, errUnbegun)
+	defer cancel()
+	var next session
+	for _, line := range [][]byte{first, second} {
+		if line == nil {
+			continue
+		}
+		var m message
+		_ = json.Unmarshal(line, &m)
+		if err := r.postIn(ctx, &next, line, m, func([]byte) {}); err != nil {
+			if errors.Is(context.Cause(ctx), errUnbegun) {
+				return errUnbegun
+			}
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.at.id == was { // the harness may have begun one of its own
+		r.at = next
 		close(r.renewed)
 		r.renewed = make(chan struct{})
-	}()
-	quiet := func([]byte) {}
-	var m message
-	_ = json.Unmarshal(first, &m)
-	if err := r.post(ctx, first, m, quiet); err != nil || second == nil {
-		return err
 	}
-	m = message{}
-	_ = json.Unmarshal(second, &m)
-	return r.post(ctx, second, m, quiet)
+	return nil
 }
 
 // refusal is a server's no to a request, by its HTTP status; given where the
@@ -570,12 +598,19 @@ func (e refusal) Error() string {
 	return "it answered " + strings.TrimSpace(strconv.Itoa(e.status)+" "+http.StatusText(e.status))
 }
 
+// handshake is how long a session may take to begin again: what Codex and Kimi
+// Code give one they begin themselves (measured on 0.180.0 and 2.11.1).
+const handshake = 30 * time.Second
+
+// errUnbegun is a session not begun again within [handshake].
+var errUnbegun = errors.New("it ended the session and did not begin another in time")
+
 // errForgotten is a server that doesn't know the session, which it answers 404.
 var errForgotten = errors.New("the server ended the session")
 
 // request is one to the server, with what the transport states of the session
-// over what the company set. msg is nil for one without a message.
-func (r *Relay) request(ctx context.Context, method string, line []byte, m *message) (*http.Request, string, error) {
+// over what the company set. m is nil for one without a message.
+func (r *Relay) request(ctx context.Context, in *session, method string, line []byte, m *message) (*http.Request, string, error) {
 	q, err := http.NewRequestWithContext(ctx, method, r.server.URL, bytes.NewReader(line))
 	if err != nil {
 		return nil, "", err
@@ -590,12 +625,12 @@ func (r *Relay) request(ctx context.Context, method string, line []byte, m *mess
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	version, session := r.version, r.session
+	version, id := in.version, in.id
 	if m != nil {
 		q.Header.Set("Content-Type", "application/json")
 		q.Header.Set("Accept", "application/json, text/event-stream")
 		if m.Method == "initialize" {
-			version, session = "", "" // what it is about to agree on
+			version, id = "", "" // what it is about to agree on
 		}
 		version = cmp.Or(m.Params.Meta.Version, version)
 		if version >= stateless {
@@ -605,16 +640,21 @@ func (r *Relay) request(ctx context.Context, method string, line []byte, m *mess
 	if version != "" {
 		q.Header.Set("MCP-Protocol-Version", version)
 	}
-	if session != "" {
-		q.Header.Set("Mcp-Session-Id", session)
+	if id != "" {
+		q.Header.Set("Mcp-Session-Id", id)
 	}
-	return q, session, nil
+	return q, id, nil
 }
 
 // post sends line, the message m, and gives what comes back to give: the
 // answer, and in a stream whatever the server says before it. An error is a request left unanswered.
 func (r *Relay) post(ctx context.Context, line []byte, m message, give func([]byte)) error {
-	q, session, err := r.request(ctx, http.MethodPost, line, &m)
+	return r.postIn(ctx, &r.at, line, m, give)
+}
+
+// postIn is [Relay.post] in the session in, which an `initialize` fills.
+func (r *Relay) postIn(ctx context.Context, in *session, line []byte, m message, give func([]byte)) error {
+	q, id, err := r.request(ctx, in, http.MethodPost, line, &m)
 	if err != nil {
 		return err
 	}
@@ -624,11 +664,11 @@ func (r *Relay) post(ctx context.Context, line []byte, m message, give func([]by
 	}
 	defer func() { _ = a.Body.Close() }()
 	if a.StatusCode/100 != 2 {
-		return r.refused(a, m, session, give)
+		return r.refused(a, m, id, give)
 	}
 	if m.Method == "initialize" {
 		r.mu.Lock()
-		r.session = a.Header.Get("Mcp-Session-Id")
+		in.id = a.Header.Get("Mcp-Session-Id")
 		r.mu.Unlock()
 	}
 	answered, denied := !m.asks(), false
@@ -641,7 +681,7 @@ func (r *Relay) post(ctx context.Context, line []byte, m message, give func([]by
 			}
 			if said.answers(m.ID) {
 				answered, denied = true, said.Error != nil
-				r.learn(m, said)
+				r.learn(in, m, said)
 			}
 			give(one)
 		}
@@ -669,8 +709,8 @@ func (r *Relay) post(ctx context.Context, line []byte, m message, give func([]by
 
 // refused is the server's refusal of m, whose own error for the harness, where
 // it sent one, is given.
-func (r *Relay) refused(a *http.Response, m message, session string, give func([]byte)) error {
-	if a.StatusCode == http.StatusNotFound && session != "" {
+func (r *Relay) refused(a *http.Response, m message, id string, give func([]byte)) error {
+	if a.StatusCode == http.StatusNotFound && id != "" {
 		return errForgotten
 	}
 	text, _ := io.ReadAll(io.LimitReader(a.Body, refusalSize))
@@ -686,8 +726,8 @@ func (r *Relay) refused(a *http.Response, m message, session string, give func([
 	return refusal{status: a.StatusCode}
 }
 
-// learn keeps what later requests have to state of said, the answer to m.
-func (r *Relay) learn(m, said message) {
+// learn keeps what later requests in the session in have to state of said, the answer to m.
+func (r *Relay) learn(in *session, m, said message) {
 	switch m.Method {
 	case "initialize":
 		var result struct {
@@ -695,7 +735,7 @@ func (r *Relay) learn(m, said message) {
 		}
 		_ = json.Unmarshal(said.Result, &result)
 		r.mu.Lock()
-		r.version = result.Version
+		in.version = result.Version
 		r.mu.Unlock()
 	case "tools/list":
 		r.mu.Lock()
@@ -758,7 +798,7 @@ func (r *Relay) listen(ctx context.Context) {
 
 // get asks for a stream: the session's standing one, or after an event the rest of the one it was in.
 func (r *Relay) get(ctx context.Context, after string) (*http.Response, error) {
-	q, _, err := r.request(ctx, http.MethodGet, nil, nil)
+	q, _, err := r.request(ctx, &r.at, http.MethodGet, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -783,8 +823,8 @@ func (r *Relay) end(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
-	q, session, err := r.request(ctx, http.MethodDelete, nil, nil)
-	if err != nil || session == "" {
+	q, id, err := r.request(ctx, &r.at, http.MethodDelete, nil, nil)
+	if err != nil || id == "" {
 		return
 	}
 	if a, err := r.client.Do(q); err == nil {
