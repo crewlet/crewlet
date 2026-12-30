@@ -1055,6 +1055,7 @@ test("an alarm that has stood is a condition a person decides", () => {
         found("volume_low"),
         found("objects_bucket_near_ceiling"),
         found("object_store_shared"),
+        found("files_left_behind"),
         found("fleet_setting_not_set"),
         alarmNotice("fleet_setting_waits"),
       ],
@@ -1068,6 +1069,11 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(opens("volume_low")).toEqual(["advisor/findings/f-volume_low", "Open the finding"]);
   expect(opens("objects_bucket_near_ceiling")).toEqual(["settings/storage", "Open File storage"]);
   expect(opens("object_store_shared")).toEqual(["settings/storage", "Open File storage"]);
+  expect(opens("files_left_behind")).toEqual(["settings/nodes", "Open the settings"]);
+  expect(queue.find((a) => a.id === "alarm-files_left_behind")?.query).toEqual({
+    view: "settings",
+    at: "store.objects.backend",
+  });
   expect(opens("fleet_setting_not_set")).toEqual(["settings/nodes", "Open the settings"]);
   expect(opens("fleet_setting_waits")).toEqual(["settings/nodes", "Open Nodes"]);
   for (const kind of ["fleet_setting_not_set", "fleet_setting_waits"]) {
