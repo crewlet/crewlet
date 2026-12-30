@@ -1226,6 +1226,8 @@ Once you've given records up, later ones that build on them can still be on the 
 
 What takes something away counts all the same: a purge or an erasure that the log still holds applies whether or not its object is there. One among the records you gave up is lost like the rest, so look whether something that was removed is back. On the identity log that can be the removal or the suspension of a person, a token's withdrawal, or a permission taken away. The command says so before you confirm, as it does of later records on the other logs: also where the log was built again and lost its first records, which it asks `-force` for only afterwards. Go through who lost access lately, and take it away again.
 
+An end of sessions can be among them too: everybody signed out, or one person. Run [`crewlet iam invalidate-all`](backup.md#the-last-step-is-crewlet-iam-invalidate-all) afterwards, which ends every session again.
+
 `crewlet retention status` says how many records a node left out, by the generation that was opened after they were written, and names the newest. A database put back from a backup says the same once it has caught up. **Settings › Backups & retention** says it under the log's checks. Each one also raises [`records_gated`](../reference/alarms.md) and leaves a `statelog_record_gated` line with the `gate` `row_lost`. To repair what is missing, make the room, page, task or repository again. What was written to the lost one doesn't come back with it. A task that waits on a lost one goes on waiting until somebody takes the wait out.
 
 A write that fails as `row_lost` was on its way while the loss was decided. Make its object again first, then send it under a fresh operation id.
