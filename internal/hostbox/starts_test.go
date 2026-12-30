@@ -18,18 +18,21 @@ import (
 // startsWithItsOwn is every function that starts a process with this process's own
 // environment, and why that is meant.
 var startsWithItsOwn = map[string]string{
-	"internal/engineparent.engine":      "it is the engine, whose settings are resolved from it",
-	"internal/engineparent.standIn":     "it answers for an engine that is down, by the same settings",
-	"internal/engineparent.Check":       "it is asked whether the engine would start, by the same settings",
-	"internal/jobsupervisor.lowerFiles": "it runs in a job's supervisor, whose environment is its box's",
+	"internal/engineparent.engine":                   "it is the engine, whose settings are resolved from it",
+	"internal/engineparent.standIn":                  "it answers for an engine that is down, by the same settings",
+	"internal/engineparent.Check":                    "it is asked whether the engine would start, by the same settings",
+	"internal/jobsupervisor.lowerFiles":              "it runs in a job's supervisor, whose environment is its box's",
+	"internal/notehelper/helperbuild.Build":          "it runs the go of a release or a test, and never in an engine",
+	"internal/notehelper/helperbuild.sourcePackages": "it runs the go of a release or a test, and never in an engine",
 }
 
 // EVERY PROCESS THE ENGINE STARTS IS GIVEN ITS ENVIRONMENT. One that is given none gets
 // this process's from os/exec, the engine's secrets in it, and nothing at the call says so.
-// So in every package the binary links, whoever makes a command sets its Env, or is one of
-// [startsWithItsOwn].
+// So in every package the binary links, whoever makes a command sets its Env and calls no
+// Environ(), which is all of it again, or is one of [startsWithItsOwn].
 //
-// Mutation: take that line from any of them, and this names it.
+// Mutations, each named by this: take that line from any of them; write it as
+// `cmd.Env = append(os.Environ(), "MODE=1")`.
 func TestEveryProcessTheEngineStartsIsGivenItsEnvironment(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)
@@ -58,9 +61,9 @@ func TestEveryProcessTheEngineStartsIsGivenItsEnvironment(t *testing.T) {
 			if startsWithItsOwn[name] != "" && made > 0 && set == 0 {
 				own[name] = true
 			} else if made > set {
-				t.Errorf("%s makes a command and does not set its Env, so what it starts is handed the engine's whole "+
-					"environment, its secrets included. Give it what it needs (hostbox.Environ over hostbox.Inherit, "+
-					"or []string{} for nothing), or name it in startsWithItsOwn with the reason", name)
+				t.Errorf("%s makes a command and does not set its Env, or calls Environ() for it, so what it starts is "+
+					"handed the engine's whole environment, its secrets included. Give it what it needs (hostbox.Environ "+
+					"over hostbox.Inherit, or []string{} for nothing), or name it in startsWithItsOwn with the reason", name)
 			}
 		}
 	}
@@ -96,7 +99,7 @@ func declsOver(t *testing.T, dir string) (decls []ast.Decl) {
 }
 
 // commandsOf is how many commands decl makes, and of how many it sets the Env, by the
-// variable each is made into.
+// variable each is made into: of none where it calls [os.Environ] or a command's own.
 func commandsOf(decl ast.Decl) (made, set int) {
 	makes := func(e ast.Expr) bool {
 		call, ok := e.(*ast.CallExpr)
@@ -107,10 +110,13 @@ func commandsOf(decl ast.Decl) (made, set int) {
 		return fn == "exec.Command" || fn == "exec.CommandContext"
 	}
 	var into []string
-	given := map[string]bool{}
+	given, whole := map[string]bool{}, false
 	ast.Inspect(decl, func(n ast.Node) bool {
 		if e, ok := n.(ast.Expr); ok && makes(e) {
 			made++
+		}
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) == 0 {
+			whole = whole || strings.HasSuffix(types.ExprString(call.Fun), ".Environ")
 		}
 		if to, ok := n.(*ast.AssignStmt); ok {
 			for i, v := range to.Lhs {
@@ -124,7 +130,7 @@ func commandsOf(decl ast.Decl) (made, set int) {
 		return true
 	})
 	for _, name := range into {
-		if given[name] {
+		if given[name] && !whole {
 			set++
 		}
 	}
