@@ -181,8 +181,10 @@ func TestWhatMayHaveCostMessagesIsSetAside(t *testing.T) {
 // THEIR LOG: one of them dropped a message before the other did. Until that is known the short one may step over what it lacks as soon as
 // it leads, and then the others drop that too, and all are alike.
 //
-// Mutation: take any later agreement for that; let one lack letters there; wait for it for good; forget who begins to lead, or a start; or
-// this member's own stop.
+// ONLY THE FIRST LETTER OF A MAILBOX MAY BE GONE THERE, for a moment, since a member drops that by itself once it was read.
+//
+// Mutation: take any later agreement for that; let one lack letters there; call it a loss at the first count; wait for it for good; forget
+// who begins to lead, or a start; or this member's own stop.
 func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 	t.Parallel()
 	const at = relookEvery
@@ -201,14 +203,17 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 	full := func(m *mender) {
 		m.w.record.own = map[string]streamCopy{"S": with(m.w.record.own["S"], func(c *streamCopy) { c.msgs += 10 })}
 	}
-	level := func(lacks, before, now uint64) func(m *mender) { // This one's was counted at those entries, b's at 2000.
+	// This one's was counted at those entries, b's at 2000, which lacks so many letters and begins so many later.
+	level := func(lacks, moved, before, now uint64) func(m *mender) {
 		return func(m *mender) {
 			r := m.w.record
 			rests := func(at uint64) map[string]streamCopy {
 				return map[string]streamCopy{"S": with(r.own["S"], func(c *streamCopy) { c.place, c.readers = place{1, at}, "r" })}
 			}
 			r.closerAsked[idOf("b")], r.readers[idOf("b")] = question{own: rests(before)}, readers{of: map[string]string{"S": "r"}}
-			theirs := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) { c.place, c.readers, c.msgs = place{1, 2000}, "r", c.msgs-lacks })
+			theirs := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) {
+				c.place, c.readers, c.msgs, c.first = place{1, 2000}, "r", c.msgs-lacks, c.first+moved
+			})
 			m.w.answeredCloser(idOf("b"), rests(now), map[string]streamCopy{"S": theirs}, noon.Add(at+time.Second))
 		}
 	}
@@ -224,35 +229,38 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 			handler(m.w, &nats.Msg{Data: data})
 		}
 	}
-	alike, lacks, soon := level(0, 2000, 2000), level(10, 2000, 2000), looksOn(closeFor)
+	alike, lacks, read, soon := level(0, 0, 2000, 2000), level(1, 0, 2000, 2000), level(1, 1, 2000, 2000), looksOn(closeFor)
 	for name, c := range map[string]struct {
 		happens []func(m *mender)
 		stops   bool // Whether this member stops then, in good order.
 		// Whether what the server dropped is kept, but for a mailbox's.
 		kept, unlessMailbox bool
 	}{
-		"they never differ":                      {},
-		"they are counted for another reason":    {happens: []func(m *mender){alike, soon}},
-		"alike":                                  {happens: []func(m *mender){differ, soon, alike, soon}},
-		"alike when b was asked":                 {happens: []func(m *mender){differ, level(0, 2000, 2001)}},
-		"alike when it had answered":             {happens: []func(m *mender){differ, level(0, 1999, 2000)}},
-		"alike, but never behind one entry":      {happens: []func(m *mender){differ, level(0, 1999, 2001)}, kept: true},
-		"one lacks letters":                      {happens: []func(m *mender){differ, lacks, lacks, lacks, soon}, kept: true},
-		"one lacked what was just read":          {happens: []func(m *mender){differ, lacks, lacks, alike, soon}, kept: true, unlessMailbox: true},
-		"it lacks them, and is alike after that": {happens: []func(m *mender){differ, lacks, lacks, lacks, alike, soon}, kept: true},
-		"they differ again":                      {happens: []func(m *mender){differ, alike, differ, looksOn(time.Minute)}, kept: true},
-		"nothing tells":                          {happens: []func(m *mender){differ, looksOn(closeFor + closeGap + time.Second)}, kept: true},
-		"the short one leads a reader first":     {happens: []func(m *mender){differ, elects("S", "b", (*Watch).consumerElected), alike}, kept: true},
-		"the short one leads the stream first":   {happens: []func(m *mender){differ, elects("S", "b", (*Watch).elected), alike}, kept: true},
-		"the fuller one leads first":             {happens: []func(m *mender){differ, elects("S", "a", (*Watch).consumerElected), elects("S", "a", (*Watch).elected), alike}},
-		"a third one leads first":                {happens: []func(m *mender){differ, elects("S", "c", (*Watch).consumerElected), alike}},
-		"the short one leads another stream":     {happens: []func(m *mender){differ, elects("T", "b", (*Watch).elected), alike}},
-		"the short one leads after it":           {happens: []func(m *mender){differ, alike, elects("S", "b", (*Watch).consumerElected)}},
-		"this one held fewer, and leads first":   {happens: []func(m *mender){isShort, full, elects("S", "a", (*Watch).consumerElected), alike}, kept: true},
-		"this one held fewer":                    {happens: []func(m *mender){isShort, full, elects("S", "b", (*Watch).consumerElected), alike, soon}},
-		"the other one starts anew first":        {happens: []func(m *mender){differ, startsAs("b", run{server: "b2", after: "b1"}), alike}, kept: true},
-		"this one stops first":                   {happens: []func(m *mender){differ, soon}, stops: true, kept: true},
-		"alike, and this one stops":              {happens: []func(m *mender){differ, alike}, stops: true},
+		"they never differ":                     {},
+		"they are counted for another reason":   {happens: []func(m *mender){alike, soon}},
+		"alike":                                 {happens: []func(m *mender){differ, soon, alike, soon}},
+		"alike when b was asked":                {happens: []func(m *mender){differ, level(0, 0, 2000, 2001)}},
+		"alike when it had answered":            {happens: []func(m *mender){differ, level(0, 0, 1999, 2000)}},
+		"alike, but never behind one entry":     {happens: []func(m *mender){differ, level(0, 0, 1999, 2001)}, kept: true},
+		"one lacks a letter, alike after that":  {happens: []func(m *mender){differ, lacks, alike, soon}, kept: true},
+		"it lacked one when b was asked":        {happens: []func(m *mender){differ, level(1, 0, 2000, 2001), alike, soon}, kept: true},
+		"it lacked one when it had answered":    {happens: []func(m *mender){differ, level(1, 0, 1999, 2000), alike, soon}, kept: true},
+		"it lacks more than it begins later by": {happens: []func(m *mender){differ, level(2, 1, 2000, 2000), alike, soon}, kept: true},
+		"one lacked what was just read":         {happens: []func(m *mender){differ, read, read, alike, soon}, kept: true, unlessMailbox: true},
+		"it lacks the first one still":          {happens: []func(m *mender){differ, read, read, read, alike, soon}, kept: true},
+		"they differ again":                     {happens: []func(m *mender){differ, alike, differ, looksOn(time.Minute)}, kept: true},
+		"nothing tells":                         {happens: []func(m *mender){differ, looksOn(closeFor + closeGap + time.Second)}, kept: true},
+		"the short one leads a reader first":    {happens: []func(m *mender){differ, elects("S", "b", (*Watch).consumerElected), alike}, kept: true},
+		"the short one leads the stream first":  {happens: []func(m *mender){differ, elects("S", "b", (*Watch).elected), alike}, kept: true},
+		"the fuller one leads first":            {happens: []func(m *mender){differ, elects("S", "a", (*Watch).consumerElected), elects("S", "a", (*Watch).elected), alike}},
+		"a third one leads first":               {happens: []func(m *mender){differ, elects("S", "c", (*Watch).consumerElected), alike}},
+		"the short one leads another stream":    {happens: []func(m *mender){differ, elects("T", "b", (*Watch).elected), alike}},
+		"the short one leads after it":          {happens: []func(m *mender){differ, alike, elects("S", "b", (*Watch).consumerElected)}},
+		"this one held fewer, and leads first":  {happens: []func(m *mender){isShort, full, elects("S", "a", (*Watch).consumerElected), alike}, kept: true},
+		"this one held fewer":                   {happens: []func(m *mender){isShort, full, elects("S", "b", (*Watch).consumerElected), alike, soon}},
+		"the other one starts anew first":       {happens: []func(m *mender){differ, startsAs("b", run{server: "b2", after: "b1"}), alike}, kept: true},
+		"this one stops first":                  {happens: []func(m *mender){differ, soon}, stops: true, kept: true},
+		"alike, and this one stops":             {happens: []func(m *mender){differ, alike}, stops: true},
 	} {
 		for kind, is := range kindsOfStream {
 			m, own, _, msgs := wholeSince(t, is)
@@ -305,9 +313,11 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 	}
 }
 
-// OF TWO COPIES COUNTED BEHIND ONE ENTRY OF THEIR LOG none may hold fewer, but for what expired: each member drops that by its own clock.
+// OF TWO COPIES COUNTED BEHIND ONE ENTRY OF THEIR LOG none may hold fewer, but for what expired: each member drops that by its own clock. AND
+// BUT FOR THE FIRST LETTERS OF A MAILBOX, which a member may drop by itself once they were read, a moment before the others do.
 //
-// Mutation: compare them wherever they stood; call each that differs one that lacks something; or none of which messages expire.
+// Mutation: compare them wherever they stood; call each that differs one that lacks something, or none of which messages expire; or call
+// letters read that are gone from behind the first one, or from the end, or more than it begins later by.
 func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 	t.Parallel()
 	day := func(c *streamCopy) { c.keepsFor, c.firstAt, c.at = 24*time.Hour, noon.Add(-24*time.Hour), noon }
@@ -322,22 +332,33 @@ func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 	for name, c := range map[string]struct {
 		mine, theirs streamCopy
 		level, alike bool
+		read         bool // Whether they may differ by what was just read.
 	}{
-		"the same":                                     {at("a", 200, 1), at("b", 200, 1), true, true},
-		"one lacks ten":                                {at("a", 200, 1), at("b", 190, 1), true, false},
-		"it goes further":                              {at("a", 200, 1), at("b", 200, 1, func(c *streamCopy) { c.place.index++ }), false, false},
-		"nobody knows where they stood":                {at("a", 200, 1, func(c *streamCopy) { c.place = place{} }), at("b", 200, 1, func(c *streamCopy) { c.place = place{} }), false, false},
-		"ten expired there":                            {at("a", 200, 1, day), at("b", 190, 11, day), true, true},
-		"ten expired there, and it goes on":            {at("a", 200, 1, day), at("b", 190, 11, day, func(c *streamCopy) { c.place.index++ }), false, false},
-		"ten expired here":                             {at("a", 190, 11, day), at("b", 200, 1, day), true, true},
-		"ten expired there, and it lacks 9":            {at("a", 200, 1, day), at("b", 181, 11, day), true, false},
-		"ten expired here, and it lacks 9":             {at("a", 181, 11, day), at("b", 200, 1, day), true, false},
-		"nothing expires, and it begins later":         {at("a", 200, 1), at("b", 190, 11), true, false},
-		"a mailbox":                                    {at("a", 200, 1, read), at("b", 200, 1, read), true, true},
-		"a mailbox of which nobody knows who reads it": {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), false, false},
+		"the same":                                     {at("a", 200, 1), at("b", 200, 1), true, true, false},
+		"one lacks ten":                                {at("a", 200, 1), at("b", 190, 1), true, false, false},
+		"it goes further":                              {at("a", 200, 1), at("b", 200, 1, func(c *streamCopy) { c.place.index++ }), false, false, false},
+		"nobody knows where they stood":                {at("a", 200, 1, func(c *streamCopy) { c.place = place{} }), at("b", 200, 1, func(c *streamCopy) { c.place = place{} }), false, false, false},
+		"ten expired there":                            {at("a", 200, 1, day), at("b", 190, 11, day), true, true, false},
+		"ten expired there, and it goes on":            {at("a", 200, 1, day), at("b", 190, 11, day, func(c *streamCopy) { c.place.index++ }), false, false, false},
+		"ten expired here":                             {at("a", 190, 11, day), at("b", 200, 1, day), true, true, false},
+		"ten expired there, and it lacks 9":            {at("a", 200, 1, day), at("b", 181, 11, day), true, false, false},
+		"ten expired here, and it lacks 9":             {at("a", 181, 11, day), at("b", 200, 1, day), true, false, false},
+		"nothing expires, and it begins later":         {at("a", 200, 1), at("b", 190, 11), true, false, false},
+		"a mailbox":                                    {at("a", 200, 1, read), at("b", 200, 1, read), true, true, false},
+		"a mailbox of which nobody knows who reads it": {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), false, false, false},
+		"it read ten of a mailbox":                     {at("a", 200, 1, read), at("b", 190, 11, read), true, false, true},
+		"this one did":                                 {at("a", 190, 11, read), at("b", 200, 1, read), true, false, true},
+		"it read ten, and three were gone before":      {at("a", 197, 1, read), at("b", 190, 11, read), true, false, true},
+		"it read all":                                  {at("a", 200, 1, read), at("b", 0, 201, read), true, false, true},
+		"it read ten, and lacks one more":              {at("a", 200, 1, read), at("b", 189, 11, read), true, false, false},
+		"this one did, and lacks one more":             {at("a", 189, 11, read), at("b", 200, 1, read), true, false, false},
+		"it lacks one of a mailbox":                    {at("a", 200, 1, read), at("b", 199, 1, read), true, false, false},
+		"this one read one, and it lacks one":          {at("a", 199, 2, read), at("b", 199, 1, read), true, false, false},
+		"it read ten, and lacks the last one":          {at("a", 200, 1, read), at("b", 190, 11, read, func(c *streamCopy) { c.last-- }), true, false, false},
+		"it read ten, and goes on":                     {at("a", 200, 1, read), at("b", 190, 11, read, func(c *streamCopy) { c.place.index++ }), false, false, false},
 	} {
-		if level := c.mine.level(c.theirs); level != c.level || c.mine.alike(c.theirs) != c.alike {
-			t.Errorf("%s: level %t, alike %t, want %t and %t", name, level, c.mine.alike(c.theirs), c.level, c.alike)
+		if level, alike, read := c.mine.level(c.theirs), c.mine.alike(c.theirs), c.mine.readApart(c.theirs); level != c.level || alike != c.alike || read != c.read {
+			t.Errorf("%s: level %t, alike %t, by what was read %t, want %t, %t and %t", name, level, alike, read, c.level, c.alike, c.read)
 		}
 	}
 }
@@ -364,7 +385,7 @@ func TestAlikeAfterAllEndsWhatOneLookSaid(t *testing.T) {
 				if kind == "a mailbox" && !mine {
 					r.weighed(b, copyLacking, lack{Missing: 10})
 				}
-				r.levels(b, true, noon.Add(relookEvery+time.Second))
+				r.levels(b, true, false, noon.Add(relookEvery+time.Second))
 				_, short := r.differs[b]
 				if got, want := short || r.told(b) == copyLacking, kind == "a mailbox" || crashed && !mine; got != want {
 					t.Errorf("%s, this one's is short %t, the other one crashed %t: it is short still %t, want %t", kind, mine, crashed, got, want)
@@ -423,7 +444,7 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())
-			r.levels(b, true, time.Now())
+			r.levels(b, true, false, time.Now())
 		}, want: Ended{Clean: true, Run: "a1"}},
 	} {
 		storeDir, mine := t.TempDir(), mail("a", 990)

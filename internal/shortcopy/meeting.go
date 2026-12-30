@@ -84,6 +84,17 @@ func (c streamCopy) alike(other streamCopy) bool {
 	return c.meets(other) || c.level(other) && !c.dropsOnAcks && c.keepsFor > 0 && judge(c, other).whole() && judge(other, c).whole()
 }
 
+// readApart is whether two level copies of a mailbox may differ by what was just read alone. A MEMBER THAT DOESN'T LEAD THE MAILBOX
+// drops a read letter by itself where it is the first one, and any other by the log (stream.ackMsg of nats-server 2.15.4). So both
+// end with the same letter, and the one with fewer lacks no more than it begins later by. Any other difference is a loss.
+func (c streamCopy) readApart(other streamCopy) bool {
+	fewer, more := c, other
+	if other.msgs < c.msgs {
+		fewer, more = other, c
+	}
+	return c.level(other) && c.dropsOnAcks && fewer.last == more.last && fewer.msgs < more.msgs && more.first+more.msgs-fewer.msgs <= fewer.first
+}
+
 // doubt is how little member's copy of stream may be trusted to be whole: not at all where it was found short, and less
 // than any other where it came back from a crash and wasn't proven whole beside another one yet.
 type doubt int

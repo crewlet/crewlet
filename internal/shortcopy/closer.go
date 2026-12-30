@@ -351,7 +351,8 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			r.counted[member][stream] = c
 		}
 		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
-			r.levels(pair{stream, member}, was.alike(c) || is.alike(c), now)
+			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
+			r.levels(pair{stream, member}, was.alike(c) || is.alike(c), !lacks(was) && !lacks(is), now)
 		}
 		if other, mine := r.open(stream, member, now); other {
 			looked[stream] = c

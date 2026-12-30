@@ -367,9 +367,9 @@ type parting struct {
 	apart  int
 }
 
-// readsApart is how often a mailbox's copies differ behind one entry before one of them lacks letters. WHAT WAS READ GOES BY THE LOGS OF
-// ITS READERS, not by the mailbox's, so one member may still have a letter there: measured on whole copies at 33 letters a second, at 19
-// of 289 such counts, by one letter or two. Three in a row, a quarter of a second apart, are one in three thousand.
+// readsApart is how often in a row, a quarter of a second apart, two copies of a mailbox differ as by what was just read before one of
+// them lacks letters ([streamCopy.readApart]). Measured on whole copies at 33 letters a second: at 19 of 289 such counts, by one letter
+// or two. A LOST FIRST BLOCK LOOKS THE SAME, and it stays, so the third count finds it.
 const readsApart = 3
 
 // parts notes that p's copy and this member's differ, and that member holds fewer. THAT SAYS NOTHING YET while the stream is written or
@@ -392,14 +392,15 @@ func (r *record) strays(p pair) {
 	delete(r.parted, p)
 }
 
-// levels ends it where the two were counted behind one entry, of a mailbox where they were alike or differed [readsApart] times. WHAT
-// ONE LOOK SAID OF ANY OTHER STREAM goes with it, which says short at once where a mailbox's has to stand ([record.fullest]).
-func (r *record) levels(p pair, alike bool, now time.Time) {
+// levels ends it where the two were counted behind one entry: they are alike, or one lacks something, which is known at once unless it
+// may have been read ([readsApart]). WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a
+// mailbox's has to stand ([record.fullest]).
+func (r *record) levels(p pair, alike, read bool, now time.Time) {
 	d, open := r.parted[p]
 	switch d.apart++; {
 	case !open:
 		return
-	case d.server != r.said[p.member].server, !alike && (!r.mailbox(p) || d.apart == readsApart):
+	case d.server != r.said[p.member].server, !alike && (!read || d.apart == readsApart):
 		r.strays(p)
 		return
 	case !alike:
