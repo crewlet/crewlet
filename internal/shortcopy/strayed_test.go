@@ -191,6 +191,26 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 		r.before = r.own
 		r.look(r.own, copies(with(r.said[p.member].copies["S"], func(c *streamCopy) { c.msgs -= 10 }), p == b), at)
 	}
+	// Looks at so many minutes find the copy of short to hold ten fewer than the other of the two, or neither to.
+	finds := func(m *mender, short peerID, minutes ...float64) {
+		r := m.w.record
+		for _, after := range minutes {
+			now := at.Add(time.Duration(after * float64(lookEvery)))
+			lacks := func(is bool) func(c *streamCopy) {
+				return func(c *streamCopy) {
+					if is {
+						c.msgs -= 10
+					}
+				}
+			}
+			whole := r.own
+			own := map[string]streamCopy{"S": with(whole["S"], lacks(short == r.self))}
+			r.before = own
+			r.look(own, copies(with(r.said[idOf("b")].copies["S"], lacks(short == idOf("b"))), true), now)
+			m.w.marks(now)
+			r.own = whole
+		}
+	}
 	for name, is := range map[string]struct {
 		happens func(m *mender)
 		shown   bool
@@ -212,8 +232,36 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 				m.w.record.levels(b, false, true, at.Add(time.Duration(i+1)*closeEvery))
 			}
 		}},
-		"it is found short, and that stands": {shown: true, happens: func(m *mender) {
-			m.w.record.weighed(b, copyLacking, lack{Missing: 10})
+		"it holds fewer for a minute, and each look is given up": {shown: true, happens: func(m *mender) {
+			finds(m, idOf("b"), 0, 1, 2)
+		}},
+		"so does this member's, as a person is told": {shown: true, happens: func(m *mender) {
+			for i := range int(lookEvery/relookEvery) + 1 {
+				finds(m, m.w.record.self, float64(i)*relookEvery.Minutes())
+			}
+		}},
+		"both are alike in between": {happens: func(m *mender) {
+			finds(m, idOf("b"), 0)
+			finds(m, "", 0.5)
+			finds(m, idOf("b"), 1, 1.5)
+		}},
+		"this member's holds fewer in between": {happens: func(m *mender) {
+			finds(m, idOf("b"), 0)
+			finds(m, m.w.record.self, 0.5)
+			finds(m, idOf("b"), 1, 1.5)
+		}},
+		"they are counted alike behind one entry in between": {happens: func(m *mender) {
+			finds(m, idOf("b"), 0)
+			m.w.record.levels(b, true, true, at.Add(closeEvery))
+			finds(m, idOf("b"), 1, 1.5)
+		}},
+		"no look found it in between": {happens: func(m *mender) {
+			finds(m, idOf("b"), 0, 3, 3.5)
+		}},
+		"it started anew in between": {starts: true, happens: func(m *mender) {
+			finds(m, idOf("b"), 0)
+			m.w.record.startedAnew(idOf("b"))
+			finds(m, idOf("b"), 1, 1.5)
 		}},
 		"the one that held fewer began to lead": {happens: func(m *mender) {
 			differ(m, c)
@@ -253,7 +301,13 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 				}
 				alikeAgain(m, "b")
 				alikeAgain(m, "c")
-				looks(t, m, own, nil, noon.Add(2*lookEvery), noon.Add(3*lookEvery))                  // b leads as it did.
+				// All are proven whole, and b leads as it did.
+				clear(m.w.record.differs)
+				clear(m.w.record.mending)
+				for _, p := range []pair{b, c} {
+					m.w.record.weighed(p, copyWhole, lack{})
+				}
+				looks(t, m, own, nil, noon.Add(5*lookEvery), noon.Add(6*lookEvery))
 				if of, _ := m.w.wholes.sets.Of("S"); of.At.Before(noon.Add(lookEvery)) || of.Short { //fixedwait:stated the looks' own times
 					t.Fatalf("premise, %s, %s: two whole looks leave the set %+v", kind, name, of)
 				}
