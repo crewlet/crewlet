@@ -12,6 +12,8 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 
 **A meet is about one session's work**: the caller's own, unless the call names a session of the colleague's. An agent that needs a colleague on the colleague's work rather than its own (how they built something, why they left something out) lists that colleague's sessions, at work and ended ([`list_runs`](code-sandbox.md#a-seats-runs-see-each-other) with their `handle`), judges which one the meet is about, and names it by its `turn_id`. Crewlet lists them and suggests none.
 
+**Agents on one goal know of each other.** A run is told which colleagues are at work on other items under its top-level work item, and on which part each is ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)), so an agent whose decision bears on a colleague's part knows whom to call.
+
 **The call answers for each colleague, by that work:**
 
 - a run of theirs is at work in it: it joins in that run, which takes no slot and goes on after the meet, whomever it works for and with its own permissions, and reads the message as a note at its next step. Where either run works for an [outsider who wrote an email](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for), it joins only if both work for the same one, and where the work of one [came with an outsider's words](email.md#whose-words-came-with-the-work), only if the other's came with the same. A run that cannot take a message now leaves the colleague busy on that work;

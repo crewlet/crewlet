@@ -94,11 +94,12 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		{Path: cm + "build.md", Content: "make build\n"},
 		{Path: cm + "gone.md", Content: "to be deleted\n"},
 	}}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	cleared, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared)
+	digest, err := r.restoreMemory(ctx, box, paths, req, cleared)
 	if err != nil || digest == "" {
 		t.Fatalf("restoreMemory = %q, %v", digest, err)
 	}
@@ -178,12 +179,13 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		{Path: cm + "delivered.md", Content: "the seat's copy\n"},
 		{Path: cm + "own.md", Content: "the seat's own\n"},
 	}}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	cleared, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
-	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, req, cleared); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {

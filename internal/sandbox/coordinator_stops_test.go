@@ -2020,13 +2020,6 @@ func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUI
 	return s.inner.JoinMeet(ctx, turnID, id)
 }
 
-func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error) {
-	if s.called("ListActiveOn") {
-		return nil, errRefusedCall
-	}
-	return s.inner.ListActiveOn(ctx, on)
-}
-
 func (s *refusingStore) TakeNotes(ctx context.Context, turnID string, take NoteTake) ([]RunNote, error) {
 	if s.called("TakeNotes") {
 		return nil, errRefusedCall

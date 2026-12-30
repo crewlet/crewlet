@@ -728,6 +728,7 @@ func taskReads() map[string]indexedRead {
 		"a key a search names":       seek(keys, keyedItemsStatement, "ENG-1", "ENG-1"),
 		"an activity page's keys":    seek(key, taskKeysStatement(3), task, other, "t-00003"),
 		"the tasks of runs":          seek(key, turnPlacesStatement(3), "r-1", "r-2", "r-3"),
+		"the tasks in one's tree":    seek(key, sameTreeStatement(3), task, other, "t-00003"),
 		// THE TASKS AN INBOX PAGE IS ABOUT, its ids one JSON array: read
 		// `SELECT value FROM json_each(?)`, the ids are no key to seek and
 		// every task is read.

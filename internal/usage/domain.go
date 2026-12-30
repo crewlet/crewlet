@@ -14,8 +14,9 @@ import (
 //
 // THE FRAMEWORK'S ONE COMPACTED DOMAIN: a keyed table rather than a log, so no
 // arbitration, no operation ledger, no identity claim, no seat gating and no
-// generation record ([GenerationRecord]). EVERY DATA NODE is a writer, of its
-// own days only, which is what the node in the subject buys — and a node
+// generation record ([GenerationRecord]). EVERY DATA NODE is a writer. It
+// derives its own days alone, which is what the node in the subject buys, and
+// puts back any node's that the log lost (putback.go). A node
 // without `data` is no writer at all, since its spend is counted in its custody
 // keeper's day (see the package doc).
 type Domain struct{}

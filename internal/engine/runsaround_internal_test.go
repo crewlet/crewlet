@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,7 +137,7 @@ func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	r.launch(t, "run-b", "ana", "claude-code", "add the logout button\nand its tests", "ENG-1")
 	r.launch(t, "run-c", "bob", "claude-code", "bob's login plan", "ENG-2")
 	r.launchOn(t, "run-q", "qa", "bob", "ENG-1", "")
-	around, err := r.desk.Around(ctx, "run-a")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,13 +260,23 @@ func (s edited) Get(ctx context.Context, turnID string) (sandbox.PendingRun, boo
 
 func (s edited) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
 	runs, err := s.PendingStore.ListActiveForSeat(ctx, handle)
+	return s.kept(runs), err
+}
+
+func (s edited) ListActive(ctx context.Context) ([]sandbox.PendingRun, error) {
+	runs, err := s.PendingStore.ListActive(ctx)
+	return s.kept(runs), err
+}
+
+// kept is runs as the case's edits leave them.
+func (s edited) kept(runs []sandbox.PendingRun) []sandbox.PendingRun {
 	var out []sandbox.PendingRun
 	for _, run := range runs {
 		if run, kept := s.apply(run); kept {
 			out = append(out, run)
 		}
 	}
-	return out, err
+	return out
 }
 
 func newWaitsRig(t *testing.T) *waitsRig {
@@ -572,7 +584,7 @@ func TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate(t *testing.T) {
 	r.launchOn(t, "run-thread", "pm", "ana", "", "chatlet:c1")
 	r.launchOn(t, "run-linked", "ops", "bob", "ENG-2", "")
 	r.launchOn(t, "run-far", "qa", "ana", "ENG-9", "chatlet:c9")
-	around, err := r.desk.Around(ctx, "run-a")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,6 +608,136 @@ func TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate(t *testing.T) {
 	if brief := prompts.RunsAround(around, provenance.NewBoundary(), prompts.RunsMeet{}); !strings.Contains(brief,
 		"turn `run-item` (seat qa), running, on the same work item as yours") {
 		t.Errorf("the brief does not relate another seat's run:\n%s", brief)
+	}
+}
+
+// A RUN IS SHOWN WHO WORKS ON ANOTHER PART OF ITS GOAL, after the runs on its own work: the
+// runs of other seats on items under the same top-level one, each by which part it is on, its
+// title told where the turn may read the tracker for whom it works for (ADR-0109). The tracker
+// is asked once, about the items being worked on alone; a failed read tells of no such run and
+// costs the listing nothing else. A run shown so can be waited for.
+//
+// Mutations, each red: call one linked to the caller's item a part of its goal; show a run on
+// other work; tell a title whatever the turn may read; or fail the listing with the read.
+func TestARunIsShownWhoWorksOnAnotherPartOfItsGoal(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, turn := sessionsRig(t)
+	r.desk.links = func(context.Context, types.WorkItem) []string { return []string{taskItem("2").Ref()} }
+	var asked []worklet.SameTreeQuery
+	var fails error
+	r.desk.tree = func(_ context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		asked = append(asked, q)
+		return map[string]worklet.TreeTask{"2": {Title: "read the file"}, "5": {Title: "write the parser"}}, fails
+	}
+	r.launchOn(t, "run-part", "qa", "cto", "5", "")
+	r.launchOn(t, "run-bobs", "cto", "bob", "5", "")
+	r.launchOn(t, "run-linked", "qa", "bob", "2", "")
+	r.launchOn(t, "run-far", "qa", "cto", "9", "")
+	r.launchOn(t, "run-own", "swe", "cto", "5", "")
+	type line struct {
+		turn, title string
+		relation    prompts.RunRelation
+	}
+	const linked, part = prompts.RelationLinkedItem, prompts.RelationSameTopLevelItem
+	for name, tc := range map[string]struct {
+		grants []iam.Grant
+		fails  error
+		want   []line
+	}{
+		"work read through Worklet": {grants: []iam.Grant{iam.GrantWorklet}, want: []line{{"run-own", "", ""},
+			{"run-linked", "read the file", linked}, {"run-part", "write the parser", part},
+			{"run-bobs", "write the parser", part}}},
+		"work with no task tracking": {grants: []iam.Grant{iam.GrantDoclet}, want: []line{{"run-own", "", ""},
+			{"run-linked", "", linked}, {"run-part", "", part}, {"run-bobs", "", part}}},
+		"a tracker that cannot say": {grants: []iam.Grant{iam.GrantWorklet}, fails: errors.New("no node answers"),
+			want: []line{{"run-own", "", ""}, {"run-linked", "", linked}}},
+	} {
+		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto", Grants: &tc.grants}
+		asked, fails = nil, tc.fails
+		around, err := r.desk.Around(ctx, turn)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []line
+		for _, run := range around {
+			got = append(got, line{run.Turn, run.ItemTitle, run.Relation})
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the run is shown %+v, want %+v", name, got, tc.want)
+		}
+		if want := []worklet.SameTreeQuery{{Of: "1", Among: []string{"5", "2", "9"}, Fresh: statelog.Freshness{
+			Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}}}; !reflect.DeepEqual(asked, want) {
+			t.Errorf("%s: the tracker is asked %+v, want %+v", name, asked, want)
+		}
+	}
+	fails = nil
+	job := sandboxtest.JobOf(t, r.store, "run-a")
+	if err := r.desk.Wait(ctx, "run-a", job, "run-part", "its parser first", ""); err != nil {
+		t.Errorf("a run on another part of the goal could not be waited for: %v", err)
+	}
+}
+
+// listings is a store counting the listings of its runs.
+type listings struct {
+	sandbox.PendingStore
+	made atomic.Int32
+}
+
+func (l *listings) ListActive(ctx context.Context) ([]sandbox.PendingRun, error) {
+	l.made.Add(1)
+	return l.PendingStore.ListActive(ctx)
+}
+
+func (l *listings) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+	l.made.Add(1)
+	return l.PendingStore.ListActiveForSeat(ctx, handle)
+}
+
+// THE RUNS AROUND A RUN ARE ONE BOUNDED LISTING: every other run of its seat, then at most
+// [sandbox.MaxRunsAround] of other seats', those on its work before those on other parts of
+// its goal however long each has been at it, and all of them off one listing of the runs.
+//
+// Mutations, each red: bound the others by age alone; bound the seat's own; or list the runs
+// a second time.
+func TestTheRunsAroundARunAreOneBoundedListing(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	store := &listings{PendingStore: r.store}
+	r.e.sandbox.Store(&sandboxRuntime{pending: store, coordinator: r.e.sandbox.Load().coordinator})
+	r.desk.tree = func(context.Context, worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+		return map[string]worklet.TreeTask{"5": {Title: "write the parser"}}, nil
+	}
+	var want []string
+	launch := func(name, seat, item string, n, shown int) {
+		for i := range n {
+			turn := fmt.Sprintf("%s-%d", name, i)
+			r.launchOn(t, turn, seat, "ana", item, "")
+			if i < shown {
+				want = append(want, turn)
+			}
+		}
+	}
+	r.launchOn(t, "run-a", "swe", "ana", "1", "")
+	launch("own", "swe", "7", sandbox.MaxRunsAround+1, sandbox.MaxRunsAround+1)
+	launch("part", "qa", "5", sandbox.MaxRunsAround, 0)
+	launch("near", "qa", "1", 3, 3)
+	for i := range sandbox.MaxRunsAround - 3 {
+		want = append(want, fmt.Sprintf("part-%d", i))
+	}
+	around, err := r.desk.Around(t.Context(), &turnctx.Turn{RunID: "run-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, run := range around {
+		got = append(got, run.Turn)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the runs around run-a are %v, want %v", got, want)
+	}
+	if made := store.made.Load(); made != 1 {
+		t.Errorf("the runs were listed %d times, want once", made)
 	}
 }
 
@@ -646,7 +788,7 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 		"run-thread": {"run-ticket": prompts.RelationOnWhatYouWrote, "run-reply": prompts.RelationOnWhatYouWrote},
 		"run-other":  {},
 	} {
-		around, err := r.desk.Around(ctx, caller)
+		around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: caller})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -667,7 +809,7 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 	if !strings.Contains(got.Output, `"`+string(prompts.RelationOnWhatYouWrote)+`"`) {
 		t.Errorf("list_runs does not relate the woken runs to the thread's:\n%s", got.Output)
 	}
-	around, err := r.desk.Around(ctx, "run-ticket")
+	around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-ticket"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -923,7 +1065,7 @@ func TestAStoppedRunIsInFlightUntilItsEndIsSaid(t *testing.T) {
 	}
 	shown := func(when, stage string, ended int) {
 		t.Helper()
-		around, err := r.desk.Around(ctx, "run-a")
+		around, err := r.desk.Around(ctx, &turnctx.Turn{RunID: "run-a"})
 		if err != nil {
 			t.Fatal(err)
 		}

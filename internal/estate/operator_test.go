@@ -132,6 +132,14 @@ func (deskBoard) TurnPlaces(_ context.Context, runs []string,
 	return out, nil
 }
 
+func (deskBoard) SameTree(_ context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+	out := map[string]worklet.TreeTask{}
+	for _, id := range q.Among {
+		out[id] = worklet.TreeTask{Title: id + " under " + q.Of + " at " + string(q.Fresh.Level)}
+	}
+	return out, nil
+}
+
 func (deskBoard) Inbox(_ context.Context, q worklet.InboxQuery, _ time.Time) (worklet.InboxAnswer, error) {
 	return worklet.InboxAnswer{Unread: len(q.Reasons)}, nil
 }
@@ -358,6 +366,11 @@ func TestEveryOperatorOperationCrossesWhole(t *testing.T) {
 	if places, err := work.TurnPlaces(ctx, []string{"r-1", "r-2"}, statelog.Freshness{}); err != nil ||
 		places["r-2"].TaskID != "t-r-2" || places["r-2"].Ordinal != 2 {
 		t.Errorf("turn places = (%+v, %v), want both runs placed", places, err)
+	}
+	if tree, err := work.SameTree(ctx, worklet.SameTreeQuery{Of: "t-1", Among: []string{"t-2", "t-3"},
+		Fresh: statelog.Freshness{Level: statelog.ReadStale}}); err != nil || len(tree) != 2 ||
+		tree["t-3"].Title != "t-3 under t-1 at "+string(statelog.ReadStale) {
+		t.Errorf("tree = (%+v, %v), want both tasks under t-1", tree, err)
 	}
 	if answer, err := work.Inbox(ctx, worklet.InboxQuery{Reasons: []worklet.Reason{"mention", "asked"}},
 		now); err != nil || answer.Unread != 2 {

@@ -243,6 +243,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Config":
+		h := harnessOf(id)
+		h.LeftOut.Name(executorkeep.FileChange{Path: ".claude/hooks/" + id + ".bin",
+			Kind: executorkeep.FileConfig}.Left(executorkeep.LeftNotText, 0))
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.AsOf":
 		h := harnessOf(id)
 		h.AsOf = suiteStamped
@@ -291,6 +297,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id), wide
+	case "HarnessFiles.Put.Kind config":
+		h := harnessOf(id)
+		h.Put[0].Kind = executorkeep.FileConfig
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Unmerged.Kind config":
+		h, left := harnessOf(id), "echo "+id
+		h.Unmerged = []executordomain.HarnessUnmerged{{Path: "hooks/" + id + ".sh", Kind: executorkeep.FileConfig,
+			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left, Turn: h.Turn.Turn}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)

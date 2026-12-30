@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // A colleague's sessions, as `list_runs` shows a run them so that it can tell which one a
@@ -61,7 +62,14 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	if err != nil {
 		return fail(err)
 	}
-	on, items := d.workOf(ctx, caller), d.itemsFor(ctx, turn)
+	var refs []string
+	for _, run := range runs {
+		refs = append(refs, refOf(run))
+	}
+	for _, s := range ended {
+		refs = append(refs, s.WorkItem)
+	}
+	on, tree, items := d.workOf(ctx, caller), d.treeOf(ctx, caller.WorkItem, refs), d.itemsFor(ctx, turn)
 	sight := d.engine.meetSight(ctx, seat, sandbox.CarrierOf(caller))
 	slices.SortFunc(runs, func(a, b sandbox.PendingRun) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
@@ -75,7 +83,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 			continue
 		}
 		line := d.aroundOf(caller, run)
-		line.Relation = relationIn(caller, run, on)
+		line.Relation = relationIn(caller, run, on, tree)
 		if run.WorkItem != nil {
 			_, line.ItemTitle = items(run.WorkItem.Ref())
 		}
@@ -95,7 +103,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 			continue
 		}
 		line.Relation = relationIn(caller, sandbox.PendingRun{AgentHandle: s.Handle, TurnID: s.Turn,
-			ConversationKey: s.ConversationKey, WorkItem: item}, on)
+			ConversationKey: s.ConversationKey, WorkItem: item}, on, tree)
 		line.ItemTitle = title
 		out, shown = append(out, line), shown+1
 	}
@@ -148,7 +156,7 @@ func endedAround(caller sandbox.PendingRun, s executordomain.Session, item *type
 // itemsFor answers the item a reference names, nil for none, and its title where turn may
 // read the tracker for whom it works for ([Engine.turnMay]), each read once.
 func (d *runsDesk) itemsFor(ctx context.Context, turn *turnctx.Turn) func(ref string) (*types.WorkItem, string) {
-	reads := d.engine.turnMay(ctx, turn, authz.ActionWorkRead, authz.Object{Kind: authz.KindTask, Unresolved: true})
+	reads := d.readsWork(ctx, turn)
 	find := d.item
 	if find == nil {
 		find = d.engine.itemOfRef
@@ -171,11 +179,22 @@ func (d *runsDesk) itemsFor(ctx context.Context, turn *turnctx.Turn) func(ref st
 	}
 }
 
+// readsWork reports whether turn may read the tracker for whom it works for, so that a
+// run's item is shown to it by its title ([Engine.turnMay]).
+func (d *runsDesk) readsWork(ctx context.Context, turn *turnctx.Turn) bool {
+	return d.engine.turnMay(ctx, turn, authz.ActionWorkRead, authz.Object{Kind: authz.KindTask, Unresolved: true})
+}
+
 // relationIn is how run, a colleague's in flight or ended, bears on caller's work, which on
-// names ([relationOf]), "" where it does not.
-func relationIn(caller, run sandbox.PendingRun, on sandbox.RunsOn) prompts.RunRelation {
-	if !on.Works(run) && !on.WrittenBy(run) {
-		return ""
+// names ([relationOf]) beside the items under its top-level one, tree; "" where it does not.
+func relationIn(caller, run sandbox.PendingRun, on sandbox.RunsOn,
+	tree map[string]worklet.TreeTask) prompts.RunRelation {
+
+	if on.Finds(run) {
+		return relationOf(caller, run, on)
 	}
-	return relationOf(caller, run, on)
+	if _, under := tree[refOf(run)]; under {
+		return prompts.RelationSameTopLevelItem
+	}
+	return ""
 }

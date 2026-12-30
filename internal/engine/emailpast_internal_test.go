@@ -275,7 +275,7 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 
 	launch("reading", "chat:b", nil, hersThread)
 	launch("answering", hersThread, asOutsider(hersThread), "")
-	around, err := r.desk.Around(t.Context(), "own")
+	around, err := r.desk.Around(t.Context(), &turnctx.Turn{RunID: "own"})
 	if err != nil {
 		t.Fatal(err)
 	}

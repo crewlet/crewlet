@@ -26,6 +26,8 @@ func setEveryField(t *testing.T, v reflect.Value) {
 		t.Fatalf("a payload holds a %s no test can set: build it by hand here", v.Type())
 	case v.Type() == reflect.TypeFor[time.Time]():
 		v.Set(reflect.ValueOf(monday))
+	case v.Type() == reflect.TypeFor[executorkeep.FileKind]():
+		v.SetString(string(executorkeep.FileConfig)) // the one kind with a field's row of its own
 	case v.Kind() == reflect.String:
 		v.SetString("x")
 	case v.Kind() == reflect.Bool:

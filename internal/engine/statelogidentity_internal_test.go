@@ -408,7 +408,7 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 	// AN EXPECTATION OF ZERO, WITH NOTHING ESTABLISHED BEFORE IT: the verdict
 	// is cleared as a reading at the checkpoint would, so only the zero
 	// fence's own read of the log, within the call, can refuse this write.
-	running.runner.ObserveEnd(statelog.Stance{}, ahead)
+	running.runner.ObserveEnd(running.runner.Stance(), ahead)
 	if err := running.runner.StreamIdentity(); err != nil {
 		t.Fatalf("the verdict did not clear for the zero case: %v", err)
 	}

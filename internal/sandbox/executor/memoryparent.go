@@ -61,7 +61,8 @@ func (row memoryStore) recorded(rec memoryLaunch) memoryStore {
 
 // scopeParents is the directory each of row's scopes, stored, stands in, in a box
 // whose placed scopes places names; for a keyed one places names none for, the
-// directory above the one its keys lie in.
+// directory above the one its keys lie in; and for one around others itself, which
+// no launch removes or makes.
 func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[string]string {
 	parents := map[string]string{}
 	for _, s := range row.Scopes {
@@ -72,16 +73,34 @@ func (row memoryStore) scopeParents(paths Paths, places map[string]string) map[s
 		if !ok {
 			dir = s.at()
 		}
-		parents[s.stored()] = path.Dir(path.Join(row.Root(paths), dir))
+		at := path.Join(row.Root(paths), dir)
+		if s.Around == nil {
+			at = path.Dir(at)
+		}
+		parents[s.stored()] = at
 	}
 	return parents
 }
 
+// scopeSides is the [homeSide] of the directory each of row's scopes, stored, stands in
+// ([memoryStore.scopeParents]); one around others that is a link is [homeLinked], whoever
+// made it and wherever it leads: its harness's sign-in and sessions are behind it.
+func (row memoryStore) scopeSides(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	places map[string]string) (map[string]homeSide, error) {
+	var stay []string
+	for _, s := range row.Scopes {
+		if s.Around != nil {
+			stay = append(stay, s.stored())
+		}
+	}
+	return homeSides(ctx, box, paths.Home, row.scopeParents(paths, places), stay...)
+}
+
 // scopesOutside is which of row's scopes, stored, stand in a directory not known
-// to lie in the box's home ([homeSides]): for a launch, nothing it may empty.
+// to lie in the box's home ([memoryStore.scopeSides]): for a launch, nothing it may empty.
 func (row memoryStore) scopesOutside(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string) (map[string]bool, error) {
-	sides, err := homeSides(ctx, box, paths.Home, row.scopeParents(paths, places))
+	sides, err := row.scopeSides(ctx, box, paths, places)
 	return notInside(sides), err
 }
 
@@ -95,14 +114,15 @@ func notInside(sides map[string]homeSide) map[string]bool {
 }
 
 // scopesElsewhere is which of row's scopes, stored, stand in a directory that
-// really lies outside the box's home: for a take, whose listing itself names one
-// a link that leads nowhere hides ([executorkeep.LeftUnlisted]).
+// really lies outside the box's home, or are a folder around others that is a link:
+// for a take, whose listing itself names one a link that leads nowhere hides
+// ([executorkeep.LeftUnlisted]).
 func (row memoryStore) scopesElsewhere(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	places map[string]string) (map[string]bool, error) {
-	sides, err := homeSides(ctx, box, paths.Home, row.scopeParents(paths, places))
+	sides, err := row.scopeSides(ctx, box, paths, places)
 	outside := map[string]bool{}
 	for stored, side := range sides {
-		if side == homeOutside {
+		if side == homeOutside || side == homeLinked {
 			outside[stored] = true
 		}
 	}

@@ -1099,12 +1099,22 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 		return &zero, nil, nil
 	}
 	// A RECORD THE SNAPSHOT'S CHECKPOINT ALREADY COVERS is the expectation,
-	// not a position to wait for. Only a RESTORED log's reanchor reaches
-	// this ([ReanchorRestored]): its checkpoint sits at the log's end with
-	// every anchor in the generation before, so waiting returns at once and
-	// every write ran out of rounds as a conflict nobody caused. At the
+	// not a position to wait for. Where a domain claims identity this is met
+	// only after a reanchor: the checkpoint is in the new generation with
+	// every anchor in the one before, so waiting returns at once and every
+	// write ran out of rounds as a conflict nobody caused. At the
 	// snapshot's checkpoint, as the zero fence is.
+	//
+	// FENCED LIKE ZERO: on a restored log written past these rows it is
+	// another node's record there, which nobody here ever read, and the write
+	// would go over it. A domain that claims no identity comes here
+	// with every write, and joins another node's record itself.
 	if snap.Checkpoint.Generation == gen && seq <= snap.Checkpoint.Seq {
+		if p.domain.ClaimsIdentity() {
+			if err := p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
+				return nil, nil, err
+			}
+		}
 		return &seq, nil, nil
 	}
 	at := Position{Stream: p.stream, Generation: gen, Seq: seq}
@@ -1726,8 +1736,8 @@ func TruncatedReason(err error) Reason {
 	return ReasonFloorUnknown
 }
 
-// clearForZero is the fence on an expectation of zero ([Fence.ClearForZero])
-// at the decision's cursor ([Snap.Checkpoint]).
+// clearForZero is the fence on an expectation of zero, or of a record that the rows
+// should have read and never anchored ([Fence.ClearForZero]), at the decision's cursor ([Snap.Checkpoint]).
 //
 // A log rebuilt since the last heartbeat passes fence 0, and at zero that is
 // a lost update; the fence's own read hands the applier the stream's instant,
@@ -1772,10 +1782,16 @@ func (p *Publisher) checkIdentity(req Request) error {
 	if err == nil || p.leftBehind(req) {
 		return nil
 	}
+	first := ""
+	if req.NodeGate && (errors.Is(err, ErrLogDiverged) || errors.Is(err, ErrAheadOfLog)) {
+		// THE OTHER NODE'S REANCHOR IS HEARD OF BY THE NEXT HEARTBEAT, and re-anchoring here as well would be the wrong step.
+		first = ". Another node may have re-anchored this log meanwhile. Then this node takes evictions and readmissions again " +
+			"once it has heard of that, so try again in a minute first, and re-anchor here only if this answer stays"
+	}
 	return &Unavailable{
 		Reason: ReasonWrongStream,
 		Detail: fmt.Sprintf("%v. A write here would be arbitrated against a "+
-			"history it was not decided from, so %s was not published", err, req.Subject),
+			"history it was not decided from, so %s was not published%s", err, req.Subject, first),
 		OpID:  req.OpID,
 		Cause: err,
 	}

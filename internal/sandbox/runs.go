@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -343,33 +342,26 @@ func (c *Coordinator) ReadsNotes(harness string) bool {
 	return ok && reader.ReadsNotes()
 }
 
-// MaxRunsAround bounds the runs of other seats a run is shown on its work
-// ([PendingStore.ListActiveOn]): EIGHT, oldest first. A launch's brief lists
-// each whole on every launch, and eight other seats' runs on one item or
-// conversation is more than a team works one piece of work with; past it the
-// newest are the ones a run is not shown, said as the bound.
+// MaxRunsAround bounds the runs of other seats a run is shown: EIGHT, those on its work
+// first ([RunsOn.Finds]), then those on other parts of its goal, each oldest first. A
+// launch's brief lists each whole on every launch, and eight is more than a team works one
+// piece of work with; past it the farthest and newest are the ones a run is not shown.
 const MaxRunsAround = 8
 
 // RunsOn is the work other seats' runs are found on (ADR-0176's amendment): the
 // caller's work item by reference ([types.WorkItem.Ref]) and the items linked
-// to it, its conversation by its identity, the keys of what its calls created
-// or wrote, as its row holds them ([PendingRun.WroteKeys]), and the seat whose
-// runs are not wanted, the caller's own, which [PendingStore.ListActiveForSeat]
-// lists.
+// to it, its conversation by its identity, and the keys of what its calls created
+// or wrote, as its row holds them ([PendingRun.WroteKeys]).
 type RunsOn struct {
 	Item         string
 	Linked       []string
 	Conversation string
 	Wrote        []string
-	Except       string
 }
 
-// Finds reports whether run, of a seat other than the one excepted, is on the
-// work on names: at work on it ([RunsOn.Works]), or having written its item or
-// conversation.
-func (on RunsOn) Finds(run PendingRun) bool {
-	return run.AgentHandle != on.Except && slices.Contains(Active, run.Status) && (on.Works(run) || on.WrittenBy(run))
-}
+// Finds reports whether run is on the work on names: at work on it ([RunsOn.Works]), or
+// having written its item or conversation.
+func (on RunsOn) Finds(run PendingRun) bool { return on.Works(run) || on.WrittenBy(run) }
 
 // Works reports whether what run itself is on is the work on names: its item or one
 // linked to it, its conversation, or what its caller wrote. Never one that only wrote
@@ -491,29 +483,6 @@ func foldWrittenKeys(have []string, records []types.WrittenRecord) ([]string, bo
 		out = append(slices.Clip(out), key)
 	}
 	return out, len(out) != len(have)
-}
-
-// ListActiveOn returns the unfinished runs of other seats on the work on
-// names. See the contract on [PendingStore].
-//
-// ONE LISTING of the fleet's runs, the read [CoordStore.ListActive] makes,
-// never one per seat, nor a log read per run: what each run wrote is
-// matched off its row ([PendingRun.WroteKeys]).
-func (s *CoordStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error) {
-	if on.Item == "" && len(on.Linked) == 0 && on.Conversation == "" && len(on.Wrote) == 0 {
-		return nil, nil
-	}
-	runs, err := s.list(ctx, on.Finds)
-	if err != nil {
-		return nil, err
-	}
-	slices.SortFunc(runs, func(a, b PendingRun) int {
-		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.TurnID, b.TurnID)
-	})
-	return runs[:min(len(runs), MaxRunsAround)], nil
 }
 
 // CarrierOf is whom run works for as an ask carries it ([types.WorkingFor],
