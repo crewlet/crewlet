@@ -343,8 +343,8 @@ function linesOf(asks: ModuleAsks, title: string, elsewhere: readonly string[]):
       <>
         {asks.accounts_chosen && <p>The others work there with your company&apos;s account.</p>}
         <p>
-          It turns the account off or deletes it with the agent. Where you choose what the agent may
-          do there, it changes the account too.
+          It turns that access off, or takes it away with the agent. Where you choose what the agent
+          may do there, it changes that too.
         </p>
         {asks.permissions.length > 0 && <p>{chosen(asks)}</p>}
       </>,
@@ -356,7 +356,7 @@ function linesOf(asks: ModuleAsks, title: string, elsewhere: readonly string[]):
       <UsersGlyph size="sm" aria-hidden />,
       says("as_company"),
       <p>
-        An agent whose account you never chose moves to it from its own, which is turned off and
+        An agent whose access you never chose moves to it from its own, which is turned off and
         kept.
       </p>,
     );
@@ -539,7 +539,7 @@ function brief(asks: ModuleAsks): string {
     ...(asks.tools.length > 0 ? [plural(asks.tools.length, "tool")] : []),
     ...(asks.events.length > 0 ? [kinds(asks.events.length)] : []),
     ...(asks.spend ? ["spending"] : []),
-    ...(asks.accounts ? ["accounts for agents"] : []),
+    ...(asks.accounts ? ["access for agents"] : []),
     ...(asks.accounts_chosen && !asks.accounts ? ["your company's account for agents"] : []),
     ...(asks.secrets.length > 0 ? [plural(asks.secrets.length, "secret")] : []),
     ...(asks.hosts.length > 0 ? [plural(asks.hosts.length, "more address", "more addresses")] : []),

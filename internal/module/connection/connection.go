@@ -60,6 +60,19 @@ type Connection struct {
 
 	// family is each other connection that rests on the same one as this, and that one.
 	family func() ([]*Connection, error)
+
+	// LastNamed has what the vendor called the levels and scope entries of its agents
+	// last ([seataccess.NamedFrom]), for words about one that the module's file does not
+	// name. It is asked only for such a one. Nil, those words have its id.
+	LastNamed func() seataccess.Options
+}
+
+// lastNamed is [Connection.LastNamed], or no names.
+func (c *Connection) lastNamed() seataccess.Options {
+	if c.LastNamed == nil {
+		return seataccess.Options{}
+	}
+	return c.LastNamed()
 }
 
 // part is one agent's.

@@ -82,7 +82,7 @@ func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lan
 // ahead of the ones this build fixes.
 func OfferedWords(c *config.Company, kind integration.Kind, offer seataccess.Options) Words {
 	w := WordsOf(c, kind, offer.Lane)
-	w.Levels = append(slices.Clone(offer.Levels), w.Levels...)
+	w.Levels = slices.Concat(offer.Levels, offer.UnlistedLevels, w.Levels)
 	w.ScopeNames = maps.Clone(offer.ScopeNames)
 	if len(offer.Permissions) > 0 {
 		w.Permissions = offer.Permissions

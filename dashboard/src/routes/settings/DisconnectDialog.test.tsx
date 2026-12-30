@@ -147,12 +147,10 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
     />,
   );
 
-  expect(screen.getByText(/Acme CRM refused the key\. Enter a new one/)).toBeTruthy();
+  expect(screen.getByRole("alertdialog", { name: "Disconnect Acme CRM anyway" })).toBeTruthy();
   expect(screen.getByText("Disconnecting Acme CRM hasn’t finished yet")).toBeTruthy();
   expect(
-    screen.getByText(
-      /then disconnect again\. Disconnecting anyway leaves anything still there for you to remove\.$/,
-    ),
+    screen.getByText(/refused the key\. Enter a new one, then disconnect again\.$/),
   ).toBeTruthy();
 
   const force = screen.getByRole("button", { name: /anyway/i });
@@ -968,6 +966,106 @@ const asking = (known: Partial<Parameters<typeof DisconnectDialog>[0]>) => (
   />
 );
 const yes = () => screen.getByRole("button", { name: /^Disconnect$/ });
+
+/** What the question says, and what may be pressed in it. */
+const asked = () => {
+  const dialog = screen.getByRole("alertdialog");
+  const buttons = within(dialog)
+    .getAllByRole("button")
+    .map((b) => b.textContent)
+    .filter(Boolean);
+  return { text: dialog.textContent, buttons };
+};
+
+// NOTHING IS TAKEN AWAY AT THE APP ANY MORE, so the question to disconnect anyway says what stays
+// there and what a person does with it, and nothing of what the first one would have deleted.
+// Mutation: keep the first question's steps or its choice, or its button beside the other.
+test("disconnecting anyway says what stays, and takes one yes", () => {
+  render(
+    asking({
+      stuck: "Acme could not be reached: the connection failed.",
+      stuckOn: "vendor",
+      keys: true,
+      module: { address: false, events: true, agents: "made" },
+      accounts: {
+        made: true,
+        who: ["Ada (crewlet-ada)", "Ben"],
+        off: [{ who: ["Ada"], steps: "Delete its app." }],
+      },
+    }),
+  );
+  const { text, buttons } = asked();
+  expect(text).toContain(
+    "Agents stop working in Acme at once, and Crewlet takes nothing more away",
+  );
+  expect(text).toContain(
+    "The accounts Crewlet made for Ada (crewlet-ada) and Ben stay at Acme and may still be on. Delete each there.",
+  );
+  expect(text).toContain("The key you entered stays under Secrets and still works at Acme.");
+  expect(text).toContain("Acme may keep sending events until you remove Crewlet’s address there.");
+  expect(text).toContain("What agents wrote there stays.");
+  expect(text).not.toMatch(/Delete its app|is deleted|are deleted|turned off or deleted/);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(buttons).toEqual(["Try again", "Cancel", "Disconnect anyway"]);
+});
+
+// WHAT IS NOT THERE IS NOT SAID TO STAY, and accounts that could not be read are not said to be
+// gone. Mutation: say the one sentence of all of them.
+test.each<[string, Parameters<typeof asking>[0], RegExp, RegExp | null]>([
+  ["one account", { accounts: { made: true, who: ["Ada"] } }, /for Ada stays at Acme/, /for an/],
+  ["accounts not read", { accounts: { made: true } }, /for an agent stays at Acme/, null],
+  ["no account left", { accounts: { made: false, who: [] } }, /wrote there stays/, /Delete/],
+  [
+    "accounts that people gave",
+    { module: { address: false, agents: "gave" } },
+    /What each agent signs in with stays under Secrets .* Revoke it there: the account stays/,
+    /Crewlet made/,
+  ],
+])("disconnecting anyway with %s", (_what, known, said, not) => {
+  render(asking({ stuck: "It could not be reached.", stuckOn: "vendor", ...known }));
+  expect(asked().text).toMatch(said);
+  if (not) expect(asked().text).not.toMatch(not);
+  expect(asked().text).not.toMatch(/sending events|The key you entered/);
+});
+
+// ASKING THE FIRST WAY AGAIN KEEPS WHAT WAS CHOSEN: the engine takes the last ask for the whole of
+// it. Mutation: send the box as a new question has it, and the accounts are left there.
+test("trying again asks for the accounts to go where they were asked to", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(asking({ stuck: "It could not be reached.", stuckOn: "vendor", removing: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(sent.length).toBe(1));
+  expect(sent[0]!.body).toEqual({ remove_seats: true, force: false });
+});
+
+// A FIRST TRY THAT FAILED IS THE SAME QUESTION, in the same dialog, and trying again is the first
+// one once more. Mutation: leave the first question standing beside its failure.
+test("a request that fails turns into the question to disconnect anyway", async () => {
+  const sent: Sent[] = [];
+  let fails = true;
+  vi.stubGlobal("fetch", (_: unknown, init?: RequestInit) => {
+    sent.push({ method: "DELETE", path: "", body: JSON.parse(String(init?.body)) });
+    return Promise.resolve(
+      fails
+        ? engineJson({ error: "internal_error", detail: "It could not be written." }, 500)
+        : engineJson({ disconnecting: true, orphaned_secrets: ["ACME_KEY"] }, 202),
+    );
+  });
+  render(asking({ accounts: { made: true, who: ["Ada"], off: [] } }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  fireEvent.click(yes());
+  expect(await screen.findByRole("alertdialog", { name: "Disconnect Acme anyway" })).toBeTruthy();
+  expect(asked().text).toContain("It could not be written.");
+  expect(asked().text).toContain("The account Crewlet made for Ada stays at Acme");
+  fails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("dialog", { name: "Disconnecting Acme" })).toBeTruthy();
+  expect(sent.map((s) => s.body)).toEqual([
+    { remove_seats: true, force: false },
+    { remove_seats: true, force: false },
+  ]);
+});
 
 // PRESSED WHILE IT IS STILL BEING READ, the question was never asked whole: nobody
 // was offered to remove the accounts, and afterwards Crewlet can't. Mutation: leave

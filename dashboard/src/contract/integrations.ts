@@ -119,6 +119,8 @@ export interface ReconcileStatus {
    * the stored phase is still whatever the last reconcile concluded.
    */
   disconnecting?: boolean;
+  /** Whether that disconnect also removes the accounts Crewlet made there, as was chosen. */
+  remove_seats?: boolean;
   /** "" | engine | admin | operator — who has to act. */
   actor?: string;
   detail?: string;

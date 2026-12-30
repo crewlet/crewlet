@@ -376,7 +376,9 @@ export function storefrontAnswer(): AccessAnswer {
         scope_names: { "6763222842": "Field Notes", "1234567890": "Trail Maps" },
         scope_details: { "6763222842": "com.example.notes", "1234567890": "com.example.maps" },
         scope_groups: { "6763222842": "Example Apps", "1234567890": "Trail Co" },
-        scope_typed: "^[0-9]{1,20}$",
+        // As the engine writes `[0-9]{1,20}` for a browser (browserpatterns.json).
+        scope_typed: "(?:[0-9]){1,20}",
+        scope_format: "an app's Apple ID, which is digits alone",
       },
     ],
     seats: [

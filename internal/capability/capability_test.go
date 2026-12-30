@@ -102,6 +102,22 @@ func input(c *config.Company) capability.Input {
 	}
 }
 
+// A LEVEL ITS VENDOR DOES NOT LIST NOW IS READ BY THE NAME IT HAD LAST: an offer has it apart
+// from the levels it lists, and an agent's snapshot is worded from both.
+//
+// Mutation: word an offer by what it lists alone, and the id is all there is to read.
+func TestALevelNoLongerListedKeepsItsName(t *testing.T) {
+	t.Parallel()
+	in := input(company())
+	atLevel(in.Company, "r7")
+	in.Words["robots"] = capability.OfferedWords(in.Company, "robots", seataccess.Options{Lane: "robots",
+		UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager", Note: "It ships."}}})
+	robots := capability.Take(in).Integrations[1]
+	if robots.Level != "r7" || robots.LevelName != "Release manager" || robots.LevelNote != "It ships." {
+		t.Errorf("the level reads %q, %q, %q", robots.Level, robots.LevelName, robots.LevelNote)
+	}
+}
+
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
