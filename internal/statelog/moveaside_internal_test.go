@@ -62,9 +62,10 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 }
 
 // WHERE A DATABASE IS PUT BACK, ONE FUNCTION SAYS IT, and that the present one is kept: it may be the only one that holds a record. AND NO
-// ANSWER SAYS THAT ANYTHING LOSES NOTHING: a node's rows of every log are one database, and an answer speaks of one log.
+// ANSWER SAYS THAT ANYTHING LOSES NOTHING: a node's rows of every log are one database, and an answer speaks of one log. One that sends
+// to an older database beside other steps, with no room for the whole of it, says "put it back" and to keep the present one.
 //
-// Mutations: say it in an answer's own words; say that it loses nothing, or that another's snapshot does.
+// Mutations: say it in an answer's own words; say that it loses nothing, or that another's snapshot does; say "put it back" alone.
 func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
@@ -85,6 +86,10 @@ func TestOneFunctionSaysWhatPuttingADatabaseBackLoses(t *testing.T) {
 			literals := literalsOf(t, decl)
 			if strings.Contains(literals, "loses nothing") {
 				t.Errorf("%s says that something loses nothing, which no answer about one log can know", entry.Name())
+			}
+			shortly := strings.ReplaceAll(literals, "put it back in `secrets.keys`", "") // a key, not a database
+			if strings.Contains(shortly, "put it back") && !strings.Contains(shortly, "keep the present one") {
+				t.Errorf("%s says to put a database back, and not to keep the present one", entry.Name())
 			}
 			if putsBack.MatchString(literals) {
 				fn, ok := decl.(*ast.FuncDecl)

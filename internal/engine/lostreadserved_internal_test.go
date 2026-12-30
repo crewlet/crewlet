@@ -876,7 +876,7 @@ func TestAnEvictionTooSoonAfterAReadIsStillAskedAbout(t *testing.T) {
 			b, back := bootPresent(t, &n.node, n.cfg)
 			quietRetention(t, b)
 			takesTheRowsOf(t, b, a)
-			const first, whole = "readmit this node first", "put it back and re-anchor there"
+			const first, whole = "readmit this node first", "put it back, keep the present one, and re-anchor there"
 			said := asksEvicted(t, b, node, identity, n.aged.Node.ID)
 			if !strings.Contains(said, "`-discard`") || !strings.Contains(said, first) || strings.Contains(said, whole) {
 				t.Fatalf("it is refused with %q, want its own answer, and a readmission before an older database", said)
