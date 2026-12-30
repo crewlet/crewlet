@@ -13,31 +13,38 @@
  *
  * WHAT A PRESS CAME TO STAYS IN VIEW, whatever the body has been scrolled to: a
  * refusal at the end of a long body is a press that seems to have done nothing.
- * A dialog that says it by itself hands it over as `outcome`.
+ * A dialog that says it by itself hands it over as `outcome` (`Refused.tsx`).
  *
  * EVERY DIALOG OPENS THROUGH HERE (`app/source.test.ts`): one opened on the
  * kit's `Modal` itself has no such place, and the first refusal of a control
  * in its foot would break the foot again.
  */
 
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode, RefCallback } from "react";
 import { createPortal } from "react-dom";
 import {
   ConfirmModal as KitConfirmModal,
   LayerHost,
   Modal as KitModal,
   useLayerContainer,
-  type ConfirmModalProps,
+  type ConfirmModalProps as KitConfirmModalProps,
   type ModalProps as KitModalProps,
 } from "@crewlethq/ui";
 import { useWaiting } from "~/lib/waiting.ts";
 import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
 
-export type { ConfirmModalProps };
-
 export interface ModalProps extends KitModalProps {
-  /** What the foot's button came to, such as a `SettingWriteStatus`. */
-  outcome?: ReactNode;
+  /**
+   * What the foot's button came to: a `Refused`, or another element that draws nothing while it
+   * has nothing to say. NEVER A TEXT BY ITSELF: the place is drawn once an element in it is not
+   * empty, so a text would stand there unseen.
+   */
+  outcome?: ReactElement | false | null;
+}
+
+export interface ConfirmModalProps extends KitConfirmModalProps {
+  /** What confirming came to, as a `Modal`'s. */
+  outcome?: ModalProps["outcome"];
 }
 
 /**
@@ -53,6 +60,29 @@ function OnItsLayer({ children }: { children: ReactNode }) {
     ? createPortal(<LayerHost takes="anchored">{children}</LayerHost>, document.body)
     : children;
 }
+
+/**
+ * THE PLACE COVERS THE BODY'S LAST LINES, and a browser takes a field under it for one in view.
+ * So the body keeps the place's own height clear, measured as it changes: a share of the window
+ * would throw the form up at the first letter typed into a field that nothing covers. And a
+ * field that has the focus as an answer comes over it is brought up from under it.
+ */
+const keepClear: RefCallback<HTMLElement> = (place) => {
+  const body = place?.parentElement;
+  if (!place || !body) return undefined;
+  const watch = new ResizeObserver(() => {
+    body.style.scrollPaddingBottom = `${place.offsetHeight}px`;
+    const held = document.activeElement;
+    if (!held || !body.contains(held) || place.contains(held)) return;
+    const over = place.getBoundingClientRect();
+    const under = held.getBoundingClientRect();
+    if (under.bottom > over.top && under.top < over.bottom) {
+      held.scrollIntoView({ block: "nearest" });
+    }
+  });
+  watch.observe(place);
+  return () => watch.disconnect();
+};
 
 export function Modal({
   children,
@@ -86,7 +116,7 @@ export function Modal({
         headerActions={routed(headerActions)}
       >
         {children}
-        <div className="modal-outcome">
+        <div ref={keepClear} className="modal-outcome">
           {outcome}
           {refusals.place}
         </div>
@@ -95,13 +125,18 @@ export function Modal({
   );
 }
 
-/** The kit's confirmation, saying why it cannot close in the same words. */
-export function ConfirmModal({ busyReason, ...rest }: ConfirmModalProps) {
+/** The kit's confirmation, saying why it cannot close and what it came to as a `Modal` does. */
+export function ConfirmModal({ busyReason, children, outcome, ...rest }: ConfirmModalProps) {
   const waiting = useWaiting();
   if (!rest.open) return null;
   return (
     <OnItsLayer>
-      <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason} />
+      <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason}>
+        {children}
+        <div ref={keepClear} className="modal-outcome">
+          {outcome}
+        </div>
+      </KitConfirmModal>
     </OnItsLayer>
   );
 }

@@ -48,6 +48,7 @@ import {
   OBJECT_AUDIT_INTERVAL_SECONDS,
   OBJECT_COLLECT_INTERVAL_SECONDS,
 } from "~/contract/fleet.ts";
+import { backendSummary, BROKER } from "~/lib/fleetFiles.ts";
 import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 import type {
@@ -58,24 +59,6 @@ import type {
   ObjectsHeld,
   ReportedObjects,
 } from "~/protocol/index.ts";
-
-/** The store that is a bucket of the fleet's own broker. */
-const BROKER = "nats";
-
-/**
- * The store, in words: the fleet's own bucket, or the S3 bucket the identity
- * names.
- */
-export function backendSummary(backend: string): string {
-  // REPLICATED LIKE THE STREAM: the bucket is a stream of the fleet's broker,
-  // kept in as many copies as every other one (`stream.replicas`). Named by
-  // what it does for the reader, never by the broker it is built on; the key
-  // that sets it is behind the row's copy control.
-  if (backend === BROKER) return "Inside the fleet, copied like the rest of its data";
-  if (backend.startsWith("s3:")) return `S3 bucket ${backend.slice("s3:".length)}`;
-  // A store a newer engine names: shown as it is rather than guessed at.
-  return backend;
-}
 
 /**
  * What a collection did, in a line.

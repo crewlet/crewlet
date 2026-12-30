@@ -54,6 +54,7 @@ import {
   TableEntityCell,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { FileTextGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -482,13 +483,8 @@ function FileGrid({
           confirmLabel="Remove file"
           destructive
           onConfirm={() => remove(removing)}
-        >
-          {removal && (
-            <Callout variant="danger" role="alert">
-              {removal}
-            </Callout>
-          )}
-        </ConfirmModal>
+          outcome={<Refused>{removal}</Refused>}
+        />
       )}
     </>
   );

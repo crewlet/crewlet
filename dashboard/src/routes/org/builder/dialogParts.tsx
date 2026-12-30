@@ -593,25 +593,6 @@ export function WorkingNotes({ names }: { names: readonly string[] }) {
 }
 
 /**
- * Why the reducer refused an operation, kept on screen beside what caused it.
- *
- * ANNOUNCED, because nothing else says it. The dialog asks `recordIntent`
- * before it dispatches, so a refusal never reaches the reducer and the
- * builder's own polite region, which speaks for a recorded operation, never
- * hears about this one. Without the role a reader presses the dialog's one
- * button, the dialog stays open, and the only report is a paragraph they were
- * not looking at.
- */
-export function Refusal({ message }: { message: string | null }) {
-  if (!message) return null;
-  return (
-    <Callout variant="danger" role="alert">
-      {message}
-    </Callout>
-  );
-}
-
-/**
  * What a dialog says in a posture that records nothing.
  *
  * A DISABLED BUTTON IS NOT A REASON. Every dialog refuses to record while the

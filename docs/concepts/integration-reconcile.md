@@ -199,6 +199,7 @@ GET /query/integrations
     "attempts": 3,
     "last_error": "",
     "last_problem": "",
+    "unreached": false,
     "teardown_held_by": "",
     "last_attempt_at": "2026-03-01T12:00:00Z",
     "settled_at": "2026-03-01T09:14:00Z",
@@ -239,7 +240,7 @@ The **findings list travels with the report**: the report says what to do next, 
 | `ready` | Connected |
 | `degraded` | Action required |
 | `awaiting_admin` | Action needed |
-| `activating` | Trying again |
+| `activating` | Trying again, or Can't be reached |
 | `unconfigured` | Failed |
 | `disconnecting` | Disconnecting |
 
@@ -248,6 +249,8 @@ The **findings list travels with the report**: the report says what to do next, 
 There is no `disconnected` phase:
 
 - An integration nobody has connected is a company document with no block, so there is no row and no phase. The screen shows **no status badge**, only a Connect button.
+
+`unreached` is true where the last pass failed because the app gave no answer: an address that doesn't resolve, a refused connection, or a timeout. The app refused nothing and nobody has anything to do, so the label is **Can't be reached** until a pass gets an answer. The fact is the engine's own, never read out of `last_error`. An answer that says no, a `5xx` included, is not silence.
 
 `disconnecting` sorts **first**, so it wins a tool row's tag over every other surface: disconnect asks the app to remove what the engine registered before the block leaves the document, so a surface sits in it as long as that takes and reports a failure.
 

@@ -37,7 +37,6 @@ import {
   IDENTITY_HELP,
   NAME_HELP,
   ReadOnlyNote,
-  Refusal,
   UnitTypeField,
 } from "./dialogParts.tsx";
 import { locate, siblingsAt, suggestAvatar } from "./model/draft.ts";
@@ -60,6 +59,7 @@ import {
   type OrgLabelMark,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NodeGlyph, seatMark } from "~/ui/orgNodes.tsx";
 import { useServedLook } from "../structureLive.tsx";
 
@@ -288,20 +288,18 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
  * DRAWN THE SAME IN BOTH SHELLS. The ghost is a card of the chart rather than
  * a dialog, but what it asks is the same question with the same helps and the
  * same refusals: a form that shed a field or a warning when it moved into the
- * chart would be a second, quieter add.
+ * chart would be a second, quieter add. [AddNodeRefusal] is on each shell's own
+ * foot.
  */
 function AddNodeFields({ form }: { form: AddForm }) {
   const noun = form.kind === "unit" ? "unit" : "seat";
   return (
     <>
       {form.readOnly && <ReadOnlyNote />}
-      <Refusal
-        message={
-          form.missingParent
-            ? "That unit is no longer in the draft, so nothing can be added to it."
-            : form.refusal
-        }
-      />
+      <Refused>
+        {form.missingParent &&
+          "That unit is no longer in the draft, so nothing can be added to it."}
+      </Refused>
       <SegmentedControl<AddKind>
         label="What to add"
         semantics="radio"
@@ -346,6 +344,11 @@ function AddNodeFields({ form }: { form: AddForm }) {
         ))}
     </>
   );
+}
+
+/** What the press was refused with, over the buttons of either shell. */
+function AddNodeRefusal({ form }: { form: AddForm }) {
+  return <Refused>{form.refusal}</Refused>;
 }
 
 /**
@@ -457,14 +460,17 @@ export function AddNodeGhost({ parent, kind, onClose }: AddProps) {
           {label}
         </p>
         <AddNodeFields form={form} />
-        <div className="row bchart-add-foot">
-          <span className="spacer" />
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" disabled={form.blocked}>
-            {form.action}
-          </Button>
+        <div className="col gap-3 bchart-add-foot">
+          <AddNodeRefusal form={form} />
+          <div className="row">
+            <span className="spacer" />
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" disabled={form.blocked}>
+              {form.action}
+            </Button>
+          </div>
         </div>
       </form>
     </Popover>
@@ -509,6 +515,7 @@ export function AddNodeDialog({ parent, kind, onClose }: AddProps) {
           </Button>
         </>
       }
+      outcome={<AddNodeRefusal form={form} />}
     >
       <AddNodeFields form={form} />
     </Modal>

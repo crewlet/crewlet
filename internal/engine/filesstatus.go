@@ -42,6 +42,15 @@ func (e *Engine) filesStatus() *coord.FilesStatus {
 	return &out
 }
 
+// filesStatusMoved has this node say now how far it is, in its status while it takes work and in its entry among the nodes away while it takes none
+// ([awayKept.renewed]): files go through it either way.
+func (e *Engine) filesStatusMoved() {
+	e.statusRowsMoved()
+	if e.away != nil {
+		e.away.wake()
+	}
+}
+
 // signedUntil is at, until when a client may put a file into a store by itself, in the fleet's time, zero once it has passed. ONE STAMP FOR AN
 // INSTANT: a stamp of each look's own is another each time, and this node's row would be written at every one.
 func (e *Engine) signedUntil(at time.Time) fleettime.Deadline {

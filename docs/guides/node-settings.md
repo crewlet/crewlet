@@ -157,8 +157,8 @@ there, and out of git.
 
 ## Settings of the whole fleet
 
-Some settings have one value for all nodes, since they are about the streams the nodes keep together.
-Changing one restarts nothing. In the dashboard they are under **Settings › Nodes**, on **Settings for
+Some settings have one value for all nodes, since they are about what the nodes keep together: the
+streams, and the company's files. Changing one restarts nothing. In the dashboard they are under **Settings › Nodes**, on **Settings for
 all nodes**. Or by command:
 
 ```sh
@@ -171,12 +171,14 @@ crewlet fleet set stream.replicas=3 -wait
 | `stream.event_retention_hours` | How long events are kept, 0.25 to 87,600 hours (ten years). Each node's [event log](../concepts/event-system.md) keeps its own 30 days whatever this says |
 | `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | How large [each log](retention.md#changing-a-logs-ceiling) may get |
 | `store.objects.nats_max_bytes` | How large [the files' bucket](../concepts/object-store.md#its-byte-reservation) may get, for a company whose files are in the fleet's own store |
+| `store.objects.backend`, and every setting under `store.objects.s3` | [Where the company's files are](../concepts/object-store.md#moving-the-files-to-a-bucket). They say it together, in one change and by command only, and it takes [a person who is there](#changing-a-setting) |
 
 The fleet keeps the value, and a node with [`workers`](fleet.md#node-roles) brings the streams to it
 while the company works: the copies of one stream after another, the smallest first. A stream that
-something else changed is brought back. `crewlet fleet settings` says what each setting is to be, what
-the streams have, and what they wait for, such as a node that is away. `null` takes the fleet's value
-back, and the streams stay as they are.
+something else changed is brought back. It [moves the files](../concepts/object-store.md#moving-the-files-to-a-bucket)
+as well. `crewlet fleet settings` says what each setting is to be, what the streams have, where the files
+are, and what they wait for, such as a node that is away. `null` takes the fleet's value back, and the
+streams and the files stay as they are.
 
 - **More copies than the broker has servers** are made once there are that many. A stream gets all of
   its copies or none. A node that is away gets its own once it is back, and holds up nobody else's.
@@ -204,11 +206,11 @@ back, and the streams stay as they are.
 
 `-check` says what a change would do, and changes nothing.
 
-A node's own file says only what streams are made with while nobody has set the value for the fleet, as
-at a company's first start. A log or bucket is always made with the size in the file, and gets the
-fleet's right after. A node whose file asks for more copies than the streams have, or for another time
-or size, raises [`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with the command that sets
-it for the fleet.
+A node's own file says only what streams are made with, and where the files go, while nobody has set that
+for the fleet, as at a company's first start. A log or bucket is always made with the size in the file,
+and gets the fleet's right after. A node whose file asks for more copies than the streams have, for
+another time or size, or for another store of the files raises
+[`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with the command that sets it for the fleet.
 
 ## Settings that take more than a restart
 
@@ -221,7 +223,6 @@ or goes on as before.
 | `store.path`, `store.replicated_path`, `stream.store_dir` | [Moving a node's files](#moving-a-nodes-files) |
 | `node.id` | [Giving a node another id](#giving-a-node-another-id) |
 | `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
-| `store.objects.backend`, and the endpoint, bucket and prefix under `store.objects.s3` | [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) |
 | `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server) |
 | `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster) |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |

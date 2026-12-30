@@ -26,6 +26,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { DEVICE_SIGN_IN_ENDED, type ModelDeviceStatus } from "~/contract/models.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
@@ -218,6 +219,13 @@ export function DeviceDialog({
           </>
         )
       }
+      outcome={
+        live && problem?.kind === "cancel" ? (
+          <Refused title="The sign-in could not be cancelled">
+            {problem.sentence} It is still running, and still signs the model in if approved.
+          </Refused>
+        ) : null
+      }
     >
       {problem?.kind === "start" ? (
         <Callout variant="danger" title="The sign-in could not start" live="polite">
@@ -246,11 +254,6 @@ export function DeviceDialog({
         </Callout>
       ) : (
         <div className="models-device">
-          {problem?.kind === "cancel" ? (
-            <Callout variant="danger" title="The sign-in could not be cancelled" live="polite">
-              {problem.sentence} It is still running, and still signs the model in if approved.
-            </Callout>
-          ) : null}
           {lost ? (
             <Callout variant="danger" title="This sign-in can no longer be followed" live="polite">
               {lost} Start again for a new code.

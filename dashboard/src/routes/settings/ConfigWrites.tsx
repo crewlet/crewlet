@@ -53,6 +53,9 @@ import {
   type SourceMark,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
+import { ConfigRefused } from "~/components/ConfigRefused.tsx";
+import { FormRefused, useMarkedFields } from "~/components/FormRefused.tsx";
 import { RefreshCwGlyph, RotateCcwGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import {
   refuse,
@@ -86,27 +89,6 @@ import type { ConfigProblem, ConfigWarning } from "~/protocol/types.ts";
 /** How a conflict ends on this screen. */
 const REREAD = "Reload to see the configuration as it is now.";
 
-/** A refused write as the dialog draws it. */
-function Refused({ words, onReload }: { words: RefusalWords; onReload?: () => void }) {
-  return (
-    <Callout
-      variant="danger"
-      title="Nothing was saved"
-      role="alert"
-      action={
-        words.reload &&
-        onReload && (
-          <Button size="small" variant="secondary" onClick={onReload}>
-            Reload
-          </Button>
-        )
-      }
-    >
-      {words.message}
-    </Callout>
-  );
-}
-
 /** What one of the two summary-only writes came to. */
 type Sent =
   | { readonly kind: "idle" }
@@ -124,7 +106,7 @@ function notSaved(outcome: Exclude<ConfigCheckOutcome, { kind: "saved" }>): Refu
       reload: false,
     };
   }
-  return configRefusalWords(outcome, REREAD);
+  return configRefusalWords(outcome, REREAD, "write");
 }
 
 /** The summary field every write here carries: required, as the history needs it. */
@@ -194,6 +176,7 @@ export function RevertDialog({
   const [summary, setSummary] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
+  const { id: form, goToMarked } = useMarkedFields();
   const inflight = useRef<AbortController | null>(null);
   useEffect(() => () => inflight.current?.abort(), []);
   const busy = sent.kind === "sending";
@@ -203,6 +186,7 @@ export function RevertDialog({
     const problem = summaryError(summary);
     if (problem) {
       setError(problem);
+      goToMarked();
       return;
     }
     inflight.current = new AbortController();
@@ -227,6 +211,7 @@ export function RevertDialog({
   const shown = diff.data?.changes.length ?? 0;
   return (
     <Modal
+      id={form}
       open
       size="lg"
       title={`Revert to the revision from ${made}?`}
@@ -245,6 +230,9 @@ export function RevertDialog({
             Revert
           </Button>
         </>
+      }
+      outcome={
+        error ? <FormRefused /> : sent.kind === "refused" && <ConfigRefused words={sent.words} />
       }
     >
       <p className="t-body" style={{ margin: 0 }}>
@@ -296,7 +284,6 @@ export function RevertDialog({
           if (sent.kind === "refused") setSent({ kind: "idle" });
         }}
       />
-      {sent.kind === "refused" && <Refused words={sent.words} />}
     </Modal>
   );
 }
@@ -316,6 +303,7 @@ export function ReloadDialog({
   const [summary, setSummary] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
+  const { id: form, goToMarked } = useMarkedFields();
   const inflight = useRef<AbortController | null>(null);
   useEffect(() => () => inflight.current?.abort(), []);
   const busy = sent.kind === "sending";
@@ -325,6 +313,7 @@ export function ReloadDialog({
     const problem = summaryError(summary);
     if (problem) {
       setError(problem);
+      goToMarked();
       return;
     }
     inflight.current = new AbortController();
@@ -343,6 +332,7 @@ export function ReloadDialog({
 
   return (
     <Modal
+      id={form}
       open
       size="md"
       title="Reload the configuration?"
@@ -361,6 +351,9 @@ export function ReloadDialog({
           </Button>
         </>
       }
+      outcome={
+        error ? <FormRefused /> : sent.kind === "refused" && <ConfigRefused words={sent.words} />
+      }
     >
       <p className="t-body" style={{ margin: 0 }}>
         The active document is published again, unchanged, as a new revision. Every node applies it
@@ -378,7 +371,6 @@ export function ReloadDialog({
           if (sent.kind === "refused") setSent({ kind: "idle" });
         }}
       />
-      {sent.kind === "refused" && <Refused words={sent.words} />}
     </Modal>
   );
 }
@@ -498,11 +490,11 @@ export function DocumentEditor({
             kind: "ready",
             text: "",
             etag: revisionTag(read.revisionId),
-            replacing: configRefusalWords(read, REREAD),
+            replacing: configRefusalWords(read, REREAD, "read"),
           });
           return;
         }
-        setOpened({ kind: "refused", words: configRefusalWords(read, REREAD) });
+        setOpened({ kind: "refused", words: configRefusalWords(read, REREAD, "read") });
       } catch (err) {
         if (!isAbort(err)) setOpened({ kind: "refused", words: failedWords(err) });
       }
@@ -573,7 +565,7 @@ export function DocumentEditor({
     if (outcome.kind === "problems" && !isUnsealedRefusal(outcome)) {
       return { kind: "problems", problems: outcome.problems };
     }
-    return { kind: "refused", words: configRefusalWords(outcome, REREAD) };
+    return { kind: "refused", words: configRefusalWords(outcome, REREAD, "check") };
   }
 
   function begin(): AbortSignal {
@@ -697,7 +689,7 @@ export function DocumentEditor({
       </Card.Header>
       <div className="col gap-3">
         {opened.kind === "reading" && <Skeleton variant="text" rows={10} label="Loading" />}
-        {opened.kind === "refused" && <Refused words={opened.words} />}
+        {opened.kind === "refused" && <Refused>{opened.words.message}</Refused>}
         {ready && (
           <>
             {ready.replacing ? (
@@ -820,7 +812,7 @@ function CheckResult({
           />
         </Callout>
       )}
-      {checked.kind === "refused" && <Refused words={checked.words} />}
+      {checked.kind === "refused" && <ConfigRefused words={checked.words} />}
     </div>
   );
 }

@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { Button } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 
 /** The row a reader asked to delete, as the dialog names it. */
@@ -60,9 +61,9 @@ export function useRowDelete(store: ArtifactDataStore, collection: string, canDe
           </Button>
         </>
       }
+      outcome={<Refused>{refusal}</Refused>}
     >
       <p>The row is deleted for everyone. Its history keeps what it held for seven days.</p>
-      {refusal && <p className="artifact-refusal">{refusal}</p>}
     </Modal>
   );
   return {

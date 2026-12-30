@@ -90,7 +90,7 @@ export function focusPageHeading(): void {
   if (h1) focusQuietly(h1);
 }
 
-/** The first field inside `root` that says it is invalid. */
+/** The first field inside `root` that says it is invalid and can hold the focus. */
 export function firstInvalid(root: HTMLElement | null): HTMLElement | null {
-  return root?.querySelector<HTMLElement>("[aria-invalid='true']") ?? null;
+  return root?.querySelector<HTMLElement>("[aria-invalid='true']:not(:disabled)") ?? null;
 }

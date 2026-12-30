@@ -335,7 +335,13 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
   expect(screen.queryByText(/-force/)).toBeNull();
   expect(screen.getByText("Wait until it shows as not live, then evict again.")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("checkbox", { name: "Force the eviction" }));
+  // UNDER THE REFUSAL IT IS THE WAY PAST, on the foot. Mutation: leave it in the body, and it lies
+  // out of sight behind the refusal.
+  const tick = screen.getByRole("checkbox", { name: "Force the eviction" });
+  const refused = screen.getByRole("alert");
+  expect(refused.closest(".modal-outcome")!.contains(tick)).toBe(true);
+  expect(refused.compareDocumentPosition(tick)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(tick);
   const force = screen.getByRole("button", { name: "Force eviction" });
   expect((force as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Type node-4 again to force it"), {

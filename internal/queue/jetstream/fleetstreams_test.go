@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -33,7 +34,7 @@ func fleetStream(t *testing.T, q *Queue, name string) FleetStream {
 // configOf is the configuration that the stream called name has.
 func configOf(t *testing.T, q *Queue, name string) jetstream.StreamConfig {
 	t.Helper()
-	info, err := jsprovision.LookupStream(t.Context(), q.js, name)
+	info, err := jsapi.LookupStream(t.Context(), q.js, name)
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}

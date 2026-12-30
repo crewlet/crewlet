@@ -11,6 +11,7 @@
 import { useState } from "react";
 import { Button, Card, Text, useToast } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { McpMemberServerStatus } from "~/contract/mcp.ts";
 import { setEnabled, restartServer } from "../api.ts";
 import { useServerDetail, type McpData } from "../data.ts";
@@ -187,12 +188,14 @@ function DisableDialog({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
   // WHAT THE DIALOG WAS OPENED TO DO, read once: the write it makes turns the
   // live state over, and a title read from that renamed the dialog as it
   // succeeded.
   const [enabling] = useState(() => !server.enabled);
   const go = async () => {
     setBusy(true);
+    setRefused("");
     const outcome = await setEnabled(
       server.name,
       enabling,
@@ -209,11 +212,7 @@ function DisableDialog({
       onClose();
       return;
     }
-    toast.show({
-      variant: "danger",
-      title: "Nothing was changed",
-      message: writeRefusalWords(outcome, server.name, "write"),
-    });
+    setRefused(writeRefusalWords(outcome, server.name, "write"));
     setBusy(false);
   };
   return (
@@ -231,6 +230,7 @@ function DisableDialog({
       confirmLabel={enabling ? "Enable" : "Disable"}
       cancelLabel="Cancel"
       destructive={!enabling}
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }
@@ -252,8 +252,10 @@ function RestartDialog({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
   const go = async () => {
     setBusy(true);
+    setRefused("");
     const answer = await restartServer(server.name);
     if (answer.kind === "ok") {
       toast.show({
@@ -265,7 +267,7 @@ function RestartDialog({
       onClose();
       return;
     }
-    toast.show({ variant: "danger", title: "Nothing was restarted", message: answer.sentence });
+    setRefused(answer.sentence);
     setBusy(false);
   };
   return (
@@ -278,6 +280,7 @@ function RestartDialog({
       message="Every instance starts a fresh session now, and one that is down is tried at once rather than at its next attempt. A call in flight when its session ends is refused, since it may have taken effect. Nothing in the configuration changes."
       confirmLabel="Restart"
       cancelLabel="Cancel"
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }

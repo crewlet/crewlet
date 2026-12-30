@@ -163,3 +163,49 @@ func TestStartedMeasuredStampsWhatStartedStampsAndSaysWhetherAMeasureBoundIt(t *
 		}
 	}
 }
+
+// A COUNTER'S NUMBER IS NEVER GIVEN OUT TWICE, NOR OUT OF A CLOCK NOBODY
+// MEASURED: a node whose clock runs years ahead gives the fleet's time, and one
+// that can't tell goes by the earlier of its own and another clock's, or counts up
+// by one. Mutations: read an unmeasured node's own clock, or the later of the two,
+// and one end puts the number years out of every later one's reach; hold a measured
+// clock to the other one.
+func TestACountersNumberIsTheFleetsTimeOrOneMore(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	const years = 10 * 365 * 24 * time.Hour
+	now := func() time.Time { return at }
+	ahead := func(within time.Duration, ok bool) Clock {
+		return New(func() time.Time { return at.Add(years) },
+			func() (time.Duration, time.Duration, bool) { return years, within, ok })
+	}
+	fleet := uint64(at.UnixMilli())
+	for _, tc := range []struct {
+		name       string
+		clock      Clock
+		last, want uint64
+		stamped    time.Time
+	}{
+		{"nothing given out yet", New(now, nil), 0, fleet, time.Time{}},
+		{"a count from before", New(now, nil), 7, fleet, time.Time{}},
+		{"given out in this millisecond", New(now, nil), fleet, fleet + 1, time.Time{}},
+		{"above the fleet's time already", New(now, nil), fleet + 5000, fleet + 5001, time.Time{}},
+		{"years ahead, measured", ahead(time.Second, true), 7, fleet, time.Time{}},
+		{"a measure past a window's cap", ahead(time.Minute, true).WithinAtMost(WindowClockErr), 7, fleet, time.Time{}},
+		{"years ahead, unmeasured", ahead(time.Second, false), 7, 8, time.Time{}},
+		{"a measure past the assumed skew", ahead(objstore.AssumedClockSkew+time.Second, true), 7, 8, time.Time{}},
+		{"a clock before 1970", New(func() time.Time { return time.Unix(-9, 0) }, nil), 7, 8, time.Time{}},
+		{"years ahead, unmeasured, held to a stamp", ahead(time.Second, false), 7, fleet, at},
+		{"a stamp years ahead of this node", New(now, func() (time.Duration, time.Duration, bool) { return 0, 0, false }), 7, fleet, at.Add(years)},
+		{"with no fleet, held to a stamp", New(func() time.Time { return at.Add(years) }, nil), 7, fleet, at},
+		{"a stamp years behind", New(now, nil), 7, uint64(at.Add(-years).UnixMilli()), at.Add(-years)},
+		{"a stamp behind the last one", ahead(time.Second, false), fleet, fleet + 1, at.Add(-time.Minute)},
+		{"measured, and a stamp years behind", ahead(time.Second, true), 7, fleet, at.Add(-years)},
+	} {
+		got, measured := tc.clock.NumberPast(tc.last, tc.stamped)
+		if got != tc.want || measured != tc.clock.MeasuresNumbers() {
+			t.Errorf("%s: the number past %d is %d, measured %v, want %d, %v", tc.name, tc.last, got, measured,
+				tc.want, tc.clock.MeasuresNumbers())
+		}
+	}
+}

@@ -1,13 +1,7 @@
 /**
- * Adding or changing one delegated-decision rule: a side sheet over Settings
- * › Delegated decisions, filled from the company document as it is when the
- * sheet opens (`lib/delegatedRules.ts` has the rules a save turns on).
- *
- * FILLED FROM THE DOCUMENT, NOT FROM THE PAGE. The page draws the rules this
- * node applied; the document may already hold a newer revision of them, and
- * a form filled from the page would write the older rule back over it. The
- * sheet reads the document first, and the save is refused as a conflict if
- * the rule changed again before it.
+ * Adding or changing one delegated-decision rule: its fields, in a side sheet over Settings
+ * › Delegated decisions (`SettingSheet`). `lib/delegatedRules.ts` has the rules a save turns on:
+ * it is refused as a conflict if the rule changed again before it.
  *
  * FOUR GROUPS: what, who decides, who hears about it, and a merge or deploy
  * rule's conditions. A kind another rule decides is held with its number.
@@ -17,10 +11,9 @@
  * makes first, in the engine's words, under the field it names.
  */
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Button,
-  Callout,
   Checkbox,
   Combobox,
   FormField,
@@ -28,16 +21,12 @@ import {
   Input,
   Section,
   SegmentedControl,
-  Skeleton,
   TagsInput,
   VisuallyHidden,
   type ComboboxOption,
   type TagsInputOption,
 } from "@crewlethq/ui";
-import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { PlusGlyph, ShieldCheckGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
-import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
-import { configRefusalWords } from "~/lib/configRefusal.ts";
 import { kindMeaning, kindWords } from "~/lib/delegation.ts";
 import {
   addRulePlan,
@@ -59,33 +48,48 @@ import {
 import { handleLabel, useOrgIndex, type Seat } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
-import { readConfig } from "~/protocol/configWrite.ts";
-import { isAbort } from "~/protocol/rest.ts";
 import type { DelegatedRepository } from "~/contract/delegated.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
+import { SettingSheet, type SettingFields } from "./SettingSheet.tsx";
 
 /** Which rule the sheet is for. */
 export type RuleTarget =
   { readonly kind: "add" } | { readonly kind: "edit"; readonly number: number };
 
 /** What the sheet was filled from. */
-type Filled =
-  | { readonly kind: "reading" }
-  | {
-      readonly kind: "ready";
-      /** The rule as the document writes it; null for a new rule. */
-      readonly was: DocumentRule | null;
-      /** Its 0-based place in the document's rules, as a refusal names it. */
-      readonly index: number;
-      /** Each kind another rule decides, by that rule's number. */
-      readonly taken: ReadonlyMap<string, number>;
-      /** The company's Gitlet repositories, which hold their own checks. */
-      readonly gitlet: readonly string[];
-    }
-  | { readonly kind: "refused"; readonly message: string; readonly reload: boolean };
+interface FilledRule {
+  /** The rule as the document writes it; null for a new rule. */
+  readonly rule: DocumentRule | null;
+  /** Its 0-based place in the document's rules, as a refusal names it. */
+  readonly index: number;
+  /** Each kind another rule decides, by that rule's number. */
+  readonly taken: ReadonlyMap<string, number>;
+  /** The company's Gitlet repositories, which hold their own checks. */
+  readonly gitlet: readonly string[];
+}
 
 export const RULES_REREAD = "Reload to see the rules as they are now.";
+
+/** What the document holds of rule `number`, 0 for a new one, or that it is gone. */
+function fillRule(
+  document: CompanyDocument,
+  number: number,
+): { was: FilledRule; draft: RuleDraft } | string {
+  const rules = documentRules(document);
+  const index = number === 0 ? rules.length : number - 1;
+  const rule = number === 0 ? null : rules[index];
+  if (rule === undefined)
+    return `The company document no longer has a rule ${number}. ${RULES_REREAD}`;
+  const taken = new Map<string, number>();
+  rules.forEach((r, i) => {
+    if (i !== index) for (const k of r.kinds) taken.set(k, i + 1);
+  });
+  return {
+    was: { rule, index, taken, gitlet: gitletRepos(document) },
+    draft: draftOf(rule ?? undefined),
+  };
+}
 
 export function DelegatedRuleDialog({
   target,
@@ -103,283 +107,145 @@ export function DelegatedRuleDialog({
   /** Re-read the page, offered where a fresh read is the remedy. */
   onReload: () => void;
 }) {
-  const [filled, setFilled] = useState<Filled>({ kind: "reading" });
-  const [draft, setDraft] = useState<RuleDraft>(() => draftOf());
-  const [errors, setErrors] = useState<Partial<Record<RuleField, string>>>({});
-  const [discarding, setDiscarding] = useState(false);
   const number = target.kind === "edit" ? target.number : 0;
+  return (
+    <SettingSheet
+      key={number}
+      title={number === 0 ? "Add rule" : `Edit rule ${number}`}
+      subtitle="An agent decides these requests first. What it can't decide goes to people."
+      icon={<ShieldCheckGlyph size="sm" />}
+      words={{
+        unopened: "The rule could not be opened",
+        reread: RULES_REREAD,
+        unchanged: "The rule already says that.",
+        unsaved: `Your changes to ${number === 0 ? "the new rule" : `rule ${number}`} aren’t saved.`,
+      }}
+      write={write}
+      fill={(document) => fillRule(document, number)}
+      plan={(draft: RuleDraft, { rule }: FilledRule) => {
+        const read = readDraft(draft, sample);
+        if (!read.ok) return read.errors;
+        return rule === null ? addRulePlan(read.rule) : editRulePlan(number, rule, read.rule);
+      }}
+      place={(problems, { index }) => {
+        const { fields, rest } = placeProblems(problems, index);
+        return { fields, rest: rest.length > 0 ? rest.join(" ") : undefined };
+      }}
+      onClose={onClose}
+      onReload={onReload}
+    >
+      {(fields) => <RuleFields {...fields} sample={sample} />}
+    </SettingSheet>
+  );
+}
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const read = await readConfig(controller.signal);
-        if (read.kind !== "document") {
-          setFilled({ kind: "refused", ...configRefusalWords(read, RULES_REREAD) });
-          return;
-        }
-        const rules = documentRules(read.document);
-        const index = number === 0 ? rules.length : number - 1;
-        const taken = new Map<string, number>();
-        rules.forEach((r, i) => {
-          if (i !== index) for (const k of r.kinds) taken.set(k, i + 1);
-        });
-        const gitlet = gitletRepos(read.document);
-        if (number === 0) {
-          setFilled({ kind: "ready", was: null, index, taken, gitlet });
-          return;
-        }
-        const was = rules[index];
-        if (was === undefined) {
-          setFilled({
-            kind: "refused",
-            message: `The company document no longer has a rule ${number}. ${RULES_REREAD}`,
-            reload: true,
-          });
-          return;
-        }
-        setDraft(draftOf(was));
-        setFilled({ kind: "ready", was, index, taken, gitlet });
-      } catch (err) {
-        if (isAbort(err)) return;
-        setFilled({
-          kind: "refused",
-          message: `The rules could not be read: ${err instanceof Error ? err.message : String(err)}.`,
-          reload: true,
-        });
-      }
-    })();
-    return () => controller.abort();
-  }, [number]);
-
+function RuleFields({
+  was: { taken, gitlet },
+  draft,
+  busy,
+  errorOf,
+  set,
+  sample,
+}: SettingFields<FilledRule, RuleDraft, RuleField> & { sample: SampleRange | undefined }) {
   const index = useOrgIndex();
   const agents = useMemo(() => seatOptions(index.seats, "agent"), [index.seats]);
   const people = useMemo(() => seatOptions(index.seats, "human"), [index.seats]);
-
-  const was = filled.kind === "ready" ? filled.was : null;
-  const dirty =
-    filled.kind === "ready" && JSON.stringify(draft) !== JSON.stringify(draftOf(was ?? undefined));
-  const set = (patch: Partial<RuleDraft>) => {
-    setDraft((d) => ({ ...d, ...patch }));
-    setErrors({});
-    if (write.state.kind !== "idle" && !write.busy) write.reset();
-  };
-
-  function save() {
-    if (write.busy || filled.kind !== "ready") return;
-    // ENTER ON A WARNING IS THE SECOND PRESS the warning asked for.
-    if (write.state.kind === "warned") {
-      write.confirm();
-      return;
-    }
-    const read = readDraft(draft, sample);
-    if (!read.ok) {
-      setErrors(read.errors);
-      return;
-    }
-    write.submit(
-      filled.was === null ? addRulePlan(read.rule) : editRulePlan(number, filled.was, read.rule),
-    );
-  }
-
-  function close() {
-    if (write.busy) return;
-    if (dirty) {
-      setDiscarding(true);
-      return;
-    }
-    write.reset();
-    onClose();
-  }
-
-  // THE ENGINE'S REFUSAL, each problem under the field it names.
-  const refused =
-    write.state.kind === "refused" && write.state.problems && filled.kind === "ready"
-      ? placeProblems(write.state.problems, filled.index)
-      : null;
-  const errorOf = (field: RuleField) => errors[field] ?? refused?.fields[field];
-
   const releases = releasesIn(draft.kinds);
   const kindsId = useId();
-  const title = target.kind === "add" ? "Add rule" : `Edit rule ${number}`;
   return (
     <>
-      <Modal
-        open
-        variant="sheet"
-        size="md"
-        title={title}
-        subtitle="An agent decides these requests first. What it can't decide goes to people."
-        icon={<ShieldCheckGlyph size="sm" />}
-        onClose={close}
-        onSubmit={save}
-        dismissable={!write.busy}
-        stackBody
-        footer={
-          <>
-            <Button type="button" variant="ghost" onClick={close} disabled={write.busy}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              loading={write.busy}
-              disabled={filled.kind !== "ready"}
-            >
-              {write.state.kind === "warned" ? "Save anyway" : "Save"}
-            </Button>
-          </>
-        }
-        outcome={
-          <SettingWriteStatus
-            write={write}
-            unchanged="The rule already says that."
-            onReload={onReload}
-            refused={
-              refused === null
-                ? undefined
-                : refused.rest.length > 0
-                  ? refused.rest.join(" ")
-                  : "Fix the fields marked above."
-            }
-          />
-        }
-      >
-        {filled.kind === "reading" && <Skeleton variant="text" rows={6} label="Loading" />}
-        {filled.kind === "refused" && (
-          <Callout
-            variant="danger"
-            title="The rule could not be opened"
-            action={
-              filled.reload && (
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={() => {
-                    onReload();
-                    onClose();
-                  }}
-                >
-                  Reload
-                </Button>
-              )
-            }
-          >
-            {filled.message}
-          </Callout>
-        )}
-        {filled.kind === "ready" && (
-          <>
-            <Section title="What it decides" spacing="tight" className="delegated-form-group">
-              <fieldset
-                className="col gap-2 delegated-kinds"
-                aria-labelledby={kindsId}
-                aria-describedby={errorOf("kinds") ? `${kindsId}-error` : undefined}
-                disabled={write.busy}
-              >
-                <VisuallyHidden as="legend" id={kindsId}>
-                  Requests it decides
-                </VisuallyHidden>
-                {DELEGABLE_KINDS.map((kind) => {
-                  const other = filled.taken.get(kind);
-                  return (
-                    <Checkbox
-                      key={kind}
-                      label={kindWords(kind)}
-                      description={
-                        other ? `Rule ${other} already decides these.` : kindMeaning(kind)
-                      }
-                      checked={draft.kinds.includes(kind)}
-                      disabled={other !== undefined && !draft.kinds.includes(kind)}
-                      onCheckedChange={(on) =>
-                        set({
-                          kinds: on
-                            ? DELEGABLE_KINDS.filter((k) => k === kind || draft.kinds.includes(k))
-                            : draft.kinds.filter((k) => k !== kind),
-                        })
-                      }
-                    />
-                  );
-                })}
-                {errorOf("kinds") && (
-                  <p id={`${kindsId}-error`} className="t-caption delegated-field-error">
-                    {errorOf("kinds")}
-                  </p>
-                )}
-              </fieldset>
-            </Section>
-            <Section title="Who decides" spacing="tight" className="delegated-form-group">
-              <SeatsField
-                label="Agent"
-                helper="One agent, or two that must both allow."
-                error={errorOf("delegates")}
-                value={draft.delegates}
-                options={agents}
-                placeholder={
-                  draft.delegates.length >= MAX_DELEGATES ? "Two agents chosen" : "Search agents"
+      <Section title="What it decides" spacing="tight" className="delegated-form-group">
+        <fieldset
+          className="col gap-2 delegated-kinds"
+          aria-labelledby={kindsId}
+          aria-describedby={errorOf("kinds") ? `${kindsId}-error` : undefined}
+          disabled={busy}
+        >
+          <VisuallyHidden as="legend" id={kindsId}>
+            Requests it decides
+          </VisuallyHidden>
+          {DELEGABLE_KINDS.map((kind) => {
+            const other = taken.get(kind);
+            return (
+              <Checkbox
+                key={kind}
+                label={kindWords(kind)}
+                description={other ? `Rule ${other} already decides these.` : kindMeaning(kind)}
+                aria-invalid={errorOf("kinds") !== undefined || undefined}
+                checked={draft.kinds.includes(kind)}
+                disabled={other !== undefined && !draft.kinds.includes(kind)}
+                onCheckedChange={(on) =>
+                  set({
+                    kinds: on
+                      ? DELEGABLE_KINDS.filter((k) => k === kind || draft.kinds.includes(k))
+                      : draft.kinds.filter((k) => k !== kind),
+                  })
                 }
-                disabled={write.busy}
-                onChange={(delegates) => set({ delegates })}
               />
-            </Section>
-            <Section title="Who hears about it" spacing="tight" className="delegated-form-group">
-              <SeatsField
-                label="Escalates to"
-                helper="People who decide what the agent can't. Admins always can."
-                error={errorOf("escalateTo")}
-                value={draft.escalateTo}
-                options={people}
-                placeholder="Search people"
-                disabled={write.busy}
-                onChange={(escalateTo) => set({ escalateTo })}
-              />
-              <SampleField
-                value={draft.sample}
-                range={sample}
-                error={errorOf("sample")}
-                disabled={write.busy}
-                onChange={(next) => set({ sample: next })}
-              />
-            </Section>
-            {releases && (
-              <Section
-                title="Conditions"
-                description="For merges and deploys only."
-                spacing="tight"
-                className="delegated-form-group"
-              >
-                <ChecksField
-                  value={draft.checks}
-                  gitlet={filled.gitlet}
-                  error={errorOf("checks")}
-                  disabled={write.busy}
-                  onChange={(checks) => set({ checks })}
-                />
-                <PathsField
-                  value={draft.paths}
-                  error={errorOf("paths")}
-                  disabled={write.busy}
-                  onChange={(paths) => set({ paths })}
-                />
-              </Section>
-            )}
-          </>
-        )}
-      </Modal>
-      <ConfirmModal
-        open={discarding}
-        destructive
-        title="Discard your changes?"
-        message={`Your changes to ${target.kind === "add" ? "the new rule" : `rule ${number}`} aren’t saved.`}
-        cancelLabel="Keep editing"
-        confirmLabel="Discard changes"
-        onClose={() => setDiscarding(false)}
-        onConfirm={() => {
-          setDiscarding(false);
-          write.reset();
-          onClose();
-        }}
-      />
+            );
+          })}
+          {errorOf("kinds") && (
+            <p id={`${kindsId}-error`} className="t-caption delegated-field-error">
+              {errorOf("kinds")}
+            </p>
+          )}
+        </fieldset>
+      </Section>
+      <Section title="Who decides" spacing="tight" className="delegated-form-group">
+        <SeatsField
+          label="Agent"
+          helper="One agent, or two that must both allow."
+          error={errorOf("delegates")}
+          value={draft.delegates}
+          options={agents}
+          placeholder={
+            draft.delegates.length >= MAX_DELEGATES ? "Two agents chosen" : "Search agents"
+          }
+          disabled={busy}
+          onChange={(delegates) => set({ delegates })}
+        />
+      </Section>
+      <Section title="Who hears about it" spacing="tight" className="delegated-form-group">
+        <SeatsField
+          label="Escalates to"
+          helper="People who decide what the agent can't. Admins always can."
+          error={errorOf("escalateTo")}
+          value={draft.escalateTo}
+          options={people}
+          placeholder="Search people"
+          disabled={busy}
+          onChange={(escalateTo) => set({ escalateTo })}
+        />
+        <SampleField
+          value={draft.sample}
+          range={sample}
+          error={errorOf("sample")}
+          disabled={busy}
+          onChange={(next) => set({ sample: next })}
+        />
+      </Section>
+      {releases && (
+        <Section
+          title="Conditions"
+          description="For merges and deploys only."
+          spacing="tight"
+          className="delegated-form-group"
+        >
+          <ChecksField
+            value={draft.checks}
+            gitlet={gitlet}
+            error={errorOf("checks")}
+            disabled={busy}
+            onChange={(checks) => set({ checks })}
+          />
+          <PathsField
+            value={draft.paths}
+            error={errorOf("paths")}
+            disabled={busy}
+            onChange={(paths) => set({ paths })}
+          />
+        </Section>
+      )}
     </>
   );
 }
@@ -624,6 +490,7 @@ function ChecksField({
             repos={repos.data?.repos ?? []}
             loading={repos.loading}
             gitlet={gitlet}
+            invalid={error !== undefined}
             disabled={disabled}
             onChange={(patch) => put(i, patch)}
             onRemove={() => onChange(value.filter((_, at) => at !== i))}
@@ -661,6 +528,7 @@ function ChecksEntry({
   repos,
   loading,
   gitlet,
+  invalid,
   disabled,
   onChange,
   onRemove,
@@ -670,6 +538,7 @@ function ChecksEntry({
   repos: readonly DelegatedRepository[];
   loading: boolean;
   gitlet: readonly string[];
+  invalid: boolean;
   disabled: boolean;
   onChange: (patch: Partial<RuleDraft["checks"][number]>) => void;
   onRemove: () => void;
@@ -709,6 +578,7 @@ function ChecksEntry({
           placeholder="owner/name"
           autoComplete="off"
           spellCheck={false}
+          error={invalid}
           disabled={disabled}
           mono
           open={open === "repo"}
@@ -736,6 +606,7 @@ function ChecksEntry({
           placeholder="main"
           autoComplete="off"
           spellCheck={false}
+          error={invalid}
           disabled={disabled}
           mono
           open={open === "branch"}
@@ -767,6 +638,7 @@ function ChecksEntry({
       </div>
       <TagsInput
         aria-label={`Checks ${n}`}
+        aria-invalid={invalid || undefined}
         value={entry.checks}
         options={suggested.length > 0 ? suggested : undefined}
         onChange={(next) => onChange({ checks: next })}
