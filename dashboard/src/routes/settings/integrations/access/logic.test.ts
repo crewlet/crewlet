@@ -29,7 +29,9 @@ import {
   changeSummary,
   clockValue,
   credentialNote,
+  goneWords,
   onlyScope,
+  openChoice,
   refusedLevel,
   refusedScope,
   reviewWords,
@@ -77,6 +79,7 @@ describe("a row's status", () => {
       ["off_account_kept", "Off, account kept", "neutral"],
       ["off", "Off", "neutral"],
       ["unconnected", "Waiting for Pager to be connected", "neutral"],
+      ["turning_off", "Turning off", "info"],
       ["departed", "Agent left", "warning"],
     ];
     for (const [status, label, tone] of cases) {
@@ -188,22 +191,25 @@ describe("what the app holds past the grant", () => {
 
 describe("the actions a seat can take", () => {
   test("an on seat with a key can rotate it, and cannot be removed", () => {
-    expect(availableActions(PAGER_LANE, sre(), false, false)).toEqual(["rotate"]);
+    expect(availableActions(PAGER_LANE, sre(), false, false, false)).toEqual(["rotate"]);
   });
 
   test("an off seat whose account is kept can be removed", () => {
     const kept = { ...offLane(), observed: { exists: true, enabled: false } };
-    expect(availableActions(PAGER_LANE, kept, false, false)).toEqual(["remove"]);
+    expect(availableActions(PAGER_LANE, kept, false, false, false)).toEqual(["remove"]);
+    expect(availableActions(PAGER_LANE, kept, false, false, true)).toEqual(["remove"]);
   });
 
   test("nothing is offered to a reader who may not change it, or while a sync runs", () => {
-    expect(availableActions(PAGER_LANE, sre(), true, false)).toEqual([]);
-    expect(availableActions(PAGER_LANE, sre(), false, true)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), true, false, false)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), false, true, false)).toEqual([]);
+    // WHILE IT IS BEING DISCONNECTED, only what takes an account away.
+    expect(availableActions(PAGER_LANE, sre(), false, false, true)).toEqual([]);
   });
 
   test("a vendor whose tokens are minted per use offers no rotation", () => {
     const harbor = onLane({ variable: "HARBOR_KEY_QA" });
-    expect(availableActions(HARBOR_LANE, harbor, false, false)).toEqual([]);
+    expect(availableActions(HARBOR_LANE, harbor, false, false, false)).toEqual([]);
   });
 });
 
@@ -322,7 +328,36 @@ describe("a scope entry's name", () => {
   });
 
   test("keeps an entry the connection no longer reaches, by its identifier", () => {
-    expect(scopeChoices(named, ["ENG", "GONE"]).at(-1)).toEqual({ value: "GONE", label: "GONE" });
+    expect(scopeChoices({ ...named, scope_live: false }, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+    });
+  });
+
+  // SAID ONLY WHERE THE LIST WAS READ, and held against an agent only while it is on.
+  // Mutation: judge a list nobody read, or one that is off.
+  test("says that an entry is gone, and holds an agent that is on to it", () => {
+    const read: Lane = { ...named, scope_live: true, scope_open: false };
+    expect(scopeChoices(read, ["ENG", "GONE"]).at(-1)).toEqual({
+      value: "GONE",
+      label: "GONE",
+      description: "No longer there",
+    });
+    expect(goneWords(read, ["ENG", "GONE", "LOST"])).toBe("GONE and LOST are no longer there");
+    const want = { level: read.levels[0]?.id, scope: ["ENG", "GONE"] };
+    expect(openChoice(read, { ...want, enabled: true }, "SRE")).toEqual({
+      field: "scope",
+      words: "GONE is no longer there. Edit SRE's projects to go on.",
+    });
+    expect(openChoice(read, { ...want, enabled: false }, "SRE")).toBeNull();
+    expect(openChoice(read, { ...want, enabled: true, scope: ["ENG"] }, "SRE")).toBeNull();
+    for (const unread of [
+      { ...read, scope_live: false },
+      { ...read, scope_open: true },
+    ]) {
+      expect(goneWords(unread, ["GONE"])).toBeNull();
+      expect(openChoice(unread, { ...want, enabled: true }, "SRE")).toBeNull();
+    }
   });
 
   test("names the entries in every sentence", () => {
@@ -576,9 +611,9 @@ test("an agent off at a module is forgotten, never an account to remove", () => 
   const person = { ...NEUTRAL_LANE, signed_in: true };
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
   const off = { ...sre, desired: { enabled: false } };
-  expect(availableActions(person, off, false, false)).toEqual([]);
+  expect(availableActions(person, off, false, false, false)).toEqual([]);
   // Where the module makes the accounts, one of an agent that is off is there to remove.
-  expect(availableActions(NEUTRAL_LANE, off, false, false)).toContain("remove");
+  expect(availableActions(NEUTRAL_LANE, off, false, false, false)).toContain("remove");
   expect(offSentence(person, off)).toBe("Off. The next sync forgets what it signed in with.");
   expect(offSentence(person, off, true)).toBe(
     "This agent left the company. The next sync forgets what it signed in with.",

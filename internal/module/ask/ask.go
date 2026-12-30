@@ -340,7 +340,7 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 		return err
 	}
 	if may.heard != nil {
-		*may.heard = Heard{Anything: calls.heard.Load(), Silent: calls.silence.first()}
+		*may.heard = calls.silence.heard(calls.heard.Load())
 	}
 	return nil
 }
@@ -358,6 +358,7 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 	defer cancel()
 	calls.silence.ended = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
+	calls.silence.end()
 	switch {
 	case host.Unready(err):
 		return err // It has not been asked, and this node says why.
@@ -399,8 +400,8 @@ func (a *Asker) heard(ctx context.Context, do Do, calls *calls, err error) error
 	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
 	fault := a.fault(run.Reason, "%s", Said(why))
 	no := calls.silence.behind(run.Why)
-	if no == nil && run.Reason == host.Failed && !errors.Is(ctx.Err(), context.Canceled) && calls.silence.over() {
-		no = calls.silence.atEnd()
+	if no == nil && run.Reason == host.Failed && !errors.Is(ctx.Err(), context.Canceled) {
+		no = calls.silence.late
 	}
 	if no != nil {
 		return &Unreached{Err: fault, No: no}

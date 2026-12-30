@@ -205,6 +205,9 @@ type retentionNode struct {
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
 
+	// RowUnreadable is that its row can't be read, so that nobody can tell where it stands.
+	RowUnreadable bool `json:"row_unreadable"`
+
 	// Domains is its progress KEYED BY DOMAIN, as the writer keys it; a
 	// domain absent from the map is one the node has not reported on.
 	Domains map[string]retentionNodeSeat `json:"domains"`
@@ -473,7 +476,7 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 // ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
 // is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
-	headed, read := false, false
+	headed, read, unread := false, false, false
 	for _, d := range report.Domains {
 		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
@@ -492,7 +495,11 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 				said += fmt.Sprintf(", had read %d", at.Read)
 				read = true
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
+			reach := strconv.FormatUint(at.Seq, 10)
+			if at.Rows == string(statelog.RowsUnread) {
+				reach, unread = "?", true
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", stream, last, at.NodeID, reach, said)
 			stream, last = "", ""
 		}
 	}
@@ -501,6 +508,11 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 		if read {
 			fmt.Fprintln(w, "A node that had read more than its rows hold may have a snapshot of it. Before you re-anchor "+
 				"anywhere else, look on that node: `crewlet retention reanchor -stream <log>` there says what it can put back.")
+		}
+		if unread {
+			fmt.Fprintln(w, "A node whose row can't be read may reach further than every other here. Start it if it is down, "+
+				"which writes that row again, or upgrade this node if a newer build runs there. If it is gone for good, evict it "+
+				"(`crewlet retention evict <node>`), which gives up what only its rows hold.")
 		}
 	}
 }
@@ -517,6 +529,8 @@ func rowsStandingText(rows string) string {
 		return "another history"
 	case statelog.RowsOtherStream:
 		return "of the deleted stream"
+	case statelog.RowsUnread:
+		return "unknown, its row can't be read"
 	}
 	return rows
 }
@@ -1253,7 +1267,7 @@ func yesNo(v bool) string {
 }
 
 // noteOrStamp is a node row's last column: its tombstone, the absence of any
-// report, or when it last reported.
+// report, one that can't be read, or when it last reported.
 //
 // A NODE THAT HAS NEVER REPORTED is said so rather than printed as `-`: it is
 // counted at position zero and blocks every term derived from the counted
@@ -1269,6 +1283,9 @@ func noteOrStamp(n retentionNode) string {
 		}
 		return fmt.Sprintf("evicted by %s, effective %s", n.Evicted.By,
 			stampOrDash(n.Evicted.EffectiveAt))
+	}
+	if n.RowUnreadable {
+		return "row can't be read"
 	}
 	if n.At.IsZero() {
 		return "no position yet"

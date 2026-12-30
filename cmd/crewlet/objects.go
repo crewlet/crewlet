@@ -34,10 +34,13 @@ func runObjects(environ config.Source, args []string, stdout, stderr io.Writer) 
 	switch sub {
 	case "status":
 		return objectsStatus(environ, rest, stdout, stderr)
+	case "give-up":
+		return objectsGiveUp(environ, rest, stdout, stderr)
 	case "migrate":
 		return objectsMigrate(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet objects status [<config.yaml>] [-api URL] [-json]")
+		fmt.Fprintln(stderr, "       "+objectsGiveUpUsage)
 		fmt.Fprintln(stderr, "       crewlet objects migrate -to s3 -target <absolute path on the "+
 			"engine's host> [-final] [<config.yaml>] [-api URL] [-json]")
 		return flag.ErrHelp

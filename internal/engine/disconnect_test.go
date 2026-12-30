@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestEverySurfaceHasADisconnector(t *testing.T) {
 // surface is never what a case's disconnect stops on.
 type noopWriter struct{}
 
-func (noopWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
+func (noopWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor, func(context.Context) error) ([]string, error) {
 	return nil, nil
 }
 func (noopWriter) Seat(context.Context, string) ([]byte, error) { return nil, nil }
@@ -166,7 +167,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 			Handle:  "sre-lead",
 			Secrets: []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"},
 		}},
-	}, testParty)
+	}, testParty, nil)
 	if err != nil {
 		t.Fatalf("forgetRemoved: %v", err)
 	}
@@ -201,7 +202,7 @@ func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 	}
 
 	if err := e.forgetRemoved(t.Context(), "desk", provision.Removed{},
-		testParty); err != nil {
+		testParty, nil); err != nil {
 		t.Fatalf("forgetRemoved: %v", err)
 	}
 
@@ -224,7 +225,7 @@ func TestATeardownWithNoSecretStoreFailsRatherThanDroppingTheBlock(t *testing.T)
 
 	err := e.forgetRemoved(t.Context(), "desk", provision.Removed{
 		Accounts: []provision.Removal{{Handle: "sre-lead", Secrets: []string{"SRE_TOKEN"}}},
-	}, testParty)
+	}, testParty, nil)
 	if err == nil {
 		t.Fatal("forgetRemoved = nil over credentials it could not delete, so the " +
 			"block would drop with them still sealed and nothing would retry")
@@ -318,7 +319,7 @@ type droppingWriter struct {
 	by []iam.Actor
 }
 
-func (w *droppingWriter) Disconnect(_ context.Context, _ integration.Kind, _ string, by iam.Actor) ([]string, error) {
+func (w *droppingWriter) Disconnect(_ context.Context, _ integration.Kind, _ string, by iam.Actor, _ func(context.Context) error) ([]string, error) {
 	w.by = append(w.by, by)
 	return nil, nil
 }
@@ -330,7 +331,7 @@ type refusingWriter struct {
 	err error
 }
 
-func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
+func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor, func(context.Context) error) ([]string, error) {
 	return nil, w.err
 }
 
@@ -345,7 +346,7 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	pass := &removingPass{}
 	d := vendorDisconnect{engine: e, kind: "suite", pass: pass}
 	_, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
-	if !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), `"suite_ads"`) || pass.ran {
+	if !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), "Acme Ads") || pass.ran {
 		t.Errorf("with a product on it: %v, and the teardown ran: %v", err, pass.ran)
 	}
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite, moduletest.Suite()))
@@ -386,7 +387,7 @@ func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
 	e, company := sealingEngine(t, "https://desk.example.com")
 	e.epoch.current.Store(company)
 	refused := errors.New("units[0].roles[0].integrations.desk.level: conflicting settings")
-	e.UseConfigWriter(refusingWriter{err: refused})
+	e.UseConfigWriter(refusingWriter{err: fmt.Errorf("%w: %w", integration.ErrBlockNotRemoved, refused)})
 
 	pass := &removingPass{}
 	d := vendorDisconnect{engine: e, kind: "desk", pass: pass}
@@ -403,5 +404,40 @@ func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
 		errors.New("engine: desk teardown: 401"), time.Now())
 	if state.TeardownHeldBy != integration.TeardownHeldByVendor {
 		t.Errorf("a vendor failure is recorded as held by %q", state.TeardownHeldBy)
+	}
+}
+
+// A TEARDOWN WHOSE CONNECTION ENDED ANOTHER WAY TAKES NOTHING MORE: what is under its name since
+// is a new connection's, to sign in with, sealed or in the settings.
+func TestATeardownOfAConnectionThatEndedTakesNothingMore(t *testing.T) {
+	t.Parallel()
+	const sealed = "ADA_DESK_TOKEN"
+	for name, tc := range map[string]struct {
+		asked int // how often the disconnect still stood
+		ran   bool
+	}{"before the app is asked": {0, false}, "while the app was": {1, true}} {
+		e, company := sealingEngine(t, "https://desk.example.com")
+		e.epoch.current.Store(company)
+		writer := &droppingWriter{}
+		e.UseConfigWriter(writer)
+		sink, err := e.SetupSink(testParty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = sink.Record(t.Context(), sealed, "pat-1"); err != nil {
+			t.Fatal(err)
+		}
+		pass := &removingPass{removed: provision.Removed{Accounts: []provision.Removal{{Handle: "ada", Secrets: []string{sealed}}}}}
+		_, err = vendorDisconnect{engine: e, kind: "desk", pass: pass}.Disconnect(t.Context(), integration.TeardownRequest{
+			By: testParty, Stands: func(context.Context) error {
+				if tc.asked--; tc.asked < 0 {
+					return integration.ErrMoved
+				}
+				return nil
+			}})
+		e.refreshSecrets(t.Context())
+		if got, _ := e.LookupSecret(sealed); got != "pat-1" || !errors.Is(err, integration.ErrMoved) || pass.ran != tc.ran || len(writer.by) != 0 {
+			t.Errorf("%s: %v; its token is %q, the app was asked: %t, blocks dropped: %d", name, err, got, pass.ran, len(writer.by))
+		}
 	}
 }

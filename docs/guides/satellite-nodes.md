@@ -273,8 +273,8 @@ that node.
 From the logs on the satellite:
 
 ```
-seat_claimed    seat=eu-support epoch=3
-inbox_attached  seat=eu-support epoch=3 elapsed_ms=5.1
+seat_claimed    seat=eu-support epoch=1798534800000
+inbox_attached  seat=eu-support epoch=1798534800000 elapsed_ms=5.1
 ```
 
 ### Probe it

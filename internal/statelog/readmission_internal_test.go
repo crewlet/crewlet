@@ -9,11 +9,11 @@ import (
 
 // A READMISSION OUTDATES A ROW ONCE EVERY RECORD THE ROW NAMES IS FROM BEFORE IT: by the log's order, and past its own sequence by the
 // broker's instants, further apart than that clock may go back. A doubt keeps what the row said, and so does a readmission that
-// doesn't say where the node stood. How far the node had ever read stays as the row said it.
+// doesn't say where the node stood. How far the node had ever read stays as the row said it, and whether it asks what becomes of that.
 //
 // Mutations: judge by the checkpoint alone; by the instants alone, or the order alone; leave the clock no room; count another log's
 // sequences; take a readmission that names no place for one at 0; lose that the row said the log diverged, or carry that elsewhere;
-// lose how far the node had ever read.
+// lose how far the node had ever read, or that it asks.
 func TestWhatAReadmissionOutdates(t *testing.T) {
 	t.Parallel()
 	when := atHour(5)
@@ -36,6 +36,7 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 	}
 	remade := func(p *coord.DomainPosition) { p.StreamCreatedAt = atHour(1) }
 	diverged := func(p *coord.DomainPosition) { p.LogDiverged = true }
+	asks := func(it bool) func(*coord.DomainPosition) { return func(p *coord.DomainPosition) { p.Asks = &it } }
 	found := read(3, atHour(3))
 	for name, c := range map[string]struct {
 		row  coord.DomainPosition
@@ -62,12 +63,15 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 		"the register held no row at that":          {read(9, atHour(4)), &coord.DomainPosition{}, false},
 		"it said the log diverged, and still stood": {with(found, diverged), &found, false},
 		"it said the log diverged elsewhere":        {with(read(9, atHour(4)), diverged), &found, true},
+		"it asked, and still stood":                 {with(found, asks(true)), &found, false},
+		"it didn't ask, and still stood":            {with(found, asks(false)), &found, false},
+		"it had read more, and asked":               {with(read(9, atHour(4)), asks(true)), &found, true},
 	} {
 		now, outdated := Readmission{Seq: 6, When: when, At: c.at}.Outdates(c.row)
 		want := c.row
 		if c.want {
 			want = found
-			want.Stood = c.row.Stood
+			want.Stood, want.Asks = c.row.Stood, c.row.Asks
 		}
 		if outdated != c.want || now != want {
 			t.Errorf("%s: %+v (outdated: %v), want %+v", name, now, outdated, want)

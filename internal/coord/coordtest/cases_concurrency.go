@@ -110,8 +110,8 @@ var concurrencyCases = []testCase{
 		if len(winners) != 1 {
 			h.t.Fatalf("%d claimants won the same resource: %v", len(winners), winners)
 		}
-		if winners[0].Epoch != 1 {
-			h.t.Fatalf("the winner holds epoch %d, want 1", winners[0].Epoch)
+		if winners[0].Epoch <= 0 {
+			h.t.Fatalf("the winner holds epoch %d, want one above none", winners[0].Epoch)
 		}
 		h.mustHold("seat:ceo", winners[0].Owner)
 	}},

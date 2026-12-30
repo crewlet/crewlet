@@ -298,13 +298,13 @@ func TestTheBootSaysWhereTheFirstPersonIsInvited(t *testing.T) {
 	}{
 		{"no company", nobody, func() ([]session.Seat, bool) { return nil, false }, free,
 			true, []string{"has no company yet", "kind: human", "crewlet config import",
-				"Org chart › Edit org", "-seat <handle>"}, []string{"founder", "Agents ›"}},
+				"Company › Structure", "-seat <handle>"}, []string{"founder", "Agents ›"}},
 		{"no human seat", nobody, func() ([]session.Seat, bool) { return nil, true }, free,
 			true, []string{"has no human seats", "kind: human", "-seat <handle>"},
 			[]string{"has no company yet"}},
 		{"human seats", nobody, both, free,
 			true, []string{"vacant human seat (founder, ops-lead)",
-				"Company › Org chart › the seat › Invite",
+				"Company › Structure › the seat › Invite",
 				"crewlet iam invite <address> -seat <handle>"},
 			[]string{"has no human seats", "has no company yet", "Agents ›"}},
 		// A SERVICE ACCOUNT ON A SEAT is not a vacancy: an invitation onto
@@ -333,7 +333,7 @@ func TestTheBootSaysWhereTheFirstPersonIsInvited(t *testing.T) {
 			func(context.Context, fleettime.Clock) (iamdomain.SeatClaims, error) {
 				return iamdomain.SeatClaims{}, errors.New("not caught up")
 			},
-			true, []string{"crewlet iam seats -unheld", "Company › Org chart",
+			true, []string{"crewlet iam seats -unheld", "Company › Structure",
 				"-seat <handle>"},
 			[]string{"founder", "ops-lead", "Agents ›"}},
 		{"somebody is in", func(context.Context) (bool, error) { return true, nil },
