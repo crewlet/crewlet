@@ -232,15 +232,26 @@ type ConsentRevocation struct {
 // on through the connection it held, as ONE revision.
 //
 // THE ONE WRITER OF A DISCONNECT, for the engine's teardown and a forced one
-// alike. The merge patch `{"integrations":{kind:null}}` alone is refused where
-// an agent is still on at an integration the company has not connected, so the
-// teardown would retry for ever.
-// The seats go off in the same revision the block leaves in
-// ([config.Company.TurnOffDisconnected]).
+// alike: a merge patch of the block alone is refused where an agent is still on.
 //
 // The refusals are a write's: a [*RacedError] for a stale Expect and a
 // [*ValidationError] for a company the change still leaves invalid.
+//
+// A CALLER THAT EXPECTS NO REVISION HAS LOST NOTHING when another lands first
+// (the teardown's own sealing among them), so it is made again on the one that
+// won, Still asked anew, [charterAttempts] times in all.
 func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Disconnected, error) {
+	for attempt := 1; ; attempt++ {
+		out, err := s.disconnectOnce(ctx, req)
+		var raced *RacedError
+		if req.Expect != "" || attempt == charterAttempts || !errors.As(err, &raced) {
+			return out, err
+		}
+	}
+}
+
+// disconnectOnce is one attempt, on the fleet's revision as it reads now.
+func (s *Service) disconnectOnce(ctx context.Context, req DisconnectRequest) (Disconnected, error) {
 	kind := strings.TrimSpace(req.Kind)
 	if kind == "" {
 		return Disconnected{}, &PatchError{Err: errEmptyPatch}

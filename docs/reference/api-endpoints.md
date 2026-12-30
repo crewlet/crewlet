@@ -3025,7 +3025,9 @@ A failed teardown pass is recorded on the surface's reconcile row with
 `settings` where the company's settings refuse the revision that removes the
 block (some other rule the removal breaks, which `last_error` names by path).
 Forcing writes the same revision, so a disconnect the settings hold is moved by
-changing the setting, then disconnecting again.
+changing the setting, then disconnecting again. A revision that another write
+overtook was refused by nobody: it is made again on the newer one, and records no
+failure.
 
 **An agent's access there can't be changed meanwhile**, since the disconnect
 turns every agent off. A save of the Agents tab (its dry run too), `keep`,
@@ -3271,6 +3273,8 @@ A seat lane whose integration puts anything in the agent's own box while it is o
 - A file a vendor's CLI finds through a variable adds that variable to `env`, its value the file's path from the box's home: `{"name": "CLI_TOKEN_FILE", "value": "~/.config/crewlet/token"}`. The launch sets it to the file's absolute path in the agent's box, joined onto that box's own home, so it is right in every cell.
 
 `revision` is the company revision the answer was read at, and the `ETag` is the same value quoted.
+
+While the integration is [being disconnected](#disconnecting) its app is not asked: `options` is then what this node read of it last, or what the lane holds without the app.
 
 Fields of an `options` entry:
 

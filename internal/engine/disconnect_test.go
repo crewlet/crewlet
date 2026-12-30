@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -386,7 +387,7 @@ func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
 	e, company := sealingEngine(t, "https://desk.example.com")
 	e.epoch.current.Store(company)
 	refused := errors.New("units[0].roles[0].integrations.desk.level: conflicting settings")
-	e.UseConfigWriter(refusingWriter{err: refused})
+	e.UseConfigWriter(refusingWriter{err: fmt.Errorf("%w: %w", integration.ErrBlockNotRemoved, refused)})
 
 	pass := &removingPass{}
 	d := vendorDisconnect{engine: e, kind: "desk", pass: pass}

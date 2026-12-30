@@ -28,7 +28,7 @@ import { EntryMark } from "~/routes/settings/integrations/EntryMark.tsx";
 import { useIntegrations, type Model, type Tool } from "~/routes/settings/integrations/model.ts";
 
 function IntegrationAccess({ tool, model, handle }: { tool: Tool; model: Model; handle: string }) {
-  const access = useAccess(tool.entry.key);
+  const access = useAccess(tool.entry.key, model.rows.get(tool.entry.key));
   const readOnly = useOperatorManaged(access.data);
   const held = accessHold(model.managed, model.admin, readOnly);
   return (

@@ -227,7 +227,7 @@ export function AppPane({
   // for a pass at work is over once a later check stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
-  const access = useAccess(tool.configured ? tool.entry.key : null);
+  const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;

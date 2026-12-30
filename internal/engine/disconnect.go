@@ -23,7 +23,9 @@ type ConfigWriter interface {
 	// turned on at an integration the company has not connected.
 	//
 	// still is asked over the document the write replaces, and its error
-	// refuses it ([integration.TeardownRequest.Stands]).
+	// refuses it ([integration.TeardownRequest.Stands]). A document that refuses to be
+	// without the block is [integration.ErrBlockNotRemoved], and other writes that
+	// kept landing first are [integration.ErrDisconnectUnavailable].
 	Disconnect(ctx context.Context, kind integration.Kind, summary string,
 		by iam.Actor, still func(context.Context) error) (seatsOff []string, err error)
 
@@ -207,7 +209,7 @@ func (e *Engine) dropBlock(
 		// The vendor work is durable, so a retry re-runs a teardown with
 		// nothing left to remove and tries the block again: every teardown
 		// is safe to repeat.
-		return fmt.Errorf("%w: remove the %s block: %w", integration.ErrBlockNotRemoved, kind, err)
+		return fmt.Errorf("remove the %s block: %w", kind, err)
 	}
 	if len(seatsOff) > 0 {
 		log.InfoContext(ctx, "disconnect_seats_turned_off",
