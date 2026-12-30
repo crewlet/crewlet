@@ -2842,7 +2842,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 
 	outcome, need, err := e.join(ctx, s, s.openLogs())
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
-		outcome, err = e.goesBackAlone(ctx, s, outcome)
+		outcome, err = e.goesBackAlone(ctx, s, outcome, need)
 	}
 	switch {
 	case outcome != "":

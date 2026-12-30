@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -141,17 +142,19 @@ func (e *Engine) putsBack(ctx context.Context, s *stateLog, conn *nats.Conn, own
 	return err
 }
 
-// goesBackAlone puts this node's newest snapshot back without anybody's word, where a join ended as found with none to take
-// and no other data node runs: nobody else's is on its way, and until then the node lacks what its logs no longer hold.
-// NOTHING IS LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot still
-// waits for its reanchor. It answers what the join came to, every applier halted.
+// goesBackAlone puts this node's newest snapshot back without anybody's word, where a join over need ended as found with
+// none to take and no other data node runs: nobody else's is on its way, and until then the node lacks what its logs no
+// longer hold. NOTHING IS LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot
+// still waits for its reanchor. It answers what the join came to, every applier halted.
 //
 // WHERE ANOTHER ONE RUNS IT IS THE OPERATOR'S TO SAY ([Engine.AdoptOwnSnapshot]): rows that hold more than a log make the
 // others refuse to write to it, and one of them can have a snapshot that the logs go on from. So that is asked again under
 // the hold, as the fit is.
 //
-// ONCE, by what asks for it: from the snapshot on, every log can be read again, so no beat asks for a join.
-func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutcome) (joinOutcome, error) {
+// EACH SNAPSHOT ONCE AT MOST, with nothing counted: it goes back only where that ends what at least one log asks for
+// ([stateLog.helps]). Afterwards the rows stand where the snapshot does or past it, so what still asks then is something it
+// doesn't help; and putting it back stops every other log meanwhile.
+func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutcome, need joinNeed) (joinOutcome, error) {
 	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
 	taken, have := newestSnapshot(s.snapshotDir)
 	if !ok || conn.Conn() == nil || !have {
@@ -171,6 +174,9 @@ func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutco
 		if why, told := statelog.Tell(unfit); told {
 			return nil, &statelog.Telling{Say: why + ". `crewlet retention status` names what each log waits for. What neither its " +
 				"log, this snapshot nor another node holds is only in a backup from before it was trimmed", Err: unfit}
+		}
+		if unfit == nil {
+			unfit = s.helps(ctx, taken, from, need)
 		}
 		if unfit != nil {
 			return nil, unfit
@@ -196,6 +202,99 @@ func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutco
 			"them, so its rows are those of its own snapshot again; each log in `decide` ends before them or lost what this "+
 			"node had read, and is followed once it is re-anchored: crewlet retention reanchor")
 	return joinAdopted, nil
+}
+
+// helps refuses to go back to taken, whose rows go on from places, where every log that need asks a snapshot for would ask
+// for one again from there on. By what the join and the beat ask, or a node goes back that asks at its next beat as before.
+// What can't be read counts as no help.
+func (s *stateLog) helps(ctx context.Context, taken statelog.Manifest, places map[string]statelog.Placement, need joinNeed) error {
+	floors := s.readFloors(ctx)
+	var still []words.Said
+	var unread []error
+	for _, name := range slices.Concat(need.behind, need.passed) {
+		running, at := s.Domain(name), taken.Domains[name]
+		if place, moved := places[name]; moved {
+			at = place.Of(at)
+		}
+		why, err := s.asksFrom(ctx, running, at, need.want.Generations[name], floors)
+		switch {
+		case err != nil:
+			unread = append(unread, fmt.Errorf("engine: read whether %s would go on from this node's snapshot: %w", running.spec.Name, err))
+			why = "whether it would go on from the snapshot couldn't be read"
+		case why == "":
+			return nil
+		}
+		still = append(still, words.Said(running.spec.Name+": "+why))
+	}
+	return &statelog.Telling{Say: "it helps none of the logs that wait for a snapshot (" + words.And(still) + "). " +
+		s.waysOn(need), Err: errors.Join(unread...)}
+}
+
+// waysOn is what ends the wait of each log that need asks a snapshot for, as a person does it. NO COMMAND ENDS A GAP
+// ([statelog.StopHole]): what the log lost is in the rows of the node that applied it, once that one runs again.
+func (s *stateLog) waysOn(need joinNeed) string {
+	var gaps, others []words.Said
+	for _, name := range slices.Concat(need.behind, need.passed) {
+		running := s.Domain(name)
+		if running.gapThrough.Load() > 0 {
+			gaps = append(gaps, words.Said(running.spec.Name))
+			continue
+		}
+		others = append(others, words.Said(running.spec.Name))
+	}
+	var ways []string
+	if len(gaps) > 0 {
+		ways = append(ways, "For "+words.And(gaps)+", start the node again that `statelog_records_lost` in this node's log "+
+			"names in `applied_by`: it applied what the log lost, and this node then takes its snapshot")
+	}
+	if len(others) > 0 {
+		ways = append(ways, "For "+words.And(others)+", `crewlet retention status` on this node names the way on")
+	}
+	return strings.Join(ways, ". ")
+}
+
+// asksFrom is why rows that stand at at on running's log would ask for a snapshot as this node's do, empty where they
+// wouldn't. generation is the one the join asks for.
+func (s *stateLog) asksFrom(ctx context.Context, running *runningLog, at statelog.DomainPosition, generation uint32,
+	floors publishedFloors) (string, error) {
+
+	if at.Generation < generation {
+		return fmt.Sprintf("it was re-anchored to generation %d, and the snapshot is of generation %d", generation, at.Generation), nil
+	}
+	if through := running.gapThrough.Load(); through > 0 {
+		next, err := gapAfter(ctx, running.log, at.Seq)
+		if err != nil {
+			return "", err
+		}
+		if through = max(through, next); at.Seq < through {
+			return fmt.Sprintf("it lost records up to %d from its middle, and the snapshot ends at %d", through, at.Seq), nil
+		}
+	}
+	stats, err := running.log.Stats(ctx)
+	if err != nil {
+		return "", err
+	}
+	gone, err := floors.removed(running.domain.Name(), stats.CreatedAt, stats.LastSeq)
+	if err != nil {
+		return "", err
+	}
+	stood := logRows{at: at.Seq, consumed: at.CheckpointStoredAt, keyed: at.StreamCreatedAt, created: stats.CreatedAt}
+	lacks := lacksRemoved(running.domain, stood, stats.FirstSeq, gone, time.Now())
+	if !lacks && !running.domain.ClaimsIdentity() {
+		// [runningLog.lacksSince] speaks of the rows as they are now, and the next beat would set it anew.
+		from, err := s.restoredFrom(ctx, running, statelog.Checkpoint{
+			At:      statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
+			KeyedTo: at.StreamCreatedAt, StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
+		}, stats.CreatedAt)
+		if err != nil {
+			return "", err
+		}
+		lacks = from.lacks
+	}
+	if lacks {
+		return fmt.Sprintf("it no longer holds records that the snapshot, which ends at %d, lacks too", at.Seq), nil
+	}
+	return "", nil
 }
 
 // afterOwn is what a join that ended as o came to where putting this node's own snapshot back failed with err: a fault of
