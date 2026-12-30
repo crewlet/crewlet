@@ -2424,7 +2424,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// half kept elsewhere is a question this node does not have. See
 	// [api.NativeSources], which sets every one or none.
 	api.NativeSources(e).Into(&opts.Sources)
-	// Settings > Models: the model routes, writing through the config
+	// Settings › Models & Fleets: the model routes, writing through the config
 	// surface and the fleet's store under one keyring, audited on this node's
 	// queue, and the questions reading every model's state. A failure returns
 	// without a surface, so it closes the assistant, as every path after the

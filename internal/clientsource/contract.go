@@ -343,6 +343,7 @@ var contract = []Entry{
 	{"AssistantInstructions", ReadInterface, "internal/config.TestTheDashboardHoldsInstructionsToTheEnginesRules"},
 
 	// models.ts
+	{"MODELS_PAGE", ReadScalar, "internal/wordsgate.TestTheEngineNamesTheDashboardsPagesAsItDoes"},
 	{"HarnessAuthMode", ReadUnion, "internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes"},
 	{"DEFAULT_HARNESS", ReadScalar, "internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes"},
 	{"DEFAULT_HARNESS_AUTH_MODE", ReadScalar, "internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes"},
@@ -478,7 +479,7 @@ var contract = []Entry{
 	{"IntegrationTool", ReadInterface, "internal/api/queries.TestTheIntegrationsRoomReadsWhatThisAnswerSends"},
 	{"IntegrationToolState", ReadUnion, "internal/integration.TestTheDashboardKnowsExactlyTheRollupStates"},
 	{"INTEGRATIONS_PAGE", ReadScalar,
-		"internal/seataccess.TestTheEngineNamesTheIntegrationsPageAsTheDashboardDoes"},
+		"internal/wordsgate.TestTheEngineNamesTheDashboardsPagesAsItDoes"},
 	{"INTEGRATION_TOOLS", ReadLiteral, "internal/integration.TestTheDashboardGroupsSurfacesAsTheEngineDoes"},
 	{"INTEGRATION_TOOL_NAMES", ReadLiteral, "internal/integration.TestTheDashboardNamesEachToolAsTheEngineDoes"},
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},

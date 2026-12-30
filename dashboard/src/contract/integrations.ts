@@ -231,8 +231,8 @@ export interface IntegrationRow {
 
 /**
  * This page as a sentence names it. The engine sends people to it in the same words, held
- * by `internal/seataccess.TestTheEngineNamesTheIntegrationsPageAsTheDashboardDoes`, and
- * `app/navIntegrations.test.ts` holds them to the sidebar's.
+ * by `internal/wordsgate.TestTheEngineNamesTheDashboardsPagesAsItDoes`, and
+ * `app/navPages.test.ts` holds them to the sidebar's.
  */
 export const INTEGRATIONS_PAGE = "Company › Integrations";
 
