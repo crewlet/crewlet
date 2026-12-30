@@ -41,6 +41,8 @@ type Copy struct {
 	// Whole is whether it is known to hold all that any other copy does: false too where the member that answers
 	// can't tell, as one that has no copy itself ([record.surely]).
 	Whole bool `json:"whole"`
+	// Short is whether it was found to lack messages: false too where the member that answers can't tell ([record.finds]).
+	Short bool `json:"short"`
 }
 
 // store is what a server says that it stores between its streams.
@@ -110,12 +112,25 @@ func (r *record) surely(stream string, member peerID) bool {
 	return member == r.self || r.countsWhole(pair{stream, member})
 }
 
+// finds is whether member's copy of stream was found to lack messages, this member's own among them. Only a copy that is written and
+// short of none itself tells that of another: what one holds more that stands still, the others may have dropped.
+func (r *record) finds(stream string, member peerID) bool {
+	_, short := r.fullest(stream)
+	switch {
+	case r.own[stream].writes != writingOn:
+		return false
+	case member == r.self:
+		return short
+	}
+	return !short && r.told(pair{stream, member}) == copyLacking
+}
+
 // memberOf is what member, called node, says of its store and its copies, and what this one's record says of those.
 func (r *record) memberOf(member peerID, node string, has store, copies map[string]streamCopy) Member {
 	m := Member{Node: node, Limit: has.limit, Stored: has.stored, Reserved: has.reserved, Copies: make(map[string]Copy, len(copies))}
 	for stream, c := range copies {
 		m.Copies[stream] = Copy{Last: c.last, Bytes: c.bytes, MaxAge: c.keepsFor, MaxBytes: c.ceiling,
-			Stopped: c.writes == writingStopped, Whole: r.surely(stream, member)}
+			Stopped: c.writes == writingStopped, Whole: r.surely(stream, member), Short: r.finds(stream, member)}
 	}
 	return m
 }

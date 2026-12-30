@@ -36,6 +36,7 @@ const moreRoom = "give it a larger volume, or more `stream.store_max_bytes` wher
 type brokerMembers struct {
 	peers []jetstream.MetaPeer
 	says  map[string]serverStore // by raft peer id
+	heard map[string]bool        // who said itself what it knows of them all, by the same
 }
 
 // serverStore is what a server says of its store.
@@ -68,12 +69,15 @@ func (s serverStore) under(promised int64) string {
 // those can give up what it has beyond copies, 0 for nothing.
 func (f *FleetBroker) members(ctx context.Context, streams []jetstream.FleetStream, copies int) (*brokerMembers, error) {
 	return f.membersUntil(ctx, streams, func(b *brokerMembers) bool {
-		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return givesUp(s, copies) && b.hinders(s, copies) != "" })
+		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {
+			return givesUp(s, copies) && (!b.heardAll(s) || b.hinders(s, copies) != "")
+		})
 	})
 }
 
 // membersUntil is it by the word of whichever member answers first, which has heard the others itself. Where that isn't enough THE
-// OTHERS ARE HEARD AS WELL, until it is: only a member with a copy of its own can tell which ones are whole.
+// OTHERS ARE HEARD AS WELL, until it is: only a member with a copy of its own can tell which ones are whole, and another one of those
+// may know better ([brokerMembers.heardAll]).
 func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.FleetStream, enough func(*brokerMembers) bool) (*brokerMembers, error) {
 	if f.e.profile.Broker == placement.BrokerClient {
 		return nil, nil
@@ -85,12 +89,15 @@ func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.Flee
 	var out *brokerMembers
 	var peers []jetstream.MetaPeer
 	var stores []shortcopy.Member
+	heard := map[string]bool{}
 	why, solo := f.reports(ctx, live, brokerOpStores, func(reply brokerReply) bool {
 		if out == nil {
 			peers = reply.Group.Peers
 		}
 		stores = append(stores, reply.Stores...)
+		heard[raftpeer.IDOf(reply.Node)] = true
 		out = membersOf(peers, stores, streams)
+		out.heard = heard
 		return enough(out)
 	})
 	switch {
@@ -103,7 +110,9 @@ func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.Flee
 }
 
 // membersOf is them by what each of stores says, with what is still to come to each of streams counted as if it were there. Of
-// one that several speak of the first word goes, and that a copy is whole where any of them knows it.
+// one that several speak of the first word goes, and that a copy is whole where any of them knows it AND NONE FOUND IT SHORT: a member
+// that is short itself may take another short one for whole. Of a mailbox in use a whole copy can be called short for a while. That
+// only delays what waits for it, on purpose, as a copy that was given up is gone for good.
 func membersOf(peers []jetstream.MetaPeer, stores []shortcopy.Member, streams []jetstream.FleetStream) *brokerMembers {
 	out := &brokerMembers{peers: peers, says: make(map[string]serverStore, len(stores))}
 	for _, m := range stores {
@@ -114,10 +123,16 @@ func membersOf(peers []jetstream.MetaPeer, stores []shortcopy.Member, streams []
 			continue
 		}
 		for stream, c := range m.Copies {
-			if is, there := first.Copies[stream]; there && c.Whole {
-				is.Whole = true
+			if is, there := first.Copies[stream]; there {
+				is.Whole, is.Short = is.Whole || c.Whole, is.Short || c.Short
 				first.Copies[stream] = is
 			}
+		}
+	}
+	for _, says := range out.says {
+		for stream, is := range says.Copies {
+			is.Whole = is.Whole && !is.Short
+			says.Copies[stream] = is
 		}
 	}
 	for _, s := range streams {
@@ -412,6 +427,15 @@ func (b *brokerMembers) takers(s jetstream.FleetStream) int {
 		}
 	}
 	return n
+}
+
+// heardAll is whether each server that runs and has a copy of s has said itself which ones are whole. One that says nothing in time is
+// passed over, and what the others said stands: whoever calls a copy whole has held its own against every other since its start, the
+// silent one's too ([shortcopy.Copy]).
+func (b *brokerMembers) heardAll(s jetstream.FleetStream) bool {
+	return !slices.ContainsFunc(b.peers, func(p jetstream.MetaPeer) bool {
+		return slices.Contains(s.On, p.Peer) && !p.Offline && !b.heard[p.Peer]
+	})
 }
 
 // holdsBack is why the copy of s that the server with the id keeps can't move to another yet, "" where it can.

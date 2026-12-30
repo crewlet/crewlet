@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -439,10 +440,45 @@ func TestTheServersAreAskedOfAMember(t *testing.T) {
 	}
 }
 
-// WHICH COPIES ARE WHOLE ONLY A SERVER TELLS THAT HAS ONE ITSELF, so the others are asked as well where one is to be given up, until one of them
-// can tell. Where none can, or the rest say nothing, what the first said stands.
+// A NODE OF ANOTHER BUILD THAT SAYS NOTHING OF SHORT COPIES has found none and denied none: its word that one is whole goes, and no
+// further than anybody else's.
 //
-// Mutations: go by the first that answers, or where it hasn't heard one of them; ask the others whatever is wanted; go by the last; take what
+// Mutation: take what it left out for a word that none is short.
+func TestAnAnswerWithoutShortCopiesSaysNothingOfThem(t *testing.T) {
+	t.Parallel()
+	const node = "node-b"
+	says := func(copied string) shortcopy.Member {
+		var m shortcopy.Member
+		if err := json.Unmarshal([]byte(`{"node":"`+node+`","copies":{"A":`+copied+`}}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	const without, finds = `{"last":100,"whole":true}`, `{"last":100,"short":true}`
+	for name, tc := range map[string]struct {
+		said []string
+		want bool
+	}{
+		"alone":                     {[]string{without}, true},
+		"before one that found it":  {[]string{without, finds}, false},
+		"after one that found it":   {[]string{finds, without}, false},
+		"beside another without it": {[]string{without, without}, true},
+	} {
+		var stores []shortcopy.Member
+		for _, copied := range tc.said {
+			stores = append(stores, says(copied))
+		}
+		if is := membersOf(groupOf(node).Peers, stores, nil).says[raftpeer.IDOf(node)].Copies["A"]; is.Whole != tc.want {
+			t.Errorf("%s: its copy counts as whole: %v, want %v", name, is.Whole, tc.want)
+		}
+	}
+}
+
+// WHICH COPIES ARE WHOLE ONLY A SERVER TELLS THAT HAS ONE ITSELF, so the others are asked as well where one is to be given up, until one of them
+// can tell. Where none can, or the rest say nothing, what the first said stands. AND WHERE ONE CALLS A COPY WHOLE THAT ANOTHER ONE FOUND
+// SHORT it isn't known to be whole, whoever answers first: two that are short alike take each other for whole.
+//
+// Mutations: go by whoever calls it whole; ask nobody more once one does; go by the first that answers, or where it hasn't heard one of them; ask the others whatever is wanted; go by the last; take what
 // one of them can't tell for an error.
 func TestTheOthersAreAskedWhichCopiesAreWhole(t *testing.T) {
 	t.Parallel()
@@ -454,6 +490,10 @@ func TestTheOthersAreAskedWhichCopiesAreWhole(t *testing.T) {
 	streams := []jetstream.FleetStream{{Name: "A", Copies: 2, Sure: 2, Last: 100, On: peersOf("node-b", "node-c")}}
 	deaf := says(1, true)
 	deaf.stores = deaf.stores[:2]
+	finds := says(1, false)
+	for _, m := range finds.stores[1:] {
+		m.Copies["A"] = shortcopy.Copy{Last: 100, Short: true}
+	}
 	for name, tc := range map[string]struct {
 		first  *fakeMember // one that can tell of no copy where it is nil
 		other  *fakeMember
@@ -462,6 +502,8 @@ func TestTheOthersAreAskedWhichCopiesAreWhole(t *testing.T) {
 	}{
 		"one of the others can tell": {other: says(2, true), copies: 1, want: true},
 		"the first hasn't heard one": {first: deaf, other: says(1, true), copies: 1, want: true},
+		"another found it short":     {first: says(1, true), other: finds, copies: 1},
+		"the first found it short":   {first: finds, other: says(2, true), copies: 1},
 		"none can":                   {other: says(2, false), copies: 1},
 		"the other can't be read":    {other: &fakeMember{groupOK: errStoreDown}, copies: 1},
 		"no copy is to be given up":  {other: says(2, true), copies: 2},
