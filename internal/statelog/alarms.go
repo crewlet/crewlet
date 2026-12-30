@@ -3006,7 +3006,7 @@ var table = []rule{
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialNoticeDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialNoticeDays*day && left > CredentialWarningDays*day
 		}),
-		remedy: modelRemedy("Rotate the credential before it expires: Settings › Models & Fleets › the " +
+		remedy: modelRemedy("Rotate the credential before it expires: " + words.ModelsPage + " › the " +
 			"entry › Rotate tests the new value before it replaces the old one, and the " +
 			"models that read it switch to it at once."),
 	},
@@ -3021,7 +3021,7 @@ var table = []rule{
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialWarningDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialWarningDays*day && left > 0
 		}),
-		remedy: modelRemedy("Rotate the credential now: Settings › Models & Fleets › the entry › " +
+		remedy: modelRemedy("Rotate the credential now: " + words.ModelsPage + " › the entry › " +
 			"Rotate. Once it expires every seat on the model is refused."),
 	},
 	{
@@ -3049,7 +3049,7 @@ var table = []rule{
 			}
 			return AlarmEntry{}, false
 		}),
-		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
+		remedy: modelRemedy("Give the model a credential that signs in: " + words.ModelsPage + " › " +
 			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
 			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
 			"until then, and its seats fall back to the next entry in their chain if " +
@@ -3071,8 +3071,8 @@ var table = []rule{
 		}),
 		remedy: modelRemedy("Nothing, if the plan's limit is expected: the engine reads the " +
 			"plan's status on its own and brings the model back when the plan resets or is " +
-			"raised, and its seats fall back meanwhile. To check now, Settings › Models & " +
-			"Fleets › the entry › Retry reads the plan (or asks the vendor once where the plan " +
+			"raised, and its seats fall back meanwhile. To check now, " + words.ModelsPage +
+			" › the entry › Retry reads the plan (or asks the vendor once where the plan " +
 			"cannot be read), and Clear stops every node sitting it out."),
 	},
 	{
@@ -3094,7 +3094,7 @@ var table = []rule{
 		}),
 		remedy: modelRemedy("Seats are not working. Add a fallback entry to their chain " +
 			"(a model on another sign-in), raise the plan, or wait for the reset the " +
-			"vendor named; Settings › Models & Fleets › the entry › Retry reads the plan now."),
+			"vendor named; " + words.ModelsPage + " › the entry › Retry reads the plan now."),
 	},
 	{
 		// A mirror not brought level for longer than its own refresh promise (the
@@ -3266,8 +3266,8 @@ var table = []rule{
 				"provisioning pass mints%s", s.Server, spoken(now.Sub(s.WaitingSince)), noted(s.Wait)),
 				Since: s.WaitingSince, Seat: s.Wait.Seat}, true
 		}),
-		remedy: mcpRemedy("Open the integration that mints the agent's credential (Settings › " +
-			"Integrations): its last pass says what it is waiting for. The instance starts " +
+		remedy: mcpRemedy("Open the integration that mints the agent's credential (" +
+			words.IntegrationsPage + "): its last pass says what it is waiting for. The instance starts " +
 			"once the credential is sealed and reaches its node; until then that agent is " +
 			"offered none of the server's tools."),
 	},
@@ -3622,7 +3622,7 @@ const day = 24 * time.Hour
 // modelRemedy is a model alarm's remedy, ending with the two places a person
 // reads the entry from: the page and the doctor.
 func modelRemedy(what string) string {
-	return what + " Settings › Models & Fleets names the entry, and `crewlet llm doctor <key>` " +
+	return what + " " + words.ModelsPage + " names the entry, and `crewlet llm doctor <key>` " +
 		"checks it end to end on a node."
 }
 

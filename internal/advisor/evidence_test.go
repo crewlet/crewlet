@@ -518,7 +518,7 @@ func TestASeatPausedForAFailureIsOneFindingPerKind(t *testing.T) {
 	}
 	models := byClass[advisor.ClassModelsCredential]
 	if models.Subject.Seat != "pm" || !slices.Equal(models.Names, []string{"PM"}) ||
-		models.Fix.Kind != advisor.FixExternalStep || !strings.Contains(models.Fix.Sentence, "Settings, Models") {
+		models.Fix.Kind != advisor.FixExternalStep || !strings.Contains(models.Fix.Sentence, "under Settings › Models & Fleets, then") {
 		t.Errorf("the models finding = %+v, want PM's, its credentials replaced under Settings", models)
 	}
 	address := byClass[advisor.ClassSignInAddress]
