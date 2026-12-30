@@ -140,7 +140,7 @@ func (r *SignInRefusal) Error() string { return "engine: " + r.Reason + ". " + r
 var refusedState = &SignInRefusal{
 	Status: http.StatusBadRequest,
 	Reason: "this sign-in link is not one this engine issued, has expired, or was already used",
-	Remedy: "Start the sign-in again from its page in Settings",
+	Remedy: "Start the sign-in again from its own page",
 }
 
 // SignInLanding is what the vendor sent the person's browser back with.
