@@ -61,9 +61,7 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 		"what this node runs, overriding node.roles: "+roleNames(", "))
 	f.mode = fs.String("mode", string(statelog.ModeNormal),
 		"normal (default) or maintenance, which starts this node's broker and "+
-			"nothing that writes, so that the company's files can be moved to "+
-			"another store with `crewlet objects migrate`: every node has to be "+
-			"in it for that")
+			"nothing that writes")
 	f.apiHost = fs.String("api-host", "", "bind address, overriding api.host")
 	f.apiPort = fs.Int("api-port", -1,
 		"bind port, overriding api.port; 0 serves no HTTP at all")

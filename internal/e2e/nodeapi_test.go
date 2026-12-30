@@ -285,9 +285,6 @@ func wireAPI(
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),
 		Backup:      e.Backups(),
-		// THE MOVE OF THE COMPANY'S FILES to an S3 bucket, which only the
-		// engine can make, as cmd/crewlet hands it: api.New requires it.
-		Objects: e,
 		// THE RUNTIME AUDIT, onto this node's own queue as cmd/crewlet
 		// hands it: api.New requires it.
 		Audit: backends.Queue,

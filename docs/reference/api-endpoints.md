@@ -781,7 +781,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, `POST /objects/give-up` (a check excepted), every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop`, `/start`, `/remove` (a check excepted) and `/readmit`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), `PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/give-up` (a check excepted), every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop`, `/start`, `/remove` (a check excepted) and `/readmit`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), `PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/reanchor`, `GET /worklet/retention/adopt-snapshot`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -11278,44 +11278,6 @@ It is `202` once the files go on without the store, which [`GET /fleet/settings`
 | `409` | `object_store_not_left` | The files aren't on their way out of it: `detail` says where they are |
 | `503` | `unavailable` | Where the files are can't be read, or changed each time: nothing was done. Or the store that keeps it gave no answer, and `detail` says that it may have been given up: read `GET /fleet/settings` first |
 | `500` | `fleet_settings_failed` | Anything else |
-
-### `POST /objects/migrate`
-
-Copies every object the company's files name from the fleet's object store into an S3-compatible bucket, plus every object a derived row names (which the engine could rebuild, but would on every node) or a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) does, and on the final pass moves the fleet's record of where its files are. `crewlet objects migrate
---to s3` is a client of this route; the procedure is in [Moving the files to a
-bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
-
-| Parameter | Meaning |
-|-----------|---------|
-| `target` | Required. Absolute path **on the engine's host** to a Tier A file, a regular file of at most 1 MiB or a link to one, whose `store.objects` block names the bucket (`backend: s3`): the file every node runs with after the move. Its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses this API. |
-| `final` | `true` runs the final pass, which seals the `nats` bucket and moves the fleet's record. Without it the pass only copies. |
-
-```json
-{
-  "from": "nats",
-  "to": "s3:https://s3.example.com/crewlet-files/acme/",
-  "final": true,
-  "sealed": true,
-  "moved": true,
-  "direct_upload": "available",
-  "pass": {"referenced": 18211, "present": 18190, "copied": 21,
-           "copied_bytes": 4194304, "unreadable": 0, "complete": true,
-           "derived": {"referenced": 64, "present": 61, "copied": 3,
-                       "copied_bytes": 12582912, "unreadable": 0},
-           "waiting": {"referenced": 2, "present": 1, "copied": 1,
-                       "copied_bytes": 40960, "unreadable": 0}},
-  "next": "The fleet's files are in …"
-}
-```
-
-`pass.present` counts objects the bucket already held at their size (and digest, where the provider keeps one), so a stopped pass resumes by running again. `pass.unreadable` counts objects the fleet's store could not give back whole (missing or damaged), named in `pass.unreadable_files`; no copy can bring them back, and `objects_missing` already counts them. `pass.derived` holds the same counts for the objects derived rows name ([live, retired and derived
-references](../concepts/object-store.md#live-retired-derived-and-expendable-references)), copied like a file's. An unreadable derived object is counted in `pass.derived.unreadable`, named nowhere, and never holds the final pass up: nothing is lost, the engine builds it again. `pass.waiting` holds them for what waiting harness memory names, each object once; an unreadable one is likewise only counted, though no store has it.
-
-It is **synchronous** and runs to its end even if the client gives up, for the backup's reason. It needs `admin` and a recent proof of identity, like every deployment control. Refusals:
-
-- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path or not a regular file of at most 1 MiB, does not load (each fault by its setting, [kind](cli.md#crewlet-validate) and line, never the file's values), names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, one still running seats or stopping with a run's results left to keep, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
-  see](../concepts/object-store.md#what-a-build-cannot-see)). A final pass copies only what this build's tables name, and the store it leaves behind is deleted after it.
-- **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store, the bucket or the coordination store stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again; after a final pass whose `report` says `sealed`, before any node leaves maintenance mode.
 
 ### `GET /backups`
 

@@ -1264,7 +1264,7 @@
         "actions": [
           "wait"
         ],
-        "detail": "An eviction adds a record to the logs, and this node runs in maintenance mode, which adds nothing while the company's files are moved to another store. Run it once the fleet is back in normal mode (`crewlet run` without -mode).",
+        "detail": "An eviction adds a record to the logs, and this node runs in maintenance mode, which adds nothing. Run it on a node in normal mode, or here once this one is (`crewlet run` without -mode).",
         "error": "not_publishing",
         "hint": "This node is in maintenance mode and writes nothing to the logs until it is restarted into normal mode; run the gesture again then.",
         "message": "This node is in maintenance mode and writes nothing to the logs, so nothing was judged or written. Run it again once it is back in normal mode.",

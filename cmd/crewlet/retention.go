@@ -1170,8 +1170,8 @@ func waitAdvice(refusal string) string {
 			"says when it has caught up, and `crewlet retention snapshots` whether " +
 			"a peer can donate one; then run this again"
 	case "not_publishing":
-		return "it is in maintenance mode while the company's files are moved: once " +
-			"it has been restarted into normal mode, run this again"
+		return "it is in maintenance mode: once it has been restarted into normal " +
+			"mode, run this again"
 	}
 	return ""
 }

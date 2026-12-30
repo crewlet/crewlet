@@ -26,7 +26,6 @@ subcommand below is served by it.
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
-| `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
 | `crewlet gitlet verify [config] [-repo NAME]… [-repair] [-json]` | Check **this node's** cache of every (or the named) repository against its rows; `-repair` fixes in place where only the copy's directory is out of place, else rebuilds. Each Gitlet node keeps its own cache, so verify each. **Exits non-zero when any copy is not clean**, after checking all (a per-node cron hook) |
@@ -1607,7 +1606,6 @@ be stated; `crewlet retention status` names those nodes.
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
 crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
-crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
 Where the company's files are kept, and what the
@@ -1642,32 +1640,6 @@ Has the company's files go on without an object store that is gone for good, one
 The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in a provider's bucket. The fleet's own, should it come back after all, is [emptied a day later](../concepts/object-store.md#moving-the-files-to-a-bucket), once what the company still lacks is copied from it.
 
 Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
-
-### `crewlet objects migrate`
-
-Moves the company's files from the fleet's NATS bucket to an S3-compatible
-bucket, with a pause of the whole company at the end. [`crewlet fleet
-set`](../concepts/object-store.md#moving-the-files-to-a-bucket) moves them
-without one. It asks a **data node**
-([`POST /objects/migrate`](api-endpoints.md#post-objectsmigrate)), because only
-the engine reads the objects, the records naming them and the coordination
-record the move ends with.
-
-- `-to s3` names where the files go; an S3-compatible bucket is the one other store.
-- `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
-- Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)), and says what settles that.
-
-It prints what the pass found: objects the files name, how many the bucket
-already held and how many were copied, the same for derived objects and for what
-waiting harness memory names where there are any, whether the bucket offers direct uploads, any file the fleet's store
-could not give back (no copy can restore those), how many derived objects it
-could not give back (the engine rebuilds them, so nothing is lost), and what to
-do next. `-wait` (six hours) is how long it waits for the answer; the node
-finishes the pass either way, and running the command again reports where the
-copy stands. `-json` prints the report as JSON, as for `status`. The token takes
-`admin`.
 
 ## `crewlet gitlet`
 

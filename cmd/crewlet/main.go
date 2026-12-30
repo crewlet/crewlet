@@ -330,8 +330,6 @@ Usage:
   crewlet objects give-up <store>  Have the company's files go on without a store
                               that is gone for good, one that they are being moved
                               out of; without -confirm, say what that comes to
-  crewlet objects migrate     Move the company's files to an S3 bucket: copy on a
-                              live fleet, then -final in maintenance mode
   crewlet gitlet <cmd>        Gitlet: status, verify a node's cache,
                               import a repository the node fetches (or -local, pushed
                               from this machine), export a bundle, purge-unreachable
@@ -2331,10 +2329,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// (internal/backup). The engine's one service, so a request and the
 		// node's own schedule never copy at once.
 		Backup: e.Backups(),
-		// The move of the company's files to S3, which only the engine can
-		// make: it reads the objects and the estate naming them, and ends
-		// with the fleet's coordination record.
-		Objects: e,
 		// The runtime audit goes onto this node's own queue, whose publish
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,

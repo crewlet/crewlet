@@ -816,13 +816,6 @@ const (
 	// holds every record the store copy needs. 503 with a Retry-After: the next take
 	// stands past them.
 	CodeLogGap Code = "log_gap"
-	// CodeMigrationRefused is an object store migration this node will not run as
-	// asked (the target file, the node's mode, a node still publishing, an estate
-	// not applied whole). 409; the detail says which.
-	CodeMigrationRefused Code = "objects_migration_refused"
-	// CodeMigrationFailed is a migration pass stopped because a store did not
-	// answer. 503: it resumes where it stopped; the body counts the copies made.
-	CodeMigrationFailed Code = "objects_migration_failed"
 	// CodePositionRequired is a backup acknowledgement naming no stream or
 	// sequence: it moves the floor the trim deletes against, so no default.
 	CodePositionRequired Code = "position_required"
@@ -1610,10 +1603,6 @@ var codes = map[Code]string{
 	CodeLogGap: "The backup did not finish because a log no longer holds " +
 		"every record its copy needs, so nothing in that directory counts as " +
 		"a backup. Take it again: the next copy stands past them.",
-	CodeMigrationRefused: "The object store migration was refused. The detail " +
-		"says why and what to change before running it again.",
-	CodeMigrationFailed: "The object store migration stopped because a store did " +
-		"not answer. Run it again: it copies only what the target does not hold.",
 	CodePositionRequired: "Name the stream and the sequence your copy reaches. " +
 		"An acknowledgement moves what the trim may delete, so neither has a " +
 		"default.",

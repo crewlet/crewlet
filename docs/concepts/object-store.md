@@ -213,7 +213,7 @@ One node with [`data` and `workers`](../guides/fleet.md#node-roles) that can use
 
 #### Maintenance mode
 
-A node started with `-mode maintenance` serves what it holds and publishes nothing, as the last pass of [`crewlet objects migrate`](../reference/cli.md#crewlet-objects-migrate) needs of all of them. The mode is for one start: the next [restart](../guides/fleet.md#restarting-or-draining-a-node) brings the node back into service. In it the node keeps its presence lease, claims no seat and hands no writer to any surface, whether it holds data or not:
+A node started with `-mode maintenance` serves what it holds and publishes nothing. The mode is for one start: the next [restart](../guides/fleet.md#restarting-or-draining-a-node) brings the node back into service. In it the node keeps its presence lease, claims no seat and hands no writer to any surface, whether it holds data or not:
 
 - **Served:** reads, a file's download among them, at every level but `linearizable`, which [adds a record](../guides/consistency.md#the-refusals); knowledge search and answers; what the coordination store alone keeps, such as pausing a seat, steering a running turn, answering a parked run, or how far a person has read in Chatlet; and a backup somebody asks for, while the node's [own schedule](../guides/backup.md#every-data-node-backs-itself-up) takes none.
 - **Not served:** whatever writes to the tracker, the knowledge base, chat or the agents' emails: the purges, an erase of emails and a project file's upload among it. A data node answers "not here" to a write that another node routes to it.
@@ -361,7 +361,7 @@ A collection reads the tables **its own build** declares, and another build can 
 - **The register's row of a data node the fleet counts can't be read** (it is damaged, or a newer build wrote it in another shape): which logs that node runs can't be told. Collection resumes once this node is upgraded to that build, or that node has started once, which writes its row again. One that is gone for good is evicted (`crewlet retention evict`).
 - **This node's own copy of the estate was migrated by a newer build**: the node was rolled back. The migration runner steps over a version this build does not carry, so the node boots but cannot read the tables that version made, and its own row names only the logs it runs now; on a one-data-node fleet its copy is the only witness. Collection resumes when a build carrying those versions runs on it again, or after you restore a [backup](../guides/backup.md) this build took.
 
-An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A final pass of [`crewlet objects migrate`](#moving-the-files-to-a-bucket) asks the same question and refuses on the same answer.
+An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A [move to another store](#moving-the-files-to-a-bucket) asks the same question before it lets go of the one that the files left, and waits on the same answers.
 
 ---
 
