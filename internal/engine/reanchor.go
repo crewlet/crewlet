@@ -464,8 +464,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	var candidates []string
 	if readErr == nil {
 		for _, row := range rows {
-			if at, runs := row.Domains[domain]; runs && row.NodeID != self &&
-				(at.Generation >= in.Generation || past.overtakenBy(at) || at.Stood.Seq > 0) {
+			// WHATEVER GENERATION IT STANDS IN: one of an earlier one counts too ([statelog.ReanchorInputs.Weighs]).
+			if _, runs := row.Domains[domain]; runs && row.NodeID != self {
 				candidates = append(candidates, row.NodeID)
 			}
 		}
@@ -604,15 +604,14 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			if row.NodeID == self || evicted[row.NodeID] {
 				continue
 			}
-			// THE SAME GENERATION AND THE SAME STREAM ONLY: a sequence at
-			// another generation, or on another stream at this one (a node
-			// up with no rows after the rebuild counts the new stream from
-			// 1), is in another number space and says nothing about who went
-			// further along the stream this node's rows came from
-			// ([statelog.ReanchorInputs.Beside]).
+			// THE SAME STREAM ONLY, AND NO LATER GENERATION THAN THESE ROWS ARE
+			// BESIDE ([statelog.ReanchorInputs.Weighs]): a sequence on another
+			// stream (a node up with no rows after the rebuild counts the new
+			// one from 1) is in another number space and says nothing about
+			// who went further along the one this node's rows came from.
 			at, runs := row.Domains[domain]
 			at = at.Judged()
-			if !runs || !in.Beside(at.Generation) || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
+			if !runs || !in.Weighs(at.Generation) || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
@@ -633,7 +632,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			}
 			peer := statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
 			if onLog {
-				in.OnLog = append(in.OnLog, peer)
+				if in.Beside(at.Generation) {
+					in.OnLog = append(in.OnLog, peer)
+				}
 				continue
 			}
 			holds, holdErr := statelog.RowsHold(ctx, running.domain, running.spec, c.log.estate().Reader(), peer)

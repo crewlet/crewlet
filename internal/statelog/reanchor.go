@@ -271,6 +271,9 @@ type ReanchorInputs struct {
 	// node included ([WhoHolds]).
 	Kept []LostRecord
 
+	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
+	OwnTail *LostRecord
+
 	// Others is every other node's row, one that stands evicted included.
 	Others []RegisterRow
 
@@ -626,6 +629,9 @@ type ReanchoredElsewhere struct {
 // WHERE THERE IS NOTHING TO RE-ANCHOR the first is left to [ReanchorInputs.Case], whose
 // refusal names those peers itself.
 func (in ReanchorInputs) Splitting() error {
+	if adopt := in.adoption(); adopt != nil {
+		return adopt
+	}
 	if splitting := in.splitting(); splitting != nil {
 		return in.unfloored(in.withCameBack(in.evictingGivesUp(splitting)))
 	}
@@ -1686,6 +1692,9 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		if refusal := in.pastRunning(); refusal != nil {
 			return ReanchorPlan{}, refusal
 		}
+	}
+	if adopt := in.adoption(); adopt != nil {
+		return ReanchorPlan{}, adopt // no answer to anything below leads elsewhere while that one serves
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.

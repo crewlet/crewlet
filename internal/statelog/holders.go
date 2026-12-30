@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,10 +29,35 @@ type RegisterRow struct {
 	Runs, Evicted bool
 }
 
-// LostRecord is what a reanchor would give up for good, as the record that rows had read up to, and who may still hold it.
+// LostRecord is what a reanchor would give up for good, as the record that rows had read UP TO, and who may still hold it. Records
+// is how many go that the log doesn't hold, that one included, 0 where nothing says ([ReanchoredRows.lostOff]).
 type LostRecord struct {
 	Held    HeldRecord
+	Records uint64
 	Holders []LostHolder
+}
+
+// String is all that goes with it, NEVER THAT ONE RECORD ALONE where more do.
+func (r LostRecord) String() string {
+	switch r.Records {
+	case 0:
+		return fmt.Sprintf("what the log lost up to %s (how many records that is isn't known)", r.Held)
+	case 1:
+		return r.Held.String()
+	}
+	return fmt.Sprintf("%s up to %s", words.Count(int(r.Records), "record", "records"), r.Held)
+}
+
+// lostSaid names each of lost, "" for none.
+func lostSaid(lost []LostRecord) string {
+	if len(lost) == 0 {
+		return ""
+	}
+	said := make([]words.Said, len(lost))
+	for i, r := range lost {
+		said[i] = words.Said(r.String())
+	}
+	return words.And(said)
 }
 
 // LostHolder is a node whose rows hold a [LostRecord], or may: Proven is that the log says so.
@@ -41,8 +67,8 @@ type LostHolder struct {
 }
 
 // WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
-// holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]). register is every
-// other node's row, whoever is evicted, and db these rows.
+// holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]), or these rows' own last
+// record ([ReanchorInputs.OwnTail]). register is every other node's row, whoever is evicted, and db these rows.
 func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
 	in *ReanchorInputs, register []RegisterRow) error {
 
@@ -86,18 +112,104 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if f.Held, err = lostRecords(ctx, f.Lost, register, lines, onLog); err != nil {
 			return err
 		}
-	}
-	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
-	if err != nil || len(lost) == 0 {
-		return err
+		if err = countLost(ctx, log, *in, f.Lost, f.Held); err != nil {
+			return err
+		}
 	}
 	cp, _, err := CheckpointOf(ctx, db, spec.Name)
 	if err != nil {
 		return err
 	}
 	own := RegisterRow{Node: in.Node, Held: heldBy(cp, in.StreamCreatedAt), Opener: cp.Opener}
-	in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog)
-	return err
+	if in.OwnTail, err = ownTail(ctx, own.Held, register, lines, onLog); err != nil {
+		return err
+	}
+	if t := in.OwnTail; t != nil {
+		if t.Records, err = (ReanchoredRows{Held: t.Held}).lostOff(ctx, log, *in); err != nil {
+			return err
+		}
+	}
+	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
+	if err != nil || len(lost) == 0 {
+		return err
+	}
+	if in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog); err != nil {
+		return err
+	}
+	return countLost(ctx, log, *in, lost, in.Kept)
+}
+
+// countLost fills in how many records go with each of lost, of which of says who holds them.
+func countLost(ctx context.Context, log LogReader, in ReanchorInputs, lost []ReanchoredRows, of []LostRecord) (err error) {
+	for i, r := range lost {
+		if of[i].Records, err = r.lostOff(ctx, log, in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lostOff is how many records up to s.Held the log lost, 0 where nothing says. BY THE INSTANTS THE BROKER STORED THEM AT: a copy is
+// a prefix of the lost history, so what the log still holds of that is no younger than its last record, and what was written over
+// it since is younger. s.Lacked alone would name too few, since it passes over the framework's own records. Where a trim took the last one that both
+// hold, nothing says where they parted.
+func (s ReanchoredRows) lostOff(ctx context.Context, log LogReader, in ReanchorInputs) (uint64, error) {
+	if s.Held.StoredAt.IsZero() || !SameRecord(s.Held.StreamCreatedAt, in.StreamCreatedAt) {
+		return 0, nil
+	}
+	first := max(in.FirstSeq, 1)
+	both, low, high := uint64(0), first-1, min(in.LastSeq, s.Held.Seq)
+	for low < high {
+		mid := low + (high-low+1)/2
+		at := mid
+		var stored time.Time
+		var held bool
+		for ; ; at-- { // past what was erased, or can't be opened here
+			var err error
+			if _, _, stored, held, err = log.At(ctx, at); errors.Is(err, ErrRecordUnverified) || errors.Is(err, ErrRecordTampered) {
+				held, err = false, nil
+			}
+			if err != nil {
+				return 0, fmt.Errorf("statelog: read where the log parted from %s, at sequence %d: %w", s.Held, at, err)
+			}
+			if held || at == low+1 {
+				break
+			}
+		}
+		switch {
+		case !held:
+			low = mid
+		case stored.Truncate(identityResolution).After(s.Held.StoredAt.Truncate(identityResolution)):
+			high = at - 1
+		default:
+			both, low = at, mid
+		}
+	}
+	if both == 0 && first > 1 {
+		return 0, nil
+	}
+	from := both + 1
+	if s.Lacked > 0 {
+		from = min(from, s.Lacked)
+	}
+	return s.Held.Seq + 1 - min(from, s.Held.Seq+1), nil
+}
+
+// ownTail is the record that these rows end at where their log doesn't hold it, judged as any other that a log lost.
+func ownTail(ctx context.Context, held HeldRecord, register []RegisterRow, lines openedLines,
+	onLog func(context.Context, HeldRecord) (bool, error)) (*LostRecord, error) {
+
+	if held.nothing() || !SameRecord(held.StreamCreatedAt, lines.live) {
+		return nil, nil
+	}
+	if there, err := onLog(ctx, held); err != nil || there {
+		return nil, err
+	}
+	of, err := lostRecords(ctx, []ReanchoredRows{{Held: held}}, register, lines, onLog)
+	if err != nil {
+		return nil, err
+	}
+	return &of[0], nil
 }
 
 // lost is what the rows that opened generation gen by this line had read and the log doesn't hold, the newest first.
@@ -212,7 +324,8 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 }
 
 // within is whether rows that had read up to held hold what s was opened over: they do where that is the very record, and
-// may where they had read as far as s's loss begins and the log holds no such record, so they had read a tail that it lost.
+// may where they had read as far as s's loss begins and the log holds no such record, so they had read a tail that it lost. NOT
+// where they end at another one in its very place and nothing before it was lost.
 func (s ReanchoredRows) within(ctx context.Context, held HeldRecord,
 	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
 
@@ -226,6 +339,8 @@ func (s ReanchoredRows) within(ctx context.Context, held HeldRecord,
 	case held.StreamCreatedAt.IsZero():
 		return mayKeep, nil
 	case !SameRecord(held.StreamCreatedAt, s.Held.StreamCreatedAt) || held.Generation != s.Held.Generation || held.Seq < from:
+		return keepsNot, nil
+	case held.Seq == s.Held.Seq && s.Lacked == s.Held.Seq && !held.StoredAt.IsZero() && !s.Held.StoredAt.IsZero():
 		return keepsNot, nil
 	}
 	onLog, err := standsOnLog(ctx, held)
@@ -289,7 +404,7 @@ func (f *Followed) held(in ReanchorInputs) string {
 		return "The positions register couldn't be read, so nobody can say which node may still hold it, nor which nodes run."
 	}
 	var said []string
-	var nobody HeldRecords
+	var nobody []LostRecord
 	away, out, back, runs, unread := []string{}, []string{}, []string{}, []string{}, []string{} // of everybody named
 	names := func(to *[]string, node string) {
 		if !slices.Contains(*to, node) {
@@ -315,16 +430,16 @@ func (f *Followed) held(in ReanchorInputs) string {
 			nodes = append(nodes, h.Node)
 		}
 		if len(nodes) == 0 {
-			nobody = append(nobody, r.Held)
+			nobody = append(nobody, r)
 			continue
 		}
-		said = append(said, fmt.Sprintf("%s may still hold %s.", words.And(nodes), r.Held))
+		said = append(said, fmt.Sprintf("%s may still hold %s.", words.And(nodes), r))
 	}
 	switch {
 	case len(nobody) == len(f.Held) && len(f.Lost) > 0:
 		said = append(said, "No other node is known to hold it.")
 	case len(nobody) > 0:
-		said = append(said, fmt.Sprintf("No other node is known to hold %s.", nobody))
+		said = append(said, fmt.Sprintf("No other node is known to hold %s.", lostSaid(nobody)))
 	}
 	if f.gone() != nil {
 		said = append(said, f.seenThere(in.readTheTrimmed(), func(node string) {
@@ -356,7 +471,7 @@ func (f *Followed) held(in ReanchorInputs) string {
 
 // readTheTrimmed is who counts and had read as far as what a trim took of the generation these rows go on over, though it was never
 // seen in that one.
-func (in ReanchorInputs) readTheTrimmed() (nodes []string) {
+func (in ReanchorInputs) readTheTrimmed() (rows []GivenUp) {
 	if in.Followed == nil || in.Followed.gone() == nil {
 		return nil
 	}
@@ -364,24 +479,28 @@ func (in ReanchorInputs) readTheTrimmed() (nodes []string) {
 	for _, row := range in.Others {
 		if !row.Evicted && !row.Unread && !row.Rowless && SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) &&
 			row.Held.Seq >= from && !slices.Contains(in.Followed.Holders, row.Node) {
-			nodes = append(nodes, row.Node)
+			rows = append(rows, GivenUp{Node: row.Node, Generation: row.Held.Generation, Seq: row.Held.Seq, StoredAt: row.Held.StoredAt})
 		}
 	}
-	return nodes
+	return rows
 }
 
 // seenThere says who may hold what a trim took of f, which no record names any more, and tells each to named. read is who was never
 // seen there and had read that far.
-func (f *Followed) seenThere(read []string, named func(node string)) string {
+func (f *Followed) seenThere(had []GivenUp, named func(node string)) string {
+	var read []string
+	for _, g := range had {
+		read = append(read, g.Node)
+	}
 	for _, node := range slices.Concat(f.Holders, read) {
 		named(node)
 	}
 	if len(read) > 0 {
-		had := fmt.Sprintf("%s had read as far as what the trim removed, so may still hold some of it.", words.And(read))
+		said := fmt.Sprintf("%s had read as far as what the trim removed, so may still hold some of it.", words.And(read))
 		if len(f.Holders) == 0 {
-			return had
+			return said
 		}
-		return f.seenThere(nil, func(string) {}) + " " + had
+		return f.seenThere(nil, func(string) {}) + " " + said
 	}
 	switch len(f.Holders) {
 	case 0:

@@ -689,6 +689,12 @@ func (in ReanchorInputs) Beside(gen uint32) bool {
 	return gen == in.Generation || in.Followed != nil && gen > in.Generation && gen < in.Followed.Generation
 }
 
+// Weighs is whether a peer's last record at generation gen is held against these rows: beside them, or in an earlier one, where
+// a tail of its own was lost to all others. Not there on a log that each node re-anchors for itself.
+func (in ReanchorInputs) Weighs(gen uint32) bool {
+	return in.Beside(gen) || in.ClaimsIdentity && gen < in.Generation
+}
+
 // PassesFrom is the generation from which on others are past rows that go on in f. IT MAKES VOID what a
 // node left below it holds, but only once somebody stood in it, so 0 for one nobody was seen in.
 func (f *Followed) PassesFrom() uint32 {
@@ -1023,11 +1029,15 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if !f.Asks() {
 		return nil
 	}
+	stop := ""
+	if nodes := in.stopsFirst(); len(nodes) > 0 {
+		stop = "stop " + words.And(nodes) + " first, and "
+	}
 	return refuseReanchor("this node's database was replaced since generation %d of %s was opened.%s "+putBack+". The rows it "+
-		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
+		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: %sre-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
 		"afterwards takes this one's rows.%s", f.Generation, in.Stream, f.stoodThere(), in.Position, in.Generation, f.missing(in),
-		f.held(in), f.also())
+		f.held(in), stop, f.also())
 }
 
 // also is which other logs the replaced database held.

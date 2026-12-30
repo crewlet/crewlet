@@ -32,6 +32,9 @@ func TestALogThatLostItsEndTwiceTellsWhoHoldsIt(t *testing.T) {
 	for i := range seeds {
 		seeds[i] = i
 	}
+	// 330: a node serves that has it all, and the choice beside it was one of two losses. 552: the way over the asker's rows takes a
+	// second eviction, which only the next answer asks for.
+	seeds = append(seeds, 330, 552)
 	if os.Getenv("CREWLET_FLEET_SEEDS") != "" {
 		seeds = fleetSeeds(t)
 	}
@@ -146,43 +149,77 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 
 var sendsTo = regexp.MustCompile("(?:re-anchor on|run the verb on) `?\"?(n[0-9])")
 
-// leavesTheChoice is an answer that names both ways, and not one that its operator is sent.
-var leavesTheChoice = regexp.MustCompile("[Ee]ach way loses something|To keep them, stop this node and re-anchor on")
+// leavesTheChoice is an answer that names both ways, and not one that its operator is sent: EVERY FORM of it, or a way that is none
+// goes unseen in the forms left out.
+var leavesTheChoice = regexp.MustCompile("[Ee]ach way (?:loses|may lose) something|To keep (?:them|that instead), stop this node and re-anchor on|" +
+	"To go on with this node's, evict it|TO KEEP WHAT THEY HOLD, evict this node|so no flag goes past it while it does|" +
+	"stop this node and re-anchor there instead|re-anchor the log on a node whose rows hold them instead")
 
-// stopsFirst and evictsFirst are the step that such an answer asks for before the verb is run here again, each with whom.
+// stopsThem and evictsThem are the steps by which an answer goes on here, each with whom.
 var (
-	stopsFirst  = regexp.MustCompile(`stop ("[^.]*?"),? (?:and )?re-run here`)
-	evictsFirst = regexp.MustCompile("evict (\"[^`]*?\") (?:each )?on ")
+	stopsThem = []*regexp.Regexp{
+		regexp.MustCompile(`stop ("[^.]*?")(?: first)?,? (?:and )?re-run`),
+		regexp.MustCompile(`("\w+") runs, and its rows hold more than what is named here, so no flag`),
+	}
+	evictsThem = []*regexp.Regexp{
+		regexp.MustCompile("evict (\"[^`]*?\") (?:each )?on "),
+		regexp.MustCompile(`re-anchor on (\w+), and readmit this node there: .*If a peer named here is gone for good, evict it`),
+		regexp.MustCompile("evict a peer that's gone for good \\(`crewlet retention evict (\\w+) -confirm"),
+		regexp.MustCompile("gone for good is evicted \\(`crewlet retention evict (\\w+) -confirm"),
+	}
 )
 
-// choiceLeadsOn fails where refused leaves its operator the choice and the way over n's rows is none: the flags are still refused
-// once those it names are stopped, or evicted, as it says. FROM THE VERY SAME FACTS where it names no such step.
+// choiceLeadsOn fails where refused leaves its operator the choice and the way over n's rows is none: whoever does what it says to go
+// on here, AND WHAT EACH NEXT ANSWER SAYS, is still refused with both flags. FROM THE VERY SAME FACTS where it names no such step.
+// A few steps are enough for as many nodes as there are.
 func (w *fleetWorld) choiceLeadsOn(n *fleetNode, refused error) {
 	w.t.Helper()
-	said := refused.Error()
-	if !leavesTheChoice.MatchString(said) {
+	if !leavesTheChoice.MatchString(refused.Error()) {
 		return
 	}
 	runs, evicts := maps.Clone(w.runs), slices.Clone(n.evicts)
 	defer func() { w.runs, n.evicts = runs, evicts }()
-	named := func(step *regexp.Regexp, m *fleetNode) bool {
-		first := step.FindStringSubmatch(said)
-		return first != nil && m != n && strings.Contains(first[1], strconv.Quote(m.id))
-	}
-	for _, m := range w.nodes {
-		if w.runs[m.id] && named(stopsFirst, m) {
-			w.runs[m.id] = false
-		} else if named(evictsFirst, m) {
-			n.evicts = append(n.evicts, m.id)
+	told := []string{refused.Error()}
+	for range 2 * len(w.nodes) {
+		stepped := w.doesAsTold(n, told[len(told)-1])
+		in, err := n.inputs(w.t.Context())
+		w.must(err)
+		w.sees(&in)
+		guard := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Force: true, Discard: true}
+		if _, err = statelog.PermitReanchor(in, guard); err == nil {
+			return
+		}
+		if told = append(told, err.Error()); !stepped && len(told) > 2 {
+			break // nothing was left to do, and it's told the same again
 		}
 	}
-	in, err := n.inputs(w.t.Context())
-	w.must(err)
-	w.sees(&in)
-	guard := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Force: true, Discard: true}
-	if _, err := statelog.PermitReanchor(in, guard); err != nil {
-		w.fails("%s is left the choice, and its own way is refused (running %v, evicted %v): %v\nIt was told: %s", n.id, w.runs, n.evicts, err, said)
+	w.fails("%s is left the choice, and its own way is refused (running %v, evicted %v). It was told: %s", n.id, w.runs, n.evicts,
+		strings.Join(told, "\nAND THEN: "))
+}
+
+// doesAsTold stops the nodes that said asks n's operator to stop, or else evicts those it asks to evict. It answers whether that was
+// anybody.
+func (w *fleetWorld) doesAsTold(n *fleetNode, said string) (stepped bool) {
+	named := func(steps []*regexp.Regexp, m *fleetNode) bool {
+		return m != n && slices.ContainsFunc(steps, func(step *regexp.Regexp) bool {
+			whom := step.FindStringSubmatch(said)
+			return whom != nil && regexp.MustCompile(`\b`+m.id+`\b`).MatchString(whom[1])
+		})
 	}
+	for _, m := range w.nodes {
+		if w.runs[m.id] && named(stopsThem, m) {
+			w.runs[m.id], stepped = false, true
+		}
+	}
+	if stepped {
+		return true
+	}
+	for _, m := range w.nodes {
+		if !slices.Contains(n.evicts, m.id) && named(evictsThem, m) {
+			n.evicts, stepped = append(n.evicts, m.id), true
+		}
+	}
+	return stepped
 }
 
 // tellsWhoHolds asks every node that can't go on, and then one of them goes on.
@@ -342,7 +379,7 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 	}
 	said := refused.Error()
 	for _, m := range w.nodes {
-		if m == n || !w.runs[m.id] || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) {
+		if m == n || !w.runs[m.id] || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) || w.evictedFrom(n, m) {
 			continue
 		}
 		lacks := w.lacks(n, m)
@@ -404,6 +441,18 @@ func (w *fleetWorld) onLog() (out []string) {
 	return out
 }
 
+// evictedFrom is whether n's operator evicted m there and the log holds that. PENDING COUNTS: on a node that is stopped, where the
+// answer asks for it, nothing is applied before it goes on.
+func (w *fleetWorld) evictedFrom(n, m *fleetNode) (evicted bool) {
+	for _, a := range w.accepted {
+		if a.by == n.id && a.seq > 0 && a.seq <= uint64(len(w.log.recs)) && w.log.recs[a.seq-1].id == a.op &&
+			(a.what == "evict "+m.id || a.what == "readmit "+m.id) {
+			evicted = a.what == "evict "+m.id
+		}
+	}
+	return evicted
+}
+
 // lacks is every room of m's rows that neither n's rows nor the log hold, and that somebody was told is applied.
 func (w *fleetWorld) lacks(n, m *fleetNode) (out []string) {
 	had, theirs := n.rooms(), m.rooms()
@@ -421,6 +470,14 @@ func (w *fleetWorld) onlyRuns(ids ...string) {
 	w.runs = map[string]bool{}
 	for _, id := range ids {
 		w.runs[id] = true
+	}
+}
+
+// runsAll is that each of nodes runs from now on, and none beside them.
+func (w *fleetWorld) runsAll(nodes []*fleetNode) {
+	w.onlyRuns()
+	for _, n := range nodes {
+		w.runs[n.id] = true
 	}
 }
 
@@ -772,7 +829,7 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 			b.sync()
 			w.onlyRuns("a", "b")
 			b.staysOutBeside("Each way loses something, and which is for you to choose", `Going on with the rows of "a" gives up `+tc.costs,
-				`run the verb on "a" for that`, `Going on from this node gives up what only the rows of "a" hold: stop "a" and re-run here`,
+				`run the verb on "a" for that`, `Going on from this node gives up what the rows of "a" hold and this node's lack: stop "a" and re-run here`,
 				`Then start "a" again, which takes this node's snapshot`)
 			return w, a, b
 		}
@@ -803,6 +860,207 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 			w.holdsRooms(a, tc.bs...)
 		})
 	}
+}
+
+// ALL THAT GOES IS NAMED, not the last record of it: a's rows alone hold six records in a row that the log lost, and b's database
+// is replaced. Both answers say six, that many rooms are gone once b goes on, and the status says to stop a before the flag.
+//
+// Mutations: name the last record alone; send to the flag while a runs and holds more than is named.
+func TestAChoiceNamesAllThatGoes(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	b.opensRoom(1)
+	for z := 11; z <= 16; z++ {
+		b.opensRoom(z)
+	}
+	b.sync()
+	a.sync()
+	w.restored(1)
+	for _, n := range w.nodes {
+		n.build()
+		n.sync()
+	}
+	b.goesOn(false) // generation 1, over rows that hold rooms 11 to 16
+	a.adoptsFrom("b")
+	b.opensRoom(2)
+	b.sync()
+	a.sync()
+	b.lostTo(3) // generation 2, which a never stood in
+	b.opensRoom(4)
+	b.sync()
+	b.replaced(nil)
+	w.onlyRuns("a", "b")
+	const six = "6 records up to record 7 of generation 0, stored at "
+	a.says(a.asksUnflagged(), `re-anchor on "b" instead, which then gives up `+six)
+	b.says(b.asksUnflagged(), `"a" runs, and each way loses something. Going on here gives up `+six)
+	had := a.rooms()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b is left the choice, and can't go on: %s", said)
+	}
+	a.adoptsFrom("b")
+	gone := slices.DeleteFunc(had, func(room string) bool { return slices.Contains(a.rooms(), room) })
+	if want := []string{"room-11", "room-12", "room-13", "room-14", "room-15", "room-16"}; !slices.Equal(gone, want) {
+		w.fails("b goes on, and %q are gone, want %q as the answer counted", gone, want)
+	}
+}
+
+// ONE THAT WAS EVICTED WHILE IT WAS AWAY AND STILL COUNTS IS SENT TO WITH ITS PRICE, as any other that holds more: b's database is
+// replaced since, and a holds a tail of its own. Asked on either, both ways are named, and no answer names a flag that is refused.
+//
+// Mutations: count what going on with its rows gives up only where nobody evicted it; take its last record for b's lost one, which
+// had the same number; leave out this node's own tail where the other way is named.
+func TestAnEvictedNodeThatCountsIsNamedWithItsPrice(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	for z := range 3 {
+		a.opensRoom(1 + z)
+	}
+	a.sync()
+	a.lostTo(4, b)
+	w.quiet["a"] = true // it dies before its next heartbeat
+	a.opensRoom(9)
+	a.sync()
+	w.goesAway(a)
+	w.restored(4)
+	b.build()
+	b.sync()
+	b.lostTo(5)
+	b.opensRoom(6)
+	b.takes("a", false)
+	b.sync()
+	b.opensRoom(7)
+	b.sync()
+	b.replaced(nil)
+	w.nodes = []*fleetNode{a, b}
+	delete(w.quiet, "a")
+	a.build()
+	a.sync()
+	b.sync()
+	w.onlyRuns("a", "b")
+	b.staysOutBeside("Each way loses something, and which is for you to choose",
+		`Going on with the rows of "a" gives up some of what the log holds, which isn't counted yet`)
+	b.asksUnflagged()
+	b.says(w.facts.Lacking().Error(), `no flag goes past it while it does`, `stop "a" first, and re-run with the force flag`)
+	bs := w.facts.Kept[0].Held // which a never had: its own rows end at another record of that number
+
+	said := a.asksUnflagged()
+	own := w.facts.OwnTail.Held
+	if own.Seq != bs.Seq || own.Generation != bs.Generation || statelog.SameRecord(own.StoredAt, bs.StoredAt) {
+		w.fails("a's rows end at %s and b's ended at %s, want two records of one number", own, bs)
+	}
+	a.says(said, `re-anchor on "b" instead, which then gives up`, own.String())
+	if strings.Contains(said, bs.String()) {
+		w.fails("a is told %q, which names %s as its own", said, bs)
+	}
+}
+
+// A TAIL OF ITS OWN IN AN EARLIER GENERATION IS NAMED TOO, whether its node runs or is away: only its rows hold it. Asked on
+// either of two that run, the answer leaves the choice and says what the other's rows lack, and sends nobody round. Once its
+// node is evicted, no later answer speaks of it, but goes on naming another one that holds the same and wasn't.
+//
+// Mutations: ask only about the asker's generation, in the register or among those further along; never say what this node's own
+// rows end at; take that as held by the other; ask who is evicted only of those in the asker's generation or a later one; take one eviction
+// for that of every node.
+func TestATailInAnEarlierGenerationIsNamed(t *testing.T) {
+	t.Parallel()
+	history := func(t *testing.T, runs ...string) (w *fleetWorld, a, b *fleetNode) {
+		w = newFleetWorld(t, "a", "b", "c")
+		a, b = w.nodes[0], w.nodes[1]
+		with := w.nodes[2:]
+		if !slices.Contains(runs, "c") {
+			w.nodes, with = w.nodes[:2], nil
+		}
+		a.opensRoom(1)
+		a.sync()
+		a.lostTo(2, append(with, b)...) // generation 1
+		b.sync()
+		for _, n := range append(with, a) {
+			w.quiet[n.id] = true // it dies before its next heartbeat
+		}
+		a.opensRoom(9) // which b never reads
+		for _, n := range append(with, a) {
+			n.sync()
+			w.goesAway(n)
+		}
+		w.restored(2)
+		b.build()
+		b.sync()
+		b.opensRoom(31)
+		b.opensRoom(32)
+		b.sync()
+		b.lostTo(33) // generation 2
+		b.opensRoom(41)
+		b.sync()
+		kept := b.copied()
+		b.lostTo(42) // generation 3
+		b.opensRoom(43)
+		b.sync()
+		w.nodes = append([]*fleetNode{a, b}, with...)
+		for _, n := range append(with, a) {
+			delete(w.quiet, n.id)
+			n.build()
+			n.sync()
+		}
+		b.replaced(kept)
+		b.sync()
+		w.onlyRuns(runs...)
+		return w, a, b
+	}
+	const bs = `"a" stands on record 3 of generation 1, which the log lost`
+	beside := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
+		w, a, b = history(t, "a", "b")
+		a.staysOutBeside(`"b" stands further than this node, but this node stands on record 3 of generation 1`,
+			"nobody can tell whether those rows hold it. Each way may lose something", `run the verb on "b"`)
+		b.staysOutBeside(bs, `To keep that instead, stop this node and re-anchor on "a"`)
+		return w, a, b
+	}
+	t.Run("both run, and b's rows go on", func(t *testing.T) {
+		t.Parallel()
+		w, _, b := beside(t)
+		_, err := b.gates("a", false, w.op())
+		w.must(err)
+		said, _, done := b.goesOnAnyhow()
+		if !done || strings.Contains(said, bs) {
+			w.fails("a is evicted. b goes on: %v, and is told of a's tail: %s", done, said)
+		}
+		b.lostTo(51) // unasked, though a's tail is still in its rows
+	})
+	t.Run("another one holds it too", func(t *testing.T) {
+		t.Parallel()
+		w, _, b := history(t, "a", "b", "c")
+		b.staysOutBeside(bs, `"c" stands on record 3 of generation 1`)
+		_, err := b.gates("a", false, w.op())
+		w.must(err)
+		b.staysOutBeside(`"c" stands on record 3 of generation 1`)
+		_, err = b.gates("c", false, w.op())
+		w.must(err)
+		if said, _, done := b.goesOnAnyhow(); !done || strings.Contains(said, "record 3 of generation 1") {
+			w.fails("a and c are evicted. b goes on: %v, and is told of their tail: %s", done, said)
+		}
+	})
+	t.Run("both run, and a's rows go on", func(t *testing.T) {
+		t.Parallel()
+		w, a, b := beside(t)
+		w.onlyRuns("a")
+		if said, _, done := a.goesOnAnyhow(); !done {
+			w.fails("b is stopped, as a was told, and a can't go on: %s", said)
+		}
+		w.holdsRooms(a, 1, 2, 9)
+		w.onlyRuns("a", "b")
+		b.adoptsFrom("a")
+		w.holdsRooms(b, 1, 2, 9)
+	})
+	t.Run("a is away", func(t *testing.T) {
+		t.Parallel()
+		w, _, b := history(t, "b")
+		b.says(b.asksUnflagged(), bs)
+		said, plan, done := b.goesOnAnyhow()
+		if !done || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "a" && g.Seq == 3 }) {
+			w.fails("b goes on: %v, and gives up %v, want a's tail among it: %s", done, plan.GivenUp, said)
+		}
+	})
 }
 
 // A NODE THAT IS AWAY AND FURTHER ALONG DOESN'T HIDE ONE THAT RUNS and holds what is lost: the answer names both, and what the
@@ -993,6 +1251,152 @@ func TestWhatAnEvictionGivesUpIsCountedToTheEnd(t *testing.T) {
 	})
 }
 
+// NOTHING HAS TO BE LOST WHILE A NODE SERVES THAT HAS IT ALL: b does, a stopped at an earlier generation and holds one of the lost
+// records, and c's database is replaced. c is told to take b's rows, and of no choice beside a's. IT'S NO DEAD END WHERE THAT
+// SNAPSHOT CAN'T BE HAD: b is stopped, as the answer says, and evicted where c's rows can do that, as the next one says. Then the
+// choice is named, and either way of it leads on, a's once b is evicted there.
+//
+// Mutations: go on to what each way loses; leave out what to do where this node can't adopt it.
+func TestNoLossIsOfferedWhileANodeServesThatHasItAll(t *testing.T) {
+	t.Parallel()
+	const choice = `"a" runs, and each way loses something`
+	history := func(t *testing.T, older bool) (w *fleetWorld, a, b, c *fleetNode) {
+		w = newFleetWorld(t, "a", "b", "c")
+		a, b, c = w.nodes[0], w.nodes[1], w.nodes[2]
+		a.opensRoom(1)
+		c.opensRoom(9)
+		c.sync()
+		var kept *fleetNode
+		if older {
+			kept = c.copied() // past what the restore leaves of the log
+		}
+		w.restored(1)
+		for _, n := range w.nodes {
+			n.build()
+			n.sync()
+		}
+		c.goesOn(false)
+		a.adoptsFrom("c")
+		b.adoptsFrom("c")
+		a.lostTo(2, b, c)
+		b.sync()
+		w.goesAway(a)
+		c.lostTo(3, b)
+		c.opensRoom(4)
+		c.sync()
+		b.sync()
+		c.replaced(kept)
+		w.nodes = []*fleetNode{a, b, c}
+		a.sync()
+		w.onlyRuns("a", "b", "c")
+		said := c.asksUnflagged()
+		c.says(said, "Adopt its snapshot, which holds all of it", `If this node can't adopt it, or "b" is to go for good, stop it first and re-run`)
+		if strings.Contains(said, choice) || strings.Contains(said, "gives up") || strings.Contains(said, "flag") {
+			w.fails("b serves and has it all, and c is told what to lose: %s", said)
+		}
+		c.staysOutBeside(`This node takes a snapshot of "b" by itself, which loses nothing`)
+		return w, a, b, c
+	}
+	for name, older := range map[string]bool{"an empty database": false, "an older copy, which can evict nobody": true} {
+		without := func(t *testing.T) (w *fleetWorld, a, b, c *fleetNode) {
+			w, a, b, c = history(t, older)
+			w.onlyRuns("a", "c")
+			if !older {
+				c.says(c.asksUnflagged(), "gone for good is evicted (`crewlet retention evict b -confirm b`) before you re-run")
+				c.takes("b", false)
+			}
+			c.says(c.asksUnflagged(), choice, `run the verb on "a" for that`)
+			return w, a, b, c
+		}
+		t.Run(name+", and it takes the snapshot", func(t *testing.T) {
+			t.Parallel()
+			w, _, _, c := history(t, older)
+			c.adoptsFrom("b")
+			w.holdsRooms(c, 1, 9, 2, 3, 4)
+		})
+		t.Run(name+", and it goes on itself", func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := without(t)
+			if said, _, done := c.goesOnAnyhow(); !done {
+				w.fails("b is stopped, as c was told, and c can't go on: %s", said)
+			}
+			w.holdsRooms(c, 1, 4)
+			if !older {
+				c.takes("b", true)
+			}
+			w.onlyRuns("a", "b", "c")
+			for _, n := range []*fleetNode{a, b} {
+				n.adoptsFrom("c")
+				w.holdsRooms(n, 1, 4)
+			}
+		})
+		t.Run(name+", and a's rows go on", func(t *testing.T) {
+			t.Parallel()
+			w, a, _, _ := without(t)
+			if older { // b still counts, and a can evict it where c can't
+				a.says(a.asksUnflagged(), "evict a peer that's gone for good (`crewlet retention evict <node> -confirm <node>` for each)")
+				a.takes("b", false)
+			}
+			if err := w.goOnTogether(a); err != nil {
+				w.fails("c sends its operator to a, which is told no way on: %v", err)
+			}
+			w.holdsRooms(a, 1, 9, 2)
+		})
+	}
+}
+
+// TWO NODES WHOSE LAST RECORDS HAVE ONE NUMBER, both lost: neither holds more, and no reanchor keeps both. The answer names the
+// other's rows, and both ways that it offers lead on: to go on there, or here once that node is evicted, without a flag, or with
+// the flag where no node is left that can evict it.
+//
+// Mutations: send to the other's rows alone; count an evicted node's last record.
+func TestTwoTailsAtOneNumberLeaveTheChoice(t *testing.T) {
+	t.Parallel()
+	history := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
+		w = newFleetWorld(t, "a", "b")
+		a, b = w.nodes[0], w.nodes[1]
+		a.opensRoom(1)
+		a.sync()
+		b.sync()
+		for _, n := range []*fleetNode{a, b} {
+			n.opensRoom(2 + slices.Index(w.nodes, n))
+			n.sync()
+			w.restored(1)
+		}
+		for _, n := range w.nodes {
+			n.build()
+			n.sync()
+		}
+		return w, a, b
+	}
+	for _, here := range []bool{true, false} {
+		t.Run(fmt.Sprintf("goes on here %v", here), func(t *testing.T) {
+			t.Parallel()
+			w, a, b := history(t)
+			w.onlyRuns("b")
+			b.says(b.asksUnflagged(), `To go on with the rows of "a", re-anchor there instead. To go on with this node's, evict it`)
+			on, other, own := b, a, 3
+			b.evicts = []string{"a"}
+			in, err := b.inputs(t.Context())
+			w.must(err)
+			if _, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)}); err != nil {
+				w.fails("a is evicted, as b was told, and b is still refused: %v", err)
+			}
+			if b.evicts = nil; !here {
+				w.onlyRuns("a")
+				on, other, own = a, b, 2
+			}
+			if said, _, done := on.goesOnAnyhow(); !done {
+				w.fails("%s can't go on, as the answer offered: %s", on.id, said)
+			}
+			w.holdsRooms(on, 1, own)
+			w.onlyRuns("a", "b")
+			other.adoptsFrom(on.id)
+			w.holdsRooms(other, 1, own)
+		})
+	}
+}
+
 // THE WAY BACK TO AN EVICTED NODE IS ONE THAT WORKS with two nodes: it can't readmit itself once the other one is stopped, so
 // that one does it first.
 //
@@ -1017,7 +1421,9 @@ func TestAnEvictedNodeIsReadmittedBeforeTheOtherStops(t *testing.T) {
 	a.takes("b", false)
 	a.sync()
 	b.sync()
-	a.says(a.asksUnflagged(), `readmit "b" here, then stop this node and re-anchor there instead`)
+	_, err := a.reanchorsAs(false, false, false)
+	a.says(err.Error(), `readmit "b" here, then stop this node and re-anchor there instead`)
+	w.choiceLeadsOn(a, err) // or give that up with the flag
 	a.takes("b", true)
 	w.onlyRuns("b")
 	b.sync()

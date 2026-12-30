@@ -95,9 +95,10 @@ func EachWay(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncod
 	}
 	further := in.further()
 	for _, row := range in.Others {
-		if row.Evicted || row.Unread || row.Rowless || in.keepsAll(row.Node) || row.stood(in) ||
-			!slices.ContainsFunc(in.Followed.Held, func(r LostRecord) bool { return r.heldBy(row.Node) }) &&
-				!slices.ContainsFunc(further, func(p AheadPeer) bool { return p.Node == row.Node }) {
+		// ONE THAT IS EVICTED AND STILL COUNTS is sent to as any other, so its way has a price too.
+		ahead := slices.ContainsFunc(further, func(p AheadPeer) bool { return p.Node == row.Node })
+		if row.Evicted && !ahead || row.Unread || row.Rowless || in.keepsAll(row.Node) || row.stood(in) ||
+			!ahead && !slices.ContainsFunc(in.Followed.Held, func(r LostRecord) bool { return r.heldBy(row.Node) }) {
 			continue
 		}
 		v := RepeatVoids{Opens: in.Next(), After: max(in.FirstSeq, 1) - 1, Last: in.LastSeq, Node: row.Node, Gone: gone}
@@ -112,7 +113,7 @@ func EachWay(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncod
 		if void.none() || slices.Contains(void.writers(), row.Node) {
 			continue // or it wrote there, and goes on over that as these do
 		}
-		if slices.ContainsFunc(further, func(p AheadPeer) bool { return p.Node == row.Node }) {
+		if ahead {
 			void = VoidedBy{Uncounted: true} // ONLY ITS ROWS SAY WHERE THEY PART from the log, and all after that goes
 		}
 		if out[row.Node] = void; err != nil {
@@ -147,14 +148,9 @@ func (in ReanchorInputs) choosable(node string) bool {
 
 // choice is what each way gives up beside node, as the answer says it.
 func (in ReanchorInputs) choice(node string) string {
-	var held HeldRecords
-	for _, r := range in.Followed.Held {
-		if r.heldBy(node) {
-			held = append(held, r.Held)
-		}
-	}
+	held := slices.DeleteFunc(slices.Clone(in.Followed.Held), func(r LostRecord) bool { return !r.heldBy(node) })
 	return fmt.Sprintf("%s runs, and each way loses something. Going on here gives up %s, which its rows hold. %s",
-		words.And([]string{node}), held, in.goingOnThere(node))
+		words.And([]string{node}), lostSaid(held), in.goingOnThere(node))
 }
 
 // goingOnThere is what going on with node's rows gives up, and how that is done.
@@ -173,6 +169,50 @@ func (row RegisterRow) stood(in ReanchorInputs) bool {
 		row.Stood.Generation >= in.Followed.Generation && SameRecord(row.Stood.StreamCreatedAt, in.StreamCreatedAt)
 }
 
+// stopsFirst is the running nodes that no flag goes past, so that the operator who means it stops them before giving one.
+func (in ReanchorInputs) stopsFirst() []string {
+	nodes := in.pastAnyway()
+	for _, g := range in.Followed.holding() {
+		if !in.choosable(g.Node) {
+			nodes = append(nodes, g.Node)
+		}
+	}
+	slices.Sort(nodes)
+	return slices.DeleteFunc(slices.Compact(nodes), func(node string) bool { return !in.runs(node) })
+}
+
+// adoption is the refusal of a replaced database's reanchor beside nodes that run, follow the log and hold all that the question
+// names, nil without one: this node takes a snapshot of theirs by itself. NO WAY THAT GIVES SOMETHING UP IS OFFERED BESIDE THAT,
+// nor what stopping such a node costs, which the answer says once it's stopped. THAT WAY IS NAMED TOO, for a snapshot that can't be had.
+func (in ReanchorInputs) adoption() error {
+	f := in.Followed
+	if which, _, _ := in.Case(); which != ReanchorReplaced || f == nil || !in.ClaimsIdentity || // a refusal has no case
+		in.Out != "" && !in.goesOn() {
+		return nil
+	}
+	gives := slices.DeleteFunc(slices.Clone(in.ReanchoredPeers), func(node string) bool {
+		at := in.standing(node)
+		return at == nil || !at.Serves || !in.runs(node) || f.gone() != nil && !slices.Contains(f.Holders, node) ||
+			slices.ContainsFunc(f.Held, func(r LostRecord) bool { return !r.heldBy(node) })
+	})
+	if len(gives) == 0 {
+		return nil
+	}
+	have, snapshot, _ := reanchoredPast(gives)
+	it, is, its := "it", "is", "it"
+	if len(gives) > 1 {
+		it, is, its = "them", "are", "one"
+	}
+	since := fmt.Sprintf("rows of generation %d of %s or a later one, and this node's database was replaced since that was opened",
+		f.Generation, in.Stream)
+	if f.undecided() && !f.Trimmed { // it may be the database it had
+		since = fmt.Sprintf("already re-anchored %s past this node's rows", in.Stream)
+	}
+	return refuseReanchor("%s %s. Adopt %s, which holds all of it: this node does so by itself, so there's nothing to re-anchor "+
+		"here. If this node can't adopt %s, or %s %s to go for good, stop %s first and re-run", have, since, snapshot, its,
+		words.And(gives), is, it)
+}
+
 // eachWaySaid is the choice between these rows and those of each node that would make void what the log holds, "" for none.
 func (in ReanchorInputs) eachWaySaid() string {
 	if in.Followed == nil {
@@ -184,8 +224,8 @@ func (in ReanchorInputs) eachWaySaid() string {
 			continue
 		}
 		if !in.choosable(node) {
-			said = append(said, fmt.Sprintf("%s runs, and its rows hold more than what is named here, so no flag goes past it. %s",
-				words.And([]string{node}), in.goingOnThere(node)))
+			said = append(said, fmt.Sprintf("%s runs, and its rows hold more than what is named here, so no flag goes past it while "+
+				"it does. %s. To go on here instead, stop it first and re-run", words.And([]string{node}), in.goingOnThere(node)))
 			continue
 		}
 		said = append(said, in.choice(node))
@@ -194,7 +234,9 @@ func (in ReanchorInputs) eachWaySaid() string {
 }
 
 // EvictingGivesUp is whether the eviction that this reanchor's refusal sends to gives up some of what the log holds, or may.
-func (in ReanchorInputs) EvictingGivesUp() bool { return !in.AfterEviction.none() }
+func (in ReanchorInputs) EvictingGivesUp() bool {
+	return !in.AfterEviction.none() && in.adoption() == nil
+}
 
 // evictingGivesUp is refusal, which sends the operator to evict the peers past these rows, with what that gives up of what the log holds.
 func (in ReanchorInputs) evictingGivesUp(refusal error) error {
@@ -202,12 +244,15 @@ func (in ReanchorInputs) evictingGivesUp(refusal error) error {
 	if in.AfterEviction.none() || !errors.As(refusal, &told) {
 		return refusal
 	}
-	return &Telling{Say: fmt.Sprintf("%s. GOING ON FROM THIS NODE'S ROWS GIVES UP %s", strings.TrimSuffix(told.Say, "."),
-		in.AfterEviction.said()), Err: told.Err}
+	void := in.AfterEviction.said()
+	if other := in.besideAnotherLog(in.ReanchoredPeers); other != "" {
+		void += fmt.Sprintf(", and what the rows of %s hold and these lack: they are of a different log", words.And([]string{other}))
+	}
+	return &Telling{Say: fmt.Sprintf("%s. GOING ON FROM THIS NODE'S ROWS GIVES UP %s", strings.TrimSuffix(told.Say, "."), void), Err: told.Err}
 }
 
 // instead is what the log holds of others and this node gives up as it goes on before them, and the way that keeps it: that one
-// gives up what only these rows hold.
+// gives up what only these rows hold, THEIR OWN TAIL TOO where the log lost it and the other doesn't hold it.
 func (in ReanchorInputs) instead(others []string) string {
 	if in.AfterEviction.none() {
 		return ""
@@ -217,17 +262,16 @@ func (in ReanchorInputs) instead(others []string) string {
 	if at < 0 {
 		return gives
 	}
-	var lacks HeldRecords
-	for _, r := range in.Kept {
-		if r.heldBy(in.Node) && !r.heldBy(others[at]) {
-			lacks = append(lacks, r.Held)
-		}
+	lacks := slices.DeleteFunc(slices.Clone(in.Kept), func(r LostRecord) bool { return !r.heldBy(in.Node) || r.heldBy(others[at]) })
+	if own := in.OwnTail; own != nil && own.Held.Seq >= in.FirstSeq && !own.heldBy(others[at]) &&
+		!slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
+		lacks = append(lacks, *own)
 	}
 	if len(lacks) == 0 {
 		return gives
 	}
 	return gives + fmt.Sprintf(" To keep them, stop this node and re-anchor on %s instead, which then gives up %s.",
-		words.And(others[at:at+1]), lacks)
+		words.And(others[at:at+1]), lostSaid(lacks))
 }
 
 // evictedRuns is refusal, which may be nil, and what a reanchor makes void of evicted nodes that may still run. WHERE ONE IS GONE
@@ -245,8 +289,12 @@ func (in ReanchorInputs) evictedRuns(refusal error) error {
 	if len(runs) > 1 {
 		run, its = "are evicted and may still run", "their"
 	}
+	more := ""
+	if in.besideAnotherLog(runs) != "" {
+		more = ", beside what they hold of a different log"
+	}
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s in generations that this reanchor skips, up to %s. %s %s, so %s rows can "+
-		"still keep them: readmit %s here, then stop this node and re-anchor there instead. Or re-run with the discard flag, which gives "+
+		"still keep them%s: readmit %s here, then stop this node and re-anchor there instead. Or re-run with the discard flag, which gives "+
 		"them up for good", in.Stream, words.Count(in.Skipped.Evicted, "record", "records"), words.And(in.Skipped.EvictedWriters),
-		*in.Skipped.NewestEvicted, words.And(runs), run, its, words.And(runs)))
+		*in.Skipped.NewestEvicted, words.And(runs), run, its, more, words.And(runs)))
 }

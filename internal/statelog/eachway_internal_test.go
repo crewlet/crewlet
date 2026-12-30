@@ -90,3 +90,55 @@ func TestAFlagGoesPastARunningNodeOnlyByTheAnswerThatNamedIt(t *testing.T) {
 		}
 	}
 }
+
+// NO WAY THAT GIVES SOMETHING UP IS OFFERED BESIDE A NODE THAT SERVES THE LOG AND HOLDS ALL THAT IS NAMED: the answer is to take its
+// rows, and nothing else. Where it doesn't serve, isn't seen running or may lack some of it, the answer names the rest too.
+//
+// Mutations: take any node of the later generation for one that has it all; for one that serves; for one that runs; take what a trim
+// took for held by whoever serves; say that a database was replaced which may be the one it had.
+func TestOnlyTheAdoptionIsOfferedBesideANodeThatHasItAll(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(gen uint32, seq uint64) HeldRecord {
+		return HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: seq, StoredAt: live.Add(time.Duration(seq) * time.Second)}
+	}
+	const replaced, passed = "this node's database was replaced since that was opened", `"node-c" has already re-anchored PROBE past`
+	for name, tc := range map[string]struct {
+		but   func(in *ReanchorInputs)
+		adopt string // what the answer begins with, "" where it isn't the adoption alone
+	}{
+		"it has it all":     {func(*ReanchorInputs) {}, replaced},
+		"it lacks a record": {func(in *ReanchorInputs) { in.Followed.Held[0].Holders = in.Followed.Held[0].Holders[:1] }, ""},
+		"it doesn't serve":  {func(in *ReanchorInputs) { in.Peers[0].Serves = false }, ""},
+		"nobody saw it run": {func(in *ReanchorInputs) { in.Others[1].Runs = false }, ""},
+		"the usage log's":   {func(in *ReanchorInputs) { in.ClaimsIdentity = false }, ""},
+		"a trim took some":  {func(in *ReanchorInputs) { in.Followed.Gone = &GoneRecords{From: 1, To: 2} }, ""},
+		"which it had read": {func(in *ReanchorInputs) {
+			in.Followed.Gone, in.Followed.Holders = &GoneRecords{From: 1, To: 2}, []string{"node-c"}
+		}, replaced},
+		"it may be the database it had": {func(in *ReanchorInputs) { in.Followed.Another, in.Followed.Writer = true, "node-c" }, passed},
+	} {
+		b := RegisterRow{Node: "node-b", Held: at(1, 4), Runs: true}
+		c := RegisterRow{Node: "node-c", Held: at(3, 8), Runs: true}
+		lost := ReanchoredRows{Opened: 1, Held: at(0, 3), Seq: 3, StoredAt: live.Add(time.Hour)}
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live,
+			FirstSeq: 1, LastSeq: 8, RegisterReadable: true, Others: []RegisterRow{b, c}, ReanchoredPeers: []string{"node-c"},
+			Peers:         []PeerStanding{{GivenUp: GivenUp{Node: "node-c", Generation: 3, Seq: 8}, Live: true, Serves: true, Runs: true}},
+			AfterEviction: VoidedBy{Uncounted: true},
+			Followed: &Followed{Opener: Opener{Generation: 3, Seq: 6, StoredAt: live.Add(2 * time.Hour)}, Writer: "node-a", Cursor: 5,
+				Lost: []ReanchoredRows{lost}, Held: []LostRecord{{Held: lost.Held, Holders: []LostHolder{{RegisterRow: b}, {RegisterRow: c}}}}},
+			EachWay: map[string]VoidedBy{"node-b": {Uncounted: true}}}
+		tc.but(&in)
+		_, err := PermitReanchor(in, ReanchorGuard{Confirm: ConfirmationOf(live)})
+		said, _ := Tell(err)
+		if alone := strings.HasSuffix(said, `there's nothing to re-anchor here. If this node can't adopt it, or "node-c" is to go for good, stop it first and re-run`); alone != (tc.adopt != "") {
+			t.Errorf("where %s, the adoption alone is offered: %v, want %v: %s", name, alone, !alone, said)
+		}
+		if !strings.Contains(said, tc.adopt) {
+			t.Errorf("where %s, the answer is %q, want %q in it", name, said, tc.adopt)
+		}
+		if in.EvictingGivesUp() == (tc.adopt != "") {
+			t.Errorf("where %s, the answer sends the operator to an eviction with a cost: %v", name, in.EvictingGivesUp())
+		}
+	}
+}

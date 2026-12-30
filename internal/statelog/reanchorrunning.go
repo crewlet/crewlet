@@ -341,30 +341,53 @@ func (in ReanchorInputs) apart() error {
 	if refusal := in.apartFrom(others, themselves, none, stale); refusal != nil {
 		return refusal
 	}
-	if keep := in.furthest(others); keep != "" {
-		if gives, some := in.EachWay[keep]; some { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
+	keeps, instead := "This node holds as much as any of them, so go on with its rows", in.instead(others)
+	if keep := cmp.Or(in.furthest(others), in.besideAnotherLog(others)); keep != "" {
+		own, sure := in.tailLostTo(keep)
+		another := in.onAnotherLog(keep)
+		if gives, some := in.EachWay[keep]; some || another { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
 			takes := "takes"
 			if len(others) > 1 {
 				takes = "take"
 			}
+			costs := "gives up " + gives.said()
+			if another {
+				costs = "gives up what this node's rows hold and those lack, since the two stand on different logs"
+				if some {
+					costs += ". It also gives up " + gives.said()
+				}
+			}
+			if sure {
+				costs += fmt.Sprintf(", and of this node's %s", own)
+			} else if own != nil {
+				costs += fmt.Sprintf(", and of this node's it may give up %s", own)
+			}
 			return refuseReanchor("%s. Each way loses something, and which is for you to choose. Going on with the rows of %s "+
-				"gives up %s: run the verb on %s for that. Its answer says whether this node is evicted first and readmitted "+
-				"afterwards. Going on from this node gives up what only the rows of %s hold: stop %s and re-run here. The answer "+
-				"then names that, and the flag that gives it up. Then start %s again, which %s this node's snapshot. %s", none,
-				words.And([]string{keep}), gives.said(), words.And([]string{keep}), words.And(others), words.And(others), words.And(others), takes, stale)
+				"%s: run the verb on %s for that. Its answer says whether this node is evicted first and readmitted "+
+				"afterwards. Going on from this node gives up what the rows of %s hold and this node's lack: stop %s and re-run here. The answer "+
+				"then names that, and the way to give it up. Then start %s again, which %s this node's snapshot. %s", none,
+				words.And([]string{keep}), costs, words.And([]string{keep}), words.And(others), words.And(others), words.And(others), takes, stale)
 		}
-		return refuseReanchor("%s. %s holds more than this node, so go on with those rows: run the verb on %s. Its answer "+
-			"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,
-			words.And([]string{keep}), words.And([]string{keep}), stale)
-	}
-	keeps, instead := "This node holds as much as any of them, so go on with its rows", ""
-	if own := in.parted(in.further()); own != "" {
+		if own == nil {
+			return refuseReanchor("%s. %s holds more than this node, so go on with those rows: run the verb on %s. Its answer "+
+				"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,
+				words.And([]string{keep}), words.And([]string{keep}), stale)
+		}
+		lacks, loses, gives := "which the log lost and those rows lack", "loses", "gives"
+		if !sure {
+			lacks, loses, gives = "and nobody can tell whether those rows hold it", "may lose", "may give"
+		}
+		keeps = fmt.Sprintf("%s stands further than this node, but this node stands on %s, %s. Each way %s something, and which is "+
+			"for you to choose. To go on with the rows of %s, run the verb on %s: that %s up %s, and its answer says "+
+			"whether this node is evicted first and readmitted afterwards. To give up what the rows of %s hold and this node's lack, go on with "+
+			"this node's", words.And([]string{keep}), own.Held, lacks, loses, words.And([]string{keep}), words.And([]string{keep}),
+			gives, own, words.And(others))
+	} else if own := in.parted(in.further()); own != "" {
 		keeps = fmt.Sprintf("This node reaches as far as any of them, but %s. No reanchor keeps what both hold. To give "+
 			"that up, go on with this node's rows", own)
 		instead = fmt.Sprintf(" To keep that instead, stop this node and re-anchor on %s, whose answer names what of this "+
-			"node's is given up.", words.And(in.partedNodes()))
+			"node's is given up.", words.And(in.partedNodes())) + instead
 	}
-	instead += in.instead(others)
 	named, each, it := others[0], "", "It then takes"
 	if len(others) > 1 {
 		named, each, it = "<node>", " for each", "They then take"
@@ -390,6 +413,21 @@ func (in ReanchorInputs) apart() error {
 		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
 		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
 		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
+}
+
+// tailLostTo is this node's own tail where the log lost it and going on with node's rows gives it up, nil where they hold it.
+// NOT sure where nobody can tell: whether they do, or whether the log lost it or a trim took it. ONLY BESIDE A LATER GENERATION:
+// within one, whose rows reach further went through it, or that node's own answer says that they parted ([ReanchorInputs.parted]).
+func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
+	t := in.OwnTail
+	if at := in.standing(node); t == nil || at == nil || at.Generation <= in.Generation {
+		return nil, false
+	}
+	at := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
+	if at >= 0 && t.Holders[at].Proven {
+		return nil, false
+	}
+	return t, at < 0 && t.Held.Seq >= in.FirstSeq
 }
 
 // apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction
@@ -428,7 +466,8 @@ func (in ReanchorInputs) furthest(nodes []string) string {
 	return slices.Min(nodes)
 }
 
-// furthestOf is [ReanchorInputs.furthest] by how far the rows of each go.
+// furthestOf is [ReanchorInputs.furthest] by how far the rows of each go. Where that is a node [ReanchorInputs.onAnotherLog], its
+// number says nothing beside these rows' own, and [ReanchorInputs.apart] calls neither the fuller.
 func (in ReanchorInputs) furthestOf(nodes []string) string {
 	var later []GivenUp
 	for _, peer := range in.Peers {
@@ -451,6 +490,30 @@ func (in ReanchorInputs) furthestOf(nodes []string) string {
 		return ""
 	}
 	return furthestOf(ahead)
+}
+
+// onAnotherLog is whether node's rows are of another log than these, and didn't go on from these onto the newer one, where the
+// generation says who holds more. EACH MAY HOLD WHAT THE OTHER NEVER HAD then, and neither one's position says anything of the
+// other's. Rows of the older log count though these went on from it: that left out what only node had read there.
+func (in ReanchorInputs) onAnotherLog(node string) bool {
+	return slices.ContainsFunc(in.Others, func(row RegisterRow) bool {
+		held, own := row.Held, in.at()
+		if row.Node != node || row.Unread || row.Rowless || held.StreamCreatedAt.IsZero() || in.KeyedTo.IsZero() ||
+			held.Generation == 0 && held.Seq == 0 || own.Generation == 0 && in.reach() == 0 ||
+			SameRecord(held.StreamCreatedAt, in.KeyedTo) {
+			return false
+		}
+		return held.Generation <= own.Generation || in.KeyedTo.After(held.StreamCreatedAt)
+	})
+}
+
+// besideAnotherLog is the first of nodes that is [ReanchorInputs.onAnotherLog], "" without one.
+func (in ReanchorInputs) besideAnotherLog(nodes []string) string {
+	at := slices.IndexFunc(nodes, in.onAnotherLog)
+	if at < 0 {
+		return ""
+	}
+	return nodes[at]
 }
 
 // furthestOf is the node of the peer that stands furthest, by generation and then by sequence.
@@ -486,10 +549,9 @@ func (in ReanchorInputs) pastAnyway() []string {
 	for _, other := range in.Elsewhere {
 		past = append(past, other.Peer)
 	}
-	for _, peer := range slices.Concat(givenOf(in.further()), in.untrimmed()) {
+	for _, peer := range slices.Concat(givenOf(in.further()), in.untrimmed(), in.readTheTrimmed()) {
 		past = append(past, peer.Node)
 	}
-	past = append(past, in.readTheTrimmed()...)
 	slices.Sort(past)
 	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
 }
@@ -500,10 +562,11 @@ func (in ReanchorInputs) untrimmed() []GivenUp {
 }
 
 // fuller is the peers whose rows hold what these lack though nothing of theirs lies past these: what a trim took before these
-// read it, or what a reanchor was opened over that these don't know, IN WHICHEVER GENERATION THEY STAND ([Followed.holding]).
+// read it ([ReanchorInputs.readTheTrimmed] too), or what a reanchor was opened over that these don't know, IN WHICHEVER GENERATION
+// THEY STAND ([Followed.holding]).
 func (in ReanchorInputs) fuller() []GivenUp {
 	fuller := in.untrimmed()
-	for _, g := range in.Followed.holding() {
+	for _, g := range slices.Concat(in.readTheTrimmed(), in.Followed.holding()) {
 		of := func(other GivenUp) bool { return other.Node == g.Node }
 		if !slices.ContainsFunc(slices.Concat(givenOf(in.further()), fuller, in.Passed), of) &&
 			!slices.Contains(in.ReanchoredPeers, g.Node) &&
@@ -540,9 +603,9 @@ func (in ReanchorInputs) pastRunning() error {
 			gives = append(gives, peer.Node)
 		}
 	}
-	its, it := "its", "it"
+	its, it, is := "its", "it", "is"
 	if len(nodes) > 1 {
-		its, it = "their", "them"
+		its, it, is = "their", "them", "are"
 	}
 	way := "Run the verb without a flag: its answer says how what both hold is kept"
 	if len(gives) > 0 {
@@ -550,8 +613,8 @@ func (in ReanchorInputs) pastRunning() error {
 			words.And(gives))
 	}
 	return refuseReanchor("%s, and this reanchor of %s would go past %s: what only %s rows hold would be gone, on "+
-		"every node. No flag does that to a node that runs. %s. If %s is to go for good, stop %s first and re-run",
-		words.And(are), in.Stream, words.And(nodes), its, way, words.And(nodes), it)
+		"every node. No flag does that to a node that runs. %s. If %s %s to go for good, stop %s first and re-run",
+		words.And(are), in.Stream, words.And(nodes), its, way, words.And(nodes), is, it)
 }
 
 // unlooked is refusal, and that nobody could tell which of the peers it goes past still run: the force flag

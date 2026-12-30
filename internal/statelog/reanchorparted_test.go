@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,42 @@ func TestAPeerBehindOnALostRecordIsAskedAbout(t *testing.T) {
 				t.Errorf("while it runs the way that keeps its record isn't named: %v", err)
 			}
 		})
+	}
+}
+
+// ONE OF AN EARLIER GENERATION IS ASKED ABOUT TOO, with one bound: where it's away and only a trim may have taken its record,
+// nothing shows a loss, and the healthy one that read a barrier last looks the same. While it runs, no flag goes past that.
+//
+// Mutations: leave the earlier generations out; ask about one that is away whatever took its record; leave one out that runs.
+func TestAPeerOfAnEarlierGenerationIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		held          statelog.Held
+		trimmed, runs bool
+		asked         bool
+	}{
+		"these rows went through its record":           {held: statelog.HeldThere, runs: true},
+		"they went through another one, and it's away": {held: statelog.HeldAnother, trimmed: true, asked: true},
+		"the log lost it, and nobody can tell":         {held: statelog.HeldUntold, asked: true},
+		"a trim may have taken it, and it's away":      {held: statelog.HeldUntold, trimmed: true},
+		"a trim may have taken it, and its node runs":  {held: statelog.HeldUntold, trimmed: true, runs: true, asked: true},
+		"another one, and a trim, and its node runs":   {held: statelog.HeldAnother, trimmed: true, runs: true, asked: true},
+		"the log lost it, and its node runs":           {held: statelog.HeldUntold, runs: true, asked: true},
+	} {
+		in := reanchorInputs()
+		in.Generation, in.KeyedTo, in.FirstSeq, in.LastSeq, in.Position = 3, in.StreamCreatedAt, 1, 90, 100
+		if tc.trimmed {
+			in.FirstSeq = 50
+		}
+		peer := statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 40, StoredAt: time.Unix(1, 0)}
+		in.Ahead = []statelog.AheadPeer{{GivenUp: peer, Held: tc.held}}
+		in.Others = []statelog.RegisterRow{{Node: "node-b", Runs: tc.runs}}
+		_, err := statelog.PermitReanchor(in, confirmed())
+		if named := err != nil && strings.Contains(err.Error(), `"node-b" stands on record 40 of generation 1`); named != tc.asked {
+			t.Errorf("%s: the answer names it: %v, want %v (%v)", name, named, tc.asked, err)
+		}
+		if past := in.Passes(); slices.Contains(past, "node-b") != tc.asked {
+			t.Errorf("%s: a flag may not go past %q, want node-b among them: %v", name, past, tc.asked)
+		}
 	}
 }

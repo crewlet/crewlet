@@ -62,6 +62,7 @@ func TestWhatWasGivenUpIsAskedAboutAgainOnceItIsBack(t *testing.T) {
 			a.goesOn(true)
 			w.comesBack(whole, 8, 1)
 			a.goesOnAsking("at sequence 8,") // without 4 to 7
+			w.nodes[1].adoptsFrom("a")       // whose own rows end at 7, a tail that the log lost, and count until then
 			w.comesBack(whole, 3, 1)
 			a.goesOnUnasked()
 			// Not from 6 on: the rows end at 5 by then, and a node whose next record is there reads on unasked.
@@ -633,7 +634,7 @@ func TestWhatWasGivenUpOfOneThatIsEvictedIsNamedOnce(t *testing.T) {
 	w.comesBack(whole, 8, 1)
 	a.goesOnAsking("at sequence 8,") // without 4 to 7
 	w.comesBack(whole, 3, 1)
-	a.goesOnUnasked()
+	a.goesOn(true) // past b, whose rows end at what the log lost
 	a.gone(b, false)
 	w.comesBack(whole, 8, 7)
 	_, err := a.reanchorsAs(true, false, false)

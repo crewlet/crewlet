@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,6 +96,43 @@ func TestWhoHoldsWhatTheLogLostIsNotPassed(t *testing.T) {
 				Held: []LostRecord{{Held: record, Holders: tc.holders}}}}
 		if got := in.Passes(); !slices.Equal(got, tc.passes) {
 			t.Errorf("%s: it goes past %q, want %q", name, got, tc.passes)
+		}
+	}
+}
+
+// WHOEVER MAY HOLD IT IS NAMED WITH THE STEP THAT BRINGS IT BACK, by whether it runs and whether it's evicted: nobody is told to
+// start a node that runs, nor to go on with rows that the fleet evicted.
+//
+// Mutation: take an evicted node that runs for one that doesn't, or for one that isn't evicted.
+func TestAHolderIsNamedWithTheStepThatFitsIt(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
+	const start, readmit = "start it FIRST", "readmit b"
+	for name, tc := range map[string]struct {
+		evicted, runs bool
+		says, never   []string
+	}{
+		"it runs":           {runs: true, never: []string{start, readmit}},
+		"it doesn't run":    {says: []string{start}, never: []string{readmit}},
+		"evicted, and runs": {evicted: true, runs: true, says: []string{"Evicted and running", readmit}, never: []string{start}},
+		"evicted, and doesn't run": {evicted: true, says: []string{"is evicted", start, readmit},
+			never: []string{"Evicted and running"}},
+	} {
+		row := RegisterRow{Node: "b", Held: HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 4}, Evicted: tc.evicted, Runs: tc.runs}
+		f := &Followed{Opener: Opener{Generation: 2, Seq: 5},
+			Held: []LostRecord{{Held: record, Records: 1, Holders: []LostHolder{{RegisterRow: row, Proven: true}}}}}
+		said := f.held(ReanchorInputs{Node: "a", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5,
+			RegisterReadable: true, Others: []RegisterRow{row}, Followed: f})
+		for _, part := range append([]string{`"b" may still hold`}, tc.says...) {
+			if !strings.Contains(said, part) {
+				t.Errorf("%s: the answer doesn't say %q: %s", name, part, said)
+			}
+		}
+		for _, part := range tc.never {
+			if strings.Contains(said, part) {
+				t.Errorf("%s: the answer says %q: %s", name, part, said)
+			}
 		}
 	}
 }

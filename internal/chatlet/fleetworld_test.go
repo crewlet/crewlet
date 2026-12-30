@@ -1128,8 +1128,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	past := fleetPast{in.Generation, in.KeyedTo, created, statelog.IdentityOf(in.KeyedTo, created, true) != statelog.StreamSame}
 	var candidates []string
-	for id, at := range register {
-		if id != n.id && (at.gen >= in.Generation || past.overtakenBy(at)) {
+	for id := range register {
+		if id != n.id {
 			candidates = append(candidates, id)
 		}
 	}
@@ -1245,7 +1245,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	highest := in.Generation
 	for _, id := range slices.Sorted(maps.Keys(register)) {
 		at := register[id]
-		if id == n.id || evicted[id] || !in.Beside(at.gen) ||
+		if id == n.id || evicted[id] || !in.Weighs(at.gen) ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
 		}
@@ -1255,7 +1255,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		peer := statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}
 		if on {
-			in.OnLog = append(in.OnLog, peer)
+			if in.Beside(at.gen) {
+				in.OnLog = append(in.OnLog, peer)
+			}
 			continue
 		}
 		holds, err := statelog.RowsHold(ctx, d, spec, db, peer)
