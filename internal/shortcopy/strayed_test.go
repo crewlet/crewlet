@@ -503,6 +503,7 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 				if crashed { // This one's server started after a crash an hour ago, and its copy is proven whole beside b's.
 					r.runs[r.self] = run{server: "a1", crashed: true, began: noon.Add(-time.Hour)}
 					r.proofs[pair{"S", r.self}] = map[peerID]proof{b: {since: noon.Add(-time.Hour), last: noon}}
+					r.full["S"] = map[peerID]fullness{r.self: copyWhole} // Without it the proof goes with the first look.
 				}
 				r.hears(b, "b1", of("b", c.theirs), noon)
 				r.before = of("a", c.mine)
@@ -515,6 +516,31 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 					t.Errorf("%s, %s, after a crash %t: it goes on after %s", kind, name, crashed, closeFor)
 				}
 			}
+		}
+	}
+}
+
+// WHILE THIS MEMBER'S OWN COPY OF A MAILBOX IS IN DOUBT AFTER A CRASH the look that proves it goes on alone: an answer that tells nothing
+// neither ends it nor begins it anew, also where a look found the two copies to differ. What it counted until then would be lost.
+//
+// Mutation: go on until the two are level with one in doubt too.
+func TestNothingEndsTheLookThatProvesACopy(t *testing.T) {
+	t.Parallel()
+	for name, differed := range map[string]bool{"the two never differed": false, "they did at a look": true} {
+		r, b := recordOf("a"), idOf("b")
+		mailbox := func(member string) streamCopy {
+			return with(held(member, 200, 1, 200), func(c *streamCopy) { c.dropsOnAcks = true })
+		}
+		mine, of := mailbox("a"), versus{pair{"S", r.self}, b}
+		r.own, r.runs[r.self] = copies(mine, false), run{server: "a1", crashed: true, began: noon}
+		if differed {
+			r.parts(pair{"S", b}, r.self, noon)
+		}
+		was := closeLook{began: noon, latest: noon, asked: 4, level: 3, short: 1, missing: 2}
+		r.closer[of] = was
+		r.itself("S", mine, mine, stopped(mailbox("b")), noon.Add(closeEvery))
+		if got := r.closer[of]; got != was {
+			t.Errorf("%s: after an answer that tells nothing the look is %+v, want it as it was, %+v", name, got, was)
 		}
 	}
 }
