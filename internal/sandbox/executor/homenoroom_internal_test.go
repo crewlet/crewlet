@@ -11,10 +11,10 @@ import (
 )
 
 // A SETTINGS FILE THAT NO LONGER READS STAYS AS IT IS WHILE NOTHING ELSE CAN HOLD ITS TEXT: a run's end on a full disk
-// changes nothing and says which file and why, the script around it ending as it would have, and the next launch's clear,
-// with room again, keeps the text beside the file and gives that back.
+// changes nothing and says which file and why, the script around it ending as it would have; a launch's clear fails over it,
+// saying the same, for as long as there is no room, and with room again keeps the text beside the file and gives that back.
 //
-// Mutation, red: give the file back wherever its text could not be kept.
+// Mutations, each red: give the file back wherever its text could not be kept; let the launch go on over it.
 func TestAChangedTextWithNoRoomIsLeftForTheNextLaunch(t *testing.T) {
 	t.Parallel()
 	helper := hostNoteHelper(t)
@@ -51,6 +51,10 @@ func TestAChangedTextWithNoRoomIsLeftForTheNextLaunch(t *testing.T) {
 		code, said := h.runs("trap '" + strings.ReplaceAll(s.putBack(), "'", `'\''`) + "' EXIT; exit 7")
 		if code != 7 || readAt(path) != changed || len(h.kept()) != 0 || !strings.Contains(said, path+" was not put back: "+path+heldAside) || !strings.Contains(said, "too large") {
 			t.Fatalf("ended with no room, it exited %d saying %q, the file reading %d bytes, kept %d, want 7, all as it stood, and the file and why", code, said, len(readAt(path)), len(h.kept()))
+		}
+		if code, said = h.runs("che=1 chl=1; " + s.putBack()); code == 0 || readAt(path) != changed || len(h.kept()) != 0 ||
+			!strings.Contains(said, path+" was not put back: "+path+heldAside) || !strings.Contains(said, "too large") {
+			t.Fatalf("a launch's clear with no room exited %d saying %q, the file reading %d bytes, kept %d, want it to fail, all as it stood, and the file and why", code, said, len(readAt(path)), len(h.kept()))
 		}
 		room(false)
 		if code, said = h.runs("che=1 chl=1; " + s.putBack()); code != 0 || readAt(path) != own {
