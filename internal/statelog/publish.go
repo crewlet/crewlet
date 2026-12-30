@@ -1088,10 +1088,10 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 		return &zero, nil, nil
 	}
 	// A RECORD THE SNAPSHOT'S CHECKPOINT ALREADY COVERS is the expectation,
-	// not a position to wait for. Only a RESTORED log's reanchor reaches
-	// this ([ReanchorRestored]): its checkpoint sits at the log's end with
-	// every anchor in the generation before, so waiting returns at once and
-	// every write ran out of rounds as a conflict nobody caused. At the
+	// not a position to wait for. Where a domain claims identity this is met
+	// only after a reanchor: the checkpoint is in the new generation with
+	// every anchor in the one before, so waiting returns at once and every
+	// write ran out of rounds as a conflict nobody caused. At the
 	// snapshot's checkpoint, as the zero fence is.
 	//
 	// FENCED LIKE ZERO: on a restored log written past these rows it is

@@ -839,7 +839,7 @@ page's readers, one page), so a page costs its own rows and not the window's.
 
 | Domain | Stream | One subject per | Written by | Kept for |
 |---|---|---|---|---|
-| **usage** | `CREWLET_USAGE_LOG` | (node, company day, seat, schedule or person), and (node, company day) for the day's meters | **every data node, for its own days only** | 181 days per message and row; a day's meters row for ever |
+| **usage** | `CREWLET_USAGE_LOG` | (node, company day, seat, schedule or person), and (node, company day) for the day's meters | **every data node**: it derives its own days, and puts back any node's that the log lost | 181 days per message and row; a day's meters row for ever |
 
 **`usage` is what makes history fleet-wide.** Each data node derives its own
 day from its own event log every 15 seconds while the day moves, and publishes
@@ -1207,7 +1207,7 @@ Eleven are about a peer's reanchor ([a node a peer re-anchored past](retention.m
 
 Two are about a broker restored from an older copy:
 
-- `statelog_log_diverged` (`ERROR`): the log holds, at this node's checkpoint, another record than the one it consumed there — the restored log was written past this node's rows — or held one until a trim removed it, or, where the node had still to read the record of its own last reanchor, another node's record in its place. Written once, at boot, by the heartbeat or by a write at an expectation of zero; from then the domain applies nothing past its checkpoint and refuses until it is [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log) or its rows are replaced.
+- `statelog_log_diverged` (`ERROR`): the log holds, at this node's checkpoint, another record than the one it consumed there — the restored log was written past this node's rows — or held one until a trim removed it, or, where the node had still to read the record of its own last reanchor, another node's record in its place. Written once, at boot, by the heartbeat or by a first write to an object, one that its rows hold no earlier write of in this generation; from then the domain applies nothing past its checkpoint and refuses until it is [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log) or its rows are replaced.
 - `statelog_read_before` (`ERROR`): this node [had read more of the log](retention.md#a-log-that-ends-before-what-this-node-had-read) than its rows and the log hold now. `witness` is what says so (`node_database`, `register` or `snapshot`), `read` the record, `last_seq` the log's end, and `unread` why nobody can say how far it had read. The domain is refused until the replaced database is put back or somebody decides. `statelog_read_before_cleared` (`INFO`): the log or the rows hold that record again. `statelog_read_given_up` (`WARN`): somebody gave it up while [another node served the log](retention.md#after-a-nodes-rows-were-moved-aside), so no generation was opened.
 - `statelog_read_before_unjudged` (`WARN`): a heartbeat couldn't read whether they do, so the domain stays refused. `statelog_read_to_unwritten` (`WARN`): how far this node has read a log couldn't be written to its own database. Both are tried again by the next heartbeat.
 - `statelog_own_snapshot_adopted` (`WARN`): this node's rows are those of its own snapshot again, by [`crewlet retention adopt-snapshot`](retention.md#putting-a-nodes-own-snapshot-back). `decide` lists the logs that wait for a reanchor.
