@@ -2606,69 +2606,107 @@ func (f *FleetStore) integrationClass(ctx context.Context, class, what string) (
 	return out, nil
 }
 
-// IntegrationStatus returns one surface's status, false where none.
-func (f *FleetStore) IntegrationStatus(ctx context.Context, kind string) ([]byte, bool, error) {
+// IntegrationStatus returns one surface's status and its revision: a purge
+// marker's where the marker is what is there, zero where nothing is.
+func (f *FleetStore) IntegrationStatus(ctx context.Context, kind string) ([]byte, uint64, error) {
 	return f.integrationValue(ctx, coord.IntegrationStatusKey(kind), kind, "status")
 }
 
 // IntegrationFindingsOf returns one surface's findings record, false where
 // none.
 func (f *FleetStore) IntegrationFindingsOf(ctx context.Context, kind string) ([]byte, bool, error) {
-	return f.integrationValue(ctx, coord.IntegrationFindingsKey(kind), kind, "findings")
+	value, version, err := f.integrationValue(ctx, coord.IntegrationFindingsKey(kind), kind, "findings")
+	return value, value != nil && version != 0, err
 }
 
-// integrationValue is one key's value, read by its leader in the time its
-// class gives ([integrationsHolding]).
-func (f *FleetStore) integrationValue(ctx context.Context, key, kind, what string) ([]byte, bool, error) {
+// integrationValue is one key's value, nil where there is none, and revision,
+// read by its leader in the time its class gives ([integrationsHolding]).
+func (f *FleetStore) integrationValue(ctx context.Context, key, kind, what string) ([]byte, uint64, error) {
 	if kind == "" {
-		return nil, false, errors.New("coord/kv: an integration's " + what + " is read per surface")
+		return nil, 0, errors.New("coord/kv: an integration's " + what + " is read per surface")
 	}
-	entry, err := f.get(ctx, f.integrations, key)
+	read, err := newLeaderReader(f.js, f.integrations)
+	if err != nil {
+		return nil, 0, err
+	}
+	entry, err := read.last(ctx, key)
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
-		return nil, false, nil
+		return nil, 0, nil
 	case err != nil:
-		return nil, false, unavailable("read the "+kind+" integration "+what, err)
+		return nil, 0, unavailable("read the "+kind+" integration "+what, err)
+	case entry.Operation() != jetstream.KeyValuePut:
+		return nil, entry.Revision(), nil
 	}
-	return bytes.Clone(entry.Value()), true, nil
+	return bytes.Clone(entry.Value()), entry.Revision(), nil
 }
 
-// PutIntegrationStatus records one surface's status.
-func (f *FleetStore) PutIntegrationStatus(ctx context.Context, kind string, value []byte) error {
+// PutIntegrationStatus records one surface's status over the revision read.
+//
+// AT ZERO IT READS FIRST: the broker's own check that a key holds nothing
+// passes over a message it cannot read ([createKey]).
+func (f *FleetStore) PutIntegrationStatus(ctx context.Context, kind string, value []byte, version uint64) (bool, error) {
 	if kind == "" {
-		return errors.New("coord/kv: an integration status needs a surface name")
+		return false, errors.New("coord/kv: an integration status needs a surface name")
 	}
-	if _, err := f.integrations.Put(ctx, coord.IntegrationStatusKey(kind), value); err != nil {
-		return unavailable("record the integration status", err)
+	if version == 0 {
+		if _, now, err := f.IntegrationStatus(ctx, kind); err != nil || now != 0 {
+			return false, err
+		}
 	}
-	return nil
+	_, err := f.integrations.Update(ctx, coord.IntegrationStatusKey(kind), value, version)
+	switch {
+	case err == nil:
+		return true, nil
+	case lostUpdateRace(err):
+		return false, nil
+	default:
+		return false, unavailable("record the integration status", err)
+	}
 }
 
 // RecordIntegrationPass records a pass's findings, or purges them where it
 // found none, and then its status: in that order, so a status read after its
 // write names a findings record already there. Both are held to their
 // classes' bounds before either is written, so a refused status leaves no
-// findings it would have named.
-func (f *FleetStore) RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte) error {
+// findings it would have named; nor does one that moved, which is looked at
+// before the findings are touched and, moved in between, has them taken back.
+func (f *FleetStore) RecordIntegrationPass(ctx context.Context, kind string, status, findings []byte,
+	version uint64) (bool, error) {
+
 	if kind == "" {
-		return errors.New("coord/kv: an integration status needs a surface name")
+		return false, errors.New("coord/kv: an integration status needs a surface name")
 	}
 	key := coord.IntegrationFindingsKey(kind)
 	if b, ok := f.integrations.(settledBucket); ok {
 		if err := errors.Join(b.carriedBack(key, len(findings)),
 			b.carriedBack(coord.IntegrationStatusKey(kind), len(status))); err != nil {
-			return err
+			return false, err
 		}
+	}
+	if _, now, err := f.IntegrationStatus(ctx, kind); err != nil || now != version {
+		return false, err
 	}
 	if findings == nil {
 		err := f.integrations.Purge(ctx, key)
 		if err != nil && !errors.Is(err, jetstream.ErrKeyNotFound) {
-			return unavailable("drop the integration findings", err)
+			return false, unavailable("drop the integration findings", err)
 		}
-	} else if _, err := f.integrations.Put(ctx, key, findings); err != nil {
-		return unavailable("record the integration findings", err)
+		return f.PutIntegrationStatus(ctx, kind, status, version)
 	}
-	return f.PutIntegrationStatus(ctx, kind, status)
+	put, err := f.integrations.Put(ctx, key, findings)
+	if err != nil {
+		return false, unavailable("record the integration findings", err)
+	}
+	wrote, err := f.PutIntegrationStatus(ctx, kind, status, version)
+	if err != nil || wrote {
+		return wrote, err
+	}
+	err = f.integrations.Purge(ctx, key, jetstream.LastRevision(put))
+	if err != nil && !lostUpdateRace(err) {
+		return false, unavailable("take the integration findings back", err)
+	}
+	return false, nil
 }
 
 // DeleteIntegrationStatus drops a surface's status and then its findings,
