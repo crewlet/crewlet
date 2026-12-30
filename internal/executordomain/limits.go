@@ -92,8 +92,9 @@ const HarnessInlineMaxBytes = MaxRecordBytes - harnessRecordRoom
 // its envelope and actor (under 1 KiB), the file's path, digest, sizes, kind
 // and format (under 2 KiB with the path escaped), its turn's provenance at
 // its caps (about 1 KiB), the left-out files at theirs (sixteen paths escaped,
-// 24 KiB), and room for a few dozen entries' keys. 32 KiB.
-const harnessRecordRoom = 32 << 10
+// each with its reason and its entry's key, 27 KiB), and room for a few dozen
+// entries' keys. 34 KiB.
+const harnessRecordRoom = 34 << 10
 
 // HarnessWriteMaxObjects and HarnessWriteSealedMaxBytes bound what one write
 // of a seat's harness files uploads before its record names it, as the

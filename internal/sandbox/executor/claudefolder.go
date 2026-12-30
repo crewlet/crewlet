@@ -18,7 +18,8 @@ import (
 // ([Paths.ClaudeConfigDir]).
 const claudeFolder = ".claude"
 
-// claudeFolderScope holds what of the folder no other scope of Claude Code's does.
+// claudeFolderScope holds what of the folder no other scope of Claude Code's does, its settings
+// a setting at a time (claudekeptsettings.go).
 var claudeFolderScope = memoryScope{Dir: claudeFolder, Kind: executorkeep.FileConfig, Shared: true, Around: true,
 	Folder: &memoryFolder{
 		Own: []string{
@@ -38,9 +39,10 @@ var claudeFolderScope = memoryScope{Dir: claudeFolder, Kind: executorkeep.FileCo
 			"active-time.json", "api-dumps", "cache", "debug", "downloads", "feedback-bundles", "feedback/drafts",
 			"gh-pr-status-cache.json", "local", "logs", "mcp-discovery-cache", "mcp-skill-archives", "startup-perf",
 			"stats-cache.json", "statsig", "telemetry", "traces", "usage-data",
-			// The cloud runner copies these. The first three are no files kept whole; every session
-			// writes a rm-guard of its own; and Python makes the last again beside a script.
-			"settings.json", "settings.local.json", "plugins", "rm-guard", "**/__pycache__",
+			// The cloud runner copies these. Claude Code reads no such file in a home; what is in
+			// plugins its settings have it fetch; every session writes a rm-guard of its own; and
+			// Python makes the last again beside a script.
+			"settings.local.json", "plugins", "rm-guard", "**/__pycache__",
 			// What the engine keeps beside the skills it copies there of the run's repositories
 			// (checkoutcopies.go), which a killed run leaves.
 			"skills" + heldShared + "*",

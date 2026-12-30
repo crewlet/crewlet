@@ -70,6 +70,27 @@ type AgentState struct {
 	TurnsOn *connection.TurnsOn `json:"turns_on,omitempty"`
 }
 
+// keysOf gives each address of reqs, the company's form of c, the agents whose own keys go
+// there: c's, and those of the products that rest on it.
+func (s *Service) keysOf(company *config.Company, roster *org.Organization, c *connection.Connection, reqs []setup.Requirement) {
+	for i := range reqs {
+		if reqs[i].Kind != setup.KindURL {
+			continue
+		}
+		holders := c.KeysAt(c, reqs[i].Field, s.resolve)
+		for _, name := range company.RestOn(c.Name) {
+			if product, err := connection.Of(company, name); err == nil {
+				holders = append(holders, product.KeysAt(c, reqs[i].Field, s.resolve)...)
+			}
+		}
+		for role := range roster.AllRoles() {
+			if role.IsAgent() && slices.Contains(holders, role.Handle()) {
+				reqs[i].KeysOf = append(reqs[i].KeysOf, role.Name)
+			}
+		}
+	}
+}
+
 // moduleSeats is every agent's own part of a connection, one that is off among
 // them: its form is what turns it on. A module that has nothing for each agent
 // has none.

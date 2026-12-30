@@ -33,7 +33,7 @@ type restoreRoom struct {
 	source jetstream.BudgetSource
 
 	// bucket is how much the bucket for the company's files may hold where there is one
-	// that the restore leaves, else 0.
+	// that the restore leaves, else 0. One that rests is given as much as a new one gets.
 	bucket int64
 }
 
@@ -67,7 +67,9 @@ func roomOn(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordina
 		room.left = max(room.left-stays, 0)
 	}
 	if !slices.Contains(replace, natsobj.Stream) {
-		room.bucket, err = mayHold(ctx, broker, natsobj.Stream)
+		if room.bucket, err = mayHold(ctx, broker, natsobj.Stream); room.bucket == natsobj.AtRest {
+			room.bucket = 0
+		}
 	}
 	return room, err
 }
@@ -176,12 +178,21 @@ func bucketFor(b *config.Bootstrap, m backup.Manifest, room restoreRoom) (int64,
 	return max(min(wants, left-objectsCoordinationFloor), least), nil
 }
 
-// filesIntoBroker puts the backup's files into broker's own bucket, made holding at most
-// ceiling where there is none yet.
+// filesIntoBroker puts the backup's files into broker's own bucket. One that it makes may
+// hold ceiling, and so may one from now on that rests since they are elsewhere.
 func filesIntoBroker(ctx context.Context, b *config.Bootstrap, v backup.Verified, broker *jetstream.Coordination, ceiling int64,
 	progress backup.Progress) (backup.ObjectsRestored, error) {
 	opening, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
+	has, err := mayHold(opening, broker, natsobj.Stream)
+	if err != nil {
+		return backup.ObjectsRestored{}, err
+	}
+	if has == natsobj.AtRest {
+		if err = broker.SetStreamSize(opening, natsobj.Stream, uint64(ceiling)); err != nil {
+			return backup.ObjectsRestored{}, fmt.Errorf("engine: give the bucket for the files on %s room: %w", broker.Where(), err)
+		}
+	}
 	bucket, err := openBucketOn(opening, b, broker.JetStream(), ceiling, b.Store.Objects.NatsMaxBytes > 0, jsapi.NewLinkWindow(), nil)
 	if err != nil {
 		return backup.ObjectsRestored{}, fmt.Errorf("engine: open the bucket for the files on %s: %w", broker.Where(), err)

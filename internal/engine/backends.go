@@ -741,9 +741,14 @@ func toldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects
 func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream) (objwhereabouts.Opened, error) {
 	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
-	reservation, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
+	reservation, limit, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
 		return freeBesideWhatGivesWay(ctx, b, dir)
 	})
+	if !explicit {
+		log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
+			"broker_limit", limit, "detail", "a bucket created now reserves this much "+
+				"of the broker; one that exists keeps the ceiling it holds")
+	}
 	bucket, err := openBucketOn(ctx, b, js, reservation, explicit, out.window, out.link)
 	return objwhereabouts.Opened{Backend: bucket}, err
 }
@@ -753,7 +758,15 @@ func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, j
 // link to the broker, and unread where this node is a member of it.
 func openBucketOn(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, ceiling int64, explicit bool,
 	window *jsapi.Window, link natsobj.Link) (*natsobj.Backend, error) {
-	cfg := natsobj.Config{Replicas: b.Stream.Replicas, Clustered: clusteredStream(b), MaxBytes: ceiling, Explicit: explicit}
+	cfg := bucketReached(b, window, link)
+	cfg.Replicas, cfg.MaxBytes, cfg.Explicit = b.Stream.Replicas, ceiling, explicit
+	return natsobj.Open(ctx, js, cfg)
+}
+
+// bucketReached is how a node configured as b reaches the bucket on the broker, and
+// nothing of what it would make one with.
+func bucketReached(b *config.Bootstrap, window *jsapi.Window, link natsobj.Link) natsobj.Config {
+	cfg := natsobj.Config{Clustered: clusteredStream(b)}
 	// ACROSS A LINK on every node whose connection is not to its own
 	// member — a leaf's, an external cluster's client — where every
 	// request sent behind the node's transfers waits for them, so they
@@ -762,7 +775,23 @@ func openBucketOn(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream,
 	if acrossLink(b) {
 		cfg.AcrossLink, cfg.Window, cfg.Link = true, window, link
 	}
-	return natsobj.Open(ctx, js, cfg)
+	return cfg
+}
+
+// brokersBucketAsItIs opens the bucket on the broker to read what is in it: it makes none
+// where there is none, and changes nothing of one ([natsobj.Bind]).
+func (b *Backends) brokersBucketAsItIs(boot *config.Bootstrap) func(context.Context) (objstore.Backend, error) {
+	return func(ctx context.Context) (objstore.Backend, error) {
+		js, err := b.api.Client(b.rides)
+		if err != nil {
+			return nil, fmt.Errorf("reach the broker: %w", err)
+		}
+		bucket, err := natsobj.Bind(ctx, js, bucketReached(boot, b.window, b.link))
+		if err != nil {
+			return nil, err // NOT AS bucket IS: a store that is none would pass for one.
+		}
+		return bucket, nil
+	}
 }
 
 // THE NATS BUCKET'S RESERVATION, and what it is carved out of.
@@ -807,7 +836,7 @@ type budgetReader interface {
 
 // objectsReservation is the byte reservation the nats bucket is created with,
 // and whether an operator wrote it (store.objects.nats_max_bytes). An unset
-// one is derived from the broker's limit ([derivedObjectsReservation]); where
+// one is derived from limit, the broker's ([derivedObjectsReservation]); where
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
@@ -815,11 +844,11 @@ type budgetReader interface {
 // its figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
-	freeOf func(dir string) (int64, error)) (int64, bool) {
+	freeOf func(dir string) (int64, error)) (bytes, limit int64, explicit bool) {
 	if set := b.Store.Objects.NatsMaxBytes; set > 0 {
-		return set, true
+		return set, 0, true
 	}
-	limit := int64(-1)
+	limit = -1
 	if broker, ok := q.(budgetReader); ok {
 		readCtx, cancel := context.WithTimeout(ctx, jsprovision.LookupBudget)
 		budget, err := broker.StreamBudget(readCtx)
@@ -844,11 +873,7 @@ func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
 		}
 		limit = unstatedLimit(free)
 	}
-	reservation := derivedObjectsReservation(limit, b.Stream.DeclaredLogCeilings())
-	log.InfoContext(ctx, "objects_reservation_derived", "bytes", reservation,
-		"broker_limit", limit, "detail", "a bucket created now reserves this much "+
-			"of the broker; one that exists keeps the ceiling it holds")
-	return reservation, false
+	return derivedObjectsReservation(limit, b.Stream.DeclaredLogCeilings()), limit, false
 }
 
 // unstatedLimit is the limit this node sizes against where the broker states

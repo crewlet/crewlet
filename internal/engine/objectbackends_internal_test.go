@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -217,7 +218,7 @@ func TestEveryNodeIsToldTheStoreThatTheFirstOneRecorded(t *testing.T) {
 // meanwhile isn't written over, and doing it again changes nothing. It names that store alone afterwards.
 //
 // Mutations: write whatever the record names; give up at the first write that came before; write it again where it
-// says so already; leave the one on it that was to come next.
+// says so already; leave the one on it that was to come next, or that one is to be emptied.
 func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 	t.Parallel()
 	ctx, a, b := t.Context(), bucketNamed("a"), bucketNamed("b")
@@ -233,7 +234,8 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held.Next = &next
+	leaving := &coord.Emptying{From: fleettime.New(time.Now, nil).DeadlineIn(time.Hour)}
+	held.Next, held.Emptying = &next, leaving
 	if _, ok, setErr := fleet.SetObjectBackends(ctx, held); setErr != nil || !ok {
 		t.Fatalf("SetObjectBackends = (%v, %v)", ok, setErr)
 	}
@@ -251,8 +253,8 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 		t.Fatalf("the record is at %s after the move, want %s", got, b.Identity())
 	}
 	moved, _, _ := fleet.ObjectBackends(ctx)
-	if n := len(moved.Named()); n != 1 {
-		t.Errorf("the record names %d stores after the move, want that one alone", n)
+	if n := len(moved.Named()); n != 1 || moved.Emptying != nil {
+		t.Errorf("the record names %d stores after the move, and one to empty: %t; want that one alone", n, moved.Emptying != nil)
 	}
 	if err := pointObjects(ctx, fleet, a.Identity(), b); err != nil {
 		t.Errorf("the same move again: %v", err)
@@ -267,6 +269,16 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 	}
 	if alone, _, _ := fleet.ObjectBackends(ctx); len(alone.Named()) != 1 || recordedStore(t, fleet) != b.Identity() {
 		t.Errorf("after it the record names %d stores, want %s alone", len(alone.Named()), b.Identity())
+	}
+	// WHAT THEY LEFT ON ANOTHER BROKER isn't what a restore has put on this one.
+	held = inStores(t, b)
+	held.Emptying = leaving
+	recordFiles(t, fleet, held)
+	if err := pointObjects(ctx, fleet, b.Identity(), b); err != nil {
+		t.Errorf("a move to where all of them are: %v", err)
+	}
+	if alone, _, _ := fleet.ObjectBackends(ctx); alone.Emptying != nil {
+		t.Error("after it the record still says that a store is to be emptied")
 	}
 	if err := pointObjects(ctx, &outrun{Fleet: fleet, left: recordTries, by: same}, b.Identity(), a); !errors.Is(err, errRecordContended) {
 		t.Errorf("a move that others came before each time = %v, want it given up", err)

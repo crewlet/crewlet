@@ -347,6 +347,20 @@ func (e *Engine) copyUnanswered(ctx context.Context, domains ...string) (string,
 	return "", false
 }
 
+// copyOutForEviction is whether this node's copy of domain is out of service because its log
+// has this node evicted ([statelog.RefuseEvicted]).
+func (e *Engine) copyOutForEviction(ctx context.Context, domain string) bool {
+	if e == nil || e.local == nil {
+		return false
+	}
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return false
+	}
+	verdict := e.local.verdict(ctx, c)
+	return !verdict.shut && verdict.domains[domain].wrong && verdict.domains[domain].why == statelog.RefuseEvicted
+}
+
 // verdict is the copy's verdict, read again once older than [servingRecheck].
 //
 // NEVER ON A REQUEST'S PATH, NEVER UNDER THE LOCK: a broker read can take its

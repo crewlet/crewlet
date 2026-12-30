@@ -39,7 +39,9 @@
 // (store.objects.nats_max_bytes, `crewlet fleet set`). Unset, the engine
 // derives the figure a bucket is created with: the smaller of a quarter of the
 // broker's limit and what the state logs' five eighths and a 1 GiB coordination
-// floor leave. A full bucket answers [objstore.ErrFull] inside an
+// floor leave. One that the company's files have left keeps [AtRest] once it is
+// emptied, until they are to come back (internal/objstore/move), and [Open] leaves
+// it at that. A full bucket answers [objstore.ErrFull] inside an
 // [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
 // read-only for good once `crewlet objects migrate --to s3` has moved the
 // fleet off it. The bucket advertises no presign: every byte goes through the
@@ -344,6 +346,10 @@ const MessageBytes = 128 << 10
 // metadata that names it, half a KiB between them.
 func RoomFor(objects int, bytes int64) int64 { return bytes + bytes/512 + int64(objects)<<10 }
 
+// AtRest is how much the bucket may hold while the company's files are elsewhere and nothing of theirs is left in it, so that the broker has the
+// rest of its reservation for others. NO BUCKET THAT FILES GO INTO HAS SO LITTLE: store.objects.nats_max_bytes takes a gibibyte at least.
+const AtRest = 1 << 20
+
 // putHeldBytes is what a put holds beside its buffer, its publisher and its
 // state, which its buffer is charged with: a put of a few bytes is a put all
 // the same.
@@ -545,11 +551,29 @@ const deliveryOverhead = 4 << 10
 // existing bucket is never reconfigured, and how many copies it is kept in is
 // the whole fleet's to say (coord.FleetSettings), so no node refuses it for them.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	return open(ctx, js, cfg, cfg.timing())
+}
+
+// timing is how long what a node of that kind asks of the broker may take.
+func (cfg Config) timing() jsprovision.Timing {
 	timing := jsprovision.Clustered(cfg.Clustered).Timing()
 	if cfg.AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return open(ctx, js, cfg, timing)
+	return timing
+}
+
+// Bind opens the bucket to read what is in it, however little it may hold. IT MAKES NONE AND CHANGES NOTHING: where there is none it answers
+// [jetstream.ErrStreamNotFound], and [Config.MaxBytes] isn't read.
+func Bind(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
+	if err := checkLink(cfg); err != nil {
+		return nil, err
+	}
+	timing := cfg.timing()
+	if _, err := jsapi.SettingsOf(ctx, timing, js, Stream); err != nil {
+		return nil, fmt.Errorf("natsobj: look up the %s bucket: %w", Bucket, err)
+	}
+	return bound(js, cfg, timing)
 }
 
 // open is [Open] at timing, which only this package's own tests set to
@@ -620,6 +644,11 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	if err := checkCeiling(ctx, ceiling, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
 	}
+	return bound(js, cfg, timing)
+}
+
+// bound is the bucket that js reaches, which is there.
+func bound(js jetstream.JetStream, cfg Config, timing jsprovision.Timing) (*Backend, error) {
 	leader, err := jsapi.NewLeader(js, Stream)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's leader: %w", Stream, err)

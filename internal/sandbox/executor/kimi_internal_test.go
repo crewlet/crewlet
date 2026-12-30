@@ -690,7 +690,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	req := sandbox.RunRequest{System: "STANDING ${cwd}", Model: "kimi-code/kimi-for-coding", Effort: "high",
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 			URL: "http://engine:1/mcp", Headers: map[string]string{"Authorization": "Bearer t"},
-			CallTimeout: 600e9}},
+			CallTimeout: 600e9, AlwaysLoaded: true}},
 		Steer: sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take", URL: "http://engine:1/mcp/steer"}}
 	got, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths)
 	if err != nil || got != paths.KimiSettings() {

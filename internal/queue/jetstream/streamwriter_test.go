@@ -223,7 +223,8 @@ func streamConfigWrite(name string) bool {
 // and call rather than by line. Each writes one thing over the configuration as it stands:
 //
 //   - internal/queue/jetstream/fleetstreams.go: what the whole fleet has one value
-//     of (coord.FleetSettings), by the one node that holds the duty for it.
+//     of (coord.FleetSettings), by the one node that holds the duty for it, and how much
+//     the files' bucket holds, by the one that moves them or a restore beside no node.
 //   - internal/objstore/natsobj/natsobj.go: a ceiling for a bucket that has none, as a node
 //     starts, and the bucket's seal, run only by `crewlet objects migrate -final`, which
 //     refuses while any node holds an admission.

@@ -223,6 +223,8 @@ export interface FilesSaid {
   goes_by: boolean;
   /** What whoever copies them has found, or found last, null before the first time. */
   pass: FilesPassSaid | null;
+  /** What they left behind in the fleet's own store, null for nothing. */
+  emptying: FilesEmptyingSaid | null;
 }
 
 interface FilesAmount {
@@ -243,6 +245,14 @@ interface FilesPassSaid {
   failed: FilesFoundSaid;
   lost: FilesFoundSaid;
   ended: string | null;
+}
+
+/** What is deleted a day after the files left it, `engine.FilesEmptyingSaid`. */
+interface FilesEmptyingSaid {
+  bytes: number;
+  /** From when on, and what keeps it there for longer, "" for nothing. */
+  from: string;
+  waits: string;
 }
 
 /** How many files there are of a kind, and the first of them. */

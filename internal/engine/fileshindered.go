@@ -2,11 +2,8 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-
-	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -29,7 +26,11 @@ func (e *Engine) filesHindered(ctx context.Context, rows move.Rows, wish coord.O
 	case err != nil:
 		return "", err
 	case to.BackendOrDefault() == config.ObjectBackendNATS:
-		return e.brokerLacks(ctx, 0, false), nil
+		lacks := e.brokerLacks(ctx, 0, false)
+		if lacks == "" && anew {
+			lacks = e.bucketCopyLacks(ctx)
+		}
+		return lacks, nil
 	}
 	if nested, unread := filesNested(e.backends.Objects.Record(), to); nested != "" || unread != nil || !anew {
 		return nested, unread
@@ -114,7 +115,8 @@ type fleetStream interface {
 
 // brokerLacks is that the broker's own bucket has too little room for the company's files, or that nobody can say, "" for enough: it takes
 // no more than it is given, and once it is full nobody uploads anything. given is what somebody gives it with the files, 0 for nothing, and
-// ahead whether they are only to go there: until a node has opened it there may be none, and then it is as large as this one would make it.
+// ahead whether they are only to go there: until a node has opened it there may be none, and then it is as large as this one would make it. So is
+// one that keeps no room while they are elsewhere: none of them goes there before it has some ([brokersBucket.Wake]).
 //
 // BY WHAT ALL THAT COMES ALONG TAKES AS IT WAS LAST COUNTED ([coord.StorageCount]), which is some files too few or too many.
 func (e *Engine) brokerLacks(ctx context.Context, given int64, ahead bool) string {
@@ -122,20 +124,16 @@ func (e *Engine) brokerLacks(ctx context.Context, given int64, ahead bool) strin
 	if !is {
 		return ""
 	}
-	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
-		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
-		return stream, unread == nil, unread
-	})
-	switch none := errors.Is(err, natsjs.ErrStreamNotFound); {
-	case none && ahead:
-		reserved, _ := objectsReservation(ctx, e.boot, e.backends.Queue, func(dir string) (int64, error) {
-			return freeBesideWhatGivesWay(ctx, e.boot, dir)
-		})
-		bucket.MaxBytes = uint64(reserved)
-	case none:
-		return "the broker has no bucket for the files any more: have them stay where they are, and ask again, so that a node makes one"
+	bucket, there, err := bucketStream(ctx, broker)
+	switch {
 	case err != nil:
 		return "how much the broker's bucket may take can't be told: " + err.Error()
+	case atRest(bucket) && !ahead:
+		return ""
+	case !there && ahead, atRest(bucket):
+		bucket.MaxBytes = uint64(e.newBucketTakes(ctx))
+	case !there:
+		return "the broker has no bucket for the files any more: have them stay where they are, and ask again, so that a node makes one"
 	case bucket.Sealed:
 		return "the broker's bucket is sealed, and takes no file ever again: have the files stay where they are"
 	}
@@ -150,6 +148,41 @@ func (e *Engine) brokerLacks(ctx context.Context, given int64, ahead bool) strin
 		return "how much room the files need isn't known yet: a node counts them each minute"
 	}
 	return bucketLacks(count, bucket.MaxBytes)
+}
+
+// bucketCopyLacks is a server of the broker's that runs and doesn't write its copy of the bucket, or doesn't say whether it does, with what to do
+// about it, "" for none. One that refused the bucket its room is such a server from when it starts again: it doesn't open that copy.
+//
+// ASKED BEFORE THE FIRST FILE GOES THERE, AND NOT ONCE THEY WERE THERE, as on the way back from a store that nobody can use any more: a copy that is
+// closed leads nothing, so that the others go on taking files without it. One whose server is away is waited for by nobody, and one that is still
+// catching up isn't in the way. A bucket that keeps no room is given some first.
+func (e *Engine) bucketCopyLacks(ctx context.Context) string {
+	own := e.brokersOwn()
+	if own == nil {
+		return ""
+	}
+	bucket, _, err := bucketStream(ctx, own.broker) // One that isn't there any more has no server that lacks it.
+	switch {
+	case err != nil:
+		return "which of the broker's servers write its bucket can't be told: " + err.Error()
+	case atRest(bucket):
+		return ""
+	}
+	servers, err := own.ask(ctx, []jetstream.FleetStream{bucket}, 0)
+	if err != nil {
+		return unheard(err)
+	}
+	_, lacking := servers.copiesOf(bucket)
+	for _, c := range lacking {
+		switch {
+		case c.why == copyBehind:
+		case c.help == "":
+			return fmt.Sprintf("%s %s %s", c.node, c.why, bucket.Name)
+		default:
+			return fmt.Sprintf("%s %s %s: %s", c.node, c.why, bucket.Name, c.help)
+		}
+	}
+	return ""
 }
 
 // bucketLacks is that the broker's bucket, which takes most at most, 0 for no such limit, is too small for all that was counted, "" where it

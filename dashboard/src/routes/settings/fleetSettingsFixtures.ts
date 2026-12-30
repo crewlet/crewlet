@@ -41,6 +41,7 @@ export const filesIn = (over: Partial<FilesSaid> = {}): FilesSaid => ({
   waits: "",
   goes_by: false,
   pass: null,
+  emptying: null,
   ...over,
 });
 

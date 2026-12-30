@@ -210,12 +210,12 @@ func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to
 			return err
 		}
 		switch is := in.Identity(); {
-		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed:
+		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed && held.Emptying == nil:
 			return nil
 		case is != from && is != to.Identity():
 			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s", is, from)
 		}
-		held.In, held.Also, held.Next, held.Closed = next, nil, nil, false
+		held.In, held.Also, held.Next, held.Closed, held.Emptying = next, nil, nil, false, nil
 		if _, ok, err := fleet.SetObjectBackends(ctx, held); err != nil || ok {
 			return err
 		}

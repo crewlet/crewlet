@@ -86,6 +86,16 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 			"SETTING                  IS TO BE  IS\nstore.objects.backend    not set   s3\nstore.objects.s3.bucket  not set   acme\n" +
 				"\nThe company's files are in an S3 bucket (/acme/): 1 file, 6 bytes.\n" +
 				"No store had 3 files any more that the company's records name:\n  ENG/a\n  ENG/b\n  and 1 more\n" + how},
+		{fmt.Sprintf(files, `null, "looked": true, "is": "s3", "met": true`, `null, "looked": true, "is": "acme", "met": true`,
+			`"in": "s3:/acme/", "met": true, "emptying": {"bytes": 5368709120, "from": "2026-04-01T09:00:00Z", "waits": ""}`),
+			"SETTING                  IS TO BE  IS\nstore.objects.backend    not set   s3\nstore.objects.s3.bucket  not set   acme\n" +
+				"\nThe company's files are in an S3 bucket (/acme/).\n" +
+				"What they left in the fleet's own NATS bucket (OBJ_crewlet_files), 5 GiB, is deleted after " + at.Local().Format(time.DateTime) + ".\n" + how},
+		{fmt.Sprintf(files, `null, "looked": true, "is": "s3", "met": true`, `null, "looked": true, "is": "acme", "met": true`,
+			`"in": "s3:/acme/", "met": true, "emptying": {"bytes": 7, "from": "2026-04-01T09:00:00Z", "waits": "1 upload into it hasn't ended yet"}`),
+			"SETTING                  IS TO BE  IS\nstore.objects.backend    not set   s3\nstore.objects.s3.bucket  not set   acme\n" +
+				"\nThe company's files are in an S3 bucket (/acme/).\n" +
+				"What they left in the fleet's own NATS bucket (OBJ_crewlet_files), 7 bytes, stays there for now: 1 upload into it hasn't ended yet.\n" + how},
 		{fmt.Sprintf(files, `"s3", "looked": true, "is": "nats", "waits": ""`, `"acme", "looked": true, "is": null, "waits": ""`,
 			`"in": "s3:/acme/", "also": ["s3:/old/", "nats"], "given_up": ["nats"]`),
 			"SETTING                  IS TO BE  IS\nstore.objects.backend    s3        nats\nstore.objects.s3.bucket  acme      not set\n" +

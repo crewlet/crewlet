@@ -163,11 +163,11 @@ func (r *Receiver) mcpOAuthLanding(w http.ResponseWriter, req *http.Request) {
 		len(landing.Description) > maxMCPDescription:
 		status = http.StatusBadRequest
 		view.Reason = "this address is not one a sign-in returns to"
-		view.Remedy = "Start the sign-in again from its page in Settings"
+		view.Remedy = "Start the sign-in again from its own page"
 	case landing.State == "":
 		status = http.StatusBadRequest
 		view.Reason = "the vendor sent no sign-in state with this page"
-		view.Remedy = "Start the sign-in from its page in Settings"
+		view.Remedy = "Start the sign-in from its own page"
 	case r.oauthSignIns == nil:
 		// NOT IMPLEMENTED HERE, rather than unavailable: this node does not
 		// finish sign-ins at all, and waiting would not change that.
@@ -197,7 +197,7 @@ func (r *Receiver) mcpOAuthLanding(w http.ResponseWriter, req *http.Request) {
 		default:
 			status = http.StatusInternalServerError
 			view.Reason = "the sign-in could not be finished"
-			view.Remedy = "Start it again from its page in Settings"
+			view.Remedy = "Start it again from its own page"
 			log.WarnContext(req.Context(), "mcp_sign_in_refused", "server", server, "error", err.Error())
 		}
 	}

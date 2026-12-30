@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
@@ -18,7 +19,7 @@ type Records interface {
 	SetObjectBackends(ctx context.Context, b coord.ObjectBackends) (coord.ObjectBackends, bool, error)
 }
 
-// Config is what a mover works with. Every field but Hinders and Changed is needed.
+// Config is what a mover works with. Every field is needed but Hinders, Spares, Own and Changed.
 type Config struct {
 	Records Records
 	Rows    Rows
@@ -44,7 +45,14 @@ type Config struct {
 
 	Now func() time.Time
 
-	// Changed is called once a pass has ended by itself, or nil. It must not wait.
+	// Own is the store that the fleet keeps itself, or nil for none that is emptied. What the files leave behind there stays as
+	// long as Stays says, by the fleet's Clock, and is taken away then. Ends is longer than any upload into it takes, until a
+	// row names what it brought.
+	Own         Own
+	Stays, Ends time.Duration
+	Clock       func() fleettime.Clock
+
+	// Changed is called once a pass or a second look at Own has ended by itself, or nil. It must not wait.
 	Changed func()
 }
 
@@ -52,16 +60,19 @@ type Config struct {
 // Two at once do no harm: each step is a write that only one of them gets through, and what both copy is the same.
 type Mover struct {
 	cfg   Config
-	under sync.WaitGroup // of the pass that is under way
+	under sync.WaitGroup // of what is under way
+	holds int64          // how much [Config.Own] did when that was last known, of the goroutine that looks
 
 	mu     sync.Mutex
 	passes *passes
 	passed *Passed
+	looked *Looked
 }
 
-// passes is a pass that is under way.
+// passes is a pass that is under way, or a second look at [Config.Own], which reports only once it has ended.
 type passes struct {
 	version uint64
+	second  bool
 	end     context.CancelFunc
 	report  Report
 }
@@ -77,12 +88,24 @@ type Progress struct {
 	// Ended is when it was over, zero while it is under way.
 	Report *Report
 	Ended  time.Time
+
+	// Emptying is how far [Config.Own] is on its way to hold nothing, nil while the files are in it and once it does. Own is
+	// what came next of it, OwnFails why that failed, nil where it didn't, and Looked the last second look, nil for none at
+	// this record.
+	Emptying *coord.FilesEmptying
+	Own      OwnStep
+	OwnFails error
+	Looked   *Looked
 }
 
 // NewMover has cfg move the files.
 func NewMover(cfg Config) (*Mover, error) {
 	if cfg.Records == nil || cfg.Rows == nil || cfg.Name == nil || cfg.Kept == nil || cfg.Nodes == nil || cfg.Now == nil {
 		return nil, errors.New("objstore/move: a mover needs the record, the rows, the names, the stores, the nodes and a clock")
+	}
+	if cfg.Own != nil && (cfg.Stays <= 0 || cfg.Ends <= 0 || cfg.Clock == nil) {
+		return nil, errors.New("objstore/move: a mover that empties a store needs how long what is there stays, how long an upload takes " +
+			"and the fleet's clock")
 	}
 	return &Mover{cfg: cfg}, nil
 }
@@ -114,6 +137,13 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 	passed := m.passed
 	m.mu.Unlock()
 	look := Look{Record: record, Wish: *wish, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()}
+	var own OwnState
+	if m.cfg.Own != nil {
+		look.Own = m.cfg.Own.Name()
+		_, goes, _ := look.own()
+		own, look.OwnUnread = m.cfg.Own.State(ctx, goes)
+		look.OwnRests = own.Rests || own.Wakes
+	}
 	step, err := Next(look)
 	if err == nil && m.cfg.Hinders != nil && step.turns(look) {
 		anew := record.Next != nil && look.called(*record.Next) == look.called(look.Wish)
@@ -127,6 +157,10 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 	}
 	at.Step = step
 	at.Report, at.Ended = m.report(record.Version)
+	at.Looked = m.lookedAt(record.Version)
+	if m.cfg.Own != nil {
+		m.empties(ctx, look, own, &at)
+	}
 	if step.Write != nil {
 		// ANOTHER'S WRITE THAT CAME FIRST is no failure: the next look goes by it.
 		if _, _, err = m.cfg.Records.SetObjectBackends(ctx, *step.Write); err != nil {
@@ -172,29 +206,39 @@ func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last boo
 		}
 	}
 	from = append(from, givenUp...)
-	ctx, end := context.WithCancel(ctx)
-	one := &passes{version: version, end: end}
+	one := &passes{version: version}
 	opts.Seen = func(r Report) {
 		m.mu.Lock()
 		one.report = r
 		m.mu.Unlock()
 	}
+	m.goes(ctx, one, func(ctx context.Context) (keep func()) {
+		report, err := Run(ctx, opts)
+		passed := Passed{Version: version, Report: report, Err: err, Ended: m.cfg.Now()}
+		return func() { m.passed = m.passed.then(passed, from) }
+	})
+	return "", ""
+}
+
+// goes has run go on as one until it is over, ctx ends or [Mover.End] is called, and has it keep what it found unless something
+// ended it. It is called with the lock held, and so is what run answers.
+func (m *Mover) goes(ctx context.Context, one *passes, run func(ctx context.Context) (keep func())) {
+	ctx, one.end = context.WithCancel(ctx)
 	m.passes = one
 	m.under.Go(func() {
-		defer end()
-		report, err := Run(ctx, opts)
+		defer one.end()
+		keep := run(ctx)
 		m.mu.Lock()
 		m.passes = nil
 		ended := ctx.Err() != nil
 		if !ended {
-			m.passed = m.passed.then(Passed{Version: version, Report: report, Err: err, Ended: m.cfg.Now()}, from)
+			keep()
 		}
 		m.mu.Unlock()
 		if !ended && m.cfg.Changed != nil {
 			m.cfg.Changed()
 		}
 	})
-	return "", ""
 }
 
 // cantYet is that p, which this node doesn't reach, keeps a pass from beginning.
@@ -230,7 +274,7 @@ func (m *Mover) report(version uint64) (*Report, time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
-	case m.passes != nil && m.passes.version == version:
+	case m.passes != nil && m.passes.version == version && !m.passes.second:
 		r := m.passes.report
 		return &r, time.Time{}
 	case m.passed != nil && m.passed.Version == version:
@@ -239,7 +283,17 @@ func (m *Mover) report(version uint64) (*Report, time.Time) {
 	return nil, time.Time{}
 }
 
-// leave ends a pass that began at another version than the record's.
+// lookedAt is the last second look at version, nil for none.
+func (m *Mover) lookedAt(version uint64) *Looked {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.looked == nil || m.looked.Version != version {
+		return nil
+	}
+	return m.looked
+}
+
+// leave ends what is under way since another version than the record's.
 func (m *Mover) leave(version uint64) {
 	m.mu.Lock()
 	other := m.passes != nil && m.passes.version != version
@@ -249,7 +303,7 @@ func (m *Mover) leave(version uint64) {
 	}
 }
 
-// End ends the pass that is under way, and returns once it has.
+// End ends what is under way, and returns once it has.
 func (m *Mover) End() {
 	m.mu.Lock()
 	one := m.passes

@@ -90,8 +90,7 @@ func yourAccess(s Snapshot, how asking) string {
 			names = append(names, fmt.Sprintf("and %d more", more))
 		}
 		lines = append(lines, "- Not in your Crewlet grant: "+strings.Join(names, ", ")+
-			". An administrator grants an integration under Settings, Integrations, then "+
-			"its Agents tab.")
+			". An administrator grants an integration under "+seataccess.AnyGrantPlace+".")
 	}
 	intro := fmt.Sprintf(yourAccessIntro, moreAccess(how))
 	return strings.Join(append([]string{YourAccessHeading, intro}, lines...), "\n")

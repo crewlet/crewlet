@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,12 +23,14 @@ import (
 
 // bridgeConfig is what -config names for codex-bridge: the app-server's
 // socket, the bound on each of its answers in seconds (its listing starts
-// every server), and each bridge server with the SHA-256 of every address the
-// run may have written for it (a digest: the address carries the job's token).
+// every server), each bridge server with the SHA-256 of every address the
+// run may have written for it (a digest: the address carries the job's token), and
+// the file to name each server in that Codex starts the run without.
 type bridgeConfig struct {
 	Socket  string         `json:"socket"`
 	Wait    int            `json:"wait_seconds"`
 	Bridges []bridgeServer `json:"bridges"`
+	Missing string         `json:"missing,omitempty"`
 }
 
 // bridgeServer is one bridge server of the run: its name and the SHA-256 of
@@ -150,7 +153,32 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 		}
 		cursor = *page.NextCursor
 	}
+	if err = keepMissing(c.Missing, listed); err != nil {
+		return nil, err
+	}
 	return bridgeRefusals(c.Bridges, read, listed), nil
+}
+
+// keepMissing names in the file at, one a line, each of listed whose tools
+// Codex could not list, never why: its reason may quote what the server
+// printed. No file for none.
+func keepMissing(at string, listed []codexServerStatus) error {
+	var names strings.Builder
+	for _, s := range listed {
+		if s.ToolsError != nil {
+			names.WriteString(s.Name + "\n")
+		}
+	}
+	if at == "" || names.Len() == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+		return fmt.Errorf("naming the servers Codex starts without: %w", err)
+	}
+	if err := os.WriteFile(at, []byte(names.String()), 0o600); err != nil {
+		return fmt.Errorf("naming the servers Codex starts without: %w", err)
+	}
+	return nil
 }
 
 // askAppServer opens a session with the app-server at socket for a step the

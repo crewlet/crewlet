@@ -1111,9 +1111,11 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
 ([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
-be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
-removal, and nothing but the answer to your request says so: re-anchor what one of them asks
-about, and it goes on. After half an hour without a step forward,
+be re-anchored on them. A node sees to removals only while its own copy of every log that
+says who counts is in service and up to date, and leaves them to another otherwise. Where
+every node left does that, nobody has taken the removal on: it says so within a few
+minutes, names one of them and why, and goes on once one of them is back in order. The
+answer to your request says it at once, where the node you ask can tell. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 
@@ -1295,6 +1297,9 @@ nodes.
   files in the same bucket and prefix, so [neither's collector deletes
   anything](../concepts/object-store.md#another-company-in-the-same-place). Give
   one of them a place of its own.
+- **`files_left_behind`**: the company's files were moved out of the fleet's own
+  bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
+  can't be deleted. The alarm names what keeps it.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

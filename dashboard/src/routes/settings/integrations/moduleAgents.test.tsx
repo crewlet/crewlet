@@ -266,6 +266,8 @@ test("a token of another level is refused on the form of an agent that is off", 
   fireEvent.click(screen.getByRole("button", { name: "Save and turn on" }));
   expect(await screen.findByText(detail)).toBeTruthy();
   fireEvent.click(screen.getByRole("link", { name: "Agents tab" }));
+  // The refused token is still typed there, so leaving it asks first.
+  fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
   expect(await screen.findByRole("table", { name: "Agents on Acme Desk" })).toBeTruthy();
 });
 

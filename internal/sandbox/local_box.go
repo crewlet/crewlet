@@ -221,6 +221,12 @@ var TempRootEnv = sync.OnceValue(func() []string {
 	return env
 })
 
+// PlaceEnv is every variable that says where in its box a process is at home and keeps its files
+// ([directBox.childEnv]). THE BOX'S ALONE TO SAY: what a run wrote in one box names no place of the next.
+var PlaceEnv = sync.OnceValue(func() []string {
+	return append([]string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}, TempRootEnv()...)
+})
+
 // childEnv is the allowlisted host environment ([hostbox.Inherit]) plus the
 // box's home, its temporary directory and the run env. Allowlisted because the
 // engine's holds the chat token, the collector credential

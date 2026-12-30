@@ -48,7 +48,7 @@ func (t *requestAccess) Description() string {
 // outsideList is what a seat does for access neither form names.
 const outsideList = "For access neither form names (a level or a scope), ask an " +
 	"administrator in words with " + CommentOnWorkTool + ", naming where they set it: " +
-	"Settings, Integrations, then the integration's Agents tab."
+	seataccess.AnyGrantPlace + "."
 
 func (t *requestAccess) Parameters() map[string]any {
 	return map[string]any{
@@ -238,7 +238,7 @@ func (d WorkDeps) grantChosen(ctx context.Context, choice string,
 		refused := failed(fmt.Sprintf("%s: %q is a grant Crewlet no longer offers, so the "+
 			"answer was not posted and the agent was not told yes. Answer \"Not now\" and let "+
 			"the agent ask again, which offers the grants there are now; an administrator "+
-			"grants anything else under Settings, Integrations, then the integration's Agents tab.",
+			"grants anything else under "+seataccess.AnyGrantPlace+".",
 			CommentOnWorkTool, choice))
 		return &refused
 	}

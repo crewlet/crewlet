@@ -310,10 +310,12 @@ function leftOut(over: Partial<HarnessMemoryLeftOut> = {}): HarnessMemoryLeftOut
 // WHAT A SET'S TAKES LEFT OUT heads its panel, the newest take's files by why
 // in words (a newer build's reason as it came) with the turn whose take it was
 // and when it was recorded, how many takes left it out, and what only earlier
-// ones did under it as past, at a press where there are many.
+// ones did under it as past, at a press where there are many. A setting left out of
+// a file is named with it.
 //
-// Mutations, each red: draw one line for a file two reasons left out; say no
-// count; draw the past inside the warning; say it was applied, which a dropped one never is.
+// Mutations, each red: draw one line for a file two reasons left out, or two settings
+// of one; say no count; draw the past inside the warning; say it was applied, which a
+// dropped one never is; name the file alone for a setting of it.
 test("a set's left-out files head its panel, the newest take's as a warning", () => {
   const OLDER = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c22";
   const past = (path: string) =>
@@ -326,6 +328,8 @@ test("a set's left-out files head its panel, the newest take's as a warning", ()
           leftOut({ path: "notes.md", why: "some_newer_reason" }),
           leftOut({ path: "notes.md", why: "removal_held" }),
           leftOut({ path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024, takes: 9 }),
+          leftOut({ path: "settings.json", entry: "model", why: "overrules_launch" }),
+          leftOut({ path: "settings.json", entry: "env.HOME", why: "overrules_launch" }),
           leftOut({ path: "", why: "", files: 2 }),
           ...["a.md", "b.md", "c.md", "d.md", "e.md"].map(past),
         ]}
@@ -334,7 +338,12 @@ test("a set's left-out files head its panel, the newest take's as a warning", ()
     </Router>,
   );
   expect(screen.getByText("Left out of its memory")).toBeTruthy();
-  expect(screen.getByText(/among the launch's or its harness's own files/)).toBeTruthy();
+  expect(screen.getByText(/the launch's, the box's setup's or its harness's own/)).toBeTruthy();
+  for (const setting of ["model", "env.HOME"]) {
+    expect(screen.getByText(setting).parentElement?.textContent).toMatch(
+      `${setting} in settings.json: it would decide how the seat's runs are started`,
+    );
+  }
   expect(screen.getAllByText("notes.md")).toHaveLength(2);
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
   expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();

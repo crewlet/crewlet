@@ -6,20 +6,23 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// WHAT THE ALARMS SAY OF WHERE THE COMPANY'S FILES ARE TO BE: that they don't come any nearer, by the node that moves them, and by each node
-// that its own file names another store than the one they are in, which moves nothing.
+// WHAT THE ALARMS SAY OF WHERE THE COMPANY'S FILES ARE TO BE: that they don't come any nearer, or that what they left behind can't be deleted, by
+// the node that moves them, and by each node that its own file names another store than the one they are in, which moves nothing.
 
 // filesSetting is the setting that those words are about, the first of those that say where the files are ([config.OfFiles]).
 const filesSetting = "store.objects.backend"
 
-// filesRaised is how far the company's files have come, and the store that they are to be in.
+// filesRaised is how far the company's files have come, the store that they are to be in, and whether all that keeps what they left behind is that
+// somebody looks at it once more.
 type filesRaised struct {
-	is   coord.FilesMove
-	wish coord.ObjectBackend
+	is    coord.FilesMove
+	wish  coord.ObjectBackend
+	looks bool
 }
 
 // files keeps how far they have come as this node sees it, nil once another moves them.
@@ -40,6 +43,18 @@ func (r *filesRaised) waits(now time.Time) []statelog.FleetSettingWaits {
 	}
 	return []statelog.FleetSettingWaits{{Path: filesSetting, Want: filesSaid(to), Files: true, For: max(now.Sub(r.is.Since), 0),
 		Waits: r.is.Waits}}
+}
+
+// left is what the other alarm goes by at c ([statelog.KindFilesLeftBehind]): how long past its time what the files left behind is still there.
+//
+// NOTHING WHILE FILES ARE ON THEIR WAY: it waits for them then, and that they come no nearer is what [filesRaised.waits] says. NOR WHILE NOTHING
+// KEEPS IT THERE that a person could see to: a fleet that wasn't running, or whose files went on elsewhere, is late with it too. Nil-safe.
+func (r *filesRaised) left(c fleettime.Clock, out *statelog.Reading) {
+	if r == nil || !r.is.Done || r.is.Emptying == nil || r.is.Emptying.Waits == "" || r.looks {
+		return
+	}
+	is := r.is.Emptying
+	out.FilesLeftFor, out.FilesLeftBytes, out.FilesLeftWaits = is.From.Past(c), is.Bytes, is.Waits
 }
 
 // filesNotSet is the store that own, a node's file, names for the company's files while they are in in and nobody has said for the whole
