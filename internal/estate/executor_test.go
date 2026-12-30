@@ -127,7 +127,7 @@ var sightOf = executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread,
 // endedSinceOf is an ask for the turns of swe ended since, every field set.
 func endedSinceOf() executordomain.EndedSinceAsk {
 	return executordomain.EndedSinceAsk{Handle: "swe", ConversationKey: conversation, WorkItem: "worklet:t-1",
-		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed(), Sight: sightOf}
+		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed(), Seen: headSight}
 }
 
 // captureOf is a capture of one of swe's turns with every field set.

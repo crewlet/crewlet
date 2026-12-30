@@ -41,9 +41,9 @@ type EndedSinceAsk struct {
 	// where no brief of it told any.
 	Briefed int64
 
-	// Sight is which emails the run's turn sees. A turn that it doesn't show is not told of, and
-	// not counted.
-	Sight executorkeep.EmailSight
+	// Seen is which turns the run's own is told of, by what they hold of the agent's emails
+	// ([HeadSight]). One that it doesn't show is not counted either.
+	Seen HeadSight
 }
 
 // EndedSince is the turns [Reader.EndedSince] found.
@@ -92,13 +92,17 @@ const (
 	// takenTurnStatement is one ended turn as [keepEnded] keeps it, by its key.
 	takenTurnStatement = `
 		SELECT conversation_key, end_seq, ended_at, outcome, delivered, ending, ask_excerpt, work_item,
-		       worked_for_kind, worked_for, emails
+		       worked_for_kind, worked_for, worked_for_words, emails
 		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 
-	// emailsStatement and takenEmailsStatement are what one of them holds of its agent's emails,
-	// on its row and once a later turn's end took that.
-	emailsStatement      = `SELECT emails FROM executor_sessions INDEXED BY ` + sessionKey + ` WHERE agent_handle = ? AND turn_id = ?`
-	takenEmailsStatement = `SELECT emails FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	// emailsStatement and takenEmailsStatement are what one of them holds of its agent's emails and whom it
+	// worked for, on its row and once a later turn's end took that.
+	emailsStatement = `
+		SELECT emails, worked_for_kind, worked_for
+		FROM executor_sessions INDEXED BY ` + sessionKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	takenEmailsStatement = `
+		SELECT emails, worked_for_kind, worked_for
+		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 )
 
 // EndedSince reads the seat's turns that ended after ask's mark in its
@@ -111,7 +115,7 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 	if err := checkSeat(ask.Handle, ask.ConversationKey); err != nil {
 		return EndedSince{}, err
 	}
-	if err := checkSight(ask.Sight); err != nil {
+	if err := checkSight(ask.Seen.Emails); err != nil {
 		return EndedSince{}, err
 	}
 	var at int64
@@ -139,7 +143,7 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 		}
 		turns := make([]string, 0, len(ended))
 		for turn, seq := range ended {
-			shown, err := shows(ctx, tx, ask.Sight, ask.Handle, turn)
+			shown, err := shows(ctx, tx, ask.Seen, ask.Handle, turn)
 			if err != nil {
 				return err
 			}
@@ -179,14 +183,14 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 // row: a [Session] of how it ended alone, nil where none is kept.
 func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, error) {
 	var (
-		endSeq, endedAt          int64
-		outcome, ending, forKind string
-		forName                  string
-		delivered                int
+		endSeq, endedAt int64
+		outcome, ending string
+		worked          executorkeep.WorkedFor
+		delivered       int
 	)
 	s := &Session{Handle: handle, Turn: turn, Ending: &executorkeep.Ending{}}
 	err := tx.QueryRowContext(ctx, takenTurnStatement, handle, turn).Scan(&s.ConversationKey, &endSeq, &endedAt,
-		&outcome, &delivered, &ending, &s.AskExcerpt, &s.WorkItem, &forKind, &forName, &s.Emails)
+		&outcome, &delivered, &ending, &s.AskExcerpt, &s.WorkItem, &worked.Kind, &worked.Name, &worked.WordsOf, &s.Emails)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -198,25 +202,28 @@ func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, 
 	}
 	s.Ending.Outcome, s.Ending.Delivered = executorkeep.ReadOutcome(outcome), delivered == 1
 	s.EndedAt, s.EndedAtPosition = store.DecodeTime(endedAt), statelog.Unpack(Domain{}.Stream().Name, endSeq)
-	if forKind != "" {
-		s.WorkedFor = &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(forKind), Name: forName}
+	if worked.Kind != "" {
+		s.WorkedFor = &worked
 	}
 	return s, nil
 }
 
-// shows reports whether sight shows handle's ended turn, whose row stands or was taken. One that is on
+// shows reports whether seen shows handle's ended turn, whose row stands or was taken. One that is on
 // neither is shown: that the seat has it nowhere is its reader's to say.
-func shows(ctx context.Context, tx *sql.Tx, sight executorkeep.EmailSight, handle, turn string) (bool, error) {
+func shows(ctx context.Context, tx *sql.Tx, seen HeadSight, handle, turn string) (bool, error) {
 	for _, statement := range []string{emailsStatement, takenEmailsStatement} {
-		var held executorkeep.EmailHeld
-		err := tx.QueryRowContext(ctx, statement, handle, turn).Scan(&held)
+		var (
+			held   executorkeep.EmailHeld
+			worked executorkeep.WorkedFor
+		)
+		err := tx.QueryRowContext(ctx, statement, handle, turn).Scan(&held, &worked.Kind, &worked.Name)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			continue
 		case err != nil:
 			return false, fmt.Errorf("executordomain: read what %s's turn %s holds of emails: %w", handle, turn, err)
 		}
-		return sight.Shows(turn, held), nil
+		return seen.Shows(turn, held, &worked), nil
 	}
 	return true, nil
 }

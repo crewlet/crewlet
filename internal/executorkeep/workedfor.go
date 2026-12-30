@@ -41,6 +41,12 @@ type WorkedFor struct {
 	// Name is the seat's handle or the credential's login, "" for the seat's
 	// own work, an outsider and a stranger.
 	Name string `json:"name,omitempty" untrusted:"name"`
+
+	// WordsOf is the outsider whose words came with the work, their own work among it, by
+	// the email thread they wrote in, or a word where that can't be told
+	// (internal/events/types' WorkingFor.OutsidersWords): "" for none. A turn of another's
+	// work goes on with the session only where that has the same (docs/concepts/meets.md).
+	WordsOf string `json:"words_of,omitempty"`
 }
 
 // WorkItemWithin reports whether ref is a work item's reference an end records,
@@ -52,9 +58,9 @@ func WorkItemWithin(ref string) bool {
 }
 
 // Within reports whether w is one an end records, nil included: a kind a word
-// JSON writes as itself, a newer build's too, and a name within
-// [ActorMaxBytes].
+// JSON writes as itself, a newer build's too, a name within [ActorMaxBytes], and
+// whose words came with the work within a thread's key ([EmailHeldMaxBytes]).
 func (w *WorkedFor) Within() bool {
 	return w == nil || (w.Kind != "" && len(w.Kind) <= WordMaxBytes && plainWord(string(w.Kind)) &&
-		len(w.Name) <= ActorMaxBytes)
+		len(w.Name) <= ActorMaxBytes && len(w.WordsOf) <= EmailHeldMaxBytes && jsonPlain(w.WordsOf))
 }

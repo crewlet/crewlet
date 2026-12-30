@@ -23,6 +23,7 @@ const (
 	fieldKeptOn            = "End.Ending.KeptOn"
 	fieldEndItem           = "End.WorkItem"
 	fieldWorkedFor         = "End.WorkedFor"
+	fieldWorkedWords       = "End.WorkedFor.WordsOf"
 	opHarnessApplyField    = "RecordEnvelope.Op harness_apply"
 	opHarnessRemoveField   = "RecordEnvelope.Op harness_remove"
 	opHarnessRemoveEntry   = "RecordEnvelope.Op harness_remove_entry"
@@ -65,9 +66,10 @@ func ShedCaptureNeeds() []string { return []string{fieldShedPlans} }
 // KeptOnEndNeeds is what an end naming the node that kept its box needs.
 func KeptOnEndNeeds() []string { return []string{fieldKeptOn} }
 
-// WorkedForEndNeeds is what an end naming its turn's work item or whom it worked for
-// needs. Nearly every end names both.
-func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor} }
+// WorkedForEndNeeds is what an end naming its turn's work item, or whom it worked for,
+// with whose words, needs. Nearly every end names the first two; one that named whom and
+// left the words off would say that none came.
+func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor, fieldWorkedWords} }
 
 // HarnessRecordNeeds is what a record of a seat's harness files applied in order may
 // need, all of it, because the seat is every such record's scope: one a node retains
@@ -174,6 +176,7 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "handed_to"}},
 	{Name: fieldEndItem, Op: string(OpEnd), Path: []string{"mutation", "work_item"}},
 	{Name: fieldWorkedFor, Op: string(OpEnd), Path: []string{"mutation", "worked_for"}},
+	{Name: fieldWorkedWords, Op: string(OpEnd), Path: []string{"mutation", "worked_for", "words_of"}},
 	{Name: "Begin.Emails", Op: string(OpBegin), Path: []string{"mutation", "emails"}},
 	{Name: "Capture.Emails", Op: string(OpCapture), Path: []string{"mutation", "emails"}},
 	{Name: "End.Emails", Op: string(OpEnd), Path: []string{"mutation", "emails"}},

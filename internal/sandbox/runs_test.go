@@ -84,13 +84,20 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 
 // A RUN'S END SAYS WHOM IT WORKED FOR, by the kind its ceiling composes and the name a
 // line gives them. An outsider has none there: a name of theirs is theirs to choose, and
-// their thread's id would be read as one.
+// their thread's id would be read as one. WHOSE WORDS CAME WITH THE WORK stands beside it,
+// theirs too: a word where a newer build spells them another way, which a record's bound may
+// not take.
 //
-// Mutation: leave a kind out and its run's end says nothing of whom it was for; record
-// the principal's id for its name and the outsider is named by a thread.
+// Mutations, each red: leave a kind out and its run's end says nothing of whom it was for;
+// record the principal's id for its name and the outsider is named by a thread; or leave out
+// whose words came with it, or record a spelling nobody here reads.
 func TestWhomARunWorkedForIsRecordedByKind(t *testing.T) {
 	t.Parallel()
 	outsider := types.OutsiderOf(uuid.New())
+	theirs := outsider.Login
+	forAna := func(words string) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", WordsOf: words}
+	}
 	for name, tc := range map[string]struct {
 		run  sandbox.PendingRun
 		want executorkeep.WorkedFor
@@ -101,9 +108,17 @@ func TestWhomARunWorkedForIsRecordedByKind(t *testing.T) {
 		"a credential's": {sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci", RequesterApps: iam.Apps},
 			executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential, Name: "token:ci"}},
 		"an outsider's": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: outsider},
-			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider, WordsOf: theirs}},
 		"an outsider's, handed on by a person": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
-			WorkingFor: outsider}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+			WorkingFor: outsider}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider, WordsOf: theirs}},
+		"an outsider's of no thread": {sandbox.PendingRun{AgentHandle: "swe",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForOutsider}},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger, WordsOf: types.WordsUntold}},
+		"a person's, with an outsider's words": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: forAna(theirs)}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "ana", WordsOf: theirs}},
+		"a person's, with words a newer build spells": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: forAna(strings.Repeat("guest:", 20))},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "ana", WordsOf: types.WordsUntold}},
 		"a stranger's": {sandbox.PendingRun{AgentHandle: "swe",
 			WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}},
 			executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}},

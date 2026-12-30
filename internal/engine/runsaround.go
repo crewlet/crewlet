@@ -340,7 +340,9 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 // Meanwhile is the turns of turnID's seat that ended since that turn first read
 // its conversation, in it or on its work item: WHOEVER ASKED FOR EACH, since a
 // seat's own work is never withheld from it, with whom it worked for as its end
-// recorded it. BUT NONE THAT HOLDS AN EMAIL THIS RUN'S TURN MAY NOT SEE, and
+// recorded it. BUT NONE THAT HOLDS AN EMAIL THIS RUN'S TURN MAY NOT SEE, but
+// for one that only wrote emails, for the same as this run
+// ([executordomain.HeadSight]), or that person would have it written twice; and
 // what the others hold is on the run's row before it is told. None for a run
 // with no row, nor where the company keeps no session, whose turns are told of
 // no other's end. A run whose first launch read no conversation asks from when
@@ -356,7 +358,7 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 		return prompts.Meanwhile{}, err
 	}
 	ask := executordomain.EndedSinceAsk{Handle: run.AgentHandle, ConversationKey: run.ConversationKey,
-		At: takenUpAt(run), Briefed: briefed, Sight: d.engine.emailSightOfRun(ctx, run)}
+		At: takenUpAt(run), Briefed: briefed, Seen: d.engine.goesOnWithRun(ctx, run)}
 	ask.WorkItem, _ = sandbox.WorkedOn(run)
 	if run.Base != nil {
 		ask.After = run.Base.ReadThrough
@@ -415,13 +417,13 @@ func (d *runsDesk) endedUnlogged(ctx context.Context, pending sandbox.PendingSto
 	var out []executordomain.Session
 	for _, other := range runs {
 		ending, held := owedEnding(other), other.EmailsHeld()
-		if other.TurnID == run.TurnID || !ending.Outcome.Valid() || !ask.Sight.Shows(other.TurnID, held) {
+		item, worked := sandbox.WorkedOn(other)
+		if other.TurnID == run.TurnID || !ending.Outcome.Valid() || !ask.Seen.Shows(other.TurnID, held, worked) {
 			continue
 		}
 		s := executordomain.Session{Handle: other.AgentHandle, Turn: other.TurnID,
-			ConversationKey: other.ConversationKey, Ending: &ending, Emails: held,
+			ConversationKey: other.ConversationKey, Ending: &ending, Emails: held, WorkItem: item, WorkedFor: worked,
 			AskExcerpt: executorkeep.Excerpt(other.TaskDescription, executordomain.AskExcerptMaxBytes)}
-		s.WorkItem, s.WorkedFor = sandbox.WorkedOn(other)
 		if s.WorkItem != "" && s.WorkItem == ask.WorkItem || ask.ConversationKey != "" &&
 			(s.ConversationKey == ask.ConversationKey ||
 				slices.Contains(d.engine.runSteers.served(ctx, other), ask.ConversationKey)) {

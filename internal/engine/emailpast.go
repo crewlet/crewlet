@@ -42,8 +42,8 @@ func (e *Engine) emailSight(ctx context.Context, turn *turnctx.Turn) executorkee
 	return sight
 }
 
-// emailSightOfRun is [Engine.emailSight] for run's turn, off its row.
-func (e *Engine) emailSightOfRun(ctx context.Context, run sandbox.PendingRun) executorkeep.EmailSight {
+// goesOnWithRun is [Engine.goesOnWith] for run's turn, off its row.
+func (e *Engine) goesOnWithRun(ctx context.Context, run sandbox.PendingRun) executordomain.HeadSight {
 	turn := &turnctx.Turn{RunID: run.TurnID, ConversationKey: run.ConversationKey, Requester: run.Requester,
 		RequesterLogin: run.RequesterLogin, RequesterApps: run.RequesterApps, WorkingFor: run.WorkingFor}
 	if company := e.Company(); company != nil && company.Org != nil {
@@ -52,15 +52,19 @@ func (e *Engine) emailSightOfRun(ctx context.Context, run sandbox.PendingRun) ex
 	if run.CeilingKind == authz.CeilingStranger { // who sent its wake is on no row, but that nobody knows them is
 		turn.Senders = []types.CanonicalIdentity{{}}
 	}
-	return e.emailSight(ctx, turn)
+	return headSight(e.emailSight(ctx, turn), run)
 }
 
 // goesOnWith is which turns of its conversation turn goes on with, and is told of.
 func (e *Engine) goesOnWith(ctx context.Context, turn *turnctx.Turn) executordomain.HeadSight {
-	out := executordomain.HeadSight{Emails: e.emailSight(ctx, turn)}
-	_, worked := sandbox.WorkedOn(asRun(turn, turn.Handle()))
-	if worked != nil && worked.Name != "" {
-		out.WorksFor = *worked
+	return headSight(e.emailSight(ctx, turn), asRun(turn, turn.Handle()))
+}
+
+// headSight is what a turn goes on with that sees emails and works for whom run does.
+func headSight(emails executorkeep.EmailSight, run sandbox.PendingRun) executordomain.HeadSight {
+	out := executordomain.HeadSight{Emails: emails}
+	if _, worked := sandbox.WorkedOn(run); worked != nil && worked.Name != "" {
+		out.WorksFor = executorkeep.WorkedFor{Kind: worked.Kind, Name: worked.Name}
 	}
 	return out
 }

@@ -169,7 +169,8 @@ func requesterOf(run PendingRun) principal {
 }
 
 // WorkedOn is what run's end says of its work: the reference of the item it is
-// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it.
+// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it, with
+// whose words from outside the company came with that ([wordsOver]).
 // One past the log's bounds is left out, never refused with the end.
 func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 	var item string
@@ -179,7 +180,7 @@ func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 		}
 	}
 	p := runPrincipal(run)
-	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name()}
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name(), WordsOf: wordsOver(run)}
 	if !worked.Within() {
 		return item, nil
 	}

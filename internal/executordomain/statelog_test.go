@@ -524,6 +524,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
 			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
+	case "End.WorkedFor.WordsOf":
+		// AND WHOSE WORDS CAME WITH THAT WORK: an older build retains the end rather than
+		// keep a session that seems to have none, which any colleague's work may go on with.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead", WordsOf: string(bobsThread)}}
 	case "End.Ending.Unkept.Loss":
 		// A TURN WHOSE NEWEST CAPTURE WAS NOT KEPT, naming why in the one
 		// vocabulary: an older build retains the end rather than say it bare.

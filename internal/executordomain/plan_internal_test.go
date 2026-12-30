@@ -416,7 +416,7 @@ func updateBeginArgs() []any {
 
 // endRowArgs are endRowStatement's arguments, in its order.
 func endRowArgs() []any {
-	return []any{"w", 1, 1, "completed", 0, "{}", "ask", "worklet:t-1", "seat", "lead", 1, 1, "email", "ana", "turn"}
+	return []any{"w", 1, 1, "completed", 0, "{}", "ask", "worklet:t-1", "seat", "lead", "", 1, 1, "email", "ana", "turn"}
 }
 
 // executorCensuses is every statement whose question names a set of rows it

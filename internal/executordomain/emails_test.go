@@ -160,7 +160,7 @@ func TestAPastTurnThatHoldsEmailIsShownToWhoeverMaySeeThatEmail(t *testing.T) {
 	quiet, read := n.keptHolding("chat:h", ""), n.keptHolding("chat:h", bobsThread)
 	for sight, want := range map[executorkeep.EmailSight][]string{allEmails: {quiet, read}, bobsEmail: {quiet, read}, noEmail: {quiet}} {
 		since, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
-			ConversationKey: "chat:h", After: after, Sight: sight}, stale)
+			ConversationKey: "chat:h", After: after, Seen: executordomain.HeadSight{Emails: sight}}, stale)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +191,7 @@ func TestATurnsReadOfItsPastNamesWhichEmailsItSees(t *testing.T) {
 		_, page := n.reader().SeenSessions(t.Context(), "ana", "", 0, sight, stale)
 		_, search := n.reader().Search(t.Context(), "ana", executordomain.SessionSearch{Query: "zebra", Sight: sight}, stale)
 		_, handed := n.reader().Searched(t.Context(), "ana", "chat:b", "hermes", executorkeep.SearchedKept{}, sight, executordomain.SearchedRead())
-		_, since := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:a", Sight: sight}, stale)
+		_, since := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:a", Seen: executordomain.HeadSight{Emails: sight}}, stale)
 		_, next := n.reader().SeenHead(t.Context(), "ana", "chat:a", executordomain.HeadSight{Emails: sight}, stale)
 		for way, err := range map[string]error{"one": one, "page": page, "search": search, "handed": handed, "since": since,
 			"next": next} {
@@ -367,7 +367,7 @@ func TestWhatATurnHoldsOfEmailsStaysOnItsRow(t *testing.T) {
 		t.Errorf("a turn that sees none is answered %v, want a turn nobody has", err)
 	}
 	since, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:d",
-		At: before.EndedAt.Add(-time.Second), Sight: noEmail}, stale)
+		At: before.EndedAt.Add(-time.Second), Seen: executordomain.HeadSight{Emails: noEmail}}, stale)
 	if err != nil || slices.Contains(turnsOf(since.Turns), was) {
 		t.Errorf("a run that sees none is told of the taken turn: %v (%v)", turnsOf(since.Turns), err)
 	}

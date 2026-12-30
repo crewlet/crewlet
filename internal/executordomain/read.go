@@ -493,7 +493,7 @@ const sessionColumns = `agent_handle, turn_id, conversation_key, work_key, harne
 	archive_format, launch_seq, capture_seq, home, workspace, captured_at,
 	read_through, absorbs, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
 	base_turn, context_tokens, interrupted, retired_by, retired_loss, entry, trimmed,
-	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for, emails`
+	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for, worked_for_words, emails`
 
 // scanSession reads one row.
 func scanSession(row rowScanner) (Session, error) {
@@ -516,7 +516,7 @@ func scanSession(row rowScanner) (Session, error) {
 		&readThrough, &absorbs, &endedAt, &endSeq, &outcome, &delivered, &ending,
 		&s.AskExcerpt, &s.BaseTurn, &s.ContextTokens, &interrupted, &s.RetiredBy, &s.RetiredLoss,
 		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed, &s.WorkItem,
-		&worked.Kind, &worked.Name, &s.Emails); err != nil {
+		&worked.Kind, &worked.Name, &worked.WordsOf, &s.Emails); err != nil {
 		return Session{}, err
 	}
 	if worked.Kind != "" {
@@ -697,6 +697,13 @@ func goesOnSQL(table string) string {
 
 func (s HeadSight) args() []any {
 	return append(s.Emails.SeenArgs(), s.WorksFor.Name, string(s.WorksFor.Kind), s.WorksFor.Name)
+}
+
+// Shows is [goesOnSQL] for whoever has the turn itself: one that holds emails, and worked for worked, nil
+// where its end could not say.
+func (s HeadSight) Shows(turn string, emails executorkeep.EmailHeld, worked *executorkeep.WorkedFor) bool {
+	return s.Emails.Shows(turn, emails) || s.WorksFor.Name != "" && emails == executorkeep.EmailWritten &&
+		worked != nil && worked.Kind == s.WorksFor.Kind && worked.Name == s.WorksFor.Name
 }
 
 // The statements a launch's reads run. Each but the point reads takes a [HeadSight] last, or before its limit.

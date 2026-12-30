@@ -10,20 +10,26 @@ import (
 
 // KeepOver keeps whose words from outside the company run had. See the contract on [PendingStore].
 func (s *CoordStore) KeepOver(ctx context.Context, run PendingRun) error {
-	of, came := CarrierOf(run).OutsidersWords()
-	if !came {
+	of := wordsOver(run)
+	if of == "" {
 		return nil
-	}
-	if _, read := types.EmailThread(of); !read {
-		// A newer build may spell whose words they are another way, and the record that takes them
-		// is bounded: the run's ending waits for no spelling.
-		of = types.WordsUntold
 	}
 	if err := s.runs.AddRunOver(ctx, run.AgentHandle, coord.RunOver{WordsOf: of, Began: run.CreatedAt.UTC(),
 		Ended: Stopped(run).UTC()}); err != nil {
 		return fmt.Errorf("sandbox: keep whose words run %s had: %w", run.TurnID, err)
 	}
 	return nil
+}
+
+// wordsOver is whose words from outside the company came with run's work, as what is kept of it once it is
+// over says it: their thread, or [types.WordsUntold], "" for none. A newer build may spell whose they are
+// another way, and each record that takes them is bounded: the run's ending waits for no spelling.
+func wordsOver(run PendingRun) string {
+	of, came := CarrierOf(run).OutsidersWords()
+	if _, read := types.EmailThread(of); came && !read {
+		return types.WordsUntold
+	}
+	return of
 }
 
 // RunsOver are the runs of the seat handle that [CoordStore.KeepOver] kept. See the contract on [PendingStore].

@@ -59,6 +59,7 @@
   - `internal/agent/builtin.TestADetourThroughAChatsSessionShowsNoEmail`
   - `internal/api.TestAgentsEmailIsNeverReadThroughTheAssistant`
   - `internal/api.TestEveryReadOfATrailAsksTheRightToItsEmails`
+  - `internal/engine.TestAMeetGoesOnOnlyInASessionItsWorkMayHaveAllOf`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -127,6 +128,8 @@ Who may see an agent's emails is one decision for each kind of reader, and every
 way to what a turn did with one asks it. A turn of the agent asks whom it works for,
 for the emails as for its kept sessions, what a harness searches and what it planned
 ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)).
+A meet asks for the caller's work, before a colleague goes on in a session that is over
+([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)).
 A person asks `email.read`, for the emails as for the words of the trail, and the
 assistant never has it
 ([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).

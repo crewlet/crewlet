@@ -77,12 +77,12 @@ func TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision(t *testing.T) 
 		if got := e.emailSight(t.Context(), turn); got != tc.want {
 			t.Errorf("%s: the turn sees %+v, want %+v", name, got, tc.want)
 		}
-		if got := e.emailSightOfRun(t.Context(), tc.run); got != tc.want {
+		if got := e.goesOnWithRun(t.Context(), tc.run).Emails; got != tc.want {
 			t.Errorf("%s: off its row the turn sees %+v, want %+v", name, got, tc.want)
 		}
 	}
 	gone := sandbox.PendingRun{TurnID: "t1", AgentHandle: "nobody"}
-	if got := e.emailSightOfRun(t.Context(), gone); got != (executorkeep.EmailSight{Scope: executorkeep.EmailsNone, Turn: "t1"}) {
+	if got := e.goesOnWithRun(t.Context(), gone).Emails; got != (executorkeep.EmailSight{Scope: executorkeep.EmailsNone, Turn: "t1"}) {
 		t.Errorf("a run of a seat that the company has no more sees %+v, want none", got)
 	}
 }
@@ -217,10 +217,11 @@ func TestATurnHoldsWhatItsWakesBringOfEmails(t *testing.T) {
 
 // A RUN TOLD OF TURNS THAT HOLD EMAILS HOLDS THEM FROM THEN ON, AND SAYS SO FIRST. What the seat ended
 // meanwhile is asked by what the run's turn may see, on the log and among the runs whose end is not there yet;
-// and where its row can't say what it is told, it is told nothing.
+// and where its row can't say what it is told, it is told nothing. WHO HAD AN EMAIL WRITTEN BY ANOTHER RUN has
+// theirs told of it, or that one would write it again.
 //
 // Mutations, each red: ask the log by no bound of the run's own, tell a hidden end off its row, leave the
-// run's row as it was, or tell on where the row is gone.
+// run's row as it was, tell on where the row is gone, or weigh an end off its row by the emails alone.
 func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 	t.Parallel()
 	r := newRunsRig(t).charted(t)
@@ -232,15 +233,18 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 	launch("own", "chat:a", nil, "")
 	launch("qas", "chat:a", asSeat("qa"), "")
 	launch("unlogged", "chat:a", nil, hisThread)
-	if _, wrote, err := r.store.OweEnd(t.Context(), "unlogged", []byte(`{"outcome":"completed","completed_work":"told him"}`),
-		sandbox.EndFacts{}); err != nil || !wrote {
-		t.Fatalf("OweEnd = %v, %v", wrote, err)
+	launch("wrote", "chat:a", asSeat("qa"), executorkeep.EmailWritten)
+	for _, ends := range []string{"unlogged", "wrote"} {
+		if _, wrote, err := r.store.OweEnd(t.Context(), ends, []byte(`{"outcome":"completed","completed_work":"told him"}`),
+			sandbox.EndFacts{}); err != nil || !wrote {
+			t.Fatalf("OweEnd of %s = %v, %v", ends, wrote, err)
+		}
 	}
 	var asked executordomain.EndedSinceAsk
 	r.desk.ended = func(_ context.Context, ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
 		asked = ask
 		var out executordomain.EndedSince
-		if held := executorkeep.EmailHeld(hersThread); ask.Sight.Shows("logged", held) {
+		if held := executorkeep.EmailHeld(hersThread); ask.Seen.Shows("logged", held, nil) {
 			out.Turns = []executordomain.Session{{Handle: "swe", Turn: "logged", ConversationKey: "chat:a", Emails: held,
 				Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "answered her"}}}
 		}
@@ -257,15 +261,17 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 		for _, s := range got.Turns {
 			turns = append(turns, s.Turn)
 		}
-		if !slices.Equal(turns, want) || got.Total != len(want) || asked.Sight.Scope != scope {
-			t.Errorf("%s is told of %q (%d in all) by %+v, want %q by %q", turn, turns, got.Total, asked.Sight, want, scope)
+		if !slices.Equal(turns, want) || got.Total != len(want) || asked.Seen.Emails.Scope != scope {
+			t.Errorf("%s is told of %q (%d in all) by %+v, want %q by %q", turn, turns, got.Total, asked.Seen, want, scope)
 		}
 		if row := mustRow(t, r.store, turn); row.Emails != holds {
 			t.Errorf("the row of %s says that it holds %q, want %q", turn, row.Emails, holds)
 		}
 	}
-	told("qas", executorkeep.EmailsNone, nil, executorkeep.EmailNone)
-	told("own", executorkeep.EmailsAll, []string{"logged", "unlogged"}, executorkeep.EmailOfMany)
+	launch("pms", "chat:a", asSeat("pm"), "")
+	told("pms", executorkeep.EmailsNone, nil, executorkeep.EmailNone)
+	told("qas", executorkeep.EmailsNone, []string{"wrote"}, executorkeep.EmailWritten)
+	told("own", executorkeep.EmailsAll, []string{"logged", "unlogged", "wrote"}, executorkeep.EmailOfMany)
 
 	launch("reading", "chat:b", nil, hersThread)
 	launch("answering", hersThread, asOutsider(hersThread), "")
@@ -280,7 +286,7 @@ func TestARunToldOfTurnsWithEmailsHoldsThem(t *testing.T) {
 			t.Errorf("%s is shown as %+v, want where it stands", run.Turn, run)
 		}
 	}
-	if len(titles) != 3 || titles["qas"] != "the words of qas" || titles["reading"] != "" || titles["answering"] != "" {
+	if len(titles) != 4 || titles["pms"] != "the words of pms" || titles["qas"]+titles["reading"]+titles["answering"] != "" {
 		t.Errorf("the runs around are titled %q, want no title of one that holds an email", titles)
 	}
 

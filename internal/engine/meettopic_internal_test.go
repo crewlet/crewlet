@@ -71,7 +71,8 @@ func (k keptSessions) EndedSince(_ context.Context, ask executordomain.EndedSinc
 
 	var out executordomain.EndedSince
 	for _, s := range slices.Backward(k.kept) {
-		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || s.WorkItem == ask.WorkItem) {
+		if s.Handle == ask.Handle && (s.ConversationKey == ask.ConversationKey || s.WorkItem == ask.WorkItem) &&
+			ask.Seen.Shows(s.Turn, s.Emails, s.WorkedFor) {
 			out.Turns = append(out.Turns, s)
 		}
 	}

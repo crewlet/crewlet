@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -20,7 +21,7 @@ import (
 
 // A colleague's sessions, as `list_runs` shows a run them so that it can tell which one a
 // meet with them is about (meettopic.go): what each is on, never what another requester's
-// asked for (ADR-0109).
+// asked for (ADR-0109), nor what one that holds an email was asked.
 
 // maxSeatSessions bounds the ended sessions shown: TEN, the conversations a busy seat worked
 // in over its last day or two, where one that somebody wants to meet about is. Each is a few
@@ -29,7 +30,7 @@ const maxSeatSessions = 10
 
 // Sessions is seat's sessions that turn's run may name for a meet, newest first: its runs in
 // flight, then the last it ended that a turn can go on with, one for each conversation. Left
-// out: one the run's work may not meet ([seatSession.sharedWith]), an ended one in a
+// out: one a meet of the run's may not be about ([meetSight.opens]), an ended one in a
 // conversation that a run of the seat works in now, and one the run can be told nothing of.
 func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string) ([]prompts.RunAround, error) {
 	fail := func(err error) ([]prompts.RunAround, error) {
@@ -61,6 +62,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 		return fail(err)
 	}
 	on, items := d.workOf(ctx, caller), d.itemsFor(ctx, turn)
+	sight := d.engine.meetSight(ctx, seat, sandbox.CarrierOf(caller))
 	slices.SortFunc(runs, func(a, b sandbox.PendingRun) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
 			return c
@@ -69,7 +71,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 	})
 	out := []prompts.RunAround{}
 	for _, run := range runs {
-		if sandbox.StageOf(run) == "" || !(seatSession{works: runsFor(run), ended: run.Ending != nil}).sharedWith(caller) {
+		if sandbox.StageOf(run) == "" || !sight.opens(sessionOfRun(run)) {
 			continue
 		}
 		line := d.aroundOf(caller, run)
@@ -84,7 +86,7 @@ func (d *runsDesk) Sessions(ctx context.Context, turn *turnctx.Turn, seat string
 		if shown == maxSeatSessions {
 			break
 		}
-		if !(seatSession{works: worksForOf(s), ended: true}).sharedWith(caller) {
+		if !sight.opens(sessionKept(s, nil)) {
 			continue
 		}
 		item, title := items(s.WorkItem)
@@ -137,7 +139,9 @@ func endedAround(caller sandbox.PendingRun, s executordomain.Session, item *type
 	}
 	out.ForKind, out.For = string(s.WorkedFor.Kind), s.WorkedFor.Name
 	out.Conversation = conversationKind(s.ConversationKey)
-	out.Title, out.Label = titleOf(s.AskExcerpt), provenance.ExecutorSession(s.Handle)
+	if s.Emails == executorkeep.EmailNone {
+		out.Title, out.Label = titleOf(s.AskExcerpt), provenance.ExecutorSession(s.Handle)
+	}
 	return out
 }
 

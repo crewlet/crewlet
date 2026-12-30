@@ -313,8 +313,8 @@ type SessionPolicy struct {
 	// WorkedForRead says every node applying the executor log reads an end
 	// naming its turn's work item and whom it worked for
 	// (executordomain.WorkedForEndNeeds), read in the same pass: until then
-	// an end names neither, and a run carried on is told that whom such a turn
-	// worked for is not recorded.
+	// an end names neither, a run carried on is told that whom such a turn
+	// worked for is not recorded, and no colleague's meet goes on in its session.
 	WorkedForRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
