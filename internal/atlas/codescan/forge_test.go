@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -755,6 +756,44 @@ func TestARefusedRepositoryIsLeftAsItWasAndAFailingForgeStopsThePass(t *testing.
 	}
 	if r.forge.closes != r.forge.opens {
 		t.Errorf("%d of %d sessions were closed", r.forge.closes, r.forge.opens)
+	}
+}
+
+// AN APP THAT IS BEING DISCONNECTED ENDS THE PASS AND LEAVES THE STANDING AS IT
+// WAS, wherever in the pass the source says so: that is no fault of the forge
+// or of a repository. A first pass has a standing all the same, which a later
+// release finds the forge by.
+//
+// Mutation: treat it as any error, and the forge or the repository reports it
+// as its last; keep on at the next repository, and it is asked of too.
+func TestAPassOverAForgeThatIsLeavingKeepsItsStanding(t *testing.T) {
+	t.Parallel()
+	leaving := fmt.Errorf("asked: %w", collect.ErrLeaving)
+	r := newForgeRig(t, apiRepo())
+	r.forge.refuse["repositories"] = leaving
+	r.pass()
+	if fs, _ := r.standing(); fs.LastError != "" || fs.LastAttemptAt.IsZero() || r.forge.closes != 1 {
+		t.Fatalf("a first pass over a forge that is leaving: %+v, closed %d times", fs, r.forge.closes)
+	}
+
+	second := &forgeRepo{key: "github.com/acme/web", tip: tip1, files: map[string]string{"Procfile": "web: run\n"}}
+	for _, at := range []string{"repositories", "tip:" + forgeAPI, "blob:" + forgeAPI + ":compose.yaml"} {
+		r := newForgeRig(t, apiRepo(), second)
+		r.pass()
+		was, repos := r.standing()
+		r.forge.repos[0].tip, r.forge.repos[0].stamp = tip2, "s2"
+		r.forge.repos[0].files["compose.yaml"] = "services:\n  worker:\n    build: .\n"
+		r.forge.refuse[at] = leaving
+		r.forge.asked()
+		r.now = r.now.Add(time.Hour)
+		r.pass()
+		is, after := r.standing()
+		if !reflect.DeepEqual(is, was) || !reflect.DeepEqual(after, repos) {
+			t.Errorf("leaving at %s: the forge %+v was %+v, its repositories %+v were %+v", at, is, was, after, repos)
+		}
+		if tips, _, _ := r.forge.asked(); slices.Contains(tips, second.key) {
+			t.Errorf("leaving at %s, the next repository was asked of", at)
+		}
 	}
 }
 

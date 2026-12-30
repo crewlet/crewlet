@@ -63,7 +63,7 @@ func (e *Engine) watchModuleAccounts(ctx context.Context) {
 				e.notify.rebuilding.Lock()
 				defer e.notify.rebuilding.Unlock()
 				e.notify.accounts, whole = whole, nil
-				e.tellAccountsLocked()
+				e.tellAccountsLocked("")
 			}
 			return u.Current
 		},
@@ -91,22 +91,24 @@ func (e *Engine) accountChanged(ctx context.Context, u coord.SeatAccessUpdate, a
 	e.notify.rebuilding.Lock()
 	defer e.notify.rebuilding.Unlock()
 	before, was := e.notify.accounts[u.Kind][u.Handle]
-	if was == held && before.Name == account.Name && slices.Equal(before.IDs, account.IDs) {
+	if was == held && before.Name == account.Name && before.On == account.On && before.Lost == account.Lost &&
+		slices.Equal(before.IDs, account.IDs) {
 		return
 	}
 	putAccount(e.notify.accounts, u, account, held)
-	e.tellAccountsLocked()
+	e.tellAccountsLocked(integration.Kind(u.Kind))
 	log.InfoContext(ctx, "module_account_changed", "source", u.Kind, "handle", u.Handle, "known", held)
 }
 
 // tellAccountsLocked tells the live registry who the agents are, and only then has what
-// an app offers read again, which a module may do as them. The caller holds
-// [notifications.rebuilding], so no rebuild beside it brings back others.
-func (e *Engine) tellAccountsLocked() {
+// the connection changed offers read again, which a module may do as them; "" is every
+// connection. The caller holds [notifications.rebuilding], so no rebuild beside it
+// brings back others.
+func (e *Engine) tellAccountsLocked(changed integration.Kind) {
 	if reg := e.Registry(); reg != nil {
 		reg.SetAccounts(e.notify.accounts)
 	}
-	e.offers.accountsChanged()
+	e.offers.accountsChanged(changed)
 }
 
 // signedInAs is who a record says its agent is, false where nobody has said.
@@ -119,7 +121,8 @@ func signedInAs(u coord.SeatAccessUpdate) (notify.Account, bool, error) {
 		return notify.Account{}, false, err
 	}
 	ids, name, held := connection.Account(rec)
-	return notify.Account{IDs: ids, Name: name}, held, nil
+	on, lost := connection.On(rec, u.Kind)
+	return notify.Account{IDs: ids, Name: name, On: on, Lost: lost}, held, nil
 }
 
 func putAccount(all notify.Accounts, u coord.SeatAccessUpdate, account notify.Account, held bool) {
