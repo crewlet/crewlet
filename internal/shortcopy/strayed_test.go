@@ -54,7 +54,7 @@ func stops(m *mender) *mender {
 	m.w.stop = func() {}
 	m.w.Close()
 	is := run{server: "a2", after: m.w.record.runs[m.w.record.self].server}
-	if m.w.record.strayed["S"] || m.w.record.looksOn("S") { // As the list says that it leaves.
+	if _, strayed := m.w.record.strayed["S"]; strayed || m.w.record.looksOn("S") { // As the list says that it leaves.
 		is.differs = "S"
 	}
 	return anew(m, is)
@@ -112,7 +112,7 @@ func TestAnOrdinaryRestartSetsNothingAside(t *testing.T) {
 				return m
 			},
 			"the leader, after a look that found a copy to lack something": func(m *mender) *mender {
-				m.w.record.strays(pair{"S", idOf("c")})
+				m.w.record.strays(pair{"S", idOf("c")}, true)
 				looks(t, m, map[string]streamCopy{"S": m.w.record.own["S"]}, nil, noon.Add(lookEvery), noon.Add(2*lookEvery))
 				startsAs("b", run{server: "b2", after: "b1"})(m)
 				return m
@@ -151,7 +151,7 @@ func TestWhatMayHaveCostMessagesIsSetAside(t *testing.T) {
 			startsAs("b", run{server: "b3", after: "b2"})(m)
 		},
 		"nobody can say which run this one's is": func(m *mender) { m.w.record.runs[m.w.record.self] = run{} },
-		"the note tells of no run":               func(m *mender) { m.w.wholes.sets.Follow("S", nil, false) },
+		"the note tells of no run":               func(m *mender) { m.w.wholes.sets.Follow("S", nil, false, false) },
 		"one was cut off": func(m *mender) {
 			said := m.w.record.said[idOf("c")]
 			said.came, said.since = noon.Add(-time.Hour), noon.Add(30*time.Second)
@@ -173,6 +173,93 @@ func TestWhatMayHaveCostMessagesIsSetAside(t *testing.T) {
 			alikeAgain(m, "c")
 			if n := goesDown(t, name, m, own, msgs, noon.Add(4*lookEvery)); n == 0 {
 				t.Errorf("%s, and this member starts anew %t: nothing is set aside", name, starts)
+			}
+		}
+	}
+}
+
+// ONCE A LOOK SHOWED THAT A COPY LACKS SOMETHING, WHO LED ACCOUNTS FOR NOTHING: it may be the leader's own, or the one of whoever leads a
+// mailbox's reader, and then the same one led all along while the others dropped what it lacks. WHERE NOBODY COULD TELL IT STILL DOES, as
+// in a busy fleet a few times a minute: there each such look would set files aside of which nothing is missing.
+//
+// Mutation: ask who led there too; ask it nowhere in doubt; or keep in memory alone what the look showed.
+func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
+	t.Parallel()
+	b, c, at := pair{"S", idOf("b")}, pair{"S", idOf("c")}, noon.Add(relookEvery)
+	differ := func(m *mender, p pair) { // It holds ten fewer.
+		r := m.w.record
+		r.before = r.own
+		r.look(r.own, copies(with(r.said[p.member].copies["S"], func(c *streamCopy) { c.msgs -= 10 }), p == b), at)
+	}
+	for name, is := range map[string]struct {
+		happens func(m *mender)
+		shown   bool
+		starts  bool // A server did, which no mailbox's reader accounts for.
+	}{
+		"the leader's lacks something behind one entry": {shown: true, happens: func(m *mender) {
+			differ(m, b)
+			m.w.record.levels(b, false, false, at.Add(closeEvery))
+		}},
+		"so it does, and another look since showed nothing": {shown: true, happens: func(m *mender) {
+			differ(m, b)
+			m.w.record.levels(b, false, false, at.Add(closeEvery))
+			differ(m, c)
+			m.w.record.leads("S", c.member)
+		}},
+		"so do its letters, count after count": {shown: true, happens: func(m *mender) {
+			differ(m, b)
+			for i := range readsApart {
+				m.w.record.levels(b, false, true, at.Add(time.Duration(i+1)*closeEvery))
+			}
+		}},
+		"it is found short, and that stands": {shown: true, happens: func(m *mender) {
+			m.w.record.weighed(b, copyLacking, lack{Missing: 10})
+		}},
+		"the one that held fewer began to lead": {happens: func(m *mender) {
+			differ(m, c)
+			m.w.record.leads("S", c.member)
+		}},
+		"nobody could tell in time": {happens: func(m *mender) {
+			differ(m, b)
+			m.w.record.givesUp(at.Add(closeFor + 2*closeGap))
+		}},
+		"the other one started anew before": {starts: true, happens: func(m *mender) {
+			differ(m, c)
+			startsAs("c", run{server: "c2", after: "c1"})(m)
+			m.w.record.levels(c, true, false, at.Add(closeEvery))
+		}},
+		"another one's differed as it stopped": {starts: true, happens: startsAs("c", run{server: "c2", after: "c1", differs: "S"})},
+	} {
+		for kind, of := range kindsOfStream {
+			for _, stopped := range []bool{false, true} {
+				if !is.shown && (stopped || is.starts && kind == "a mailbox") {
+					continue
+				}
+				m, own, _, msgs := wholeSince(t, of)
+				m.w.record.own = own
+				is.happens(m)
+				if stopped { // Before the next look.
+					m = stops(m)
+					m.w.record.own = own
+					m.w.wholes.open(m.w.storeDir)
+				} else {
+					m.w.marks(at.Add(closeFor))
+				}
+				if of, _ := m.w.wholes.sets.Of("S"); !of.Doubt {
+					t.Fatalf("premise, %s, %s: nothing is in doubt", kind, name)
+				}
+				if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
+					t.Fatal(err)
+				}
+				alikeAgain(m, "b")
+				alikeAgain(m, "c")
+				looks(t, m, own, nil, noon.Add(2*lookEvery), noon.Add(3*lookEvery))                  // b leads as it did.
+				if of, _ := m.w.wholes.sets.Of("S"); of.At.Before(noon.Add(lookEvery)) || of.Short { //fixedwait:stated the looks' own times
+					t.Fatalf("premise, %s, %s: two whole looks leave the set %+v", kind, name, of)
+				}
+				if aside, err := untoldIn(m.w.storeDir); err != nil || (len(aside) == 1) != is.shown {
+					t.Errorf("%s, %s, this member started anew %t: %d directories are set aside (%v), want some %t", kind, name, stopped, len(aside), err, is.shown)
+				}
 			}
 		}
 	}
@@ -314,7 +401,8 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 			}
 			r.own, r.before = mine, mine
 			r.look(mine, lose("b"), at)
-			if m.w.marks(at); r.looksOn("S") || r.strayed["S"] {
+			m.w.marks(at)
+			if _, strayed := r.strayed["S"]; strayed || r.looksOn("S") {
 				t.Fatalf("premise, %s, %s: beside the short leader's this member's copy differs", kind, name)
 			}
 			r.look(mine, r.said[idOf("c")].copies, at)
@@ -562,7 +650,7 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 			r.before = copies(mail("a", 1000), false)
 			r.look(r.before, copies(mail("b", 990), true), time.Now().Add(-20*time.Second))
 		}, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
-		"one was found to lack something": {is: func(r *record) { r.strays(b) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"one was found to lack something": {is: func(r *record) { r.strays(b, true) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())

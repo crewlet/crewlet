@@ -361,38 +361,42 @@ func TestWhatWasHeardSinceIsWrittenOnceAndStays(t *testing.T) {
 	s := newStore(t, map[string]string{"1.blk": "one"})
 	s.renew(s.open(), Copy{Group: "G", At: noon, Runs: map[string]string{"a": "a1", "b": "b1"}})
 	sets, note := s.open(), filepath.Join(s.dir, Dir, noteFile)
-	sets.Follow("another", map[string]string{"a": "a1"}, true)
+	sets.Follow("another", map[string]string{"a": "a1"}, true, true)
 	restarted := map[string]string{"a": "a1", "b": "b2"}
 	for _, c := range []struct {
 		heard         string
 		runs          map[string]string
-		doubt         bool
-		writes, stays bool
+		doubt, short  bool
+		writes        bool
+		stays, lacked bool
 	}{
-		{"nothing new", map[string]string{"a": "a1", "b": "b1"}, false, false, false},
-		{"a restart", restarted, false, true, false},
-		{"a doubt", restarted, true, true, true},
-		{"the same doubt", restarted, true, false, true},
-		{"none any more", restarted, false, false, true},
+		{"nothing new", map[string]string{"a": "a1", "b": "b1"}, false, false, false, false, false},
+		{"a restart", restarted, false, false, true, false, false},
+		{"a doubt", restarted, true, false, true, true, false},
+		{"the same doubt", restarted, true, false, false, true, false},
+		{"none any more", restarted, false, false, false, true, false},
+		{"a short copy", restarted, false, true, true, true, true},
+		{"the same one", restarted, false, true, false, true, true},
+		{"none any more, nor a doubt", restarted, false, false, false, true, true},
 	} {
 		before, err := os.Stat(note)
 		s.must(err)
-		sets.Follow("S", c.runs, c.doubt)
+		sets.Follow("S", c.runs, c.doubt, c.short)
 		s.must(sets.Note())
 		after, err := os.Stat(note)
 		s.must(err)
 		if writes := !os.SameFile(before, after); writes != c.writes {
 			t.Errorf("%s: the note is written %t, want %t", c.heard, writes, c.writes)
 		}
-		if of, _ := s.open().Of("S"); of.Doubt != c.stays || !maps.Equal(of.Runs, c.runs) {
-			t.Errorf("%s: the next run reads %+v, want these runs and a doubt %t", c.heard, of, c.stays)
+		if of, _ := s.open().Of("S"); of.Doubt != c.stays || of.Short != c.lacked || !maps.Equal(of.Runs, c.runs) {
+			t.Errorf("%s: the next run reads %+v, want these runs, a doubt %t and a short copy %t", c.heard, of, c.stays, c.lacked)
 		}
 	}
 	if of, kept := s.open().Of("another"); kept {
 		t.Errorf("a stream without a set has got the note %+v", of)
 	}
 	s.renew(sets, Copy{Group: "G", At: noon.Add(time.Minute), Runs: restarted})
-	if of, _ := s.open().Of("S"); of.Doubt {
+	if of, _ := s.open().Of("S"); of.Doubt || of.Short {
 		t.Error("the renewed set is in doubt still")
 	}
 }

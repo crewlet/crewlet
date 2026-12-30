@@ -100,7 +100,7 @@ func inDoubt(t *testing.T, m *mender) {
 	if !kept {
 		t.Fatal("premise: there is no set")
 	}
-	m.w.wholes.sets.Follow("S", of.Runs, true)
+	m.w.wholes.sets.Follow("S", of.Runs, true, false)
 }
 
 // hears has every other member of m's report again at now, as change leaves it. One on another start says of no clean stop before
@@ -253,6 +253,8 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 					said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.server = member + "2" }), member == "b")
 				})
 			}},
+		"a mailbox where nothing waited, though a copy was found short": {is: func(c *streamCopy) { c.dropsOnAcks, c.msgs, c.first = true, 0, 201 },
+			change: func(m *mender) { m.w.record.strays(pair{"S", idOf("c")}, true) }},
 		"a mailbox, by a run of this member that is new": {is: mailbox, kept: true, change: func(m *mender) { m.w.wholes = wholes{} }},
 	} {
 		m, own, storeDir, msgs := wholeSince(t, c.is)

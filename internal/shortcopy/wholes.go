@@ -328,12 +328,17 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 //     back, or a run in between that this member didn't hear of.
 //   - A MEMBER THAT ANSWERS AGAIN on the run it had, so it or this one was cut off.
 //   - TWO COPIES THAT DIFFER, for however short a time ([record.parts]).
+//
+// WHERE ONE WAS SHOWN TO LACK SOMETHING, that is noted too ([lastwhole.Copy.Short]). Not where a look was over before anybody could tell:
+// what that one look said of a log stands on until the next one.
 func (w *Watch) marks(now time.Time) {
 	k, r := &w.wholes, w.record
 	r.givesUp(now)
 	for _, stream := range k.sets.Streams() {
 		of, _ := k.sets.Of(stream)
-		runs, doubt := maps.Clone(of.Runs), r.strayed[stream] || r.saysShort(stream) && !r.looksOn(stream)
+		short, doubt := r.strayed[stream]
+		short = short || !doubt && r.saysShort(stream) && !r.looksOn(stream)
+		runs := maps.Clone(of.Runs)
 		for member, run := range of.Runs {
 			is, said := r.runs[peerID(member)], r.said[peerID(member)]
 			if is.server == "" || peerID(member) != r.self && said.server != is.server {
@@ -342,7 +347,7 @@ func (w *Watch) marks(now time.Time) {
 			doubt = doubt || run != is.server && (run != is.after || is.differed(stream)) || said.since.After(said.came) && said.since.After(k.at[stream])
 			runs[member] = is.server
 		}
-		k.sets.Follow(stream, runs, doubt)
+		k.sets.Follow(stream, runs, doubt, short)
 	}
 }
 
@@ -386,9 +391,9 @@ func (r *record) parts(p pair, member peerID, now time.Time) {
 }
 
 // strays ends that look at p's copy with one of the two in doubt: whoever leads steps over what its member's copy lacks, and once the
-// others dropped that too no look tells it.
-func (r *record) strays(p pair) {
-	r.strayed[p.stream] = true
+// others dropped that too no look tells it. short is whether the look showed that one of them lacks something.
+func (r *record) strays(p pair, short bool) {
+	r.strayed[p.stream] = r.strayed[p.stream] || short
 	delete(r.parted, p)
 }
 
@@ -397,11 +402,13 @@ func (r *record) strays(p pair) {
 // mailbox's has to stand ([record.fullest]). NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
 func (r *record) levels(p pair, alike, read bool, now time.Time) {
 	d, open := r.parted[p]
-	switch d.apart++; {
+	d.apart++
+	short := !alike && (!read || d.apart == readsApart)
+	switch {
 	case !open:
 		return
-	case d.server != r.said[p.member].server, !alike && (!read || d.apart == readsApart):
-		r.strays(p)
+	case d.server != r.said[p.member].server, short:
+		r.strays(p, short)
 		return
 	case !alike:
 		r.parted[p] = d
@@ -426,7 +433,7 @@ func (r *record) levelling(p pair, now time.Time) bool {
 func (r *record) leads(stream string, member peerID) {
 	for p, d := range r.parted {
 		if p.stream == stream && slices.Contains(d.fewer, member) {
-			r.strays(p)
+			r.strays(p, false)
 		}
 	}
 }
@@ -435,7 +442,7 @@ func (r *record) leads(stream string, member peerID) {
 func (r *record) givesUp(now time.Time) {
 	for p, d := range r.parted {
 		if now.Sub(d.at) > closeFor+closeGap {
-			r.strays(p)
+			r.strays(p, false)
 		}
 	}
 }
@@ -650,6 +657,7 @@ func (r *record) staysWhole(stream string, members []peerID) bool {
 //   - ANOTHER STREAM OF THAT NAME: somebody deleted this one, or put a backup in its place.
 //   - NO COPY IN DOUBT SINCE THEN, and the members it had ([Watch.marks]): whoever led had a whole copy, so what it had the others
 //     drop was read, replaced, expired or over a limit.
+//   - NO LEADER ACCOUNTS FOR ANYTHING ONCE A COPY WAS SHOWN TO BE SHORT ([lastwhole.Copy.Short]): it may have been the leader's own.
 //   - THE SAME LEADER SINCE BEFORE THEN ([lastwhole.Copy.SameLead]): its copy was whole, so what it dropped had expired,
 //     was replaced or was over a limit.
 //   - A MAILBOX'S LETTERS are dropped by whoever leads the consumers, each of which steps over what its member's
@@ -664,6 +672,9 @@ func (k *wholes) accounted(stream string, was lastwhole.Copy, is wholeCopy) bool
 	}
 	if !was.Doubt && maps.Equal(was.Runs, is.Runs) {
 		return true
+	}
+	if was.Short {
+		return was.Messages == 0
 	}
 	if is.letters == nil {
 		return was.SameLead(is.Copy)

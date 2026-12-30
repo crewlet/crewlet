@@ -721,7 +721,7 @@ type record struct {
 	runs    map[peerID]run
 	differs map[pair]difference
 	// parted is the copies that a look found to differ from this member's, until it is over, and strayed the streams of which one may
-	// have lost messages since all were last whole ([record.parts]).
+	// have lost messages since all were last whole ([record.parts]), each with whether a look showed that it had.
 	parted  map[pair]parting
 	strayed map[string]bool
 	handed  map[pair]handed

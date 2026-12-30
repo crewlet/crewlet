@@ -125,9 +125,10 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
+			_, strayed := w.record.strayed[stream]
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
-				Differs: w.record.strayed[stream] || w.record.looksOn(stream)}
+				Differs: strayed || w.record.looksOn(stream)}
 		}
 	}
 	w.mu.Unlock()
