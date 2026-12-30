@@ -303,6 +303,10 @@ type Followed struct {
 	// ([FollowFacts.Unread]), so nothing says that its database was replaced.
 	Unread bool
 
+	// Readmitted is that this node had a part in it by its readmission alone: its rows are older since it stood evicted as that was
+	// opened, and nobody replaced its database.
+	Readmitted bool
+
 	// Lacks is, where Off, the first record below Cursor that writes rows and these don't hold. THE
 	// LOG'S COPY NEED NOT BE A PREFIX OF THEIR HISTORY: that generation's rows may have read it from the
 	// start, after these had gone another way. [SkippedBy] counts what lies from there on.
@@ -479,6 +483,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	// The newest one this node had a part in, and the newest any evicted node opened past it.
 	var part, newest followable
 	unread := false // that part is one only because the register can't say otherwise
+	readmitted := false
 	for _, r := range records {
 		// BY THE NUMBER THESE ROWS HAVE ON THIS LOG: one they carry from a deleted log is past nothing
 		// here. Where that is no lower they hold more, so the next they open is past both.
@@ -513,6 +518,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		switch {
 		case r.writer == in.Node || facts.belongs(gates, subject, r.gen) || stood:
 			part, unread = newest, false
+			readmitted = r.writer != in.Node && !facts.Wrote(r.gen) && !stood && !facts.Unread
 		case facts.Unread:
 			part, unread = newest, true
 		}
@@ -565,7 +571,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	f, err := follow(part)
 	if f != nil {
 		f.weigh(gates, at)
-		f.Unread = unread && f.Differs()
+		f.Unread, f.Readmitted = unread && f.Differs(), readmitted
 	}
 	return f, err
 }
@@ -1033,11 +1039,23 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if nodes := in.stopsFirst(); len(nodes) > 0 {
 		stop = "stop " + words.And(nodes) + " first, and "
 	}
-	return refuseReanchor("this node's database was replaced since generation %d of %s was opened.%s "+putBack+". The rows it "+
+	keeps := " " + putBack + "."
+	if f.Readmitted {
+		keeps = "" // no database is missing
+	}
+	return refuseReanchor("%s since generation %d of %s was opened.%s%s The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: %sre-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
-		"afterwards takes this one's rows.%s", f.Generation, in.Stream, f.stoodThere(), in.Position, in.Generation, f.missing(in),
+		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), keeps, in.Position, in.Generation, f.missing(in),
 		f.held(in), stop, f.also())
+}
+
+// behind is how this node's rows came to be from before f was opened, though it had a part in that.
+func (f *Followed) behind() string {
+	if f.Readmitted {
+		return "this node was readmitted"
+	}
+	return "this node's database was replaced"
 }
 
 // also is which other logs the replaced database held.

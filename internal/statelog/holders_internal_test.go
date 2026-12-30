@@ -152,54 +152,102 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	}
 }
 
-// WHAT GOES WITH A LOST RECORD IS COUNTED FROM WHERE THE LOG PARTED FROM ITS ROWS, by the instants the records were stored at, and
-// isn't known where a trim took that place, or where the record was of another log.
+// WHAT GOES WITH A LOST RECORD IS COUNTED FROM THE FIRST THAT ANYTHING SHOWS TO BE LOST, isn't known where a trim took that place or
+// the record was of another log, and is "at least" that many where nothing shows that the one before it was the rows' own.
 //
 // Mutations: count from the first data record they lacked alone; count that record alone; count from the log's first record after a
-// trim; stop at a place that was erased; take another log's records for this one's.
+// trim; stop at a place that was erased; take another log's records for this one's; go by the instants alone where an earlier
+// reanchor's record is gone; take one a trim took, or a deleted log's, for gone; trust what a reanchor lacked on a log that is gone;
+// take a barrier for the rows' own.
 func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	was := func(seq uint64) time.Time { return live.Add(time.Duration(seq) * time.Second) }
+	const opened = 20 // where the log holds the record of the reanchor that went on without them
 	// The log holds the records before parted as they were, and later ones from there on.
-	log := func(first, parted, last uint64, erased ...uint64) placesLog {
-		holds := map[uint64]time.Time{}
-		for seq := first; seq <= last; seq++ {
-			if holds[seq] = was(seq); seq >= parted {
-				holds[seq] = was(seq).Add(time.Hour)
+	log := func(parted, last uint64, erased ...uint64) generationsLog {
+		holds := generationsLog{opened: {StoredAt: was(opened)}}
+		for seq := uint64(1); seq <= last; seq++ {
+			at := was(seq)
+			if seq >= parted {
+				at = at.Add(time.Hour)
 			}
+			holds[seq] = HeldRecord{StoredAt: at}
 		}
 		for _, seq := range erased {
 			delete(holds, seq)
 		}
-		return placesLog{holds: holds}
+		return holds
 	}
+	barrierAt := func(log generationsLog, seq uint64) generationsLog {
+		log[seq] = HeldRecord{StoredAt: log[seq].StoredAt, Generation: 1} // which is how [kindsDomain] tells it
+		return log
+	}
+	gone := ReanchoredRows{Opened: 1, Seq: 3, StoredAt: was(3).Add(time.Minute)}
+	since := ReanchoredRows{Opened: 2, From: 1, Held: HeldRecord{StreamCreatedAt: live.Add(-time.Hour), Generation: 1, Seq: 9}, Seq: 1, StoredAt: was(1)}
 	for name, tc := range map[string]struct {
-		log         placesLog
+		log         generationsLog
 		first, last uint64
 		created     time.Time
 		lacked      uint64
+		before      []ReanchoredRows // the reanchors its rows stood after, the newest first
+		openerGone  bool
 		want        uint64
 		says        string
 	}{
-		"the last one alone":                  {log(1, 7, 6), 1, 6, live, 7, 1, "record 7 of generation 0"},
-		"six, and nothing written since":      {log(1, 2, 1), 1, 1, live, 2, 6, "6 records up to record 7 of generation 0"},
-		"six, with a barrier written over it": {log(1, 2, 9), 1, 9, live, 5, 6, "6 records up to record 7"},
-		"all seven":                           {log(1, 1, 0), 1, 0, live, 0, 7, "7 records up to record 7"},
-		"the place before it was erased":      {log(1, 4, 9, 2, 3, 5), 1, 9, live, 0, 6, "6 records up to record 7"},
-		"a broker's clock that went back":     {log(1, 9, 8), 1, 8, live, 3, 5, "5 records up to record 7"},
-		"a trim took what is older":           {log(3, 5, 9), 3, 9, live, 0, 3, "3 records up to record 7"},
-		"a trim took where they parted":       {log(4, 2, 9), 4, 9, live, 4, 0, "what the log lost up to record 7 of generation 0"},
-		"a log built again":                   {log(1, 1, 9), 1, 9, live.Add(-time.Hour), 0, 0, "how many records that is isn't known"},
+		"the last one alone":                  {log: log(7, 6), last: 6, lacked: 7, want: 1, says: "record 7 of generation"},
+		"six, and nothing written since":      {log: log(2, 1), last: 1, lacked: 2, want: 6, says: "6 records up to record 7 of generation"},
+		"six, with a barrier written over it": {log: log(2, 9), last: 9, lacked: 5, want: 6, says: "6 records up to record 7"},
+		"all seven":                           {log: log(1, 0), lacked: 1, want: 7, says: "7 records up to record 7"},
+		"the place before it was erased":      {log: log(4, 9, 2, 3, 5), last: 9, lacked: 4, want: 6, says: "6 records up to record 7"},
+		"a broker's clock that went back":     {log: log(9, 8), last: 8, lacked: 3, want: 5, says: "5 records up to record 7"},
+		"a trim took what is older":           {log: log(5, 9, 1, 2), first: 3, last: 9, lacked: 5, want: 3, says: "3 records up to record 7"},
+		"a trim took where they parted": {log: log(2, 9, 1, 2, 3), first: 4, last: 9, lacked: 4,
+			says: "what the log lost up to record 7 of generation"},
+		"a log built again": {log: log(1, 9), last: 9, created: live.Add(-time.Hour), says: "how many records that is isn't known"},
+		"a longer copy came back over the record of an earlier reanchor": {log: log(7, 6), last: 6, lacked: 7,
+			before: []ReanchoredRows{gone}, want: 5, says: "at least 5 records up to record 7"},
+		"a trim took the record of an earlier reanchor": {log: log(7, 6, 1, 2, 3), first: 4, last: 6, lacked: 7,
+			before: []ReanchoredRows{gone}, want: 1, says: "record 7 of generation"},
+		"an earlier reanchor was of a deleted log": {log: log(7, 6), last: 6, lacked: 7,
+			before: []ReanchoredRows{since, gone}, want: 1, says: "record 7 of generation"},
+		"what they lacked was read off a log that is gone": {log: log(7, 6), last: 6, lacked: 2, openerGone: true, want: 1,
+			says: "at least 1 record up to record 7"},
+		"nobody said what they lacked":  {log: log(7, 6), last: 6, want: 1, says: "at least 1 record up to record 7"},
+		"a barrier stands before it":    {log: barrierAt(log(7, 6), 6), last: 6, lacked: 7, want: 1, says: "at least 1 record up to record 7"},
+		"a barrier stands further back": {log: barrierAt(log(7, 6), 4), last: 6, lacked: 7, want: 1, says: "record 7 of generation"},
 	} {
-		held := HeldRecord{StreamCreatedAt: tc.created, Seq: 7, StoredAt: was(7)}
-		in := ReanchorInputs{StreamCreatedAt: live, FirstSeq: tc.first, LastSeq: tc.last}
-		got, err := ReanchoredRows{Held: held, Lacked: tc.lacked}.lostOff(t.Context(), tc.log, in)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: %d records (%v), want %d", name, got, err, tc.want)
+		if tc.created.IsZero() {
+			tc.created = live
 		}
-		if said := (LostRecord{Held: held, Records: got}).String(); !strings.Contains(said, tc.says) {
+		gen := uint32(0)
+		if len(tc.before) > 0 {
+			gen = tc.before[0].Opened
+		}
+		lost := ReanchoredRows{Opened: gen + 1, Held: HeldRecord{StreamCreatedAt: tc.created, Generation: gen, Seq: 7, StoredAt: was(7)},
+			Lacked: tc.lacked, Seq: opened, StoredAt: was(opened)}
+		if tc.openerGone {
+			delete(tc.log, opened)
+		}
+		in := ReanchorInputs{StreamCreatedAt: live, FirstSeq: max(tc.first, 1), LastSeq: tc.last}
+		of := []LostRecord{{Held: lost.Held}}
+		err := lostCount{d: kindsDomain{}, log: tc.log, in: &in}.each(t.Context(), []ReanchoredRows{lost},
+			append([]ReanchoredRows{lost}, tc.before...), of)
+		if err != nil || of[0].Records != tc.want {
+			t.Errorf("%s: %d records (%v), want %d", name, of[0].Records, err, tc.want)
+		}
+		if said := of[0].String(); !strings.Contains(said, tc.says) || strings.Contains(said, "at least") != strings.Contains(tc.says, "at least") {
 			t.Errorf("%s: it says %q, want %q in it", name, said, tc.says)
 		}
 	}
+}
+
+// kindsDomain reads a [generationsLog] whose number tells a barrier, 1, from a record that writes rows.
+type kindsDomain struct{ Domain }
+
+func (kindsDomain) Envelope(body []byte) (env Envelope, err error) {
+	if body[0] == 1 {
+		env.Subject.Kind = BarrierKind
+	}
+	return env, nil
 }

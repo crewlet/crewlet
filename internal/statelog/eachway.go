@@ -198,19 +198,50 @@ func (in ReanchorInputs) adoption() error {
 	if len(gives) == 0 {
 		return nil
 	}
+	if whole := slices.DeleteFunc(slices.Clone(gives), func(node string) bool { return in.tailBeside([]string{node}) != nil }); len(whole) > 0 {
+		gives = whole
+	}
 	have, snapshot, _ := reanchoredPast(gives)
 	it, is, its := "it", "is", "it"
 	if len(gives) > 1 {
 		it, is, its = "them", "are", "one"
 	}
-	since := fmt.Sprintf("rows of generation %d of %s or a later one, and this node's database was replaced since that was opened",
-		f.Generation, in.Stream)
+	since := fmt.Sprintf("rows of generation %d of %s or a later one, and %s since that was opened", f.Generation, in.Stream, f.behind())
 	if f.undecided() && !f.Trimmed { // it may be the database it had
 		since = fmt.Sprintf("already re-anchored %s past this node's rows", in.Stream)
 	}
-	return refuseReanchor("%s %s. Adopt %s, which holds all of it: this node does so by itself, so there's nothing to re-anchor "+
-		"here. If this node can't adopt %s, or %s %s to go for good, stop %s first and re-run", have, since, snapshot, its,
-		words.And(gives), is, it)
+	adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself, so there's nothing to re-anchor here", snapshot)
+	if own := in.tailBeside(gives); own != nil && len(in.TailGivenUp) == 0 {
+		return refuseReanchor("%s %s. %s. Which rows go on is for you to choose. To keep what this node holds, stop %s and re-run: "+
+			"the answer then says what going on from here gives up. To take the snapshot instead, stop this node. Then "+
+			EvictOrMoveAside+". "+AsksOnce, have, since, in.tailKeepsOut(own, snapshot, gives), words.And(gives))
+	} else if own != nil {
+		adopt = fmt.Sprintf("Adopt %s: this node does so by itself, so there's nothing to re-anchor here. That gives up %s, as was "+
+			"decided when %s re-anchored", snapshot, own, words.And(in.TailGivenUp))
+	}
+	return refuseReanchor("%s %s. %s. If this node can't adopt %s, or %s %s to go for good, stop %s first and re-run", have, since,
+		adopt, its, words.And(gives), is, it)
+}
+
+// tailBeside is this node's own tail where a snapshot of nodes' may lack it, nil where one of them is known to hold it, or the log
+// does. A DONOR IS ASKED FOR THAT VERY RECORD, so the node stays out until one shows it, or an operator gave it up.
+func (in ReanchorInputs) tailBeside(nodes []string) (own *LostRecord) {
+	for _, node := range nodes {
+		if own, _ = in.tailLostTo(node); own == nil {
+			return nil
+		}
+	}
+	return own
+}
+
+// tailKeepsOut says what a snapshot of nodes' takes from this node, and that it doesn't take one by itself for it.
+func (in ReanchorInputs) tailKeepsOut(own *LostRecord, snapshot string, nodes []string) string {
+	arent := "isn't"
+	if len(nodes) > 1 {
+		arent = "aren't"
+	}
+	return fmt.Sprintf("This node's rows hold %s, which the log doesn't hold any more and %s %s known to hold. So this node doesn't "+
+		"adopt %s by itself: that would give it up", own, words.And(nodes), arent, snapshot)
 }
 
 // eachWaySaid is the choice between these rows and those of each node that would make void what the log holds, "" for none.

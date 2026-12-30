@@ -441,13 +441,19 @@ func (w *fleetWorld) onLog() (out []string) {
 	return out
 }
 
-// evictedFrom is whether n's operator evicted m there and the log holds that. PENDING COUNTS: on a node that is stopped, where the
-// answer asks for it, nothing is applied before it goes on.
+// evictedFrom is whether n's operator evicted m, the log holds that and NOBODY READMITTED m since. PENDING COUNTS: on a node that is
+// stopped, where the answer asks for it, nothing is applied before it goes on. SUCH A NODE IS LEFT OUT, not because the eviction was
+// the consent: one that is older than what m read alone since is none, and no answer names that m yet (#4388).
 func (w *fleetWorld) evictedFrom(n, m *fleetNode) (evicted bool) {
 	for _, a := range w.accepted {
-		if a.by == n.id && a.seq > 0 && a.seq <= uint64(len(w.log.recs)) && w.log.recs[a.seq-1].id == a.op &&
-			(a.what == "evict "+m.id || a.what == "readmit "+m.id) {
-			evicted = a.what == "evict "+m.id
+		if a.seq == 0 || a.seq > uint64(len(w.log.recs)) || w.log.recs[a.seq-1].id != a.op {
+			continue
+		}
+		switch a.what {
+		case "evict " + m.id:
+			evicted = evicted || a.by == n.id
+		case "readmit " + m.id:
+			evicted = false
 		}
 	}
 	return evicted
@@ -1429,5 +1435,291 @@ func TestAnEvictedNodeIsReadmittedBeforeTheOtherStops(t *testing.T) {
 	b.sync()
 	if said, _, done := b.goesOnAnyhow(); !done || !slices.Contains(b.rooms(), "room-4") || !slices.Contains(b.rooms(), "room-5") {
 		w.fails("b goes on: %v, with %q: %s", done, b.rooms(), said)
+	}
+}
+
+// A LOSS BETWEEN TWO COPIES IS COUNTED WHOLE. The log comes back from a copy LONGER than the one it went on from, so it holds
+// records that are older than the lost ones and no part of their history. Whether the rows are another node's, which the reanchor
+// between the two tells, or the asked node's own, with no reanchor between: what the answer counts is never less than what goes.
+//
+// Mutations: go by the instants alone; leave out the reanchor whose record is gone; leave out what these rows' own ledger says.
+func TestALossBetweenTwoCopiesIsCountedWhole(t *testing.T) {
+	t.Parallel()
+	const five, four = "at least 5 records up to record 6 of generation 1", "4 records up to record 5 of generation 0"
+	t.Run("another node's, past a reanchor", func(t *testing.T) {
+		t.Parallel()
+		w := newFleetWorld(t, "a", "b")
+		a, b := w.nodes[0], w.nodes[1]
+		for room := 1; room <= 4; room++ {
+			b.opensRoom(room)
+		}
+		b.sync()
+		a.sync()
+		longer := w.logCopy()
+		w.restored(1)
+		b.build()
+		b.goesOn(false) // generation 1, its record at 2
+		a.adoptsFrom("b")
+		for room := 11; room <= 14; room++ {
+			b.opensRoom(room)
+		}
+		b.sync()
+		a.sync()
+		w.goesAway(a)
+		w.comesBack(longer, 4, 1)
+		b.build()
+		b.goesOn(false) // generation 2
+		b.opensRoom(21)
+		b.sync()
+		b.replaced(nil)
+		w.onlyRuns("b")
+		b.says(b.asksUnflagged(), `"a" may still hold `+five)
+		had := a.rooms()
+		if said, _, done := b.goesOnAnyhow(); !done {
+			w.fails("b can't go on: %s", said)
+		}
+		gone := slices.DeleteFunc(had, func(room string) bool { return slices.Contains(b.rooms(), room) })
+		if want := []string{"room-11", "room-12", "room-13", "room-14"}; !slices.Equal(gone, want) {
+			w.fails("b goes on, and %q are gone, want %q, which with the record of generation 1 are five", gone, want)
+		}
+	})
+	t.Run("its own, in one generation", func(t *testing.T) {
+		t.Parallel()
+		w := newFleetWorld(t, "a", "b", "c")
+		a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+		c.opensRoom(1)
+		a.sync()
+		b.sync()
+		for room := 2; room <= 4; room++ {
+			c.opensRoom(room) // which c alone reads
+		}
+		longer := w.logCopy()
+		w.goesAway(c)
+		w.restored(1)
+		a.build()
+		b.build()
+		w.quiet["a"] = true
+		for room := 11; room <= 14; room++ {
+			a.opensRoom(room) // which a alone reads
+		}
+		a.sync()
+		kept := a.copied()
+		w.comesBack(longer, 4, 1)
+		b.build()
+		b.sync()
+		b.lostTo(5) // generation 1, over rows that never had a's
+		delete(w.quiet, "a")
+		a.build()
+		a.adoptsFrom("b")
+		a.opensRoom(41)
+		b.sync()
+		a.replaced(kept)
+		w.onlyRuns("a", "b")
+		a.says(a.asksUnflagged(), "This node's rows hold "+four)
+	})
+}
+
+// NO SNAPSHOT IS SAID TO HOLD ALL OF IT WHERE IT LACKS WHAT THE ASKED NODE ALONE HOLDS, nor to be taken by itself: b's rows end at two
+// rooms of c's that the log lost, and a, which serves, never had them. The answer names them, and both ways lead on.
+//
+// Mutations: go by what the question names alone, in the answer without a flag, or in the one with force; say that a node was given
+// another database which was only readmitted; send a node whose rows were given up already to choose.
+func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
+	t.Parallel()
+	const two = "2 records up to record 5 of generation 0"
+	readmitted := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
+		w = newFleetWorld(t, "a", "b", "c")
+		a, b = w.nodes[0], w.nodes[1]
+		c := w.nodes[2]
+		a.opensRoom(1)
+		b.sync()
+		c.sync()
+		a.takes("b", false)
+		b.sync()
+		c.opensRoom(4)
+		a.sync()
+		b.sync()
+		c.sync()
+		w.quiet["c"] = true // it dies before its next heartbeat
+		c.opensRoom(9)
+		c.opensRoom(10)
+		b.sync()
+		w.goesAway(c)
+		w.restored(2)
+		a.build()
+		b.build()
+		w.onlyRuns("a", "b")
+		a.goesOn(false) // generation 1, without room-9 and room-10
+		a.takes("b", true)
+		a.sync()
+		b.sync()
+		return w, a, b
+	}
+	older := func(t *testing.T, known bool) (w *fleetWorld, a, b *fleetNode) {
+		w = newFleetWorld(t, "a", "b")
+		a, b = w.nodes[0], w.nodes[1]
+		for room := 1; room <= 3; room++ {
+			b.opensRoom(room)
+		}
+		a.sync()
+		w.quiet["b"] = !known
+		b.opensRoom(9)
+		b.opensRoom(10)
+		b.sync()
+		kept := b.copied()
+		w.restored(3)
+		a.build()
+		a.sync()
+		w.onlyRuns("a")
+		if known {
+			a.opensRoom(31)
+			a.sync()
+			w.restored(3)
+			a.build()
+			a.goesOn(true) // the operator reads how far b had got, and gives that up
+		} else {
+			a.lostTo(31) // generation 1, without room-9 and room-10
+		}
+		delete(w.quiet, "b")
+		b.build()
+		b.adoptsFrom("a")
+		b.opensRoom(41)
+		a.sync()
+		b.replaced(kept)
+		w.onlyRuns("a", "b")
+		return w, a, b
+	}
+	replaced := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) { return older(t, false) }
+	t.Run("given up already", func(t *testing.T) {
+		t.Parallel()
+		w, a, b := older(t, true)
+		if !slices.Equal(b.givenUpBy(), []string{"a"}) {
+			w.fails("the premise: b's rows were given up by %q, want a", b.givenUpBy())
+		}
+		const decided = "That gives up " + two
+		said := b.asksUnflagged()
+		b.says(said, "Adopt its snapshot: this node does so by itself", decided, `as was decided when "a" re-anchored`)
+		if strings.Contains(said, "for you to choose") {
+			w.fails("b is left a choice that was made: %s", said)
+		}
+		b.staysOutBeside(`This node takes a snapshot of "a" by itself`, decided)
+		b.adoptsFrom("a")
+		w.holdsRooms(a, 1, 2, 3, 41)
+	})
+	for name, tc := range map[string]struct {
+		history func(*testing.T) (w *fleetWorld, a, b *fleetNode)
+		behind  string
+		tail    string // room-4 is lost to the log as well where it was read before the restore
+	}{
+		"readmitted since":       {readmitted, "this node was readmitted since that was opened", "3 records up to record 5 of generation 0"},
+		"its older database now": {replaced, "this node's database was replaced since that was opened", two},
+	} {
+		beside := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
+			w, a, b = tc.history(t)
+			said := b.asksUnflagged()
+			b.says(said, tc.behind, "This node's rows hold "+tc.tail, `"a" isn't known to hold. So this node doesn't adopt its snapshot by itself`,
+				`To keep what this node holds, stop "a" and re-run`)
+			if strings.Contains(said, "holds all of it") {
+				w.fails("b is told that a's snapshot holds all of it: %s", said)
+			}
+			b.staysOutBeside("This node's rows hold "+tc.tail, `so it takes no snapshot of theirs by itself. Run the verb without a flag`)
+			if b.givenUpBy() != nil {
+				w.fails("the premise: %q gave b's rows up already", b.givenUpBy())
+			}
+			return w, a, b
+		}
+		t.Run(name+", and its rows go on", func(t *testing.T) {
+			t.Parallel()
+			w, _, b := beside(t)
+			w.onlyRuns("b")
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("a is stopped, as b was told, and b can't go on: %s", said)
+			}
+			w.holdsRooms(b, 9, 10)
+		})
+		t.Run(name+", and a's go on", func(t *testing.T) {
+			t.Parallel()
+			w, a, b := beside(t)
+			a.takes("b", false)
+			b.adoptsFrom("a") // as an evicted node does by itself
+			a.takes("b", true)
+			b.sync()
+			if !b.up() || !slices.Equal(b.rooms(), a.rooms()) {
+				w.fails("b took a's snapshot as told: up %v with %q, and a has %q", b.up(), b.rooms(), a.rooms())
+			}
+		})
+	}
+}
+
+// givenUpBy is what the engine asks before n adopts by itself: who decided about its newest record. With nobody, a donor whose rows
+// lack that record gives n nothing.
+func (n *fleetNode) givenUpBy() []string {
+	ctx := n.w.t.Context()
+	cp, _ := n.checkpoint(ctx)
+	newest, found, err := statelog.NewestConsumed(ctx, n.estate.Reader(), chatlet.Domain{})
+	if n.w.must(err); !found {
+		return nil
+	}
+	by, err := statelog.DecidedBy(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), chatlet.GenerationRecord{}, n.standing(), n.id, cp, newest)
+	n.w.must(err)
+	return by
+}
+
+// AN EVICTED NODE THAT MAY HOLD WHAT A TRIM TOOK IS NAMED, with its readmission: whether it was seen in the generation these rows go
+// on over or was evicted before that was opened. It gives nothing up that counts, so the flag goes on without it.
+//
+// Mutations: leave out who is evicted; list one as merely away; count its rows as given up.
+func TestAnEvictedNodeThatReadWhatATrimTookIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		seen, runs bool
+		says       string
+	}{
+		"never seen there":              {false, false, `"a" is evicted. If it can come back, start it FIRST`},
+		"never seen there, and running": {false, true, `Evicted and running: "a"`},
+		"seen there":                    {true, false, `"a" is evicted. If it can come back, start it FIRST`},
+		"seen there, and running":       {true, true, `Evicted and running: "a"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := 1; room <= 3; room++ {
+				a.opensRoom(room)
+			}
+			b.sync()
+			if !tc.seen {
+				b.takes("a", false)
+				b.sync()
+				a.sync()
+			}
+			b.lostTo(5)
+			if tc.seen {
+				a.build()
+				a.adoptsFrom("b")
+				w.quiet["a"] = true // or it went on since, and counts again
+				b.takes("a", false)
+				b.sync()
+			}
+			b.opensRoom(6)
+			b.sync()
+			w.trimmedTo(4)
+			b.replaced(nil)
+			w.onlyRuns("b")
+			if tc.runs {
+				w.onlyRuns("a", "b")
+			}
+			said := b.asksUnflagged()
+			b.says(said, tc.says, "crewlet retention readmit a -confirm a")
+			if !tc.seen {
+				b.says(said, `"a" had read as far as what the trim removed`)
+			}
+			if strings.Contains(said, "none is known to hold") || strings.Contains(said, `"a" isn't seen running`) {
+				w.fails("b is told that nobody may hold it, or that a needs only a start: %s", said)
+			}
+			if said, _, done := b.goesOnAnyhow(); !done || len(w.facts.Passes()) != 0 {
+				w.fails("b goes on: %v, past %q, want past nobody who counts: %s", done, w.facts.Passes(), said)
+			}
+		})
 	}
 }

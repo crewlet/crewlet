@@ -274,6 +274,9 @@ type ReanchorInputs struct {
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
 	OwnTail *LostRecord
 
+	// TailGivenUp is who gave these rows up as they are when it re-anchored this log ([DecidedBy]), none without an OwnTail.
+	TailGivenUp []string
+
 	// Others is every other node's row, one that stands evicted included.
 	Others []RegisterRow
 
@@ -701,10 +704,17 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 			alone = " From these rows it can evict nobody. They're all that generation was opened over, so where no " +
 				"other node is left, re-run with the force flag, which gives up nothing."
 		}
-		return refuseReanchor("%s rows of generation %d of %s or a later one, and this node's database was replaced "+
-			"since that was opened. Adopt %s, which holds all of it: this node does so by itself while one is there to "+
-			"give. A peer that's gone for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation,
-			in.Stream, snapshot, evict, alone)
+		adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself while one is there to give", snapshot)
+		if own := in.tailBeside(in.ReanchoredPeers); own != nil && len(in.TailGivenUp) == 0 {
+			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". To take it all the same, stop this node. Then " +
+				EvictOrMoveAside + ". " + AsksOnce
+		} else if own != nil {
+			adopt = fmt.Sprintf("Adopt %s: this node does so by itself while one is there to give. That gives up %s, as was decided "+
+				"when %s re-anchored", snapshot, own, words.And(in.TailGivenUp))
+		}
+		return refuseReanchor("%s rows of generation %d of %s or a later one, and %s since that was opened. %s. A peer that's gone "+
+			"for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation, in.Stream, in.Followed.behind(), adopt,
+			evict, alone)
 	}
 	if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
 		return refuseReanchor("%s already re-anchored %s, and this node's rows are "+
