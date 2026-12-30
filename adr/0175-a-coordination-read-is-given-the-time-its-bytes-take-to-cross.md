@@ -368,7 +368,7 @@ after the node has recovered, where no probe bounds it, so no boot window
 moves. The readers that read more than they need read less: the alarm beat,
 every 10 s on every node, judges a token's expiry from the instant the
 node's snapshot holds beside its value, never listing the store, as
-Settings › Models dates it, and
+Settings › Models & Fleets dates it, and
 `GET /secrets`, `crewlet secrets list` and its rekey's dry run answer their
 names and the engine's count from one pass.
 

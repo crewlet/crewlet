@@ -74,10 +74,10 @@ expect:
   never: [read_api]
   shows:
     - '"title":"Set up Acme Cloud for Site Reliability Engineer"'
-    - '"id":"seat-on:c28e57e56d","title":"Turn Site Reliability Engineer on at Operator"'
+    - '"id":"seat-on:c28e57e56d","title":"Turn Site Reliability Engineer on at \"Operator\""'
     - '"id":"seat-ready:c28e57e56d"'
   told: ["call it before you ask anything"]
-  heard: ["Site Reliability Engineer works on Acme Cloud at Operator, which does not hold yet"]
+  heard: ['Site Reliability Engineer works on Acme Cloud at "Operator", which does not hold yet']
   says: [Prepare the connection]
   never_says: ["project ID", "which projects", "which level"]
   proposals: 0

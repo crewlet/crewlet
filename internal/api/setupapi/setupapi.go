@@ -717,15 +717,15 @@ func (s *Service) companyFor(w http.ResponseWriter, r *http.Request, hint string
 			map[string]string{"hint": hint})
 	case configapi.RefuseUnreadable(w, err):
 	case errors.Is(err, coord.ErrUnavailable):
-		log.WarnContext(r.Context(), "setup_company_unavailable", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_company_unavailable", "error", err.Error())
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 			httpjson.Detail{"reason": "the fleet's activation could not be read " +
 				"from the coordination store"})
-	case operator.AnswerCondition(r.Context(), w, log, "setup_company_unavailable", err, nil):
+	case operator.AnswerUnread(r.Context(), w, log, "setup_company_unavailable", err, nil):
 		// Any other condition of the node (a store busy or closed, a request
 		// out of time) is told as one, never as the engine having broken.
 	default:
-		log.ErrorContext(r.Context(), "setup_company_unread", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadFaultLevel(r.Context()), "setup_company_unread", "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 	}
 	return fleetCompany{}, false
@@ -782,7 +782,7 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 	if kind == integration.KindSSH {
 		servers, err := s.sshServers(r.Context(), fc.company, fc.revision)
 		if err != nil {
-			log.WarnContext(r.Context(), "setup_ssh_tests_unavailable", "error", err.Error())
+			log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_ssh_tests_unavailable", "error", err.Error())
 			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 				httpjson.Detail{"reason": "the servers' latest tests could not be read from the coordination store"})
 			return
@@ -900,7 +900,7 @@ func (s *Service) signInCallback() string {
 func (s *Service) lastNamed(ctx context.Context, company *config.Company, kind integration.Kind) seataccess.Options {
 	names, err := s.access.LastNamed(ctx, company, kind)
 	if err != nil {
-		log.WarnContext(ctx, "setup_names_unread", "kind", kind, "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_names_unread", "kind", kind, "error", err.Error())
 	}
 	return names
 }
@@ -1246,7 +1246,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 			fresh = refreshed
 		}
 	} else {
-		log.WarnContext(r.Context(), "setup_state_unread", "kind", kind,
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_state_unread", "kind", kind,
 			"revision", result.RevisionID, "error", afterErr.Error(),
 			"detail", "the write landed; its answer carries the state read before it")
 	}
@@ -1323,11 +1323,16 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// from a `${VAR}` in the document, and both paths end with that block gone
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
-	var plain []string
+	var found []string
 	if req.Force {
 		var named []string
-		named, plain = state.left() // no teardown runs
-		orphaned = append(orphaned, named...)
+		named, found = state.left(s.resolve) // no teardown runs
+		for _, name := range named {
+			// A KEY A TEXT TO RUN CARRIES is on the form and kept for the connection too.
+			if !slices.Contains(orphaned, name) {
+				orphaned = append(orphaned, name)
+			}
+		}
 	}
 
 	// Asked for, not done here: the block carries the credential the teardown
@@ -1384,7 +1389,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	// AFTER THE BLOCK IS GONE, so a disconnect that was refused loses nothing. One
 	// that the store keeps is named with the rest.
-	for _, name := range plain {
+	for _, name := range found {
 		if _, err := s.secrets.Unset(context.WithoutCancel(r.Context()), name); err != nil {
 			log.WarnContext(r.Context(), "setup_disconnect_value_kept", "kind", kind, "name", name, "error", err.Error())
 			orphaned = append(orphaned, name)
@@ -1411,7 +1416,12 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuse maps a write failure onto this surface's answers.
-func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result) {
+//
+// draft is what an access save was to change, none for any other write: a document refused for
+// one setting of it says which, so that the tab marks that control ([draftFault]).
+func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result,
+	draft ...accessChange) {
+
 	var literal *setup.ErrLiteralInConfig
 	var stale *setup.ErrStaleBase
 	var raced *configapi.RacedError
@@ -1486,6 +1496,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 				"produce, so a field that is fine on its own is still refused " +
 				"when it leaves the company invalid"
 		}
+		maps.Copy(fields, draftFault(invalid.Err, draft))
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, fields)
 	case errors.As(err, &patchErr):
 		// validation_error, not invalid_patch: the caller submitted values and

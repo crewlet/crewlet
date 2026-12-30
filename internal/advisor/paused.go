@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The classes of an agent the engine paused for a failure a retry cannot cure
@@ -51,7 +53,7 @@ var pausedFailures = map[string]pausedFailure{
 	"models_refused": {
 		class: ClassModelsCredential, because: "no model accepted the credential",
 		fix: Fix{Kind: FixExternalStep, Setting: "providers.llm",
-			Sentence: "Replace the models' credentials under Settings, Models, then resume each " +
+			Sentence: "Replace the models' credentials under " + words.ModelsPage + ", then resume each " +
 				"paused agent from its page. Changing the models they run on resumes them as well."},
 	},
 }

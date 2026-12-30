@@ -97,13 +97,13 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, setup plan.Setu
 	case len(levels) == 0:
 		return wire.PlanSeat{}, fmt.Errorf("%w: %s has no levels; leave access out", ErrPlanStep, name)
 	}
-	names := make([]string, 0, len(levels))
+	names := make([]words.Said, 0, len(levels))
 	for _, l := range levels {
 		if l.ID == strings.TrimSpace(access) || strings.EqualFold(l.Name, strings.TrimSpace(access)) {
 			bound.Level, bound.LevelName = l.ID, l.Name
 			return bound, nil
 		}
-		names = append(names, l.Name)
+		names = append(names, words.Said(seataccess.SaidName(l.Name)))
 	}
 	return wire.PlanSeat{}, fmt.Errorf("%w: %q is no level at %s; its levels are %s", ErrPlanStep, access,
 		name, words.Or(names))

@@ -68,6 +68,7 @@ import { useViewer } from "~/lib/viewer.ts";
 import { useHumanSeats } from "~/lib/directory.ts";
 import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
 import { INTEGRATION_TOOLS, INTEGRATION_TOOL_NAMES } from "~/contract/integrations.ts";
+import { MODELS_PAGE } from "~/contract/models.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
@@ -2042,7 +2043,7 @@ function ModelSection({
                   ? `Empty runs on the default fleet, ${home.name}.`
                   : unpinned
                     ? `Empty runs on ${unpinned}, the default.`
-                    : "No model provider yet. Add one under Settings, Models."
+                    : `No model provider yet. Add one under ${MODELS_PAGE}.`
             }
             error={withProblems(chainError ?? fleetChainProblem(chain, fleets))}
           >

@@ -148,19 +148,21 @@ const REFUSAL_FIELDS: Record<AccessRefusalField, true> = {
   grants: true,
 };
 
+/** The refusals that can name one seat's control. */
+const PLACED: ReadonlySet<string> = new Set(["access_not_offered", "validation_error"]);
+
 const isRefusalField = (v: unknown): v is AccessRefusalField =>
   typeof v === "string" && Object.hasOwn(REFUSAL_FIELDS, v);
 
 /**
- * Where a refusal belongs: the seat, lane and control an `access_not_offered`
- * refusal names. Null for any other refusal, one naming no control, or an
- * answer the engine did not write ([RestError.unanswered]), which the tab
+ * Where a refusal belongs: the seat, lane and control it names, for a setting
+ * the vendor does not offer (`access_not_offered`) or the document can't hold
+ * (`validation_error`). Null for any other refusal, one naming no control, or
+ * an answer the engine did not write ([RestError.unanswered]), which the tab
  * says in its banner instead.
  */
 export function placedRefusal(err: unknown): PlacedRefusal | null {
-  if (!(err instanceof RestError) || err.unanswered || err.code !== "access_not_offered") {
-    return null;
-  }
+  if (!(err instanceof RestError) || err.unanswered || !PLACED.has(err.code)) return null;
   const { seat, lane, field } = err.body;
   if (typeof seat !== "string" || typeof lane !== "string" || !isRefusalField(field)) return null;
   return { seat, lane, field, words: refusalWords(err) };

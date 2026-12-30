@@ -25,6 +25,9 @@
 //
 // internal/wordsgate holds the whole module to it.
 //
+// The package also names the dashboard's pages that sentences send people to
+// ([IntegrationsPage], [ModelsPage]), for the same readers.
+//
 // # A leaf
 //
 // A LEAF over the standard library, held to it by a test, because its readers

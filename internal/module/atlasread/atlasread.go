@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -93,7 +94,13 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 				failed = append(failed, fmt.Errorf("%s: %w", p.Label, err))
 				left.Detail, left.Optional = "The module's program gave no answer. It is asked again at the next read.", false
 			}
-			log.WarnContext(ctx, "module_atlas_part_unread", "connection", s.of.Name, "part", p.Name, "error", err.Error())
+			level := slog.LevelWarn
+			if left.Optional {
+				// REFUSED AS THE COMPANY LEFT IT: it need not allow the part, and is told
+				// so where the atlas is read, not at every read.
+				level = slog.LevelDebug
+			}
+			log.Log(ctx, level, "module_atlas_part_unread", "connection", s.of.Name, "part", p.Name, "error", err.Error())
 			b.Unread(left)
 			continue
 		}

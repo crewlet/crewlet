@@ -30,8 +30,8 @@ import (
 //go:embed bootpage.html
 var bootHTML string
 
-// bootPages is that page and the policies it is served under: still where it runs nothing, and
-// asking where its script asks this node.
+// bootPages is that page and the policies it is served under: still where its script only loads the
+// page again, and asking where it asks this node.
 type bootPages struct {
 	*template.Template
 	still, asking string
@@ -49,10 +49,11 @@ type bootView struct {
 	Title string
 	Says  []string
 	Node  string
-	// Refresh is how many seconds pass before the browser asks again, where no script does.
+	// Refresh is how many seconds pass before the page is loaded again, where nothing on it asks
+	// this node sooner.
 	Refresh int
 	// At is the page's address as the node was asked for it, and set only where an administrator
-	// can do something there: the page then takes a token, and runs a script.
+	// can do something there: the page then takes a token, and its script asks this node.
 	At string
 	// Gives is what a token gets whoever has one, and Offer the button that sends it.
 	Gives, Offer string

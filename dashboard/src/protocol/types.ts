@@ -619,9 +619,8 @@ export interface Paused {
  * condition for as long as the limit lasts, moved only by what says it began
  * or ended, never by the turns and probes in between.
  *
- * It reaches every reader, so it names no `providers.llm` entry: which are
- * spent and which carries a seat is the company's configuration, an admin's to
- * read on Settings, Models.
+ * It names no `providers.llm` entry: which are spent and which carries a seat is
+ * read on Settings › Models & Fleets.
  */
 export interface ProviderLimit {
   /** Whether the seat waits for the limit (every model refused) rather than
