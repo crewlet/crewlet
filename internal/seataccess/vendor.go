@@ -755,10 +755,13 @@ type Options struct {
 	// them, by entry, for a picker's headings; nil where entries stand alone.
 	ScopeGroups map[string]string `json:"scope_groups,omitempty"`
 
-	// ScopeTyped is the shape an entry a person types must have (a property's
-	// digits), a regular expression Go and the dashboard both read; "" where
-	// any text may be one. The company document holds entries to the same rule.
-	ScopeTyped string `json:"scope_typed,omitempty"`
+	// ScopeTyped is the pattern an entry a person types must match whole (a
+	// property's digits), as a BROWSER reads it and never as Go writes one; ""
+	// where any text may be one or only the save judges it. ScopeFormat is that
+	// rule in words, also where the browser is given no pattern: "an app's
+	// Apple ID, which is digits alone". The company document holds entries to it.
+	ScopeTyped  string `json:"scope_typed,omitempty"`
+	ScopeFormat string `json:"scope_format,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
 	// listed, in a person's words; "" where they were.

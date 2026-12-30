@@ -1367,7 +1367,7 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
 // WHERE A MODULE LISTS NOTHING YET the chooser is still the kit's list: it says
 // why in the engine's words, and an app typed by its ID is chosen by it.
 // Mutation: fall back to the bare checkbox list where no names are read, and
-// the Add by ID field is gone.
+// the field to add one is gone.
 test("with no app listed yet, the first app is added by its ID", async () => {
   const data = storefrontAnswer();
   const option = data.options[0]!;
@@ -1385,7 +1385,7 @@ test("with no app listed yet, the first app is added by its ID", async () => {
     within(dialog).getByText("Acme Storefront lists no app yet: add one by its ID."),
   ).toBeTruthy();
   expect(within(dialog).queryByText(/0 of 0 chosen/)).toBeNull();
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "Add an app by its ID" }), {
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Add an app yourself" }), {
     target: { value: "6763222842" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
@@ -1413,12 +1413,16 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
   expect(within(dialog).getByText("6763222842")).toBeTruthy();
   expect(within(dialog).getByText("1 of 2 chosen")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
-  const add = within(dialog).getByRole("textbox", { name: "Add an app by its ID" });
+  const add = within(dialog).getByRole("textbox", { name: "Add an app yourself" });
+  const form = "It has to be an app's Apple ID, which is digits alone.";
+  expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.change(add, { target: { value: "Trail" } });
   expect(within(dialog).getByRole("button", { name: "Add" }).getAttribute("aria-disabled")).toBe(
     "true",
   );
+  expect(within(dialog).getByText(form)).toBeTruthy();
   fireEvent.change(add, { target: { value: "987654321" } });
+  expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

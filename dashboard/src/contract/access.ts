@@ -168,8 +168,13 @@ export interface AccessOptions {
    * the identifier stored, for a picker's headings. Absent where entries stand alone.
    */
   scope_groups?: Record<string, string>;
-  /** The shape a typed entry must have, a regular expression; absent where any text may be one. */
+  /**
+   * The pattern a typed entry must match whole, written for a browser (`inForm`
+   * reads it); absent where any text may be one or only the save judges it.
+   */
   scope_typed?: string;
+  /** That rule in words, as they go on after "It has to be"; absent where there is none. */
+  scope_format?: string;
   /** Whether `scope` is the company document's list rather than what the connection listed. */
   scope_document?: boolean;
   /** What the connection listed itself, where `scope_document` replaced `scope`. */

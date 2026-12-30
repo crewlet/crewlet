@@ -1199,6 +1199,36 @@ func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON TYPES IS HELD TO A PATTERN THE BROWSER READS, and never to Go's: there `\A` is
+// the letter A, so no entry ever fits and a first agent can be given nothing. One that a browser
+// isn't given is said in words all the same. Mutation: send Pattern.String().
+func TestATypedEntryIsHeldToAPatternTheBrowserReads(t *testing.T) {
+	t.Parallel()
+	const plain = "empty: every project}"
+	for name, c := range map[string]struct{ shape, typed, format string }{
+		"digits":                   {`{pattern: "[0-9]{1,20}", says: "an ID, which is digits alone"}`, "(?:[0-9]){1,20}", "an ID, which is digits alone"},
+		"more ways with each turn": {`{pattern: "[a-z]+(/[a-z]+)+", says: "a whole path"}`, "", "a whole path"},
+		"none":                     {"", "", ""},
+	} {
+		w := newWorks(t)
+		if strings.Count(w.definition, plain) != 1 {
+			t.Fatal("the definition no longer says what an agent reaches")
+		}
+		if c.shape != "" {
+			w.definition = strings.Replace(w.definition, plain, "empty: every project, shape: "+c.shape+"}", 1)
+		}
+		in := w.input(w.company())
+		sess, err := in.Vendor.Open(t.Context(), in.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := seataccess.ReadOptions(t.Context(), in.Vendor, sess, in.Open, "desk")
+		if err != nil || got.ScopeTyped != c.typed || got.ScopeFormat != c.format {
+			t.Errorf("%s: the page is given %q, in words %q (%v), want %q and %q", name, got.ScopeTyped, got.ScopeFormat, err, c.typed, c.format)
+		}
+	}
+}
+
 // A TOOL'S PROGRAM IS TOLD WHAT THE DOCUMENT GIVES ITS AGENT, without a permission whose
 // time is over.
 func TestWhatAnAgentMayIsWhatItHoldsNow(t *testing.T) {
