@@ -191,7 +191,7 @@ type Writer interface {
 	// this surface makes: nobody links an account for somebody else
 	// (ADR-0185, [iamdomain.Writer.SetIssuerLink]).
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
-	InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error)
+	InvalidateAll(ctx context.Context, opID, reason string) (iamdomain.Ended, error)
 	Remove(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
 }
 

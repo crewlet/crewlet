@@ -78,6 +78,10 @@ type State struct {
 	// where nothing here knows ([Plain]). Its text is the engine's own.
 	LastProblem string `json:"last_problem,omitempty"`
 
+	// Unreached says that LastError is the third-party app giving no answer
+	// ([Plain.Unreached]): nothing was refused, and nobody has anything to do.
+	Unreached bool `json:"unreached,omitempty"`
+
 	// TeardownHeldBy is what the last failed teardown pass was held by,
 	// empty where none failed: the third-party app's half, or the company's
 	// own settings refusing the revision that removes the integration
@@ -179,6 +183,18 @@ func (s State) Reported() Report {
 		}
 	}
 	return s.Report
+}
+
+// Label is where the surface stands in the words a person reads: its reported
+// phase's own ([Phase.Label]), but for one whose last pass got no answer from the
+// third-party app. Its phase is a wait like any other, and "Trying again" doesn't
+// say what for.
+func (s State) Label() string {
+	phase := s.Reported().Phase
+	if s.Unreached && phase == PhaseActivating {
+		return labelUnreached
+	}
+	return phase.Label()
 }
 
 // Observed reports whether a pass has ever said anything about this surface.
@@ -508,7 +524,10 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 // failed keeps the fault a pass ended on, with what it comes to where somebody
 // said that, or takes the last one away.
 func (s *State) failed(err error) {
-	s.LastError, s.LastProblem = "", Problem(err)
+	s.LastError, s.LastProblem, s.Unreached = "", Problem(err), false
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		s.Unreached = plain.Unreached
+	}
 	if err != nil {
 		s.LastError = truncateError(err.Error())
 	}

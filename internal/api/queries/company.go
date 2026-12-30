@@ -633,7 +633,7 @@ func reconcileRow(state integration.State) map[string]any {
 		// client. A screen that mapped six phase values to five labels
 		// would be a second place that has to know what they mean, and it
 		// could not label a phase a newer node wrote at all.
-		"phase_label": report.Phase.Label(),
+		"phase_label": state.Label(),
 		"actor":       string(report.Actor),
 		"detail":      report.Detail,
 		"action_url":  report.ActionURL,
@@ -645,6 +645,9 @@ func reconcileRow(state integration.State) map[string]any {
 		"attempts":      state.Attempts,
 		"last_error":    state.LastError,
 		"last_problem":  state.LastProblem,
+		// THE APP GAVE NO ANSWER, as a value: a screen that read it out of the
+		// fault's words would lose it with the next wording.
+		"unreached": state.Unreached,
 		// WHAT A FAILED DISCONNECT WAS HELD BY (`vendor` or `settings`), ""
 		// where none failed, so a screen names the real cause.
 		"teardown_held_by": string(state.TeardownHeldBy),

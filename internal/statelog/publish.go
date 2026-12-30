@@ -1846,6 +1846,13 @@ func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) er
 	return nil
 }
 
+// Written is the record at `at` as the log holds it, found false where it holds none any more: what a
+// [Result.Collapsed] one says, which these rows may not hold yet.
+func (p *Publisher) Written(ctx context.Context, at Position) (body []byte, found bool, err error) {
+	_, body, _, found, err = p.records.At(ctx, at.Seq)
+	return body, found, err
+}
+
 // Reached is how far this node's rows reach at least, for [Publisher.Covers].
 func (p *Publisher) Reached() Position { return p.waiter.Reached() }
 

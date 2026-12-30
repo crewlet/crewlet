@@ -1090,6 +1090,13 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		}
 	}
 
+	// WHO SAVES AN AGENT'S OWN FORM TURNS IT ON THERE, below, as a save of its access does.
+	// The company's own stays open: a teardown may wait for the very value it changes.
+	if req.Seat != "" && !s.accessStays(w, r, AccessQuery{Kind: kind, Company: fc.company, Roster: fc.roster,
+		Revision: fc.revision}) {
+		return
+	}
+
 	values := map[string]string{}
 	for field, value := range req.Values {
 		values[field] = value
@@ -1238,13 +1245,10 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// Nor is one queued, or forced, that the document will refuse: a product
 	// works only with the connection to its module that it rests on.
 	if resting := company.RestOn(string(kind)); len(resting) > 0 {
-		names := make([]string, len(resting))
-		for i, name := range resting {
-			names[i] = seataccess.KindNameIn(company, integration.Kind(name))
-		}
+		names := words.And(seataccess.KindNamesIn(company, resting))
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
-			"hint":   "disconnect " + words.And(resting) + " first",
+			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + names,
+			"hint":   "disconnect " + names + " first",
 		})
 		return
 	}

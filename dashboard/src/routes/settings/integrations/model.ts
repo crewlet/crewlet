@@ -103,13 +103,14 @@ export const STORIES: Record<string, ToolStory> = {
 };
 
 /** Where a tool stands, in the few words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "leaving" | "ready";
+export type Bucket = "available" | "attention" | "working" | "leaving" | "away" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
   leaving: { label: "Disconnecting", tone: "info" },
+  away: { label: "Can't be reached", tone: "info" },
   ready: { label: "Connected", tone: "success" },
 };
 
@@ -529,6 +530,10 @@ function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucke
   );
   if (leaving) return "leaving";
   if (issues.some((i) => i.owner === "you")) return "attention";
+  // NOTHING IS BEING SET UP while the app gives no answer: Crewlet asks again.
+  if (present.some(({ row }) => row.reconcile?.unreached)) return "away";
+  // WITH NO ISSUE this is the engine saying that a person has to act and not for what: it
+  // still asks for one, and the sidebar counts it.
   if (state.busy || state.tone === "warning")
     return issues.length > 0 || state.busy ? "working" : "attention";
   return "ready";

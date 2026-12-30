@@ -34,7 +34,7 @@ func applyIdentityRecord(t *testing.T, e *Engine) {
 	if err != nil {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
-	if err := e.WaitReached(t.Context(), written.Position); err != nil {
+	if err := e.WaitReached(t.Context(), written.Result.Position); err != nil {
 		t.Fatalf("apply the identity record: %v", err)
 	}
 }
