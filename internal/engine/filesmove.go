@@ -262,8 +262,7 @@ func filesToldBy(given config.FleetSettings) (*coord.ObjectBackend, error) {
 // stands is how far the files are by at, of a fleet whose settings are at version of, was being what the record says of it.
 func (f *filesMoveDuty) stands(of uint64, was coord.FilesMove, at move.Progress) coord.FilesMove {
 	is := coord.FilesMove{Of: of, Record: at.Record.Version, Done: at.Step == move.Step{}, GoesBy: at.GoesBy,
-		Waits: coord.FitText(at.Waits, coord.MaxFilesMoveWaitsBytes), Pass: was.Pass, Node: f.node, At: f.now(), Extra: was.Extra,
-		Version: was.Version}
+		Waits: filesWait(at), Pass: was.Pass, Node: f.node, At: f.now(), Extra: was.Extra, Version: was.Version}
 	if at.Report != nil {
 		is.Pass = &coord.FilesPass{Record: at.Record.Version, Held: filesAmount(at.Report.Held), Copied: filesAmount(at.Report.Copied),
 			Damaged: filesFound(at.Report.Damaged), Failed: filesFound(at.Report.Failed), Lost: filesFound(at.Report.Lost), Ended: at.Ended}
@@ -428,7 +427,7 @@ func (r filesRows) Named(ctx context.Context, among []objstore.Key, current bool
 }
 
 // Lacking is [collect.References.Lacking], and what this node can't read of what may name a file.
-func (r filesRows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (unread string, err error) {
+func (r filesRows) Lacking(ctx context.Context, in objstore.Backend, found func(ref objstore.Reference, open bool) error) (unread string, err error) {
 	if unread, err = r.unseen(ctx); err != nil {
 		return "", err
 	}

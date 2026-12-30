@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -52,6 +54,8 @@ type clubVendor struct {
 	lasts                int
 	fixed, refuses, away bool
 	grants               string
+	// revoking is what happens, once, while it is asked to end a sign-in.
+	revoking func()
 }
 
 func newClubVendor(t *testing.T) *clubVendor {
@@ -60,6 +64,13 @@ func newClubVendor(t *testing.T) *clubVendor {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oauth/token", v.token)
 	mux.HandleFunc("/oauth/revoke", func(_ http.ResponseWriter, r *http.Request) {
+		v.mu.Lock()
+		meanwhile := v.revoking
+		v.revoking = nil
+		v.mu.Unlock()
+		if meanwhile != nil {
+			meanwhile()
+		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		if _, secret, _ := r.BasicAuth(); secret == "sh-1" {
@@ -567,6 +578,92 @@ func TestAModulesSignOutLeavesTheOthersAtTheApp(t *testing.T) {
 	}
 	if _, _, revoked := v.now(); !slices.Equal(revoked, []string{"refresh_token"}) {
 		t.Errorf("the club was asked to end %q", revoked)
+	}
+}
+
+// A SIGN-OUT ENDS THE SIGN-IN THAT WAS THERE WHEN IT BEGAN, whatever happens while the app is
+// asked: one that a person makes meanwhile stands, one that was only renewed goes all the same,
+// and one under way does not land.
+//
+// Mutation: delete by name, and the new one goes; at the version first read, and the renewed stays.
+func TestASignOutEndsTheSignInItBeganWith(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		meanwhile func(t *testing.T, v *clubVendor, a, b *Engine, clock *pairClock)
+		stands    bool
+	}{
+		"somebody signs in again": {func(t *testing.T, v *clubVendor, a, b *Engine, _ *pairClock) { clubSignIn(t, v, a, b, "club") }, true},
+		"it is renewed": {func(t *testing.T, _ *clubVendor, _, b *Engine, clock *pairClock) {
+			clock.advance(2 * time.Hour)
+			if err := clubAsks(t, b, "club"); err != nil {
+				t.Errorf("the renewal: %v", err)
+			}
+		}, false},
+		"one under way": {func(t *testing.T, _ *clubVendor, a, _ *Engine, _ *pairClock) {
+			if _, found, err := a.backends.Fleet.OAuthSignIn(t.Context(), coord.IntegrationGrantFamily, "club"); found || err != nil {
+				t.Errorf("the sign-in under way is still there while the app is asked: %t, %v", found, err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := newClubVendor(t)
+			a, b, clock := clubNodes(t, v)
+			clubSignIn(t, v, a, b, "club")
+			first, _, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.StartIntegrationSignIn(t.Context(), "club", signingJane); err != nil {
+				t.Fatal(err)
+			}
+			v.set(func(v *clubVendor) { v.revoking = func() { tc.meanwhile(t, v, a, b, clock) } })
+			if out, err := a.SignOutIntegration(t.Context(), "club", signingJane); err != nil || out.Revocation != RevokedAtVendor {
+				t.Fatalf("the sign-out is %+v, %v", out, err)
+			}
+			estate, err := a.fleetReady()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, sealed, err := estate.Held(t.Context(), grantRow(coord.IntegrationGrantFamily, "club"))
+			if err != nil || sealed != tc.stands {
+				t.Errorf("a sealed grant is there: %t (%v), want %t", sealed, err, tc.stands)
+			}
+			record, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
+			if err != nil || found != tc.stands || found && record.Grant == first.Grant {
+				t.Errorf("the record is there: %t, of the old grant: %t (%v)", found, record.Grant == first.Grant, err)
+			}
+			if signedIn, err := a.IntegrationSignedIn(t.Context(), "club"); err != nil || signedIn != tc.stands {
+				t.Errorf("somebody is signed in: %t (%v), want %t", signedIn, err, tc.stands)
+			}
+		})
+	}
+}
+
+// ONE THAT A RENEWAL MOVED ON BETWEEN THE READ AND THE DELETE IS READ AGAIN, so none is left; one
+// that another sign-in replaced there is not touched.
+//
+// Mutation: try once, and what was renewed just then stays.
+func TestAnEndedSignInIsDeletedHoweverOftenItMoves(t *testing.T) {
+	t.Parallel()
+	old, next := uuid.New(), uuid.New()
+	for name, tc := range map[string]struct {
+		later uuid.UUID // whose it is once it moved
+		gone  bool
+	}{"renewed": {old, true}, "replaced": {next, false}} {
+		grant, version, gone := old, uint64(1), false
+		err := deleteEnded(old, func() (uuid.UUID, uint64, bool, error) {
+			return grant, version, !gone, nil
+		}, func(at uint64) (bool, error) {
+			if version == 1 {
+				grant, version = tc.later, 2
+			}
+			gone = gone || at == version
+			return at == version, nil
+		})
+		if err != nil || gone != tc.gone {
+			t.Errorf("%s: gone %t (%v), want %t", name, gone, err, tc.gone)
+		}
 	}
 }
 

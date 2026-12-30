@@ -187,6 +187,8 @@ type FilesSaid struct {
 	In   string   `json:"in"`
 	Also []string `json:"also"`
 	Next string   `json:"next"`
+	// GivenUp is each of Also that somebody gave up, whose files nothing waits for.
+	GivenUp []string `json:"given_up"`
 	// Count is how many there are and what they take, as a node last counted them, null before the first time.
 	Count *FilesCounted `json:"count"`
 	// Met is whether each of them is where it is to be. Until then Since is when they last came any nearer, Waits what they don't go on
@@ -281,12 +283,15 @@ func (s *FleetSettings) files(ctx context.Context) (out filesRead, err error) {
 
 // said is that for whoever reads it, of a fleet that set, and given by it, says where they are to be.
 func (f filesRead) said(set coord.FleetSettings, given config.FleetSettings) FilesSaid {
-	out := FilesSaid{Also: []string{}, Met: f.move.Done, Waits: f.move.Waits, GoesBy: f.move.GoesBy, Since: instantOrNil(f.move.Since)}
+	out := FilesSaid{Also: []string{}, GivenUp: []string{}, Met: f.move.Done, Waits: f.move.Waits, GoesBy: f.move.GoesBy, Since: instantOrNil(f.move.Since)}
 	if f.found {
 		out.In = storeNamed(f.record.In)
 	}
 	for _, b := range f.record.Also {
 		out.Also = append(out.Also, storeNamed(b))
+		if b.GivenUp {
+			out.GivenUp = append(out.GivenUp, storeNamed(b))
+		}
 	}
 	if f.record.Next != nil {
 		out.Next = storeNamed(*f.record.Next)

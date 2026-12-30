@@ -35,6 +35,8 @@ import (
 type FleetSettingsControl interface {
 	Said(ctx context.Context) (engine.FleetSettingsSaid, error)
 	Change(ctx context.Context, c engine.FleetSettingsChange) (engine.FleetSettingsChanged, error)
+	// GiveUp gives up an object store that the company's files are on their way out of. See objectsgiveup.go.
+	GiveUp(ctx context.Context, store string, check bool) (engine.StoreGivenUp, error)
 }
 
 // FleetSettings is GET /fleet/settings' answer: the settings there are.

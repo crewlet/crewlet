@@ -9,6 +9,7 @@
 import type { FilesSaid } from "~/contract/nodeSettings.ts";
 import type { FleetSettingStanding } from "~/lib/fleetSettings.ts";
 import { plural } from "~/lib/format.ts";
+import { andList } from "~/lib/words.ts";
 
 /** The first of those settings, by which a link names them all. */
 export const FILES_AT = "store.objects.backend";
@@ -37,17 +38,24 @@ export function backendSummary(backend: string): string {
   return backend;
 }
 
+/** The store as a sentence names it. */
+function called(backend: string): string {
+  return backend === BROKER ? "the fleet’s own store" : backendSummary(backend);
+}
+
 /** How they stand: the store that new ones go into, and beside it what there is to say of the others. */
 export function filesStanding(files: FilesSaid | null): FleetSettingStanding {
   if (!files?.in) return { value: "Not known yet", far: "", stuck: false };
-  const { count, goes_by, next, pass, waits } = files;
+  const { count, given_up, goes_by, next, pass, waits } = files;
   const lost = pass?.lost.count ?? 0;
   let far = "";
   if (next !== "") {
-    const to = next === BROKER ? "the fleet’s own store" : backendSummary(next);
-    far = `to go to ${to} once every node can use it`;
+    far = `to go to ${called(next)} once every node can use it`;
   } else if (files.also.length > 0) {
     far = "the older files are copied there";
+    if (given_up.length > 0) {
+      far += ` but for what ${andList(given_up.map(called))} doesn’t give back`;
+    }
     if (pass && count) {
       // A WALK BEGINS ANEW once no node puts anything elsewhere, so this says how far that is and
       // never how many have come.
