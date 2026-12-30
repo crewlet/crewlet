@@ -247,6 +247,7 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 		"it lacked one when it had answered":    {happens: []func(m *mender){differ, level(1, 0, 1999, 2000), alike, soon}, kept: true},
 		"it lacks more than it begins later by": {happens: []func(m *mender){differ, level(2, 1, 2000, 2000), alike, soon}, kept: true},
 		"one lacked what was just read":         {happens: []func(m *mender){differ, read, read, alike, soon}, kept: true, unlessMailbox: true},
+		"it lacked that at one of two counts":   {happens: []func(m *mender){differ, level(1, 1, 2000, 2001), level(1, 1, 1999, 2000), alike, soon}, kept: true, unlessMailbox: true},
 		"it lacks the first one still":          {happens: []func(m *mender){differ, read, read, read, alike, soon}, kept: true},
 		"they differ again":                     {happens: []func(m *mender){differ, alike, differ, looksOn(time.Minute)}, kept: true},
 		"nothing tells":                         {happens: []func(m *mender){differ, looksOn(closeFor + closeGap + time.Second)}, kept: true},

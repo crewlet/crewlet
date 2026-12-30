@@ -133,9 +133,10 @@ func inside(t *testing.T, dir string) []string {
 }
 
 // THE SET IS RENEWED ONLY WHILE EVERY COPY IS THERE AND COUNTS AS WHOLE: made of anything less it would be a short copy's
-// blocks that take the last whole one's place.
+// blocks that take the last whole one's place. So does one that its broker no longer writes, however full: it takes nothing until that
+// member starts again.
 //
-// Mutation: renew it by this member's own copy; by the counts of now alone; or without a member that is away.
+// Mutation: renew it by this member's own copy; by the counts of now alone; without a member that is away; or whether or not it is written.
 func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 	t.Parallel()
 	next := noon.Add(lookEvery)
@@ -164,6 +165,16 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 		}},
 		"one that was away, not seen whole since": {change: func(r *record, _ map[string]streamCopy, _ func(func(string, *report))) {
 			r.cut[pair{"S", idOf("c")}] = cut{}
+		}},
+		"one no longer written, as full as the others": {change: func(_ *record, _ map[string]streamCopy, others func(func(string, *report))) {
+			others(func(member string, said *report) {
+				if member == "c" {
+					said.copies = copies(stopped(said.copies["S"]), false)
+				}
+			})
+		}},
+		"this one no longer written": {change: func(_ *record, own map[string]streamCopy, _ func(func(string, *report))) {
+			own["S"] = stopped(own["S"])
 		}},
 		"this one after a crash, not proven yet": {change: func(r *record, _ map[string]streamCopy, _ func(func(string, *report))) {
 			r.runs[r.self] = run{crashed: true}
