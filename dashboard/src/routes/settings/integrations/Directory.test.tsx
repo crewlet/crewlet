@@ -1082,8 +1082,37 @@ test.each([
   const form = await screen.findByRole("form", { name: "Acme Ads settings" });
   expect(location.hash).toBe("#/company/integrations/acme_ads?edit=signin");
   const button = within(form).getByRole("button", { name: "Sign in again" });
-  expect(button.closest("details")?.open).toBe(true);
+  // The sign-in alone has no fold.
+  expect(button.closest("details")?.open ?? viewer !== ADMIN).toBe(true);
   expect(document.activeElement).toBe(button);
+});
+
+// THE SIGN-IN ALONE where others write the document: everything else on the form would change
+// it, and an app where nobody signs in opens nothing for it.
+// Mutation: draw the whole form, or keep its Save.
+test("a managed document's sign-in form holds the sign-in alone", async () => {
+  const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
+  const held = tool("acme_ads", true);
+  const consent = {
+    field: "session",
+    label: "Sign in with Acme",
+    kind: "consent",
+    config_path: "",
+    required: false,
+    present: true,
+    resolved: true,
+  };
+  const body = { ...listing, tools: [{ ...held, requirements: [...held.requirements, consent] }] };
+  location.hash = "#/company/integrations/acme_ads?edit=signin";
+  mount(managed, ROUTED, BUILT_IN, { status: 200, body });
+  const form = await screen.findByRole("form", { name: "Acme Ads settings" });
+  expect(within(form).getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  expect(within(form).queryByLabelText(/Admin token/)).toBeNull();
+  expect(within(form).queryByRole("button", { name: "Save" })).toBeNull();
+  cleanup();
+  mount(managed, ROUTED);
+  await screen.findByRole("tab", { name: /Agents/ });
+  expect(screen.queryByRole("form")).toBeNull();
 });
 
 // WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own

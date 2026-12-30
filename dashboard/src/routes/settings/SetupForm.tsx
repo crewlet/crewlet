@@ -533,6 +533,7 @@ export function SetupForm({
   rotate,
   rotateAt,
   atSignIn = false,
+  signInOnly = false,
   to,
   onClose,
   onDone,
@@ -570,6 +571,11 @@ export function SetupForm({
   rotateAt?: string | undefined;
   /** Set when the form was opened to sign in: its row is brought in view, and its button focused. */
   atSignIn?: boolean;
+  /**
+   * The company's document is written elsewhere, so the sign-in is all there is to do here: it
+   * changes nothing in the document, and everything else on the form would.
+   */
+  signInOnly?: boolean;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -625,10 +631,11 @@ export function SetupForm({
         section.seat === undefined
           ? section.tool.requirements
           : ((section.tool.seats ?? []).find((s) => s.handle === section.seat)?.requirements ?? []);
-      out.set(sectionKey(section), fieldsFor(reqs));
+      const asked = signInOnly ? reqs.filter((r) => r.kind === "consent") : reqs;
+      out.set(sectionKey(section), fieldsFor(asked));
     }
     return out;
-  }, [sections]);
+  }, [sections, signInOnly]);
 
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
@@ -1540,19 +1547,21 @@ export function SetupForm({
             onClick={onClose}
             disabledReason={busy ? waiting.reason : undefined}
           >
-            Cancel
+            {signInOnly ? "Close" : "Cancel"}
           </Button>
-          <Button variant="primary" type="submit" disabled={busy}>
-            {busy
-              ? connecting && !alone
-                ? "Connecting"
-                : "Saving"
-              : connecting
-                ? alone
-                  ? "Save and turn on"
-                  : "Connect"
-                : "Save"}
-          </Button>
+          {!signInOnly && (
+            <Button variant="primary" type="submit" disabled={busy}>
+              {busy
+                ? connecting && !alone
+                  ? "Connecting"
+                  : "Saving"
+                : connecting
+                  ? alone
+                    ? "Save and turn on"
+                    : "Connect"
+                  : "Save"}
+            </Button>
+          )}
         </div>
       </div>
     </form>
