@@ -296,7 +296,17 @@ func (c *Connection) signedIn(ctx context.Context, p Pass) (found []integration.
 const signInMayNot = "Sign-in may not do this"
 
 func (c *Connection) signInFinding(kind integration.FindingKind, title, detail, remedy string) integration.Finding {
-	return integration.Finding{Kind: kind, Subject: c.subject(""), Title: title, Detail: detail, Remedy: remedy}
+	return integration.Finding{Kind: kind, Subject: c.signInSubject(), Title: title, Detail: detail, Remedy: remedy}
+}
+
+// signInSubject is what a finding about the company's sign-in is about: the row of the
+// connection's form that has the button, so that a page leads there. A secret that somebody
+// pastes is named by its setting, and a sign-in told as one would ask for a key.
+func (c *Connection) signInSubject() string {
+	if k := c.Module.SignIn(); k != nil {
+		return c.path(k.Name)
+	}
+	return c.subject("")
 }
 
 // over is that nothing goes out any more with whoever signed in, which ended at ends where
