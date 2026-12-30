@@ -647,6 +647,8 @@ var harnessMemory = map[string]memoryStore{
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
 		Announces:      claudeAutoMemoryStored,
 		SavedAsItWorks: true,
+		SkillName:      claudeSkillName,
+		Reserved:       claudeReserved,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},
@@ -655,10 +657,10 @@ var harnessMemory = map[string]memoryStore{
 			"of its `MEMORY.md` line. Any other note leaves both out and holds everywhere. Each launch sorts " +
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
-			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `agents/`, " +
-			"`commands/`, `output-styles/`, `workflows/` and text files of any other name, to 1 MiB each. Not " +
-			"`settings.json`, `skills/` or `plugins/`, a file with a secret in it, or what a program fetched there, " +
-			"such as `node_modules`.",
+			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one " +
+			"linked there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/` and text files of " +
+			"any other name, to 1 MiB each. Not `settings.json` or `plugins/`, a secret, whose file may go with it, " +
+			"or what a program fetched there, such as `node_modules`.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -671,11 +673,13 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters, a write past 160 lines or " +
 			"20,000 answered with a call to drop entries (measured, 2.1.357); topic files on demand; " +
 			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory); of " +
-			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, subagents, commands, " +
-			"output styles and workflows (measured, 2.1.358, a home holding those files alone)",
+			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, skills, subagents, " +
+			"commands, output styles and workflows (measured, 2.1.358, a home holding those files alone)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "the folder: what Claude Code's own cloud runner seeds a session with of a host's ~/.claude, and what " +
-			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). The memories: " +
+			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Its skills: each directory of " +
+			"skills/ with a SKILL.md, or link to one, goes by its own name, whatever its header says, and one named " +
+			"as a plugin's skill hides that (measured, 2.1.358). The memories: " +
 			"read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
 			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
 			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +
@@ -1245,10 +1249,19 @@ func IsMemoryIndex(runner, path string) bool {
 	return harnessMemory[runner].formatOf(path) == executorkeep.ClaudeMemoryIndex.Name()
 }
 
-// inScope reports whether a stored file under Root lies in one of row's
-// scopes, carried or not.
-func (row memoryStore) inScope(rel string) bool {
-	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.holds(rel) })
+// inScope is the scope of row's a stored file under Root lies in, carried or not, and false
+// for one in none. WHAT A FOLDER'S HARNESS KEEPS THERE FOR ITSELF is in none, the folder
+// around that one's included.
+func (row memoryStore) inScope(rel string) (memoryScope, bool) {
+	for _, s := range row.Scopes {
+		if s.holds(rel) {
+			return s, true
+		}
+		if s.Folder != nil && within(rel, s.stored()) {
+			break
+		}
+	}
+	return memoryScope{}, false
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one
@@ -1257,12 +1270,8 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
 		return memoryScope{}, false
 	}
-	for _, s := range row.Scopes {
-		if s.holds(rel) {
-			return s, !s.inTree(rel)
-		}
-	}
-	return memoryScope{}, false
+	s, in := row.inScope(rel)
+	return s, in && !s.inTree(rel)
 }
 
 // scopeOfHome is [memoryStore.scopeOf] of rel, a path under the box's home.

@@ -40,6 +40,10 @@ type memoryFolder struct {
 	// where every other is of the scope's.
 	Instructions []string
 
+	// Links is a folder of skills whose harness reads a link there as the directory it leads
+	// to, so a take reads one a run made alike ([memoryStore.linkedSkills]).
+	Links bool
+
 	// apart are, of a folder around others, the directories under the row's root this box's
 	// launches kept those in, beside those the listing at hand is told of
 	// ([memoryStore.apartFrom]).

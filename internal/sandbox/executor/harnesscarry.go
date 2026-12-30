@@ -745,6 +745,10 @@ type memoryListScope struct {
 	// skills is a scope runs' own skills may stand in ([heldSkillsShell]).
 	skills bool
 
+	// links are, of a take's listing, the links in dir read as the directories they lead
+	// to, each file by its path below the link ([memoryStore.linkedSkills]).
+	links []string
+
 	// walk is find's words for a harness's folder ([memoryStore.walk]).
 	walk string
 
@@ -866,7 +870,8 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 			passing, passed = `set --; `+eachCopied(s.dir, `set -- "$@" -path `+q(s.dir)+`/"$(printf '%s\n' "${skc##*/}" | `+
 				`sed 's/[][*?\\]/\\&/g')" -prune -o; `), ` "$@"`
 		}
-		list := `if [ -d ` + q(s.dir) + ` ]; then ` + passing + files(s.dir, `"$each"`) + find(s) + q(s.dir) + passed + s.walk + ` ! -type d` +
+		list := `if [ -d ` + q(s.dir) + ` ]; then ` + passing + files(s.dir, `"$each"`) + find(s) +
+			shellQuoteAll(slices.Concat([]string{s.dir}, s.links)) + passed + s.walk + ` ! -type d` +
 			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: what stands there is
@@ -1074,15 +1079,22 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 }
 
 // listTaken is [listMemory] as a take lists: each scope's own link entered,
-// so a memory directory the run moved behind one is read, never missing. Nothing
+// so a memory directory the run moved behind one is read, never missing, and each
+// of skills, the skills a run linked in, as the directory its link leads to. Nothing
 // is listed of a scope of outside, the keys beside its own among it: they are
 // other people's directories, whose names are not the seat's to read.
 func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	places map[string]string, passed, outside map[string]bool) (memoryRead, error) {
+	places map[string]string, skills []string, passed, outside map[string]bool) (memoryRead, error) {
 	scopes := slices.DeleteFunc(memoryListScopes(paths, row, places, passed),
 		func(s memoryListScope) bool { return outside[s.stored] })
 	for i := range scopes {
-		scopes[i].above, scopes[i].enter = true, true
+		s := &scopes[i]
+		s.above, s.enter = true, true
+		for _, link := range skills {
+			if path.Dir(link) == s.stored {
+				s.links = append(s.links, path.Join(s.dir, path.Base(link)))
+			}
+		}
 	}
 	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 }
@@ -1127,9 +1139,12 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		}
 	}
 	// A KEYED SCOPE IS WHOLE where what lies beside it is too.
-	beside := map[string]bool{}
+	beside, entered := map[string]bool{}, map[string]bool{}
 	for _, s := range scopes {
 		beside[s.stored] = s.parent != ""
+		for _, link := range s.links {
+			entered[link] = true
+		}
 	}
 	r := newListingReader(body)
 	for {
@@ -1158,12 +1173,15 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			read.hidden = append(read.hidden, rec.name)
 			continue
 		}
+		if rec.kind == 'L' && entered[rel] {
+			continue // told by the files behind it
+		}
 		rel = row.toStored(rel, places)
 		if inHeld(read.copied, rel) {
 			continue
 		}
 		if _, in := row.scopeOf(paths, rel); !in {
-			if row.inScope(rel) && !slices.ContainsFunc(strings.Split(rel, "/"), skillRecord) {
+			if _, in = row.inScope(rel); in && !slices.ContainsFunc(strings.Split(rel, "/"), skillRecord) {
 				read.never = append(read.never, rel)
 			}
 			continue
@@ -2946,7 +2964,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err = row.passLinkedAway(ctx, box, paths, places, skipped, &take.LeftOut); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
-	read, err := listTaken(ctx, box, paths, row, places, skipped, outside)
+	linked, err := row.linkedSkills(ctx, box, paths, places, skipped, func(p string) bool {
+		_, setups := setup.Files[row.homeRel(paths, p)]
+		return setups || rec.delivers(p) || installedIn(rec.Installed, p)
+	})
+	if err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	read, err := listTaken(ctx, box, paths, row, places, linked.read, skipped, outside)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
@@ -3208,7 +3233,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	for _, p := range read.unread {
 		if !others(p) {
-			leave(p, executorkeep.LeftBadPath)
+			leave(p, cmp.Or(linked.refused[p], executorkeep.LeftBadPath))
 		}
 	}
 	seats := func(p string) bool {
@@ -3216,15 +3241,16 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p]
 	}
 	// The trees the launch found standing are the setup's, whatever is in them now.
-	for _, never := range [][]string{row.neverInEntries(paths, read, seats),
-		slices.DeleteFunc(row.trees(paths, read), rec.delivers)} {
-		for i, p := range never {
-			if i == memoryNeverNamedMax {
-				take.LeftOut.Count(len(never) - i)
-				break
-			}
-			name(p, executorkeep.LeftNeverCarried)
+	never := slices.Concat(row.neverInEntries(paths, read, seats),
+		slices.DeleteFunc(row.trees(paths, read), rec.delivers))
+	slices.Sort(never)
+	never = slices.Compact(never) // a tree in a skill is in both
+	for i, p := range never {
+		if i == memoryNeverNamedMax {
+			take.LeftOut.Count(len(never) - i)
+			break
 		}
+		name(p, executorkeep.LeftNeverCarried)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
 		if !gone(p) {

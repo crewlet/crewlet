@@ -586,7 +586,8 @@ const (
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
-	// One a run made a link into a checkout, or around one, is not taken.
+	// One a run made a link into a checkout, or around one, is not taken, nor is
+	// a skill a run linked from the checkout of one of its repositories.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
 	// LeftNeverCarried is a path inside what the take carries (a skill's directory,
@@ -612,20 +613,22 @@ const (
 	// stands where it was, or one of those hides it from above. At a launch it
 	// is neither restored nor taken. At a take the files the listing did reach
 	// are taken, none of a directory past its share behind a link, and no file
-	// is read as deleted.
+	// is read as deleted. Of skills a run linked in, those past as many as a
+	// take reads through.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
 	// the box's home: a mount or a place they chose, maybe shared with more
 	// than the seat, which the seat's set, kept by paths under the home, does
 	// not name. It is neither restored nor taken, and the stored copy stands.
+	// Or a skill a run linked from there, whose files are not taken.
 	LeftOutsideHome LeftOutReason = "outside_home"
 
 	// LeftHoldsHarnessFiles is a memory directory a person's setting, or a
 	// link a run left in its place, put at or around the harness's other files
 	// (the home, its configuration directory, its sessions, credentials or
 	// settings, or another scope the seat carries): carrying it would carry
-	// them, so it is neither restored nor taken.
+	// them, so it is neither restored nor taken. Or a skill that is a link there.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
