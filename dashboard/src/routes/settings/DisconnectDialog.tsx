@@ -14,8 +14,11 @@
  * Disconnecting and clears when the loop finishes.
  *
  * WHAT HOLDS ONE THAT DOES NOT FINISH IS SAID, because the two causes have
- * different ways out. A third-party app that will not let go is forced past
- * ("Disconnect anyway"). A revision the company's settings refuse is not the
+ * different ways out. A third-party app that will not let go is forced past,
+ * which is ANOTHER QUESTION in the place of the first: nothing is taken away
+ * at the app any more, so it says what stays there and what a person does with
+ * it, and its one button is "Disconnect anyway". "Try again" asks the first way
+ * once more. A revision the company's settings refuse is not the
  * vendor's doing, and forcing writes the same revision, so the dialog names
  * the settings (each path a chip), says where they are changed, and offers
  * Disconnect again: telling a person the vendor was in the way sent them to
@@ -139,6 +142,19 @@ function unconfirmedWords(err: unknown): string | null {
   return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
 }
 
+/**
+ * The accounts that stay at the app once nobody takes them away there, and what a person does
+ * about them. ALL OF THEM, since nothing in Crewlet lists them afterwards. `who` is undefined
+ * where they could not be read.
+ */
+function accountsLeft(name: string, who: readonly string[] | undefined): string {
+  if (!who)
+    return `An account that Crewlet made for an agent stays at ${name} and may still be on. Delete it there.`;
+  return who.length === 1
+    ? `The account Crewlet made for ${who[0]} stays at ${name} and may still be on. Delete it there.`
+    : `The accounts Crewlet made for ${andList(who)} stay at ${name} and may still be on. Delete each there.`;
+}
+
 /** The agents the same steps are for: all of up to three, else two and how many more. */
 function agentsNamed(who: readonly string[]): string {
   if (who.length === 1) return who[0]!;
@@ -150,6 +166,7 @@ export function DisconnectDialog({
   kinds,
   stuck,
   stuckOn,
+  removing = false,
   keys = false,
   jobs: jobsRead = [],
   module,
@@ -180,6 +197,8 @@ export function DisconnectDialog({
   stuck?: string;
   /** What holds [stuck]: the third-party app, or the company's settings. */
   stuckOn?: "vendor" | "settings";
+  /** The disconnect already asked for also removes the accounts, which asking again keeps to. */
+  removing?: boolean;
   /** A person entered a key or a token here, which the disconnect leaves under Secrets. */
   keys?: boolean;
   /**
@@ -190,12 +209,13 @@ export function DisconnectDialog({
   jobs?: readonly JobHeld[] | "reading";
   /**
    * A connection to an installed module. `address` is whether a person gave the
-   * app the address its events arrive at, and `agents` whose the accounts are
+   * app the address its events arrive at, `events` whether it sends any, however
+   * it came by the address, and `agents` whose the accounts are
    * that its agents have there: a person `gave` each what it signs in with, and
    * the account outlives the connection, or the module's program `made` them,
    * and `accounts` is what becomes of those, once the engine has said it.
    */
-  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  module?: { address: boolean; events?: boolean; agents?: "gave" | "made" | undefined } | undefined;
   accounts?: AccountsThere | "reading" | undefined;
   /** How many servers SSH lists, once read. */
   servers?: number | undefined;
@@ -213,16 +233,18 @@ export function DisconnectDialog({
   const jobs = jobsRead === "reading" ? [] : jobsRead;
   const accounts = accountsRead === "reading" ? { made: true, off: undefined } : accountsRead;
   const reading = !waitedLong && (jobsRead === "reading" || accountsRead === "reading");
-  const [removeSeats, setRemoveSeats] = useState(false);
+  const [removeSeats, setRemoveSeats] = useState(removing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(stuck ?? null);
   // WHETHER THE SETTINGS HOLD IT: the loop's word for a stuck disconnect, or a
   // request the config refused (`validation_error`), which forcing would only
   // be refused again for.
   const [bySettings, setBySettings] = useState(stuckOn === "settings");
-  // WHETHER FORCING WOULD BE REFUSED TOO: something else has to be done first
-  // (`conflict`), as moving the company's chat to another app.
-  const [first, setFirst] = useState(false);
+  // WHICH QUESTION IS ASKED: whether to disconnect, or, once that failed, whether to
+  // disconnect anyway. Not where forcing would be refused too: by the settings, or
+  // because something else has to be done first (`conflict`), as moving the
+  // company's chat to another app.
+  const [anyway, setAnyway] = useState(!!stuck && stuckOn !== "settings");
   /**
    * The credentials the engine has left in the store, once it has answered.
    *
@@ -267,6 +289,7 @@ export function DisconnectDialog({
 
   async function submit(force: boolean) {
     setBusy(true);
+    setAnyway(force);
     setError(null);
     setUnconfirmed(null);
     setWaitingOn(null);
@@ -304,6 +327,7 @@ export function DisconnectDialog({
     } catch (err) {
       const unsure = force ? unconfirmedWords(err) : null;
       if (unsure !== null) {
+        setAnyway(false);
         setUnconfirmed(unsure);
         return;
       }
@@ -315,7 +339,9 @@ export function DisconnectDialog({
         err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
       setError(held?.detail || refusalText(err));
       setBySettings(held !== null);
-      setFirst(err instanceof RestError && !err.unanswered && err.code === "conflict");
+      setAnyway(
+        held === null && !(err instanceof RestError && !err.unanswered && err.code === "conflict"),
+      );
     } finally {
       setWaitingOn(null);
       setBusy(false);
@@ -496,6 +522,50 @@ export function DisconnectDialog({
         ]
       : []),
   ];
+  /** What stays at the app once nothing more is taken away there, and what a person does about it. */
+  const left: ConsequenceItem[] = [
+    ...(module?.agents === "made" && accounts && !reading && accounts.made
+      ? [
+          {
+            kind: "fact" as const,
+            key: "accounts",
+            tone: "warning" as const,
+            text: accountsLeft(name, accounts.who),
+          },
+        ]
+      : []),
+    ...(module?.agents === "gave"
+      ? [
+          {
+            kind: "fact" as const,
+            key: "agents",
+            tone: "warning" as const,
+            text: `What each agent signs in with stays under Secrets and still works at ${name}. Revoke it there: the account stays.`,
+          },
+        ]
+      : []),
+    ...(keys
+      ? [
+          {
+            kind: "fact" as const,
+            key: "keys",
+            tone: "warning" as const,
+            text: `The key you entered stays under Secrets and still works at ${name}. Revoke it there.`,
+          },
+        ]
+      : []),
+    ...(module?.address || module?.events
+      ? [
+          {
+            kind: "fact" as const,
+            key: "address",
+            tone: "warning" as const,
+            text: `${name} may keep sending events until you remove Crewlet’s address there. They are refused.`,
+          },
+        ]
+      : []),
+    { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+  ];
   const listed =
     servers === 1
       ? "The list of 1 server and what it allows is removed."
@@ -534,17 +604,26 @@ export function DisconnectDialog({
       destructive
       shape="framed"
       size="md"
-      title={`Disconnect ${name}`}
+      title={anyway ? `Disconnect ${name} anyway` : `Disconnect ${name}`}
       icon={<PlugGlyph size="md" />}
       onClose={onClose}
-      onConfirm={() => submit(false)}
+      onConfirm={() => submit(anyway)}
       submitting={busy}
       confirmDisabled={reading}
       confirmDisabledReason={`Looking at what goes with ${name} first.`}
-      message={module ? `Agents stop working in ${name}.` : "Agents stop reaching your servers."}
-      consequencesHeading="When you disconnect"
-      consequences={module ? moduleConsequences : sshConsequences}
-      confirmLabel="Disconnect"
+      message={
+        !module
+          ? "Agents stop reaching your servers."
+          : anyway
+            ? `Agents stop working in ${name} at once, and Crewlet takes nothing more away there.`
+            : `Agents stop working in ${name}.`
+      }
+      consequencesHeading={anyway && module ? "What stays" : "When you disconnect"}
+      consequences={!module ? sshConsequences : anyway ? left : moduleConsequences}
+      confirmLabel={anyway ? "Disconnect anyway" : "Disconnect"}
+      {...(anyway
+        ? { alternative: { label: "Try again", onSelect: () => void submit(false) } }
+        : {})}
       // ONE OF THESE AT A TIME: a press clears what the last one came to.
       outcome={
         <>
@@ -579,24 +658,8 @@ export function DisconnectDialog({
           )}
 
           {error && !bySettings && (
-            <Refused
-              title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}
-              action={
-                // The way out of a teardown that can never succeed, offered only after one failed.
-                first ? undefined : (
-                  <Button
-                    size="small"
-                    variant="secondary"
-                    onClick={() => void submit(true)}
-                    disabled={busy || reading}
-                  >
-                    Disconnect anyway
-                  </Button>
-                )
-              }
-            >
+            <Refused title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}>
               {asSentence(error)}
-              {!first && " Disconnecting anyway leaves anything still there for you to remove."}
             </Refused>
           )}
 

@@ -357,7 +357,16 @@ function Directory({
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {
     // WITHOUT ADMIN nobody is told what is connected, so not that this isn't either.
-    pane = model ? <NotHere kind={kind} installed={installed ?? []} /> : <AdminNote />;
+    pane = model ? (
+      <NotHere
+        kind={kind}
+        modules={model.modules}
+        rows={model.rows}
+        drawn={(name) => toolFor(model, name) !== undefined}
+      />
+    ) : (
+      <AdminNote />
+    );
   } else {
     pane = <Landing model={model} services={services} note={<AdminNote />} />;
   }

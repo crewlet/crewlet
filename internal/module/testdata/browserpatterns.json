@@ -148,5 +148,35 @@
     "browser": "(?:(?:(?:arn\\u{3a}(?:(?:aws(?:[\\u{2d}-\\u{2d}a-z]){0,}))\\u{3a}rolesanywhere\\u{3a}(?:(?:[\\u{2d}-\\u{2d}0-9a-z]){1,})\\u{3a}(?:(?:[0-9]){12,12})\\u{3a}trust\\u{2d}anchor\\u{2f}(?:[\\u{2d}-\\u{2d}0-9A-Z\\u{5f}-\\u{5f}a-z]){1,}))\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))(?:(?:(?:\\u{2c}(?:(?:arn\\u{3a}(?:[\\u{2d}-\\u{2d}\\u{2f}-\\u{3a}A-Z\\u{5f}-\\u{5f}a-z]){1,}))))){0,1})",
     "fits": "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/a1,arn:aws:iam::123456789012:profile/p,arn:aws:iam::123456789012:profile/s",
     "wrong": "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/a1"
+  },
+  {
+    "pattern": "[A-Za-z][A-Za-z0-9_]+",
+    "browser": "(?:[A-Za-z](?:[0-9A-Z\\u{5f}-\\u{5f}a-z]){1,})",
+    "fits": "ENG",
+    "wrong": "9ENG"
+  },
+  {
+    "pattern": "~?[A-Za-z0-9_]+",
+    "browser": "(?:(?:\\u{7e}){0,1}(?:[0-9A-Z\\u{5f}-\\u{5f}a-z]){1,})",
+    "fits": "~ada",
+    "wrong": "DOCS space"
+  },
+  {
+    "pattern": "pub-[0-9]{16}",
+    "browser": "(?:pub\\u{2d}(?:[0-9]){16,16})",
+    "fits": "pub-1234567890123456",
+    "wrong": "pub-123"
+  },
+  {
+    "pattern": "sc-domain:[a-z0-9.-]+|https?://[^?#\\s]+/",
+    "browser": "(?:(?:sc\\u{2d}domain\\u{3a}(?:[\\u{2d}-\\u{2e}0-9a-z]){1,})|(?:http(?:s){0,1}\\u{3a}\\u{2f}\\u{2f}(?:[\\u{0}-\\u{8}\\u{b}-\\u{b}\\u{e}-\\u{1f}\\u{21}-\\u{22}\\u{24}-\\u{3e}\\u{40}-\\u{10ffff}]){1,}\\u{2f}))",
+    "fits": "https://www.example.com/",
+    "wrong": "www.example.com"
+  },
+  {
+    "pattern": "[0-9]{10}",
+    "browser": "(?:[0-9]){10,10}",
+    "fits": "1234567890",
+    "wrong": "123-456-7890"
   }
 ]

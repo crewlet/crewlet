@@ -189,7 +189,7 @@ A **shape** has both of:
 | Key | | What it holds |
 |---|---|---|
 | `pattern` | *needed* | A regular expression (RE2) that the whole value has to match, at most 200 |
-| `says` | *needed* | The same in words, at most 60: a person reads these |
+| `says` | *needed* | The same in words, at most 60, as they go on after "It has to be": `an app's Apple ID, which is digits alone` |
 
 An **option** is a word, or:
 

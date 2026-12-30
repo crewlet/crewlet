@@ -104,6 +104,8 @@ export function Modal({
       <RefusalsTo place={refusals.element}>{controls}</RefusalsTo>
     );
   if (!rest.open) return null;
+  // NO BAND FOR A DIALOG WITH NOTHING TO SAY between its head and its foot (screens.css).
+  const hasBody = children !== undefined && children !== null && children !== false;
   return (
     <OnItsLayer>
       <KitModal
@@ -116,7 +118,10 @@ export function Modal({
         headerActions={routed(headerActions)}
       >
         {children}
-        <div ref={keepClear} className="modal-outcome">
+        <div
+          ref={keepClear}
+          className={hasBody ? "modal-outcome" : "modal-outcome modal-outcome--alone"}
+        >
           {outcome}
           {refusals.place}
         </div>

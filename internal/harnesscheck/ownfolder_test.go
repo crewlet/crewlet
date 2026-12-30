@@ -1,7 +1,9 @@
 package harnesscheck
 
 import (
+	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -12,8 +14,9 @@ import (
 // bringsWhatItWrote holds a harness whose own folder is the seat's ([rig.ownFiles]) to what
 // keeping it goes by: everything a run finds there afterwards that nobody wrote is known for the
 // harness's own, or every later run of the seat would start with it and a person would read it as
-// a turn's work; and what one run wrote there, the next loads in another box. The files are
-// written once the run is over, where its take finds them as it would the run's.
+// a turn's work; and what one run wrote there, or an installer linked there, the next loads in
+// another box. The files are written once the run is over, where its take finds them as it would
+// the run's.
 //
 // Mutations, each red: drop a name the harness writes from executor's claudeFolderScope; hand
 // the next run none of the take's files.
@@ -22,6 +25,12 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 	run := c.run(t, first, "own-folder", sandbox.RunRequest{Brief: firstBrief, Memory: &sandbox.HarnessMemory{},
 		MemorySetup: made})
 	f.ended(run, firstAnswer)
+	for at, to := range c.rig.ownLinks {
+		from, behind := filepath.Join(first.Home(), at), filepath.Join(first.Home(), to)
+		if err := errors.Join(os.MkdirAll(behind, 0o700), os.MkdirAll(filepath.Dir(from), 0o700), os.Symlink(behind, from)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for path, body := range c.rig.ownFiles {
 		writeFile(t, filepath.Join(first.Home(), path), body)
 	}
@@ -50,7 +59,7 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 	}
 	later := c.run(t, c.box(t), "own-folder-next", sandbox.RunRequest{Brief: hostBrief, Memory: next, MemorySetup: made})
 	f.ended(later, hostAnswer)
-	for _, word := range []string{ownWord, ownAgent} {
+	for _, word := range []string{ownWord, ownAgent, ownSkill, linkedSkill} {
 		if !later.held(word) {
 			f.broke("no request of the seat's next run held %q, which its last one wrote in its harness's own folder", word)
 		}

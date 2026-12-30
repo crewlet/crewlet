@@ -544,6 +544,11 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-modal__body",
+    why: "uilet's Modal writes it on a dialog's body, and always has one to draw, since the dashboard's Modal keeps the place for what its press came to in it (`.modal-outcome`). styles/screens.css leaves the body out while that place is all there is in it.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-modal__body--sheet",
     why: "uilet's Modal writes it on the body of a dialog that is a sheet, whose inset is wider. The dashboard's Modal keeps what its press came to on the foot, over the body's inset, and styles/screens.css says there which inset that is (`.modal-outcome`), since the kit has no variable for it. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
@@ -560,7 +565,7 @@ const ALLOWED: Allowed[] = [
   },
   {
     name: "crewlet-modal__footer",
-    why: "uilet's Modal writes it on a dialog's foot, which a prompt draws without a band. The place for what its press came to ends where the buttons begin, and styles/screens.css puts the foot over it there, or the place cuts the ring of the focused button.",
+    why: "uilet's Modal writes it on a dialog's foot, with a rule above it, which a prompt draws without a band. The place for what its press came to ends there where the buttons begin, and styles/screens.css puts the foot over it, or the place cuts the ring of the focused button. It takes the rule off where the body above is left out (`crewlet-modal__body`), or the rule would stand right under the head's own.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {

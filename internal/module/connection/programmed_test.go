@@ -1199,6 +1199,36 @@ func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON TYPES IS HELD TO A PATTERN THE BROWSER READS, and never to Go's: there `\A` is
+// the letter A, so no entry ever fits and a first agent can be given nothing. One that a browser
+// isn't given is said in words all the same. Mutation: send Pattern.String().
+func TestATypedEntryIsHeldToAPatternTheBrowserReads(t *testing.T) {
+	t.Parallel()
+	const plain = "empty: every project}"
+	for name, c := range map[string]struct{ shape, typed, format string }{
+		"digits":                   {`{pattern: "[0-9]{1,20}", says: "an ID, which is digits alone"}`, "(?:[0-9]){1,20}", "an ID, which is digits alone"},
+		"more ways with each turn": {`{pattern: "[a-z]+(/[a-z]+)+", says: "a whole path"}`, "", "a whole path"},
+		"none":                     {"", "", ""},
+	} {
+		w := newWorks(t)
+		if strings.Count(w.definition, plain) != 1 {
+			t.Fatal("the definition no longer says what an agent reaches")
+		}
+		if c.shape != "" {
+			w.definition = strings.Replace(w.definition, plain, "empty: every project, shape: "+c.shape+"}", 1)
+		}
+		in := w.input(w.company())
+		sess, err := in.Vendor.Open(t.Context(), in.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := seataccess.ReadOptions(t.Context(), in.Vendor, sess, in.Open, "desk")
+		if err != nil || got.ScopeTyped != c.typed || got.ScopeFormat != c.format {
+			t.Errorf("%s: the page is given %q, in words %q (%v), want %q and %q", name, got.ScopeTyped, got.ScopeFormat, err, c.typed, c.format)
+		}
+	}
+}
+
 // A TOOL'S PROGRAM IS TOLD WHAT THE DOCUMENT GIVES ITS AGENT, without a permission whose
 // time is over.
 func TestWhatAnAgentMayIsWhatItHoldsNow(t *testing.T) {
@@ -1400,6 +1430,11 @@ func TestTheTestOfAnAgentThatIsOff(t *testing.T) {
 				"Take logs.read from its account at Acme Robots, or choose the same on the Agents tab first."},
 		"a level that the vendor lists": {file: listed, has: ask.Access{Level: "admin"},
 			want: "refused: Its account has the level admin, and no level is chosen for Ada. | ! Choose admin on the Agents tab first."},
+		"a level that the vendor listed once": {file: listed, has: ask.Access{Level: "r7"},
+			want: "refused: Its account has the level Release manager, and no level is chosen for Ada. | ! Choose Release manager on the Agents tab first."},
+		"narrowed to what the vendor listed once": {has: ask.Access{Level: "view", Scope: []string{"p7"}}, asked: "view",
+			want: "refused: Its account reaches only Storefront, and this turns Ada on for every project. | ! " +
+				"Let its account reach every project at Acme Robots, or choose the same on the Agents tab first."},
 		"none of those that the vendor lists": {file: listed,
 			want: "refused: Its account has no level that Crewlet knows, and no level is chosen for Ada. | ! Choose one on the Agents tab first."},
 
@@ -1428,6 +1463,9 @@ func TestTheTestOfAnAgentThatIsOff(t *testing.T) {
 				role = "{name: Ada, integrations: {desk: {" + c.block + "}}}"
 			}
 			of := connected(t, cmp.Or(c.file, moduletest.Pasted()), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: ["+role+"]\n")
+			of.LastNamed = func() seataccess.Options {
+				return seataccess.Options{UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}}, ScopeNames: map[string]string{"p7": "Storefront"}}
+			}
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, connection.Means{Asker: asks})(t.Context(), setup.Check{
 				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
 			if err != nil {

@@ -92,6 +92,7 @@ import {
   changeSummary,
   grantWords,
   lanesOf,
+  hasLevels,
   levelName,
   identityEffect,
   identityIn,
@@ -121,7 +122,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
     // TURNED ON: what it is turned on with.
     const as = identityIn(lane, to);
     if (as) out.push({ kind: "fact", label: "Works with", value: IDENTITY_NAMES[as] });
-    if (lane.levels.length > 0)
+    if (hasLevels(lane))
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
@@ -144,7 +145,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       from: IDENTITY_NAMES[was],
       to: IDENTITY_NAMES[is],
     });
-  if (lane.levels.length > 0 && (from.level ?? "") !== (to.level ?? "")) {
+  if (hasLevels(lane) && (from.level ?? "") !== (to.level ?? "")) {
     out.push({
       kind: "changed",
       label: access,
@@ -721,6 +722,11 @@ export function ScopeDialog({
     takesTyped(lane, term) && !choices.some((c) => c.value.toLowerCase() === find)
       ? term.trim()
       : null;
+  // WHAT AN ENTRY LOOKS LIKE, once something is typed that is none.
+  const unlike =
+    find !== "" && lane.scope_format && !takesTyped(lane, term)
+      ? `It has to be ${lane.scope_format}`
+      : undefined;
   const add = () => {
     if (!typed) return;
     onChange([...held, typed]);
@@ -749,10 +755,10 @@ export function ScopeDialog({
   // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (a
   // customer ID, a property's digits), are grouped or carry a second identifier,
   // the list searches itself and is counted, with Choose all, and an entry it
-  // does not list is added by its ID.
+  // does not list is added by hand, in the form the engine names.
   const byName =
     lane.scope_details !== undefined ||
-    lane.scope_typed !== undefined ||
+    lane.scope_format !== undefined ||
     lane.scope_groups !== undefined;
   // THE ENGINE'S REFUSAL OVER THE LANE'S OWN, then why names are missing.
   const said = (
@@ -767,7 +773,7 @@ export function ScopeDialog({
       )}
     </>
   );
-  const addWords = `Add ${one} by its ID`;
+  const addWords = `Add ${one} yourself`;
   const picker = byName ? (
     <Stack gap={3}>
       <ScopeList
@@ -794,13 +800,14 @@ export function ScopeDialog({
             size="small"
             variant="secondary"
             leadingIcon={<PlusGlyph size="sm" />}
-            disabledReason={typed ? undefined : `Type ${one}'s ID to add it`}
+            disabledReason={typed ? undefined : (unlike ?? `Type ${one} to add it`)}
             onClick={add}
           >
             Add
           </Button>
         </Inline>
       )}
+      {lane.scope_open && unlike && <p className="t-caption">{unlike}.</p>}
       {said}
     </Stack>
   ) : (

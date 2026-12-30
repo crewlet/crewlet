@@ -63,6 +63,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
+import { useViewer } from "~/lib/viewer.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
@@ -79,6 +80,7 @@ import {
 import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
 import { NotHere } from "./NotHere.tsx";
+import { useInstalled } from "./store/modules.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -1724,13 +1726,15 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const entry = [...CATALOG, ...moduleEntries(rows)].find(
     (e) => e.key === kind || e.surfaces.some((s) => s.key === kind),
   );
+  const viewer = useViewer();
+  const modules = useInstalled(viewer.admin && kind !== "" && !entry && data !== null);
 
   if (!entry) {
     // NOT HERE IS SAID ONCE THE ROWS ARE READ, which hold the modules' connections.
     if (loading && !data) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <QueryState error={error} refusal={refusal} loading={loading}>
-        <NotHere kind={kind} />
+        <NotHere kind={kind} modules={modules} rows={rows} />
       </QueryState>
     );
   }
@@ -1739,6 +1743,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const state = entryState(entry, rows, data?.tools);
   const findings = openFindings(present);
   const notShown = findingsNotShown(present, findings.length);
+  const delivering = entry.surfaces.filter((s) => takesEvents(rows.get(s.key)));
 
   return (
     <>
@@ -1872,23 +1877,25 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                 {notShown && <span className="t-caption">{notShown}</span>}
               </Card>
 
-              {/* IS ANYTHING ARRIVING, per surface — the question the facts
-                  above count and this one dates. */}
-              <Card>
-                <Card.Header icon={<InboxGlyph size="sm" />}>
-                  <Card.Title>Last delivery</Card.Title>
-                </Card.Header>
-                <ul className="int-rows">
-                  {entry.surfaces.map((surface) => (
-                    <LastDelivery
-                      key={surface.key}
-                      surface={surface.key}
-                      name={surface.name}
-                      now={now}
-                    />
-                  ))}
-                </ul>
-              </Card>
+              {/* IS ANYTHING ARRIVING, per surface that is sent something: the
+                  question the facts above count and this one dates. */}
+              {delivering.length > 0 && (
+                <Card>
+                  <Card.Header icon={<InboxGlyph size="sm" />}>
+                    <Card.Title>Last delivery</Card.Title>
+                  </Card.Header>
+                  <ul className="int-rows">
+                    {delivering.map((surface) => (
+                      <LastDelivery
+                        key={surface.key}
+                        surface={surface.key}
+                        name={surface.name}
+                        now={now}
+                      />
+                    ))}
+                  </ul>
+                </Card>
+              )}
             </>
           )}
         </QueryState>

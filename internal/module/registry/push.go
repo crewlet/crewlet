@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/module/pack"
@@ -195,7 +196,7 @@ func (p *publisher) once(ctx context.Context, method, address, kind string, body
 		req.Header.Set("Content-Type", kind)
 	}
 	if method == http.MethodGet {
-		req.Header.Set("Accept", manifestKind)
+		req.Header["Accept"] = slices.Clone(manifestKinds)
 	}
 	// ONLY WHERE THE SIGN-IN IS FOR: a registry may send an upload to a
 	// store elsewhere, whose address then carries its own permission.

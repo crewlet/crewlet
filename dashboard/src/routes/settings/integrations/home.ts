@@ -16,10 +16,12 @@
  * is wrong with an app is said under Needs a look, never folded into this number.
  */
 
+import { ago } from "~/lib/ago.ts";
 import { plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import type { Tone } from "@crewlethq/ui";
-import type { Tool } from "./model.ts";
+import { takesEvents } from "./catalogue.tsx";
+import type { Model, Tool } from "./model.ts";
 
 /** The hint an Admin reads under the cards while no app is connected. */
 export const CONNECT_HINT = "Apps you add and connect will show here too.";
@@ -71,6 +73,32 @@ export function agentsFigure(tool: Tool): string {
   if (on.length === 0) return "No agent on it";
   const ready = on.filter((s) => s.status === "ready").length;
   return `${ready} of ${plural(on.length, "agent")} ready`;
+}
+
+/** The newest instant one app's rows carry for its deliveries. */
+function lastDelivery(tool: Tool, rows: Model["rows"]): string | null {
+  let best: string | null = null;
+  for (const s of tool.entry.surfaces) {
+    const at = rows.get(s.key)?.last_at;
+    if (typeof at === "string" && at !== "" && (best === null || at > best)) best = at;
+  }
+  return best;
+}
+
+/**
+ * The figure an app's card is read by: its agents, or its newest delivery where it gives them no
+ * account. ONE THAT SENDS NOTHING HAS NONE: that nothing was delivered yet would promise that
+ * something will be.
+ */
+export function cardFigure(
+  tool: Tool,
+  { rows, trafficKnown }: Pick<Model, "rows" | "trafficKnown">,
+  now: number,
+): string {
+  if (tool.seats.length > 0) return agentsFigure(tool);
+  if (!trafficKnown || !tool.entry.surfaces.some((s) => takesEvents(rows.get(s.key)))) return "";
+  const last = lastDelivery(tool, rows);
+  return last ? `Last delivery ${ago(last, now)}` : "Nothing delivered yet";
 }
 
 /** One line of how the connected apps stand. */
