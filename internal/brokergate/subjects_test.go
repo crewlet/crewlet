@@ -253,6 +253,9 @@ var anotherVocabulary = map[driftKey]string{
 		"memory is placed in its box, which this engine never publishes",
 	{"executor", "agent-memory-local"}: "the name Claude Code gives the directory of a start " +
 		"directory's local agent memory, beside the last (claudememorydir.go)",
+	{"executor", "remote-control"}: "the name Claude Code gives a directory of its own state in " +
+		"`~/.claude`, which a take of that folder leaves out " +
+		"(internal/sandbox/executor/claudefolder.go) and this engine never publishes",
 	{"authz", "executors.browser.control"}: "the verb a person's take of a seat's browser is " +
 		"decided by (authz.ActionBrowserControl), which a role names and the audit log records, " +
 		"and this engine never publishes",

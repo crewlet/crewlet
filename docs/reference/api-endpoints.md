@@ -7635,8 +7635,8 @@ audit.
 
 ### `GET /agents/{id}/memory/harness`
 
-What the seat's harnesses keep between turns: the memory, skill and
-instruction files the engine restores into each run's box ([Where a seat's harness
+What the seat's harnesses keep between turns: the memory, skill, instruction
+and configuration files the engine restores into each run's box ([Where a seat's harness
 files are kept](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept)). Also the
 `seat_harness_memory` query, which takes `{id, cursor}`. A seat's trail, so it
 takes `audit.seat.read` (the seat's lead, or `admin`). Read through the
@@ -7679,8 +7679,9 @@ own), on every page, empty for none.
 
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
-next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split; `binary` marks a
+next. A file's `kind` is `memory`, `skill`, `instructions` or `config` ([what its
+harness wrote for itself](../concepts/code-sandbox.md#what-a-claude-code-run-writes-for-itself));
+its `format` is how its harness's entries are split; `binary` marks a
 database its harness keeps, carried whole and never shown as text. A skill's file names the
 nearest directory above it with a `SKILL.md`, never the folder all the skills stand in,
 (`skill`) and the files a delete of that skill takes its record out of
