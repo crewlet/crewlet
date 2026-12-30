@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -535,32 +536,46 @@ func (m *mender) settles(renews map[string]wholeCopy, now time.Time) error {
 
 // followsStreams keeps the sets to the streams they are of. One whose raft group got another name is found by that at the
 // next start ([lastwhole.BeforeStart]), and one whose stream somebody deleted goes at once, which a member asks for once
-// a minute where nobody has a copy.
+// a minute where nobody has a copy. SO DOES ONE THAT HOLDS NOTHING BUT WHAT SOMEBODY HAD THE STREAM LET GO OF ([streamCopy.letGo]),
+// a loss before that or not, and whoever is away: that was to make room, of as much as the broker had.
 func (m *mender) followsStreams(ctx context.Context, own map[string]streamCopy, now time.Time) (err error) {
 	k := &m.w.wholes
 	asks := now.Sub(k.asked) >= lookEvery
 	for _, stream := range k.sets.Streams() {
 		is, held := own[stream]
 		was, _ := k.sets.Of(stream)
+		same := held && !is.remade(was.Group, was.Created)
 		switch {
-		case held && is.group != was.Group && !is.remade(was.Group, was.Created):
+		case same && was.Messages > 0 && is.letGo(was.Last):
+			err = errors.Join(err, m.drops(ctx, stream, was, slog.LevelInfo, "somebody had the stream let go of all that it held then, so what this member "+
+				"kept of its whole copy is gone too"))
+		case same && is.group != was.Group:
 			k.sets.Regroup(stream, is.group)
 		case !held && asks:
 			k.asked = now
 			if !m.w.deleted(ctx, stream, own, now) {
 				continue
 			}
-			if failed := k.sets.Drop(stream); failed != nil {
-				err = errors.Join(err, failed)
-			} else {
-				logging.Get("shortcopy").Warn("whole_copies_dropped", "stream", stream, "messages", was.Messages, "bytes", was.Bytes, "store_dir", m.w.storeDir,
-					"detail", "the cluster has no such stream any more, so what this member kept of its whole copy is gone too: somebody deleted the "+
-						"stream, or this node joined another cluster, whose servers drop each stream that one doesn't know")
-			}
+			err = errors.Join(err, m.drops(ctx, stream, was, slog.LevelWarn, "the cluster has no such stream any more, so what this member kept of its whole "+
+				"copy is gone too: somebody deleted the stream, or this node joined another cluster, whose servers drop each stream that one doesn't know"))
 		}
 	}
 	return err
 }
+
+// drops removes stream's set, which was of was, and says why.
+func (m *mender) drops(ctx context.Context, stream string, was lastwhole.Copy, level slog.Level, why string) error {
+	if err := m.w.wholes.sets.Drop(stream); err != nil {
+		return err
+	}
+	logging.Get("shortcopy").Log(ctx, level, "whole_copies_dropped", "stream", stream, "messages", was.Messages, "bytes", was.Bytes,
+		"store_dir", m.w.storeDir, "detail", why)
+	return nil
+}
+
+// letGo is whether c has let go of every message up to last because somebody had the stream do so ([jsprovision.EmptiedThrough]). THAT
+// ITS FIRST ONE LIES BEHIND THEM ISN'T ENOUGH: so it does once a server has lost its only file.
+func (c streamCopy) letGo(last uint64) bool { return last <= c.emptied && last < c.first }
 
 // wholeCopy is this member's copy of a stream whose copies are all whole, or of one it has none of the leader's.
 type wholeCopy struct {

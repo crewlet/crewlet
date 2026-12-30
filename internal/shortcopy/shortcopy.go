@@ -419,6 +419,8 @@ type streamCopy struct {
 	bytes           uint64
 	copies          int
 	lowered, moving bool
+	// emptied is the message through which somebody had the stream let go of all, 0 for none, as of a regular look.
+	emptied uint64
 	// stands is how its server says that all the copies stand, which only the leader's knows.
 	stands Stream
 
@@ -492,6 +494,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
 				c.copies, c.ceiling, c.replaces = s.Config.Replicas, max(s.Config.MaxBytes, 0), s.Config.MaxMsgsPer == 1
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
+				c.emptied = jsprovision.Emptied(s.Config.Metadata)
 			}
 			out[s.Name] = c
 		}

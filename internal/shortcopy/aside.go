@@ -174,6 +174,12 @@ func (a *aside) look(state groupState, now time.Time) (over bool) {
 	return false
 }
 
+// letGo is whether a is blocks of a whole copy whose messages somebody had the stream let go of since, as is, the copy there is now,
+// says ([streamCopy.letGo]). NOT OF A COPY TAKEN ANEW: what it held is noted as of a look, and it may have got more after that.
+func (a *aside) letGo(is streamCopy) bool {
+	return a.Outcome == outcomeUntold && a.Held != nil && a.Held.Messages > 0 && !is.remade(a.Group, a.Created) && is.letGo(a.Held.Last)
+}
+
 // longEnough takes a look into since when something is so and when it was last seen, and answers whether that is [keepFor].
 func longEnough(since, seen *time.Time, now time.Time) bool {
 	// A time to come is a clock that has been set back since.

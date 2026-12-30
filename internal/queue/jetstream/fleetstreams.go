@@ -346,10 +346,20 @@ func sizeStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.
 
 // EmptyStream has the stream called name let go of all that it got up to the message through, and of nothing that it got later,
 // HOWEVER LATE THE REQUEST ARRIVES. So one that nobody answered may be asked again.
-func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64) error {
+//
+// ITS SETTINGS SAY SO FIRST, for whoever finds the messages gone to know that nobody lost them ([jsprovision.EmptiedThrough]). A
+// broker that has promised more room than it has takes no settings, and gets room back by this alone, so it goes on without.
+func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, left bool) error {
 	before := through + 1
 	if before == 0 { // The broker would take that for all there is.
 		return fmt.Errorf("jetstream: empty %s through message %d: no stream gets that many", name, through)
+	}
+	err := setStream(ctx, q.js, q.provisioning(), name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+		jsprovision.MarkEmptied(cfg.Metadata, through)
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrInsufficientStorage) {
+		return fmt.Errorf("jetstream: mark %s as emptied through message %d: %w", name, through, err)
 	}
 	leader, err := jsapi.NewLeader(q.js, name)
 	if err == nil {

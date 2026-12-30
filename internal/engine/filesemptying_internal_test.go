@@ -43,8 +43,8 @@ func (b bucketServed) FleetStream(_ context.Context, name string) (jetstream.Fle
 	return b.led(name), nil
 }
 
-func (b bucketServed) EmptyStream(_ context.Context, name string, through uint64) error {
-	return b.write(name, false, fmt.Sprintf(" from %d", through+1), func(s *servedStream) { s.First, s.Bytes = through+1, 0 })
+func (b bucketServed) EmptyStream(_ context.Context, name string, through uint64, left bool) error {
+	return b.write(name, left, fmt.Sprintf(" from %d", through+1), func(s *servedStream) { s.First, s.Bytes = through+1, 0 })
 }
 
 // servedBucket is that bucket with a copy on each of three servers, none of which keeps room for files, to a node whose own file gives it 8 GiB.
@@ -186,6 +186,9 @@ func TestTheBrokersBucketTakesFilesOnceEachServerHasRoom(t *testing.T) {
 			b.wakes("", eight) // Whoever began that has left it.
 			if err := b.own.Rest(b.t.Context()); !errors.Is(err, jetstream.ErrCopyTakenAnew) {
 				b.t.Errorf("another one begins, and it is made to rest with %v, want that waited for as well", err)
+			}
+			if err := b.own.Empty(b.t.Context(), 100); !errors.Is(err, jetstream.ErrCopyTakenAnew) {
+				b.t.Errorf("another one begins, and it is emptied with %v, want that waited for as well", err)
 			}
 		},
 		"another one is, much later": func(b *servedBucket) {

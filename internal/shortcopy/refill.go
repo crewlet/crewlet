@@ -1069,15 +1069,21 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
 		}
-		if a.look(state, now) {
+		goes := ""
+		switch is, held := own[a.Stream]; {
+		case a.look(state, now):
+			goes = "every copy of the stream has been whole for three days, so the blocks this member set aside are gone"
+		case held && a.letGo(is):
+			goes = "somebody had the stream let go of all that it held then, so the blocks this member set aside are gone"
+		}
+		if goes != "" {
 			if removeErr := a.remove(); removeErr != nil {
 				log.Warn("stream_blocks_unread", "error", removeErr)
 				into[a.Stream] = append(into[a.Stream], a)
 				continue
 			}
 			delete(m.aside, a.dir)
-			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
-				"detail", "every copy of the stream has been whole for three days, so the blocks this member set aside are gone")
+			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes, "detail", goes)
 			continue
 		}
 		into[a.Stream] = append(into[a.Stream], a)

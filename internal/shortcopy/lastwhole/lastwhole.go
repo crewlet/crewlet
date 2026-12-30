@@ -48,6 +48,10 @@
 // Whole copies in use differ too, at up to one look in ten, so both are counted again until that was behind one entry of their log, and it is
 // a sign unless they are alike there, and the one that held fewer didn't begin to lead before (internal/shortcopy, record.parts).
 //
+// WHAT SOMEBODY HAD A STREAM LET GO OF IS NO LOSS, and its set goes at once, in doubt or not and whoever is away: that was to make room, of as
+// much as the broker had. The stream has to say so itself (internal/jsprovision, EmptiedThrough). That its first message lies behind all that
+// the set holds doesn't tell: so it does in a copy that lost its only file (read in nats-server 2.15.4, newFileStoreWithCreatedAndMode).
+//
 // On a node that started alone no look finds that, and all goes after three days from the first such start
 // (internal/shortcopy), or sooner for want of room. The days begin anew once the node was down for more than an
 // hour, as those of a refilled copy's old blocks do: one that is off every night keeps all until the room is needed.

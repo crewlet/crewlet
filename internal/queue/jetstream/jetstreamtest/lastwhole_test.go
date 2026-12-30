@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,6 +116,60 @@ func TestWhatAWholeCopyHeldOutlastsTheShortOnes(t *testing.T) {
 	beginsAlike(t, "with every copy as short", held, blocksUnder(t, append([]string{dir}, aside...)...))
 	if short := says.ShortCopies(); len(short) > 0 {
 		t.Errorf("the copies are alike, and the alarm says %+v", short)
+	}
+}
+
+// WHAT A STREAM WAS EMPTIED OF IS KEPT ON NO MEMBER, though its leader crashed just before and another one has led since, after which nothing else
+// that goes is accounted for: on those that run at the next look, whoever is away, and on the one that is back once its copy has let go too.
+//
+// NOT PARALLEL, as the cases above.
+//
+// Mutation: judge what the stream let go of as any other loss; or keep it for as long as a member is away.
+func TestWhatAStreamWasEmptiedOfIsKeptOnNoMember(t *testing.T) {
+	const bucket, stream = "emptied_claims", "KV_emptied_claims"
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	_, api := memberAPI(t, c, 0)
+	bucketOfClaims(t, api, bucket, 50)
+	for member := range c.Configs {
+		lastWholeOf(t, c, member, stream)
+	}
+	// keeps is how many bytes the member has of the stream beside its server's own files, or would have once that one lets go of them.
+	keeps := func(member int) (bytes int64) {
+		t.Helper()
+		for _, dir := range []string{filepath.Join(lastwhole.Dir, stream), filepath.Join(shortcopy.AsideDir, stream, "*")} {
+			files, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, dir, lastwhole.BlocksDir, "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range files {
+				if info, err := os.Stat(file); err == nil { // Else it has just gone.
+					bytes += info.Size()
+				}
+			}
+		}
+		return bytes
+	}
+	const little = 1 << 20 // The bucket holds some nine times as much.
+	away := slices.IndexFunc(c.Servers, func(srv *js.Server) bool { return srv.LeadsStream(stream) })
+	if away < 0 || keeps(away) < little {
+		t.Fatalf("premise: member %d leads the stream, and keeps its whole copy", away)
+	}
+	crashes(t, c, away)
+	left := []int{(away + 1) % 3, (away + 2) % 3}
+	q := c.Client(t, left[0])
+	eventually(t, time.Minute, "the stream to be emptied under another leader", func() bool {
+		is, err := q.FleetStream(t.Context(), stream)
+		return err == nil && q.EmptyStream(t.Context(), stream, is.Last, false) == nil
+	})
+	for _, member := range left {
+		eventually(t, time.Minute, fmt.Sprintf("member %d to keep nothing of it while another one is away", member), func() bool { return keeps(member) < little })
+	}
+	c.restartServer(t, away)
+	eventually(t, 2*time.Minute, "the member that is back to keep nothing of it either", func() bool { return keeps(away) < little })
+	for member := range c.Configs {
+		if aside, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, shortcopy.AsideDir, stream, "*")); err != nil || len(aside) > 0 {
+			t.Errorf("member %d set %q aside of what the stream was emptied of (%v), want nothing", member, aside, err)
+		}
 	}
 }
 
