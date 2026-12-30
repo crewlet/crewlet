@@ -23,14 +23,14 @@ func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 	var out statelog.Reading
 	shortCopies([]shortcopy.Short{
 		{Stream: "A", Member: "node-b", Missing: 3, Since: now.Add(-time.Hour), Refill: "node-c is away"},
-		{Stream: "B", Member: "node-c", Missing: 69, Since: now.Add(-2 * time.Minute), Whole: []string{"node-c"}, Refill: "no room"},
+		{Stream: "B", Member: "node-c", Missing: 69, Since: now.Add(-2 * time.Minute), Whole: []string{"node-c"}, Alike: []string{"node-c", "node-d"}, Refill: "no room"},
 		{Stream: "C", Member: "node-b", Missing: 5, Since: now.Add(-time.Minute)},
 	}, now, &out)
 	if out.ShortCopies != 3 || out.ShortCopyStream != "B" || out.ShortCopyMember != "node-c" ||
 		out.ShortCopyMissing != 69 || out.ShortCopyFor != 2*time.Minute || out.ShortCopyRefill != "no room" ||
-		!slices.Equal(out.ShortCopyWhole, []string{"node-c"}) {
-		t.Errorf("the reading is %d stream(s), %s lacks %d that %s holds, for %s, %q, whole %v; want 3, B, 69, node-c, 2m, no room, node-c",
-			out.ShortCopies, out.ShortCopyStream, out.ShortCopyMissing, out.ShortCopyMember, out.ShortCopyFor, out.ShortCopyRefill, out.ShortCopyWhole)
+		!slices.Equal(out.ShortCopyWhole, []string{"node-c"}) || !slices.Equal(out.ShortCopyAlike, []string{"node-c", "node-d"}) {
+		t.Errorf("the reading is %d stream(s), %s lacks %d that %s holds, for %s, %q, whole %v, alike %v; want 3, B, 69, node-c, 2m, no room, node-c, node-c and node-d",
+			out.ShortCopies, out.ShortCopyStream, out.ShortCopyMissing, out.ShortCopyMember, out.ShortCopyFor, out.ShortCopyRefill, out.ShortCopyWhole, out.ShortCopyAlike)
 	}
 	// One that takes no writes meanwhile comes before all that do, whatever they lack.
 	var halted statelog.Reading

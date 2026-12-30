@@ -98,7 +98,7 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away, off
 	for _, s := range r.short(noon) {
 		reading.ShortCopies++
 		reading.ShortCopyStream, reading.ShortCopyMember, reading.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		reading.ShortCopyWhole, reading.ShortCopyRefill = s.Whole, s.Refill
+		reading.ShortCopyWhole, reading.ShortCopyAlike, reading.ShortCopyRefill = s.Whole, s.Alike, s.Refill
 		reading.ShortCopyHalt = s.Halt
 		reading.ShortCopyFor = time.Minute
 	}

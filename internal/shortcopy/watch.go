@@ -34,6 +34,8 @@ const (
 	judgedSaid = ".judged"
 	// closerSaid ends that of the ones that a closer look asks for ([Watch.keepsLooking]).
 	closerSaid = ".closer"
+	// placeSaid and a raft group's name end that of what a server says of the group's log for such a look.
+	placeSaid = ".place-"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -356,7 +358,7 @@ func (w *Watch) askLogs(start string, groups []string) {
 	var err error
 	for _, group := range groups {
 		if err == nil {
-			err = askLog(w.system, start, w.answers, group)
+			err = askLog(w.system, start, w.answers, logSaid, group)
 		}
 	}
 	if err == nil {
@@ -391,6 +393,8 @@ func (w *Watch) said(m *nats.Msg) {
 		w.writes(m)
 	case strings.Contains(m.Subject, logSaid):
 		w.logged(m)
+	case strings.Contains(m.Subject, placeSaid):
+		w.placed(m)
 	default:
 		w.answered(m)
 	}
@@ -398,7 +402,7 @@ func (w *Watch) said(m *nats.Msg) {
 
 // logged keeps whether one other member's server runs a raft group.
 func (w *Watch) logged(m *nats.Msg) {
-	from, group, log, ok := logIn(m)
+	from, group, log, ok := logIn(m, logSaid)
 	if !ok {
 		return
 	}
@@ -545,6 +549,10 @@ func (w *Watch) answered(m *nats.Msg) {
 	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
 		return
 	}
+	if strings.HasSuffix(m.Subject, closerSaid) {
+		w.counted(resp)
+		return
+	}
 	own, unread := w.ownCopies()
 	stops, _ := w.stopped()
 	_, unlisted := stoppedOf(stops)
@@ -554,14 +562,6 @@ func (w *Watch) answered(m *nats.Msg) {
 	maps.Copy(w.record.names, told)
 	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
 	w.record.stores[member] = storeOf(resp.Data)
-	if strings.HasSuffix(m.Subject, closerSaid) {
-		if _, asked := w.record.closerAsked[member]; asked && unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
-			w.answeredCloser(member, own, theirs, now)
-		}
-		w.mu.Unlock()
-		w.remember()
-		return
-	}
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
 		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {
 			w.mu.Unlock()
