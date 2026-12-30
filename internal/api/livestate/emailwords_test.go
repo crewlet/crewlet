@@ -103,6 +103,28 @@ func TestACallThatFailedHoldsWhatItsFailureSays(t *testing.T) {
 	}
 }
 
+// A QUESTION THAT A RUN KEEPS AS A MEET CARRIES IT ON can quote what the run had read as it asked, whatever the start of
+// its next job says of emails.
+//
+// Mutation: leave out in keepQuestion what the run held as it asked.
+func TestAQuestionKeptBesideAMeetKeepsWhatItsRunHadRead(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	run := map[string]any{"agent_id": "Lead", "turn_id": "tn-1", "agent_handle": "lead"}
+	s.Apply(env("executor_asked", with(run, map[string]any{"launch_id": "l-1", "question": "zebra?"}),
+		at("2026-10-27T23:15:01Z"), id("sa"), holding(janesThread)))
+	s.Apply(env("executor_launched", with(run, map[string]any{"launch_id": "l-2", "asked_in": "l-1"}),
+		at("2026-10-27T23:15:02Z"), id("sr")))
+	kept := s.ActiveExecutors()
+	if len(kept) != 1 || kept[0].LaunchID != "l-2" || kept[0].Question != "zebra?" {
+		t.Fatalf("the run stands as %+v, so this asserts nothing", kept)
+	}
+	sent := wireOf(t, kept[0].For(livestate.Reach{Body: true, Tracker: true, Config: true}))
+	if strings.Contains(sent, "zebra") || !strings.Contains(sent, `"body_withheld":true`) {
+		t.Errorf("who may not read the email is shown the question that quotes it: %s", sent)
+	}
+}
+
 // THE PERSON A QUESTION IS PUT TO is shown it whatever they may read, since it can't be answered unread, and nothing else
 // of the run. Whoever reads in their place, for whom no email's words are their own, is shown it only of a run that
 // holds none.
