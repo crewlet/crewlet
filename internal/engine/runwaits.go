@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -194,7 +197,7 @@ func (e *Engine) answerWaits(ctx context.Context, handle string) (int, error) {
 	waiting := 0
 	for _, run := range runs {
 		if !waitsNow(run) {
-			if run.EngineAnswers() {
+			if run.EngineCarriesOn() {
 				e.runWaits.forget(run)
 			}
 			if run.WaitsFor != nil || run.MeetWait != nil {
@@ -202,14 +205,14 @@ func (e *Engine) answerWaits(ctx context.Context, handle string) (int, error) {
 			}
 			continue
 		}
-		if wait := run.MeetWait; wait != nil {
+		if wait := cmp.Or(run.MeetBeside, run.MeetWait); wait != nil {
 			// A WAIT IN A MEET IS NO WATCH'S TO KEEP until its delivery wrote
 			// what carries it on ([sandbox.PendingStore.HearInMeet]), which
 			// starts the watch (meetlisten.go): no read finds it over sooner.
 			if wait.Over() {
 				waiting++
 				if e.runWaits.due(run, e.now()) {
-					e.carryMeetWaitOn(ctx, run)
+					e.carryMeetWaitOn(ctx, run, wait.Meet)
 				}
 			}
 			continue
@@ -262,9 +265,10 @@ func (e *Engine) waitedAmong(ctx context.Context, run sandbox.PendingRun, byTurn
 }
 
 // waitsNow reports whether run is parked by `wait_for_run`, in a meet, or on
-// its own calls, with no answer yet.
+// its own calls, or on a person's question with a meet to go on in beside it, with no
+// answer yet.
 func waitsNow(run sandbox.PendingRun) bool {
-	return run.EngineAnswers() && run.Answer == nil && run.Ending == nil &&
+	return run.EngineCarriesOn() && run.Answer == nil && run.Ending == nil &&
 		slices.Contains(sandbox.Awaiting, run.Status)
 }
 
@@ -451,14 +455,14 @@ func (e *Engine) carryCallWaitOn(ctx context.Context, run sandbox.PendingRun) {
 	}
 }
 
-// carryMeetWaitOn wakes run, its job parked in a meet and what carries it on
-// written ([sandbox.MeetWait.Over]): its seat's holder carries it on in its own
+// carryMeetWaitOn wakes run, what carries it on in meet id written
+// ([sandbox.MeetWait.Over]): its seat's holder carries it on in its own
 // session, its brief telling the message heard, or that other mail came.
-func (e *Engine) carryMeetWaitOn(ctx context.Context, run sandbox.PendingRun) {
+func (e *Engine) carryMeetWaitOn(ctx context.Context, run sandbox.PendingRun, id uuid.UUID) {
 	if _, err := e.deliverWaitOver(ctx, run); err != nil {
 		log.WarnContext(ctx, "seat_meet_wait_unanswered", "turn_id", run.TurnID, "launch_id", run.LaunchID,
-			"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
-			"detail", "the run parked in a meet was not woken with what came for it; woken again at the next read")
+			"meet_id", id.String(), "error", err.Error(),
+			"detail", "the run was not woken with what came for it in the meet; woken again at the next read")
 	}
 }
 
@@ -519,22 +523,30 @@ func (e *Engine) runStopped(ctx context.Context, handle, turnID string) {
 }
 
 // runParked is [sandbox.CoordinatorOptions.Parked]: a held call's delegates
-// are woken ([Engine.wakeDelegates]), and a run parked by `wait_for_run`, or on
-// its own calls, is watched until it is carried on.
+// are woken ([Engine.wakeDelegates]), a run the engine carries on itself is watched until
+// it is, and one parked on a person's question goes on in the meet whose message its job
+// never read ([Engine.goOnUnread]).
 func (e *Engine) runParked(ctx context.Context, run sandbox.PendingRun) {
 	e.wakeDelegates(ctx, run)
-	if run.EngineAnswers() {
+	if run.EngineCarriesOn() {
 		e.watchWaits(ctx, run.AgentHandle)
+		return
 	}
+	e.goOnUnread(ctx, run)
 }
 
 // parkedRunRecovered is [sandbox.CoordinatorOptions.Unresumable], told every
 // parked run of a seat this node recovers: judged as [Engine.parkedRunUnresumable]
-// judges it, and a run parked by `wait_for_run`, or on its own calls, is watched
-// here from now.
+// judges it, and one that waits on is looked after here from now as [Engine.runParked]
+// does, which the node that parked it may have stopped before.
 func (e *Engine) parkedRunRecovered(ctx context.Context, run sandbox.PendingRun) (*sandbox.Unresumable, error) {
-	if run.EngineAnswers() {
+	over, err := e.parkedRunUnresumable(ctx, run)
+	switch {
+	case over != nil:
+	case run.EngineCarriesOn():
 		e.watchWaits(ctx, run.AgentHandle)
+	default:
+		e.goOnUnread(ctx, run)
 	}
-	return e.parkedRunUnresumable(ctx, run)
+	return over, err
 }

@@ -65,6 +65,9 @@
   - `internal/engine.TestAColleagueIsMetInTheirOwnSessionOnTheWork`
   - `internal/engine.TestAMeetAboutAColleaguesSessionGoesOnInIt`
   - `internal/engine.TestACallNamesOnlyASessionTheColleagueMayBeMetIn`
+  - `internal/sandbox.TestAClaimLentToAParkedRunIsItsResumesAlone`
+  - `internal/engine.TestACallHasAColleaguesRunThatWaitsForAPersonGoOnInTheMeet`
+  - `internal/engine.TestARunWaitingForAPersonWithNoSlotLeavesItsMeet`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -175,3 +178,13 @@ A message about the work of one of the seat's runs joins that run whoever wrote 
 **The caller judges which session a meet is about, and names it by its turn.** The engine lists the sessions it could name, says what each is on, and suggests none ([ADR-0176](0176-a-seats-runs-see-and-message-each-other.md#amendment-a-run-lists-a-colleagues-sessions)). A turn that names no session of that seat refuses the call, as does one whose work an [outsider's](../docs/concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for) keeps apart from the caller's, and the seat's node reads it again as it decides.
 
 **Why not the obvious ways.** Joining a run that is near the work costs no launch, and brings a colleague in from a session that knows nothing of the question while the one that does lies ended beside it. Naming the item in the call fits neither a session on none, a chat thread's, nor an item that several sessions worked. Matching the call's words to a session is the engine guessing at what its caller has just judged.
+
+## Amendment: a run that waits for a person goes on in a meet
+
+**A called seat whose run on the work waits for a person's answer is met in that run.** It takes a slot, goes on in its own session with its question still put, and waits again once its job ends ([ADR-0213](0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md#amendment-a-meet-carries-a-run-on-beside-its-question)). The answer may take days, and the call was refused for as long (`busy_on_work`), though the session that knows the work was there and its slot was free.
+
+**The slot is claimed as the holder answers, and lent to that run alone**, so what the caller is told holds whatever starts on the seat before the first message arrives. Each later message that finds the run waiting claims one the same way, and where there is none to claim, or no budget or room for the job, the seat leaves the meet with why.
+
+**A run that waits for a permission or for another run stays busy on the work.** Its next step is the one it waits for, so a job opened for a meet could only ask again. And a comment on the work still starts a turn of its own ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)): nobody waits live for what comes of it.
+
+**Why not the obvious ways.** A second run beside the one that waits learns the job again and answers for work it did not do. A slot kept for each run that waits for a person is one the seat's other work goes without for days.

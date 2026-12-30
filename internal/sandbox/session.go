@@ -1618,7 +1618,7 @@ func spentNotKept(loss executorkeep.Loss) string {
 // context is named for that.
 func requestRefused(run PendingRun, result Result) bool {
 	return result.RequestRefused && !result.ContextExhausted && !result.Success &&
-		run.Stop == nil && run.Lost == nil && !run.asked()
+		run.Stop == nil && run.Lost == nil && !run.askedItself()
 }
 
 // resumeRefused reports whether a job FAILED because its harness refused to
@@ -1634,7 +1634,7 @@ func requestRefused(run PendingRun, result Result) bool {
 func resumeRefused(run PendingRun, result Result) bool {
 	return result.ResumeRefused && result.Continued && run.Launch.SessionStart != SessionStartFresh &&
 		!result.ContextExhausted && !result.RequestRefused && !result.OutOfMemory && result.JobEnd == "" &&
-		!result.Success && run.Stop == nil && run.Lost == nil && !run.asked()
+		!result.Success && run.Stop == nil && run.Lost == nil && !run.askedItself()
 }
 
 // outgrewItsModel reports whether a job ran out of its model's context
@@ -1665,7 +1665,7 @@ func sessionSpent(run PendingRun, result Result) executorkeep.Loss {
 // fits its model's context, as its launch's record says ([collectedRecord]): a job
 // stopped, lost or parked on a question did not fail, whatever its harness said.
 func ranOutOfContext(run PendingRun, result Result) bool {
-	return result.ContextExhausted && !result.Success && run.Stop == nil && run.Lost == nil && !run.asked()
+	return result.ContextExhausted && !result.Success && run.Stop == nil && run.Lost == nil && !run.askedItself()
 }
 
 // asCollected is run and its result as its collection records them

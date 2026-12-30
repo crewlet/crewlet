@@ -454,7 +454,7 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 			w.WriteString(h.told(b))
 		}
 	case kind == sandbox.LeadKindMeet && a.Meet != nil:
-		w.WriteString("### What came in a meet this work waited in" + at.named + "\n" + meetAgain(a, b))
+		w.WriteString("### What came in a meet this work was in" + at.named + "\n" + meetAgain(a, b))
 		return w.String()
 	case a.Waited != nil:
 		w.WriteString("### A run this work waited for" + at.named + "\n" +
@@ -524,6 +524,17 @@ func keptWords(words string) (string, int) {
 	return kept, len(words) - len(strings.TrimSuffix(kept, "…"))
 }
 
+// leads is [Asked.lead], and beside a person's answer what came in a meet, each kept
+// under its own kind.
+func (a *Asked) leads() []*sandbox.Lead {
+	if a.Meet == nil || a.byMeet() {
+		return []*sandbox.Lead{a.lead()}
+	}
+	answer := *a
+	answer.Meet = nil
+	return []*sandbox.Lead{answer.lead(), (&Asked{Meet: a.Meet}).lead()}
+}
+
 // lead is the answer as its lead keeps it ([sandbox.LeadAnswer]), for a later
 // brief to a session that may lack this one: the question, the words cut to
 // [sandbox.MaxLeadWordsBytes] with the cut counted, who answered and who wrote
@@ -540,7 +551,8 @@ func (a *Asked) lead() *sandbox.Lead {
 	switch {
 	case a.Meet != nil:
 		kind, answer.Question = sandbox.LeadKindMeet, ""
-		answer.Meet = &sandbox.LeadMeet{Meet: a.Meet.Meet, Mail: a.Meet.Mail, Unopened: a.Meet.Unopened}
+		answer.Meet = &sandbox.LeadMeet{Meet: a.Meet.Meet, Mail: a.Meet.Mail, Unread: a.Meet.Unread,
+			Unopened: a.Meet.Unopened}
 		if h := a.Meet.Heard; h != nil {
 			// THE MESSAGE'S WORDS, kept as an answer's are, fenced as its
 			// writer's when told again.

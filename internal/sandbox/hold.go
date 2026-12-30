@@ -221,6 +221,15 @@ type RunHold struct {
 	// ends the run though none landed ([HeldAsked]).
 	AskedAt coord.Stored[coord.InRuns] `json:"asked_at,omitzero"`
 
+	// AskedIn is the job that asked the question this one was carried on beside
+	// (meetbeside.go), empty where the job asked it itself: the name the question
+	// keeps ([PendingRun.QuestionJob]).
+	AskedIn string `json:"asked_in,omitempty"`
+
+	// WaitsFrom is when a job carried on beside its question ended and the run went
+	// back to waiting for its person ([PendingRun.CountedPark]): zero while it works.
+	WaitsFrom time.Time `json:"waits_from,omitzero"`
+
 	// PutAt is when an engine claimed putting the job's question to its audience
 	// while the run is held, and Put that it did ([PendingStore.ClaimPut],
 	// [PendingStore.MarkPut]). Answered is a put question answered, its answer
@@ -456,10 +465,12 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
 	}
 	report.Untold = h.untold(report)
-	if len(report.Work) == 0 && len(report.Untold) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) {
+	if len(report.Work) == 0 && len(report.Untold) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) &&
+		!h.Answered {
 		// NOTHING RUNS AND NOTHING WAS HELD: a box at rest asks only whether its
-		// agent asked a person. Answered and left as it was, since recorded, the
-		// end would stop the work a later turn of the same job starts.
+		// agent asked a person, or has an answer to be given. Answered and left as
+		// it was, since recorded, the end would stop the work a later turn of the
+		// same job starts.
 		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())

@@ -1909,7 +1909,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// row back, which could fail and cost the pairing — and which could, in
 	// principle, find a later job than this one.
 	started := types.ExecutorLaunched{
-		LaunchID: opened.LaunchID, StartedAt: opened.Launch.StartedAt,
+		LaunchID: opened.LaunchID, StartedAt: opened.Launch.StartedAt, AskedIn: opened.JobHold().AskedIn,
 		Agent: req.Turn.AgentID, AgentHandle: req.Turn.AgentHandle,
 		RoleName: req.Turn.Role, TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		SandboxID: box.ID(), Harness: req.Spec.Harness,

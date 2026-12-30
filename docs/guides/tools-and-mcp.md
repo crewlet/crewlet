@@ -548,7 +548,8 @@ including work one of the two filed or wrote, or on another part of its goal, an
 `list_runs` answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
 `same_conversation`, `linked_item`, `on_what_you_wrote`, `wrote_what_you_are_on` or
 `same_top_level_item`), `stage`, `work_item`, with its `work_item_title` where it is under
-the same top-level item, `same_requester`, `this_conversation` and `takes_messages`, and for
+the same top-level item, `same_requester`, `this_conversation` and `takes_messages`
+(whether a [meet](../concepts/meets.md)'s message reaches it now), and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
 (`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
 `branch`, `started` and `title`, the title fenced. With a colleague's `handle` it

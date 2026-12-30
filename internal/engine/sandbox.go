@@ -2109,12 +2109,12 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		Question: asked.Question, Answer: asked.Answer, By: asked.By,
 		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
-		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt,
+		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt, Stands: asked.Stands,
 	}
 	if m := asked.Meet; m != nil {
 		// UNOPENED UNTIL THE RESUME OPENS IT with the run steers
 		// ([runSteers.openHeard]), which this mapping does not hold.
-		out.Meet = &runner.MeetHeard{Meet: m.Meet, Mail: m.Mail, Unopened: m.Heard != nil}
+		out.Meet = &runner.MeetHeard{Meet: m.Meet, Mail: m.Mail, Unread: m.Unread, Unopened: m.Heard != nil}
 	}
 	if refused := asked.Refused; refused != nil {
 		// A REFUSAL, NEVER AN EMPTY ANSWER: the run is told the reply did
@@ -4286,7 +4286,8 @@ func controlOutcome(ctx context.Context, err error) queue.Result {
 	case waits && !storeUnheard(err):
 		return queue.Ack()
 	case nodesFailure(ctx, err), errors.Is(err, sandbox.ErrResumeElsewhere),
-		errors.Is(err, sandbox.ErrSeatNotHeld), errors.Is(err, sandbox.ErrSeatRecovering):
+		errors.Is(err, sandbox.ErrSeatNotHeld), errors.Is(err, sandbox.ErrSeatRecovering),
+		errors.Is(err, sandbox.ErrRunBetweenJobs):
 		return queue.NakNode(err)
 	}
 	return queue.Nak(err)
