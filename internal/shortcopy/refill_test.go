@@ -491,32 +491,56 @@ func (c loweredCopy) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
 	return info, err
 }
 
-// NO COPY IS TAKEN ANEW, AND NO STREAM'S COUNT RAISED, BEFORE THE ENGINE HAS IT REFILL, though the loop that would do so runs from the
-// watch's start on: both change a stream's settings. The alarm stands from the first look on.
+// shortSince is member a's watch, under storeDir, over a copy that b and c showed to lack 69 messages for as long as it takes to refill it,
+// of a stream that somebody lowered.
 //
-// Mutation: do either from the start on.
+//fixedwait:bubble
+func shortSince(t *testing.T, storeDir string) *Watch {
+	t.Helper()
+	three := func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") }
+	mine := with(leader(held("a", 197, 70, 266)), three)
+	whole := func(name string) map[string]streamCopy { return copies(with(held(name, 266, 1, 266), three), false) }
+	w := answering(t, func(time.Duration) streamCopy { return mine }, func(time.Duration) map[string]report {
+		return map[string]report{"b": {copies: whole("b")}, "c": {copies: whole("c")}}
+	})
+	w.storeDir, w.ns = storeDir, loweredCopy{w.ns.(ownCopyNow)}
+	w.record.differs[pair{"S", idOf("b")}] = difference{since: time.Now().Add(-lookEvery), last: time.Now(), missing: 69}
+	return w
+}
+
+// NO COPY IS TAKEN ANEW, AND NO STREAM'S COUNT RAISED, BEFORE THE ENGINE HAS IT REFILL, though the loop that would do so runs from the
+// watch's start on: both change a stream's settings. The alarm stands from the first look on. ONCE THE ENGINE HAS IT, IT DOES.
+//
+// Mutation: do either from the start on; or have the loop that takes the first one's place refill nothing either.
 func TestNothingIsRefilledBeforeTheEngineHasIt(t *testing.T) {
 	t.Parallel()
-	mine := with(leader(held("a", 197, 70, 266)), func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") })
-	whole := func(name string) map[string]streamCopy {
-		return copies(with(held(name, 266, 1, 266), func(c *streamCopy) { c.copies, c.leader = 3, idOf("a") }), false)
-	}
 	for _, refills := range []bool{false, true} {
 		storeDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			w := answering(t, func(time.Duration) streamCopy { return mine }, func(time.Duration) map[string]report {
-				return map[string]report{"b": {copies: whole("b")}, "c": {copies: whole("c")}}
-			})
-			w.storeDir, w.ns = storeDir, loweredCopy{w.ns.(ownCopyNow)}
-			w.record.differs[pair{"S", idOf("b")}] = difference{since: time.Now().Add(-lookEvery), last: time.Now(), missing: 69}
-			m := newMender(w)
+			m := newMender(shortSince(t, storeDir))
 			m.refills = refills
 			m.mend(t.Context(), time.Now())
-			if short := w.Short(); len(short) != 1 || (short[0].Refill != "") != refills || (len(m.lowered) == 1) != refills {
-				t.Errorf("a member that may refill %t reports %+v, and has seen %d streams to raise", refills, short, len(m.lowered))
+			if got := m.w.Short(); len(got) != 1 || (got[0].Refill != "") != refills || (len(m.lowered) == 1) != refills {
+				t.Errorf("a member that may refill %t reports %+v, and has seen %d streams to raise", refills, got, len(m.lowered))
 			}
 		})
 	}
+	storeDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		w := shortSince(t, storeDir)
+		w.mends(t.Context(), false)
+		defer func() { w.stopMending(); w.mending.Wait() }()
+		for _, refills := range []bool{false, true} {
+			if refills {
+				w.Refill(t.Context(), 0)
+			}
+			time.Sleep(relookEvery + relookEvery/2)
+			synctest.Wait()
+			if got := w.Short(); len(got) != 1 || (got[0].Refill != "") != refills {
+				t.Errorf("the engine has it refill %t, and it reports %+v", refills, got)
+			}
+		}
+	})
 }
 
 // A stream deleted while its copy was taken anew, or while old blocks of it are kept, has no
