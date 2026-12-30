@@ -26,8 +26,10 @@
   - `internal/engine.TestWhereTheFilesAreIsAPersonsToSay`
   - `internal/engine.TestARestoredCompanysFilesAreToldNowhereElse`
   - `internal/e2e.TestAFleetOfThree`
+  - `internal/objstore/move.TestAStoreThatWasGivenUpIsAskedSoManyTimes`
+  - `internal/engine.TestTheFilesGoOnWithoutAStoreThatWasGivenUp`
 - **Cost-when-tried:** `crewlet objects migrate` copied for the last time with every node in maintenance mode, and each was then started again with another file. The company stood still for as long as that pass took to list and compare all its files, and a node whose file still named the old store didn't start.
-- **Measured:** 200 simulated worlds made 334 moves while 8,329 files were named: none was lost, 555 were put too late and refused, and 1,294 were asked for by the rows alone. What a put asks took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
+- **Measured:** 200 simulated worlds made 316 moves while 8,280 files were named and 571 stores were given up: none was lost, 446 were put too late and refused, and 1,935 were asked for by the rows alone. What a put asks took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -101,3 +103,23 @@ does one that is gone. The move would hang for the second, or lose what the firs
 What becomes of a store that the files have left. What each kind of reference is owed there
 ([ADR-0081](0081-a-retired-reference-keeps-its-object-for-a-grace.md)), and when an object that nothing
 names may go ([ADR-0027](0027-a-deletion-from-the-shared-store-needs-no-lock.md)).
+
+## Amendment: a store that is gone for good is given up
+
+A store that doesn't answer holds up the files that were to come out of it, and nothing tells one that
+is down from one that is gone. So somebody says it, and the word is a mark on that store in the record
+of where the files are: whoever holds the duty goes by it, and having the files go there again takes
+it off.
+
+**The word ends the waiting and not the asking.** The store is still asked, after every other, by
+three whole passes, each ten minutes after the one before. What it gives back is copied, and what it
+left open in all three is as good as not there: it is listed as lost, and the store is let go. So
+whoever gives up one that works, or that was away for a while, loses nothing by it.
+
+**What calls a file lost sooner is wrong each time.** One failure is a request that got no answer. So
+many in a row are the bad files that lie beside each other, with good ones behind them. A silence of
+some minutes is one that the four copiers share when their connections hang.
+
+**It isn't a person's alone**, as where the files go is: it sends nothing anywhere. It loses data, as a
+node's removal without its copies does, so it takes the same step-up, and Ask Crewlet may bring it to
+somebody to approve.

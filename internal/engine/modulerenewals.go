@@ -91,23 +91,13 @@ func (r moduleRenewals) Put(ctx context.Context, name, text string, version uint
 }
 
 // dropRenewed deletes all that is kept so for the connection of that name, of a module it was
-// to before as well: no operator surface shows a person what is left there.
-func (e *Engine) dropRenewed(ctx context.Context, connection string) error {
+// to before as well: no operator surface shows a person what is left there. still is
+// [setup.TeardownInput.Still].
+func (e *Engine) dropRenewed(ctx context.Context, connection string, still func(context.Context) error) error {
 	estate, err := e.fleetReady()
 	if err != nil {
 		return err
 	}
-	names, err := estate.Names(ctx, module.RenewedOwner)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !module.RenewedAt(connection, name) {
-			continue
-		}
-		if _, err := estate.Delete(ctx, name); err != nil {
-			return err
-		}
-	}
-	return nil
+	return estate.DeleteWhile(ctx, module.RenewedOwner, still,
+		func(name string) bool { return module.RenewedAt(connection, name) })
 }

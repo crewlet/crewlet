@@ -111,8 +111,8 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 
 	// THE RENEWAL AND THE RELEASE.
 	if status, body := hand.send(t, http.MethodPut, l1, first.body(l1)); status != http.StatusOK ||
-		!bytes.Equal(bytes.TrimSpace(body), []byte(`{"epoch":1}`)) {
-		t.Errorf("her renewal answered %d %s, want 200 naming epoch 1", status, body)
+		string(bytes.TrimSpace(body)) != fmt.Sprintf(`{"epoch":%d}`, first.epoch) {
+		t.Errorf("her renewal answered %d %s, want 200 naming epoch %d, as her take", status, body, first.epoch)
 	}
 	if status, body := hand.send(t, http.MethodDelete, l1, first.query(l1)); status != http.StatusNoContent {
 		t.Errorf("her release answered %d %s, want 204", status, body)

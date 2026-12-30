@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -38,6 +39,25 @@ type Heard struct {
 
 	// Silent is a request that it did not answer, nil where there was none.
 	Silent *call.Error
+
+	// none are all that came to nothing, and late is one that the run still waited for as its
+	// time ended.
+	none []*call.Error
+	late *call.Error
+}
+
+// Behind is the request without an answer that something in a run failed for, why being the
+// program's words for that, and nil where it failed for something else: the request that why
+// repeats, or the one that the time ran out on. WHERE THE VENDOR SAID NOTHING AT ALL it is any,
+// whatever words the program has of its own.
+func (h Heard) Behind(why string) *call.Error {
+	if no := repeated(h.none, why); no != nil {
+		return no
+	}
+	if h.Anything {
+		return h.late
+	}
+	return h.Silent
 }
 
 // maxSilent is how many requests without an answer a run is remembered by. A program that
@@ -54,6 +74,7 @@ type silence struct {
 	mu   sync.Mutex
 	open map[*call.Error]bool
 	none []*call.Error
+	late *call.Error
 }
 
 // over reports that the run's time has ended, or is about to.
@@ -103,7 +124,12 @@ func (s *silence) asking(r protocol.Request) (ended func(error)) {
 func (s *silence) behind(why string) *call.Error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, no := range s.none {
+	return repeated(s.none, why)
+}
+
+// repeated is the one of none that why repeats.
+func repeated(none []*call.Error, why string) *call.Error {
+	for _, no := range none {
 		if strings.Contains(why, no.Error()) {
 			return no
 		}
@@ -111,14 +137,28 @@ func (s *silence) behind(why string) *call.Error {
 	return nil
 }
 
-// first is the first request that nobody answered, nil where each was.
-func (s *silence) first() *call.Error {
+// end notes what the run was still waiting for, where its time is over. IT IS CALLED AS THE
+// PROGRAM HAS SPOKEN: the run's end cuts off whatever a program left on its way, and that is
+// no vendor which let the time run out.
+func (s *silence) end() {
+	if !s.over() {
+		return
+	}
+	late := s.atEnd()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.none) == 0 {
-		return nil
+	s.late = late
+}
+
+// heard is what the run heard, anything saying whether the vendor answered at all.
+func (s *silence) heard(anything bool) Heard {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := Heard{Anything: anything, Silent: s.late, none: slices.Clone(s.none), late: s.late}
+	if len(h.none) > 0 {
+		h.Silent = h.none[0]
 	}
-	return s.none[0]
+	return h
 }
 
 // atEnd is a request that a run was still waiting for as its time ended, nil where it was

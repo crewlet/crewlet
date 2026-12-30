@@ -37,6 +37,11 @@ func TestAScopeIsJudgedOnWhatWasRead(t *testing.T) {
 		seataccess.Desired{Enabled: true, Level: "build", Scope: []string{"web"}}); refusal != nil {
 		t.Fatalf("an entry was judged against a list nobody read: %v", refusal)
 	}
+	// TURNING AN AGENT OFF IS HELD TO NEITHER LIST, nor is taking one of two gone entries off it.
+	if refusal := notOffered(company, "desk", "Acme Robots", read,
+		seataccess.Desired{Level: "gone", Scope: []string{"web"}}); refusal != nil {
+		t.Errorf("an agent that is off was held to what is there now: %v", refusal)
+	}
 	required := unread
 	required.ScopeRequired = true
 	refusal := notOffered(company, "desk", "Acme Robots", required,

@@ -213,6 +213,11 @@ var resources = []resource{
 	{Path: "/fleet/settings", Title: func(subject) (string, string) { return "Change the whole fleet's settings", "save" },
 		Summary: "Nothing restarts, and every node goes on working while the streams come to it.",
 		Goes:    func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "deletes")) }, Rows: settingRows("not set")},
+	{Path: "/objects/give-up", Title: func(s subject) (string, string) {
+		return "Give up the object store " + oneLineValue(s.query.Get("store")), "give up"
+	}, Goes: func(subject) wire.Phrase { return wire.Plain("This has the company's files go on without that store.") },
+		Says: func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "files")) },
+		Note: "Nothing is deleted in that store. If it comes back after all, have the company's files go there again."},
 	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 )
 
 // The jobs a case's model connections and relays name, each a launch id.
@@ -393,6 +394,23 @@ func TestAStaleHoldNeverOutlivesItsJob(t *testing.T) {
 	h.expect(t, other, "job B's hold once job A's model connected", "", 0, "")
 	other.Send(holdOf(jobA, 1))
 	other.AwaitClosed("job B's relay, once it handed on a hold of job A")
+}
+
+// THE NEXT LEASE'S HOLD IS THE LATER ONE of a job, even where the record of the leases' numbers was lost between the
+// two, on the numbers as they are, thirteen digits long.
+//
+// Mutations: count on from the record alone; compare them in 32 bits.
+func TestTheNextLeasesHoldIsTheLaterOneAcrossALoss(t *testing.T) {
+	t.Parallel()
+	older, newer := kvtest.AcrossALoss(t)
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		holdDo(t, p, "new")
+		at(t, "the first lease's hold", holdDo(t, p, "restated", jobA, holdOf(jobA, int(older))), jobA, older, browser.HoldHeld)
+		at(t, "once it ended", holdDo(t, p, "closed", jobA, older), jobA, 0, "")
+		at(t, "the next lease's", holdDo(t, p, "restated", jobA, holdOf(jobA, int(newer))), jobA, newer, browser.HoldHeld)
+		at(t, "the first one's, said again", holdDo(t, p, "restated", jobA, holdOf(jobA, int(older))), jobA, newer, browser.HoldHeld)
+	})
 }
 
 // A HOLD OUTLIVES ITS OWN JOB'S CONNECTIONS: its job's relay saying its hello

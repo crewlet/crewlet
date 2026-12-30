@@ -792,7 +792,7 @@ type listingWindow struct {
 	listed func() error
 }
 
-func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (l *listingWindow) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	if _, bounded := ctx.Deadline(); bounded && ctx.Value(joinUnderCase{}) != nil {
 		l.mu.Lock()
 		if l.listed == nil {
@@ -800,7 +800,7 @@ func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, e
 		}
 		l.mu.Unlock()
 	}
-	return l.fleetRegister.Positions(ctx)
+	return l.fleetRegister.NodeRecords(ctx, read)
 }
 
 // ended is the listing's window's Err, nil where the join listed nobody.

@@ -25,6 +25,7 @@ subcommand below is served by it.
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
+| `crewlet objects give-up <store> [config] [-confirm <store>]` | Have the company's files go on without an object store that is gone for good, one that they are being moved out of; without `-confirm` it says what that comes to and does nothing |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
 | `crewlet objects status [config] [-json]` | Where the company's files are kept ([object store's](../concepts/object-store.md) backend, `nats` or an S3 bucket), from a running node: the node that ran the collector's last passes and what each found (objects listed and deleted, unfinished uploads abandoned); files **missing**, **damaged** and **unanswered** by the last finished audit, listed. `-json` prints the fleet view's `objects` block, every field and number as answered, text as written. Token takes `admin` |
 | `crewlet gitlet status [config] [-repo NAME] [-json]` | [Gitlet's](../concepts/gitlet.md) repositories as a running node reads them: status, owner, default branch and head, refs, packs, size, last push; with `-repo`, one repository with its newest pushes (who, and what became of every ref) |
@@ -85,7 +86,7 @@ subcommand below is served by it.
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
 | `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
 | `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
-| `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
+| `crewlet module add <name\|address[:version][@digest]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
@@ -986,6 +987,7 @@ Prints what the company installed. Takes `config.read`.
 crewlet module add stripe [-name NAME] [-yes]
 crewlet module add ghcr.io/acme/crewlet-stripe
 crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
+crewlet module add ghcr.io/acme/crewlet-stripe@sha256:9f2c…
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
@@ -994,6 +996,7 @@ One word names a module of the [store](../getting-started/configuration.md#modul
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
 - `-yes` skips the question. Without it, a command nobody answers changes nothing.
+- An address may end with a digest: the package's own, as `crewlet module push` prints it, or its image's, as a registry's page writes it. The digest decides, whatever version stands before it.
 - A file is handed to the node, which has the company keep it, so it needs no registry.
 
 ### `crewlet module remove`
@@ -1605,6 +1608,7 @@ be stated; `crewlet retention status` names those nodes.
 
 ```
 crewlet objects status [-json] [<config.yaml>] [-api URL]
+crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
 crewlet objects migrate -to s3 -target <path> [-final] [-wait D] [-json] [<config.yaml>] [-api URL]
 ```
 
@@ -1632,6 +1636,14 @@ coordination store did not answer, it runs no object store, or it answered a
 state this build does not know) and zero otherwise, unreadable files included: a
 store that lost bytes is an answer, and the [`objects_missing`](alarms.md) alarm
 is what pages for it.
+
+### `crewlet objects give-up`
+
+Has the company's files go on without an object store that is gone for good, one that they are [being moved out of](../concepts/object-store.md#moving-the-files-to-a-bucket). Without `-confirm` it says what that comes to, with how many files are nowhere else yet and the first of them, does nothing and exits non-zero. Without a store it names those there are.
+
+The store is still asked for them three times, ten minutes apart. What it hasn't given back by then is lost, and [`crewlet fleet settings`](#crewlet-fleet-settings) names it. Nothing is deleted in that store.
+
+Any node that runs takes it ([`POST /objects/give-up`](api-endpoints.md#post-objectsgive-up)).
 
 ### `crewlet objects migrate`
 
@@ -2571,7 +2583,8 @@ number: rows of the deleted one print `left`, and to a node with such rows every
 `ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
-an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
+an older copy, with how far each node's rows reach on it and which reach furthest. A node whose row can't be
+read shows `?` there, and nobody is named the furthest beside it. The block is absent when
 there is none, and leaves out the usage log, which each node re-anchors for
 itself. `RESERVE` is the top of the ceiling every log but the usage log keeps
 for gate records ([the gate
