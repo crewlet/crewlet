@@ -497,12 +497,11 @@ const putBackKept = ": put it back, and keep the present one."
 // about here: what one that can't read on holds, another that can may hold too.
 func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 	var on, untold, unread []string
-	var cause error
 	for _, r := range in.ReadOn {
 		switch {
 		case !slices.Contains(nodes, r.Node):
 		case r.Unread != nil:
-			unread, cause = append(unread, r.Node), r.Unread
+			unread = append(unread, r.Node)
 		default:
 			on = append(on, r.Node)
 			if r.Untold {
@@ -530,14 +529,14 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 			left += " But "
 		}
 		left += fmt.Sprintf("nothing says now whether %s can read on, since what the trim took couldn't be read. %s. If it can, it "+
-			"counts again once it was started and has read on.", words.Or(unread), askAgain(damagedFloor(in.Stream, cause)))
+			"counts again once it was started and has read on.", words.Or(unread), askAgain(nil))
 	}
 	return left + " What no node that reads on holds, " + replaced + " keeps" + putBackKept
 }
 
 // ReadsOn is an evicted node that counts again once it was started and has read on. Untold is that its rows may lack some of what a
-// trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). Unread is why what the
-// trim took couldn't be read, and then nobody knows whether it can.
+// trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). A DAMAGED ROW IS SUCH A
+// ONE TOO ([RemovedOf]). Unread is why what the trim took couldn't be read, and then nobody knows whether it can.
 type ReadsOn struct {
 	Node   string
 	Untold bool
