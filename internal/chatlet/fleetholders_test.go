@@ -2030,7 +2030,7 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 			w.trimmedTo(4)
 			b.replaced(nil)
 			said := b.asksUnflagged()
-			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database, put back, keeps it",
+			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database keeps it: put it back, and keep the present one",
 				"KEEP WHAT YOU MOVED") // though b's database is empty: it can't tell of the other logs
 			if strings.Contains(said, "once it has read on") {
 				w.fails("b is sent to wait for a, which never reads on: %s", said)
@@ -2051,16 +2051,17 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 	t.Parallel()
 	const waits, only, lack, unknown = "once it has read on it counts again, and the answer then offers its snapshot",
-		"only this node's replaced database, put back, keeps it", "so they may lack some of what it took", "nothing says now whether"
+		"only this node's replaced database keeps it: put it back, and keep the present one", "so they may lack some of what it took", "nothing says now whether"
+	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
 	for name, tc := range map[string]struct {
 		further      uint64 // how many records past a's end the trim took
 		silent, down bool
 		says, not    []string
 	}{
-		"the trim's row names it":             {0, false, false, []string{waits}, []string{only, lack, unknown}},
-		"the trim's row doesn't say which":    {0, true, false, []string{waits, lack, only}, []string{unknown}},
-		"the trim's row can't be read":        {0, false, true, []string{unknown, "Ask again in a minute", "If it can't, " + only}, []string{waits, lack}},
-		"the trim went one record further on": {1, false, false, []string{"If there's no such node, " + only}, []string{waits, lack, unknown}},
+		"the trim's row names it":             {0, false, false, []string{waits, rest}, []string{only, lack, unknown}},
+		"the trim's row doesn't say which":    {0, true, false, []string{waits, lack, rest}, []string{only, unknown}},
+		"the trim's row can't be read":        {0, false, true, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack}},
+		"the trim went one record further on": {1, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2114,17 +2115,102 @@ func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 	}
 }
 
+// OF TWO EVICTED NODES THE ANSWER SAYS ONCE WHAT ONLY THE REPLACED DATABASE KEEPS: what neither holds that reads on. a ends where the
+// trim did, and c one record below it, which never reads on, or one above. Whatever c holds in the first case, a holds too, and what a
+// may lack in the second, c holds. b then takes a snapshot from the one that the answer named, and has it all.
+//
+// Mutation: say of one of the two that only the replaced database keeps what it holds.
+func TestOfTwoEvictedNodesTheAnswerSaysOnceWhatNeitherKeeps(t *testing.T) {
+	t.Parallel()
+	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
+	const lack, unknown = `whether it took the record that the rows of "a" end at`, `nothing says now whether "a" can read on`
+	for name, tc := range map[string]struct {
+		above, silent, down bool // where c ends, and what the trim's row says
+		waits               string
+		says, not           []string
+	}{
+		"c below, the trim's row names a's record": {false, false, false, `"a"`, nil, []string{lack, unknown}},
+		"c below, it doesn't say which":            {false, true, false, `"a"`, []string{lack}, []string{unknown}},
+		"c below, it can't be read":                {false, false, true, "", []string{unknown}, []string{lack}},
+		"c above, the trim's row names a's record": {true, false, false, `"a" or "c"`, nil, []string{lack, unknown}},
+		"c above, it doesn't say which":            {true, true, false, `"a" or "c"`, []string{lack}, []string{unknown}},
+		"c above, it can't be read":                {true, false, true, `"c"`, []string{unknown}, []string{lack}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			for room := 1; room <= 3; room++ {
+				a.opensRoom(room)
+			}
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			b.lostTo(5)
+			first, second := c, a
+			if tc.above {
+				first, second = a, c
+			}
+			for _, n := range []*fleetNode{a, c} {
+				n.build()
+				n.adoptsFrom("b")
+			}
+			for i, n := range []*fleetNode{first, second} {
+				b.opensRoom(6 + i)
+				n.sync()
+				w.quiet[n.id] = true
+			}
+			b.sync()
+			w.onlyRuns("b")
+			b.takes("a", false)
+			b.takes("c", false)
+			for room := 11; room <= 13; room++ {
+				b.opensRoom(room)
+			}
+			b.sync()
+			w.floorSilent = tc.silent
+			w.trimmedTo(a.stands().seq + 1)
+			b.replaced(nil)
+			w.floorDown = tc.down
+			said := b.asksUnflagged()
+			if b.says(said, append(tc.says, rest)...); tc.waits != "" {
+				b.says(said, "re-run a minute after "+tc.waits+" started")
+			}
+			if strings.Count(said, "keep the present one") != 1 {
+				w.fails("b is told more than once what only the replaced database keeps: %s", said)
+			}
+			for _, not := range tc.not {
+				if strings.Contains(said, not) {
+					w.fails("b is told %q, which doesn't hold here: %s", not, said)
+				}
+			}
+			w.floorDown = false
+			clear(w.quiet)
+			w.onlyRuns("a", "b", "c")
+			for _, n := range []*fleetNode{a, c} {
+				n.build()
+				n.sync()
+				if reads := n == a || tc.above; n.up() != reads {
+					w.fails("%s, started, follows the log: %v, want %v", n.id, n.up(), reads)
+				}
+			}
+			b.adoptsFrom(second.id)
+			w.holdsRooms(b, 1, 2, 3, 5, 6, 7, 11, 12, 13)
+		})
+	}
+}
+
 // AN EVICTED NODE THAT MAY HOLD WHAT THESE ROWS LACK IS NAMED, with its readmission: whether it was seen in the generation these rows
 // go on over or was evicted before that was opened. It gives nothing up that counts, so the flag goes on without it. THE READMISSION IS
 // NAMED WHERE IT LANDS: here while the log still holds what these rows read next, and on another node once a trim took that. With no
-// other node, one that follows the log counts again once it has read on; else only the replaced database, put back, keeps it.
+// other node, one that follows the log counts again once it has read on; else only the replaced database keeps it.
 //
 // Mutations: leave out who is evicted; list one as merely away; count its rows as given up; name the readmission here whatever the log
 // begins at, or nowhere; say of either that the other's way is left.
 func TestAnEvictedNodeThatMayHoldItIsNamed(t *testing.T) {
 	t.Parallel()
 	const elsewhere, back, readsOn = "on another node that isn't evicted and follows the log, since this node's rows can't",
-		"If there's no such node, only this node's replaced database, put back, keeps it",
+		"If there's no such node, only this node's replaced database keeps it: put it back, and keep the present one",
 		`If there's no such node, re-run a minute after "a" started: once it has read on it counts again`
 	for name, tc := range map[string]struct {
 		seen, runs, whole bool

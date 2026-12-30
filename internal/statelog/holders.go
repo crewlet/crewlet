@@ -468,17 +468,22 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 	case in.FirstSeq <= 1:
 		return joint + "readmit it" + verb + other + ", or on a new data node with an empty database, since this node's rows can't, and re-run."
 	}
-	keeps := "only this node's replaced database, put back, keeps it."
+	replaced := "only this node's replaced database"
 	if in.Followed != nil && in.Followed.Readmitted {
-		keeps = "only this node's replaced database, if there is one, put back, keeps it."
+		replaced = "only this node's replaced database, if there is one,"
 	}
-	left := " If there's no such node, " + in.leftOf(nodes, keeps)
+	left := " If there's no such node, " + in.leftOf(nodes, replaced)
 	return joint + "readmit it" + verb + other + ", since this node's rows can't, and re-run." + left
 }
 
-// leftOf is what is left to do about nodes where none can readmit them, keeps being what the replaced database is good for: whoever
-// can read on counts again by itself. WHERE THE TRIM'S ROW LEAVES THAT OPEN, the answer says so and names both ways.
-func (in ReanchorInputs) leftOf(nodes []string, keeps string) string {
+// putBackKept ends what says that the replaced database keeps something. ALSO WHERE THE PRESENT ONE HOLDS NOTHING OF THIS LOG: it holds
+// the rows of every log.
+const putBackKept = ": put it back, and keep the present one."
+
+// leftOf is what is left to do about nodes where none can readmit them: whoever can read on counts again by itself, and replaced is
+// what keeps the rest. WHERE THE TRIM'S ROW LEAVES THAT OPEN, the answer says so. THE REST IS SAID ONCE, OF ALL OF THEM: what one that
+// can't read on holds, another that can may hold too.
+func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 	var on, untold, unread []string
 	var cause error
 	for _, r := range in.ReadOn {
@@ -494,7 +499,7 @@ func (in ReanchorInputs) leftOf(nodes []string, keeps string) string {
 		}
 	}
 	if len(on)+len(unread) == 0 {
-		return keeps
+		return replaced + " keeps it" + putBackKept
 	}
 	var left string
 	if len(on) > 0 {
@@ -503,20 +508,16 @@ func (in ReanchorInputs) leftOf(nodes []string, keeps string) string {
 	}
 	if len(untold) > 0 {
 		left += fmt.Sprintf(" The trim's row doesn't say whether it took the record that the rows of %s end at or another one, so they "+
-			"may lack some of what it took. For that, %s", words.Or(untold), keeps)
+			"may lack some of what it took.", words.Or(untold))
 	}
 	if len(unread) > 0 {
 		if len(on) > 0 {
 			left += " But "
 		}
 		left += fmt.Sprintf("nothing says now whether %s can read on, since what the trim took couldn't be read. %s. If it can, it "+
-			"counts again once it was started and has read on. If it can't, %s", words.Or(unread),
-			askAgain(damagedFloor(in.Stream, cause)), keeps)
+			"counts again once it was started and has read on.", words.Or(unread), askAgain(damagedFloor(in.Stream, cause)))
 	}
-	if len(on)+len(unread) < len(nodes) {
-		left += " Of what the others hold, " + keeps
-	}
-	return left
+	return left + " What no node that reads on holds, " + replaced + " keeps" + putBackKept
 }
 
 // ReadsOn is an evicted node that counts again once it was started and has read on. Untold is that its rows may lack some of what a
