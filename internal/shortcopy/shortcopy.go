@@ -63,18 +63,18 @@
 // # What proves a mailbox's copy whole
 //
 // NEVER ITS COUNT ALONE: while a mailbox is read empty, a short one behind on the drops holds
-// as many as a whole one. But a drop is an entry of the stream's raft log, as a write is. So a
-// copy in doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one
-// entry under the same consumers, and alike. TWICE, half a minute apart. The other may not be
-// in doubt. After a power cut all are, and one is whole that met every other not found short
+// as many as a whole one. But a drop is an entry of the raft log, as a write is. So a copy in
+// doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
+// under the same consumers, and alike. TWICE, half a minute apart. The other may not be in
+// doubt. After a power cut all are, and one is whole that met every other not found short
 // ([record.metEvery]): two that lost different letters can be alike. What was found short
-// stays that until such a proof, or until nobody holds a letter of that time
+// stays so until such a proof, or until nobody holds a letter of that time
 // ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
 // FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
 // nobody waits for. A crash that costs exactly as many as it leaves of those goes unnoticed
-// until the server's own check clears them. Where a power cut costs one copy most, two
-// that lost other blocks of one size count as whole: the first one's old blocks may hold what
-// they lack.
+// until all before are read and the server drops them. Where a power cut costs one copy most,
+// two that lost other blocks of one size count as whole: the first one's old blocks may hold
+// what they lack.
 //
 // # A copy that is no longer written
 //

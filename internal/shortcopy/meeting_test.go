@@ -209,7 +209,7 @@ func TestACopyInDoubtProvesNoOther(t *testing.T) {
 		"a power cut":                {[]string{"a", "b", "c"}, "bc", nil, map[string]fullness{"b": copyWhole, "c": copyWhole}, true},
 		"a power cut, and c is away": {[]string{"a", "b"}, "b", nil, map[string]fullness{"b": copyUnseen, "c": copyUnseen}, false},
 		"a power cut, and b lost letters": {[]string{"a", "b", "c"}, "bc", map[string]uint64{"b": 980},
-			map[string]fullness{"b": copyLacking, "c": copyWhole}, false},
+			map[string]fullness{"b": copyLacking, "c": copyWhole}, true},
 	} {
 		r, began := recordOf("a"), time.Now()
 		for _, member := range tc.crashed {
@@ -405,6 +405,104 @@ func TestACopyIsNotedWithTheOneItWasShortBeside(t *testing.T) {
 	}
 }
 
+// A WHOLE COPY WAITS FOR NONE THAT STAYS SHORT: a came back from a crash and met b, which vouches for it, and c is short and never
+// refilled. So a's own is proven, and no row says that nobody can tell, neither beside c nor beside b.
+//
+// Mutation: want a proof beside every other copy; go by one that is away as by one that was looked at; or keep the row beside c.
+func TestAWholeCopyIsProvenBesideOneThatStaysShort(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		third  uint64
+		away   bool
+		proven bool
+	}{
+		"the third is short": {third: 940, proven: true},
+		"the third is away":  {away: true},
+	} {
+		r, began := recordOf("a"), time.Now()
+		r.runs[r.self] = run{crashed: true, began: began}
+		for d := time.Duration(0); d <= 3*lookEvery; d += closeEvery {
+			for _, theirs := range []streamCopy{mail("b", 990), mail("c", tc.third)} {
+				if theirs.member == idOf("c") && tc.away {
+					continue
+				}
+				r.before = copies(mail("a", 990), false)
+				r.hears(theirs.member, "1", copies(theirs, false), began.Add(d))
+				r.look(copies(mail("a", 990), false), copies(theirs, false), began.Add(d))
+			}
+		}
+		if got := r.proven("S", ids("a", "b", "c")); got != tc.proven {
+			t.Errorf("%s: this member's copy is proven: %t, want %t", name, got, tc.proven)
+		}
+		at := began.Add(4 * lookEvery)
+		r.untold[versus{pair{"S", r.self}, idOf("c")}] = began
+		if r.untolds(at); len(r.untold) != 0 {
+			t.Errorf("%s: with b vouching for it, nobody can tell of %v", name, r.untold)
+		}
+	}
+}
+
+// THE OWN COPY'S PROOFS END ONCE IT IS FOUND SHORT, so that it vouches for none from then on.
+//
+// Mutation: leave them.
+func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
+	t.Parallel()
+	r, b, now := recordOf("a"), pair{"S", idOf("b")}, time.Now()
+	r.runs[r.self] = run{crashed: true, began: now}
+	own := versus{pair{"S", r.self}, b.member}
+	for d := time.Duration(0); d <= 2*lookEvery; d += relookEvery {
+		if _, tell := r.differs[b].told(); !tell {
+			r.notes(own, proof{since: now.Add(-staysFor), last: now.Add(d)})
+		}
+		r.before = copies(mail("a", 940), false)
+		r.hears(b.member, "1", copies(mail("b", 990), false), now.Add(d))
+		r.look(copies(mail("a", 940), false), copies(mail("b", 990), false), now.Add(d))
+	}
+	if !r.shortHere("S") || len(r.proofs[own.pair]) != 0 {
+		t.Errorf("this member's copy is short: %t, and its proofs are %+v; want it short, and none", r.shortHere("S"), r.proofs[own.pair])
+	}
+}
+
+// WHO READS IS ASKED AGAIN ONCE A LOOK, for a reader that was removed or made since changes what a member may drop, and two
+// copies meet only under the same ones. AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And
+// the group of a copy that another one is held against is asked for too.
+//
+// Mutation: ask who reads once for good; judge before the logs' ends are there; or ask only for the copies in doubt.
+func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
+	t.Parallel()
+	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
+	for name, tc := range map[string]struct {
+		here, there time.Duration // Since when it is known who reads.
+		asks        bool
+	}{
+		"just asked":          {0, 0, false},
+		"asked at b long ago": {0, closeFor, true},
+		"asked here long ago": {closeFor, 0, true},
+	} {
+		r.readers[r.self], r.readers[b] = readers{at: now.Add(-tc.here)}, readers{at: now.Add(-tc.there)}
+		if r.asksReaders(b, now) != tc.asks {
+			t.Errorf("%s: it is asked again: %t, want %t", name, !tc.asks, tc.asks)
+		}
+	}
+	q := question{groups: []string{"g"}, from: map[string]raftLog{"g": {}}, to: map[string]raftLog{}, theirs: map[string]streamCopy{}}
+	if q.said() {
+		t.Error("an answer without where the log stood after the counts is taken for all of it")
+	}
+	if q.to["g"] = (raftLog{}); !q.said() {
+		t.Error("an answer with all of it is still waited for")
+	}
+	mine := mail("a", 990)
+	r.own, r.groups["S"] = copies(mine, false), ids("a", "b", "c")
+	r.said[c] = report{at: now, copies: copies(mail("c", 990), false)}
+	if got := r.asksPlaces(c, now); len(got) != 0 {
+		t.Fatalf("with nothing in question c is asked about %v", got)
+	}
+	r.closer[versus{pair{"S", b}, c}] = closeLook{}
+	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
+		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
+	}
+}
+
 // A LOOK THAT FINDS A COPY SHORT ENDS WHAT ANOTHER MET OF IT TOO, but not a proof that stands.
 //
 // Mutation: end only what the short copy met itself; or every proof beside it.
@@ -452,7 +550,7 @@ func TestTwoCopiesThatLostAsMuchProveNothingWithoutTheThird(t *testing.T) {
 				theirs := mail(member, tc.left)
 				if asked++; member == "c" && d > tc.goes {
 					continue
-				} else if member == "c" && !(tc.drops && asked/2%10 == 0) {
+				} else if member == "c" && (!tc.drops || asked/2%10 != 0) {
 					theirs = mail(member, 990)
 				} else if member == "c" {
 					theirs = atWork(theirs)
@@ -549,6 +647,8 @@ func TestAFindEndsOnceNothingOfItIsLeft(t *testing.T) {
 		first   uint64 // Of c's copy.
 		away    bool
 		crashed bool // b's member.
+		group   string
+		filling bool
 		ends    bool
 		b       fullness
 	}{
@@ -557,6 +657,8 @@ func TestAFindEndsOnceNothingOfItIsLeft(t *testing.T) {
 		"c holds the last one still": {first: 1000, b: copyLacking},
 		"c holds none of them":       {first: 1001, ends: true, b: copyWhole},
 		"b came back from a crash":   {first: 1500, crashed: true, ends: true, b: copyUnseen},
+		"c is of another group":      {first: 1500, group: "another", b: copyLacking},
+		"a's is being filled":        {first: 1500, filling: true, b: copyLacking},
 	} {
 		r, began := recordOf("a"), time.Now()
 		r.groups["S"] = ids("a", "b", "c")
@@ -566,6 +668,12 @@ func TestAFindEndsOnceNothingOfItIsLeft(t *testing.T) {
 		now := began.Add(lookEvery)
 		mine, theirs := at("a", 1500, 1600), atWork(at("b", 1500, 1600))
 		r.said[c.member] = report{at: now, copies: copies(at("c", tc.first, 1600), false)}
+		if tc.group != "" {
+			r.said[c.member].copies["S"] = with(at("c", tc.first, 1600), func(c *streamCopy) { c.group = tc.group })
+		}
+		if tc.filling {
+			r.filling["S"] = Short{Stream: "S"}
+		}
 		if tc.away {
 			r.said[c.member] = report{at: now.Add(-3 * lookEvery), copies: r.said[c.member].copies}
 		}

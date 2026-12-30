@@ -153,13 +153,16 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 // proven is whether the looks of this run proved this member's copy of stream whole beside that of each other
 // of members ([record.proves]). ONE THAT ISN'T THERE LEAVES IT OPEN, for its copy may be the only one that
 // shows what this one lacks. How long this server has run tells nothing: once it has played its log it cuts no
-// copy any more, and what it cut by then is gone.
+// copy any more, and what it cut by then is gone. A MAILBOX'S COPY WAITS FOR NO MEETING WITH EACH, only for
+// one that vouches for it and a look at every other: it never meets one that stays short.
 func (r *record) proven(stream string, members []peerID) bool {
-	if _, short := r.fullest(stream); short {
+	mailbox := r.own[stream].dropsOnAcks
+	if _, short := r.fullest(stream); short || mailbox && r.doubtOf(stream, r.self) != doubtNone {
 		return false
 	}
 	return !slices.ContainsFunc(members, func(m peerID) bool {
-		return m != r.self && !r.proofs[pair{stream, r.self}][m].stands()
+		looked := r.proofs[pair{stream, r.self}][m].stands() || mailbox && r.judged[pair{stream, m}]
+		return m != r.self && !looked
 	})
 }
 
@@ -219,7 +222,7 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	for member, said := range r.said {
 		if q, asked := r.closerAsked[member]; (!asked || now.Sub(q.at) > closeGap) && !said.off && wants(r, member, now) {
 			is := question{at: now, groups: r.asksPlaces(member, now), from: map[string]raftLog{}, to: map[string]raftLog{}}
-			is.readers = len(is.groups) > 0 && (now.Sub(r.readers[member].at) >= closeFor || now.Sub(r.readers[r.self].at) >= closeFor)
+			is.readers = len(is.groups) > 0 && r.asksReaders(member, now)
 			servers[member], questions[member], r.closerAsked[member] = said.server, is, is
 			groups, anew = append(groups, is.groups...), anew || is.readers
 		}
@@ -243,6 +246,14 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 		w.unasked(askPlaced(w.system, id, w.answers, questions[member]))
 	}
 }
+
+// asksReaders is whether it is time to ask again who reads the streams, here and at member: once a look.
+func (r *record) asksReaders(member peerID, now time.Time) bool {
+	return now.Sub(r.readers[member].at) >= closeFor || now.Sub(r.readers[r.self].at) >= closeFor
+}
+
+// said is whether the answer is all there: the counts, and where each log stood after them.
+func (q question) said() bool { return q.theirs != nil && len(q.to) == len(q.groups) }
 
 // askPlaced asks whom for its counts, and before and after them where the logs of q's groups stand. IN THIS ORDER, as
 // [askWrites] and [askCounts] are.
@@ -292,7 +303,7 @@ func (w *Watch) counted(resp server.ServerAPIJszResponse) {
 func (w *Watch) judgesCloser(member peerID) {
 	w.mu.Lock()
 	q, asked := w.record.closerAsked[member]
-	complete := asked && q.theirs != nil && len(q.to) == len(q.groups)
+	complete := asked && q.said()
 	w.mu.Unlock()
 	if !complete {
 		return
