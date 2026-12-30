@@ -134,9 +134,10 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	}
 
 	// CHECK NOW IS TOLD APART FROM THE PASS THAT WRITES.
-	if out := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil); out.Code != http.StatusOK {
+	if out := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil); out.Code != http.StatusAccepted {
 		t.Fatalf("check = %d: %s", out.Code, out.Body)
 	}
+	s.setup.ChecksEnded()
 	if runs := runner.Recent("desk"); len(runs) != 2 || runs[0].Cause != setup.CauseCheck || runs[0].By == "" {
 		t.Errorf("the runner remembers %+v, want the check on top, and whose it was", runs)
 	}

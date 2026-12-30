@@ -307,6 +307,8 @@ type Service struct {
 	clock func() time.Time
 	fleet fleettime.Clock
 	trips *trips.Pages
+	// checks are the checks people asked for that are on their way ([Service.Stop]).
+	checks checks
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -1569,10 +1571,10 @@ var errSurfaceBusy = errors.New("setupapi: this surface is being written at")
 // moment from finishing.
 const disconnectRetryFor = 3 * time.Second
 
-// disconnectRetryEvery is the retry cadence: six attempts per window, enough to
-// catch a pass finishing, few enough that a dozen operators pressing Disconnect
-// are no load.
-const disconnectRetryEvery = 500 * time.Millisecond
+// surfaceRetryEvery is how often a disconnect or a check asks again for a surface
+// that another writer holds: soon enough to catch a pass finishing, seldom enough
+// that a dozen people pressing at once are no load.
+const surfaceRetryEvery = 500 * time.Millisecond
 
 // markDisconnecting records the intent on the fleet row, so the loop picks it
 // up and the screen stops showing a connected integration. The row is written
@@ -1596,7 +1598,7 @@ func (s *Service) markDisconnecting(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(disconnectRetryEvery):
+		case <-time.After(surfaceRetryEvery):
 		}
 		if _, release, held, err = s.passes.Hold(ctx, kind); err != nil {
 			return fmt.Errorf(

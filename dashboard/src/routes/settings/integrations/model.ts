@@ -29,11 +29,13 @@ import {
   type OrgServices,
 } from "~/lib/services.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
+import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { asSentence } from "~/lib/format.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
+import type { SetupCheckAsked } from "~/contract/setup.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
@@ -60,6 +62,7 @@ import {
   type EntryState,
   type Present,
 } from "./entries.ts";
+import { lookOf, useLooked } from "./looks.ts";
 import { useInstalled } from "./store/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
@@ -304,8 +307,13 @@ export interface Model {
   trafficKnown: boolean;
   trafficSince: string | null;
   avatarOf: (handle: string) => AgentAvatar | null;
-  /** Asks the loop to look at the app now. A refusal says why, and whether it is a pass already at work. */
+  /**
+   * Asks for a look at the app now, and ends once its rows hold what that found, or
+   * with why there is nothing to wait for.
+   */
   check: (tool: Tool) => Promise<CheckRefusal | null>;
+  /** The apps being checked, by their own key. */
+  checking: ReadonlySet<string>;
   /** What the disconnect dialog needs for one tool. */
   dropFor: (tool: Tool) => DropPlan;
   watch: () => void;
@@ -313,7 +321,7 @@ export interface Model {
 
 export interface CheckRefusal {
   words: string;
-  /** A look at the app is under way, so the words are over once it has ended. */
+  /** The app may still be looked at, so the words are over once it has been. */
   running: boolean;
 }
 
@@ -765,8 +773,10 @@ export function useIntegrations(): Model {
     [index],
   );
   const [settling, setSettling] = useState(false);
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set<string>());
   const read = useQuery("integrations", undefined, {
-    pollMs: settling ? 4_000 : 60_000,
+    // A CHECK IS FOLLOWED AS A SYNC IS, for as long as it takes.
+    pollMs: checking.size > 0 ? SYNC_POLL_MS : settling ? 4_000 : 60_000,
     refetchOnFocus: true,
   });
   const { loading, error, refusal, refetch } = read;
@@ -808,6 +818,7 @@ export function useIntegrations(): Model {
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
+  const looked = useLooked(rows);
   const check = useCallback(
     async (tool: Tool): Promise<CheckRefusal | null> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
@@ -815,28 +826,44 @@ export function useIntegrations(): Model {
       const kinds = tool.entry.surfaces
         .filter((s) => setup.byKey.get(s.key)?.can_provision)
         .map((s) => s.key);
+      setChecking((now) => new Set(now).add(tool.entry.key));
+      const looks: Promise<boolean>[] = [];
+      let refused: CheckRefusal | null = null;
       try {
-        for (const kind of kinds)
-          await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        return null;
+        for (const kind of kinds) {
+          // WHAT THE PAGE HOLDS IS NO ANSWER EITHER: it may be older than the look
+          // the engine names, which the next read then brings.
+          const shown = lookOf(rows.get(kind));
+          const asked = (await rest.post(
+            `/setup/integrations/${pathSegment(kind)}/check`,
+          )) as SetupCheckAsked;
+          looks.push(looked(kind, [shown, asked.last_attempt_at]));
+        }
       } catch (err) {
-        // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
-        // no longer waited for.
-        const running =
-          err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
-        // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
-        const words =
-          err instanceof RestError && !err.unanswered
-            ? err.detail || err.sentence || "Refused."
-            : refusalText(err);
-        return { words, running };
+        refused = {
+          // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
+          words:
+            err instanceof RestError && !err.unanswered
+              ? err.detail || err.sentence || "Refused."
+              : refusalText(err),
+          running: err instanceof RestError && err.unanswered,
+        };
+      }
+      try {
+        const ends = await Promise.all(looks);
+        if (refused || ends.every(Boolean)) return refused;
+        return {
+          words: `This check didn’t finish. Crewlet looks at ${tool.entry.name} again by itself.`,
+          running: true,
+        };
       } finally {
-        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
-        // found: left unread, that stands under this one's answer as if it were its own.
+        setChecking((now) => new Set([...now].filter((key) => key !== tool.entry.key)));
+        // THE FORM'S HALF AND THE MODULES ARE READ AGAIN TOO, which the look may have
+        // moved, and the rows of a check that was refused.
         watch();
       }
     },
-    [setup.byKey, watch],
+    [setup.byKey, rows, looked, watch],
   );
 
   const dropFor = useCallback(
@@ -878,6 +905,7 @@ export function useIntegrations(): Model {
     trafficSince: data?.traffic_since ?? null,
     avatarOf,
     check,
+    checking,
     dropFor,
     watch,
   };

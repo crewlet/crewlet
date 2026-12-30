@@ -467,6 +467,7 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	})
 	mount(t, s.mux, s.setup, s.config)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", "", nil)
+	s.setup.ChecksEnded()
 	if res.Code/100 != 2 || len(pass.calls) != 1 || pass.calls[0].Sink != nil {
 		t.Fatalf("it answered %d after %+v: %s", res.Code, pass.calls, res.Body)
 	}

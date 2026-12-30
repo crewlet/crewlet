@@ -1889,9 +1889,10 @@ func TestAPassIsHandedTheKeyItsAddressIsReadFrom(t *testing.T) {
 			s.seedDesk(t)
 
 			res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
-			if res.Code != http.StatusOK {
+			if res.Code/100 != 2 {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
+			s.setup.ChecksEnded()
 			in, calls := pass.last()
 			if calls != 1 {
 				t.Fatalf("the pass ran %d times", calls)
@@ -1957,9 +1958,10 @@ func TestACheckRunsTheSamePassReadOnly(t *testing.T) {
 	s.seedDesk(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if res.Code != http.StatusOK {
+	if res.Code != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the pass ran %d times", calls)
@@ -1989,9 +1991,10 @@ func TestACheckWithNoExternalURLRunsAndReportsIt(t *testing.T) {
 	s.seedDesk(t)
 
 	got := s.do(t, http.MethodPost, "/setup/integrations/desk/check", `{}`, nil)
-	if got.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", got.Code, got.Body)
+	if got.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", got.Code, got.Body)
 	}
+	s.setup.ChecksEnded()
 	in, calls := pass.last()
 	if calls != 1 {
 		t.Fatalf("the check ran %d times", calls)
@@ -2127,8 +2130,8 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 }
 
 // NO FAILED PASS SAYS THAT THE APP REFUSED: one nobody reached, a program still getting
-// ready and a fault of the engine's own are each answered as what they are, on a check and
-// on a pass that writes. Mutation: answer every fault as a refusal.
+// ready and a fault of the engine's own are each answered as what they are on a pass that
+// writes, and stand so in the status after a check. Mutation: answer every fault as a refusal.
 func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 	t.Parallel()
 	const away = "Desk could not be reached: the connection failed."
@@ -2150,9 +2153,18 @@ func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
 				t.Parallel()
 				s := newSurface(t)
 				s.seed(t)
-				s.withPass(t, &recordingPass{err: c.err})
+				status, _ := s.withPass(t, &recordingPass{err: c.err})
 				s.seedDesk(t)
 				res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
+				if route == "check" {
+					s.setup.ChecksEnded()
+					state, _ := status.get("desk")
+					if away := c.status == http.StatusBadGateway; state.LastError != c.err.Error() ||
+						state.LastProblem != integration.Problem(c.err) || state.Unreached != away {
+						t.Errorf("the status says %+v of %v", state, c.err)
+					}
+					return
+				}
 				body := decode(t, res)
 				if res.Code != c.status || body["error"] != string(c.code) || body["detail"] != c.detail {
 					t.Errorf("it is answered %d: %s, want %d %s saying %v", res.Code, res.Body, c.status, c.code, c.detail)

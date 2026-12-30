@@ -322,6 +322,22 @@ export interface SetupConsentSignIn {
   authorize_url?: string;
 }
 
+/**
+ * A check's answer, sent before the app is asked: when the integration was last looked
+ * at then, null where it never was. The check has ended once its row has another
+ * `last_attempt_at`.
+ */
+export interface SetupCheckAsked {
+  last_attempt_at: string | null;
+}
+
+/**
+ * The longest a check is at work after its answer: `setupapi.CheckBound`, held to it
+ * by `internal/api/setupapi.TestTheDashboardFollowsACheckToItsEnd`. The wait for
+ * whoever holds the integration, then the look itself, each five minutes at most.
+ */
+export const CHECK_BOUND_MS = 600_000;
+
 /** A consent grant given up with its integration's block, on a forced disconnect's answer (`oauth`). */
 export interface SetupConsentRevocation {
   /** What Google was asked: `shared` where revoking would have ended another product's sign-in. */

@@ -667,7 +667,13 @@ func reconcileRow(state integration.State) map[string]any {
 	}
 	// Rendered as instants, so an absent one is absent rather than the
 	// zero time, which prints as 1970 and reads as a real answer.
-	row["last_attempt_at"] = instantOrNil(state.LastAttemptAt)
+	// WHOLE, not to the second as the two below it are: whoever asked for a check
+	// tells its look from the one before by this alone, and a quick app answers two
+	// within a second.
+	row["last_attempt_at"] = nil
+	if at := state.LastAttemptAt; !at.IsZero() {
+		row["last_attempt_at"] = at.UTC().Format(time.RFC3339Nano)
+	}
 	row["settled_at"] = instantOrNil(state.SettledAt)
 	row["next_attempt_at"] = instantOrNil(state.NextAttemptAt)
 	return row

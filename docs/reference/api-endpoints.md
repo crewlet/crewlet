@@ -2037,7 +2037,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 | `GET` | `/setup/consent-sign-ins/{id}` | Where a connection's sign-in is: `{"id", "kind", "status", "detail", "started_at", "expires_at"}`, `status` `pending`, `completing`, `approved` or `failed` with `detail` saying why. `404 not_found` once it lapsed, ten minutes after it expired |
 | `DELETE` | `/setup/integrations/{kind}/consent` | Give the connection's sign-in up: Crewlet's sealed copy, its record and any sign-in in progress are deleted, and the access is revoked at the vendor only when that ends no other live one of the company's at the same authorization server. `{"kind", "revocation", "said"}`, `revocation` `revoked`, `not_offered`, `failed` or `shared`, `said` the sentence a person reads (for `shared`, how to end the access at the vendor and which other sign-in that ends). `404 not_connected` when nobody is signed in |
 | `POST` | `/setup/integrations/{kind}/provision` | Run the third-party app's provisioning pass: mint what it needs, register its webhook |
-| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took |
+| `POST` | `/setup/integrations/{kind}/check` | Run the same pass read-only, to see whether something fixed at the third-party app took. `202 {"last_attempt_at"}` at once: what it finds is [the integration's status](#a-check-is-answered-before-the-app-is) |
 | `GET` | `/setup/integrations/{kind}/runs` | The passes THIS NODE remembers for one surface, newest first: the last ten that ended, and the one that is running. `cause` says what started each: `provision` or `check` (those two routes), `save` (the look after a save), `access` (the look after an act on one agent's access) or `loop` (the reconcile loop), with who did it in `by` for all but the last (a seat's handle, or the login of one with no seat). A pass of the loop's that found what its last one did takes that one's row, its `run_id` kept: `started_at` and `ended_at` are the last look's, and `since`, left out where one pass has the row alone, is when the first of them started. A person's always has its own. A pass that could not run has the fault in `error`, and in `problem` what it comes to in a person's words, where the engine knows, as in the status's `last_problem`. The node holding the surface's lease runs and remembers a pass in its own process, so the answer carries `scope` saying so: an empty list on a fleet where another node ran the pass is not "no passes", and how the surface stands is its [status](#get-integrations), never the newest row here |
 | `GET` | `/setup/integrations/{kind}/runs/{id}` | One pass, as the node that executed it remembers it |
 | `GET` | `/setup/integrations/{kind}/access` | Every agent seat on one integration: what the document asks (`desired`), what the vendor showed on the last sync (`observed`), the last sync, the plan the next sync takes, whether the agent's tool is live; what each lane offers now; and the integration's notice. The revision read is `revision` and the `ETag`. See [Each agent's access to an integration](#each-agents-access-to-an-integration) |
@@ -3125,15 +3125,29 @@ minting twice.
 vendor_unreached` where the app gave no answer (`detail` says it: "Atlassian
 could not be reached: the connection failed. Try again."), `503
 module_not_ready` while a module's program is still getting ready, and `500
-pass_failed` for any other fault. One that writes adds a `hint`, that nothing it
-had already done is undone. A credential the app refused fails no pass: it is
-one of the findings.
+pass_failed` for any other fault. Its `hint` says that nothing it had already
+done is undone. A credential the app refused fails no pass: it is one of the
+findings.
+
+#### A check is answered before the app is
 
 `POST /setup/integrations/{kind}/check` runs the **same pass with no sink**,
 which makes it read-only: every vendor gates its registration and minting on
 having somewhere to seal a credential, so a run without one reads and reports
-and writes nothing at the third-party app. It answers "did what I just fixed
-at the third-party app take".
+and writes nothing at the third-party app. It says whether what was just fixed
+at the third-party app took.
+
+It answers `202` before the app is asked, since an app that is silent keeps a
+pass for a minute or more. `last_attempt_at` is when the integration was last
+looked at as the check was asked for, `null` where it never was: the check has
+ended once `reconcile.last_attempt_at` on the integration's row
+([`GET /integrations`](#get-integrations), from any node) is another, and that
+row is what it found, a failure included. A check waits for another pass or a
+disconnect at work on the integration, and a look that ended meanwhile is this
+one's too, so two presses at once ask the app once. It is over ten minutes after
+its answer at the latest; one that a node's stop cuts off is left to the
+reconcile loop, at once. `503 unavailable` where the status can't be read or the
+node is stopping: nothing was checked.
 
 A check **does** get the webhook address — `api.public.external_url` behind a
 [public listener](#which-listener-serves-what), `api.external_url` otherwise, and the `409

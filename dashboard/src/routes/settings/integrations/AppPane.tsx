@@ -222,10 +222,12 @@ export function AppPane({
   // A PERSON'S CHOICE OF OPEN OR PUT AWAY for the form's Setup steps, held
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
-  // WHY CHECK NOW WAS REFUSED, and the check it was refused beside: one refused
-  // for a pass at work is over once a later check stands.
+  // CHECK NOW IS AT WORK until the app was looked at, on whichever page the person
+  // is meanwhile, so the page's model holds it.
+  const checking = model.checking.has(tool.entry.key);
+  // WHY CHECK NOW CAME TO NOTHING, and the look it was pressed beside: where the app
+  // may still have been looked at, that is over once a later look stands.
   const [refused, setRefused] = useState<(CheckRefusal & { beside: string | null }) | null>(null);
   const lastCheck = lastCheckOf(tool.entry, model.rows);
   const access = useAccess(tool.configured ? tool.entry.key : null, model.rows.get(tool.entry.key));
@@ -463,19 +465,15 @@ export function AppPane({
                 disabledReason={model.managed ?? (data?.syncing ? "A sync is running." : undefined)}
                 onClick={async () => {
                   if (model.managed) return;
-                  setChecking(true);
-                  try {
-                    // A REFUSAL IS SAID in the loop's own words; the button's
-                    // own busy state is the rest of the answer.
-                    const no = await model.check(tool);
-                    setRefused(no && { ...no, beside: lastCheck });
-                  } finally {
-                    void access.reload({ quiet: true });
-                    setChecking(false);
-                  }
+                  setRefused(null);
+                  // A REFUSAL IS SAID in the engine's own words; what the check
+                  // found is the app's own state, here and in the list.
+                  const no = await model.check(tool);
+                  setRefused(no && { ...no, beside: lastCheck });
+                  void access.reload({ quiet: true });
                 }}
               >
-                Check now
+                {checking ? "Checking" : "Check now"}
               </Button>
             )
           }
