@@ -44,6 +44,12 @@ const (
 	linkedSkill  = "redwing-a-linked-skill"
 	ownHookWord  = "brambling-from-its-own-hook"
 	ownServer    = "siskin-its-own-server"
+	workWord     = "linnet-where-it-starts"
+	workRule     = "The word a run wrote where it starts is " + workWord + "."
+	workAgent    = "twite-the-workspaces-agent" // its name
+	workSkill    = "crossbill-the-workspaces-skill"
+	workHookWord = "hawfinch-from-the-workspaces-hook"
+	workServer   = "bullfinch-the-workspaces-server"
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's

@@ -38,7 +38,7 @@ func TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn(t *testing.T) {
 		for _, s := range row.Scopes {
 			f := sandbox.HarnessMemoryFile{Path: s.stored() + "/mapped.md", Content: "read ${BOX_HOME}/notes/a.md\n"}
 			switch {
-			case s.Part != nil: // what the seat keeps of its harness's own state
+			case row.Formats[s.stored()] == executorkeep.ClaudeServers.Name(): // laid as its format lays it
 				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: laidOut(t, `{"mcpServers":{"mapped":{"command":"${BOX_HOME}/notes/a.md"}}}`)}
 			case s.File: // its harness's own state
 				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: `{"read":"${BOX_HOME}/notes/a.md"}`}

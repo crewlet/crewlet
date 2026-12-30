@@ -217,39 +217,46 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 // such setting is: Claude Code takes the `agent` of a skill that is a plugin too, from its settings or
 // its manifest's. Nothing of it changes in the set, a file the run took out of it included, and the
 // seat's other skills are kept, one whose agent has every tool among them. The setup's own is the
-// setup's.
+// setup's. So it is of the home's skills and of those of the directory a run starts in.
 //
 // Mutations, each red: judge neither; leave out its manifest alone; send its removals; name one the
-// setup left; leave out every plugin.
+// setup left; leave out every plugin; judge the home's alone.
 func TestASkillThatRunsEverySessionAsLessIsLeftOutWhole(t *testing.T) {
 	t.Parallel()
-	r, box, dir := folderBox(t)
-	plugin := func(name, manifest, settings, tools string) {
-		put(t, dir, "skills/"+name+"/SKILL.md", hermesSkill(name))
-		put(t, dir, "skills/"+name+"/.claude-plugin/plugin.json", `{"name":"`+name+`"`+manifest+`}`)
-		put(t, dir, "skills/"+name+"/settings.json", settings)
-		put(t, dir, "skills/"+name+"/agents/a.md", "---\nname: of-"+name+"\n"+tools+"---\nWork.\n")
-	}
-	plugin("setups", "", `{"agent":"of-setups"}`, "tools: Read\n")
-	mem := folderOf(map[string]string{"skills/settled/SKILL.md": hermesSkill("settled"), "skills/settled/old.md": "old\n"})
-	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
-	plugin("settled", "", `{"agent":"of-settled"}`, "tools: Read\n")
-	if err := os.Remove(filepath.Join(dir, "skills/settled/old.md")); err != nil {
-		t.Fatal(err)
-	}
-	plugin("declared", `,"settings":{"agent":"declared:of-declared"}`, "{}", "tools: [Read, Skill]\n")
-	plugin("whole", "", `{"agent":"of-whole"}`, "")
-	put(t, dir, "skills/plain/SKILL.md", hermesSkill("plain"))
-	put(t, dir, "skills/plain/settings.json", `{"agent":"of-settled"}`)
-	got, left := taken(t, r, box)
-	want := []string{inFolder("skills/plain/SKILL.md"), inFolder("skills/plain/settings.json"), inFolder("skills/whole/.claude-plugin/plugin.json"),
-		inFolder("skills/whole/SKILL.md"), inFolder("skills/whole/agents/a.md"), inFolder("skills/whole/settings.json")}
-	if !slices.Equal(keysOf(got), want) {
-		t.Errorf("the take hands back %q, want the two others", keysOf(got))
-	}
-	named := []executorkeep.LeftOut{{Path: inFolder("skills/declared"), Why: executorkeep.LeftOverrules},
-		{Path: inFolder("skills/settled"), Why: executorkeep.LeftOverrules}}
-	if !slices.Equal(left.Files, named) || left.More != 0 {
-		t.Errorf("left out are %+v, want %+v", left, named)
+	for _, folder := range []string{claudeFolder, claudeWorkFolder} {
+		t.Run(folder, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := folderBox(t)
+			home := PathsFor(box).Home
+			in := func(rel string) string { return folder + "/skills/" + rel }
+			plugin := func(name, manifest, settings, tools string) {
+				put(t, home, in(name+"/SKILL.md"), hermesSkill(name))
+				put(t, home, in(name+"/.claude-plugin/plugin.json"), `{"name":"`+name+`"`+manifest+`}`)
+				put(t, home, in(name+"/settings.json"), settings)
+				put(t, home, in(name+"/agents/a.md"), "---\nname: of-"+name+"\n"+tools+"---\nWork.\n")
+			}
+			plugin("setups", "", `{"agent":"of-setups"}`, "tools: Read\n")
+			launchMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: in("settled/SKILL.md"), Content: hermesSkill("settled")},
+				sandbox.HarnessMemoryFile{Path: in("settled/old.md"), Content: "old\n"}), sandbox.MemorySetup{Made: true})
+			plugin("settled", "", `{"agent":"of-settled"}`, "tools: Read\n")
+			if err := os.Remove(filepath.Join(home, in("settled/old.md"))); err != nil {
+				t.Fatal(err)
+			}
+			plugin("declared", `,"settings":{"agent":"declared:of-declared"}`, "{}", "tools: [Read, Skill]\n")
+			plugin("whole", "", `{"agent":"of-whole"}`, "")
+			put(t, home, in("plain/SKILL.md"), hermesSkill("plain"))
+			put(t, home, in("plain/settings.json"), `{"agent":"of-settled"}`)
+			got, left := taken(t, r, box)
+			want := []string{in("plain/SKILL.md"), in("plain/settings.json"), in("whole/.claude-plugin/plugin.json"),
+				in("whole/SKILL.md"), in("whole/agents/a.md"), in("whole/settings.json")}
+			if !slices.Equal(keysOf(got), want) {
+				t.Errorf("the take hands back %q, want the two others", keysOf(got))
+			}
+			named := []executorkeep.LeftOut{{Path: in("declared"), Why: executorkeep.LeftOverrules},
+				{Path: in("settled"), Why: executorkeep.LeftOverrules}}
+			if !slices.Equal(left.Files, named) || left.More != 0 {
+				t.Errorf("left out are %+v, want %+v", left, named)
+			}
+		})
 	}
 }
