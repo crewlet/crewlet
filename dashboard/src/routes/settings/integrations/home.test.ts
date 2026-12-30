@@ -1,12 +1,14 @@
 import { expect, test } from "vitest";
 import {
   agentsFigure,
+  cardFigure,
   CONNECT_HINT,
   homeFacts,
   standing,
   type HomeFacts,
   type InUse,
 } from "./home.ts";
+import type { IntegrationRow } from "~/contract/integrations.ts";
 import type { Tool } from "./model.ts";
 
 // A HINT IS A WHOLE SENTENCE in the engine's voice.
@@ -61,6 +63,29 @@ test("an app is read by the agents that are on it", () => {
   expect(agentsFigure(app("Acme Chat", "ready", [ON, OFF, WAITS]))).toBe("1 of 2 agents ready");
   expect(agentsFigure(app("Acme Chat", "ready", [ON]))).toBe("1 of 1 agent ready");
   expect(agentsFigure(app("SSH", "ready", []))).toBe("");
+});
+
+// AN APP THAT SENDS NOTHING IS NOT READ BY ITS DELIVERIES: the engine's row says whether it sends
+// any, whichever app it is. Mutation: count none there as none yet.
+test("a card says nothing of deliveries where the app sends none", () => {
+  const now = Date.parse("2026-12-30T12:00:00Z");
+  const figure = (
+    row: Partial<IntegrationRow>,
+    trafficKnown = true,
+    seats = [] as [boolean, boolean][],
+  ) => {
+    const tool = app("Acme", "ready", seats);
+    tool.entry.surfaces = [{ key: "acme", name: "Acme" }];
+    const rows = new Map([["acme", { key: "acme", configured: true, ...row }]]);
+    return cardFigure(tool, { rows, trafficKnown }, now);
+  };
+  expect(figure({ inbound_path: null })).toBe("");
+  expect(figure({ inbound_path: null }, true, [ON])).toBe("1 of 1 agent ready");
+  expect(figure({ inbound_path: "/webhooks/acme" })).toBe("Nothing delivered yet");
+  expect(figure({ inbound_path: "/webhooks/acme", last_at: "2026-12-30T11:00:00Z" })).toBe(
+    "Last delivery 1 hour ago",
+  );
+  expect(figure({ inbound_path: "/webhooks/acme" }, false)).toBe("");
 });
 
 // NO AGENT IS READY at an app that can't be reached or is being taken away. Mutation: count them.

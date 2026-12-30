@@ -211,7 +211,7 @@ interface Engine {
   fleet?: unknown;
   viewer?: Record<string, unknown>;
   /** The connections the company has, as the integrations answer rows them. */
-  connected?: { key: string; module: string; title: string }[];
+  connected?: { key: string; module: string; title: string; inbound_path?: string | null }[];
   /** The company's settings as they are read before a change. */
   document?: Record<string, unknown>;
 }
@@ -927,6 +927,23 @@ test("an integration that isn't installed leads to its page in the store", async
   cleanup();
   await open(at("acme"), { shelf: engineAnswer({ error: "unavailable" }, 503) });
   expect(await screen.findByText(/the store's list can't be read right now/)).toBeTruthy();
+});
+
+// THE PEEK DATES THE DELIVERIES OF AN APP THAT SENDS ANY, by what the engine's row says of it.
+// Mutation: date those of every app, and one without a webhook reads as one that fell silent.
+test("a peek speaks of deliveries only where the app sends them", async () => {
+  const at = (inbound_path: string | null) =>
+    open(
+      "#/atlas",
+      { connected: [{ key: "stripe", module: "stripe", title: "Stripe", inbound_path }] },
+      <IntegrationPeek kind="stripe" />,
+    );
+  await at("/webhooks/stripe");
+  expect(await screen.findByText("Last delivery")).toBeTruthy();
+  cleanup();
+  await at(null);
+  expect(await screen.findAllByText("Stripe")).not.toHaveLength(0);
+  expect(screen.queryByText("Last delivery")).toBeNull();
 });
 
 // THE PEEK KNOWS A MODULE'S CONNECTION, as the page does. Mutation: look among the

@@ -1695,6 +1695,7 @@ export function IntegrationPeek({ kind }: { kind: string }) {
   const state = entryState(entry, rows, data?.tools);
   const findings = openFindings(present);
   const notShown = findingsNotShown(present, findings.length);
+  const delivering = entry.surfaces.filter((s) => takesEvents(rows.get(s.key)));
 
   return (
     <>
@@ -1828,23 +1829,25 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                 {notShown && <span className="t-caption">{notShown}</span>}
               </Card>
 
-              {/* IS ANYTHING ARRIVING, per surface — the question the facts
-                  above count and this one dates. */}
-              <Card>
-                <Card.Header icon={<InboxGlyph size="sm" />}>
-                  <Card.Title>Last delivery</Card.Title>
-                </Card.Header>
-                <ul className="int-rows">
-                  {entry.surfaces.map((surface) => (
-                    <LastDelivery
-                      key={surface.key}
-                      surface={surface.key}
-                      name={surface.name}
-                      now={now}
-                    />
-                  ))}
-                </ul>
-              </Card>
+              {/* IS ANYTHING ARRIVING, per surface that is sent something: the
+                  question the facts above count and this one dates. */}
+              {delivering.length > 0 && (
+                <Card>
+                  <Card.Header icon={<InboxGlyph size="sm" />}>
+                    <Card.Title>Last delivery</Card.Title>
+                  </Card.Header>
+                  <ul className="int-rows">
+                    {delivering.map((surface) => (
+                      <LastDelivery
+                        key={surface.key}
+                        surface={surface.key}
+                        name={surface.name}
+                        now={now}
+                      />
+                    ))}
+                  </ul>
+                </Card>
+              )}
             </>
           )}
         </QueryState>
