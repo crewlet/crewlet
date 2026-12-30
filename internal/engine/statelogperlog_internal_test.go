@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	natsjs "github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
@@ -240,20 +238,6 @@ func jsonKeys(t *testing.T, v any) []string {
 		t.Fatalf("decode %T: %v", v, err)
 	}
 	return slices.Sorted(maps.Keys(fields))
-}
-
-// lastSeq is a stream's last sequence on the broker.
-func lastSeq(t *testing.T, js natsjs.JetStream, stream string) uint64 {
-	t.Helper()
-	st, err := js.Stream(t.Context(), stream)
-	if err != nil {
-		t.Fatalf("the stream %s: %v", stream, err)
-	}
-	info, err := st.Info(t.Context())
-	if err != nil {
-		t.Fatalf("read %s: %v", stream, err)
-	}
-	return info.State.LastSeq
 }
 
 // runsLogs makes running every log s runs, in the order given — for a case

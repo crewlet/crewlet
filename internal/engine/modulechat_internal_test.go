@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // loungeCompany is a revision of e's company that has the made-up chat installed, its
@@ -274,7 +273,6 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	if got, want := on(), []string{"team_talk", "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("with Bo's app made and not let in, they can post on %q, want %q", got, want)
 	}
-	e.mode = statelog.ModeNormal
 	e.native.Store(&native{})
 	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != chatlet.Source {

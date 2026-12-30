@@ -14,8 +14,8 @@ import (
 // spent, every remaining step fails at once and takes its fallback. A blink
 // costs only the blink: abandoning all steps after one failure would leave
 // peers a TTL of dark seats. Only what lapses is a step: lifecycle events (the
-// stream can lose quorum alone), the admission withdrawal (no TTL) and the last
-// settle attempts (steerSettleStopBudget) keep bounds of their own. The clock
+// stream can lose quorum alone) and the last settle attempts
+// (steerSettleStopBudget) keep bounds of their own. The clock
 // runs only while a step is in flight and rides the context, so it survives
 // [context.WithoutCancel]. docs/guides/deployment.md derives the pod grace.
 type StopBudget struct {
@@ -31,8 +31,7 @@ type StopBudget struct {
 // get between them: one heartbeat interval, the TTL over [HeartbeatRatio] —
 // 15 s at the shipped 45 s TTL. The largest allowance still strictly inside
 // the leases it is racing, which is the bound each seat's release already had
-// on its own; it is now the bound for all of them together, an engine's
-// admission withdrawal included, whose share the engine takes out of it.
+// on its own; it is now the bound for all of them together.
 func StopAllowance(ttl time.Duration) time.Duration { return ttl / HeartbeatRatio }
 
 // NewStopBudget is an allowance of total for one stop.

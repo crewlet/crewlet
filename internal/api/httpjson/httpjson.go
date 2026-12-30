@@ -816,13 +816,6 @@ const (
 	// holds every record the store copy needs. 503 with a Retry-After: the next take
 	// stands past them.
 	CodeLogGap Code = "log_gap"
-	// CodeMigrationRefused is an object store migration this node will not run as
-	// asked (the target file, the node's mode, a node still publishing, an estate
-	// not applied whole). 409; the detail says which.
-	CodeMigrationRefused Code = "objects_migration_refused"
-	// CodeMigrationFailed is a migration pass stopped because a store did not
-	// answer. 503: it resumes where it stopped; the body counts the copies made.
-	CodeMigrationFailed Code = "objects_migration_failed"
 	// CodePositionRequired is a backup acknowledgement naming no stream or
 	// sequence: it moves the floor the trim deletes against, so no default.
 	CodePositionRequired Code = "position_required"
@@ -864,10 +857,6 @@ const (
 	// read it is decided on failed. 503: this node's condition; the body names the
 	// log being read.
 	CodeReadmissionUnjudged Code = "readmission_unjudged"
-	// CodeNotPublishing is an eviction or readmission sent to a node in maintenance
-	// mode, which appends nothing to any log. 409, nothing judged or written: the
-	// remedy is the fleet's return to normal mode.
-	CodeNotPublishing Code = "not_publishing"
 	// CodeReadmissionRefused is a readmission of a node below a trim floor it would
 	// be counted against. 409, carrying the numbers.
 	CodeReadmissionRefused Code = "readmission_refused"
@@ -1611,10 +1600,6 @@ var codes = map[Code]string{
 	CodeLogGap: "The backup did not finish because a log no longer holds " +
 		"every record its copy needs, so nothing in that directory counts as " +
 		"a backup. Take it again: the next copy stands past them.",
-	CodeMigrationRefused: "The object store migration was refused. The detail " +
-		"says why and what to change before running it again.",
-	CodeMigrationFailed: "The object store migration stopped because a store did " +
-		"not answer. Run it again: it copies only what the target does not hold.",
 	CodePositionRequired: "Name the stream and the sequence your copy reaches. " +
 		"An acknowledgement moves what the trim may delete, so neither has a " +
 		"default.",
@@ -1640,9 +1625,6 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeNotPublishing: "This node is in maintenance mode and writes nothing " +
-		"to the logs, so nothing was judged or written. Run it again once it " +
-		"is back in normal mode.",
 	CodeReadmissionRefused: "That node is too far behind to be counted again " +
 		"yet, so nothing was written. The detail gives the positions.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +

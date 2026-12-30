@@ -15,11 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
-	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A NODE WHOSE ENGINE IS DOWN IS ON THE RECORD OF THE NODES AWAY AS WELL (away.go): the process
@@ -58,8 +56,6 @@ type DownNode struct {
 	// ttl is how long a word stands unless it is said again, which each third of it is.
 	ttl   time.Duration
 	reach func(context.Context) (*fleetReached, error)
-	// starts keeps the mode that the next start is asked to run in.
-	starts nodestart.Files
 	// settings is the file its next start goes by, and nodeLog the copy it keeps of its log.
 	settings *SettingsFile
 	nodeLog  *nodelog.Log
@@ -140,16 +136,16 @@ func (n *DownNode) stoppedBy(by engineparent.Stopped) *DownNode {
 
 func configuredDown(b *config.Bootstrap, id string, files DownNodeFiles) *DownNode {
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
-	n := newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
+	n := newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
 	n.profile, n.settings, n.nodeLog = b.Profile(id), files.Settings, files.Log
 	return n
 }
 
-func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
+func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration,
 	reach func(context.Context) (*fleetReached, error)) *DownNode {
-	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
-		reach: reach, asked: newSaid(), left: newSaid()}
+	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, reach: reach,
+		asked: newSaid(), left: newSaid()}
 }
 
 // reachFleet reaches the fleet of a node configured as b.
@@ -368,7 +364,7 @@ func (n *DownNode) take(ctx context.Context, order NodeOrder, from string) (coor
 		return coord.NodeAway{}, err
 	}
 	n.mu.Lock()
-	says, err := n.does(ctx, order)
+	says, err := n.does(order)
 	n.mu.Unlock()
 	if err != nil {
 		return coord.NodeAway{}, err
@@ -390,10 +386,9 @@ func (n *DownNode) logOrdered(ctx context.Context, order NodeOrder, settings []s
 	if says.State == coord.AwayStopped {
 		becomes = "stays so"
 	}
-	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "mode", says.Mode,
-		"now", order.Now, "force", order.Force, "settings", settings, "by", order.By.Name,
-		"by_kind", string(order.By.Kind), "operator_id", order.By.OperatorID, "asked_by", from,
-		"detail", "its engine is down, and "+becomes)
+	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "now", order.Now,
+		"force", order.Force, "settings", settings, "by", order.By.Name, "by_kind", string(order.By.Kind),
+		"operator_id", order.By.OperatorID, "asked_by", from, "detail", "its engine is down, and "+becomes)
 }
 
 // saysLast is what it says of itself, and why it takes no order any more, once its last word is said
@@ -410,12 +405,12 @@ func (n *DownNode) saysLast(ctx context.Context) (says coord.NodeAway, refuses e
 
 // does has the node do what order says from here on, and answers what it says of itself then. It
 // is called with mu held.
-func (n *DownNode) does(ctx context.Context, order NodeOrder) (coord.NodeAway, error) {
+func (n *DownNode) does(order NodeOrder) (coord.NodeAway, error) {
 	stays := n.stays()
 	starts := n.told.Node != "" && !stays
 	switch {
 	case stays && order.Op == NodeStop,
-		starts && (order.Op == NodeStart || order.Op == NodeRestart) && order.Mode == "":
+		starts && (order.Op == NodeStart || order.Op == NodeRestart):
 		return n.told, nil // It does so already.
 	case stays && order.Op == NodeDrain:
 		return coord.NodeAway{}, ErrNodeStopped
@@ -427,47 +422,16 @@ func (n *DownNode) does(ctx context.Context, order NodeOrder) (coord.NodeAway, e
 	told := coord.NodeAway{Node: n.id, Boot: n.process, Reason: coord.AwayRestart, State: coord.AwayGone,
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: time.Now().UTC()}
 	if order.Op == NodeStop {
-		n.forgetMode(ctx)
 		told.Reason, told.State = coord.AwayStop, coord.AwayStopped
 		n.refuses = ErrNodeStopping
 	} else {
-		mode, err := n.startMode(order.Mode)
-		if err != nil {
-			return coord.NodeAway{}, err
-		}
-		told.Mode, told.LastCopies = string(mode), n.told.LastCopies // Said once more, to whoever starts it.
+		told.LastCopies = n.told.LastCopies // Said once more, to whoever starts it.
 		n.refuses = ErrNodeStarting
 	}
 	n.told = told
 	n.saysNow(fleettime.New(nil, nil)) // Its own clock, until the fleet is told by the fleet's.
 	n.asked.say()
 	return n.told, nil
-}
-
-// startMode is the mode its engine is started in, once that is asked for. THE ONE THAT WAS ASKED
-// FOR BEFORE HOLDS unless another is named, until somebody stops the node: one sent into
-// maintenance doesn't come up at work because its first start failed (internal/nodestart).
-func (n *DownNode) startMode(named statelog.MaintenanceMode) (statelog.MaintenanceMode, error) {
-	if named != "" {
-		if err := n.starts.AskMode(named); err != nil {
-			return "", fmt.Errorf("engine: %w", err)
-		}
-		return named, nil
-	}
-	if asked, err := n.starts.AskedMode(); err == nil {
-		return asked, nil
-	}
-	return "", nil // The start says what is wrong with it.
-}
-
-// forgetMode has its engine started as its command line says again: what asked for another mode ends
-// with the stop, as where a node at work is stopped (orderSelf). THAT IT CAN'T BE FORGOTTEN refuses
-// no stop: the folder it is kept in may be what the engine fails at, and a start says its mode.
-func (n *DownNode) forgetMode(ctx context.Context) {
-	if err := n.starts.AskMode(""); err != nil {
-		log.WarnContext(ctx, "start_mode_not_forgotten", "node", n.id, "error", err.Error(),
-			"detail", "the mode its last start was asked to run in is kept, so the next one runs in it too")
-	}
 }
 
 // Start keeps the fleet told, from now until Leave, whenever it can be reached: the way to it
@@ -534,7 +498,7 @@ func (n *DownNode) heedsRemoval(ctx context.Context) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	order := removalOrder(*removed, NodeStop)
-	if says, err := n.does(ctx, order); err == nil { // Else its engine is about to start, and asks that itself.
+	if says, err := n.does(order); err == nil { // Else its engine is about to start, and asks that itself.
 		n.logOrdered(ctx, order, nil, says, n.id)
 	}
 }

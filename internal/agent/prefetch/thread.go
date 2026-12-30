@@ -72,11 +72,10 @@ const EmptyThreadHint = "(this thread has no earlier messages)"
 // A different sentence from [EmptyThreadHint]: it tells the seat the trigger is
 // a fragment of a conversation, so go and read it before concluding anything.
 //
-// It covers more than a failed request: maintenance mode starts no chat
-// transport, a self-hosted instance unreachable at boot leaves no chat
-// surface, and a refused token leaves no client. Each renders this rather
-// than nothing, because a seat handed no thread and no instruction to find
-// one is worse off.
+// It covers more than a failed request: a self-hosted instance unreachable at
+// boot leaves no chat surface, and a refused token leaves no client. Each
+// renders this rather than nothing, because a seat handed no thread and no
+// instruction to find one is worse off.
 const UnreadableThreadHint = "(the thread this message is part of could not be read: read it with your chat " +
 	"tools before answering anything that depends on it)"
 

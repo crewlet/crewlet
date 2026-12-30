@@ -347,10 +347,9 @@ type Sources struct {
 
 	// Threads reads the chat thread a turn was woken in. Nil renders the
 	// UNREADABLE hint rather than an empty block for a trigger that names
-	// a thread, because a node with no chat transport — one in maintenance
-	// mode, one whose instance was down at boot — is exactly the case a
-	// seat must be told about rather than left to assume the thread was
-	// empty.
+	// a thread, because a node with no chat transport, as one whose
+	// instance was down at boot, is exactly the case a seat must be told
+	// about rather than left to assume the thread was empty.
 	Threads Threads
 
 	// Parties names a thread's senders. Nil renders every sender as the

@@ -49,10 +49,6 @@ type NodeAway struct {
 	Reason AwayReason `json:"reason"`
 	State  AwayState  `json:"state"`
 
-	// Mode is what a restart's next start runs as (statelog.MaintenanceMode),
-	// empty for one that goes on as its command line says.
-	Mode string `json:"mode,omitempty"`
-
 	// By, ByKind and OperatorID are who asked, as [SeatPause.By]'s are, and
 	// empty where nobody did ([NodeAway.Ordered]): the node was stopped or
 	// started by what runs it, or its engine failed.
@@ -288,9 +284,6 @@ const (
 	// maxAwayVersionBytes is past the longest version a build of this engine has.
 	maxAwayVersionBytes = 64
 
-	// maxAwayModeBytes is past the longest start mode's name.
-	maxAwayModeBytes = 16
-
 	// OverdueKept is how long a restart that never came back stays on the record
 	// once it has lapsed. It holds nobody up; it says to whoever looks for the node
 	// what became of it, for the day somebody may be asleep.
@@ -322,8 +315,6 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %q is no reason", ErrInvalidNodesAway, n.Reason)
 	case !n.State.Valid():
 		return fmt.Errorf("%w: %q is no state", ErrInvalidNodesAway, n.State)
-	case !plainWithin(n.Mode, maxAwayModeBytes):
-		return fmt.Errorf("%w: its mode takes more than %d plain bytes", ErrInvalidNodesAway, maxAwayModeBytes)
 	case !plainWithin(n.Roles, MaxNodeRolesBytes):
 		return fmt.Errorf("%w: its roles take more than %d plain bytes", ErrInvalidNodesAway, MaxNodeRolesBytes)
 	case n.ByKind != "" && !n.ByKind.Valid():
@@ -348,7 +339,7 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %s runs no engine that files could go through", ErrInvalidNodesAway, n.Node)
 	case n.stopped() && (n.Reason != AwayStop || !n.Ordered()):
 		return fmt.Errorf("%w: it doesn't say who stopped %s", ErrInvalidNodesAway, n.Node)
-	case n.stopped() && (n.Mode != "" || n.Roles != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
+	case n.stopped() && (n.Roles != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
 		return fmt.Errorf("%w: %s is stopped, so it neither works, nor waits, nor starts", ErrInvalidNodesAway, n.Node)
 	}
 	if n.Failed != nil {

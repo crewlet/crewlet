@@ -130,8 +130,7 @@ var (
 
 // ExecutorHalf is the executor log a data node serves. A nil half is one this
 // node's core runtime has not built, answered like any half a node does not
-// run; a nil writer beside a reader is a node that publishes nothing (a
-// maintenance mode), whose reads are served and whose writes move on.
+// run.
 type ExecutorHalf struct {
 	Reader ExecutorReader
 	Writer ExecutorWriter

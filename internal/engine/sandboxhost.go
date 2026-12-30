@@ -433,11 +433,9 @@ func (e *Engine) boxReader() sandbox.BoxReader {
 }
 
 // armSandboxHost makes this node an answerer of box reads for the boxes on its
-// host, and a listener for the nudges its waiter acts on. In every mode, as the
-// tails are ([Engine.armExecutorTails]): a box on this host can be asked about
-// whatever this node is doing. Its registration is wider than the reads it
-// makes at once ([boxReadAnswers]), which its own slots bound
-// ([nodeshape.BoxReadsHeld], [boxReadsWaiting]).
+// host, and a listener for the nudges its waiter acts on. Its registration is
+// wider than the reads it makes at once ([boxReadAnswers]), which its own slots
+// bound ([nodeshape.BoxReadsHeld], [boxReadsWaiting]).
 func (e *Engine) armSandboxHost(ctx context.Context) error {
 	if e.boxReads == nil {
 		return nil

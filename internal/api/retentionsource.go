@@ -9,7 +9,7 @@ import (
 // RetentionSource is the read surface's retention question over e — how far
 // each domain's log may be trimmed, what is stopping it, and what this node
 // costs to replace ([queries.Sources.Retention]) — or nil on a node that armed
-// no trim: a maintenance-mode node, which publishes nothing, its trim included.
+// no trim, as one without `data` does.
 //
 // ONE CONSTRUCTOR for `crewlet run` and the end-to-end suite, for
 // [NativeSources]' reason. NIL RATHER THAN AN EMPTY DOCUMENT: a process that

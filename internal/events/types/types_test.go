@@ -401,7 +401,7 @@ var wireTags = map[string][]string{
 	"own_record_marked":         {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
 	"code_repair_requested":     {"actor", "actor_kind", "copies", "failed", "operator_id", "outcome", "refusal"},
-	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "mode", "now", "operator_id", "ordered_node",
+	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "now", "operator_id", "ordered_node",
 		"outcome", "refusal", "remote", "settings", "without_copies", "without_roles"},
 	"fleet_settings_changed": {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "settings"},
 	"object_store_given_up":  {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "store"},

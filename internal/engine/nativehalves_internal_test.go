@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -60,7 +59,7 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 			if tc.code {
 				host = config.CodeGitlet
 			}
-			e := &Engine{router: router, mode: statelog.ModeNormal}
+			e := &Engine{router: router}
 			e.epoch.current.Store(company)
 			own, walk, keepsPages := tc.node == "data", "", tc.wiki
 			switch tc.node {
@@ -172,68 +171,6 @@ func ownRuntime(code config.CodeBackend) *native {
 		trackerReader: &worklet.Reader{}, writer: &worklet.Writer{},
 		pageReader: &doclet.Reader{}, pages: &doclet.Store{}, searcher: &doclet.Searcher{},
 		chatReader: &chatlet.Reader{}, chat: &chatlet.Store{}}
-}
-
-// A NODE IN A MODE THAT PUBLISHES NOTHING HANDS OUT NO WRITER, WHATEVER IT
-// HOLDS, and goes on serving its reads. The mode promises the node starts
-// nothing that writes ([statelog.MaintenanceMode.Publishes]), and a write it
-// routes to a data node is one it starts: a node without `data` would stream an
-// upload into the object store before a data node refused its row, leaving an
-// object the collector, stood down in the mode, cannot free. Writers reach
-// every surface through [Engine.writers] or the seams for a record that names its
-// service itself ([Engine.trackerUsedOrNot]), so each is asked of both kinds of
-// node in every mode, normal included as the control.
-func TestANodeInAMaintenanceModeHandsOutNoWriterWhateverItHolds(t *testing.T) {
-	t.Parallel()
-	router := halvesRouter(t)
-	for _, mode := range statelog.MaintenanceModes {
-		for _, shape := range []struct {
-			name   string
-			own    *native
-			remote *remoteNative
-		}{
-			{name: "a data node", own: ownRuntime(config.CodeNone)},
-			{name: "a node without data", remote: &remoteNative{}},
-		} {
-			t.Run(string(mode)+"/"+shape.name, func(t *testing.T) {
-				t.Parallel()
-				e := &Engine{router: router, mode: mode}
-				e.epoch.current.Store(onOurs(true, true, false))
-				if shape.own != nil {
-					e.native.Store(shape.own)
-				}
-				if shape.remote != nil {
-					e.remote.Store(shape.remote)
-				}
-				writes := mode.Publishes()
-
-				// THE READS ARE SERVED IN EVERY MODE — and the premise that
-				// this node runs both halves at all.
-				if reads := OperatorNative(e); !reads.Tracker || !reads.Wiki {
-					t.Fatalf("the operator is handed tracker=%v wiki=%v reads, want "+
-						"both in every mode", reads.Tracker, reads.Wiki)
-				}
-				_, tasks := e.trackerUsedOrNot()
-				_, rooms := e.chatUsedOrNot()
-				if tasks != writes || rooms != writes {
-					t.Errorf("a record of Worklet's is written = %v and one of Chatlet's = %v, want %v",
-						tasks, rooms, writes)
-				}
-				if tracker, wiki, _ := e.writers(e.inUse()); tracker != writes || wiki != writes {
-					t.Errorf("the seats are handed tracker tools = %v and knowledge-base tools = %v, want %v",
-						tracker, wiki, writes)
-				}
-				if _, ok := OperatorWorkWriter(e); ok != writes {
-					t.Errorf("the operator's surfaces are handed the tracker's writer "+
-						"= %v, want %v", ok, writes)
-				}
-				if _, ok := OperatorPageWriter(e); ok != writes {
-					t.Errorf("the operator's surfaces are handed the knowledge base's "+
-						"writer = %v, want %v", ok, writes)
-				}
-			})
-		}
-	}
 }
 
 // EVERY FIRST-PARTY SOURCE THE ENGINE ROUTES IS ONE IT DECLARES, AND NO OTHER.

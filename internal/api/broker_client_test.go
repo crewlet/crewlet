@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The broker panel's lists the dashboard keeps its own copy of, held against
@@ -58,19 +57,15 @@ func TestTheDashboardKnowsWhatANodeAwayIsDoing(t *testing.T) {
 	holdStrings(t, clientsource.Tree(t), "AWAY_STATES", states, "state of a node that is away")
 }
 
-// AND EVERYTHING ONE CAN BE TOLD: an order this list lacks has no button, and a mode it
-// has alone is one the engine refuses.
+// AND EVERYTHING ONE CAN BE TOLD: an order this list lacks has no button, and one it has
+// alone is one the engine refuses.
 func TestTheDashboardKnowsWhatANodeCanBeTold(t *testing.T) {
 	t.Parallel()
-	var ops, modes []string
+	var ops []string
 	for _, op := range engine.NodeOps {
 		ops = append(ops, string(op))
 	}
-	for _, m := range statelog.MaintenanceModes {
-		modes = append(modes, string(m))
-	}
 	holdStrings(t, clientsource.Tree(t), "NODE_OPS", ops, "order to a node")
-	holdStrings(t, clientsource.Tree(t), "NODE_MODES", modes, "mode a node runs in")
 }
 
 // THE ORDER'S DIALOG WAITS PAST THE NODE'S OWN BOUND ON IT: one that gave up first would

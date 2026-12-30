@@ -465,7 +465,6 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		{"its position rows", coord.PositionClass, mediaNodeRecords.Positions},
 		{"its clock rows", coord.ClockClass, mediaNodeRecords.Clocks},
 		{"its capture stamp records", coord.CaptureStampClass, mediaNodeRecords.CaptureStamps},
-		{"its admissions", coord.AdmissionClass, mediaNodeRecords.Admissions},
 		{"its removals", coord.NodeRemovalClass, mediaNodeRecords.Removals},
 	} {
 		if of.read {

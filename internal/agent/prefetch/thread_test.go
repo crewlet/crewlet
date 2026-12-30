@@ -109,10 +109,9 @@ func TestAnUnreadableThreadIsNotAnEmptyOne(t *testing.T) {
 
 // NO READER AT ALL IS AN UNREADABLE THREAD, not an absent one.
 //
-// A node in maintenance mode starts no chat transport, and a node whose chat
-// instance was unreachable at boot runs the company without its chat surface.
-// Rendering nothing there would leave a seat with no thread AND no
-// instruction to find one, which is strictly worse than before the block
+// A node whose chat instance was unreachable at boot runs the company without
+// its chat surface. Rendering nothing there would leave a seat with no thread AND
+// no instruction to find one, which is strictly worse than before the block
 // existed — the prompt used to at least tell it to go and look.
 func TestANodeWithNoChatReaderStillTellsTheSeatToLook(t *testing.T) {
 	t.Parallel()

@@ -261,8 +261,7 @@ count starts again after such an outage.
 The line says when the trim last ran and on which node, and why this node does
 not run it: which log's copy is out of service here, which node holds the trim
 instead (look there), or what failed. A trim that runs while the broker refuses
-every purge is raised after the same time. In maintenance mode the trim is meant
-to stand still, and such a node raises no alarm for it.
+every purge is raised after the same time.
 
 For a trim that a term holds, the detail names the log, the blocking term and up
 to how many records it keeps: exactly that many on a strict log, at most that

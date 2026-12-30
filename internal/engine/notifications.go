@@ -262,8 +262,8 @@ func (e *Engine) connectedChats(ctx context.Context, c *Company) []*connection.C
 // ChatThreads is the read half of every chat surface this node runs, as one.
 //
 // A set and never nil, on [Engine.Status]'s argument: a turn is read from the
-// surface that woke it, and with none (a maintenance-mode node, or an
-// instance unreachable at boot) the empty set reports "nothing could be read".
+// surface that woke it, and with none (an instance unreachable at boot) the
+// empty set reports "nothing could be read".
 //
 // The engine's own chat has no transport, so its reader reads through the
 // estate's router as the woken seat ([Engine.chatletThreads]), giving a node
@@ -286,9 +286,7 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 }
 
 // chatletThreads is the engine's own chat's thread reader, or nil where this
-// company's chat is not the engine's own here — [OperatorChat]'s rule: it is
-// a read, so a maintenance-mode data node, which hands its seats no chat
-// writer, still gets one.
+// company's chat is not the engine's own here, by [OperatorChat]'s rule.
 //
 // OVER THE TURN-START READ ([estate.TurnThreads]), never the [estate.Chat]
 // facade: only the turn's read hands over whom each message was written for,
@@ -513,13 +511,7 @@ func (e *Engine) inboundStarted() bool {
 // Called at the integrations stage, before the epoch is published, so a
 // failed start can refuse the apply; what it brought up is taken down, since
 // a leftover chat transport would hold every seat's socket beside the retry's.
-//
-// Nothing on a node in a maintenance mode: the edge is a fleet-wide consumer
-// routing onto seats' mailboxes, and such a node publishes nothing.
 func (e *Engine) startInbound(ctx context.Context, c *Company) error {
-	if !e.mode.Publishes() {
-		return nil
-	}
 	if err := e.startNotifications(ctx, c); err != nil {
 		e.stopNotifications(ctx)
 		return fmt.Errorf("start the inbound edge: %w", err)

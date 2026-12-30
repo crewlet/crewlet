@@ -12,7 +12,7 @@ import {
   EMAIL_RELAY_PORT,
   EMAIL_SENT_A_DAY,
 } from "~/contract/email.ts";
-import { problemWords } from "~/lib/delegatedRules.ts";
+import { problemWords } from "~/lib/configRefusal.ts";
 import { REDACTED } from "~/lib/format.ts";
 import type { SettingPlan } from "~/lib/useSettingWrite.ts";
 import type { CompanyDocument, ConfigProblem } from "~/protocol/types.ts";

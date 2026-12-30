@@ -150,13 +150,6 @@ func (f *listingsHeld) NodeRecords(ctx context.Context, read coord.NodeRecordsRe
 	return f.wrappedFleet.NodeRecords(ctx, read)
 }
 
-func (f *listingsHeld) Admissions(ctx context.Context) ([]coord.Admission, error) {
-	if err := f.hold(ctx); err != nil {
-		return nil, err
-	}
-	return f.wrappedFleet.Admissions(ctx)
-}
-
 func (f *listingsHeld) AccessReviewRevisions(ctx context.Context) (map[string]uint64, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err

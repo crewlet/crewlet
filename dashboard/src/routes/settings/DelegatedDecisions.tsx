@@ -70,12 +70,8 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { saysSomething, SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
-import {
-  DELEGABLE_KINDS,
-  enabledPlan,
-  problemWords,
-  removeRulePlan,
-} from "~/lib/delegatedRules.ts";
+import { problemWords } from "~/lib/configRefusal.ts";
+import { DELEGABLE_KINDS, enabledPlan, removeRulePlan } from "~/lib/delegatedRules.ts";
 import { useSettingWrite, type SettingWrite } from "~/lib/useSettingWrite.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { DelegatedRuleDialog, RULES_REREAD, type RuleTarget } from "./DelegatedRuleDialog.tsx";

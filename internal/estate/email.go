@@ -54,8 +54,8 @@ var (
 	_ EmailWriter = (*emaildomain.Log)(nil)
 )
 
-// EmailHalf is the email log a data node serves; a nil writer beside a reader is a node that
-// publishes nothing, whose writes move on to one that does.
+// EmailHalf is the email log a data node serves: both sides, or neither until its core runtime
+// is up.
 type EmailHalf struct {
 	Reader EmailReader
 	Writer EmailWriter

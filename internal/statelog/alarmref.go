@@ -607,10 +607,10 @@ should run while a log still counts it, and for %s after it was to be back from 
 restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in which
 another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
 starts in a row have failed, or they have taken the rejoin window together. A
-drained node raises neither, nor does one in maintenance mode, one that starts for
-the first time, one that somebody removed, or one that every log has evicted. Nor
-does one that somebody stopped, unless nothing there has answered for %s, or a node
-without ` + "`data`" + ` that stops at work without a word: nothing waits for it.
+drained node raises neither, nor does one that starts for the first time, one that
+somebody removed, or one that every log has evicted. Nor does one that somebody
+stopped, unless nothing there has answered for %s, or a node without ` + "`data`" + `
+that stops at work without a word: nothing waits for it.
 ` + "`node_removal_waits`" + ` stands once a removal, or a return after one, has waited for
 the same thing for %s, by the fleet's record of its removals. One that only waits for
 another node's removal to end raises none.

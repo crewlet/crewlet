@@ -301,9 +301,9 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 		Org: &org.Organization{Name: "Nimbus", Roles: []*org.Role{
 			{Name: "Tech Lead", DeclaredHandle: "lead"}}},
 	}
-	// No chat transport (maintenance mode, an unreachable instance): the
-	// read reports false and the block renders the unreadable hint, VISIBLE
-	// rather than looking like a thread nobody wrote in.
+	// No chat transport (an unreachable instance): the read reports false and
+	// the block renders the unreadable hint, VISIBLE rather than looking like a
+	// thread nobody wrote in.
 	req := Request{
 		Handle:  "lead",
 		WorkKey: "work-2",

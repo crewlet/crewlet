@@ -227,9 +227,9 @@ func NewThreadReaders(readers ...ThreadReader) *ThreadReaders {
 //
 // NEVER NIL-CHECKED BY THE CALLER: a nil set, an empty one, and a thread on a
 // backend this node has no reader for all report false, which the caller
-// already has to handle — a maintenance-mode node runs no chat transport at
-// all, and a node whose chat instance was unreachable at boot runs none
-// either, so "no reader" is an ordinary state rather than a wiring bug.
+// already has to handle: a node whose chat instance was unreachable at boot
+// runs no chat transport, so "no reader" is an ordinary state rather than a
+// wiring bug.
 func (r *ThreadReaders) ReadThread(ctx context.Context, handle string, t Thread) (Transcript, bool) {
 	if r == nil || handle == "" || t.Backend == "" || t.Channel == "" || t.Root == "" {
 		return Transcript{}, false

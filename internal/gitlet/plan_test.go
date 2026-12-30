@@ -1815,9 +1815,8 @@ func referenceShape(builder, table string, width int) string {
 // package's schema's to answer: the collector's batch question of every
 // table; of the live one the walk the audit, a backup and a store move read,
 // a backup's question of the keys its log names and its walk of the records
-// that log deferred; and of the derived one a store move's walk. A retired
-// declaration's standing refuses the rest of them, and a derived one's the
-// backup's two. One shape for each builder each declaration's standing
+// that log deferred. A retired or derived declaration's standing refuses the
+// rest of them. One shape for each builder each declaration's standing
 // admits, at each width its callers build it at ([referenceWidths]), keyed
 // by [referenceShape].
 func planShapes() map[string]shape {
@@ -1851,15 +1850,11 @@ func planShapes() map[string]shape {
 	// `position > ?` here and a `rowid = ?` print alike.
 	reference("DeferredRecordsAfter", PackReferences, after(0),
 		"SEARCH code_log_deferred USING INTEGER PRIMARY KEY (rowid=?)")
-	// THE COLLECTOR'S ONE QUESTION OF THE RETIRED TABLE — the audit's and a
-	// backup's walk, and a backup's question, are refused for a retired
-	// declaration, so this is all the object store asks of it.
+	// THE COLLECTOR'S ONE QUESTION OF THE RETIRED TABLE AND OF THE DERIVED ONE:
+	// every walk, and a backup's question, are refused for such a declaration, so
+	// this is all the object store asks of them.
 	reference("ObjectsAmong", RetiredPackReferences, keys, "code_packs_retired_object_idx (object=?)")
-	// THE DERIVED TABLE'S TWO: the collector's question, and a store move's
-	// walk — the one pass that walks a derived table, which the audit and a
-	// backup never do.
 	reference("ObjectsAmong", LayerReferences, keys, "code_layer_parts_object_idx (object=?)")
-	reference("ReferencesAfter", LayerReferences, after(""), "code_layer_parts_object_idx (object>?)")
 	// THE CHECKS' LOGS, a live table like the packs: the collector's
 	// question, the walk the audit, a backup and a store move read, a
 	// backup's question of the keys its log names, and its page of the

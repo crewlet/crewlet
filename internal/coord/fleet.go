@@ -1789,7 +1789,6 @@ type Fleet interface {
 	FloorRegister
 	FeedMarkRegister
 	BackupRegister
-	AdmissionRecords
 	NodeRemovals
 	CaptureStampRecords
 	RecordReadsRegister

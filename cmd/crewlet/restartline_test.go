@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // THE RESTART THE LINE ASKS FOR IS THE CURE, HOWEVER STALE THE FILE.
@@ -84,7 +83,6 @@ func TestARestartAfterALiveSwitchSaysNothingAtTheFirstTick(t *testing.T) {
 			if tc.fromFile {
 				opts.Company, opts.ActivatedAt = stale, time.Time{}
 			}
-			opts.Mode = statelog.ModeNormal
 			e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), opts)
 			if err != nil {
 				t.Fatalf("engine.New: %v", err)

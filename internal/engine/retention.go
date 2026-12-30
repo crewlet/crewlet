@@ -468,10 +468,9 @@ func (r *retention) logClockOf(running *runningLog) logClock {
 
 // RetentionReport answers "is the log being trimmed, and what is stopping it"
 // from outside the package — the question `crewlet retention status` exists
-// for. The bool is false on a node that armed no trim — a maintenance-mode
-// node, which publishes nothing, its trim included — and that is a real
-// deployment and NOT a report of zeros: a document full of zeros would claim a
-// fleet whose log is perfectly trimmed.
+// for. The bool is false on a node that armed no trim, as one without `data`
+// arms none, and that is NOT a report of zeros: a document full of zeros would
+// claim a fleet whose log is perfectly trimmed.
 func (e *Engine) RetentionReport(ctx context.Context) (statelog.Report, bool) {
 	r := e.retention.Load()
 	if r == nil {

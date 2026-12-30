@@ -912,7 +912,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/gitlet` | **Settings › Gitlet**, Gitlet as an administrator runs it: the code log's row of the retention report (its ceiling, what it holds and the trim's terms, drawn as Backups & retention draws it), Gitlet's alarms firing on every node from the fleet's node rows, the longest-standing first, the configuration's scratch policy and identity domain, each unset field beside the default it reads as, and every protected repository's rules, a page at a time from the engine's listing of the protected repositories (`code_repos` with `protected`) — what each lets a push do and what its merge gate asks, the gate read from the repository's detail (asked for by name, `gates`) once, as its fold is first opened, who last set each rule and when (the same detail's `rule_sources`: a seat, a person or a credential, or the company document), and which surface sets its rules *(needs Admin access; not offered where the company hosts no code)*. Read-only | |
 | `#/settings/backups` · `#/settings/backups/{domain}` | **Backups & retention**: take a backup, what the fleet has backed up and the backup history, each state-log domain and what holds its trim; one domain *(needs Admin access)*. Its alarm list draws every standing alarm but the model, MCP and Gitlet kinds, which it names in one line with a link to the section that answers each (`lib/alarms.ts`, `alarmHome`). Domains live only under `backups/` | `at=alarms` (brings the alarm list into view) |
 | `#/settings/diagnostics` | **Settings › Diagnostics**, Admin's: the switch for [engine issue reports](../guides/engine-issue-reports.md) (`diagnostics.issue_reports.enabled`, written as any setting is: checked first, held on a warning it introduces until Save anyway, and marked applying until this node applies it) with what a report sends and what it never does, a plain notice where this build stays inert, the list of the bugs the engine found in itself (defect, fingerprint, first found, status, the relay's issue link, and its report as it was sent or kept), and a preview of each class's report built as a real one is |
-| `#/settings/storage` | **File storage**, where the company's files are kept (the object store's backend, as a settings table row with its key), its collector's last passes from the fleet's own record, and the company's storage against the plan's quotas (`artifacts.limits`: artifact files, artifacts and datastores, each a figure over its ceiling with a bar, counted over every artifact, private ones and the trash included) *(needs Admin access)* | |
+| `#/settings/storage` | **File storage**, where the company's files are kept and the form that moves them, the object store's collector's last passes from the fleet's own record, and the company's storage against the plan's quotas (`artifacts.limits`: artifact files, artifacts and datastores, each a figure over its ceiling with a bar, counted over every artifact, private ones and the trash included) *(needs Admin access)* | |
 | `#/account` | **Account**, the signed-in reader's own page, opened from the reader's own name in the user block at the sidebar's foot, from its menu (it has no sidebar row) or `g u`: the profile the directory holds and the reader's access, "Your access" (an administrator changes both), the password (changed with the current one, which ends every other session and personal token and keeps this browser), the second factor and recovery codes, where they are signed in (this browser marked, any other signed out by name, or everywhere), the browsers that notify them (this one turned on and off here, any other removed), and their personal access tokens (minted, the value shown once, and revoked). A credential that is not a person's, a Tier A token's session whether or not it is bound to a seat, is told what it is and offered none of it, and asks the directory nothing; the engine answers a seat-bound token's session with a person's `kind`, so the page reads the login's grammar (`ownsAccount` in `lib/login.ts`) | `section=` (`notifications`, the card a link arrives at) |
 | `#/login` | **Sign in** *(outside the frame)* — a login or address and a password, the second factor when the engine asks for it, or an API token exchanged for a one-hour session | `next=` — where to go once signed in: a hash route of this dashboard, and anything else lands on Home; `login=` fills the login, and `after=reset` says the password was just set — what a reset link's own **Sign in** sends — and `after=still-open` that a sign-out left the session running. None is a credential |
 | `#/invite/{id}.{secret}` | **Invitation** *(outside the frame)* — who it is for, who sent it (a person, never a machine: an invitation a Tier A token or a service account issued names no sender) and the seat it binds — or, where the chart no longer holds that seat, that redeeming it will be refused — then a login, a name and a password, typed twice. The link the engine mints lands here | |
@@ -5028,8 +5028,8 @@ stopped wears a neutral tag, being as it was meant.
 with the reason while the node can't follow it. Each opens a confirmation that says what
 the company does without the node (whether another can take its seats), offers not to wait
 for its work (where it runs any, and for a stop always, since what its agents run in boxes
-there isn't counted) and, for a restart, the mode it comes back in. A node that was stopped
-has **Start** in their place, and one whose engine can't run **Start now** and **Stop**. What its
+there isn't counted). A node that was stopped has **Start** in their place, and one whose engine
+can't run **Start now** and **Stop**. What its
 next start can cost (`warning`) is in the toast once it was told to stop, beside how far it has got,
 and in the confirmation of its start. **The
 engine judges the order, never the dialog**: its refusal is drawn in the dialog, which
@@ -5097,8 +5097,12 @@ keep together have one value of, and the company's files, on the cards and in th
 settings. A row says what the setting is to be or, where nobody set it, what the streams have. Under that it says how far the
 nodes are from it and what they wait for, as `crewlet fleet settings` does, in the warning ink only
 where somebody may have to do something. Where the company's files are is one row, though several
-settings say it together: which store, and how far the files are on the way there. Its pencil is held,
-and says that the command changes them.
+settings say it together: which store, and how far the files are on the way there. Its pencil opens
+**one form for all of them**, the same on File storage: inside the fleet or in an S3 bucket, and for
+a bucket what names it and how the nodes sign in there. A key is typed as the name of the secret that
+holds it, never itself, and one that the company doesn't keep yet is added from the form. The review
+opens over the form and says what becomes of the files; going back from it loses nothing that was
+typed, and what the engine refused stands under its field.
 - **Each is changed by itself**, as no node restarts for one: the pencil's panel leads to the review,
   where the engine says what the change comes to. One that deletes for good says that first, and so
   does its button.
@@ -5130,14 +5134,14 @@ where "which node is behind" goes next. See [seat
 ownership](../concepts/seat-ownership.md) and [the fleet guide](../guides/fleet.md).
 
 **File storage** (`#/settings/storage`) is a page of its own in the Engine
-group. It is the object store: which store holds the company's files (the
-fleet's own NATS bucket, or the S3 bucket it names) as a settings table row with
-its key `store.objects.backend`; then the collector's passes under a head naming
+group. It is the object store: which store holds the company's files and how far
+they are on the way there, the row of **Settings for all nodes** with its pencil;
+then the collector's passes under a head naming
 the node that ran the last, one row each (hourly collection, daily audit) with
 when it ran and what it found. A collection: objects deleted because no file
 names them, unfinished uploads abandoned. An audit: files asked about, and how
-many were missing, damaged or unanswered. It reads the fleet's record, not this
-node, so every node serves the same screen.
+many were missing, damaged or unanswered. It reads the fleet's records, not this
+node's, so every node serves the same screen.
 - **Files that are missing, damaged or unanswered** are what an operator opens
   it for: when the last audit to run to its end found any, a danger callout above
   the passes names the first (each file, which of the three, its object) to
@@ -5148,8 +5152,8 @@ node, so every node serves the same screen.
   the report's words, and on S3 the permissions the identity needs.
 - A record the coordination store would not give up is said as that, not as a
   collector that has not run.
-- Nothing to press: the store keeps its own copies. Where that is the fleet's own bucket, **Room for
-  files**, a related row at the page's end, leads to how much it may hold.
+- Where the store is the fleet's own bucket, **Room for files**, a related row at the page's end, leads
+  to how much it may hold.
 
 Under the passes, **Storage quotas** is what the company holds against the plan's
 quotas in each node's file (`artifacts.limits`): the artifacts' files, their

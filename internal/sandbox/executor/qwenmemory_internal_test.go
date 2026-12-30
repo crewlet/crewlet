@@ -1329,10 +1329,9 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 }
 
 // A STORED SKILL FILE THE LAUNCH FOUND A LINK ABOVE IS NAMED BESIDE ITS SKILL'S
-// CHANGES, by the stored copy's digest: no launch empties the skills under Qwen
-// Code's working directory, so a link stays there, nothing is restored behind
-// it, and unnamed the apply would read the stored file as another run's and
-// leave the skill's every later change out.
+// CHANGES, by the stored copy's digest: a link the box's setup left stays, nothing
+// is restored behind it, and unnamed the apply would read the stored file as
+// another run's and leave the skill's every later change out.
 //
 // Mutation: record no file behind a link as skipped.
 func TestAQwenSkillFileBehindALinkIsNamedBesideItsSkill(t *testing.T) {

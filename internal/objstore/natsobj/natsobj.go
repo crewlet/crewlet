@@ -42,10 +42,8 @@
 // floor leave. One that the company's files have left keeps [AtRest] once it is
 // emptied, until they are to come back (internal/objstore/move), and [Open] leaves
 // it at that. A full bucket answers [objstore.ErrFull] inside an
-// [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
-// read-only for good once `crewlet objects migrate --to s3` has moved the
-// fleet off it. The bucket advertises no presign: every byte goes through the
-// node.
+// [objstore.Full] naming [FullRemedy]. The bucket advertises no presign: every
+// byte goes through the node.
 //
 // # The bucket's own format, written and read through the stream
 //
@@ -864,40 +862,6 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 		return objstore.Usage{}, fmt.Errorf("natsobj: read the %s stream's usage: %w", Stream, err)
 	}
 	return objstore.Usage{Bytes: int64(info.State.Bytes), MaxBytes: info.Config.MaxBytes}, nil
-}
-
-// Seal makes the bucket read-only for good: the broker refuses every put and
-// every delete after it, and every object stays readable.
-//
-// IT IS THE FENCE A MOVE TO ANOTHER STORE CLOSES BEHIND ITSELF. `crewlet
-// objects migrate --to s3` seals the bucket once its final pass has copied
-// every object and before it moves the fleet's record, so a node still
-// running on this bucket (one not yet restarted onto the new store) has its
-// uploads refused rather than stored where no node will look for them. A
-// sealed stream cannot be unsealed, which is the point: the bucket is kept
-// for an operator to read and delete, never to write again. Sealing a sealed
-// bucket is not an error.
-func (b *Backend) Seal(ctx context.Context) error {
-	info, err := b.info(ctx)
-	if err != nil {
-		return fmt.Errorf("natsobj: read the %s stream before sealing it: %w", Stream, err)
-	}
-	if info.Config.Sealed {
-		return nil
-	}
-	// NO WAIT FOR A COPY THAT IS TAKEN ANEW (internal/shortcopy), whose mark this
-	// writes back: only nodes that publish lift it, and by a move's end each has
-	// stopped that or is stopping, so nothing says that the wait would end. The
-	// stream's leader lifts it once the nodes run normally again, sealed or not.
-	cfg := info.Config
-	cfg.Sealed = true
-	if err := b.timing.Write(ctx, func(ctx context.Context) error {
-		_, updateErr := b.js.UpdateStream(ctx, cfg)
-		return updateErr
-	}, nil); err != nil {
-		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
-	}
-	return nil
 }
 
 // info is the bucket's stream info as the stream's LEADER states it, never as a

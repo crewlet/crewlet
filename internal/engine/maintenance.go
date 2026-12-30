@@ -258,12 +258,8 @@ func (e *Engine) trackerDuty(n *native, estate store.ReplicatedHandle, nodeID st
 // core's, listed from boot. A company's
 // horizons need no rebuild, since every job asks its horizon at every sweep
 // ([maintenance.Horizon]). The old worker stops, its in-flight tick waited
-// out, before the new one is built, so two sweeps never run at once. A node
-// that does not publish never started a sweep and starts none here.
+// out, before the new one is built, so two sweeps never run at once.
 func (e *Engine) rebuildMaintenance(ctx context.Context) {
-	if !e.mode.Publishes() {
-		return
-	}
 	e.stopMaintenance()
 	e.startMaintenance(ctx)
 	if w := e.maintenance.Load(); w != nil {

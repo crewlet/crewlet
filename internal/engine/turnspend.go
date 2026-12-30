@@ -303,9 +303,7 @@ func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	}
 	halves, ok := e.trackerUsedOrNot()
 	if !ok {
-		// A MAINTENANCE MODE publishes nothing ([Engine.writers]). Nowhere to
-		// charge.
-		return cardedCharge{segmentCharge: charge}
+		return cardedCharge{segmentCharge: charge} // Nowhere to charge it.
 	}
 	charge = withCards(charge)
 	return cardedCharge{segmentCharge: charge, write: halves.as(builtin.Actor{

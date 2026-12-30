@@ -1104,7 +1104,6 @@ var contract = []Entry{
 	{"BROKER_FINDING_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerFinding"},
 	{"BROKER_REMOVE_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastABrokerRemoval"},
 	{"NODE_OPS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
-	{"NODE_MODES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
 	{"NODE_ORDER_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAnOrderToANode"},
 	{"AWAY_REASONS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
 	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},

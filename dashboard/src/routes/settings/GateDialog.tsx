@@ -400,7 +400,7 @@ export function GateDialog({
                   .filter((a) => a !== "force")
                   .map((a) => (
                     <span key={a} className="t-caption">
-                      {actionWords(a, { evict, stream: "", refused: true, code: refusal.code })}
+                      {actionWords(a, { stream: "", refused: true, code: refusal.code })}
                     </span>
                   ))}
               </span>
@@ -633,7 +633,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
-                  {actionWords(a, { evict, stream: d.stream, opId: result.op_id })}
+                  {actionWords(a, { stream: d.stream, opId: result.op_id })}
                 </span>
               ))}
           </li>
@@ -698,12 +698,11 @@ function DomainAnswer({ d }: { d: RetentionGateDomain }) {
 function actionWords(
   action: string,
   {
-    evict,
     stream,
     opId,
     refused = false,
     code = "",
-  }: { evict: boolean; stream: string; opId?: string; refused?: boolean; code?: string },
+  }: { stream: string; opId?: string; refused?: boolean; code?: string },
 ): string {
   switch (action) {
     case "retry_same_op":
@@ -727,17 +726,13 @@ function actionWords(
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":
-      // KEYED ON THE REFUSAL, NEVER THE GESTURE: three refusals send `wait`
-      // and each waits on something else. Either gesture refused
-      // `not_publishing` waits for the node to run in normal mode, which
-      // neither a lease nor a position says anything about.
+      // KEYED ON THE REFUSAL, NEVER THE GESTURE: each refusal that sends
+      // `wait` waits on something else.
       switch (code) {
         case "eviction_refused":
           return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
-        case "not_publishing":
-          return `Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`;
       }
       // A REFUSAL THIS BUILD HAS NO WORDS FOR: the engine's hint above says
       // what it waits on, and a guess here would contradict it.

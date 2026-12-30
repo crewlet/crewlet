@@ -103,7 +103,6 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"usage_totals", usageTotalsCases},
 		{"mcp_accepted", mcpAcceptedCases},
 		{"repo_config_trusts", repoConfigTrustCases},
-		{"admission", admissionCases},
 		{"node_removals", nodeRemovalCases},
 		{"capture_stamps", captureStampCases},
 		{"record_reads", recordReadsCases},

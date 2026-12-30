@@ -183,7 +183,6 @@ type Fleet struct {
 	floors      map[string]coord.TrimFloor
 	feedMarks   map[string]coord.FeedMark
 	backups     map[string]coord.BackupPoint
-	admissions  map[string]coord.Admission
 
 	// pauseWatchers are the open seat-pause watches, runWatchers the open
 	// watches of each executor's row by its turn id, partWatchers those of a

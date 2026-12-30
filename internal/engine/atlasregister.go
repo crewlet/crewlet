@@ -231,10 +231,10 @@ func (a atlasTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.Tim
 }
 
 // atlasSource is the atlas log's source for the trash reaper on this node,
-// false where this node writes nothing.
+// false where it holds none.
 func (e *Engine) atlasSource() (atlasTrash, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.atlasReader == nil || c.atlasWriter == nil {
+	if c == nil || c.atlasReader == nil || c.atlasWriter == nil {
 		return atlasTrash{}, false
 	}
 	return atlasTrash{reader: c.atlasReader, writer: c.atlasWriter, term: e.atlasRetention}, true
