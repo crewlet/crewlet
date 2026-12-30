@@ -203,6 +203,15 @@ func personOwed(f Finding) bool {
 	return actor.WaitsOnAPerson()
 }
 
+// PersonHolds reports whether something in findings waits on a person before the integration
+// works. An advisory holds nothing up.
+func PersonHolds(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool {
+		phase, actor := f.Kind.Verdict()
+		return phase != PhaseReady && actor.WaitsOnAPerson()
+	})
+}
+
 // names reports whether f names what it is about.
 func names(f Finding) bool { return f.Subject != "" || len(f.Subjects) > 0 }
 
