@@ -206,10 +206,8 @@ func TestANodeStartsBesideAPeersRowItCantRead(t *testing.T) {
 				if asks := slices.Contains(need.passed, running.domain.Name()); err != nil || asks != (tc.opened && !tc.evicted && kind != "no row") {
 					t.Errorf("the node asks for a snapshot of that generation: %v (%v)", asks, err)
 				}
-				if tc.opened && tc.evicted && kind != "no row" { // the way on it names is refused over that row, and says what helps
-					if _, err := again.ReanchorStatus(t.Context(), running.spec.Name); err == nil || !strings.Contains(toldOrError(err), "Start node-x") {
-						t.Errorf("a reanchor beside that row says %v, want whose it is and what writes it again", err)
-					}
+				if tc.opened && tc.evicted && kind != "no row" { // the way on that the refusal names works beside that row
+					goesPastX(t, "started beside it", again)
 				}
 			})
 		}
