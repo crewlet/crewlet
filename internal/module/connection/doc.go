@@ -15,6 +15,13 @@
 // [Chat]). One that keeps the company's work is asked for none of it: the pass checks the
 // projects that the chart names, and [Connection.Items] draws links to what is there.
 //
+// # What another agent said in a chat of theirs
+//
+// The app doesn't know whom an agent of the company's wrote for, and in a company with email that may
+// have been somebody outside it. So of a thread read back, only what the company's people wrote is an order
+// ([Chat.ReadThread]). THE PRICE is that no turn which was shown such a message has answered it: several in a row by
+// one agent, where they didn't come together, get a turn each.
+//
 // # Where a value is
 //
 // The company's answers are in its document, a secret as the ${NAME} it is

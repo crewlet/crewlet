@@ -111,6 +111,9 @@ type applier struct {
 	lostReads int
 	lostFrom  int
 
+	// lossOpened is the generation a reanchor that gave records up opened, zero for none.
+	lossOpened uint32
+
 	// auto makes this node apply its own record the instant it is
 	// acknowledged, which is the ordinary branch. Off, the node is
 	// behind and every resolution has to say so.
@@ -198,6 +201,13 @@ func (a *applier) Voided(gen uint32, seq uint64, nodeGate bool) (statelog.Reason
 		return "", false
 	}
 	return rules.Voided(gen, seq, nodeGate)
+}
+
+// MayLeaveOut is whether gen is one from before the staged loss.
+func (a *applier) MayLeaveOut(gen uint32) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return gen < a.lossOpened
 }
 
 // voidedQuestions is every question the reanchor rules were asked.

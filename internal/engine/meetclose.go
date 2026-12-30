@@ -223,13 +223,15 @@ func (e *Engine) leaveRunMeets(ctx context.Context, run sandbox.PendingRun) {
 	}
 	for _, id := range run.Meets {
 		for _, key := range []string{meetRunKey(run), run.AgentHandle} {
-			if !e.leaveMeetIf(ctx, id, key, why, func(p meet.Participant) bool {
-				return p.TurnID == run.TurnID
-			}) {
-				log.WarnContext(ctx, "meet_leave_unrecorded", "seat", key, "turn_id", run.TurnID,
-					"meet", id.String(), "detail", "the run ended and its meet still names it; the idle close "+
-						"ends the meet if nobody else speaks")
-			}
+			e.leaveMeetOf(ctx, id, key, run.TurnID, why)
 		}
+	}
+}
+
+// leaveMeetOf has key leave meet id for why where its place there is the turn turnID's, whose end that is.
+func (e *Engine) leaveMeetOf(ctx context.Context, id uuid.UUID, key, turnID string, why meet.Reason) {
+	if !e.leaveMeetIf(ctx, id, key, why, func(p meet.Participant) bool { return p.TurnID == turnID }) {
+		log.WarnContext(ctx, "meet_leave_unrecorded", "seat", key, "turn_id", turnID, "meet", id.String(),
+			"detail", "the run ended and its meet still names it; the idle close ends the meet if nobody else speaks")
 	}
 }

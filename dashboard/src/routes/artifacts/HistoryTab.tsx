@@ -30,6 +30,7 @@ import {
   PrincipalAvatar,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";
@@ -476,14 +477,12 @@ function RestoreDialog({
           </Button>
         </>
       }
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>
         Every file of version {version} is published as a new version. Nothing is deleted: version{" "}
         {detail.head_number} stays in the history.
       </p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }

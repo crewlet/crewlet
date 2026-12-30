@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -35,7 +36,7 @@ import (
 func (s *mailLoop) reads() (r statelog.Reading, detail string) {
 	s.Helper()
 	synctest.Wait()
-	s.e.emailReading(&r)
+	s.e.emailReading(s.Context(), &r)
 	for _, a := range statelog.Evaluate(r) {
 		if a.Kind != statelog.KindEmailNotSent {
 			s.Errorf("what waits for a mail server raises %s", a.Kind)
@@ -57,8 +58,8 @@ func (s *mailLoop) waiting() map[string]float64 {
 	return all
 }
 
-// AN OPERATOR HEARS WHAT HOLDS EMAIL UP, in words that say what to do: at once where a server
-// sends nothing since its address changed, and after half an hour where a step could not be
+// AN OPERATOR HEARS WHAT HOLDS EMAIL UP, in words that say what to do: after five minutes where a
+// server sends nothing since its address changed, and after half an hour where a step could not be
 // taken. What nobody could have taken is not late: the email of a paused agent, one behind
 // another to the same domain, and whatever waited while email was off.
 //
@@ -159,6 +160,8 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 
 		w.address.says(coord.MailNo)
 		w.sleeps(emailAgain)
+		nothing("at the first look at a changed address, when another server may just be started that the name leads to")
+		w.sleeps(statelog.EmailNotTakenAlarm + time.Second)
 		if _, detail := s.reads(); detail != "this mail server sends none of the agents' emails. as told" {
 			t.Errorf("with a changed address: %q", detail)
 		}
@@ -262,6 +265,262 @@ func TestWhatNoServerWorksOnIsHeard(t *testing.T) {
 		seats.email.book, seats.backends.Coord = s.book, others
 		if err := seats.emailIdleWorker(seats.emailLanes).run(t.Context(), t.Context()); err != nil || len(seats.email.backlog.lanes) != 0 {
 			t.Errorf("a node without the role asks for the others (%v), and says %+v", err, seats.email.backlog.lanes)
+		}
+	})
+}
+
+// A NODE THAT KNOWS NO COMPANY YET IS ASKED FOR ITS ALARMS ALL THE SAME, from its first minute on, and has nothing
+// to say of email.
+//
+// Mutation: ask what holds back sending before it is known that this server works.
+func TestANodeWithoutACompanyHoldsNoEmailUp(t *testing.T) {
+	t.Parallel()
+	e := emailNode(coordmem.NewFleet(), "node-a", nil)
+	read := doorReading(t, e)
+	e.emailReading(t.Context(), &read)
+	if alarms := statelog.Evaluate(read); len(alarms) > 0 {
+		t.Errorf("a node that knows no company yet says %+v", alarms)
+	}
+}
+
+// SINCE WHEN AN EMAIL WAITS IS REMEMBERED ONCE, whichever of a server's loop and its idle worker is at work. One that
+// still waits keeps its time as a test stops the loop and has it go on, and over a step that came to nothing,
+// however long that took and though it was broken off or nobody could write down how it ended. So does what it
+// failed with, since a step that was told to end has not failed. One that was handled meanwhile begins anew when it
+// waits again.
+//
+// Mutations, each red: forget as the loop stops; count from the last step; take a step that was broken off for
+// one that went well, or for one that failed, or for one before which none had; take one whose claim still stands for
+// one that is over; remember one that was handled.
+func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes, w := &scriptedTest{answer: coord.MailYes}, wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) {
+			kept := boxes.test(emailBoxesTest, true, true)
+			e.email.tests = append(e.email.tests, kept)
+			e.email.workers = append(e.email.workers, e.emailAsker(kept), e.emailIdleWorker(e.emailLanes))
+		})
+		// hears holds what an operator hears to how it begins, and to what keeps the loop from running, "" for silence.
+		hears := func(when, begins string) {
+			t.Helper()
+			_, detail := s.reads()
+			if (detail == "") != (begins == "") || !strings.HasPrefix(detail, begins) || begins != "" && !strings.HasSuffix(detail, ". as told") {
+				t.Errorf("%s an operator hears %q, want %q", when, detail, begins)
+			}
+		}
+		w.judge.goes(errors.New("signed out"))
+		_, words := w.toDana("client-1.example")
+		w.sleeps(5 * time.Minute)
+		boxes.says(coord.MailNo)
+		w.sleeps(5 * time.Minute)
+		// A CHECK TAKES LONGER THAN IT MAY.
+		w.judge.goes(nil)
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error { <-ctx.Done(); return ctx.Err() })
+		boxes.says(coord.MailYes)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		boxes.says(coord.MailNo)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		// ONE IS UNDER WAY AS THE LOOP ENDS, and is told to end with it.
+		boxes.says(coord.MailYes)
+		w.sleeps(emailEvery + emailEvery/2)
+		boxes.says(coord.MailNo)
+		w.sleeps(emailEvery + emailEvery/2)
+		// AND ONCE MORE, while nobody can write down how it ended, so that its claim still stands for minutes.
+		boxes.says(coord.MailYes)
+		w.sleeps(emailEvery + emailEvery/2)
+		w.changes.goes(logAway)
+		boxes.says(coord.MailNo)
+		w.sleeps(2 * emailEvery)
+		w.changes.goes(nil)
+		w.sleeps(7 * time.Minute)
+		hears("after less than half an hour, in which the loop came and went,", "")
+		w.sleeps(4 * time.Minute)
+		hears("after half an hour", "1 email(s) of the company wait for the check that lets them leave, the first of them for 3")
+		// OF THE THREE CHECKS THE FIRST HAS FAILED, so that is what the loop says once it is back, while the fourth is under way.
+		boxes.says(coord.MailYes)
+		w.sleeps(emailEvery + 3*emailEvery/4)
+		if got := s.failing(); !strings.Contains(got, "big: late") {
+			t.Errorf("a minute after the loop is back it says that it failed with %q", got)
+		}
+		w.judge.looksAs(nil)
+		w.sleeps(7 * emailEvery)
+		if hears("once the check goes well", ""); w.outside.has(words) != 1 {
+			t.Errorf("the email arrived %d times", w.outside.has(words))
+		}
+
+		boxes.says(coord.MailNo)
+		w.sleeps(emailEvery)
+		s.takes(email.WhoPerson, "ben")
+		w.sleeps(20 * time.Minute)
+		boxes.says(coord.MailYes)
+		w.sleeps(55 * time.Minute) // Ben was woken, and is once more an hour later.
+		boxes.says(coord.MailNo)
+		w.sleeps(30 * time.Minute)
+		hears("less than half an hour after a second wake was due", "")
+		w.sleeps(8 * time.Minute)
+		hears("half an hour after a second wake was due", "1 email(s) of the company wait to be handed to their agents, the first of them for 3")
+	})
+}
+
+// unreadable is the book as a server reaches it that can read no email while its disk is away.
+type unreadable struct {
+	allEmails
+	away atomic.Bool
+}
+
+func (b *unreadable) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	if b.away.Load() {
+		return email.Body{}, errors.New("the disk is away")
+	}
+	return b.allEmails.Body(ctx, id)
+}
+
+// WHAT ANOTHER SERVER HAS HANDLED WAITS FOR NOTHING HERE, though the last step on it here came to nothing: its agent
+// was woken by that one, or the receiver has told that one to come again. One that both come to nothing with is heard
+// from each of them, though the claims of one put the next step off, and one that a step here is under way on waits
+// on, whatever the receiver said before.
+//
+// Mutations, each red: have it wait for as long as its row is still for the lane; have it wait no more as soon as
+// anybody has claimed it, or has said that a step came to nothing; go by the receiver's last answer alone.
+func TestWhatAnotherServerHandledWaitsForNothingHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w, disk := wayOutOf(t), &unreadable{}
+		a := w.starts("node-a", func(e *Engine) { disk.allEmails, e.email.book = e.email.book, disk })
+		a.handed.refuse(true)
+		w.judge.looksAs(func(context.Context, string, *life) error { disk.away.Store(true); return nil }) // It has read this one.
+		a.takes(email.WhoPerson, "maya")
+		w.toDana("client-1.example")
+		w.sleeps(emailEvery)
+		if got := a.waiting(); got["agents"] != 1 || got["deliveries"] != 1 {
+			t.Fatalf("premise: of a server whose steps come to nothing the gauge says %v", got)
+		}
+		w.outside.answers(always(saidLater))
+		b := w.starts("node-b")
+		for minute := range 45 {
+			w.sleeps(emailEvery)
+			for _, s := range w.servers {
+				if r, detail := s.reads(); r.EmailLateFor > 2*emailEvery || detail != "" {
+					t.Fatalf("%d minutes after another server began %d emails wait for %q on %s for %s, which says %q",
+						minute+1, r.EmailLateCount, r.EmailLateStep, s.e.selfNode(), r.EmailLateFor, detail)
+				}
+			}
+		}
+		if woken, _ := b.since(); len(woken) != 1 {
+			t.Fatalf("premise: the second server woke %d agents", len(woken))
+		}
+
+		// THE FIRST ONE COMES TO NOTHING WITH THE NEXT EMAIL before another one is there: it claims none that it can't
+		// read, and of two that look at the same moment it would hear of this one only where it is faster.
+		b.e.stopEmail()
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error {
+			takesAMoment(ctx)
+			return errors.New("its program broke off")
+		})
+		w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		c := w.starts("node-c")
+		w.sleeps(statelog.EmailLateAlarm + emailEvery)
+		for _, s := range []*mailLoop{a, c} {
+			if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait for the check that lets them leave, the first of them for 3") {
+				t.Errorf("half an hour after both servers came to nothing with an email %s says %q", s.e.selfNode(), detail)
+			}
+		}
+
+		c.e.stopEmail()
+		w.sleeps(3 * time.Hour) // by when the email that the receiver put off has been due here again
+		was := a.waiting()["deliveries"]
+		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
+		disk.away.Store(false)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		if is, busy := a.waiting()["deliveries"], w.outside.atWork(); was != 1 || is != 1 || len(busy) != 1 {
+			t.Errorf("while a try is under way to %q %v emails wait to leave, and %v did before", busy, is, was)
+		}
+		goesOn()
+	})
+}
+
+// A SERVER THAT GOES DOWN HOLDS NOTHING UP, however long its drain takes: what waited for it is another one's to
+// take, or its own again after its next start.
+//
+// Mutation: keep what waits as with every loop that ends while email is on.
+func TestAServerThatGoesDownHoldsNoEmailUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		w.judge.goes(errors.New("signed out"))
+		w.toDana("client-1.example")
+		w.sleeps(statelog.EmailLateAlarm + 2*emailEvery)
+		if _, detail := s.reads(); detail == "" || s.waiting()["checks"] != 1 {
+			t.Fatalf("premise: after half an hour without a model an operator hears %q, and the gauge says %v", detail, s.waiting())
+		}
+		s.e.shuttingDown.Store(true)
+		<-s.e.leaveEmail()
+		if _, detail := s.reads(); detail != "" || len(s.waiting()) != 0 {
+			t.Errorf("of a server that goes down an operator hears %q, and the gauge says %v", detail, s.waiting())
+		}
+	})
+}
+
+// rowsRead is a book in which nothing is due, and something else happens while that is read.
+type rowsRead struct {
+	allEmails
+	due       []email.Message
+	meanwhile func()
+}
+
+func (b rowsRead) Due(context.Context, email.Ripe) ([]email.Message, error) {
+	b.meanwhile()
+	return b.due, nil
+}
+
+func (rowsRead) List(context.Context, email.Filter) ([]email.Message, bool, error) {
+	return nil, false, nil
+}
+
+// WHAT A STEP SAYS IS NEWER THAN THE ROWS that were being read as it ended. By them nobody waits for it any more,
+// and only those that are read after it count.
+//
+// Mutation: go by the rows alone.
+func TestAStepThatFailsWhileTheRowsAreReadIsNotForgotten(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		m, since := email.Message{ID: uuid.Must(uuid.NewV7())}, e.now().Add(-time.Hour)
+		l := &emailLaneAtWork{emailLane: emailLane{name: "checks"}, engine: e, begun: map[uuid.UUID]emailBegun{}}
+		fails := func() { l.keep(t.Context(), m, since, errors.New("it broke off")) }
+		fails()
+		l.book = rowsRead{meanwhile: fails}
+		if got, _ := l.measure(t.Context()); got.count != 1 || got.late < time.Hour {
+			t.Errorf("an email whose step failed while the rows were read waits as %+v, want one for an hour", got)
+		}
+		l.book = rowsRead{meanwhile: func() {}}
+		if got, _ := l.measure(t.Context()); got.count != 0 {
+			t.Errorf("an email that is in no rows waits as %+v", got)
+		}
+	})
+}
+
+// A STEP THAT FOUND THE WAY OUT SHUT SAYS NOTHING OF ITS EMAIL. That waits as it did before the step, with what failed
+// here before, and is begun again as soon as the way out is open.
+//
+// Mutation: note such a step as one that failed or went well, or pass its email over for a minute.
+func TestAStepThatFoundTheWayOutShutLeavesTheWaitAsItWas(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		m, broke := email.Message{ID: uuid.Must(uuid.NewV7())}, errors.New("their server broke off")
+		l := &emailLaneAtWork{emailLane: emailLane{name: emailDeliveries}, engine: e, begun: map[uuid.UUID]emailBegun{},
+			book: rowsRead{due: []email.Message{m}, meanwhile: func() {}}}
+		l.keep(t.Context(), m, e.now().Add(-time.Hour), broke)
+		l.keep(t.Context(), m, e.now(), emailShut{errors.New("no DNS server answers")})
+		if got, failed := l.measure(t.Context()); got.count != 1 || got.late < time.Hour || !errors.Is(failed, broke) {
+			t.Errorf("an email whose last step found the way out shut waits as %+v with %v, want one for an hour with %v", got, failed, broke)
+		}
+		if _, begun := l.atWork(); len(begun) != 0 {
+			t.Errorf("it is passed over as %+v, want it begun as soon as the way out is open", begun)
 		}
 	})
 }

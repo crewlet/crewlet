@@ -71,6 +71,38 @@ func TestAFaultKeepsWhatItComesTo(t *testing.T) {
 	}
 }
 
+// AN APP THAT GAVE NO ANSWER IS TOLD FROM ONE THAT ANSWERED, by what the fault says of
+// itself and never by its words, until a pass gets one. A disconnect stays that.
+// Mutation: keep the mark of the last pass, or read it on a teardown's label.
+func TestAnAppThatGaveNoAnswerIsSaidToBeOutOfReach(t *testing.T) {
+	now := time.Now().UTC()
+	silent := fmt.Errorf("desk: %w", &Plain{Says: "Acme Desk could not be reached.", Err: errors.New("dial tcp"), Unreached: true})
+	away, _ := Observe(State{}, "desk", nil, silent, now)
+	if !away.Unreached || away.Label() != "Can't be reached" {
+		t.Errorf("no answer: unreached %v, %q", away.Unreached, away.Label())
+	}
+	told := &Plain{Says: "Acme Desk could not be reached.", Err: errors.New("HTTP 503")}
+	for name, c := range map[string]struct {
+		err   error
+		label string
+	}{
+		"an answer in the same words": {told, "Trying again"},
+		"a fault nobody put in words": {errors.New("dial tcp"), "Trying again"},
+		"a pass that ends well":       {nil, "Connected"},
+	} {
+		if next, _ := Observe(away, "desk", nil, c.err, now); next.Unreached || next.Label() != c.label {
+			t.Errorf("after %s: unreached %v, %q, want %q", name, next.Unreached, next.Label(), c.label)
+		}
+	}
+	leaving, _ := ObserveTeardown(away, "desk", silent, now)
+	if !leaving.Unreached || leaving.Label() != "Disconnecting" {
+		t.Errorf("a disconnect: unreached %v, %q", leaving.Unreached, leaving.Label())
+	}
+	if asked := AskTeardown(away, "desk", false, iam.Actor{}); asked.Unreached {
+		t.Error("a disconnect just asked for still says what the last pass met")
+	}
+}
+
 // A TEARDOWN THAT FAILS HOLDS THE SURFACE, rather than letting it drift back
 // to looking connected.
 //

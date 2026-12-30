@@ -2356,15 +2356,15 @@ func TestAMailDomainInCapitalsIsNoOtherOne(t *testing.T) {
 	})
 }
 
-// A CHANGED ADDRESS HOLDS BACK SENDING ALONE. A server that the SPF entry doesn't list sends
-// nothing, or the other side would take the company's email for a forgery. It goes on to take
-// email, to wake agents and to check, and no answer counts as sent. Another server whose address
-// fits sends all of it. Mended, this one sends again within minutes. "Can't tell" holds back
-// nothing.
+// A CHANGED ADDRESS SHUTS NO DOOR. A server that the mail server's name doesn't lead to any more sends nothing, or the
+// other side would take the company's email for a forgery, and counts as taking none. It goes on with what was taken,
+// and with whatever still finds it: agents are woken and what they write is checked, and no answer counts as sent.
+// Another server whose address fits sends all of it. Mended, this one sends again within minutes. "Can't tell" holds
+// back nothing.
 //
-// Mutation: ask for the address after the claim, shut the door at that no, take "can't tell"
-// for one, or ask that test as seldom as those that say yes.
-func TestAChangedAddressHoldsBackOnlySending(t *testing.T) {
+// Mutation: ask for the address after the claim, shut the door at that no, count the server as one that takes email,
+// take "can't tell" for a no, or ask that test as seldom as those that say yes.
+func TestAChangedAddressShutsNoDoor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := wayOutOf(t, "node-a")
@@ -2379,8 +2379,9 @@ func TestAChangedAddressHoldsBackOnlySending(t *testing.T) {
 		in := a.takes(email.WhoOutsider, "maya")
 		w.turns()
 		w.bookPasses(time.Hour)
-		if m := a.message(in); !a.e.emailDoorOpen() || m.State != email.StateHanded || m.AnswerBy.IsZero() {
-			t.Errorf("the door is open: %t; the email that came in is %q, and still waited for: %t", a.e.emailDoorOpen(), m.State, !m.AnswerBy.IsZero())
+		if m := a.message(in); !a.e.emailDoorOpen() || TakesEmail(a.e.mailStatus()) || m.State != email.StateHanded || m.AnswerBy.IsZero() {
+			t.Errorf("the door is open: %t, and the server counts as taking email: %t; the email that came in is %q, and still waited for: %t",
+				a.e.emailDoorOpen(), TakesEmail(a.e.mailStatus()), m.State, !m.AnswerBy.IsZero())
 		}
 		if n, shown := w.outside.has("Answer B."), len(w.judge.since()); n != 0 || shown != 2 {
 			t.Errorf("the answer left %d times and %d emails were checked, want none and both", n, shown)
@@ -2548,11 +2549,17 @@ func signs(e *Engine) {
 	e.email.signing.key = signingKey()
 }
 
-// mayLeave has what e's emails leave by count as found in order, as the tests of its server would.
+// mayLeave has what e's emails leave by count as found in order, and a DNS server as one that answers, as the
+// tests of its server would.
 func mayLeave(e *Engine) {
-	e.email.server.mu.Lock()
-	defer e.email.server.mu.Unlock()
-	e.email.server.proven = leavesBy(e.Company())
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proven = leavesBy(e.Company())
+	if s.found == nil {
+		s.found = map[string]emailFound{}
+	}
+	s.found[emailNamesTest] = emailFound{of: e.Company(), MailTest: coord.MailTest{Name: emailNamesTest, Answer: coord.MailYes}}
 }
 
 // THE SERVER THAT WAS SLOWER WITH A CHECK TAKES NO DELIVERY FOR IT. Two servers see one email
@@ -2656,8 +2663,8 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		signs(e)
 		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
-		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
-			t.Errorf("a step that email's end broke off: %v", err)
+		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); !errors.Is(err, context.Canceled) {
+			t.Errorf("a step that email's end broke off: %v, want that it was", err)
 		}
 		if m := s.message(id); m.Tries != 1 || m.Due.After(w.shared.now()) || w.outside.has(words) != 0 {
 			t.Errorf("the email has %d claims, is due at %s, which is %s, and arrived %d times", m.Tries, m.Due, w.shared.now(), w.outside.has(words))

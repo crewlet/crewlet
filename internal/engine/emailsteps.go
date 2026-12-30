@@ -96,7 +96,7 @@ func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since t
 		look, err := emailChecker{e}.Out(ctx, letter)
 		o := email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}
 		if err != nil && ctx.Err() != nil { // Email went off, and that is why.
-			o, err = email.Outcome{Due: emailAtOnce}, nil
+			o, err = email.Outcome{Due: emailAtOnce}, ctx.Err()
 		}
 		return o, err
 	})
@@ -109,7 +109,13 @@ func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road 
 		if message, err = e.signedEmail(ctx, emails, m); err != nil {
 			return err
 		}
-		return e.emailSendingShut() // LAST, since it took a while to read.
+		if err = e.emailNamesAsked(ctx); err != nil {
+			return err
+		}
+		if err = e.emailSendingShut(); err != nil { // LAST, since it took a while to read.
+			return emailShut{err}
+		}
+		return nil
 	}, func(by string) (email.Outcome, error) {
 		return e.tryEmail(ctx, work, emails, road, m, message, by)
 	})
@@ -391,13 +397,13 @@ func (e *Engine) emailSendingShut() error {
 func (e *Engine) emailMayLeave() bool { return e.emailSendingShut() == nil }
 
 // emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
-// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may be
-// turned away, as at a relay that takes so many logins at once and no more.
+// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may find
+// no way, or be turned away, as at a relay that takes so many logins at once and no more.
 func (e *Engine) emailForbidden() error {
 	if err := e.emailOn(); err != nil {
 		return err
 	}
-	if held := e.emailSendingHeld(); held != nil && held.Name != emailOutTest {
+	if held := e.emailSendingHeld(emailNamesTest, emailOutTest); held != nil {
 		return errors.New(held.Said)
 	}
 	if e.emailKey() == nil {
@@ -520,7 +526,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	case leaves, o.State != "", errors.Is(err, email.ErrLost): // What was said is what counts.
 	case ctx.Err() != nil:
 		// WHATEVER THE ROAD MAKES OF IT, which can be that nobody answered.
-		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", nil
+		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", ctx.Err()
 	case noLogin != nil:
 		o, came, err = email.Outcome{Reason: e.relayFault(c, noLogin)}, string(smtptalk.Later), nil
 	case try.Err() != nil:

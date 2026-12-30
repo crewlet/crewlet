@@ -151,9 +151,8 @@
 // [nakFailure] NAKs as the node's ([queue.NakNode]) where [nodesFailure] says,
 // else as the mail's: same backoff and budget, but a spent node's failure is
 // never poison. [nodesFailure] is ONE answer for the mailbox, [controlOutcome]
-// and the give-up: [queue.NodeFault], an infrastructure condition
-// ([builtin.InfrastructureKind]), [sandbox.ErrStoreSilent],
-// [sandbox.ErrUnannounced].
+// and the give-up: [queue.NodeFault], [builtin.InfrastructureKind],
+// [sandbox.ErrStoreSilent], [sandbox.ErrUnannounced], [errWordsUnread].
 //
 // # A refused completion is handed back by the condition it names
 //

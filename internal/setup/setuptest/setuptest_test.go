@@ -174,6 +174,11 @@ func TestTheSuiteCatchesEveryLie(t *testing.T) {
 			lie(func(check setup.Check) (setup.Verdict, error) {
 				return setup.Refused("Acme refused it.", setup.Warning{Action: "Replace " + check.Value(check.Field) + "."}), nil
 			})},
+		{"a link repeating the credential", "a refusing vendor is a refusal",
+			lie(func(check setup.Check) (setup.Verdict, error) {
+				return setup.Refused("Acme refused it.", setup.Warning{Action: "Replace it.",
+					ActionURL: "https://acme.example.com/keys?key=" + check.Value(check.Field)}), nil
+			})},
 		{"a check made with a field that is not on the list",
 			"a check made with other fields names them on a checkable field",
 			func() setuptest.Vendor {

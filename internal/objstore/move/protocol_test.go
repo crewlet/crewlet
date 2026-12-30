@@ -38,10 +38,10 @@ const (
 
 // likes are what a world may be like, of which each draws one a row, so that much of one thing leaves room for another elsewhere: in one call of
 // so many is one held up, one fails, in one turn of so many somebody uploads a file, wishes the files elsewhere, and a node starts anew, and the
-// one before it is cut off for so many turns at most.
-var likes = struct{ heldUp, fails, puts, wishes, starts, cutOff []int }{
+// one before it is cut off for so many turns at most. Of so many files that the company names one is in no listing, and none for 0.
+var likes = struct{ heldUp, fails, puts, wishes, starts, cutOff, unlisted []int }{
 	heldUp: []int{4, 12, 40}, fails: []int{15, 40, 200}, puts: []int{30, 100}, wishes: []int{100, 300, 900}, starts: []int{100, 300, 900},
-	cutOff: []int{50, 1000},
+	cutOff: []int{50, 1000}, unlisted: []int{0, 3, 10},
 }
 
 var worldStores = []string{"a", "b", "c"}
@@ -57,7 +57,7 @@ type world struct {
 	record *coordmemory.Fleet
 	stores map[string]*memobj.Backend
 
-	heldUp, fails, puts, wishes, starts, cutOff int // what it is like
+	heldUp, fails, puts, wishes, starts, cutOff, unlisted int // what it is like
 
 	mu      sync.Mutex
 	calm    bool // no call fails or is held up any more
@@ -86,8 +86,9 @@ type world struct {
 	doing sync.WaitGroup
 }
 
-// sum is how much of what came about: the files that were named, those that were put where nobody looks any more, and the moves that were made.
-type sum struct{ named, late, moved int }
+// sum is how much of what came about: the files that were named, those that were put where nobody looks any more, those that the rows alone said a
+// store lacked, and the moves that were made.
+type sum struct{ named, late, asked, moved int }
 
 // call is one that waits for its turn, which it doesn't get before so many went by, nor while its way is cut off.
 type call struct {
@@ -387,11 +388,23 @@ func (b bucket) List(ctx context.Context, visit func(objstore.Info) error) error
 		return err
 	}
 	for _, i := range held {
+		if b.w.leavesOut(i.Name) {
+			continue
+		}
 		if err = visit(i); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// leavesOut is whether no listing says anything of the object called name, which is one that the company names then.
+func (w *world) leavesOut(name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	number := w.numbers[name]
+	_, named := w.files[number]
+	return named && w.unlisted > 0 && number%w.unlisted == 0
 }
 
 // ListRange has none: a bucket is listed whole.
@@ -668,6 +681,33 @@ func (w *world) Named(_ context.Context, among []objstore.Key, current bool) (ma
 	return named, true, nil
 }
 
+// Expendable is none: each file is one that somebody waits for.
+func (*world) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, nil
+}
+
+// Lacking is what the rows as they are name and in doesn't give.
+func (w *world) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (string, error) {
+	w.mu.Lock()
+	files := maps.Clone(w.files)
+	w.mu.Unlock()
+	for _, number := range slices.Sorted(maps.Keys(files)) {
+		if _, err := in.Stat(ctx, files[number].Key.Name()); err == nil {
+			continue
+		}
+		if ctx.Err() != nil { // The pass is over, and how much of this comes about yet is nobody's to say.
+			return "", ctx.Err()
+		}
+		w.mu.Lock()
+		w.sum.asked++
+		w.mu.Unlock()
+		if err := found(objstore.Reference{Object: files[number], NamedBy: body(number)}); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
 // moves has a node that the others see take the files where they are wished, where one works, until stop is called or that node ends.
 //
 //fixedwait:bubble
@@ -700,7 +740,10 @@ func (w *world) moves() (stop context.CancelFunc) {
 			w.mu.Lock()
 			wish := entry(w.wish)
 			w.mu.Unlock()
-			at, err := m.Look(ctx, wish)
+			at, err := m.Look(ctx, &wish)
+			if at.Report != nil && at.Report.Lost.Count > 0 {
+				w.never("whoever moves the files calls %+v lost", at.Report.Lost.First)
+			}
 			w.mu.Lock()
 			w.waits = fmt.Sprintf("%q, %v", at.Waits, err)
 			w.mu.Unlock()
@@ -722,7 +765,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 }
 
 // runs is each node that runs, with what it said last.
-func (w *world) runs(context.Context) (nodes []move.Node, err error) {
+func (w *world) runs(context.Context, coord.ObjectBackends) (nodes []move.Node, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(w.nodes)) {
@@ -836,7 +879,8 @@ func (w *world) ends() {
 // and somebody who changes their mind on the way. And they get where they are wished once that stands still.
 //
 // Mutations: ask where an object is looked for before it is stored; go by what the node heard of that; say that an object is nowhere without asking;
-// drop the others without a pass that began once they were closed, or without closing them.
+// drop the others without a pass that began once they were closed, without closing them, or without asking the rows what is lacking; call a file
+// lost that the store they go to didn't answer for.
 func TestNothingIsLostOnTheWay(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -856,23 +900,31 @@ func TestNothingIsLostOnTheWay(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				ran++
-				all.named, all.late, all.moved = all.named+w.sum.named, all.late+w.sum.late, all.moved+w.sum.moved
+				all.named, all.late = all.named+w.sum.named, all.late+w.sum.late
+				all.asked, all.moved = all.asked+w.sum.asked, all.moved+w.sum.moved
 			})
 		}
 	})
-	t.Logf("in %d worlds %d files were named, %d were put too late, and %d moves were made", ran, all.named, all.late, all.moved)
-	if ran == worlds && (all.named < 10*worlds || all.late < worlds/4 || all.moved < worlds) {
+	t.Logf("in %d worlds %d files were named, %d were put too late, %d were asked for by the rows alone, and %d moves were made",
+		ran, all.named, all.late, all.asked, all.moved)
+	if ran == worlds && (all.named < 10*worlds || all.late < worlds/4 || all.asked < worlds || all.moved < worlds) {
 		t.Errorf("in %d worlds that came about: %+v, too little to say much", worlds, all)
 	}
 }
 
-// A WORLD IS THE SAME IN EVERY RUN, so that one in which something is lost can be looked at again, by its number.
+// A WORLD IS THE SAME IN EVERY RUN, so that one in which something is lost can be looked at again, by its number, and what came about in all of
+// them is one figure each.
 //
-// Mutation: hand out a turn while somebody still goes on; have two that work at the same time be called the same.
+// Mutation: hand out a turn while somebody still goes on; have two that work at the same time be called the same; count what a pass still did
+// once it was over.
 func TestAWorldIsTheSameInEveryRun(t *testing.T) {
 	t.Parallel()
-	for seed := range uint64(4) {
-		once, again := inAWorld(t, seed).order, inAWorld(t, seed).order
+	for seed := range uint64(16) {
+		is, was := inAWorld(t, seed), inAWorld(t, seed)
+		if is.sum != was.sum {
+			t.Errorf("world %d came to %+v once and to %+v again", seed, is.sum, was.sum)
+		}
+		once, again := is.order, was.order
 		if len(once) < worldTurns/2 {
 			t.Errorf("world %d has %d turns, too few to say much", seed, len(once))
 		}
@@ -915,7 +967,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	}
 	one := func(of []int) int { return of[w.drawn.IntN(len(of))] }
 	w.heldUp, w.fails, w.puts = one(likes.heldUp), one(likes.fails), one(likes.puts)
-	w.wishes, w.starts, w.cutOff = one(likes.wishes), one(likes.starts), one(likes.cutOff)
+	w.wishes, w.starts, w.cutOff, w.unlisted = one(likes.wishes), one(likes.starts), one(likes.cutOff), one(likes.unlisted)
 	is, ok, err := w.record.SetObjectBackends(t.Context(), coord.ObjectBackends{In: entry("a")})
 	if err != nil || !ok {
 		t.Fatalf("SetObjectBackends = %v, %v", ok, err)

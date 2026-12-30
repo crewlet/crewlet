@@ -49,6 +49,7 @@ const (
 	fieldFollowUpAsked     = "FollowUpSet.Asked"
 	fieldFollowUpWords     = "FollowUpSet.WorkingFor.WordsOf"
 	fieldFollowUpEmails    = "FollowUpSet.Emails"
+	fieldFollowUpFreed     = "FollowUpSet.Asked.Freed"
 )
 
 // MediaCaptureNeeds is what a capture naming media needs: its media and the
@@ -112,6 +113,10 @@ func FollowUpWordsNeeds() []string { return append(FollowUpAskedNeeds(), fieldFo
 // FollowUpEmailsNeeds is what one planned by a turn that held emails may need: any other's record's,
 // and what it held.
 func FollowUpEmailsNeeds() []string { return append(FollowUpWordsNeeds(), fieldFollowUpEmails) }
+
+// FollowUpFreedNeeds is what one that takes a person's word along may need: any other's record's, since
+// work with an outsider's words may hold emails too, and that word.
+func FollowUpFreedNeeds() []string { return append(FollowUpEmailsNeeds(), fieldFollowUpFreed) }
 
 // harnessNarrowFiles and harnessNarrowEntries are the most files a record writes, or
 // removes, and the most keyed entries it holds, that a build before
@@ -215,6 +220,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: fieldFollowUpAsked, Op: string(OpFollowUpSet), Path: []string{"mutation", "asked"}},
 	{Name: fieldFollowUpWords, Op: string(OpFollowUpSet),
 		Path: []string{"mutation", "working_for", "words_of"}},
+	{Name: fieldFollowUpFreed, Op: string(OpFollowUpSet), Path: []string{"mutation", "asked", "freed"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

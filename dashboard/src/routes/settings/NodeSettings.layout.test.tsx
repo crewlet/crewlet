@@ -61,8 +61,14 @@ async function mount(width: number) {
       200,
       taken({
         moves: [
-          { path: "node.max_concurrent", class: "open", before: 4, after: 8 },
-          { path: "api.external_url", class: "person", before: ADDRESS, after: `${ADDRESS}/v2` },
+          { path: "node.max_concurrent", class: "open", person: false, before: 4, after: 8 },
+          {
+            path: "api.external_url",
+            class: "person",
+            person: true,
+            before: ADDRESS,
+            after: `${ADDRESS}/v2`,
+          },
         ],
         needs_keeping: true,
       }),

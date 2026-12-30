@@ -57,7 +57,7 @@
 // # Every duration in one value, so the mechanism can be run at any scale
 //
 // [Timing] carries every duration this package decides, and [Clustered.Timing]
-// is the one place a topology is turned into them. [Settle], [Ask], [Read],
+// is the one place a topology is turned into them. [Settle], [Ask], [Lookup],
 // [ReadBounded] and [Place] are [SettleWith], [Timing.Ask], [ReadWith],
 // [ReadBoundedWith] and [Timing.Place] at the production numbers; a caller
 // that holds a [Timing] of its own — a test, through the one seam its package
@@ -120,14 +120,17 @@
 // found" as done, and a purge removes a subject nothing writes again (natsobj's
 // purge) or what is below a sequence. A deadline that ends mid-election
 // reports the election, the last leaderless answer, so a caller classifies it.
-// Each waiter asks again at [ReAsk], with no backoff: a member answers 10008
-// from its own view of the groups, proposing nothing, so a waiter costs one
-// such request a second for at most its deadline ([LookupBudget], thirty
-// seconds, for a read; the clustered [Timing.Budget], two minutes, for a
-// write), and a backoff would lengthen every election's wait by its longest
-// step. A caller with no deadline is held to one [Election], the
-// longest the pinned server's raft defaults leave a group without a leader it
-// can be heard from. It ASKS AGAIN at [ReAsk] rather than waking on a signal:
+// Each waiter asks again at [ReAsk], with no backoff past the term its answer
+// needs: a member answers 10008 from its own view of the groups, proposing
+// nothing, so a waiter costs a request or two a second for at most its deadline
+// ([LookupBudget], thirty seconds, for a read; the clustered [Timing.Budget],
+// two minutes, for a write), and a backoff would lengthen every election's wait
+// by its longest step. A read whose reply is megabytes, with a term as long, is
+// the one that waits longer each time ([hedge]): a refusal can come beside the
+// leader's answer, and each repeat brings that reply once more. A caller with
+// no deadline is held to one [Election], the longest the pinned server's raft
+// defaults leave a group without a leader it can be heard from. It ASKS AGAIN
+// at [ReAsk] rather than waking on a signal:
 // a stream's LEADER_ELECTED advisory is published in its account, but the
 // metadata group's, which a consumer's create waits on, only in the system
 // account (server/jetstream_cluster.go, sendDomainLeaderElectAdvisory), where
@@ -203,7 +206,7 @@ func SequenceBudget(clustered bool) time.Duration {
 }
 
 // LookupBudget is the CEILING over one existence probe (the read that decides
-// create-versus-observe, re-issued by [Read]) and over every other read this
+// create-versus-observe, re-issued by [Lookup]) and over every other read this
 // package hedges ([ReadWith], [ReadBoundedWith]): the longest silence the
 // server keeps, unlike a create's [Budget] (slow only while the group cannot
 // answer). An unanswered read never will be, so it bounds how long the REASON
@@ -215,7 +218,7 @@ func SequenceBudget(clustered bool) time.Duration {
 const LookupBudget = 30 * time.Second
 
 // Lookup asks one, a metadata read of an object that should exist (a bucket's,
-// a stream's, a consumer's), the way every lookup is asked: through [Read],
+// a stream's, a consumer's), the way every lookup is asked: through [ReadWith],
 // re-asked while nobody answers, for at most [LookupBudget] of ctx, and it
 // returns the value of the request that answered.
 //
@@ -239,49 +242,6 @@ func LookupBucket(ctx context.Context, js jetstream.JetStream, bucket string) (j
 	return Lookup(ctx, func(ctx context.Context) (jetstream.KeyValue, error) {
 		return js.KeyValue(ctx, bucket)
 	})
-}
-
-// LookupStream is the info of the stream named name AS ITS LEADER ANSWERED
-// IT, looked up as [Lookup] asks.
-//
-// A replicated stream's info that names NO LEADER is a member's own copy,
-// which a member answers once its group has been leaderless for a while: its
-// last sequence and its state can be short of what the quorum committed. That
-// answer is asked again like no answer at all ([leaderAnswered]), so what
-// comes back is the leader's. A stream on one server always names it.
-func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
-	info, err := Lookup(ctx, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		stream, err := js.Stream(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		info := stream.CachedInfo()
-		if err := leaderAnswered(name, info); err != nil {
-			return nil, err
-		}
-		return info, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return info, nil
-}
-
-// errNoLeaderAnswer is a stream's info that a member answered from its own
-// copy, naming no leader. It wraps [nats.ErrTimeout], so [Unanswered] reads
-// it as no answer and [ReadWith] asks again.
-var errNoLeaderAnswer = fmt.Errorf("answered by a member while the stream has no leader: %w", nats.ErrTimeout)
-
-// leaderAnswered is nil for info its leader answered (or a stream with no
-// cluster to elect one), and [errNoLeaderAnswer] for a member's own copy.
-func leaderAnswered(name string, info *jetstream.StreamInfo) error {
-	if info == nil {
-		return fmt.Errorf("stream %s: the answer carried no info", name)
-	}
-	if info.Cluster != nil && info.Cluster.Leader == "" {
-		return fmt.Errorf("stream %s: %w", name, errNoLeaderAnswer)
-	}
-	return nil
 }
 
 // Timing is every duration a provisioning call waits on, for one topology.
@@ -455,6 +415,14 @@ func (t Timing) Trailing(arrival time.Duration) Timing {
 // would never be asked on.
 func (t Timing) Easing(handling time.Duration) Timing {
 	t.Heavy = handling
+	return t
+}
+
+// Repeatable is t for a metadata write asked as a read is ([ReadBoundedWith]), every request
+// still out as the next goes: each given a write's term, and all of them a write's budget. Only
+// for one whose repeat is no second fact, as a purge's is.
+func (t Timing) Repeatable() Timing {
+	t.ReadTerm, t.Lookup = t.AskTerm, t.Budget
 	return t
 }
 
@@ -779,7 +747,8 @@ const clusterAskTerm = 15 * time.Second
 //
 // ONE SECOND, the vendored server's hbInterval (server/raft.go): the shortest
 // interval over which a group's leadership can have changed; sooner asks the
-// same group in the same state. NO BACKOFF: a longer step is added to every
+// same group in the same state. NO BACKOFF, but for a read of a large reply,
+// up to the term that reply has ([hedge]): a longer step is added to every
 // election's wait, and a waiter's cost is already bounded (package doc, "A
 // group with no leader is waited out"). NOT [PlacementRetry], which re-asks a
 // refusal the server ANSWERED that clears when a peer joins; this waits for
@@ -805,21 +774,20 @@ func pause(ctx context.Context, d time.Duration) bool {
 	return true
 }
 
-// overdue reports whether ctx's deadline has passed, WHETHER OR NOT CTX SAYS
-// SO YET. Every loop here that asks again decides it with this, never with
-// ctx.Done alone. A context ends at its deadline via a timer whose function
-// ([time.AfterFunc]) the runtime runs in its own goroutine once it reaches
-// that timer; until then ctx.Err() is nil. On a process the machine has not
-// run for a while a
-// loop's own timer and ctx's are both due, with select choosing at random, so
-// it went on as though its caller still waited. nats.go refuses a request
-// only on a context whose Err is set, so one went out anyway: a read nobody
-// would hear (the load [hedge] counts), or a write the broker may carry out
-// after its caller gave up. A deadline AT this instant has passed: a request
-// then has no time left to be answered in.
+// overdue reports whether ctx has ended, or its deadline has passed WHETHER OR
+// NOT CTX SAYS SO YET. Every loop here that asks again decides it with this,
+// never with ctx.Done alone, which a select takes no sooner than a pause that
+// is over as well. A context ends at its deadline via a timer whose function
+// ([time.AfterFunc]) the runtime runs in its own goroutine once it gets there;
+// until then ctx.Err() is nil. On a process the machine has not run for a while
+// a loop's own timer and ctx's are both due, with select choosing at random.
+// nats.go refuses a request only on a context whose Err is set, so one went out
+// anyway: a read nobody would hear (the load [hedge] counts), or a write the
+// broker may carry out after its caller gave up. A deadline AT this instant has
+// passed: a request then has no time left to be answered in.
 func overdue(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
-	return ok && !time.Now().Before(deadline)
+	return ctx.Err() != nil || ok && !time.Now().Before(deadline)
 }
 
 // Clustered is whether this node's broker has peers, which is what decides

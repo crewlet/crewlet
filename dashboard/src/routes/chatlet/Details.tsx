@@ -695,9 +695,9 @@ function RemoveMemberDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <p className="chat-dialog-note">{removalWords(channel.kind, person)}</p>
-      <StartNote report={report} />
     </Modal>
   );
 }

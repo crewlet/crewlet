@@ -221,8 +221,11 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
-		if no.Why == noWordLate || no.Why == noWordFailed {
+		broke := no.Why == noWordLate || no.Why == noWordFailed
+		if broke {
 			got.Look.Entry, got.Look.Broke = no.Of, true
+		}
+		if broke || no.Why == noWordSilent {
 			a.hears(q.Second, emailHeard{of, false})
 		}
 		if a.trial {

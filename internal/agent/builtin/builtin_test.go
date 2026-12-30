@@ -64,7 +64,7 @@ func turnFor(t *testing.T, handle string) *turnctx.Turn {
 	if seat == nil {
 		t.Fatalf("no seat %q", handle)
 	}
-	return &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: seat, Org: o}
+	return &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: seat, Org: o, OutsideWords: turnctx.NewOutsideWords()}
 }
 
 // registered builds one tool through the real registration path, under the

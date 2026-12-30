@@ -178,9 +178,10 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 	// or answered.
 	as := types.ActingAs(seat, turn.Requester, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
 	if strangers(turn, seat, as) {
-		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
+		as = types.ActsAs{Kind: types.ActsAsStranger}
 	}
-	return ceilingCarried(ctx, as, turn.WorkingFor, seat, r)
+	// WITH THE WORDS THE TURN WAS SHOWN SINCE IT BEGAN, of whoever it works for.
+	return ceilingCarried(ctx, as, types.WithWords(turn.WorkingFor, seat, turn.OutsideWords.Of()), seat, r)
 }
 
 // ceilingCarried is [ceilingActingAs] with whose words the carrier w says the work of

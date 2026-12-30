@@ -97,6 +97,7 @@ func (w *WorkingFor) SpellsWords() bool {
 
 // WithWords is the carrier of the work that w is carried on, seat's own for nil, where the words of
 // the outsider that of names came with it: w's own where of is "" or the work is the outsider's.
+// Beside another outsider's it can't be told of any of them whose they are ([WordsUntold]).
 func WithWords(w *WorkingFor, seat, of string) *WorkingFor {
 	if of == "" || w != nil && w.Kind == WorkingForOutsider {
 		return w
@@ -105,6 +106,9 @@ func WithWords(w *WorkingFor, seat, of string) *WorkingFor {
 		return &WorkingFor{Kind: WorkingForSeat, Seat: seat, WordsOf: of}
 	}
 	with := w.Clone()
+	if with.WordsOf != "" && with.WordsOf != of {
+		of = WordsUntold
+	}
 	with.WordsOf = of
 	return with
 }

@@ -42,6 +42,7 @@ const SAID: Record<EmailTestName, string> = {
   settings: "No other server runs newer settings that this one couldn't take on.",
   check_model: "The first checking model has answered, and can be asked.",
   check_second_model: "The second checking model has answered, and can be asked.",
+  dns_answers: "This machine's DNS servers answer.",
   address: `${SERVER} points to this server.`,
   dns: "Every entry stands that your agents' email comes in by and is proven with.",
   reverse_name: `${ADDRESS} leads back to ${SERVER}.`,

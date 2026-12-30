@@ -394,8 +394,14 @@ func (r *meetRig) runsStart(t *testing.T) meet.Participant {
 // others leaves it first: a hold on the company takes lead out as well.
 func (r *meetRig) started(t *testing.T) (uuid.UUID, func()) {
 	t.Helper()
+	return r.startedIn(t, "chatlet:c1")
+}
+
+// startedIn is [meetRig.started] of a meet in conversation.
+func (r *meetRig) startedIn(t *testing.T, conversation string) (uuid.UUID, func()) {
+	t.Helper()
 	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
-		Conversation: "chatlet:c1"}
+		Conversation: conversation}
 	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled},
 		{Seat: "qa", State: meet.StateCalled}}, time.Now())
 	if err != nil {

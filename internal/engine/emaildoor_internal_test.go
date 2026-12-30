@@ -396,12 +396,14 @@ func TestAnEmailThatBreaksItsProcessIsRefusedForGood(t *testing.T) {
 	}
 }
 
-// EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, and what
-// its no does to a door that is open. An administrator goes by the page, and nobody hears of a no that
-// shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone.
+// EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, what its no
+// does to a door that is open, and whether it keeps one shut. An administrator goes by the page, and nobody
+// hears of a no that shuts nothing any more. A server that the name doesn't lead to is asked for two of them
+// alone, and for its lock while something got past that. The status that every node reads has room for all.
 //
-// Mutations, each red: take `shuts`, `safe`, `sends` or `always` from any of Engine.emailTests, or give it
-// to another one; ask one more of a server that nobody meant.
+// Mutations, each red: take `shuts`, `safe`, `sends`, `out`, `straight` or `always` from any of Engine.emailTests, or
+// give it to another one; leave one out of what keeps email out behind an open door, or put another in; ask
+// one more of a server that nobody meant, or its lock no more.
 func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	t.Parallel()
 	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
@@ -414,13 +416,13 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 	e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: coord.MailTest{Answer: coord.MailNo}}}
 	tests := e.emailTests()
-	if len(rows) != len(tests) {
-		t.Fatalf("the page has %d tests, and a mail server %d", len(rows), len(tests))
+	if len(rows) != len(tests) || len(tests) > coord.MaxMailTests {
+		t.Fatalf("the page has %d tests, and a mail server %d, of which its status holds %d", len(rows), len(tests), coord.MaxMailTests)
 	}
 	// These two are asked each minute as well, and keep for an hour by themselves what they found outside.
 	keep := []string{"out_25", emailBoxesTest}
 	asked, no := "", ""
-	var elsewhere []string
+	var elsewhere, out []string
 	for i, test := range tests {
 		cells := strings.Split(strings.Trim(rows[i], "| "), " | ")
 		if len(cells) != 4 || cells[0] != "`"+test.name+"`" {
@@ -437,17 +439,37 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 		}
 		does, behind, _ := strings.Cut(no, ", and behind a shut door ")
 		ends, begins := does == "stops all email here", does == "ends nothing, and lets nothing begin"
-		if test.shuts != (ends || does == "shuts the door") || test.safe != (ends || begins) || test.sends != (does == "holds back sending") ||
+		straight := does == "has each email that comes wait, and holds back sending, but for [a relay](#through-a-relay)"
+		past := does == "leads every new email past this server and holds back sending"
+		if test.shuts != (ends || does == "shuts the door") || test.safe != (ends || begins) ||
+			test.sends != (straight || past || does == "holds back sending") || test.straight != straight ||
 			(behind == "stops all email here") != (test.name == emailAddressTest) { // by [emailServer.leaveOut]
 			t.Errorf("a no of `%s` shuts the door %v, is about the work itself %v and holds back sending %v, and the page says %q",
 				test.name, test.shuts, test.safe, test.sends, no)
 		}
+		stands := coord.MailStatus{State: coord.MailOpen, Tests: []coord.MailTest{{Name: test.name, Answer: coord.MailNo}}}
+		if takes := TakesEmail(&stands); takes == (past || strings.HasPrefix(does, "has each email that ")) {
+			t.Errorf("behind an open door with a no of `%s` email is taken: %v, and the page says %q", test.name, takes, no)
+		}
 		if e.emailTestDue(test) {
 			elsewhere = append(elsewhere, test.name)
+		}
+		if test.out {
+			out = append(out, test.name)
 		}
 	}
 	if !slices.Equal(elsewhere, []string{emailAddressTest, emailBoxesTest}) {
 		t.Errorf("a server that the name doesn't lead to is asked %q", elsewhere)
+	}
+	e.email.told.gotPast("it could read a file (Linux 6.1.0)")
+	tries := slices.DeleteFunc(tests, func(test emailTest) bool { return slices.Contains(elsewhere, test.name) || !e.emailTestDue(test) })
+	if len(tries) != 1 || tries[0].name != emailLockTest {
+		t.Errorf("once something got past its lock it is asked %d more", len(tries))
+	}
+	_, alone, _ := strings.Cut(string(page), "but for the three about the way out: ")
+	alone, _, _ = strings.Cut(alone, " decide about sending alone.")
+	if alone = strings.NewReplacer("`", "", " and ", ", ").Replace(alone); alone != strings.Join(out, ", ") {
+		t.Errorf("no yes is needed of %q for a door to open, and the page says so of %q", out, alone)
 	}
 }
 
@@ -822,14 +844,14 @@ func doorReading(t *testing.T, e *Engine) statelog.Reading {
 
 // ANOTHER SERVER'S NAME IS NO ALARM: one that `email.server_name` doesn't point to says nothing while
 // the one that it points to takes email, or is there to say itself what keeps it from it, behind a shut
-// door or an open one: what this one would say is to change a DNS entry that is right. Nor does it of
-// its lock, which nobody asks after there, so that no trial would ever end it. Once the other one is
+// door or an open one: what this one would say is to change a DNS entry that is right. Once the other one is
 // gone nobody takes email, and this one says it, with what its own tests say. A store that can't be read
-// for a moment ends no alarm, and begins none.
+// for a moment ends no alarm, and begins none, here or beside the one that says it. THE OTHER WAY ROUND the
+// one that the name leads to counts for no email what an open door has that the name has left.
 //
-// Mutations, each red: tell of every shut door, or of a lock that nobody tries any more; stay silent
-// whatever the others do; count the other one only while its door is shut; forget since when where the
-// others can't be read, or begin there.
+// Mutations, each red: tell of every shut door; stay silent whatever the others do; count the other one only
+// while its door is shut, or for its open door alone; forget since when where the others can't be read, or that
+// one of them says it, or begin there.
 func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -838,16 +860,21 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		e.email.tests = []emailTest{{name: emailAddressTest, where: emailWhereServer}}
 		e.email.server.state = coord.MailShut
 		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: elsewhere}}
-		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
+		var blind statelog.Reading
 		silent := func(other coord.MailState, its ...coord.MailTest) {
 			t.Helper()
 			its = append(its, coord.MailTest{Name: emailAddressTest, Answer: coord.MailYes})
 			for range 20 {
 				fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: other, Tests: its}}})
-				if got := doorReading(t, e); got.EmailShutFor > statelog.EmailNotTakenAlarm || got.EmailLockOpen != "" {
+				if got := doorReading(t, e); got.EmailShutFor > statelog.EmailNotTakenAlarm {
 					t.Fatalf("beside a server whose door is %s, and whose tests are %+v, this one tells an operator %+v", other, its, got)
 				}
 				time.Sleep(time.Minute / 2) // within the presence of the other one
+			}
+			if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 || blind.EmailShutWhy != "" {
+				t.Errorf("with a store that can't be read, beside a server whose door is %s, this one says %+v", other, blind)
 			}
 		}
 		silent(coord.MailOpen)
@@ -864,9 +891,6 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		if got := doorReading(t, e); got.EmailShutFor != since+10*time.Minute {
 			t.Errorf("ten minutes later nobody took email for %v, after %v", got.EmailShutFor, since)
 		}
-		gone, cancel := context.WithCancel(t.Context())
-		cancel()
-		var blind statelog.Reading
 		if e.emailDoorReading(gone, &blind); blind.EmailShutFor != since+10*time.Minute {
 			t.Errorf("with a store that can't be read the alarm says %v", blind.EmailShutFor)
 		}
@@ -881,19 +905,38 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 		}
+
+		const taken = "Another program has the port."
+		e.email.tests = append(e.email.tests, emailTest{name: emailPortTest})
+		e.email.server.found = map[string]emailFound{
+			emailAddressTest: {of: e.Company(), MailTest: coord.MailTest{Name: emailAddressTest, Answer: coord.MailYes}},
+			emailPortTest:    {of: e.Company(), MailTest: coord.MailTest{Name: emailPortTest, Answer: coord.MailNo, Said: taken}}}
+		for range 20 {
+			fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: coord.MailOpen, Works: true,
+				Tests: []coord.MailTest{elsewhere}}}})
+			got = doorReading(t, e)
+			time.Sleep(time.Minute / 2)
+		}
+		if got.EmailShutFor <= statelog.EmailNotTakenAlarm || got.EmailShutWhy != taken {
+			t.Errorf("ten minutes beside a door that is open though the name has left it this one says %q for %v", got.EmailShutWhy, got.EmailShutFor)
+		}
 	})
 }
 
-// AN OPEN DOOR IS NOT ENOUGH TO TAKE EMAIL: while one of the two checking models can't be asked, or no
-// email has a place any more, everybody is told to come again, and an operator hears of it as of a shut
-// door, with what that test says. It is no alarm while another server takes email, nor is a no that
-// holds back sending alone.
+// AN OPEN DOOR IS NOT ENOUGH TO TAKE EMAIL: while one of the two checking models can't be asked, no email
+// has a place any more, or no DNS server answers, everybody is told to come again, and where the name leads
+// elsewhere nobody comes. An operator hears of each as of a shut door, with what that test says. It is no
+// alarm while another server takes email, nor is a no that holds back sending alone. "CAN'T TELL" KEEPS
+// NOTHING OUT, but where it is that no DNS server answers: then none comes in from that moment on, here and at
+// the other server.
 //
-// Mutation: go by the door alone, here or at the other server, leave out one of the three, count every
-// test's no, or say what else this server lacks.
+// Mutations, each red: go by the door alone, here or at the other server; leave out one of the five; count
+// every test's no, or its "can't tell"; wait for the no where no DNS server answers; say what else this
+// server lacks.
 func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 	t.Parallel()
-	for _, test := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
+	all := []string{emailModelTest, emailSecondModelTest, emailRoomTest, emailNamesTest, emailAddressTest}
+	for _, test := range all {
 		t.Run(test, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -902,7 +945,7 @@ func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 				finds := func(name string, answer coord.MailAnswer, said string) {
 					e.email.server.found[name] = emailFound{of: e.Company(), MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
 				}
-				for _, name := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
+				for _, name := range all {
 					finds(name, coord.MailYes, "All is well.")
 				}
 				finds("dns", coord.MailNo, "An entry is missing.")
@@ -917,13 +960,29 @@ func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 						Tests: []coord.MailTest{{Name: test, Answer: answer}}}}})
 				}
 				tells("while all is well", 0, "")
+				finds(test, coord.MailCantTell, "Nobody answers.")
+				why, since := "", time.Duration(0)
+				if test == emailNamesTest {
+					why, since = "Nobody answers.", time.Minute
+				}
+				tells("as it can't tell", 0, why)
+				time.Sleep(time.Minute)
+				other(coord.MailCantTell)
+				tells("a minute later, beside a server that can't either,", since, why)
+				finds(test, coord.MailYes, "All is well.")
+				tells("once it can", 0, "")
+				time.Sleep(2 * time.Minute) // The other one is gone.
 				finds(test, coord.MailNo, "It is at its limit.")
 				tells("as it says no", 0, "It is at its limit.")
 				time.Sleep(10 * time.Minute)
 				other(coord.MailNo)
 				tells("ten minutes later, beside a server that is no better,", 10*time.Minute, "It is at its limit.")
-				other(coord.MailYes)
-				tells("beside a server that takes email", 0, "It is at its limit.")
+				if other(coord.MailYes); test == emailAddressTest {
+					why = "" // what keeps email out would be the other one's to say
+				} else {
+					why = "It is at its limit."
+				}
+				tells("beside a server that takes email", 0, why)
 				finds(test, coord.MailYes, "All is well.")
 				tells("once it says yes again", 0, "")
 			})

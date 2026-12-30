@@ -146,7 +146,8 @@ type turnTelemetry struct {
 	// resume, the parked row, by handle (ADR-0013).
 	requester string
 	// workingFor is who the wake that started the turn handed it on to work
-	// for ([workingForIn], [turnctx.Turn.WorkingFor]).
+	// for ([workingForIn], [turnctx.Turn.WorkingFor]), with whose words stand in
+	// an email's conversation ([Engine.wordsThere]).
 	workingFor *types.WorkingFor
 
 	// requesterLogin and requesterApps are the credential acting as no seat
@@ -315,6 +316,13 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
 		t.interactions, req.Handle)
 	t.workingFor = workingForIn(req.Events, req.Handle)
+	// WITH THE WORDS THAT STAND IN ITS CONVERSATION, where that is an email's (emailwords.go).
+	began, _, err := e.wordsThere(ctx, asRun(&turnctx.Turn{ConversationKey: t.convKey, Requester: t.requester,
+		RequesterLogin: t.requesterLogin, RequesterApps: t.requesterApps, WorkingFor: t.workingFor, Senders: t.senders}, t.handle))
+	if err != nil {
+		return turnTelemetry{}, err
+	}
+	t.workingFor = began.WorkingFor
 	// The turn's own span, not the trigger's: the dispatcher restored the
 	// trigger's trace onto ctx before runTurn opened the turn span, so the trace
 	// id is the trigger's and the span id this turn's, parented on the trigger.
@@ -388,6 +396,9 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// Fresh per segment too: an atlas record cites a call this
 			// segment made.
 			Seen: turnctx.NewSeen(),
+			// AND WHOSE WORDS FROM OUTSIDE IT IS SHOWN from here on, beside
+			// those that its carrier brings.
+			OutsideWords: turnctx.NewOutsideWords(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
 			// Both off the pinned epoch, so a colleague lookup mid-turn
@@ -1202,9 +1213,8 @@ func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 // the partition splits on it (notify.KeyOf), or the notification's own where
 // nothing was coalesced. The engine's writer counts too, carrying whom what it
 // tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). A VENDOR'S
-// notification carries its delivery's answer ([types.ExternalNotification.SentFor]),
-// nil but where an agent of ours wrote it at work with an outsider's words. Nil for
-// a person's or credential's writer, who write for nobody but themselves.
+// notification carries its delivery's answer ([types.ExternalNotification.SentFor]).
+// Nil for a person's or credential's writer, who write for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts

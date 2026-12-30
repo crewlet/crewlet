@@ -7,8 +7,8 @@
  * Declaring a label is any colleague's (`tags_add`); renaming or archiving one
  * and declaring the project's own fields are the project lead's or an
  * admin's (`tags_rename`, `tags_archive`, `fields`). The engine asks each facet
- * on its own and says which one refused, in its own words, under the control
- * that was pressed. Nothing here restates who may.
+ * on its own and says which one refused, in its own words, over the foot of the
+ * dialog that was pressed. Nothing here restates who may.
  *
  * # The fields are sent whole
  *
@@ -217,7 +217,6 @@ function AddLabelDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -246,7 +245,6 @@ function AddLabelDialog({
             onChange={(event) => setDescription(event.target.value)}
           />
         </FormField>
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -296,7 +294,6 @@ function RenameLabelDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -318,7 +315,6 @@ function RenameLabelDialog({
             onChange={(event) => setLabel(event.target.value)}
           />
         </FormField>
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -352,9 +348,8 @@ function ArchiveLabel({
         );
         if (landed(result)) onClose();
       }}
-    >
-      <RefusalNote write={write} />
-    </ConfirmModal>
+      outcome={<RefusalNote write={write} />}
+    />
   );
 }
 
@@ -695,7 +690,6 @@ function FieldDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -794,7 +788,6 @@ function FieldDialog({
           checked={required}
           onCheckedChange={setRequired}
         />
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -831,8 +824,7 @@ function ArchiveField({
         );
         if (landed(result)) onClose();
       }}
-    >
-      <RefusalNote write={write} />
-    </ConfirmModal>
+      outcome={<RefusalNote write={write} />}
+    />
   );
 }

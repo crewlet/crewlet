@@ -41,10 +41,21 @@ func (e *Engine) followUpReaders(ctx context.Context) string {
 // they write the order, where a refusal would cost the seat the follow-up. WHAT IT HOLDS
 // OF EMAILS AND WHOSE WORDS IT CAME WITH ARE NEVER LEFT OUT, so such a one waits until every
 // node reads that: without the first every turn of the seat would be shown the task, and
-// without the second it would write first to whomever an outsider had named.
+// without the second it would write first to whomever an outsider had named. A person's word that
+// goes along with such a one is left out as its order is: its turn then asks for it once more.
 func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
 	string) {
 	// THE WIDEST SET ANSWERS FOR ALL, so an upgraded fleet is read once.
+	if n.Asked.Freed {
+		why := e.executorRecordReaders(ctx, executordomain.FollowUpFreedNeeds(), "a person's word that a follow-up takes along")
+		if why == "" {
+			return n, ""
+		}
+		log.InfoContext(ctx, "followup_persons_word_left_out", "handle", n.Handle, "followup", n.ID.String(),
+			"turn", n.Turn, "reason", why,
+			"detail", "the turn that this follow-up wakes asks once more before it writes to somebody first")
+		n.Asked.Freed = false
+	}
 	if executorkeep.EmailOf(n.ConversationKey).With(n.Emails) != executorkeep.EmailNone {
 		return n, e.executorRecordReaders(ctx, executordomain.FollowUpEmailsNeeds(), "a follow-up planned out of an email")
 	}

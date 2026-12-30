@@ -48,6 +48,7 @@ var dutyTTLs = map[string]struct {
 	"machineHistoryDutyTTL": {machineHistoryDutyTTL, true},
 	"fleetSettingsDutyTTL":  {fleetSettingsDutyTTL, true},
 	"nodeRemovalsDutyTTL":   {nodeRemovalsDutyTTL, true},
+	"filesMoveDutyTTL":      {filesMoveDutyTTL, true},
 	// THE IDENTITY DUTIES' one claim site passes the helper's parameter, which
 	// only the roster resolves (identityduties_internal_test.go).
 	"identityDutyTTL(interval)": {longestIdentityDutyTTL(), true},

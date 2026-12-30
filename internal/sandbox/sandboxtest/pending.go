@@ -234,6 +234,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"BeginLaunchUnionsCodeHolds", testBeginLaunchUnionsCodeHolds},
 		{"AddCodeHoldsAddsToALiveRowOnly", testAddCodeHoldsAddsToALiveRowOnly},
 		{"WhatARunHoldsOfEmailsOnlyGrows", testWhatARunHoldsOfEmailsOnlyGrows},
+		{"WhoseWordsCameWithARunStaysOnIt", testWhoseWordsCameWithARunStaysOnIt},
 		{"RaiseCodeFloorRaisesTheCurrentLaunchOnly", testRaiseCodeFloorRaisesTheCurrentLaunchOnly},
 		{"ACheckoutIsGrantedToTheRunningJobOnly", testACheckoutIsGrantedToTheRunningJobOnly},
 		{"ARunWorksForOneRequester", testARunWorksForOneRequester},

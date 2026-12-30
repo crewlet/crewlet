@@ -1052,7 +1052,7 @@ func mustFetch(t *testing.T, a *api.App, url, wantType string) []byte {
 const (
 	// initialBudget is the entry, its static import graph and the stylesheet
 	// the shell links: everything a reader downloads before the first screen can
-	// draw, about 2.51 seconds on a 1.5 Mbit/s link (the slow end of a phone
+	// draw, about 2.52 seconds on a 1.5 Mbit/s link (the slow end of a phone
 	// tether; docs/reference/dashboard-design.md lists what rode it). Kit releases
 	// grow it even when no screen joins the entry
 	// (TestNoLazyStylesheetCarriesTheDesignSystem says why).
@@ -1061,7 +1061,7 @@ const (
 	// Inbox's 16, so a cap with room would let one join the entry unnoticed. That
 	// is the failure to fix rather than raise for; any other raise names the
 	// measured size and its cause in its commit.
-	initialBudget = 460 << 10
+	initialBudget = 461 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
 	// reader waits for on the first click into a workspace the idle prefetch

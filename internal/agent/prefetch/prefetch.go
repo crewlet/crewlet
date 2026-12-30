@@ -113,7 +113,7 @@ type Blocks struct {
 	// posted by the waking message's writer, whom the turn works for
 	// ([Request.WorkingFor]), after the seat's last reply and before that message
 	// (ADR-0109). None where the read could not say whom they were for
-	// ([notify.Transcript.WorkingForUnread]).
+	// ([notify.Transcript.WorkingForUnread], [notify.Message.WorkingForUntold]).
 	//
 	// The turn answers them, woken for them or not; a failed delivery returns
 	// behind newer mail, so running one later would answer it twice. The dispatch

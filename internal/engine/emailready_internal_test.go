@@ -128,12 +128,13 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 type mailWorld struct {
 	mu sync.Mutex
 	// has is what the DNS has, by type and name, and answers how long it takes to say so. silent
-	// is that no DNS server answers, and drops the type of a question that it says nothing to
-	// until nobody waits any more.
-	has     map[string][]string
-	answers time.Duration
-	silent  bool
-	drops   string
+	// is that no DNS server answers, cut that one does and has its cache alone, as where the line
+	// behind it is down, and drops the type of a question that it says nothing to until nobody
+	// waits any more.
+	has         map[string][]string
+	answers     time.Duration
+	silent, cut bool
+	drops       string
 	// cards is what the machine's network cards have, and from the address that others see.
 	cards []netip.Addr
 	from  netip.Addr
@@ -270,7 +271,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch found := o.has[kind+" "+strings.ToLower(strings.TrimSuffix(name, "."))]; {
-	case o.silent || ctx.Err() != nil:
+	case o.silent || o.cut && len(found) == 0 || ctx.Err() != nil:
 		return nil, errSilentDNS
 	case len(found) == 0:
 		return nil, &net.DNSError{Err: "there is none", IsNotFound: true}
@@ -369,6 +370,48 @@ func aMailServerOf(t *testing.T, fleet *coordmem.Fleet, id, doc string) (*Engine
 	return e, o
 }
 
+// WHERE THE NAME LEADS ELSEWHERE THAT STANDS WHILE NO DNS SERVER ANSWERS, for as long as that takes, and where it led is
+// known as well. Only what one says ends it, also where nobody can judge that, and other settings or email that was off do:
+// it was said of another name, or nobody asked meanwhile. Before the first answer, and after a yes, nobody can tell.
+//
+// Mutations, each red: let a silence end a no; let a no stand against an answer, for another name, or once email went off;
+// have a yes stand too; forget where the name led.
+func TestWhereTheNameLeadsElsewhereStandsWhileNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+		answers := func(when string, silent bool, at netip.Addr, want coord.MailAnswer, led netip.Addr, says string) {
+			t.Helper()
+			o.is(func(o *mailWorld) { o.silent, o.has["A mx.agents.example.com"] = silent, []string{at.String()} })
+			got, to := e.testEmailAddress(t.Context()), e.email.server.ledTo(e.emailSettings().ServerName)
+			if got.Answer != want || !strings.Contains(got.Said, says) || led.IsValid() != (len(to) > 0) || led.IsValid() && !slices.Equal(to, []netip.Addr{led}) {
+				t.Errorf("%s the test says %+v, and the name led to %v; want %s with %q, and %v", when, got, to, want, says, led)
+			}
+		}
+		none, inside := netip.Addr{}, netip.MustParseAddr("10.0.0.5")
+		nobody, goes := "No DNS server answered", "goes there and not here"
+		const no, yes, cantTell = coord.MailNo, coord.MailYes, coord.MailCantTell
+		answers("before anybody has answered", true, mailOne, cantTell, none, nobody)
+		answers("once it leads here", false, mailOne, yes, mailOne, "points to this server")
+		answers("and nobody answers", true, mailTwo, cantTell, mailOne, nobody)
+		answers("once it leads elsewhere", false, mailTwo, no, mailTwo, goes)
+		for range 2 {
+			answers("and nobody answers", true, mailOne, no, mailTwo, goes)
+			time.Sleep(24 * time.Hour)
+		}
+		answers("once it leads into a network", false, inside, cantTell, inside, "inside a network")
+		answers("and nobody answers", true, mailOne, cantTell, inside, nobody)
+
+		answers("once it leads elsewhere again", false, mailTwo, no, mailTwo, goes)
+		hasEmail(e, func(m *config.Email) { m.ServerName = "mail.agents.example.com" })
+		answers("of another name", true, mailOne, cantTell, none, nobody)
+		hasEmail(e, func(m *config.Email) { m.ServerName = "mx.agents.example.com" })
+		answers("of the first one again", true, mailOne, no, mailTwo, goes)
+		e.forgetEmailTests(t.Context())
+		answers("once email was off", true, mailOne, cantTell, none, nobody)
+	})
+}
+
 // otherBoxes is the settings of [emailDoc] with containers on another network.
 var otherBoxes = strings.Replace(emailDoc, "{image: ghcr.io/example/box:1}", "{image: ghcr.io/example/box:1, network: agents}", 1)
 
@@ -377,9 +420,12 @@ func emailSays(e *Engine, name string) coord.MailTest { return emailAnswer(e.mai
 
 // A SERVER THAT IS READY OPENS ITS DOOR, AND "CAN'T TELL" NEITHER OPENS NOR SHUTS IT, of each test
 // that looks outside: with the DNS away, the other mail servers down and no container to be had, an
-// open door stays open and sending goes on. Once it is shut the same answers open none.
+// open door stays open, and nothing but the silence of the DNS itself holds back sending. A minute after
+// that is over each test that asked it knows again, and sending goes on. Once the door is shut the same
+// answers open none.
 //
-// Mutation: read a silence as a no, or as a yes, in any of the tests.
+// Mutations, each red: read a silence as a no, or as a yes, in any of the tests; ask one that couldn't tell
+// again after an hour; hold back sending for one that can't.
 func TestCantTellNeitherOpensNorShuts(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -400,9 +446,23 @@ func TestCantTellNeitherOpensNorShuts(t *testing.T) {
 				t.Errorf("with nobody outside, %s is %+v", name, got)
 			}
 		}
-		if held := e.emailSendingHeld(); !e.emailDoorOpen() || held != nil {
-			t.Errorf("with nobody outside the door is %s, and sending is held back by %+v", e.mailStatus().State, held)
+		if held, beside := e.emailSendingHeld(), e.emailSendingHeld(emailNamesTest); !e.emailDoorOpen() ||
+			held == nil || held.Name != emailNamesTest || beside != nil {
+			t.Errorf("with nobody outside the door is %s, and sending is held back by %+v, and beside that by %+v",
+				e.mailStatus().State, held, beside)
 		}
+		o.is(func(o *mailWorld) { o.silent = false })
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		for _, name := range []string{emailNamesTest, emailAddressTest, "dns", "reverse_name"} {
+			if got := emailSays(e, name); got.Answer != coord.MailYes {
+				t.Errorf("a minute after the DNS is back %s is %+v", name, got)
+			}
+		}
+		if held := e.emailSendingHeld(); held != nil {
+			t.Errorf("a minute after the DNS is back sending is held back by %+v", held)
+		}
+		o.is(func(o *mailWorld) { o.silent = true })
 		stop := stopEmailOf(t, fleet)
 		liftEmailStop(t, fleet, stop)
 		time.Sleep(10 * time.Minute)
@@ -444,7 +504,7 @@ func TestAMovedServerGoesOnReceiving(t *testing.T) {
 				}
 			}
 			var tells statelog.Reading
-			if e.emailReading(&tells); (tells.EmailHeldBack != "") != (got != nil && got.Answer == coord.MailNo) {
+			if e.emailReading(t.Context(), &tells); (tells.EmailHeldBack != "") != (got != nil && got.Answer == coord.MailNo) {
 				t.Errorf("%s: an operator hears %q", what, tells.EmailHeldBack)
 			}
 		}
@@ -515,7 +575,7 @@ func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 			time.Sleep(time.Hour + time.Minute)
 			synctest.Wait()
 			var tells statelog.Reading
-			e.emailReading(&tells)
+			e.emailReading(t.Context(), &tells)
 			if held := e.emailSendingHeld(); !e.emailDoorOpen() || (held != nil) != is.holds || (tells.EmailHeldBack != "") != is.tells {
 				t.Errorf("with %q the door is %s, sending is held back by %+v, and an operator hears %q", is.answer, e.mailStatus().State, held, tells.EmailHeldBack)
 			}
@@ -766,7 +826,7 @@ func TestAContainerIsTriedOverBothProtocols(t *testing.T) {
 				})
 				e.startEmail(t.Context())
 				defer e.stopEmail()
-				time.Sleep(time.Minute)
+				time.Sleep(time.Second) // A whole minute would have the next try fall between the two lines.
 				within := time.Minute
 				o.is(func(o *mailWorld) { o.boxes, o.quiet = sandbox.TurnedAway, sandbox.TurnedAway })
 				if !both {

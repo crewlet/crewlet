@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -27,6 +28,13 @@ type Asked struct {
 	// Question is what the run asked and Answer the reply; By is who
 	// answered, "" where the route that carried the reply does not say.
 	Question, Answer, By string
+
+	// ByKind is what By is ([sandbox.AskedRun.ByKind]).
+	ByKind iam.ActorKind
+
+	// Chosen is what a person chose of an approval, in the engine's words, Answer then what they said
+	// themselves ([sandbox.AskedRun.Chosen]): "" for a question the run asked itself.
+	Chosen string
 
 	// Branch is the work-in-progress branch the run pushed before it
 	// asked, "" where it named none.
@@ -269,10 +277,16 @@ const askAgain = "If you still need it, ask again with `" + toolname.AskAndWait 
 // (ADR-0068), and a fence would tell the run not to follow it. Either way no
 // words, question or name open or close a fence ([provenance.Neutralise]).
 func (a Asked) answered(b provenance.Boundary) string {
-	if a.Label != nil {
-		return a.answerer(b) + " answered:\n" + a.Label.Fence(b, a.Answer)
+	return a.answerer(b) + " answered:" + answerRead(a.Chosen, a.Answer, a.Label, b)
+}
+
+// answerRead is what somebody chose and said, behind "answered:": the words fenced as label says.
+func answerRead(chosen, own string, label *provenance.Label, b provenance.Boundary) string {
+	said := strings.TrimSpace(chosen + "\n\n" + own)
+	if label != nil {
+		return "\n" + label.Fence(b, said)
 	}
-	return a.answerer(b) + " answered: " + provenance.Neutralise(b, a.Answer)
+	return " " + provenance.Neutralise(b, said)
 }
 
 // answerer is how the prompts name who answered.

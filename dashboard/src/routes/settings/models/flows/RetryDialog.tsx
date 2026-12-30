@@ -132,6 +132,7 @@ export function RetryDialog({
           </Button>
         </>
       }
+      outcome={outcome ? <OutcomeCallout outcome={outcome} /> : null}
     >
       <div className="models-stack">
         {bench ? (
@@ -164,7 +165,6 @@ export function RetryDialog({
             model straight away.
           </dd>
         </dl>
-        {outcome ? <OutcomeCallout outcome={outcome} /> : null}
       </div>
     </Modal>
   );

@@ -79,6 +79,7 @@ type node struct {
 	id        string
 	db        store.ReplicatedHandle
 	log       *js.DomainLog
+	answers   *statelogtest.BrokerAnswers // the log as the publisher appends to it
 	writer    *assistantdomain.Writer
 	publisher *statelog.Publisher
 	reader    *assistantdomain.Reader
@@ -173,8 +174,9 @@ func newNode(t *testing.T, log *js.DomainLog, db store.ReplicatedHandle, nodeID 
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
+	answers := &statelogtest.BrokerAnswers{Appender: log}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
-		Domain: d, Spec: spec, Log: log,
+		Domain: d, Spec: spec, Log: answers,
 		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: assistantdomain.NewGates(db.Reader()), Waiter: waiter, Voids: waiter,
@@ -204,7 +206,7 @@ func newNode(t *testing.T, log *js.DomainLog, db store.ReplicatedHandle, nodeID 
 	if err != nil {
 		t.Fatalf("build the reader: %v", err)
 	}
-	n := &node{t: t, id: nodeID, db: db, log: log, writer: writer, publisher: publisher,
+	n := &node{t: t, id: nodeID, db: db, log: log, answers: answers, writer: writer, publisher: publisher,
 		reader: reader, logs: logs, counts: counts, waiter: waiter, verifier: verifier,
 		applier: assistantdomain.NewApplier()}
 	waiter.advance = n.drain
@@ -325,6 +327,7 @@ func (w *testWaiter) Reached() statelog.Position {
 func (w *testWaiter) StreamIdentity() error                               { return nil }
 func (w *testWaiter) Truncated() error                                    { return nil }
 func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 func (w *testWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

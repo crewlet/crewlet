@@ -474,11 +474,7 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 		return w.String()
 	default:
 		w.WriteString("### An answer to a question this work asked" + at.named + "\n" + askedAgain(a, b))
-		if a.Label != nil {
-			w.WriteString(answererAgain(a.By, b) + " answered:\n" + a.Label.Fence(b, a.Words))
-		} else {
-			w.WriteString(answererAgain(a.By, b) + " answered: " + provenance.Neutralise(b, a.Words))
-		}
+		w.WriteString(answererAgain(a.By, b) + " answered:" + answerRead(a.Chosen, a.Words, a.Label, b))
 	}
 	if a.Cut > 0 {
 		w.WriteString("\n\nThe last " + kept.SizeUp(a.Cut) + " of their answer is not kept to tell again: if you " +
@@ -534,8 +530,8 @@ func keptWords(words string) (string, int) {
 // of its own, which an older build tells as unreadable, never as a person's.
 func (a *Asked) lead() *sandbox.Lead {
 	words, cut := keptWords(a.Answer)
-	answer := &sandbox.LeadAnswer{Question: a.Question, Words: words, Cut: cut, By: a.By, Label: a.Label,
-		Withdrawn: a.Withdrawn, Waited: a.Waited, Called: a.Called}
+	answer := &sandbox.LeadAnswer{Question: a.Question, Words: words, Cut: cut, Chosen: a.Chosen, By: a.By,
+		ByKind: a.ByKind, Label: a.Label, Withdrawn: a.Withdrawn, Waited: a.Waited, Called: a.Called}
 	kind := sandbox.LeadKindAnswer
 	switch {
 	case a.Meet != nil:

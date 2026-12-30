@@ -44,10 +44,10 @@ func (unreadStop) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
 // not, and a test's answer comes as its server wrote it. One without the role `mail` is told
-// from a server that is off, and behind an open door one that takes email from one that doesn't, and one
-// that sends any from one that doesn't. While there is no email nothing leaves, whatever a server that
-// hasn't heard of it yet says. The stop carries the version that lifts it, and an entry for the DNS its
-// type, its name and its value apart.
+// from a server that is off, and behind an open door one that takes email from one that doesn't, as one
+// that the mail server's name has left, and one that sends any from one that doesn't. While there is no
+// email nothing leaves, whatever a server that hasn't heard of it yet says. The stop carries the version
+// that lifts it, and an entry for the DNS its type, its name and its value apart.
 //
 // Mutation: leave a node without a record out, say that whoever has its door open takes email, or sends
 // any, leave the version off the stop, or say that emails leave while there are none.
@@ -61,6 +61,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		"node-b": nil,
 		"node-c": {Carries: 2, State: coord.MailOpen, Works: true, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
 		"node-d": {Carries: 2, State: coord.MailShut, Works: true, Sends: true, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		"node-e": {Carries: 2, State: coord.MailOpen, Works: true, Tests: []coord.MailTest{{Name: "address", Answer: coord.MailNo}}},
 	} {
 		roles := []string{"data", "mail"}
 		if mail == nil {
@@ -115,6 +116,8 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
 		{Node: "node-d", Server: true, Said: true, Carries: 2, State: coord.MailShut, Works: true, Sends: true,
 			Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		{Node: "node-e", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Works: true,
+			Tests: []coord.MailTest{{Name: "address", Answer: coord.MailNo}}},
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {
 		t.Errorf("the servers are %+v, want %+v", got.Nodes, want)

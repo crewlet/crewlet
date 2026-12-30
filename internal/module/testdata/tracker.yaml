@@ -148,20 +148,35 @@ webhook:
       facts: {State: issue.state}
       work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       answer: {with: comment, args: {issue: issue.id}}
-    - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
-      did: An issue was opened or changed
+    - when: {type: issue, action: opened, issue.state: {not: closed}, issue.draft: {present: false}}
+      did: An issue was opened
       for:
-        - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
+        - {account: "issue.assignees[].id", because: You were assigned, waits: true}
         - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
         - {project: project.key, because: It is in your unit's project, otherwise: true}
       by: {account: actor.id, name: actor.name}
       about: "{project.key}#{issue.number}"
       title: issue.title
+      link: issue.url
       text: issue.body
       writer: issue.author.id
       whole: true
       work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       facts: {State: issue.state, Priority: 'issue.fields["Priority level"]'}
+    # Anybody may have changed the text since the issue was opened, so no writer is named.
+    - when: {type: issue, action: edited, issue.state: {not: closed}, issue.draft: {present: false}}
+      did: An issue was changed
+      for:
+        - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
+        - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+      about: "{project.key}#{issue.number}"
+      title: issue.title
+      text: issue.body
+      whole: true
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
+      facts: {State: issue.state}
     - when: {type: build, build.result: failed}
       did: A build you started failed
       do: Find out why it failed and fix it.

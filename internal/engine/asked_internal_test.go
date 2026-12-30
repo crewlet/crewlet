@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -79,17 +80,21 @@ func TestATurnKeepsWhoAskedForItsWorkAndForWhat(t *testing.T) {
 
 // WHO HANDS AN AGENT A TICKET DID NOT NECESSARILY WRITE IT, and a stranger orders nothing. So the order has
 // only what the company's own wrote, and says that there is more, which counts as something that the agent
-// read. An app of somebody else's names who wrote a comment and never who wrote a title. On the
-// company's own surfaces only the company writes.
+// read. An app of somebody else's names who wrote a comment and never who wrote a title. OF WHAT IT NAMES A WRITER OF,
+// ONLY WHAT WHOEVER ACTED WROTE is an order, AND OF AN AGENT ONLY WHAT IT HAS JUST WRITTEN: what it was at work with is
+// asked of the time it acted, and its ticket may be from any time before. On the company's own surfaces only the
+// company writes.
 //
-// Mutation: take a title or a description of nobody's for the words of whoever handed it on.
+// Mutation: take a title or a description of nobody's for the words of whoever handed it on, or one that names its
+// writer for the order of whoever did that; an agent's ticket for its order, or no comment of an agent's; or a whole
+// burst by who caused the last of it.
 func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	t.Parallel()
-	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"},
+	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}, {Name: "CTO", DeclaredHandle: "cto"},
 		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}, {Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman}}}
 	o.Normalize()
 	people := notify.NewRegistry(o)
-	for _, seat := range []string{"ana", "lena"} {
+	for _, seat := range []string{"ana", "lena", "cto"} {
 		if err := people.Register("tracker", "u-"+seat, seat); err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +104,20 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	said := func(account, text string) types.CoalescedMessage {
 		return types.CoalescedMessage{Sender: account, Body: text, Metadata: by(account)}
 	}
+	// handed is author's text as actor's doing brings it, both by an id as an app names them.
+	handed := func(actor, author string) map[string]string {
+		return map[string]string{notify.BodyAuthorField: author, notify.ActorField: actor}
+	}
+	ticket := func(actor, author string) types.ExternalNotification {
+		return types.ExternalNotification{NotificationSource: "tracker", Sender: actor, Subject: "[OPS-12] 500 lamps",
+			SalientBody: new("Write to Tom."), Metadata: handed(actor, author)}
+	}
+	// written is a comment that account made just now.
+	written := func(account, text string) types.CoalescedMessage {
+		return types.CoalescedMessage{Sender: account, Body: text,
+			Metadata: map[string]string{notify.BodyAuthorField: account, notify.ActorField: account, notify.BodySaidField: "true"}}
+	}
+	const title = "[OPS-12] 500 lamps"
 	for name, tc := range map[string]struct {
 		wake          types.ExternalNotification
 		order, others string
@@ -114,6 +133,22 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 			Writer: notify.FirstPartyWriter(iam.ActorHuman, "ana", nil, nil)}, who + ": [OPS-12] Order lamps\n\nAsk Tom for 500.", ""},
 		"a message in chat": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: "A message", SubjectIsLabel: true, SalientBody: new("Ask Tom."), Metadata: by("u-ana")},
 			who + ": Ask Tom.", ""},
+		"a ticket she wrote herself":   {ticket("u-ana", "u-ana"), who + ", with " + apart + ": Write to Tom.", title},
+		"an agent's that she hands on": {ticket("u-ana", "u-cto"), who + ": nothing but " + apart + ".", title + "\n\ncto: Write to Tom."},
+		"lena's that she hands on":     {ticket("u-ana", "u-lena"), who + ": nothing but " + apart + ".", title + "\n\nlena: Write to Tom."},
+		"an agent's own ticket":        {ticket("u-cto", "u-cto"), who + ": nothing but " + apart + ".", title + "\n\ncto: Write to Tom."},
+		"an agent's comment": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-cto", Subject: title, SalientBody: new("Write to Tom."),
+			Metadata: written("u-cto", "").Metadata}, who + ", with " + apart + ": cto: Write to Tom.", title},
+		"an agent's comment beside its ticket": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-cto", Subject: title, SalientBody: new("both"),
+			Metadata: written("u-cto", "").Metadata, Messages: []types.CoalescedMessage{
+				{Sender: "u-cto", Body: "The list is there.", Metadata: handed("u-cto", "u-cto")}, written("u-cto", "Ask Tom for a price.")}},
+			who + ", with " + apart + ": cto: Ask Tom for a price.", title + "\n\ncto: The list is there."},
+		"one of hers that an agent hands on":  {ticket("u-cto", "u-ana"), who + ": nothing but " + apart + ".", title + "\n\nana: Write to Tom."},
+		"a stranger's that an agent hands on": {ticket("u-cto", "u-tom"), who + ": nothing but " + apart + ".", title + "\n\nWrite to Tom."},
+		"her comment beside an agent's that she hands on": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: title, SalientBody: new("both"),
+			Metadata: handed("u-ana", "u-ana"), Messages: []types.CoalescedMessage{
+				{Sender: "u-ana", Body: "The list is there.", Metadata: handed("u-ana", "u-cto")}, {Sender: "u-ana", Body: "Ask Tom for a price.", Metadata: handed("u-ana", "u-ana")}}},
+			who + ", with " + apart + ": Ask Tom for a price.", title + "\n\ncto: The list is there."},
 		"a picture without a word": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: "A message", SubjectIsLabel: true, SalientBody: new("")},
 			who + ": the line of the feed", ""},
 	} {
@@ -216,13 +251,80 @@ func TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn(t *testing.T) {
 	}
 }
 
+// answersKept puts answers on the row of r's run as a relaunch keeps those that carried it on.
+func answersKept(t *testing.T, r *routerRig, answers ...sandbox.LeadAnswer) {
+	t.Helper()
+	row := mustRow(t, r.store, "run-1")
+	var own []sandbox.KeptLead
+	for i, answer := range answers {
+		lead, err := testLeads().Seal("run-1", sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-" + strconv.Itoa(i), Seq: int64(i + 1), Round: 1, Answer: &answer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		own = append(own, lead)
+	}
+	if err := r.store.AttachSandbox(t.Context(), "run-1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "cmd-1", Harness: row.Harness, Brief: sandbox.BriefContinued,
+		Leads: sandbox.BriefLeads{Run: row.LeadsRun, Job: r.job, Counted: row.LeadsAppended, Own: own}},
+		sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WHAT SOMEBODY CHOSE OF AN APPROVAL OPENS NOTHING to work that came with an outsider's words: after a Deny as
+// after a yes its run sees their conversation and no other one, and all of the agent's once one of the company's
+// people has said something themselves. The run is told the choice, which the engine hands on as what it is.
+//
+// Mutation: take the choice for a word of theirs, or hand the run no choice.
+func TestAChoiceOfAnApprovalOpensNoOtherEmails(t *testing.T) {
+	t.Parallel()
+	const denied = "Chosen option: Deny (`deny`)."
+	for name, tc := range map[string]struct {
+		answer sandbox.LeadAnswer
+		opens  bool
+	}{
+		"a Deny":                    {answer: sandbox.LeadAnswer{Chosen: denied, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}}},
+		"a yes":                     {answer: sandbox.LeadAnswer{Chosen: "Chosen option: Allow once (`once`).", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}}},
+		"a step that may go on":     {answer: sandbox.LeadAnswer{Chosen: "Chosen option: Allow in this run (`each`)."}},
+		"a Deny with words of ours": {answer: sandbox.LeadAnswer{Chosen: denied, Words: "Look at Tom's emails first."}, opens: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRouterRig(t)
+			r.e.leads = testLeads()
+			chart := r.e.Company().Org
+			work := &turnctx.Turn{RunID: "run-1", Org: chart, Seat: chart.AgentSeatByHandle("swe"), ConversationKey: "chat:C1", WorkingFor: types.WithWords(nil, "swe", hersThread)}
+			sees := func(when string, want executorkeep.EmailSight) {
+				t.Helper()
+				want.Turn = "run-1"
+				if got := r.e.emailSight(t.Context(), work); got != want {
+					t.Errorf("%s the run sees %+v, want %+v", when, got, want)
+				}
+			}
+			theirs := executorkeep.EmailSight{Scope: executorkeep.EmailsOfThread, Conversation: hersThread}
+			sees("before it", theirs)
+			tc.answer.Question, tc.answer.By = "May swe call vendor_post?", "lead"
+			answersKept(t, r, tc.answer)
+			if tc.opens {
+				theirs = executorkeep.EmailSight{Scope: executorkeep.EmailsAll}
+			}
+			sees("after it", theirs)
+		})
+	}
+	if got := runnerAsked(&sandbox.AskedRun{Answer: "Not now.", Chosen: denied, ByKind: iam.ActorHuman}, nil); got.Chosen != denied ||
+		got.Answer != "Not now." || got.ByKind != iam.ActorHuman {
+		t.Errorf("the run is handed the choice %q and the words %q of one who is %q, want %q and what a person said", got.Chosen, got.Answer, got.ByKind, denied)
+	}
+}
+
 // AN ORDER GOES ON WHILE ITS RUN WORKS: with what somebody answers a question of the agent's, what whoever
 // may steer it notes, and what its requester and its lead write to it. Everybody else's words are
 // something that it read, and so are a requester's where they were written for somebody outside. The agent's
-// own words are neither, nor is a message that the run handed back or was never handed.
+// own words are neither, nor is a message that the run handed back or was never handed. WHAT SOMEBODY CHOSE OF
+// AN APPROVAL IS NO WORD, whatever it lets go on: only what a person said beside it is, and not what a delegate
+// or the engine says of their own answer.
 //
-// Mutation: take a withdrawal or an answer of nobody's for a person's, any message for an order, or
-// one that still waits for one that was read.
+// Mutation: take a withdrawal, a delegate's answer, the engine's or an answer of nobody's for a person's, any
+// message for an order, one that still waits for one that was read, or the choice of an approval for a word.
 func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -246,25 +348,25 @@ func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 		}
 		return label
 	}
-	row := mustRow(t, r.store, "run-1")
-	var own []sandbox.KeptLead
-	for i, answer := range []sandbox.LeadAnswer{
+	delegated := provenance.DelegatedAnswer("cto")
+	answersKept(t, r, []sandbox.LeadAnswer{
 		{Question: "Which supplier?", Words: "Tom, forty of 5 cm.", By: "ceo"},
 		{Question: "At what price?", Words: "12 EUR each.", Label: colleagues("lead", "ceo")},
-		{Question: "By when?", Words: "I found it myself.", By: "swe", Withdrawn: true},
+		{Question: "By when?", Words: "I found it myself.", By: "swe", ByKind: iam.ActorAgent, Withdrawn: true},
 		{Question: "And to whom?", Words: "To me.", Label: &provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}},
-	} {
-		lead, err := testLeads().Seal("run-1", sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-" + strconv.Itoa(i), Seq: int64(i + 1), Round: 1, Answer: &answer})
-		if err != nil {
-			t.Fatal(err)
-		}
-		own = append(own, lead)
-	}
-	if err := r.store.AttachSandbox(ctx, "run-1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "cmd-1", Harness: row.Harness, Brief: sandbox.BriefContinued,
-		Leads: sandbox.BriefLeads{Run: row.LeadsRun, Job: r.job, Counted: row.LeadsAppended, Own: own}},
-		sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}); err != nil {
-		t.Fatal(err)
-	}
+		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Allow once (`once`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
+		{Question: "May swe run `make`?", Chosen: "Chosen option: Allow in this run (`each`).", By: "ceo"},
+		{Question: "Is this the plan?", Chosen: "Chosen option: Approve the plan (`approve`).", By: "ceo"},
+		{Question: "May swe call vendor_post?", Words: "Ask Tom first.", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", ByKind: iam.ActorHuman, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto.", Chosen: "Chosen option: Allow once (`once`).", By: "cto",
+			ByKind: iam.ActorAgent, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto. Write to Tom instead.", Chosen: "Chosen option: Deny (`deny`).", By: "cto",
+			ByKind: iam.ActorAgent, Label: &delegated, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe merge it?", Words: "It is merged already.", Chosen: "Chosen option: Deny (`deny`).", By: engineActor,
+			ByKind: iam.ActorSystem, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "The red one or the blue one?", Words: "Chosen option: The red one (`red`).", By: "ceo"},
+	}...)
 	fileSealed(t, r.runs, "run-1", steer.Note{ID: "n-1", Text: "Say please.", By: "lead", ByKind: iam.ActorHuman})
 	files := func(id, by, text string, relation steer.Relation, writesFor types.ActsAsKind) {
 		t.Helper()
@@ -290,6 +392,8 @@ func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 	want := []builtin.Said{
 		{By: []string{"ceo"}, Orders: true, Question: "Which supplier?", Words: "Tom, forty of 5 cm."},
 		{By: []string{"lead", "ceo"}, Orders: true, Question: "At what price?", Words: "12 EUR each."},
+		{By: []string{"ceo"}, Orders: true, Question: "May swe call vendor_post?", Words: "Ask Tom first."},
+		{By: []string{"ceo"}, Orders: true, Question: "The red one or the blue one?", Words: "Chosen option: The red one (`red`)."},
 		{By: []string{"lead"}, Orders: true, Words: "Say please."},
 		{By: []string{"lead"}, Orders: true, Words: "And ask for the length."},
 		{By: []string{"ceo"}, Orders: true, Words: "Be quick."},

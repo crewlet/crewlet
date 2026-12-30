@@ -142,6 +142,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -267,15 +268,16 @@ type IdentityResealed struct {
 
 // Service is the /secrets surface.
 type Service struct {
-	store     *fleetsecrets.Store
-	config    Reactivator
-	identity  Identity
-	assistant Assistant
-	executor  Executor
-	waiting   Waiting
-	access    Access
-	keyID     string
-	now       func() time.Time
+	store      *fleetsecrets.Store
+	config     Reactivator
+	fleetReads func(context.Context) ([]config.Reference, error)
+	identity   Identity
+	assistant  Assistant
+	executor   Executor
+	waiting    Waiting
+	access     Access
+	keyID      string
+	now        func() time.Time
 
 	// guard decides every route and the reveal a GET asks for on top of
 	// its route. No chart: not one verb here asks a relation.
@@ -330,6 +332,10 @@ type Options struct {
 	// without one would seal a rotated credential and leave every model
 	// and integration signing in with the old one, saying nothing.
 	Config Reactivator
+
+	// FleetReads is what the whole fleet's settings read of what this keeps, as
+	// [configapi.Options.FleetReads]. Nil reads none.
+	FleetReads func(context.Context) ([]config.Reference, error)
 
 	// Now is injectable so a test can pin a row's timestamp.
 	Now func() time.Time
@@ -401,18 +407,23 @@ func New(opts Options) (*Service, error) {
 	if guard == nil {
 		guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}
+	fleetReads := opts.FleetReads
+	if fleetReads == nil {
+		fleetReads = func(context.Context) ([]config.Reference, error) { return nil, nil }
+	}
 	return &Service{
-		store:     fleetsecrets.New(opts.Fleet, opts.Cipher),
-		config:    opts.Config,
-		identity:  opts.Identity,
-		assistant: opts.Assistant,
-		executor:  opts.Executor,
-		waiting:   opts.Waiting,
-		access:    opts.Access,
-		keyID:     opts.ActiveKeyID,
-		now:       now,
-		guard:     guard,
-		clock:     opts.Clock,
+		store:      fleetsecrets.New(opts.Fleet, opts.Cipher),
+		config:     opts.Config,
+		fleetReads: fleetReads,
+		identity:   opts.Identity,
+		assistant:  opts.Assistant,
+		executor:   opts.Executor,
+		waiting:    opts.Waiting,
+		access:     opts.Access,
+		keyID:      opts.ActiveKeyID,
+		now:        now,
+		guard:      guard,
+		clock:      opts.Clock,
 	}, nil
 }
 
@@ -917,9 +928,9 @@ func (s *Service) putMany(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// written is what [Service.write] did: who it wrote as, the paths of the
-// active revision reading each name, and the re-activation that followed, nil
-// when nothing reads any of them.
+// written is what [Service.write] did: who it wrote as, the paths that read each
+// name, and the re-activation that followed, nil when the active revision reads
+// none of them.
 type written struct {
 	by     iam.Actor
 	readBy map[string][]string
@@ -942,7 +953,7 @@ func (s *Service) write(w http.ResponseWriter, r *http.Request, values map[strin
 	reactivates bool) (written, bool) {
 	ctx := r.Context()
 	names := slices.Sorted(maps.Keys(values))
-	readBy, err := s.config.Reads(ctx, names)
+	readBy, all, err := s.readBy(ctx, names)
 	if err != nil {
 		s.fail(w, r, "read which paths read the secret", err)
 		return written{}, false
@@ -994,7 +1005,26 @@ func (s *Service) write(w http.ResponseWriter, r *http.Request, values map[strin
 		log.InfoContext(ctx, "secret_written", "name", name,
 			"bytes", len(values[name]), "by", by.Name, "operator", by.OperatorID)
 	}
-	return written{by: by, readBy: readBy, reload: reactivate(sealed)}, true
+	return written{by: by, readBy: all, reload: reactivate(sealed)}, true
+}
+
+// readBy is which paths read each of names: company's, of the active revision,
+// which alone a re-activation reaches (ADR-0070), and all of them, with the whole
+// fleet's settings: what those name each node asks for anew by itself.
+func (s *Service) readBy(ctx context.Context, names []string) (company, all map[string][]string, _ error) {
+	company, err := s.config.Reads(ctx, names)
+	if err != nil {
+		return nil, nil, err
+	}
+	fleet, err := s.fleetReads(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	all = config.ReadBy(fleet, names)
+	for name, paths := range company {
+		all[name] = slices.Concat(paths, all[name])
+	}
+	return company, all, nil
 }
 
 // reactivate re-activates the active revision once, when it reads any of
@@ -1125,7 +1155,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request) {
 	// whatever read it falls back to its convention or signs out, and the
 	// running company learns that only at a re-activation. Asked before the
 	// row goes, as a write asks.
-	readBy, err := s.config.Reads(r.Context(), []string{name})
+	readBy, all, err := s.readBy(r.Context(), []string{name})
 	if err != nil {
 		s.fail(w, r, "read which paths read the secret", err)
 		return
@@ -1150,7 +1180,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request) {
 		reload = s.reactivate(r.Context(), []string{name}, readBy, by, "removed")
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"name": name, "removed": removed, "read_by": nonNil(readBy[name]), "reload": reload,
+		"name": name, "removed": removed, "read_by": nonNil(all[name]), "reload": reload,
 	})
 }
 

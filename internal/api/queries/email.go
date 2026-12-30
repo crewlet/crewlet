@@ -85,8 +85,8 @@ type EmailNode struct {
 	State   coord.MailState `json:"state"`
 	Since   time.Time       `json:"since,omitzero"`
 	Address string          `json:"address,omitempty"`
-	// Takes is whether it takes email at this moment: its door is open, and neither the test of a checking
-	// model nor `room` says no ([engine.TakesEmail]).
+	// Takes is whether it takes email at this moment: its door is open, a DNS server answers it, and neither
+	// `address`, the test of a checking model nor `room` says no ([engine.TakesEmail]).
 	Takes bool `json:"takes"`
 	// Works is whether it works on the emails that were taken, behind a shut door too, and Sends whether
 	// what agents write leaves from it at this moment ([coord.MailStatus]).

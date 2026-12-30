@@ -302,8 +302,21 @@ func (s emailStanding) works() bool {
 	return false
 }
 
+// led is the servers that the mail server's name leads to, by their own test of that.
+func (s emailStanding) led() (nodes []string) {
+	for _, n := range s.Nodes {
+		for _, t := range n.Tests {
+			if t.Name == "address" && t.Answer == "yes" {
+				nodes = append(nodes, n.Node)
+			}
+		}
+	}
+	return nodes
+}
+
 // renderServers prints how each server's door stands, and what its tests found. A SERVER THAT
 // `address` SAYS NO TO is asked hardly any other, so the few that stand there aren't all there are.
+// Where the name leads to another one, whatever this one says to do would lead it back.
 func renderServers(w io.Writer, s emailStanding) {
 	if len(s.Nodes) == 0 {
 		return
@@ -322,21 +335,26 @@ func renderServers(w io.Writer, s emailStanding) {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", n.Node, door, stampOrDash(n.Since), orDash(n.Address))
 	}
 	_ = table.Flush()
+	led := s.led()
 	for _, n := range s.Nodes {
 		if len(n.Tests) == 0 {
 			continue
 		}
 		fmt.Fprintf(w, "\n%s\n", n.Node)
-		waits := n.Server
+		waits, past := n.Server, false
 		for _, t := range n.Tests {
-			waits = waits && (t.Name == "boxes_25" || t.Name == "address" && t.Answer == "no")
+			not := t.Name == "address" && t.Answer == "no"
+			waits, past = waits && (t.Name == "boxes_25" || not), past || not && len(led) > 0
 			fmt.Fprintf(w, "  %-10s  %s", cmp.Or(emailAnswers[t.Answer], t.Answer), t.Name)
 			if t.Said != "" {
 				fmt.Fprintf(w, ": %s", printed(t.Said))
 			}
 			fmt.Fprintln(w)
 		}
-		if waits {
+		switch {
+		case past:
+			fmt.Fprintf(w, "  The mail server's name leads to %s, so nothing has to be mended here but a no of `boxes_25` or `lock`.\n", words.And(led))
+		case waits:
 			fmt.Fprintln(w, "  The other tests follow once `address` says yes.")
 		}
 	}

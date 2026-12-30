@@ -67,6 +67,19 @@ func (r PendingRun) AnswerText(choice string, answers []decision.Answer, words s
 		strings.Join(list, "\n"), words), nil
 }
 
+// answered is [PendingRun.AnswerText] in two where r asks for an approval ([PendingRun.AsksApproval]): what a
+// person chose of it, in the engine's words, and the words that are their own. THE CHOICE DECIDES WHAT WAS PUT
+// TO THEM AND SAYS NOTHING ELSE TO THE RUN, so nobody may read it as a word of theirs. Of what the run asked
+// itself it says the choice among them.
+func (r PendingRun) answered(choice string, answers []decision.Answer, words string) (chosen, own string, err error) {
+	if !r.AsksApproval() {
+		own, err = r.AnswerText(choice, answers, words)
+		return "", own, err
+	}
+	chosen, err = r.AnswerText(choice, answers, "")
+	return chosen, strings.TrimSpace(words), err
+}
+
 // choiceText is [PendingRun.AnswerText] for the one question a run asked.
 func (r PendingRun) choiceText(choice string, answers []decision.Answer, words string) (string, error) {
 	switch {

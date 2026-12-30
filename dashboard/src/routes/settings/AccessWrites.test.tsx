@@ -1282,8 +1282,10 @@ test("a service account created on a seat sends it in the same record", async ()
 // A LOGIN OUTSIDE ITS HOLDER'S GRAMMAR IS SAID UNDER THE FIELD, and nothing is
 // posted: a service account named like a person, and a person renamed like a
 // machine, each came back a 400 carrying the domain's own sentence. The
-// CONTROLS are the cases above, whose logins fit and are posted.
+// CONTROLS are the cases above, whose logins fit and are posted. THE FOOT SAYS
+// IT TOO, until the login is right: the field is above the seat and the access.
 test("a login outside its kind's grammar is refused under the field and not posted", async () => {
+  const foot = (dialog: HTMLElement) => dialog.querySelector(".modal-outcome")!.textContent;
   const eng = engine({});
   mount(ADMIN, "ready", ServiceAccounts);
   fireEvent.click(await screen.findByRole("button", { name: "Add service account" }));
@@ -1294,6 +1296,9 @@ test("a login outside its kind's grammar is refused under the field and not post
   expect(
     within(create).getByText("Join two or more words with a colon, like ci:release."),
   ).toBeTruthy();
+  expect(foot(create)).toBe("Nothing was savedFix what is marked above.");
+  fireEvent.change(within(create).getByLabelText("Login"), { target: { value: "ci:deploy" } });
+  expect(foot(create)).toBe("");
   fireEvent.click(within(create).getByRole("button", { name: "Cancel" }));
 
   location.hash = "#/settings/people?peek=person:p-bo";
@@ -1306,6 +1311,7 @@ test("a login outside its kind's grammar is refused under the field and not post
   expect(
     within(edit).getByText("Use dots, not colons, between the words, like jane.doe."),
   ).toBeTruthy();
+  expect(foot(edit)).toBe("Nothing was savedFix what is marked above.");
   expect(eng.writes()).toEqual([]);
 });
 
