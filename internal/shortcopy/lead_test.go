@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -212,6 +213,56 @@ func TestEachLeaderIsJudgedThoughTheNextOneIsThere(t *testing.T) {
 		if whole := calledWhole(r); (whole != "") != tc.met || len(r.led["S"].before) > 0 {
 			t.Errorf("%s: %q are called whole once all that answer have, and still to be judged: %v", name, whole, r.led["S"].before)
 		}
+	}
+}
+
+// A COPY THAT ITS MEMBER NO LONGER WRITES MAY BE THE LAST WHOLE ONE once a member came back from a crash and led: that one may have
+// had the others drop what it lacks, this copy stands still and meets none of them again, and once mail was read their count tells
+// nothing either. That doesn't end by itself. Where the leader stayed, or nothing was read, the member goes.
+//
+// Mutation: put no copy in doubt beside one that stands still, or end that doubt by time; or keep the member where nobody new led,
+// or where the others still show all that this copy holds.
+func TestAStoppedCopyMayBeTheLastWholeOneAfterALeaderInDoubt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		bLeads bool
+		read   uint64
+		want   []Last
+	}{
+		"c leads on, and mail is read":        {read: 30},
+		"b leads, and nothing is read":        {bLeads: true},
+		"b leads, and mail is read meanwhile": {bLeads: true, read: 30, want: []Last{{Stream: "S", Untold: []string{"b", "c"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := ledFleet()
+			mine := stopped(ledBy(mail("a", 990), 1, "c"))
+			r.own = copies(mine, false)
+			r.standsStill(r.own, false, noon)
+			if got := r.lastOnes(r.own, false, noon.Add(time.Second)); got != nil {
+				t.Fatalf("before the crash: %+v, want none", got)
+			}
+			back := noon.Add(relookEvery)
+			r.runs[idOf("b")] = run{crashed: true, began: back}
+			if tc.bLeads {
+				mine = ledBy(mine, 2, "b")
+			}
+			own := copies(mine, false)
+			for at := back; !at.After(back.Add(time.Hour)); at = at.Add(lookEvery / 2) { //fixedwait:stated the instants the test looks at
+				r.newLeads(own, at)
+				for _, m := range []string{"b", "c"} {
+					server := map[string]string{"b": "2", "c": "1"}[m]
+					shown := mail(m, 990-tc.read)
+					shown.first += tc.read
+					theirs := copies(shown, false)
+					r.hears(idOf(m), server, theirs, at)
+					r.look(own, theirs, at)
+				}
+			}
+			if got := r.lastOnes(own, false, back.Add(time.Hour)); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("an hour after b came back: %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
