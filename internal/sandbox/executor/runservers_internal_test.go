@@ -99,12 +99,11 @@ func TestAServersValuesStandInTheRunsOwnFiles(t *testing.T) {
 	}
 }
 
-// THE HELPER'S LIMIT FOR A CALL IS AHEAD OF MUSE'S OWN, a server's own before the
-// engine's ceiling, so Muse never gives a call up and with it the server. No
-// other harness's helper has one.
+// THE HELPER HOLDS A CALL TO THE SERVER'S LIMIT AHEAD OF MUSE, which so never
+// gives a call up and with it the server. No other harness's helper has one.
 //
-// Mutations, each red: hand Muse none; hand another harness one; write the
-// ceiling over a server's own; hold Muse to the helper's limit itself.
+// Mutations, each red: hand Muse none; hand another harness one; hold Muse to
+// the helper's limit itself.
 func TestTheHelpersCallLimitIsAheadOfMuses(t *testing.T) {
 	t.Parallel()
 	for name, h := range map[string]Harness{"codex": Codex{}, "grok": Grok{}, "kimi": Kimi{}, "muse": Muse{}} {
@@ -113,9 +112,11 @@ func TestTheHelpersCallLimitIsAheadOfMuses(t *testing.T) {
 			box := shortPathBox(t)
 			p := PathsFor(box)
 			servers := valuedServers()
-			path := servers["path"]
-			path.CallTimeout = 20 * time.Second
-			servers["path"] = path
+			for server, limit := range map[string]time.Duration{"docs": 5 * time.Minute, "path": 20 * time.Second} {
+				s := servers[server]
+				s.CallTimeout = limit
+				servers[server] = s
+			}
 			if _, err := h.WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: servers},
 				Session{ID: "01a2c581-1ac0-7b93-b557-2e4bfe381d46"}, p); err != nil {
 				t.Fatal(err)
@@ -166,12 +167,12 @@ func TestAnAddressWithAValueNeedsTheHelper(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	servers := valuedServers()
 	delete(servers, "path")
-	_, err := runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, 0, servers)
+	_, err := runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers)
 	if !errors.Is(err, errNoHelperBuild) || !strings.Contains(err.Error(), `"docs"`) || strings.Contains(err.Error(), madeUp) {
 		t.Errorf("the refusal is %v", err)
 	}
 	delete(servers, "docs")
-	if _, err = runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, 0, servers); err != nil {
+	if _, err = runServers(t.Context(), box, PathsFor(box), "/h", errNoHelperBuild, false, servers); err != nil {
 		t.Errorf("servers that need no helper: %v", err)
 	}
 }
