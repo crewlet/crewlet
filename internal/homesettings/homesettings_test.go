@@ -393,15 +393,16 @@ func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 // and whatever quotes the person has before them. What stands behind that text stays.
 //
 // Mutations, each red: go by complete instructions alone; end at the first quote; go to the file's end; take a quote in a comment, or in a
-// text spelt with others, for one that opens a text; read one form's file by the other's spelling.
+// text spelt with others, for one that opens a text; take an escaped one for the end; read one form's file by the other's spelling.
 func TestInstructionsWithNoEndGoAsFarAsTheirText(t *testing.T) {
 	const says = "<crewlet-seat-instructions>\nYou are a \"seat\" of it's own.\nThe seat's part"
 	line := strings.NewReplacer("\n", `\n`, `"`, `\"`)
 	tomls := map[string]string{
-		"on one line":           `"Be brief.\n` + line.Replace(says) + `"`,
-		"its signs by number":   `"Be brief.\n` + strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "\n", `\n`, `"`, `\u0022`).Replace(says) + `"`,
-		"over several lines":    "\"\"\"\nBe \"brief\".\n" + says + "\"\"\"",
-		"with three of another": "TTT\nBe \"brief\".\n" + says + "TTT",
+		"on one line":            `"Be brief.\n` + line.Replace(says) + `"`,
+		"its signs by number":    `"Be brief.\n` + strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "\n", `\n`, `"`, `\u0022`).Replace(says) + `"`,
+		"over several lines":     "\"\"\"\nBe \"brief\".\n" + says + "\"\"\"",
+		"three of its own in it": "\"\"\"\nBe \"brief\".\n" + strings.Replace(says, "own.", `own. \"""`, 1) + "\"\"\"",
+		"with three of another":  "TTT\nBe \"brief\".\n" + says + "TTT",
 	}
 	type file struct {
 		form              Form
