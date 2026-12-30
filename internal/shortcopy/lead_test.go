@@ -159,6 +159,62 @@ func TestALeaderIsJudgedOnceItIsNamed(t *testing.T) {
 	}
 }
 
+// ONE THAT LED FOR A MOMENT IS JUDGED TOO, though another leads before it has answered, or it never does: what it cut down the next
+// leader needn't have. A refill in between makes it no better, for what it had cut down stays short. Nobody else is judged: a member
+// that is only away led nothing, and keeps none in doubt.
+//
+// Mutations: judge the last leader alone, or everyone; count one that led twice as two; or judge one again once that is done.
+func TestEachLeaderIsJudgedThoughTheNextOneIsThere(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		crashed, silent string
+		again           bool     // Whether b's server started once more before it answers, cleanly and with its copy filled.
+		leaders         []string // One a second, each in the next term.
+		met, spared     bool     // Whether what was met before stands, and whether b's copy needn't be met again.
+	}{
+		"it is back from a crash":              {crashed: "b", leaders: []string{"b", "c"}, spared: true},
+		"and gone again":                       {crashed: "b", silent: "b", leaders: []string{"b", "c"}, spared: true},
+		"and refilled before it answers":       {crashed: "b", again: true, leaders: []string{"b", "c"}},
+		"and led once more, by turns":          {crashed: "b", leaders: []string{"b", "c", "b"}, spared: true},
+		"and the third one leads":              {crashed: "b", leaders: []string{"b", "c", "a"}, spared: true},
+		"it is whole":                          {leaders: []string{"b", "c"}, met: true},
+		"it is whole, and another one is away": {silent: "c", leaders: []string{"b", "a"}, met: true},
+	} {
+		r, at, mine := ledFleet(), noon.Add(relookEvery), streamCopy{}
+		if tc.crashed != "" {
+			r.runs[idOf(tc.crashed)] = run{crashed: true, began: at}
+		}
+		for i, leader := range tc.leaders {
+			mine, at = ledBy(mail("a", 990), uint64(2+i), leader), at.Add(time.Second)
+			r.newLeads(copies(mine, false), at)
+			if whole := calledWhole(r); whole != "" {
+				t.Errorf("%s: %q are called whole while %s leads and nobody has answered", name, whole, leader)
+			}
+		}
+		if tc.again { // It goes on as one that came back from a crash until its copy met every other one ([Watch.LeaveList]).
+			r.runs[idOf("b")] = run{crashed: true, began: at, refilled: map[string]time.Time{"S": at}}
+		}
+		for _, after := range []time.Duration{time.Second, freshFor + 2*time.Second} {
+			for _, m := range []string{"b", "c"} {
+				server := "1"
+				if m == tc.crashed {
+					server = "2"
+				}
+				if m != tc.silent {
+					hearsFrom(r, mine, m, server, at.Add(after))
+				}
+			}
+		}
+		r.newLeads(copies(mine, false), at.Add(freshFor+3*time.Second))
+		if spared := r.needsNot("S", r.self, idOf("b")); r.met["S"] != tc.met || spared != tc.spared {
+			t.Errorf("%s: what was met before stands: %t, want %t; b's copy needn't be met: %t, want %t", name, r.met["S"], tc.met, spared, tc.spared)
+		}
+		if whole := calledWhole(r); (whole != "") != tc.met || len(r.led["S"].before) > 0 {
+			t.Errorf("%s: %q are called whole once all that answer have, and still to be judged: %v", name, whole, r.led["S"].before)
+		}
+	}
+}
+
 // ONE LOOK THAT FINDS A COPY ALIKE ENDS NO DOUBT. While a mailbox is read a short copy holds as many as a whole one now and then, so
 // one that its member's start or a leader may have cut down meets another twice, half a minute apart. What it met before that is void.
 // So does one that is made for the first time, by a leader that may be short, though its member's server never started anew.

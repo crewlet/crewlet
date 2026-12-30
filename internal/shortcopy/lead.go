@@ -21,6 +21,9 @@ type led struct {
 	// CALLED WHOLE. since is when that began, and any that one led, or may have, whom nobody can name, so every member may be it.
 	open, any bool
 	since     time.Time
+	// before is who led since then and gave way to another one while that wasn't known: each is judged beside leader, for it may
+	// have cut down what the next one didn't.
+	before []peerID
 	// met is whether this member's own copy had met every other one when that began, and ended whether that was ended since.
 	met, ended bool
 	// but is the one leader in doubt since then, where there is one alone. What this copy may have lost to it, it lacks itself:
@@ -64,6 +67,9 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 			}
 			if !untold {
 				l.any = l.any || mine.term != l.term && (mine.term != l.term+1 || l.leader == "" || mine.ledBy == l.leader)
+				if l.open && l.leader != "" {
+					l.before = append(l.before, l.leader)
+				}
 				l.term, l.leader = mine.term, mine.ledBy
 			}
 			l.open, l.since = true, now
@@ -82,7 +88,7 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Time) {
 	may := members
 	if !l.any {
-		may = []peerID{l.leader}
+		may = slices.Compact(slices.Sorted(slices.Values(append([]peerID{l.leader}, l.before...))))
 	}
 	told, bad := true, []peerID(nil)
 	for _, m := range may {
@@ -109,7 +115,7 @@ func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Ti
 	default:
 		l.but = ""
 	}
-	l.open, l.any, l.ended, l.silence = false, false, false, 0
+	l.open, l.any, l.before, l.ended, l.silence = false, false, nil, false, 0
 }
 
 // endsMet has every copy of stream meet the others anew, since any of them may have been cut down.
