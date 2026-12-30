@@ -862,7 +862,10 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: elsewhere}}
 		gone, cancel := context.WithCancel(t.Context())
 		cancel()
-		var blind statelog.Reading
+		blind := func() (out statelog.Reading) { // with a store that can't be read
+			e.emailDoorReading(gone, &out)
+			return out
+		}
 		silent := func(other coord.MailState, its ...coord.MailTest) {
 			t.Helper()
 			its = append(its, coord.MailTest{Name: emailAddressTest, Answer: coord.MailYes})
@@ -873,8 +876,8 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 				}
 				time.Sleep(time.Minute / 2) // within the presence of the other one
 			}
-			if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 || blind.EmailShutWhy != "" {
-				t.Errorf("with a store that can't be read, beside a server whose door is %s, this one says %+v", other, blind)
+			if got := blind(); got.EmailShutFor != 0 || got.EmailShutWhy != "" {
+				t.Errorf("with a store that can't be read, beside a server whose door is %s, this one says %+v", other, got)
 			}
 		}
 		silent(coord.MailOpen)
@@ -891,8 +894,8 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		if got := doorReading(t, e); got.EmailShutFor != since+10*time.Minute {
 			t.Errorf("ten minutes later nobody took email for %v, after %v", got.EmailShutFor, since)
 		}
-		if e.emailDoorReading(gone, &blind); blind.EmailShutFor != since+10*time.Minute {
-			t.Errorf("with a store that can't be read the alarm says %v", blind.EmailShutFor)
+		if got := blind(); got.EmailShutFor != since+10*time.Minute {
+			t.Errorf("with a store that can't be read the alarm says %v", got.EmailShutFor)
 		}
 		e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe"})
 		if got := doorReading(t, e); got.EmailShutFor != 0 || got.EmailShutWhy != "" {
@@ -900,8 +903,8 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		}
 		e.adoptEmailStop(t.Context(), nil)
 		for range 2 {
-			if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 {
-				t.Errorf("a store that can't be read begins an alarm of %v", blind.EmailShutFor)
+			if got := blind(); got.EmailShutFor != 0 {
+				t.Errorf("a store that can't be read begins an alarm of %v", got.EmailShutFor)
 			}
 			time.Sleep(time.Minute)
 		}
