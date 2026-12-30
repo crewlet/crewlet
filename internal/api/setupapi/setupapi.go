@@ -1106,8 +1106,12 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		// that is off, the next pass forgets it.
 		values[connection.OnField] = "true"
 	}
+	generate, ok := s.keepAuthority(w, r, kind, against, values, req.Generate)
+	if !ok {
+		return
+	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := mintInto(values, against, req.Generate); err != nil {
+	if err := mintInto(values, against, generate); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})
