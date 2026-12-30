@@ -19,7 +19,7 @@ const blanked = 12
 // the home had as an earlier launch wrote is nobody's but the person's. What has the form of a run's goes
 // recorded or not. What the home has word for word stays ([nobodys]). False where that
 // can't be done for sure: what a launch wrote doesn't read ([Run.added]), or a secret of the run's servers is
-// shorter than that or is written with an escape.
+// written with an escape, or is shorter than that and in a list ([blankShort]).
 func Kept(t Texts, run Run) ([]byte, bool) {
 	h, err := run.Form.values(t.Home.Bytes)
 	if err != nil {
@@ -110,7 +110,7 @@ func nobodys(had map[string]bool) map[string]bool {
 
 // blankOwn overwrites in out each of wrote, a launch's texts by their paths, that stands in now and
 // is not among had, but for the pieces that are known, and of a bridge's address what comes before
-// its route, which a server of the person's on the same host has too. False where one is a secret too short or too oddly written to be found.
+// its route, which a server of the person's on the same host has too. False where one is a secret too oddly written to be found.
 func blankOwn(out, now []byte, wrote map[string]string, had, known map[string]bool, run Run) bool {
 	for key, text := range wrote {
 		if had[text] || text == "" {
@@ -119,8 +119,13 @@ func blankOwn(out, now []byte, wrote map[string]string, had, known map[string]bo
 		// WHAT LIES DEEPER IN A SERVER is a header of it or its environment, but for its
 		// arguments and the tools it leaves out.
 		path := strings.Split(key, "\x00")
-		if secret := run.Servers != "" && path[0] == run.Servers && len(path) > 3 && path[2] != "args" && path[2] != "omit_tools_from"; secret && (len(text) < blanked || escaped(text)) {
+		if secret := run.Servers != "" && path[0] == run.Servers && len(path) > 3 && path[2] != "args" && path[2] != "omit_tools_from"; secret && escaped(text, now) {
 			return false
+		} else if secret && len(text) < blanked {
+			if !blankShort(out, now, path[len(path)-1], text, had) {
+				return false
+			}
+			continue
 		}
 		if route := bridged.FindStringIndex(text); route != nil {
 			text = text[route[0]:]
@@ -150,10 +155,87 @@ func blank(out, now []byte, text string, known map[string]bool) {
 	}
 }
 
-// escaped reports whether a settings file may write text otherwise than it reads.
-func escaped(text string) bool {
+// alone is the shortest text [blankShort] takes for the run's where a quote stands at one end of it only.
+const alone = 4
+
+// plainKey is a key both forms write as it reads.
+var plainKey = regexp.MustCompile(`^[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*$`)
+
+// blankShort overwrites in out text, a secret shorter than [blanked] that a launch wrote as key's value, wherever a quote stands at an
+// end of it in now, and whatever now has as key's value: ONE TYPO SPOILS THE VALUE OR THE KEY, not both, though one deletion from
+// within the key into the value leaves the value's end, less than [blanked] as of a long one. A quote or a line's end typed into the value
+// doesn't end it. What had holds stays, and so does a table or a list by the key's name. False for one in a list, which has no key of its own.
+func blankShort(out, now []byte, key, text string, had map[string]bool) bool {
+	if !plainKey.MatchString(key) {
+		return false
+	}
+	const quotes = `"'`
+	stars := func(from, to int) {
+		for i := from; i < to; i++ {
+			if out[i] != '\n' && out[i] != '\r' {
+				out[i] = '*'
+			}
+		}
+	}
+	quoted := func(i int) bool { return i >= 0 && i < len(now) && strings.IndexByte(quotes, now[i]) >= 0 }
+	for from := 0; ; {
+		at := bytes.Index(now[from:], []byte(text))
+		if at < 0 {
+			break
+		}
+		at += from
+		end := at + len(text)
+		from = at + 1
+		if before, after := quoted(at-1), quoted(end); !before && !after || before != after && len(text) < alone {
+			continue
+		}
+		start, stop := bytes.LastIndexAny(now[:at], quotes)+1, bytes.IndexAny(now[end:], quotes)
+		if stop < 0 || !had[string(now[start:end+stop])] {
+			stars(at, end)
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])`+key+`["']?[ \t]*[=:][ \t]*["']*`).FindAllIndex(now, -1) {
+		at, end := m[1], len(now)
+		if at < end && (now[at] == '{' || now[at] == '[') && !quoted(at-1) && !bytes.HasPrefix(now[at:], []byte(text)) && !bytes.HasPrefix(now[at+1:], []byte(text)) {
+			continue
+		}
+		if stop := bytes.IndexAny(now[at:], quotes+"\n"); stop >= 0 {
+			end = at + stop
+		}
+		if quoted(end) && had[string(now[at:end])] {
+			continue
+		}
+		stars(at, end)
+		rest, begun := strings.CutPrefix(text, strings.TrimSuffix(string(now[at:end]), "\r"))
+		if !begun || rest == "" || end == len(now) {
+			continue
+		}
+		next := end + 1
+		for next < len(now) && (now[next] == ' ' || now[next] == '\t') {
+			next++
+		}
+		for _, rest := range []string{rest, rest[1:]} { // typed in between, or in place of a letter
+			if bytes.HasPrefix(now[next:], []byte(rest)) {
+				stars(next, next+len(rest))
+				break
+			}
+		}
+	}
+	return true
+}
+
+// escapes is how a file writes one of the signs it need not escape otherwise than it reads.
+var escapes = regexp.MustCompile(`\\[/uUx]`)
+
+// escaped reports whether now, a settings file, may hold text otherwise than it reads: written with an escape it can't do without, or,
+// where now has such a one at all, with one for a sign that some write that way.
+func escaped(text string, now []byte) bool {
+	signs := `"'\`
+	if escapes.Match(now) {
+		signs += "<>&/"
+	}
 	return strings.ContainsFunc(text, func(c rune) bool {
-		return c < ' ' || c > '~' || strings.ContainsRune(`"'\<>&/`, c)
+		return c < ' ' || c > '~' || strings.ContainsRune(signs, c)
 	})
 }
 

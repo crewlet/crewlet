@@ -956,8 +956,11 @@ func keptSave(file string, save overText, run homesettings.Run, say string) ([]s
 	if err != nil {
 		return unkept(file, aside.at, save.path), err
 	}
-	return []string{say + ". What " + save.path + " had is " + aside.at + aside.starred}, nil
+	return []string{say + ". What " + save.path + " had is " + aside.at + settingsLess + aside.starred}, nil
 }
+
+// settingsLess is what is said of a text kept by [homesettings.Kept], which stars out more than the run's where a value is short.
+const settingsLess = ", without what was the run's or can't be told from it"
 
 // keptBeside keeps the file at path as it stands beside it, without what is a run's
 // ([homesettings.Kept]), and is what to say of it, why first.
@@ -973,7 +976,7 @@ func keptBeside(path string, run homesettings.Run, t homesettings.Texts, why str
 	case aside.before:
 		return why + ". What stood there is " + aside.at + aside.starred
 	}
-	return why + ". What stood there is " + aside.at + ", without what was the run's" + aside.starred
+	return why + ". What stood there is " + aside.at + settingsLess + aside.starred
 }
 
 // asideText is a text kept beside a file: where, whether it stood there already, and what to say of values starred out.

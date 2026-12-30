@@ -367,7 +367,7 @@ func TestTheRunsServerGoesUnderAnyName(t *testing.T) {
 // included, and all of the person's; where that isn't sure, none is kept.
 //
 // Mutations, each red: blank whole texts alone; blank the home's own too; keep one whose token is
-// short.
+// written with an escape.
 func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 	const launched = "[mcp_servers.docs]\ncommand = \"/opt/the/docs/server\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/tok\"\n[mcp_servers.crewlet.http_headers]\nAuthorization = \"%s\"\n"
 	const home = "[mcp_servers.docs]\ncommand = \"/opt/the/docs/server\"\n"
@@ -381,7 +381,7 @@ func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 	if kept, ok := Kept(Texts{Home: text(home), Now: text(short + "= ="), Launched: text(short)}, codex()); !ok || !strings.Contains(string(kept), "\"model\"") || !strings.Contains(string(kept), "\"-x\"") {
 		t.Errorf("a short word that is no secret: Kept = %v\n%s", ok, kept)
 	}
-	for name, l := range map[string]string{"a short token": fmt.Sprintf(launched, "0123"), "one written with an escape": fmt.Sprintf(launched, "Bearer 0123456789\\u00e9"),
+	for name, l := range map[string]string{"a token written with an escape": fmt.Sprintf(launched, "Bearer 0123456789\\u00e9"),
 		"a launch that does not read": "a = = 1"} {
 		if kept, ok := Kept(Texts{Home: text(home), Now: text(l + "= ="), Launched: text(l)}, codex()); ok {
 			t.Errorf("%s: Kept = %s, want none", name, kept)
@@ -389,8 +389,137 @@ func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 	}
 }
 
+// A VALUE WITH A SIGN A FILE MAY ESCAPE is found as it reads where the file kept escapes none, so that file is kept
+// without it; where one is escaped, or the value has a sign that must be, none is kept.
+//
+// Mutations, each red: take each such sign for escaped; look for no escape; leave out one way of writing it.
+func TestAValueAFileMayEscapeIsStarredWhereItEscapesNone(t *testing.T) {
+	const key, address = "made/up+key/0123456789", "https://docs.example.com/a?b=<c>&d=1"
+	for harness, form := range map[string]struct{ home, server, typo string }{
+		"codex":     {"mine = 1\n", "[%s.docs.env]\nKEY = \"%s\"\nAT = \"%s\"\n", "own = = 2\n"},
+		"muse-code": {"{\"mine\": 1}", "{\"mine\": 1, \"%s\": {\"docs\": {\"env\": {\"KEY\": \"%s\", \"AT\": \"%s\"}}}}", ", \"own\": : 2}"},
+	} {
+		run := known(harness)
+		launched := func(key string) string {
+			wrote := fmt.Sprintf(form.server, run.Servers, key, address)
+			if run.Form == TOML {
+				wrote = form.home + wrote
+			}
+			return wrote
+		}
+		wrote := launched(key)
+		kept, ok := Kept(Texts{Home: text(form.home), Launched: text(wrote), Now: text(wrote + form.typo)}, run)
+		if got := string(kept); !ok || !strings.HasSuffix(got, form.typo) || !strings.Contains(got, "mine") || strings.Contains(got, "made/up") ||
+			strings.Contains(got, "6789") || strings.Contains(got, "example.com") || strings.Contains(got, "d=1") {
+			t.Errorf("%s, no escape: Kept = %v\n%s\nwant it without the server's values", harness, ok, got)
+		}
+		for name, now := range map[string]string{
+			"a slash behind a backslash": strings.ReplaceAll(wrote, "made/up+key/", `made\/up+key\/`),
+			"four digits":                strings.ReplaceAll(wrote, "made/up+key/", `made\u002fup+key\u002f`),
+			"eight digits":               strings.ReplaceAll(wrote, "made/up+key/", `made\U0000002Fup+key\U0000002F`),
+			"two digits":                 strings.ReplaceAll(wrote, "made/up+key/", `made\x2fup+key\x2f`),
+			"another sign":               strings.ReplaceAll(wrote, "&d", `\u0026d`),
+		} {
+			if kept, ok := Kept(Texts{Home: text(form.home), Launched: text(wrote), Now: text(now + form.typo)}, run); ok {
+				t.Errorf("%s, %s: Kept = %s, want none", harness, name, kept)
+			}
+		}
+		for name, key := range map[string]string{"a quote": `made\"up-key-0123456789`, "a backslash": `made\\up-key-0123456789`} {
+			odd := launched(key)
+			if kept, ok := Kept(Texts{Home: text(form.home), Launched: text(odd), Now: text(odd + form.typo)}, run); ok {
+				t.Errorf("%s, %s: Kept = %s, want none", harness, name, kept)
+			}
+		}
+	}
+}
+
+// A SHORT VALUE OF THE RUN'S IS FOUND BY ITS QUOTES OR BY ITS KEY, one of which a typo leaves, and so no more of it is kept than of a
+// long one; what the person has under the same key, or with the same word in it, stays, and so does what stands behind it on one line.
+//
+// Mutations, each red: look by quotes alone; look by the key alone; end the value at a quote typed into it; star what the home has under
+// the key, or in a longer text; take a value of one letter for the run's at the end of another; look for one in a list; star a table
+// by the key's name.
+func TestAShortValueIsStarredByItsQuotesOrItsKey(t *testing.T) {
+	type damage struct{ now, want string }
+	for harness, form := range map[string]struct {
+		home, launched, now string
+		cases               map[string]damage
+	}{
+		"codex": {
+			home:     "own = \"more info\"\n[%[1]s.mine.env]\nLOG_LEVEL = \"debug\"\n",
+			launched: "own = \"more info\"\n[%[1]s.mine.env]\nLOG_LEVEL = \"debug\"\n[%[1]s.docs.env]\nLOG_LEVEL = \"info\"\n",
+			now:      "own = \"more info\"\nk1 = = 1\n[%[1]s.mine.env]\nLOG_LEVEL = \"debug\"\n[%[1]s.docs.env]\n%[2]sk2 = 2\n",
+			cases: map[string]damage{
+				"as it was":            {"LOG_LEVEL = \"info\"\n", "LOG_LEVEL = \"****\"\n"},
+				"no quote behind it":   {"LOG_LEVEL = \"info\n", "LOG_LEVEL = \"****\n"},
+				"no quote before it":   {"LOG_LEVEL = info\"\n", "LOG_LEVEL = ****\"\n"},
+				"no quotes":            {"LOG_LEVEL = info\n", "LOG_LEVEL = ****\n"},
+				"a letter more":        {"LOG_LEVEL = \"inxfo\"\n", "LOG_LEVEL = \"*****\"\n"},
+				"a letter less":        {"LOG_LEVEL = \"ino\"\n", "LOG_LEVEL = \"***\"\n"},
+				"a quote typed in":     {"LOG_LEVEL = \"in\"fo\"\n", "LOG_LEVEL = \"**\"**\"\n"},
+				"a quote for a letter": {"LOG_LEVEL = \"i\"fo\"\n", "LOG_LEVEL = \"*\"**\"\n"},
+				"a line's end in it":   {"LOG_LEVEL = \"in\r\n  fo\"\n", "LOG_LEVEL = \"**\r\n  **\"\n"},
+				"the key misspelt":     {"LOG_LEVLE = \"info\"\n", "LOG_LEVLE = \"****\"\n"},
+				"no key, one quote":    {"LOG_info\"\n", "LOG_****\"\n"},
+			}},
+		"muse-code": {
+			home:     "{\"own\": \"more info\", \"%[1]s\": {\"mine\": {\"env\": {\"LOG_LEVEL\": \"debug\"}}}}",
+			launched: "{\"own\": \"more info\", \"%[1]s\": {\"mine\": {\"env\": {\"LOG_LEVEL\": \"debug\"}}, \"docs\": {\"env\": {\"LOG_LEVEL\": \"info\"}}}}",
+			now:      "{\"own\": \"more info\", \"k1\": : 1, \"%[1]s\": {\"mine\": {\"env\": {\"LOG_LEVEL\": \"debug\"}}, \"docs\": {\"env\": {%[2]s}}}, \"k2\": 2}",
+			cases: map[string]damage{
+				"as it was":            {"\"LOG_LEVEL\": \"info\"", "\"LOG_LEVEL\": \"****\""},
+				"no quote behind it":   {"\"LOG_LEVEL\": \"info", "\"LOG_LEVEL\": \"****"},
+				"no quote before it":   {"\"LOG_LEVEL\": info\"", "\"LOG_LEVEL\": ****\""},
+				"a letter more":        {"\"LOG_LEVEL\": \"inxfo\"", "\"LOG_LEVEL\": \"*****\""},
+				"a letter less":        {"\"LOG_LEVEL\": \"ino\"", "\"LOG_LEVEL\": \"***\""},
+				"a quote typed in":     {"\"LOG_LEVEL\": \"in\"fo\"", "\"LOG_LEVEL\": \"**\"**\""},
+				"a line's end in it":   {"\"LOG_LEVEL\": \"in\nfo\"", "\"LOG_LEVEL\": \"**\n**\""},
+				"the key misspelt":     {"\"LOG_LEVLE\": \"info\"", "\"LOG_LEVLE\": \"****\""},
+				"no quote at the key":  {"\"LOG_LEVEL: \"inxfo\"", "\"LOG_LEVEL: \"*****\""},
+				"a quote for a letter": {"\"LOG_LEVEL\": \"i\"fo\"", "\"LOG_LEVEL\": \"*\"**\""},
+			}},
+	} {
+		run := known(harness)
+		home, wrote := fmt.Sprintf(form.home, run.Servers), fmt.Sprintf(form.launched, run.Servers)
+		kept := func(now string) (string, bool) {
+			kept, ok := Kept(Texts{Home: text(home), Launched: text(wrote), Now: text(now)}, run)
+			return string(kept), ok
+		}
+		for name, c := range form.cases {
+			want := fmt.Sprintf(form.now, run.Servers, c.want)
+			if name == "no quote behind it" && run.Form != TOML { // up to the next quote, for want of its own
+				want = strings.Replace(want, c.want+"}}}, ", c.want+strings.Repeat("*", len("}}}, ")), 1)
+			}
+			if got, ok := kept(fmt.Sprintf(form.now, run.Servers, c.now)); !ok || got != want {
+				t.Errorf("%s, %s: Kept = %v\n%s\nwant\n%s", harness, name, ok, got, want)
+			}
+		}
+		// A SAVE CUT SHORT within the value.
+		at := strings.LastIndex(wrote, "info")
+		if got, ok := kept(wrote[:at+2]); !ok || got != wrote[:at]+"**" {
+			t.Errorf("%s, cut short: Kept = %v\n%s\nwant\n%s", harness, ok, got, wrote[:at]+"**")
+		}
+	}
+	const home = "own = 1\n"
+	short := home + "[mcp_servers.docs.env]\nDEBUG = \"1\"\n"
+	now := "own = 1\nk1 = = \"v1\"\n[mcp_servers.docs.env]\nDEBUG = \"1\"\n"
+	if got, ok := Kept(Texts{Home: text(home), Launched: text(short), Now: text(now)}, codex()); !ok || string(got) != strings.Replace(now, `"1"`, `"*"`, 1) {
+		t.Errorf("one letter: Kept = %v\n%s\nwant the server's alone starred", ok, got)
+	}
+	const line = "{\"own\": 1, \"%s\": {\"docs\": {\"env\": {\"LOG_LEVEL\": \"%s\"}}}%s}"
+	run, tables := known("muse-code"), ", \"LOG_LEVEL\": {k1: 1, k2: 2}, \"LOG_LEVEL\": [1, 2], \"k3\": : 3"
+	if got, ok := Kept(Texts{Home: text("{\"own\": 1}"), Launched: text(fmt.Sprintf(line, run.Servers, "info", "")), Now: text(fmt.Sprintf(line, run.Servers, "info", tables))}, run); !ok ||
+		string(got) != fmt.Sprintf(line, run.Servers, "****", tables) {
+		t.Errorf("a table by the key's name: Kept = %v\n%s\nwant all but the server's value", ok, got)
+	}
+	list := home + "[mcp_servers.docs]\nenabled_tools = [\"info\"]\n"
+	if got, ok := Kept(Texts{Home: text(home), Launched: text(list), Now: text(list + "k1 = = 1\n")}, codex()); ok {
+		t.Errorf("one in a list: Kept = %s, want none", got)
+	}
+}
+
 // A LAUNCH OVER A FILE THAT DOES NOT READ IS KNOWN BY THE LINES IT ADDED: what somebody saved elsewhere is kept without them,
-// and not at all where it did more than add lines, or its token is too short to be found.
+// and not at all where it did more than add lines, or its token is written too oddly to be found.
 //
 // Mutations, each red: keep nothing once such a launch is on record; go by what stands behind the file's beginning, changed or not;
 // leave such a launch out.
@@ -404,7 +533,8 @@ func TestAFileKeptLacksWhatALaunchAddedToOneThatDoesNotRead(t *testing.T) {
 	}{
 		"lines added":           {"model = \"the-model-of-the-run\"\n" + broken + long, true},
 		"one of its own gone":   {strings.TrimPrefix(broken, "a = 1\n") + long, false},
-		"a short token":         {broken + fmt.Sprintf(server, "0123"), false},
+		"a short token":         {"model = \"the-model-of-the-run\"\n" + broken + fmt.Sprintf(server, "0123"), true},
+		"a short one escaped":   {broken + fmt.Sprintf(server, `0\\123`), false},
 		"its last line changed": {broken + "ers.x]" + long, false},
 	} {
 		kept, ok := Kept(Texts{Home: text(saved), Launched: text(saved), Now: text(saved + long + "model = \"the-model-of-the-run\"\n"),

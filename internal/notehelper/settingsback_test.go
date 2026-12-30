@@ -346,7 +346,7 @@ func TestTheFileALinkLeadsToIsOneOfTheTexts(t *testing.T) {
 	const (
 		home  = "a = 1\nc = 1\n"
 		ran   = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
-		short = ran + "[mcp_servers.crewlet.env]\nTOKEN = \"tiny\"\n" // no text that short is looked for
+		short = ran + "[mcp_servers.crewlet.env]\nTOKEN = \"ti\\\\ny\"\n" // no text written with an escape is looked for
 		both  = "config.toml was changed during the run, and so was the file saved over the link at DIR/path, which leads there: a. "
 		file  = both + "What DIR/config.toml itself had counts. What DIR/path had is DIR/config.toml.crewlet-kept-"
 		path  = both + "What was saved at DIR/path counts"
@@ -378,7 +378,7 @@ func TestTheFileALinkLeadsToIsOneOfTheTexts(t *testing.T) {
 		code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
 			"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
 		out, said := readSettings(base+".out"), strings.ReplaceAll(stderr.String(), dir, "DIR")
-		if !once || code != exitSettingsOut || out != tc.out || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "crewlet_rt") || strings.Contains(said, "tiny") {
+		if !once || code != exitSettingsOut || out != tc.out || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "crewlet_rt") || strings.Contains(said, `ti\`) || tc.kept != "" && !strings.Contains(said, settingsLess+"\n") {
 			t.Errorf("%s: it answered %d (%v), giving\n%s\nwant\n%s\nit said %q, want it to say %q", name, code, once, out, tc.out, said, tc.said)
 		}
 		kept, _ := filepath.Glob(file + settingsKept + "*")
@@ -392,6 +392,32 @@ func TestTheFileALinkLeadsToIsOneOfTheTexts(t *testing.T) {
 				t.Errorf("%s: kept %q (%v, %v), want %q closed to others and nothing of the run's", name, got, info, err, tc.kept)
 			}
 		}
+	}
+}
+
+// A FILE WITH A TYPO IS KEPT HOWEVER SHORT THE RUN'S VALUES ARE, or whatever signs they hold, less those, and the line says that more than
+// the run's can be gone.
+//
+// Mutation, red: say that the run's alone is.
+func TestAMistypedFileIsKeptBesideShortValues(t *testing.T) {
+	dir := t.TempDir()
+	base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+	const home, ran = "a = 1\n", "a = 1\n[mcp_servers.docs.env]\nLOG_LEVEL = \"info\"\nAT = \"made/up/address\"\n"
+	at := base + settingsRan + "/"
+	for path, text := range map[string]string{base: home, base + ".now": "k1 = 1\n" + ran + "own = = 2\n", at + "launched": ran, at + "from": home, at + "whole": ""} {
+		writeSettings(t, path, text)
+	}
+	writeSettings(t, file, readSettings(base+".now"))
+	var stderr bytes.Buffer
+	code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+		"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+	kept, _ := filepath.Glob(file + settingsKept + "*")
+	if !once || code != exitSettingsStood || len(kept) != 1 || !strings.HasSuffix(stderr.String(), settingsLess+"\n") {
+		t.Fatalf("it answered %d (%v), keeping %q and saying %q, want one kept and what it lacks said", code, once, kept, stderr.String())
+	}
+	want := "k1 = 1\na = 1\n[mcp_servers.docs.env]\nLOG_LEVEL = \"****\"\nAT = \"***************\"\nown = = 2\n"
+	if got := readSettings(kept[0]); got != want {
+		t.Errorf("kept\n%s\nwant\n%s", got, want)
 	}
 }
 
