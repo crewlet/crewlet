@@ -110,7 +110,10 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	onLog := func(ctx context.Context, held HeldRecord) (bool, error) {
 		return HoldsRecord(ctx, log, held.Seq, held.StoredAt)
 	}
-	count := lostCount{d: d, spec: spec, db: db, log: log, in: in}
+	if in.ReadOn, err = in.readOn(ctx, onLog); err != nil {
+		return err
+	}
+	count := &lostCount{d: d, spec: spec, db: db, log: log, in: in}
 	if f := in.Followed; f != nil && len(f.Lost) > 0 {
 		for _, node := range f.Holders {
 			// SEEN THERE BY WHAT IT WROTE, and no row says what became of its own.
@@ -469,7 +472,7 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 		keeps = "only this node's replaced database, if there is one, put back, keeps it."
 	}
 	left := " If there's no such node, " + keeps
-	if on := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool { return !in.readsOn(node) }); len(on) > 0 {
+	if on := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool { return !slices.Contains(in.ReadOn, node) }); len(on) > 0 {
 		left = fmt.Sprintf(" If there's no such node, re-run a minute after %s started: once it has read on it counts again, and the answer "+
 			"then offers its snapshot.", words.Or(on))
 		if len(on) < len(nodes) {
@@ -479,13 +482,26 @@ func (in ReanchorInputs) readmitting(nodes []string, here, joint string) string 
 	return joint + "readmit it" + verb + other + ", since this node's rows can't, and re-run." + left
 }
 
-// readsOn is whether node's rows stand in the generation these go on over and the log holds what they read next. SUCH A NODE COUNTS
-// AGAIN ONCE IT READ ON, though it's evicted: its row then isn't the one that its eviction names ([Standings.Gone]).
-func (in ReanchorInputs) readsOn(node string) bool {
-	return in.Followed != nil && slices.ContainsFunc(in.Others, func(row RegisterRow) bool {
-		return row.Node == node && !row.Unread && !row.Rowless && row.Held.Generation == in.Followed.Generation &&
-			SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) && Replayable(row.Held.Seq, in.FirstSeq)
-	})
+// readOn is each evicted node whose rows stand in the generation these go on over and can read on: the log holds THE RECORD THEY END AT
+// and what comes next. SUCH A NODE COUNTS AGAIN ONCE IT READ ON, though it's evicted: its row then isn't the one that its eviction
+// names ([Standings.Gone]). One that ends at a record the log lost stays where it is, however far the log goes since.
+func (in ReanchorInputs) readOn(ctx context.Context, onLog func(context.Context, HeldRecord) (bool, error)) (nodes []string, err error) {
+	for _, row := range in.Others {
+		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Held.Generation != in.Followed.Generation ||
+			!SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) || !Replayable(row.Held.Seq, in.FirstSeq) {
+			continue
+		}
+		there := row.Held.nothing()
+		if !there {
+			if there, err = onLog(ctx, row.Held); err != nil {
+				return nil, fmt.Errorf("statelog: read whether %s can read on: %w", row.Node, err)
+			}
+		}
+		if there {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return nodes, nil
 }
 
 // readTheTrimmed is who counts and had read as far as what a trim took of the generation these rows go on over, though it was never

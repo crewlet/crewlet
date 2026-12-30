@@ -803,7 +803,7 @@ func (f *Followed) dropping(in ReanchorInputs, lost SkippedRecords) error {
 			"they count beside it was said by the records that opened those generations, and a trim removed one. A reanchor "+
 			"here drops them.%s The newest is %s, stored at %s. %s. Otherwise re-run with the discard flag, which gives them "+
 			"up for good", stream, lost.count(), words.And(lost.Writers), f.Generation, unsure, *lost.Newest,
-			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), putBack)
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), in.putBack())
 	}
 	if f.Off && lost.Newest.Seq <= f.Cursor && lost.Newest.Seq >= f.Lacks && !f.Unseen {
 		return refuseReanchor("%s holds %s by %s that the rows in generation %d had read and this node's don't. This "+
@@ -1026,8 +1026,23 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 
 // putBack comes first wherever a node whose database was replaced is asked for a flag. BY A BACKUP TOO: rows
 // that stood in the generation the log goes on in read on in it, with nothing to answer.
-const putBack = "If you still have the replaced database, stop this node, put that one back and start it again, which " +
-	"loses nothing. If you don't, do the same with this node's newest backup, which can hold more than the rows it has now"
+//
+// IT LOSES NOTHING ONLY WHERE THESE ROWS HOLD NOTHING THAT THE LOG LOST ([ReanchorInputs.OwnTail]): the replaced one can be the one
+// without it, as where this node had taken another's snapshot, and an older copy of its database came after that.
+func (in ReanchorInputs) putBack() string {
+	return "If you still have the replaced database, " + in.back("that one") + ". If you don't have it, do the same with this node's " +
+		"newest backup, which can hold more than the rows it has now"
+}
+
+// back is the step of [ReanchorInputs.putBack] for the database that which names. THE PRESENT ONE IS KEPT where only it may hold
+// something, and put back in turn: the node then asks what it asks now.
+func (in ReanchorInputs) back(which string) string {
+	if in.OwnTail == nil {
+		return "stop this node, put " + which + " back and start it again, which loses nothing"
+	}
+	return fmt.Sprintf("stop this node, "+MoveAside+", put %s back and start it again. KEEP WHAT YOU MOVED: the one put back may lack %s, "+
+		"which the log lost and the moved one holds. If it does, put the moved one back the same way", which, in.OwnTail)
+}
 
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless
 // the operator accepts what is lost for good; nil where the log holds all of it.
@@ -1049,7 +1064,7 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	return refuseReanchor("%s since generation %d of %s was opened.%s%s The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: %sre-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
-		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), " "+f.putsBack(), in.Position, in.Generation, f.missing(in),
+		"afterwards takes this one's rows.%s", f.behind(), f.Generation, in.Stream, f.stoodThere(), " "+f.putsBack(in), in.Position, in.Generation, f.missing(in),
 		f.held(in), stop, f.also())
 }
 
@@ -1061,13 +1076,12 @@ func (f *Followed) behind() string {
 	return "this node's database was replaced"
 }
 
-// putsBack is the way that loses nothing, as far as anything shows that there is one.
-func (f *Followed) putsBack() string {
+// putsBack is [ReanchorInputs.putBack], as far as anything shows that there is a replaced database.
+func (f *Followed) putsBack(in ReanchorInputs) string {
 	if f.Readmitted {
-		return "Nothing shows whether its database was replaced too. If it was, stop this node, put the replaced one back and start it again, " +
-			"which loses nothing."
+		return "Nothing shows whether its database was replaced too. If it was, " + in.back("the replaced one") + "."
 	}
-	return putBack + "."
+	return in.putBack() + "."
 }
 
 // also is which other logs the replaced database held.

@@ -1569,8 +1569,9 @@ func TestALossBetweenTwoCopiesIsCountedWhole(t *testing.T) {
 func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 	t.Parallel()
 	const two = "2 records up to record 5 of generation 0"
-	const unshown, putBack = "Nothing shows whether its database was replaced too. If it was, stop this node, put the replaced one back",
-		"If you still have the replaced database, stop this node, put that one back"
+	const kept = " back and start it again. KEEP WHAT YOU MOVED: the one put back may lack "
+	const unshown, putBack = "Nothing shows whether its database was replaced too. If it was, stop this node, " + statelog.MoveAside +
+		", put the replaced one" + kept, "If you still have the replaced database, stop this node, " + statelog.MoveAside + ", put that one" + kept
 	// Its database is replaced by a copy without room-10 as when says: before the readmission, after it, or never.
 	readmitted := func(when string) func(*testing.T) (w *fleetWorld, a, b *fleetNode) {
 		return func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
@@ -1780,10 +1781,10 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 		beside := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
 			w, a, b = tc.history(t)
 			said := b.asksUnflagged()
-			b.says(said, tc.behind, tc.puts, "This node's rows hold "+tc.tail, `"a" isn't known to hold. So this node doesn't adopt its snapshot by itself`,
+			b.says(said, tc.behind, tc.puts+tc.tail, "This node's rows hold "+tc.tail, `"a" isn't known to hold. So this node doesn't adopt its snapshot by itself`,
 				`To keep what this node holds, stop "a" and re-run`)
-			if strings.Contains(said, "holds all of it") {
-				w.fails("b is told that a's snapshot holds all of it: %s", said)
+			if strings.Contains(said, "holds all of it") || strings.Contains(said, "loses nothing") {
+				w.fails("b is told that a's snapshot, or the replaced database, holds all of it: %s", said)
 			}
 			b.staysOutBeside("This node's rows hold "+tc.tail, `so it takes no snapshot of theirs by itself. Run the verb without a flag`)
 			if by := b.givenUpBy(); by.Made() {
@@ -1811,6 +1812,92 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 				w.fails("b took a's snapshot as told: up %v with %q, and a has %q", b.up(), b.rooms(), a.rooms())
 			}
 		})
+		if tc.puts == unshown {
+			continue // it was never replaced
+		}
+		t.Run(name+", and the replaced one is put back", func(t *testing.T) {
+			t.Parallel()
+			_, _, b := beside(t)
+			b.putsBack(tc.tail, 9, 10)
+		})
+	}
+}
+
+// putsBack is n's operator, who keeps the present database, puts the replaced one back, and the present one again where that lacks
+// rooms. Then n's question names tail as before, and rooms are on n once it went on alone.
+func (n *fleetNode) putsBack(tail string, rooms ...int) {
+	w := n.w
+	w.t.Helper()
+	lacks := func() bool {
+		return slices.ContainsFunc(rooms, func(room int) bool { return !slices.Contains(n.rooms(), fmt.Sprintf("room-%d", room)) })
+	}
+	n.replaced(n.was)
+	n.sync()
+	if lacks() {
+		n.replaced(n.was)
+		n.sync()
+		if n.says(n.asksUnflagged(), tail); lacks() {
+			w.fails("%s has the database it kept, and holds %q", n.id, n.rooms())
+		}
+	}
+	w.onlyRuns(n.id)
+	if said, _, done := n.goesOnAnyhow(); !done {
+		w.fails("%s has its database back, and can't go on: %s", n.id, said)
+	}
+	w.holdsRooms(n, rooms...)
+}
+
+// NO NUMBER SHOWS THAT THE REPLACED DATABASE HOLDS WHAT THESE ROWS DO. b alone read rooms 9 and 10, which a restore took, then took a's
+// rows without them, and its older database is back since. The register has b further along: in the same generation, where a wrote
+// others in their place, or in the next one, where a is evicted since and no answer is about a's snapshot.
+//
+// Mutations: say that the replaced database loses nothing where it had read further; name nothing that it may lack.
+func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
+	t.Parallel()
+	const tail = "2 records up to record 5 of generation 0"
+	for name, evicted := range map[string]bool{"in the same generation": false, "in the next one, and the other is evicted": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := 1; room <= 3; room++ {
+				b.opensRoom(room)
+			}
+			a.sync()
+			w.quiet["b"] = true
+			b.opensRoom(9)
+			b.opensRoom(10)
+			b.sync()
+			older := b.copied()
+			w.restored(3)
+			a.build()
+			a.sync()
+			w.onlyRuns("a")
+			if evicted {
+				a.lostTo(31)
+			}
+			for room := 32; room <= 35; room++ {
+				a.opensRoom(room)
+			}
+			a.sync()
+			delete(w.quiet, "b")
+			b.replaced(nil)
+			b.adoptsFrom("a")
+			b.sync()
+			w.onlyRuns("a", "b")
+			if evicted {
+				w.onlyRuns("b")
+				b.takes("a", false)
+				b.opensRoom(42)
+				b.sync()
+			}
+			b.replaced(older)
+			said := b.asksUnflagged()
+			if b.says(said, "KEEP WHAT YOU MOVED: the one put back may lack "+tail); strings.Contains(said, "loses nothing") {
+				w.fails("b, whose rows alone hold room-9 and room-10, is told that another database loses nothing: %s", said)
+			}
+			b.putsBack(tail, 9, 10)
+		})
 	}
 }
 
@@ -1830,6 +1917,58 @@ func (n *fleetNode) givenUpBy() statelog.RowsGivenUp {
 		})
 	n.w.must(err)
 	return by
+}
+
+// AN EVICTED NODE WHOSE ROWS END AT A RECORD THAT THE LOG LOST NEVER READS ON, however far the log goes since. So b isn't sent to wait
+// for it: only b's replaced database keeps what a trim took.
+//
+// Mutation: ask only where the log begins.
+func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	for name, grows := range map[string]bool{"the log ends before it": false, "the log went on past it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := 1; room <= 3; room++ {
+				a.opensRoom(room)
+			}
+			b.sync()
+			b.lostTo(5)
+			a.build()
+			a.adoptsFrom("b")
+			b.opensRoom(6)
+			a.sync()
+			b.sync()
+			keep := len(w.log.recs)
+			a.opensRoom(7)
+			a.opensRoom(8)
+			a.sync()
+			w.restored(keep)
+			b.build()
+			b.sync()
+			w.onlyRuns("b")
+			w.quiet["a"] = true // or it counts again
+			b.takes("a", false)
+			b.sync()
+			if grows {
+				for room := 11; room <= 14; room++ {
+					b.opensRoom(room)
+				}
+				b.sync()
+			}
+			w.trimmedTo(4)
+			b.replaced(nil)
+			said := b.asksUnflagged()
+			b.says(said, `"a" is evicted`, "If there's no such node, only this node's replaced database, put back, keeps it")
+			if strings.Contains(said, "once it has read on") {
+				w.fails("b is sent to wait for a, which never reads on: %s", said)
+			}
+			b.replaced(b.was)
+			b.sync()
+			w.holdsRooms(b, 1, 2, 3, 5, 6)
+		})
+	}
 }
 
 // AN EVICTED NODE THAT MAY HOLD WHAT THESE ROWS LACK IS NAMED, with its readmission: whether it was seen in the generation these rows

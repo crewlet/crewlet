@@ -214,7 +214,7 @@ func (in ReanchorInputs) adoption() error {
 	if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 		return refuseReanchor("%s %s. %s. %s Otherwise which rows go on is for you to choose. To keep what this node holds, stop %s "+
 			"and re-run: the answer then says what going on from here gives up. To take the snapshot instead, stop this node. Then "+
-			EvictOrMoveAside+". "+AsksOnce, have, since, in.tailKeepsOut(own, snapshot, gives), f.putsBack(), words.And(gives))
+			EvictOrMoveAside+". "+AsksOnce, have, since, in.tailKeepsOut(own, snapshot, gives), f.putsBack(in), words.And(gives))
 	} else if own != nil {
 		adopt = fmt.Sprintf("Adopt %s: this node does so by itself, so there's nothing to re-anchor here. That gives up %s, as was "+
 			"decided %s", snapshot, own, in.TailGivenUp.said())

@@ -23,10 +23,15 @@ type lostCount struct {
 	db   ReadEstate
 	log  VerifiedReader
 	in   *ReanchorInputs
+
+	// begins is the instant of the log's first record that can be read, zero where none can, and looked that it was looked for: ONCE,
+	// since what can't be read before it can be all but the last.
+	begins time.Time
+	looked bool
 }
 
 // each fills in how many records go with each of lost, which rows stand after. of says who holds them.
-func (c lostCount) each(ctx context.Context, lost, rows []ReanchoredRows, of []LostRecord) (err error) {
+func (c *lostCount) each(ctx context.Context, lost, rows []ReanchoredRows, of []LostRecord) (err error) {
 	for i, r := range lost {
 		if of[i].Records, of[i].AtLeast, err = c.of(ctx, r, rows, false); err != nil {
 			return err
@@ -37,7 +42,7 @@ func (c lostCount) each(ctx context.Context, lost, rows []ReanchoredRows, of []L
 
 // of is how many records up to s.Held the log lost, 0 where nothing says, and whether there may be more. rows is every reanchor that
 // the rows which held it stand after, and own that they're this node's.
-func (c lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRows, own bool) (records uint64, atLeast bool, err error) {
+func (c *lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRows, own bool) (records uint64, atLeast bool, err error) {
 	if s.Held.StoredAt.IsZero() || !SameRecord(s.Held.StreamCreatedAt, c.in.StreamCreatedAt) {
 		return 0, false, nil
 	}
@@ -64,7 +69,7 @@ func (c lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRo
 		}
 		there, holdsErr := HoldsRecord(ctx, c.log, r.Seq, r.StoredAt)
 		if !there && holdsErr == nil && r.Seq > 0 && r.Seq < first {
-			there, holdsErr = c.trimmed(ctx, r, first)
+			there, holdsErr = c.trimmed(ctx, r)
 		}
 		if holdsErr != nil {
 			return 0, false, holdsErr
@@ -85,24 +90,26 @@ func (c lostCount) of(ctx context.Context, s ReanchoredRows, rows []ReanchoredRo
 	return s.Held.Seq + 1 - min(from, s.Held.Seq+1), !sure, nil
 }
 
-// trimmed is whether a trim took the record of r, which lay below first. NOT WHERE THE LOG'S FIRST RECORD IS OLDER: the log came
-// back from a copy that never held r's.
-func (c lostCount) trimmed(ctx context.Context, r ReanchoredRows, first uint64) (bool, error) {
-	for at := first; at <= c.in.LastSeq; at++ { // past what was erased, or can't be opened here
+// trimmed is whether a trim took the record of r, which lay below the log's first. NOT WHERE THAT ONE IS OLDER: the log came back from
+// a copy that never held r's.
+func (c *lostCount) trimmed(ctx context.Context, r ReanchoredRows) (bool, error) {
+	for at := max(c.in.FirstSeq, 1); !c.looked && at <= c.in.LastSeq; at++ { // past what was erased, or can't be opened here
 		_, _, stored, there, err := c.log.At(ctx, at)
 		switch {
 		case errors.Is(err, ErrRecordUnverified) || errors.Is(err, ErrRecordTampered) || err == nil && !there:
 		case err != nil:
 			return false, fmt.Errorf("statelog: read how old the first record of %s is, at sequence %d: %w", c.spec.Name, at, err)
 		default:
-			return !r.StoredAt.IsZero() && !stored.Truncate(identityResolution).Before(r.StoredAt.Truncate(identityResolution)), nil
+			c.begins, c.looked = stored, true
 		}
 	}
-	return false, nil
+	c.looked = true
+	return !c.begins.IsZero() && !r.StoredAt.IsZero() &&
+		!c.begins.Truncate(identityResolution).Before(r.StoredAt.Truncate(identityResolution)), nil
 }
 
 // noYounger is the last record of the log, up to held's place, that is no younger than held.
-func (c lostCount) noYounger(ctx context.Context, held HeldRecord) (uint64, error) {
+func (c *lostCount) noYounger(ctx context.Context, held HeldRecord) (uint64, error) {
 	first := max(c.in.FirstSeq, 1)
 	both, low, high := first-1, first-1, min(c.in.LastSeq, held.Seq)
 	for low < high {
@@ -136,7 +143,7 @@ func (c lostCount) noYounger(ctx context.Context, held HeldRecord) (uint64, erro
 
 // lacked is the first record of the log, up to the one at to and the one after it for none, that the rows of s went on without. KNOWN
 // ONLY WHERE IT WAS READ OFF THIS LOG: by these rows' own ledger, or by the reanchor of s where the log still holds its record.
-func (c lostCount) lacked(ctx context.Context, s ReanchoredRows, rows []ReanchoredRows, own bool, to uint64) (from uint64, known bool,
+func (c *lostCount) lacked(ctx context.Context, s ReanchoredRows, rows []ReanchoredRows, own bool, to uint64) (from uint64, known bool,
 	err error) {
 
 	if own {
@@ -157,7 +164,7 @@ func (c lostCount) lacked(ctx context.Context, s ReanchoredRows, rows []Reanchor
 
 // writesRows is whether the log's record at seq writes rows, so that the walk which found the first one lacked stopped at it. NO
 // LEDGER NAMES A BARRIER, so whether the rows went through that one or another in its place isn't known.
-func (c lostCount) writesRows(ctx context.Context, seq uint64) (bool, error) {
+func (c *lostCount) writesRows(ctx context.Context, seq uint64) (bool, error) {
 	_, payload, _, there, err := c.log.At(ctx, seq)
 	switch {
 	case errors.Is(err, ErrRecordUnverified) || errors.Is(err, ErrRecordTampered) || err == nil && !there:

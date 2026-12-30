@@ -239,7 +239,7 @@ func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 		}
 		in := ReanchorInputs{StreamCreatedAt: live, FirstSeq: max(tc.first, 1), LastSeq: tc.last}
 		of := []LostRecord{{Held: lost.Held}}
-		err := lostCount{d: kindsDomain{}, log: tc.log, in: &in}.each(t.Context(), []ReanchoredRows{lost},
+		err := (&lostCount{d: kindsDomain{}, log: tc.log, in: &in}).each(t.Context(), []ReanchoredRows{lost},
 			append([]ReanchoredRows{lost}, tc.before...), of)
 		if err != nil || of[0].Records != tc.want {
 			t.Errorf("%s: %d records (%v), want %d", name, of[0].Records, err, tc.want)
@@ -247,6 +247,32 @@ func TestALossIsCountedFromWhereTheLogParted(t *testing.T) {
 		if said := of[0].String(); !strings.Contains(said, tc.says) || strings.Contains(said, "at least") != strings.Contains(tc.says, "at least") {
 			t.Errorf("%s: it says %q, want %q in it", name, said, tc.says)
 		}
+	}
+}
+
+// THE LOG'S FIRST RECORD THAT CAN BE READ IS LOOKED FOR ONCE, however many reanchors lie below it: a thousand before it can't be read.
+//
+// Mutation: look for it for each of them.
+func TestWhereTheLogBeginsIsLookedForOnce(t *testing.T) {
+	t.Parallel()
+	live, reads := time.Unix(1, 0), 0
+	log := countedLog{generationsLog{}, &reads}
+	for seq := uint64(1100); seq <= 3000; seq++ {
+		log.generationsLog[seq] = HeldRecord{StoredAt: live.Add(time.Duration(seq) * time.Second)}
+	}
+	held := HeldRecord{StreamCreatedAt: live, Generation: 5, Seq: 3001, StoredAt: live.Add(3001 * time.Second)}
+	rows := []ReanchoredRows{{Opened: 6, From: 5, Held: held}}
+	for gen := uint32(5); gen > 0; gen-- {
+		over := HeldRecord{StreamCreatedAt: live, Generation: gen - 1, Seq: uint64(gen), StoredAt: live.Add(time.Duration(gen) * time.Second)}
+		rows = append(rows, ReanchoredRows{Opened: gen, From: gen - 1, Held: over, Seq: over.Seq, StoredAt: over.StoredAt})
+	}
+	of := []LostRecord{{Held: held}}
+	in := ReanchorInputs{StreamCreatedAt: live, FirstSeq: 100, LastSeq: 3000}
+	if err := (&lostCount{d: kindsDomain{}, log: log, in: &in}).each(t.Context(), rows[:1], rows, of); err != nil || of[0].Records != 1 {
+		t.Fatalf("%d records (%v), want 1", of[0].Records, err)
+	}
+	if reads < 1000 || reads > 1100 {
+		t.Errorf("counting them took %d reads, want the thousand that can't be read once, and a few", reads)
 	}
 }
 
