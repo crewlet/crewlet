@@ -170,17 +170,6 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutBackupPoint(ctx, past)
 		}})
 
-	admission := coord.Admission{NodeID: plain(coord.MaxNodeIDBytes),
-		Incarnation: plain(coord.MaxIncarnationBytes), At: widestAt}
-	add(PositionsWidest{Class: coord.AdmissionClass, Key: coord.AdmissionKey(admission.NodeID),
-		Bound: coord.SmallValueBytes, Record: admission,
-		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutAdmission(ctx, admission) },
-		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := admission
-			past.Incarnation += "a"
-			return f.PutAdmission(ctx, past)
-		}})
-
 	removal := coord.NodeRemoval{Node: plain(coord.MaxNodeIDBytes), By: actor, ByKind: iam.ActorOperator,
 		OperatorID: credential, At: widestAt, Now: true, WithoutRoles: plain(coord.MaxNodeRolesBytes), WithoutCopies: true, StaysOut: true,
 		OpID:  plain(coord.MaxRemovalOpIDBytes),

@@ -67,16 +67,14 @@ type CaptureStampRecords interface {
 }
 
 // NodeRecords is what the positions register holds of every node: its position
-// row, its clock row, its capture stamp record, its admission to publish and its
-// removal, each with the instant the store took it. READ TOGETHER, in one listing:
-// who may read a record or write one, and when a node last ran, turn on several of them,
-// two listings may be answered by replicas that stand apart, and one costs a round trip
-// however few keys it answers.
+// row, its clock row, its capture stamp record and its removal, each with the instant the
+// store took it. READ TOGETHER, in one listing: who may read a record or write one, and when
+// a node last ran, turn on several of them, two listings may be answered by replicas that
+// stand apart, and one costs a round trip however few keys it answers.
 type NodeRecords struct {
 	Positions     []NodePositions
 	Clocks        []NodeClock
 	CaptureStamps []CaptureStampRecord
-	Admissions    []Admission
 	Removals      []NodeRemoval
 
 	// Unread is each node whose position row doesn't decode, with nothing but its id and the instant the store
@@ -87,7 +85,7 @@ type NodeRecords struct {
 // NodeRecordsRead is which of them a reader goes by. All of them together cross a slow
 // link in seconds, so it names no other. The zero value reads none.
 type NodeRecordsRead struct {
-	Positions, Clocks, CaptureStamps, Admissions, Removals bool
+	Positions, Clocks, CaptureStamps, Removals bool
 
 	// Unread has a position row that doesn't decode named in [NodeRecords.Unread], where the read fails on it
 	// otherwise: for a reader that says what it does about such a node.

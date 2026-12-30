@@ -33,9 +33,9 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{}}); err != nil {
 		t.Fatal(err)
 	}
-	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Removals: true}
+	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Removals: true}
 	for _, key := range []string{coord.PositionKey("node-2"), coord.ClockKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.AdmissionKey("node-2"), coord.NodeRemovalKey("node-2")} {
+		coord.NodeRemovalKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,7 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 	// property this pair pins.
 	classes := []string{
 		coord.PositionClass, coord.FloorClass, coord.HoldClass, coord.BackupPointClass,
-		coord.FleetSettingsClass, coord.AdmissionClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
+		coord.FleetSettingsClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
 		coord.ConversationHoldClass, coord.AtlasWakeClass,
 	}
 	for _, class := range classes {
