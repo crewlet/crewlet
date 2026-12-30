@@ -21,13 +21,15 @@ type meetsSpy struct {
 type meetsCall struct {
 	meets    []uuid.UUID
 	recorded bool
+	// status is the row's as it was handed over.
+	status string
 }
 
 func (s *meetsSpy) left(ctx context.Context, run PendingRun) {
-	_, recorded, _ := s.pending.Get(ctx, run.TurnID)
+	row, recorded, _ := s.pending.Get(ctx, run.TurnID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, meetsCall{meets: slices.Clone(run.Meets), recorded: recorded})
+	s.calls = append(s.calls, meetsCall{meets: slices.Clone(run.Meets), recorded: recorded, status: row.Status})
 }
 
 func (s *meetsSpy) seen() []meetsCall {

@@ -109,6 +109,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -236,6 +237,10 @@ type Options struct {
 	// reconcile loop writes, so the two cannot disagree.
 	Status Status
 
+	// NextLook is when the reconcile loop looks again at an integration that a pass
+	// left as it is given, now: the company in force sets the interval.
+	NextLook func(state integration.State, now time.Time) time.Time
+
 	// Consents starts, reads and gives up an integration's consent grant
 	// (consent.go). Nil answers those routes 501.
 	Consents ConsentSignIns
@@ -310,6 +315,8 @@ type Service struct {
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	sink    sinkFactory
 	status  Status
+	// nextLook is [Options.NextLook].
+	nextLook func(integration.State, time.Time) time.Time
 	// sshTests is [Options.SSHTests].
 	sshTests SSHTests
 	// ssh is [Options.SSH].
@@ -340,6 +347,7 @@ func New(opts Options) (*Service, error) {
 		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
+		{"NextLook", opts.NextLook == nil},
 		{"StateCipher", opts.StateCipher == nil},
 		{"StateClaims", opts.StateClaims == nil},
 		{"Access", opts.Access == nil},
@@ -377,6 +385,7 @@ func New(opts Options) (*Service, error) {
 		onAtlas:        opts.OnAtlas,
 		sink:           opts.Sink,
 		status:         opts.Status,
+		nextLook:       opts.NextLook,
 		consents:       opts.Consents,
 		clock:          now,
 		fleet:          opts.FleetTime,
@@ -537,10 +546,17 @@ func (c configWriter) Apply(
 	return applied.RevisionID, applied.Epoch, err
 }
 
-// Authorize is [configapi.Service.Authorize], so /setup refuses exactly the
-// credentials /config does, before any side effect.
-func (c configWriter) Authorize(by iam.Actor) error {
-	return c.svc.Authorize(by)
+// Check and CheckSeat are [configapi.Service.CheckApply] and
+// [configapi.Service.CheckApplyEntity], so /setup refuses exactly what /config
+// does, before any side effect.
+func (c configWriter) Check(ctx context.Context, patch []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApply(ctx, configapi.ApplyRequest{Patch: patch, By: by, Expect: expect})
+}
+
+func (c configWriter) CheckSeat(ctx context.Context, handle string, body []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApplyEntity(ctx, configapi.ApplyEntityRequest{
+		Kind: "roles", ID: handle, Body: body, By: by, Expect: expect,
+	})
 }
 
 // StillStands is [configapi.Service.StillStands].
@@ -728,11 +744,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	tools := make([]ToolState, 0, len(kinds))
 	for _, kind := range kinds {
-		state, ok := s.state(r.Context(), fc.company, fc.roster, kind)
-		if !ok {
-			continue
+		if state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind); ok {
+			tools = append(tools, state)
 		}
-		tools = append(tools, withLoopFindings(state, s.loopFindings(r.Context(), kind)))
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"tools": tools,
@@ -784,6 +798,8 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 // state builds one tool's answer, or reports that this build has no setup for
 // it. An explicit absence, not an empty requirement list, which would answer
 // "nothing is missing" under a Connect button collecting nothing.
+//
+// WHO IS SIGNED IN IS PART OF IT, so that no answer can be silent about that.
 func (s *Service) state(ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
@@ -827,6 +843,7 @@ func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *
 			reqs = append(reqs, workingStatus(company.Chat))
 		}
 		seats = s.moduleSeats(roster, c)
+		s.keysOf(company, roster, c, reqs)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Pasted("")
 		of = &ModuleState{
@@ -845,6 +862,7 @@ func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *
 	// The engine's own addresses and the state of what a step connects first,
 	// which no vendor's requirements can read off the document.
 	setup.FillRedirects(reqs, s.signInCallback(), s.webhookBaseKey)
+	s.fillConsents(ctx, kind, reqs)
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
 			connected := s.connected(ctx, company, roster, step.Needs)
@@ -986,7 +1004,7 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 		state, err = s.status.LoadFindings(ctx, state)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "setup_roster_without_loop_findings",
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_roster_without_loop_findings",
 			"integration", kind.String(), "error", err.Error(),
 			"detail", "the roster confirms no seat the loop's findings may name until they can be read again")
 		return loopFound{unsure: unsureUnread}
@@ -1162,20 +1180,20 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		})
 		return
 	}
+	if refused := s.moved(values, against); refused != nil {
+		refuseValue(w, refused)
+		return
+	}
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
-	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
+	// So is another address for what the agents sign in with.
+	if (carriesCredential(values, against) || s.takesKeys(values, against) != nil) && !s.mayWriteCredentials(w, r) {
 		return
 	}
 
 	if !s.vetted(w, r, state, req.Seat, values, against) {
 		return
 	}
-	if err := s.setAside(r, state, req.Seat, values); err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
-		return
-	}
-
 	summary := auditSummary(kind, req.Summary)
 	// On the revision the requirements were read from where the caller named
 	// none: the write lands on that document or is refused as stale.
@@ -1186,6 +1204,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	result, err := s.writer.Write(r.Context(), against, setup.Submission{
 		Kind: kind, Values: values, Seat: req.Seat,
 		Summary: summary, By: attributionOf(r), Expect: expect,
+		Before: func(context.Context) error { return s.setAside(r, state, req.Seat, values) },
 	})
 	if err != nil {
 		s.refuse(w, r, err, result)
@@ -1223,8 +1242,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// landed, so the answer carries the state it was decided on.
 	fresh := state
 	if afterErr == nil {
-		if refreshed, ok := s.state(r.Context(), after.company, after.roster, kind); ok {
-			fresh = withLoopFindings(refreshed, s.loopFindings(r.Context(), kind))
+		if refreshed, ok := s.stateFor(r.Context(), after.company, after.roster, kind); ok {
+			fresh = refreshed
 		}
 	} else {
 		log.WarnContext(r.Context(), "setup_state_unread", "kind", kind,
@@ -1304,8 +1323,11 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// from a `${VAR}` in the document, and both paths end with that block gone
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
+	var plain []string
 	if req.Force {
-		orphaned = append(orphaned, state.left()...) // no teardown runs
+		var named []string
+		named, plain = state.left() // no teardown runs
+		orphaned = append(orphaned, named...)
 	}
 
 	// Asked for, not done here: the block carries the credential the teardown
@@ -1360,6 +1382,14 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "setup_disconnected",
 		"kind", kind, "revision", applied.RevisionID, "seats_off", applied.SeatsOff,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+	// AFTER THE BLOCK IS GONE, so a disconnect that was refused loses nothing. One
+	// that the store keeps is named with the rest.
+	for _, name := range plain {
+		if _, err := s.secrets.Unset(context.WithoutCancel(r.Context()), name); err != nil {
+			log.WarnContext(r.Context(), "setup_disconnect_value_kept", "kind", kind, "name", name, "error", err.Error())
+			orphaned = append(orphaned, name)
+		}
+	}
 	seatsOff := applied.SeatsOff
 	if seatsOff == nil {
 		seatsOff = []string{}
@@ -1392,6 +1422,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 	var seal *setup.SealError
 	var value *setup.ValueError
 	var entity *configapi.EntityError
+	var kept *keepError
 	// The names sealed before the write failed ([setup.Result] carries them),
 	// on every arm below, empty for a refusal before anything was written: the
 	// values are in the fleet's store whatever became of the document, a retry
@@ -1410,6 +1441,8 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		configapi.RefuseManaged(w, managed)
 	case errors.As(err, &value):
 		refuseValue(w, value)
+	case errors.As(err, &kept):
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": kept.Error()})
 	case errors.As(err, &literal):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeLiteralInConfig, map[string]string{
 			"path": literal.Path,
@@ -1445,10 +1478,14 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		// The config surface's structure (located problems, derived hierarchy),
 		// so a screen reads one shape whichever surface refused.
 		fields := with(configapi.RefusalFields(err))
-		fields["detail"] = invalid.Err.Error()
-		fields["hint"] = "the values are checked as the whole company document they " +
-			"produce, so a field that is fine on its own is still refused " +
-			"when it leaves the company invalid"
+		said, plain := inPlain(invalid.Err)
+		fields["detail"] = said
+		if !plain {
+			// ONLY WHERE THE DOCUMENT IS SPOKEN OF, which whoever sent the values never saw.
+			fields["hint"] = "the values are checked as the whole company document they " +
+				"produce, so a field that is fine on its own is still refused " +
+				"when it leaves the company invalid"
+		}
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, fields)
 	case errors.As(err, &patchErr):
 		// validation_error, not invalid_patch: the caller submitted values and
@@ -1529,6 +1566,23 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeInternalError,
 			with(httpjson.Detail{}))
 	}
+}
+
+// inPlain is what is wrong with a refused document, a line for each problem: in a
+// person's words where its rule has some ([config.Problem.Said]), since whoever sent
+// the values wrote no document, and as `crewlet validate` says it where it has none.
+// plain is whether each had some.
+func inPlain(refused error) (said string, plain bool) {
+	var lines []string
+	plain = true
+	for _, p := range config.Problems(refused) {
+		plain = plain && p.Said != ""
+		// SEVERAL PROBLEMS CAN BE ONE LINE that names each of them.
+		if line := cmp.Or(p.Said, p.Message); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n"), plain && len(lines) > 0
 }
 
 // attributionOf is who a write on this request is attributed to (author, kind,
@@ -1665,8 +1719,8 @@ func authorOf(by iam.Actor) secrets.Author {
 }
 
 // stateFor is [Service.state] with the loop's per-seat findings folded in
-// ([withLoopFindings]). Every single-surface answer uses it, so a roster read
-// alone cannot disagree with the one in the list.
+// ([withLoopFindings]). Every answer that carries a state uses it, the list's
+// too, so no two of them can disagree about one surface.
 func (s *Service) stateFor(
 	ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
@@ -1675,7 +1729,6 @@ func (s *Service) stateFor(
 	if !ok {
 		return state, false
 	}
-	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 

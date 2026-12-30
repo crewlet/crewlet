@@ -78,5 +78,9 @@ func copyOfObjectBackends(b coord.ObjectBackends) coord.ObjectBackends {
 		next.Settings = slices.Clone(next.Settings)
 		b.Next = &next
 	}
+	if b.Emptying != nil {
+		emptying := *b.Emptying
+		b.Emptying = &emptying
+	}
 	return b
 }

@@ -196,18 +196,19 @@ type LeadAnswer struct {
 	// again as that run's account, never as a person's answer.
 	Waited *types.RunWaited `json:"waited"`
 
-	// Meet is what came in the meet a run waited in, under [LeadKindMeet]
+	// Meet is what came in a meet a run was in, under [LeadKindMeet]
 	// alone: the message's words are Words, its writer By and their fence
 	// Label, told again as a colleague's message, never as a person's answer.
 	Meet *LeadMeet `json:"meet"`
 }
 
-// LeadMeet is the meet a run waited in and what carried it on there: a
-// message, whose words are the lead's, or other mail, or a message the node
-// that told it could not open ([MeetHeard]).
+// LeadMeet is the meet a run was in and what came for it there: a message, whose
+// words are the lead's, or other mail, or what its job ended without reading, or
+// a message the node that told it could not open ([MeetHeard]).
 type LeadMeet struct {
 	Meet     uuid.UUID `json:"meet"`
 	Mail     bool      `json:"mail"`
+	Unread   bool      `json:"unread"`
 	Unopened bool      `json:"unopened"`
 }
 

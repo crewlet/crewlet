@@ -67,7 +67,7 @@ func (s *Service) accessTrip(w http.ResponseWriter, r *http.Request) {
 	seat, found := seatOf(current, handle)
 	if !found || seat.Departed {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-			"detail": "no agent seat " + handle + " on " + string(kind),
+			"detail": noAgent(q.Company, kind, handle),
 		})
 		return
 	}

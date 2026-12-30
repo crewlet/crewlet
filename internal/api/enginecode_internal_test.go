@@ -33,7 +33,7 @@ import (
 // handed for the check tokens, or either built with Gitlet rather than at New.
 func TestTheEnginesCodeSurfaceTellsABoxWhyOnlyByTheFleetsKeyring(t *testing.T) {
 	t.Parallel()
-	e, boot := bootNode(t, "")
+	e, boot := bootNode(t)
 	if _, hosts := e.GitletHost(); hosts {
 		t.Fatal("the premise: a company hosting no code built Gitlet")
 	}
@@ -160,7 +160,7 @@ func answerOf(rec *httptest.ResponseRecorder) string {
 // Mutation: hand the engine over whether or not it serves Gitlet, red.
 func TestAnEngineHostingNoCodeHandsOverNoSearcher(t *testing.T) {
 	t.Parallel()
-	e, _ := bootNode(t, "")
+	e, _ := bootNode(t)
 	searcher, why := EngineCode(e).CodeSearcher()
 	if searcher != nil || !errors.Is(why, engine.ErrCodeNotHosted) {
 		t.Fatalf("a node whose company hosts no code handed over the searcher %v (%v), want none because %v",

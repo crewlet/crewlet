@@ -37,7 +37,7 @@ type logGap struct {
 	peer          string
 }
 
-// observeGap keeps [runningLog.gapThrough], whether a peer's snapshot brings what the log
+// observeGap keeps [runningLog.gapNow], whether a peer's snapshot brings what the log
 // lost after this node's checkpoint, and says a gap as it is found. at and stats are one
 // beat's, at read first. Unread, what was found stays.
 //
@@ -55,12 +55,12 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 
 		through, err := gapAfter(ctx, running.log, at.Seq)
 		if err != nil {
-			return running.gapThrough.Load() > at.Seq, err
+			return running.gapNow().through > at.Seq, err
 		}
 		if through > 0 {
 			gap = logGap{from: at.Seq + 1, through: through}
 			if gap.peer, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
-				return running.gapThrough.Load() > at.Seq, err
+				return running.gapNow().through > at.Seq, err
 			}
 		}
 	}
@@ -69,11 +69,41 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		sayGap(ctx, running, gap)
 	}
 	if gap.peer == "" {
-		running.gapThrough.Store(0)
+		running.brought.Store(nil)
 		return false, nil
 	}
-	running.gapThrough.Store(gap.through)
+	running.brought.Store(&gap)
 	return true, nil
+}
+
+// gapNow is the records this log lost right after this node's checkpoint, where a peer
+// applied them, so only its snapshot brings them; zero otherwise ([stateLog.observeGap]).
+func (d *runningLog) gapNow() logGap {
+	if gap := d.brought.Load(); gap != nil {
+		return *gap
+	}
+	return logGap{}
+}
+
+// gapsNow is [runningLog.gapNow] of each log that has one now.
+func (s *stateLog) gapsNow() map[string]logGap {
+	gaps := map[string]logGap{}
+	for _, running := range s.running() {
+		if gap := running.gapNow(); gap.through > 0 {
+			gaps[running.domain.Name()] = gap
+		}
+	}
+	return gaps
+}
+
+// gapOf is the gap that n goes by on running's log: as it is now, or as the ask began
+// where a beat has forgotten it since.
+func (n joinNeed) gapOf(running *runningLog) logGap {
+	began, now := n.gaps[running.domain.Name()], running.gapNow()
+	if now.through >= began.through {
+		return now
+	}
+	return began
 }
 
 // gapAfter is the last of the records l lost right after seq, zero for none: where it
@@ -135,18 +165,7 @@ func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *je
 func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
 	artefact statelog.DomainPosition) logWeighed {
 
-	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	if !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
-		return logWeighed{}
-	}
-	stats, err := l.Stats(ctx)
-	if err != nil {
-		return logWeighed{unread: err}
-	}
-	lost, err := s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	lost, err := s.onlyInRows(ctx, domain, l, artefact)
 	switch {
 	case err != nil:
 		return logWeighed{unread: err}
@@ -155,6 +174,21 @@ func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *j
 			"artefact's, at %d, do not, so adopting it could lose the last copy", lost, artefact.Seq)}
 	}
 	return logWeighed{}
+}
+
+// onlyInRows is what this node's rows applied of l past where artefact stops, and the log lost since; nil for none.
+func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	artefact statelog.DomainPosition) (*statelog.LostRows, error) {
+
+	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+	if err != nil || !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return nil, err
+	}
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
 }
 
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on

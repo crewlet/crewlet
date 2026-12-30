@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -206,8 +207,13 @@ func (f *filesFleet) moves(t *testing.T, e *Engine) *filesMoveDuty {
 	return d
 }
 
-// wants has the settings of the whole fleet say that the files are to be in o, or nothing of that for nil, and is their version then.
 func (f *filesFleet) wants(t *testing.T, o *config.StoreObjects) uint64 {
+	t.Helper()
+	return filesWanted(t.Context(), t, f.records, o)
+}
+
+// filesWanted has the settings of the whole fleet say that the files are to be in o, or nothing of that for nil, and is their version then.
+func filesWanted(ctx context.Context, t *testing.T, fleet coord.FleetSettingsRecords, o *config.StoreObjects) uint64 {
 	t.Helper()
 	settings := map[string]any{}
 	if o != nil {
@@ -217,11 +223,11 @@ func (f *filesFleet) wants(t *testing.T, o *config.StoreObjects) uint64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, _, err := f.records.FleetSettings(t.Context())
+	was, _, err := fleet.FleetSettings(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	is, ok, err := f.records.SetFleetSettings(t.Context(), coord.FleetSettings{Settings: raw, By: "alice", ByKind: iam.ActorHuman,
+	is, ok, err := fleet.SetFleetSettings(ctx, coord.FleetSettings{Settings: raw, By: "alice", ByKind: iam.ActorHuman,
 		At: time.Now().UTC(), Version: was.Version})
 	if err != nil || !ok {
 		t.Fatalf("SetFleetSettings = (%v, %v)", ok, err)
@@ -741,7 +747,7 @@ func TestALookAtTheFilesNeverHangs(t *testing.T) {
 // brought them. Of files that are where they are to be, or that nobody ever wanted elsewhere, a look that fails says nothing.
 //
 // Mutations: leave it to the log; say it of files that are where they are to be, or that nobody wants elsewhere, or as the node stops; count the time anew
-// at each such look; forget which record they went by.
+// at each such look; forget which record they went by, or that what they left behind is to go.
 func TestWhatNobodyCanTellOfTheFilesIsSaid(t *testing.T) {
 	t.Parallel()
 	boot, bucket := testBootstrap(t), bucketNamed("acme")
@@ -806,9 +812,14 @@ func TestWhatNobodyCanTellOfTheFilesIsSaid(t *testing.T) {
 		if later := looks(true); later.Version != is.Version {
 			t.Errorf("of files that nobody wants elsewhere any more it is said that %+v", later)
 		}
+		is.Emptying = &coord.FilesEmptying{Bytes: 5, From: a.FleetTime().DeadlineIn(filesStayBehind)}
+		if _, ok, err := f.records.SetFilesMove(t.Context(), is); err != nil || !ok {
+			t.Fatalf("SetFilesMove = (%v, %v)", ok, err)
+		}
 		of = f.wants(t, &config.StoreObjects{Backend: "tape"})
 		later := looks(true)
-		if later.Of != of || later.Record != is.Record || later.Done || !strings.Contains(later.Waits, "store.objects") {
+		if later.Of != of || later.Record != is.Record || later.Done || !strings.Contains(later.Waits, "store.objects") || later.Emptying == nil ||
+			later.Emptying.Bytes != 5 {
 			t.Errorf("of a store that only a later build knows it is said that %+v", later)
 		}
 	})
@@ -1054,29 +1065,28 @@ func TestAMoveGoesByWhatEveryNodeThatRunsSays(t *testing.T) {
 	})
 }
 
-// aBroker is one whose bucket takes most, is sealed, or isn't told of.
+// aBroker is one whose bucket takes most, or isn't told of.
 type aBroker struct {
 	queue.EventQueue
-	most   uint64
-	sealed bool
-	err    error
+	most uint64
+	err  error
 }
 
 func (b aBroker) FleetStream(_ context.Context, name string) (jetstream.FleetStream, error) {
 	if name != natsobj.Stream {
 		return jetstream.FleetStream{}, errors.New("no stream of the files")
 	}
-	return jetstream.FleetStream{Name: name, MaxBytes: b.most, Sealed: b.sealed}, b.err
+	return jetstream.FleetStream{Name: name, MaxBytes: b.most}, b.err
 }
 
 // THE FILES GO TO THE BROKER ONLY WHERE ITS BUCKET HAS ROOM FOR ALL THAT COMES ALONG, with a fifth of it left as its own alarm wants it, and whoever has
-// to give it more reads how. What nobody can say yet is waited for as well, never taken for room, and so is a bucket that takes nothing any more, or that is
-// gone. Beforehand there may be none yet: then it is the one that this node would make, and it has whatever is given with the files. A provider's has all
+// to give it more reads how. What nobody can say yet is waited for as well, never taken for room, and so is a bucket that is gone. Beforehand there may be none yet: then it is the one that this node would make, and it has whatever is given with the files. A provider's has all
 // that it needs.
 //
 // Mutations: go by their bytes alone; by what the company is owed alone; let them fill it to the brim; take an unread count, or a broker that doesn't
-// answer, for room; hold them to a limit that there is none of; hold a provider's bucket to the broker's; take one that is sealed for one with room; let them
-// go where there is none; have none beforehand keep them; go by what it takes now where it is given more, or less.
+// answer, for room; hold them to a limit that there is none of; hold a provider's bucket to the broker's; let them
+// go where there is none; have none beforehand keep them; go by what it takes now where it is given more, or less, or where it rests: it is given
+// room before a file goes there, and is judged by that then.
 func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 	t.Parallel()
 	if statelog.ObjectsHeadroomAlarmFraction != 0.2 {
@@ -1105,12 +1115,15 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 		"nobody counted them":       {to: onBroker, broker: aBroker{most: 100 * gib}, none: true, says: "isn't known yet"},
 		"no word of the count":      {to: onBroker, broker: aBroker{most: 100 * gib}, silent: true, says: "how much room the files need can't be told"},
 		"no word of the bucket":     {to: onBroker, broker: aBroker{err: errors.New("no such stream")}, says: "how much the broker's bucket may take can't be told"},
-		"it is sealed":              {to: onBroker, broker: aBroker{sealed: true}, says: "takes no file ever again"},
 		"it is gone":                {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: enough, says: "the broker has no bucket"},
 		"there is no bucket yet":    {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: enough},
 		"and it would be too small": {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: short, says: "`crewlet fleet set"},
 		"it is given just enough":   {ahead: true, broker: aBroker{most: 1}, given: enough},
 		"it is given too little":    {ahead: true, broker: aBroker{most: 100 * gib}, given: short, says: "`crewlet fleet set"},
+		"it rests":                  {to: onBroker, broker: aBroker{most: natsobj.AtRest}, none: true},
+		"it rests, and is to fit":   {ahead: true, broker: aBroker{most: natsobj.AtRest}, file: enough},
+		"it rests, and isn't":       {ahead: true, broker: aBroker{most: natsobj.AtRest}, file: short, says: "`crewlet fleet set"},
+		"it rests, given enough":    {ahead: true, broker: aBroker{most: natsobj.AtRest}, given: enough},
 		"to a provider's":           {to: bucketNamed("acme"), broker: aBroker{most: 1}, none: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1138,6 +1151,101 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 				t.Errorf("the files are kept from it by %q (%v), want %q", says, err, tc.says)
 			}
 		})
+	}
+}
+
+// THE FIRST FILE GOES TO THE BROKER ONCE EACH OF ITS SERVERS THAT RUNS WRITES ITS COPY OF THE BUCKET, or else one that refused it the room would go on
+// without, with a copy fewer than anybody knows of: whoever has to see to that reads which one it is, and how. One that is away or still catching up is in
+// nobody's way. Nobody is asked before the files are about to go there, nor once they were there: they go back at once from a store that fails them.
+//
+// Mutations: go by the leader's word; wait for one that is away, or behind; take one that says nothing, or none that can be asked, for one that writes its
+// own; leave out what to do; ask beforehand, or on the way back.
+func TestTheFilesGoToTheBrokerOnceEachServerWritesItsCopy(t *testing.T) {
+	t.Parallel()
+	holds := func(last uint64, stopped bool) map[string]shortcopy.Copy {
+		return map[string]shortcopy.Copy{natsobj.Stream: {Last: last, MaxBytes: 8 * gibibyte, Stopped: stopped, Whole: last == 100}}
+	}
+	const its = " its copy of " + natsobj.Stream + ": restart it with `crewlet fleet restart node-b`"
+	for name, tc := range map[string]struct {
+		says  *shortcopy.Member // what node-b does, nil for nothing
+		away  []string
+		rests bool // the bucket keeps no room yet
+		fails error
+		want  string
+	}{
+		"each writes its own":      {says: &shortcopy.Member{Limit: -1, Copies: holds(100, false)}},
+		"it is given room first":   {says: &shortcopy.Member{Limit: -1}, rests: true},
+		"one is still catching up": {says: &shortcopy.Member{Limit: -1, Copies: holds(10, false)}},
+		"one is away":              {away: []string{"node-b"}},
+		"one hasn't opened it":     {says: &shortcopy.Member{Limit: -1}, want: "node-b hasn't opened" + its},
+		"one hasn't the room for it": {says: &shortcopy.Member{Limit: 6 * gibibyte}, want: "node-b hasn't opened its copy of " + natsobj.Stream +
+			": it may store 6.0 GiB, less than the 8.0 GiB that its streams may take together: " + moreRoom},
+		"one writes it no more": {says: &shortcopy.Member{Limit: -1, Copies: holds(100, true)}, want: "node-b no longer writes" + its},
+		"one says nothing":      {want: "node-b doesn't say what it has of " + natsobj.Stream},
+		"nobody can be asked":   {fails: errStoreDown, want: "the broker's servers don't say what they hold: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, e := serversOf(t, fleetServers, tc.away...)
+			seen := e.backends.broker.(*fakeMember)
+			seen.storesOK = tc.fails
+			for _, node := range []string{"node-a", "node-c"} {
+				seen.stores = append(seen.stores, shortcopy.Member{Node: node, Limit: -1, Copies: holds(100, false)})
+			}
+			if tc.says != nil {
+				tc.says.Node = "node-b"
+				seen.stores = append(seen.stores, *tc.says)
+			}
+			broker := streamsOf(t, map[string]uint64{natsobj.Stream: 0})
+			broker.has(natsobj.Stream, 3)
+			broker.streams[natsobj.Stream].MaxBytes = uint64(8 * gibibyte)
+			if tc.rests {
+				broker.streams[natsobj.Stream].MaxBytes = natsobj.AtRest
+			}
+			broker.EventQueue = e.backends.Queue // By which the others are asked.
+			e.backends.Queue, e.boot = bucketServed{broker}, &config.Bootstrap{}
+			if err := e.backends.Fleet.RecordStorageCount(t.Context(), coord.StorageCount{Node: "node-a", Files: 1, Bytes: 1, CountedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			for _, anew := range []bool{true, false} {
+				want := tc.want
+				if !anew {
+					want = "" // The others go on taking files without it.
+				}
+				says, err := e.filesHindered(t.Context(), nil, toldEntry(t, onBroker), anew)
+				if err != nil || (says == "") != (want == "") || !strings.HasPrefix(says, want) {
+					t.Errorf("where none went there yet: %t: the files are kept from it by %q (%v), want %q", anew, says, err, want)
+				}
+			}
+			if says := e.brokerLacks(t.Context(), 0, true); says != "" {
+				t.Errorf("beforehand they are by %q already", says)
+			}
+		})
+	}
+}
+
+// FILES THAT ARE WHERE THEY ARE TO BE STAY SAID TO BE THERE while a node has yet to hear of what else the record says since, as with each step of what they
+// left behind. Under other settings, or before they came, somebody waits for that node, and for one that can't use the store they do whenever it is.
+//
+// Mutations: have them wait for a node that only hasn't heard; take them for there under any settings, before they came, or whatever they wait for.
+func TestFilesThatAreThereDontWaitForANodeToHearOfMore(t *testing.T) {
+	t.Parallel()
+	d := &filesMoveDuty{node: "node-a", now: func() time.Time { return time.Date(2030, 1, 7, 12, 0, 0, 0, time.UTC) }}
+	const waits = "node-b hasn't said yet whether it can use it"
+	for name, tc := range map[string]struct {
+		was     coord.FilesMove
+		unheard bool
+		there   bool
+	}{
+		"they were there":           {was: coord.FilesMove{Of: 3, Done: true}, unheard: true, there: true},
+		"under other settings":      {was: coord.FilesMove{Of: 2, Done: true}, unheard: true},
+		"they were still to come":   {was: coord.FilesMove{Of: 3}, unheard: true},
+		"it says that it can't yet": {was: coord.FilesMove{Of: 3, Done: true}},
+	} {
+		is := d.stands(3, tc.was, move.Progress{Step: move.Step{Waits: waits, Unheard: tc.unheard}})
+		if is.Done != tc.there || (is.Waits == "") != tc.there || is.Since.IsZero() != tc.there {
+			t.Errorf("%s: done %t, waiting for %q since %v; want them there: %t", name, is.Done, is.Waits, is.Since, tc.there)
+		}
 	}
 }
 
@@ -1187,6 +1295,50 @@ func TestWhatThisNodeCantReadIsSaidOfTheFiles(t *testing.T) {
 		if _, whole, err = rows.Named(t.Context(), nil, false); err != nil || !whole {
 			t.Errorf("%s: as this node holds them: %v, %v", name, whole, err)
 		}
+	}
+}
+
+// WHAT THE FILES LEFT BEHIND IS RAISED PAST ITS TIME, with what keeps it, and only once they are all where they are to be: while they are on their
+// way it waits for them. Nobody hears of what goes by itself: an upload that began there right before that time, the hour until the next look, and
+// that look, though its time is long past, as where the fleet didn't run or the files went on elsewhere.
+//
+// Mutations: raise it while files are on their way; go by when it was seen, or by any other time than its own; leave out why; raise it within a day,
+// while it is looked at, or while it is taken away.
+func TestWhatTheFilesLeftBehindIsRaisedPastItsTime(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	left := func(ago time.Duration, done bool) *filesRaised {
+		return &filesRaised{wish: toldEntry(t, bucketNamed("acme")), is: coord.FilesMove{Done: done, Since: now.Add(-100 * time.Hour),
+			Emptying: &coord.FilesEmptying{Bytes: 7, From: deadlineAt(now.Add(-ago)), Waits: "something is still being put there"}}}
+	}
+	looked, goes := left(30*time.Hour, true), left(30*time.Hour, true)
+	looked.looks, goes.is.Emptying.Waits = true, ""
+	for name, tc := range map[string]struct {
+		moving *filesRaised
+		past   time.Duration
+		bytes  int64
+		waits  string
+	}{
+		"another node moves them":  {},
+		"nothing is left":          {moving: &filesRaised{is: coord.FilesMove{Done: true}}},
+		"its time is past":         {left(30*time.Hour, true), 30 * time.Hour, 7, "something is still being put there"},
+		"its time is still to be":  {left(-time.Hour, true), 0, 7, "something is still being put there"},
+		"files are on their way":   {moving: left(30*time.Hour, false)},
+		"somebody looks at it":     {moving: looked},
+		"it is being taken away":   {moving: goes},
+		"the files come no nearer": {moving: &filesRaised{is: coord.FilesMove{Waits: "node-c is away"}}},
+	} {
+		var r fleetSettingsRaises
+		r.files(tc.moving)
+		var out statelog.Reading
+		r.read(&config.Bootstrap{}, nil, now, fixedAt(now), &out)
+		if out.FilesLeftFor != tc.past || out.FilesLeftBytes != tc.bytes || out.FilesLeftWaits != tc.waits {
+			t.Errorf("%s: it raises %s, %d bytes, %q, want %s, %d, %q", name, out.FilesLeftFor, out.FilesLeftBytes, out.FilesLeftWaits, tc.past,
+				tc.bytes, tc.waits)
+		}
+	}
+	if itself := collect.PendingGrace + move.LookAgain; statelog.FilesLeftAlarmAfter <= itself {
+		t.Errorf("it is raised after %s, and an upload that never ended keeps it for %s", statelog.FilesLeftAlarmAfter, itself)
 	}
 }
 
@@ -1243,7 +1395,7 @@ func TestWhatIsRaisedOfWhereTheFilesAre(t *testing.T) {
 			r.files(tc.moving)
 			var out statelog.Reading
 			in := toldEntry(t, *cmp.Or(tc.in, &onBroker))
-			r.read(&config.Bootstrap{Store: config.Store{Objects: tc.own}}, &in, now, &out)
+			r.read(&config.Bootstrap{Store: config.Store{Objects: tc.own}}, &in, now, fixedAt(now), &out)
 			if !slices.Equal(out.FleetSettingsWaiting, tc.waits) || !slices.Equal(out.FleetSettingsNotSet, tc.notSet) {
 				t.Errorf("it raises %+v and %+v, want %+v and %+v", out.FleetSettingsWaiting, out.FleetSettingsNotSet, tc.waits, tc.notSet)
 			}

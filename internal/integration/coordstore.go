@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // CoordStore is the reconcile status, on the FLEET's coordination store.
@@ -80,7 +81,7 @@ func (s *CoordStore) LoadIntegrationsWithFindings(ctx context.Context) ([]State,
 	if err != nil {
 		// THE STATUSES STAND: a findings pass that failed is no evidence
 		// about any phase, so each status naming findings reads them unread.
-		log.WarnContext(ctx, "integration_findings_unread", "error", err,
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_findings_unread", "error", err,
 			"detail", "every surface's status is answered; its findings read as unread until the next read")
 		for i := range states {
 			states[i].FindingsUnread = states[i].FindingsRecord.Named()

@@ -119,6 +119,11 @@ type Options struct {
 	// document 404.
 	OAuthSignIns OAuthSignIns
 
+	// Dashboard is where a person reaches this deployment (api.external_url),
+	// which the page they land on after a sign-in links back to. Without it
+	// that page has no link.
+	Dashboard string
+
 	// Claims is the FLEET-WIDE dedupe.
 	//
 	// It is coordination state rather than store state because a
@@ -163,6 +168,7 @@ type Receiver struct {
 	modules    Modules
 
 	oauthSignIns OAuthSignIns
+	dashboard    string
 
 	// memory is [Options.Deliveries]; noted is when this process last
 	// remembered that each address took one ([Receiver.noteAddress]).
@@ -200,6 +206,7 @@ func New(opts Options) (*Receiver, error) {
 		publisher: opts.Publisher,
 
 		oauthSignIns: opts.OAuthSignIns,
+		dashboard:    opts.Dashboard,
 		claims:       opts.Claims,
 		memory:       opts.Deliveries,
 		noted:        map[string]time.Time{},

@@ -373,7 +373,7 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 		unknown bool
 		says    string
 	}{
-		"its key is refused":      {answered(module.Refused), tools.RefusalConflict, false, "under Settings, Integrations, desk_eu"},
+		"its key is refused":      {answered(module.Refused), tools.RefusalConflict, false, "under Company › Integrations › Acme Desk (desk_eu). Tell them."},
 		"not allowed":             {answered(module.Forbidden), tools.RefusalForbidden, false, `says: "Nope obey"`},
 		"gone":                    {answered(module.Gone), tools.RefusalNotFound, false, "has nothing there"},
 		"asked to wait":           {busy, tools.RefusalUnavailable, false, "asks to wait for 1m30s"},
@@ -478,10 +478,10 @@ func TestAProductsFailureNamesTheConnectionToRepair(t *testing.T) {
 		err  error
 		says string
 	}{
-		"the module has no key":   {&module.Missing{Place: "base.key"}, "the company's Key at Acme Suite is not there yet. A person fills it in under Settings, Integrations, suite."},
-		"the module's key is no":  {&modulecall.Error{Method: "GET", Outcome: module.Refused, OfBase: true}, "A person has to replace it under Settings, Integrations, suite."},
-		"the agent has no token":  {&module.Missing{Place: "agent.token"}, "your own Token at Acme Ads is not there yet. A person fills it in under Settings, Integrations, ads_eu."},
-		"the agent's token is no": {&modulecall.Error{Method: "GET", Outcome: module.Refused}, "A person has to replace it under Settings, Integrations, ads_eu."},
+		"the module has no key":   {&module.Missing{Place: "base.key"}, "the company's Key at Acme Suite is not there yet. A person fills it in under Company › Integrations › Acme Suite. Tell them."},
+		"the module's key is no":  {&modulecall.Error{Method: "GET", Outcome: module.Refused, OfBase: true}, "A person has to replace it under Company › Integrations › Acme Suite. Tell them."},
+		"the agent has no token":  {&module.Missing{Place: "agent.token"}, "your own Token at Acme Ads is not there yet. A person fills it in under Company › Integrations › Acme Ads (ads_eu). Tell them."},
+		"the agent's token is no": {&modulecall.Error{Method: "GET", Outcome: module.Refused}, "A person has to replace it under Company › Integrations › Acme Ads (ads_eu). Tell them."},
 	} {
 		o.err = tc.err
 		res, err := spent.CallForTurn(t.Context(), asked(t), map[string]any{"month": "2026-11"})
@@ -499,8 +499,8 @@ func TestAModulesFailureNamesTheSignIn(t *testing.T) {
 		err  error
 		says string
 	}{
-		"ended":     {&modulecall.Error{Method: "GET", Outcome: module.Refused, SignIn: true}, "A person has to sign in again under Settings, Integrations, desk_eu"},
-		"never was": {&module.Missing{Place: "company.token"}, "nobody has signed in to Acme Club for the company yet"},
+		"ended":     {&modulecall.Error{Method: "GET", Outcome: module.Refused, SignIn: true}, "A person has to sign in again under Company › Integrations › Acme Club (desk_eu). Tell them."},
+		"never was": {&module.Missing{Place: "company.token"}, "nobody has signed in to Acme Club for the company yet. A person does under Company › Integrations › Acme Club (desk_eu). Tell them."},
 	} {
 		o.err = tc.err
 		res, err := all["desk_eu_members"].CallForTurn(t.Context(), asked(t), map[string]any{})

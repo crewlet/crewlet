@@ -186,29 +186,12 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return *refusal, nil
 	}
 	outcome, err := t.deps.Desk.RecordAsk(ctx, runID, launch, ask)
-	onCall := ""
-	if err == nil && outcome == sandbox.AskAlreadyAsked {
-		onCall = t.parkedOnCall(ctx, runID, launch)
-	}
 	switch {
 	case err != nil:
 		return nodeFailure(ctx, AskAndWaitTool, err, AskAndWaitTool+" could not record "+
 			"your question", "Nothing was asked: call it again."), nil
-	case onCall != "":
-		// PARKED ON ITS OWN CALLS, which it never asked about: said as that.
-		return refused(tools.RefusalNotRunning, onCall+" still running, so this run is parked on it and "+
-			"asks nothing now. END YOUR TURN NOW: you will be resumed with its result, and can ask then if "+
-			"you still need to."), nil
-	case outcome == sandbox.AskAlreadyAsked && t.answeredHeld(ctx, runID, launch):
-		return refused(tools.RefusalNotRunning, "A person answered the question you asked in this run, "+
-			"and their answer is your next prompt. END YOUR TURN NOW: read their answer, and ask again "+
-			"then if you still need to."), nil
 	case outcome == sandbox.AskAlreadyAsked:
-		// NOT RUNNING, not a conflict: a conflict clears on a retry, and this
-		// never does, since the job stays parked on the question it asked.
-		return refused(tools.RefusalNotRunning, "You already asked a question in this run, "+
-			"and it stands: one answer resumes the run, so it asks one question at a "+
-			"time. End your turn now; ask the next question once you have the answer."), nil
+		return t.alreadyAsked(ctx, runID, launch), nil
 	case outcome != sandbox.AskRecorded:
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so "+
 			"nothing can wait on a question here. End your turn."), nil
@@ -228,23 +211,46 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"continued does a fresh run start from your branch with your question and their answer."}, nil
 }
 
-// answeredHeld reports whether job launch of run runID asked while held and
-// was answered, the answer not yet said to it (ADR-0213); a row it cannot
-// read is no such job, and the refusal is the usual one.
-func (t *AskAndWait) answeredHeld(ctx context.Context, runID, launch string) bool {
+// alreadyAsked refuses job launch of run runID a second question, saying what the row
+// holds instead; a row it cannot read says the least, that one stands.
+//
+// NOT RUNNING, not a conflict: a conflict clears on a retry, and this never does while
+// what the row holds stands.
+func (t *AskAndWait) alreadyAsked(ctx context.Context, runID, launch string) tools.Result {
 	run, found, err := t.deps.Desk.Get(ctx, runID)
-	return err == nil && found && run.LaunchID == launch && run.JobHold().Answered
+	if err != nil || !found || !run.AskedBy(launch) {
+		run = sandbox.PendingRun{}
+	}
+	switch {
+	case run.WaitsOnOwnCalls():
+		// PARKED ON ITS OWN CALLS, which it never asked about: said as that.
+		return refused(tools.RefusalNotRunning, callsParked(run)+" still running, so this run is parked on it "+
+			"and asks nothing now. END YOUR TURN NOW: you will be resumed with its result, and can ask then if "+
+			"you still need to.")
+	case run.JobHold().Answered:
+		// ANSWERED WHILE HELD, the answer not yet said to it (ADR-0213).
+		return refused(tools.RefusalNotRunning, answerComes+". END YOUR TURN NOW: read it, and ask again then if "+
+			"you still need to.")
+	}
+	return refused(tools.RefusalNotRunning, "You already asked a question in this run, and it stands: one answer "+
+		"resumes the run, so it asks one question at a time. End your turn now; ask the next question once you "+
+		"have the answer."+withdrawOffer(ctx, run, launch))
 }
 
-// parkedOnCall names the calls job of run runID is parked on alone
-// (internal/sandbox's CallWait), "Your call to X is" ([callsParked]), "" where
-// it asked anything else or its row cannot be read.
-func (t *AskAndWait) parkedOnCall(ctx context.Context, runID, job string) string {
-	run, found, err := t.deps.Desk.Get(ctx, runID)
-	if err != nil || !found || !run.AskedBy(job) || !run.WaitsOnOwnCalls() {
+// answerComes says of a question closed while its run worked that the run's next prompt
+// says how. BY ANSWER OR WITHDRAWAL, both named: the row holds who closed it only sealed
+// ([sandbox.RecordedAnswer]).
+const answerComes = "The question you asked in this run was answered, or withdrawn, and your next prompt says which"
+
+// withdrawOffer says how job launch of run lets go of the question it holds, which a
+// person has: "" for a question no person has yet, which nothing withdraws, and for a
+// caller not offered [WithdrawAskTool].
+func withdrawOffer(ctx context.Context, run sandbox.PendingRun, launch string) string {
+	if !run.AwaitsHeldAnswer(launch) {
 		return ""
 	}
-	return callsParked(run)
+	return ifOffers(ctx, WithdrawAskTool, " If you no longer need it, withdraw it with `"+WithdrawAskTool+
+		"` (`run`: `"+run.TurnID+"`).")
 }
 
 // callsParked names the calls run's job parked on, as the subject of a
@@ -364,9 +370,8 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 				// THE TURN A HELD ANSWER GAVE (ADR-0213): the agent acts on the
 				// answer, and the question it answered waits on nobody.
 			case found && run.AskedBy(launch) && run.JobHold().Answered:
-				return refused(tools.RefusalNotRunning, "A person answered the question you asked in this "+
-					"run, and their answer is your next prompt, so this run takes no submission yet. END YOUR "+
-					"TURN NOW: you submit your work once you have read their answer and finished it."), nil
+				return refused(tools.RefusalNotRunning, answerComes+", so this run takes no submission yet. "+
+					"END YOUR TURN NOW: you submit your work once you have read it and finished."), nil
 			case found && run.AskedBy(launch) && run.HeldCall != nil:
 				// A CALL HELD FOR APPROVAL parks the job as its own question
 				// does (ADR-0077), and is said as the call it is.
@@ -395,12 +400,12 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 					"other mail for you, arrives as your next prompt, and you submit your work once you "+
 					"have finished it."), nil
 			case found && run.AskedBy(launch) && run.AwaitsHeldAnswer(launch):
-				// PUT WHILE THE RUN HOLDS (ADR-0213): not parked yet, and the
-				// answer still comes before the work is done.
-				return refused(tools.RefusalNotRunning, "You asked a person a question in this run, and it "+
-					"is with them while the work you kept the run open for goes on, so it takes no submission "+
-					"yet. END YOUR TURN NOW: their answer arrives as your next prompt, and you submit your "+
-					"work once you have finished it."), nil
+				// WITH THEM WHILE THE RUN WORKS (ADR-0213), held open or carried on in
+				// a meet: not parked, and the answer still comes before the work is done.
+				return refused(tools.RefusalNotRunning, "The question you asked a person still waits for "+
+					"their answer, so this run takes no submission yet. END YOUR TURN NOW: the answer arrives as "+
+					"your next prompt, and you submit your work once you have finished it."+
+					withdrawOffer(ctx, run, launch)), nil
 			case found && run.AskedBy(launch):
 				return refused(tools.RefusalNotRunning, "You asked a person a question in "+
 					"this run, so it is parked on their answer and takes no submission. "+

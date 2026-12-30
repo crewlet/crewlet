@@ -63,8 +63,8 @@ type RunAround struct {
 	Title string `untrusted:"fence"`
 	Label provenance.Label
 
-	// TakesMessages says its harness reads a message between its steps now,
-	// so a meet's message reaches it.
+	// TakesMessages says a meet's message reaches it now: its harness reads one
+	// between its steps, or the message carries it on from what it waits for.
 	TakesMessages bool
 }
 

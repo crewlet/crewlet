@@ -42,7 +42,6 @@
 | `objstore/memobj`, `objstore/objstoretest` | The in-memory object-store backend for tests, and the one conformance suite every backend, the twin included, runs. |
 | `objstore/heldtest` | For tests: the most a load holds in a node's heap, measured in a child of the test binary, and the served load every backend's figure is held to. |
 | `objstore/collect` | The object store's one fleet duty (`object-collector`): an hourly lock-free collection of unreferenced objects and a daily audit that counts the objects the store has lost |
-| `objstore/migrate` | Copies every object the estate names (Required and Derived, never Retired) from the fleet's object store into another backend, verified, for `crewlet objects migrate --to s3`; resumable, moves no record. |
 | `objstore/move` | Takes a company's files to another object store while its nodes work: what comes next of that, and what copies all that some stores list into another, held to their rows. |
 | `objstore/whereabouts` | Where a company's files are as one node goes by it: it follows the fleet's record, holds each store that this names open, and has each put and each read ask whether the record still stands. |
 | `objstore/references` | The one list of replicated tables whose rows name object-store objects, read by the collector, audit, backup and store move, and held against the schema both ways by a gate |
@@ -160,6 +159,8 @@
 | `boxhome` | Whose a record in a harness's directory out of the box's home is, by the directory it names, for the engine and the note helper alike. |
 | `copilottrust` | The folders Copilot's `config.json` trusts at a start, for the engine and the note helper alike. |
 | `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
+| `claudesettings` | The one reading of what settings of Claude Code's take from a run Crewlet starts, or decide in the launch's place, for the engine and the note helper alike. |
+| `jsonobject` | Changes one member of a JSON object another program owns, every other member keeping its bytes and place, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
@@ -196,16 +197,18 @@
 | `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record of apps that gave up (ADR-0193) |
 | `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook the engine registers and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
-| `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
+| `keyring` | How whatever seals or signs under the fleet's keys reads them: at each use, since they may be renewed while a node runs. A leaf. |
+| `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that links only `keyring`, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
 | `signedask/signedasktest` | TEST-ONLY: a signed channel's meter, counting the ids its guards hold as the engine's gauge does. |
 | `api/mcpbridge` | Serves a detached box run's tool surface (a seat's executor) to its harness over MCP on HTTP, dispatching through `tools.Surface`, fleet-addressed and relayed to the seat holder. |
+| `mcphttp` | An MCP server reached over HTTP as a harness's stdio server: hands messages on as they are, and says why a server was not reached. |
 | `mcprelay` | `crewlet mcp-relay <socket>`: the stdio MCP server a harness starts for a seat's tool session, copying stdin to the engine's per-run unix socket and back; reads only its argv |
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
 | `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. |
-| `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
+| `nodestart` | What one start of a node leaves for the next, in files beside its store (its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
 | `selfprofile` | What this process is busy with and waits for, watched for a moment, by places in the code. |
 | `stacks` | The stacks of a process's goroutines, read from the text that Go prints them as. |

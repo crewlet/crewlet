@@ -70,6 +70,27 @@ type AgentState struct {
 	TurnsOn *connection.TurnsOn `json:"turns_on,omitempty"`
 }
 
+// keysOf gives each address of reqs, the company's form of c, the agents whose own keys go
+// there: c's, and those of the products that rest on it.
+func (s *Service) keysOf(company *config.Company, roster *org.Organization, c *connection.Connection, reqs []setup.Requirement) {
+	for i := range reqs {
+		if reqs[i].Kind != setup.KindURL {
+			continue
+		}
+		holders := c.KeysAt(c, reqs[i].Field, s.resolve)
+		for _, name := range company.RestOn(c.Name) {
+			if product, err := connection.Of(company, name); err == nil {
+				holders = append(holders, product.KeysAt(c, reqs[i].Field, s.resolve)...)
+			}
+		}
+		for role := range roster.AllRoles() {
+			if role.IsAgent() && slices.Contains(holders, role.Handle()) {
+				reqs[i].KeysOf = append(reqs[i].KeysOf, role.Name)
+			}
+		}
+	}
+}
+
 // moduleSeats is every agent's own part of a connection, one that is off among
 // them: its form is what turns it on. A module that has nothing for each agent
 // has none.
@@ -174,8 +195,9 @@ func refuseUnready(w http.ResponseWriter, err error) bool {
 }
 
 // setAside keeps what an agent of a module's signs in with until its vendor has ended it,
-// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SAVED: a save that
-// fails after it leaves the agent with what it had, and nothing ends that.
+// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SEALED
+// ([setup.Submission.Before]): a save that fails after it leaves the agent with what it
+// had, and nothing ends that.
 func (s *Service) setAside(r *http.Request, state ToolState, seat string, values map[string]string) error {
 	if state.Module == nil || seat == "" {
 		return nil
@@ -185,14 +207,23 @@ func (s *Service) setAside(r *http.Request, state ToolState, seat string, values
 		pasted[field] = strings.TrimSpace(value)
 	}
 	name, value, err := state.Module.of.SetAside(seat, pasted, s.resolve)
-	if err != nil || name == "" {
-		return err
+	if err != nil {
+		return &keepError{err}
+	}
+	if name == "" {
+		return nil
 	}
 	if err := s.secrets.Set(r.Context(), name, value, authorOf(attributionOf(r)), secrets.SourceSetup, s.now()); err != nil {
-		return fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)
+		return &keepError{fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)}
 	}
 	return nil
 }
+
+// keepError is why what an agent signs in with could not be set aside, so that nothing took
+// its place.
+type keepError struct{ error }
+
+func (e *keepError) Unwrap() error { return e.error }
 
 // inWords is a verdict as one text, for an answer that holds no more.
 func inWords(v setup.Verdict) string {
@@ -219,16 +250,22 @@ func linkOf(v setup.Verdict) string {
 }
 
 // left is what a teardown would have deleted with the connection, by name: what
-// the engine kept for it, and all that is its agents'.
-func (s ToolState) left() []string {
+// the engine kept for it, and all that is its agents'. named is the secrets among
+// them, which work at the app until somebody revokes them there. The rest is in
+// plain: what a check found, an ID say, which nobody needs to clean up by.
+func (s ToolState) left() (named, plain []string) {
 	if s.Module == nil {
-		return nil
+		return nil, nil
 	}
-	var out []string
 	add := func(kept []connection.Kept) {
 		for _, k := range kept {
-			if k.Present {
-				out = append(out, k.SecretName)
+			switch {
+			case !k.Present:
+			// ONLY A VALUE THAT IS NEITHER SECRET NOR MADE IS ANSWERED ([connection.Kept]).
+			case k.Value != "":
+				plain = append(plain, k.SecretName)
+			default:
+				named = append(named, k.SecretName)
 			}
 		}
 	}
@@ -237,11 +274,11 @@ func (s ToolState) left() []string {
 		add(seat.Module.Kept)
 		for _, r := range seat.Requirements {
 			if r.SealedOnly && r.Present {
-				out = append(out, r.SecretName)
+				named = append(named, r.SecretName)
 			}
 		}
 	}
-	return out
+	return named, plain
 }
 
 // installed is the module the state is of a connection to, "" for a surface this

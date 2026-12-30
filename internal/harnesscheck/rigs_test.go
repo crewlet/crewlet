@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -92,11 +93,17 @@ type rig struct {
 	// where the home keeps a person's, "" for a harness given them another way.
 	homeSkills string
 	// ownFiles is what a run writes for itself in its harness's own folder, by path below the
-	// home, holding [ownWord], [ownAgent], [ownSkill] and [linkedSkill], for a harness whose
-	// folder is the seat's ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an
-	// installer leaves as a link, and where it leads, below the home both.
+	// home, holding [ownWord], [ownAgent], [ownSkill], [linkedSkill] and [ownHookWord], for a
+	// harness whose folder is the seat's ([fact.bringsWhatItWrote]); ownLinks each directory of
+	// theirs an installer leaves as a link, and where it leads, below the home both; ownFault the
+	// setting among them for which the harness would read none of its file.
 	ownFiles map[string]string
 	ownLinks map[string]string
+	ownFault executorkeep.LeftOut
+	// ownAdds is each command of the harness's by which a run adds to a file the harness keeps
+	// more in, by that file's path below the home, and the one entry of it that is then the run's:
+	// of an MCP server, [ownServer], whose start leaves a file of its name in its box's home.
+	ownAdds map[string]ownAdd
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -218,8 +225,12 @@ var rigs = map[string]rig{
 		ownFiles: map[string]string{".claude/CLAUDE.md": ownRule + "\n",
 			".claude/agents/" + ownAgent + ".md":          "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it.\n",
 			".claude/skills/" + ownSkill + "/SKILL.md":    "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
-			".claude/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n"},
+			".claude/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`},
 		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
+		ownAdds: map[string]ownAdd{".claude.json": {entry: "mcpServers." + ownServer,
+			command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`}},
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",

@@ -210,6 +210,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       revision: "rev-7",
       unconnected: false,
       disconnecting: false,
+      options_pending: false,
       syncing: false,
       options,
       seats,
@@ -231,7 +232,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
     expect(snapshot.more).toBe(180 - 40);
     const page: FramePage = {
       screen: "integration",
-      title: "Settings › Integrations › Acme Cloud",
+      title: "Company › Integrations › Acme Cloud",
       path: ["company", "integrations", "cloud"],
       params: {},
       query: {},

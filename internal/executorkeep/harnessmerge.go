@@ -24,8 +24,9 @@ type Entry struct {
 // runner's formats are registered in [BuiltinFormats] beside [WholeFile].
 //
 // Split answers a file's entries in file order, each key once and of
-// [ValidEntryKey]'s alphabet, so that Join(Split(c)) is c; what of a file no
-// entry holds is an entry of its own (a header, a frame).
+// [ValidEntryKey]'s alphabet, so that Join(Split(c)) is c, or says what c does
+// where the format has a layout of its own ([ClaudeSettings]); what of a file
+// no entry holds is an entry of its own (a header, a frame).
 type Format interface {
 	Name() string
 	Split(content string) ([]Entry, error)
@@ -88,11 +89,43 @@ type LastLineOpen interface {
 	LastLineMayBeOpen()
 }
 
+// AnyOrder is a format whose harness may write an entry again with its parts in another
+// order, which changes nothing of it: AnyOrder is an entry's text in the one order two of
+// them are compared in ([entryDigest]).
+type AnyOrder interface {
+	Format
+	AnyOrder(text string) string
+}
+
+// EntryNamer is a format whose keys say more than the name a person knows an entry by.
+type EntryNamer interface {
+	Format
+	EntryName(key string) string
+}
+
+// EntryName is what a person knows the entry of f's of key by: its key, less what tells it from
+// others of its name.
+func EntryName(f Format, key string) string {
+	if n, ok := f.(EntryNamer); ok {
+		return n.EntryName(key)
+	}
+	return key
+}
+
+// entryDigest is the digest an entry of f's is compared by: its text's, whatever order its
+// parts stand in where f says that changes nothing.
+func entryDigest(f Format, text string) string {
+	if o, ok := f.(AnyOrder); ok {
+		text = o.AnyOrder(text)
+	}
+	return FileDigest(text)
+}
+
 // sameText reports whether text is an entry digest is of in f. EITHER SPELLING
 // MATCHES, not a digest of one: a base states each entry's digest as its launch
 // read it, the newline included.
 func sameText(f Format, text, digest string) bool {
-	if FileDigest(text) == digest {
+	if entryDigest(f, text) == digest {
 		return true
 	}
 	if _, open := f.(LastLineOpen); !open {
@@ -133,6 +166,7 @@ func (wholeFile) Join(entries []Entry) string {
 // memory table names which file of which runner is in which).
 func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
+		ClaudeServers.Name(): ClaudeServers, ClaudeSettings.Name(): ClaudeSettings,
 		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
 		MuseMemoryIndex.Name(): MuseMemoryIndex,
 		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta}
@@ -181,9 +215,9 @@ type FileBase struct {
 	Executable bool          `json:"executable,omitempty"`
 }
 
-// EntryDigest is one entry of a [FileBase]: its key and its text's digest,
-// and the text itself where its format reads it ([BaseValuer]), at most
-// [BaseValueMaxBytes].
+// EntryDigest is one entry of a [FileBase]: its key and its text's digest
+// ([entryDigest]), and the text itself where its format reads it ([BaseValuer]),
+// at most [BaseValueMaxBytes].
 type EntryDigest struct {
 	Key    string `json:"key" untrusted:"name"`
 	Digest string `json:"digest"`
@@ -207,7 +241,7 @@ func BaseOf(f Format, content string) FileBase {
 	}
 	b.Entries = make([]EntryDigest, 0, len(entries))
 	for _, e := range entries {
-		d := EntryDigest{Key: e.Key, Digest: FileDigest(e.Text)}
+		d := EntryDigest{Key: e.Key, Digest: entryDigest(f, e.Text)}
 		if keep[e.Key] && len(e.Text) <= BaseValueMaxBytes {
 			d.Text = e.Text
 		}
@@ -361,7 +395,7 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	}
 	m := finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
-		return wrote[e.Key] && (!ok || !sameText(f, e.Text, FileDigest(prior)))
+		return wrote[e.Key] && (!ok || !sameText(f, e.Text, entryDigest(f, prior)))
 	})
 	m.Overtaken = len(overtook) > 0
 	for key := range overtook {

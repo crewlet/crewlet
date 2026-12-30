@@ -186,8 +186,10 @@ export function AppPane({
   const holds = (form: IntegrationForm) =>
     tool.blocked ?? (form === "settings" ? (model.managed ?? undefined) : undefined);
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
-  const open: IntegrationForm | null =
-    askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
+  // NOWHERE TO SIGN IN, nothing to open for it: an address typed or kept from before.
+  const signsIn = tool.sections.some((s) => s.tool.requirements.some((r) => r.kind === "consent"));
+  const opens = askedForm && !holds(askedForm) && (askedForm !== "signin" || signsIn);
+  const open: IntegrationForm | null = opens ? askedForm : defaultForm ? "settings" : null;
   const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
@@ -383,6 +385,7 @@ export function AppPane({
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
       rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
       atSignIn={open === "signin"}
+      signInOnly={open === "signin" && model.managed !== null}
       onClose={closeForm}
       onDone={afterWrite}
     />

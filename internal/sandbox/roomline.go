@@ -311,9 +311,10 @@ func (c *Coordinator) LetRoomGo(turn string) bool {
 }
 
 // HasRoom reports whether a turn of handle's seat whose run needs needs would be given
-// room now, for a caller that asks before it decides. Nothing is taken. An error is a
-// place that did not say what it has.
-func (c *Coordinator) HasRoom(ctx context.Context, handle string, needs RunRoom) (bool, error) {
+// room now, for a caller that asks before it decides: turn, "" for one not named yet, whose
+// slot a meet's claim may hold already. Nothing is taken. An error is a place that did not
+// say what it has.
+func (c *Coordinator) HasRoom(ctx context.Context, handle, turn string, needs RunRoom) (bool, error) {
 	if needs == (RunRoom{}) || !needs.Pod && !c.boxBudget.keeps() {
 		return true, nil
 	}
@@ -323,7 +324,7 @@ func (c *Coordinator) HasRoom(ctx context.Context, handle string, needs RunRoom)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ask, first := j.ask(roomTurn{handle: handle, needs: needs, since: j.now})
+	ask, first := j.ask(roomTurn{handle: handle, turn: turn, needs: needs, since: j.now})
 	return first && j.fits(ask), nil
 }
 

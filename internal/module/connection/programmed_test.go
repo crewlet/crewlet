@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -296,7 +297,7 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
 		Runner: runner, Sender: sender, Stored: stored, Addresses: w.addresses,
-		Agents: func() ([]string, bool, error) { return nil, true, nil }})
+		Agents: func() ([]string, bool, error) { return of.Able(w.known(c), w.sealed.Held) }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -304,6 +305,20 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 		Vendor: vendor, Ledger: w.ledger, Sink: w.sealed, Pass: "test", By: "test", Fleet: fleettime.New(nil, nil),
 		Open: seataccess.OpenInput{Config: c, Sink: w.sealed,
 			Reads: connection.Reads{Connection: of.Name, Sender: sender, Asker: asker, Read: w.sealed.Held}},
+	}
+}
+
+// known is who each agent of the company is there, by the ledger, as the engine has it.
+func (w *works) known(c *config.Company) func() ([]deliver.Agent, bool) {
+	return func() ([]deliver.Agent, bool) {
+		var out []deliver.Agent
+		for _, r := range c.Roles {
+			rec, _ := w.ledger.Record("desk", r.Handle)
+			ids, name, _ := connection.Account(rec)
+			on, lost := connection.On(rec, "desk")
+			out = append(out, deliver.Agent{Handle: r.Handle, IDs: ids, Name: name, On: on, Lost: lost})
+		}
+		return out, true
 	}
 }
 
@@ -1226,6 +1241,112 @@ func TestATypedEntryIsHeldToAPatternTheBrowserReads(t *testing.T) {
 		if err != nil || got.ScopeTyped != c.typed || got.ScopeFormat != c.format {
 			t.Errorf("%s: the page is given %q, in words %q (%v), want %q and %q", name, got.ScopeTyped, got.ScopeFormat, err, c.typed, c.format)
 		}
+	}
+}
+
+// THE FIRST AGENT DOESN'T WAIT FOR ITSELF at such a vendor: the sync that finds out who it is
+// asks first what it can be given. From then on the program looks as that agent.
+func TestTheFirstAgentIsTurnedOnBeforeAnybodyCanLook(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	var as []string
+	w.program["options"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ask.OptionsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		for _, a := range asked.Agents {
+			as = append(as, a.Handle)
+		}
+		return w.options, nil
+	}
+	if found := w.sync(robotAda); len(found) != 0 || len(as) != 0 {
+		t.Errorf("the first agent's sync tells %+v, and the program looked as %q", found, as)
+	}
+	w.did("ada", "ok", "ada create 1/2", "ada create 2/2")
+	if got := w.robots[0].Grants; len(got) != 1 || got[0].Permission != "dns.write" {
+		t.Errorf("the first agent was given %+v, where nobody can say yet what there is to give", got)
+	}
+
+	w.sync(robotAda, robotBob)
+	if w.did("bob", "ok", "bob create 1/2", "bob create 2/2"); !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("with one agent known the program looks as %q", as)
+	}
+}
+
+// NOBODY LOOKS AS AN AGENT THAT WAITS FOR A PERSON THERE, though its account is known by then:
+// a request of its own can't be signed yet, which would fail the whole pass and keep it, and
+// each agent that works, where they are. Once somebody let it in the program looks as it too.
+func TestAnAgentThatWaitsForAPersonIsNotLookedAs(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	var as []string
+	w.program["options"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ask.OptionsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		as = nil
+		for _, a := range asked.Agents {
+			as = append(as, a.Handle)
+		}
+		return w.options, nil
+	}
+	letIn := false
+	w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		var asked ask.ChangeQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		answer, err := w.change(ctx, q)
+		if out, ok := answer.(*ask.ChangeAnswer); ok && err == nil && !letIn {
+			for _, r := range w.robots {
+				r.On = r.On && r.For != asked.Agent.Handle
+			}
+			out.Waits = &ask.Waits{For: "Let it in"}
+		}
+		return answer, err
+	}
+	waits := func(handle string) bool { return strings.HasPrefix(w.went(handle), string(seataccess.OutcomeWaiting)) }
+	for range 2 { // Its account is known from the first pass on.
+		if w.sync(robotAda); !waits("ada") || len(as) != 0 {
+			t.Fatalf("ada's sync ended as %q, and the program looked as %q", w.went("ada"), as)
+		}
+	}
+	letIn = true
+	w.sync(robotAda)
+	w.sync(robotAda)
+	if w.did("ada", "ok"); !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("once somebody let ada in the program looks as %q", as)
+	}
+	letIn = false
+	w.sync(robotAda, robotBob)
+	if w.sync(robotAda, robotBob); w.went("ada") != "ok" || !waits("bob") || !slices.Equal(as, []string{"ada"}) {
+		t.Errorf("while bob waits ada's sync ends as %q and bob's as %q, and the program looks as %q", w.went("ada"), w.went("bob"), as)
+	}
+
+	// Without bob nothing is missing, for he has shown nothing yet. Without ada something is.
+	able := func() (who []string, every bool) {
+		t.Helper()
+		c := w.company(robotAda, robotBob)
+		of, err := connection.Of(c, "desk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if who, every, err = of.Able(w.known(c), w.sealed.Held); err != nil {
+			t.Fatal(err)
+		}
+		return who, every
+	}
+	if who, every := able(); !slices.Equal(who, []string{"ada"}) || !every {
+		t.Errorf("while bob waits %q can be looked as, which is all: %v", who, every)
+	}
+	w.robots[0].On = false // somebody turned hers off there
+	w.sync(robotAda, robotBob)
+	if who, every := able(); len(who) != 0 || every {
+		t.Errorf("once ada's account is off there %q can be looked as, which is all: %v", who, every)
 	}
 }
 

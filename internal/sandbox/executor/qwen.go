@@ -721,7 +721,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
 		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),
-		Rewriting:       qwenNotesWaiting(req.Memory, req.Env),
+		Rewriting:       qwenNotesWaiting(req.Memory, req.Env, paths.Home),
 		NoteRewriteMs:   qwenNoteRewrite.Milliseconds(),
 		PassIdleMs:      qwenPassIdle.Milliseconds(),
 		PassRetryMs:     qwenPassRetry.Milliseconds(),

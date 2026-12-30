@@ -115,6 +115,30 @@ func TestAHeldRunsWithdrawalSaysItReachesTheRunAsItWorks(t *testing.T) {
 	}
 }
 
+// A RUN THAT WITHDRAWS ITS OWN QUESTION ENDS ITS TURN ON IT, as one gone on in a meet does
+// that settled what it asked: the withdrawal names the question by the job that asked it,
+// and the run is told that its next prompt says so and that it submits its work from there.
+//
+// Mutations, each red: name the question by the job at work; or tell the caller of a run
+// that carries on, as of another's.
+func TestARunThatWithdrawsItsOwnQuestionEndsItsTurnOnIt(t *testing.T) {
+	t.Parallel()
+	turn := turnFor(t, "agent-cto")
+	tool, _, _, desk := withdrawRig(t, map[string]sandbox.PendingRun{turn.RunID: {
+		TurnID: turn.RunID, AgentID: "a-cto", AgentHandle: "agent-cto", LaunchID: "l-3",
+		Status: sandbox.StatusRunning, Question: "Which branch?", Audience: sandbox.AskToRequester,
+		Hold: &sandbox.RunHold{Launch: "l-3", AskedIn: "l-1", Put: true},
+	}})
+	got := callFor(t, tool, turn, map[string]any{"run": turn.RunID, "reason": "We settled it in the meet."})
+	if got.Failed || len(desk.delivered) != 1 || desk.delivered[0].LaunchID != "l-1" {
+		t.Fatalf("the withdrawal answered %s and delivered %+v; want the question withdrawn by the name it was asked under",
+			got.Output, desk.delivered)
+	}
+	if !strings.Contains(got.Output, "END YOUR TURN NOW") || strings.Contains(got.Output, "carries on") {
+		t.Errorf("the withdrawal said %s; want the caller told to end its turn", got.Output)
+	}
+}
+
 // A SEAT CANNOT WITHDRAW ANOTHER SEAT'S RUN, nor one that waits on nobody: the
 // run reads as none, and nothing is delivered.
 //

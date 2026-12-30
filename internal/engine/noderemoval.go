@@ -203,6 +203,7 @@ func (r *NodeRemovals) sees(ctx context.Context, id string) (*nodeSight, error) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
 	}
+	fleet.declines = r.e.declinesRemovals(ctx)
 	return fleet.of(id, nil), nil
 }
 

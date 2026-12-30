@@ -77,6 +77,7 @@ const RUN = {
   run: {
     turn_id: "run-1",
     launch_id: "l-1",
+    asked_in: "l-1",
     agent_handle: "qa",
     status: "awaiting_clarification",
     question_waits: true,

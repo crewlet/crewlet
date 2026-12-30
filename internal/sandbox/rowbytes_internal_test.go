@@ -1037,7 +1037,7 @@ func worstRow(t *testing.T) PendingRun {
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
 		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen, Stragglers: math.MaxInt,
 		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
-		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
+		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion), AskedIn: uuid.NewString(), WaitsFrom: worstAt}
 	for _, id := range workIDs[:MaxShellsNamed] {
 		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
 	}
@@ -1634,6 +1634,9 @@ var zeroInTheWorstRow = func() map[string]string {
 		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
 			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
 			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",
+		"MeetBeside": "what comes for a run in a meet is kept beside a question a person answers in words, never beside a " +
+			"held call (AsksInWords), and the held call, which the worst row sets, weighs more, several questions at " +
+			"their caps beside it included (TestSeveralQuestionsWeighLessThanAHeldCall)",
 		"WaitOver": "the engine's carrying a run on claims only a run holding no answer (ClaimWaitOver), and an " +
 			"answer recorded clears it (recordOutcome), so it is never beside the answer, which the worst row " +
 			"sets and which weighs more",
@@ -2087,8 +2090,8 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
-// longest reason, a size and the mark of its harness's configuration, and the count past
-// them at its widest, under an operation's id at the most bytes one takes
+// longest reason, a size, the mark of its harness's configuration and an entry, and the
+// count past them at its widest, under an operation's id at the most bytes one takes
 // (statelog.MaxCallerOpIDBytes).
 func worstMemoryLeftOut() *RunLeftOut {
 	left := executorkeep.LeftOuts{More: math.MaxInt}
@@ -2097,7 +2100,7 @@ func worstMemoryLeftOut() *RunLeftOut {
 	})
 	for range executorkeep.LeftOutNamedMax {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
-			Why: longest, Size: math.MaxInt64, Config: true})
+			Why: longest, Size: math.MaxInt64, Config: true, Entry: strings.Repeat("e", executorkeep.EntryKeyMaxBytes)})
 	}
 	return NewRunLeftOut(strings.Repeat("o", 128), left)
 }

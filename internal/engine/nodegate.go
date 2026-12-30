@@ -627,11 +627,6 @@ type NodeGate struct {
 	// wentOn is what a node's row showed of each log it went on in after its eviction ([stateLog.wentOn]).
 	wentOn func(nodeID string) map[string]statelog.PeerShown
 
-	// publishing refuses a gesture on a node whose mode appends nothing
-	// ([ErrNotPublishing]) — asked FIRST, before anything is judged, since
-	// no judgement could make the write allowed.
-	publishing func(gesture string) error
-
 	// budgets are the gesture's two budgets: zero is the package's own
 	// ([GateJudgeBudget], [GateLogBudget]); a test sets shorter ones.
 	budgets gateBudgets
@@ -734,7 +729,6 @@ func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (sta
 		readmissible: s.Readmissible,
 		readPast:     s.readPast,
 		wentOn:       s.wentOn,
-		publishing:   s.appends,
 	}
 	for _, running := range s.running() {
 		if !running.domain.ClaimsIdentity() {
@@ -785,9 +779,6 @@ func gateLogFor(s *stateLog, running *runningLog,
 // A forced eviction past either is logged, as the one gesture no evidence cleared.
 func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, error) {
 	if err := req.valid(); err != nil {
-		return GateResult{}, err
-	}
-	if err := g.publishing("an eviction"); err != nil {
 		return GateResult{}, err
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
@@ -861,9 +852,6 @@ func (g *NodeGate) givesUp(ctx context.Context, node string) (map[string]statelo
 // and nothing is appended anywhere — see [stateLog.Readmissible].
 func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, error) {
 	if err := req.valid(); err != nil {
-		return GateResult{}, err
-	}
-	if err := g.publishing("a readmission"); err != nil {
 		return GateResult{}, err
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)

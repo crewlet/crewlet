@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
@@ -404,7 +405,7 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 		Category: events.WebhookCategory, Limit: MaxEventPage,
 	})
 	if err != nil {
-		log.WarnContext(ctx, "integration_counts_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_counts_unreadable", "error", err)
 		return traffic{}
 	}
 	at := listing.At
@@ -481,7 +482,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 	counted, coverage, err := s.Events.NotificationOutcomes(ctx,
 		store.OutcomeQuery{Since: out.since, FloorAt: listing.FloorAt, At: listing.At})
 	if err != nil {
-		log.WarnContext(ctx, "integration_outcomes_unreadable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "integration_outcomes_unreadable", "error", err)
 		out.skipped, out.coalesced = nil, nil
 		return
 	}

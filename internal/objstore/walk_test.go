@@ -222,7 +222,7 @@ func TestAWalkWhoseReadRunsTwiceHandsEachRowOnce(t *testing.T) {
 			return fn(tx)
 		})
 	}
-	w := walkedTable.WalkOf(twice, objstore.PassAudit)
+	w := walkedTable.WalkOf(twice)
 	var got []objstore.Reference
 	pages := 0
 	for {
@@ -244,8 +244,7 @@ func TestAWalkWhoseReadRunsTwiceHandsEachRowOnce(t *testing.T) {
 	}
 	for i, r := range got {
 		want := fmt.Sprintf("ENG/%04d.md", i)
-		if r.Object.Key != all[i] || r.NamedBy != want || r.Table != walkedTable.Table ||
-			r.Standing != walkedTable.Standing {
+		if r.Object.Key != all[i] || r.NamedBy != want || r.Table != walkedTable.Table {
 			t.Fatalf("reference %d = %+v; want %s named by %s in %s", i, r, all[i], want, walkedTable.Table)
 		}
 	}

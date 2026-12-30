@@ -169,6 +169,7 @@ var fieldsRead = map[string][]string{
 		"HarnessFiles.AsOf: (harness_apply) mutation.as_of",
 		"HarnessFiles.ByPerson: mutation.by_person",
 		"HarnessFiles.LeftOut.Files.Config: mutation.left_out.files.config",
+		"HarnessFiles.LeftOut.Files.Entry: mutation.left_out.files.entry",
 		"HarnessFiles.LeftOut.Files.Size: mutation.left_out.files.size",
 		"HarnessFiles.Put.Binary: mutation.put.binary",
 		"HarnessFiles.Put.Executable: mutation.put.executable",

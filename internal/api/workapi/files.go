@@ -55,26 +55,12 @@ type ObjectStore interface {
 	OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
 }
 
-// servesFileReads reports whether these halves hold what a DOWNLOAD reads: the
-// tracker's file rows and the object store.
-//
-// TWO PREDICATES, because a download is a read. A node serves its reads
-// wherever it runs the tracker and its writes only where it also hands out the
-// tracker's writer — never in a maintenance mode, which hands no writer to any
-// surface (the engine's OperatorWorkWriter). One predicate over both halves was
-// met only where both were, so a node in a maintenance window listed a
-// project's files (`work_files`, a read) and answered every download of them
-// as a route it does not serve.
-func (h Halves) servesFileReads() bool {
-	return h.Work.Files != nil && h.Objects != nil
-}
-
-// servesFileWrites reports whether these halves hold what an upload and a
-// removal write through: the tracker's file rows, the project read an upload
-// is refused on before a byte is read, the file writer and the object store.
-func (h Halves) servesFileWrites() bool {
+// servesFiles reports whether these halves hold what the byte routes go
+// through: the tracker's file rows and their writer, the project read an upload
+// is refused on before a byte is read, and the object store.
+func (h Halves) servesFiles() bool {
 	_, projects := h.Work.Reader.(projectReader)
-	return projects && h.servesFileReads() && h.Work.FileWriter != nil
+	return projects && h.Work.Files != nil && h.Work.FileWriter != nil && h.Objects != nil
 }
 
 // projectReader is the one tracker read an upload is refused on before a byte
@@ -94,11 +80,7 @@ type projectReader interface {
 // file tools ask the same rows of the same object.
 func (s *Service) fileRoutes(mount mounter) {
 	route := func(pattern string, p authz.Policy, h servedHandler) {
-		serves := Halves.servesFileWrites
-		if strings.HasPrefix(pattern, http.MethodGet+" ") {
-			serves = Halves.servesFileReads
-		}
-		mount(pattern, p, s.on(serves, h))
+		mount(pattern, p, s.on(Halves.servesFiles, h))
 	}
 	project := func(a authz.Action) authz.Policy {
 		return authz.Policy{Action: a, Object: func(r *http.Request) authz.Object {

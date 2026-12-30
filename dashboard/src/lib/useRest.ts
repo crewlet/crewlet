@@ -33,6 +33,10 @@
  *   503 with no hint is a node that no wait repairs (no keyring, a full log)
  *   and re-asking it only repeats it. A poll's ticks ask nothing in either
  *   case, until a read answers again.
+ * - **A poll waits for the read before it.** An answer may take longer than
+ *   the poll's interval (an app that is away is given its time before the
+ *   engine answers without it), and a tick that gave it up for the next one
+ *   would leave the screen as it is for as long as that lasts.
  * - **A socket that came back is a company that moved.** Where the shell's
  *   client is present, a reconnect re-reads quietly, for the reason
  *   `useQuery` re-asks on one — and it is what makes the `closed` sentence a
@@ -62,7 +66,8 @@ export interface RestOptions {
    * Re-read every N ms, quietly. For an answer something else moves while the
    * screen is open — a pass that is running — and for nothing a person
    * changes from this screen, which re-reads by `reload` instead. A tick asks
-   * nothing while the engine's last `503` holds the read (the file's doc).
+   * nothing while the engine's last `503` holds the read, or while a read is
+   * on its way (the file's doc).
    */
   pollMs?: number;
   /**
@@ -239,12 +244,15 @@ export function useRest<T>(
   // Whether the engine's last answer holds the poll: a `503` it wrote, naming
   // a wait (its retry is armed) or none (nothing repairs it by waiting).
   const held = useRef(false);
+  // Whether a read is on its way, which every read's own deadline ends.
+  const asking = useRef(false);
 
   const run = useCallback(async (quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
     controller.current?.abort();
     clearTimeout(retry.current);
     const current = keyRef.current;
+    asking.current = current !== null;
     if (current === null) {
       controller.current = null;
       setState({ key: null, data: null, error: null, loading: false });
@@ -263,11 +271,14 @@ export function useRest<T>(
     try {
       const data = await readRef.current(abort.signal);
       if (generation.current !== mine) return;
+      asking.current = false;
       unreached.current = false;
       held.current = false;
       setState({ key: current, data, error: null, loading: false });
     } catch (err) {
-      if (generation.current !== mine || isAbort(err)) return;
+      if (generation.current !== mine) return;
+      asking.current = false;
+      if (isAbort(err)) return;
       const error = asRestError(err);
       unreached.current = error.status === 0;
       held.current = error.retryHint !== null;
@@ -310,7 +321,7 @@ export function useRest<T>(
   useEffect(() => {
     if (key === null || !pollMs) return;
     const timer = setInterval(() => {
-      if (!held.current) void run(true);
+      if (!held.current && !asking.current) void run(true);
     }, pollMs);
     return () => clearInterval(timer);
   }, [key, pollMs, run]);

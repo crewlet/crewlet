@@ -29,6 +29,7 @@ import {
   hasLevels,
   levelName,
   levelsHeading,
+  levelsUnread,
   permissionCount,
   permissionWords,
   scopeLabel,
@@ -183,7 +184,7 @@ export function AccessChoices({
   const held = want.scope ?? [];
   const gone = goneWords(lane, held);
   const items: [string, ReactNode][] = [];
-  const unread = hasLevels(lane) && lane.levels.length === 0;
+  const unread = levelsUnread(lane);
   if (!scopeOnly && choosesAccess(lane) && (hasLevels(lane) || lane.permissions))
     items.push([
       "Access",
@@ -203,9 +204,7 @@ export function AccessChoices({
             onChange={(v) => onLevel(String(v))}
           />
         )}
-        {unread && !readOnly && !shut && (
-          <span className="agent-access-quiet">Crewlet could not read what {lane.name} offers</span>
-        )}
+        {unread && !readOnly && !shut && <span className="agent-access-quiet">{unread}</span>}
         {editsPermissions && (
           <IconButton
             size="sm"

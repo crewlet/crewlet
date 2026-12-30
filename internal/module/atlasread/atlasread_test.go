@@ -83,7 +83,7 @@ func (p parts) sourceAs(t *testing.T, agents func() ([]string, bool, error), rep
 	if err != nil {
 		t.Fatal(err)
 	}
-	return atlasread.Source(c, asker, nil)
+	return atlasread.Source(c, asker, nil, nil)
 }
 
 type (

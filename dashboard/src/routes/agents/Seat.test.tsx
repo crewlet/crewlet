@@ -3415,6 +3415,7 @@ test("a parked run is answered from its seat with its context and options", asyn
           {
             turn_id: "t-7",
             launch_id: "q-7",
+            asked_in: "q-7",
             agent_handle: "swe",
             status: "awaiting_clarification",
             question_waits: true,

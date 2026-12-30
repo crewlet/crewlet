@@ -2,9 +2,9 @@ package engine
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,18 +116,26 @@ func TestTheReportSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 // The queue is asked through an interface it might stop satisfying, unnoticed.
 var _ brokerCopies = (*jetstream.Queue)(nil)
 
-// A node refills its short copies, and only past the gate a maintenance node stops at, which adds
-// nothing of its own to the broker.
-func TestShortCopiesAreRefilledPastThePublishGateAlone(t *testing.T) {
+// refilledQueue is a broker's queue that counts how often it is told to refill its short copies.
+type refilledQueue struct {
+	*jetstream.Queue
+	told atomic.Int64
+}
+
+func (q *refilledQueue) RefillShortCopies(context.Context) { q.told.Add(1) }
+
+// A START HAS THE BROKER REFILL ITS SHORT COPIES, once: nothing else does, so that a copy which lost
+// messages would stay short for good.
+//
+// Mutation: leave it out of the start.
+func TestAStartHasTheBrokerRefillItsShortCopies(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("run.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, after, found := strings.Cut(string(src), "if !e.mode.Publishes() {")
-	const start = "e.startCopyRefills(ctx)"
-	if !found || strings.Contains(before, start) || strings.Count(after, start) != 1 {
-		t.Errorf("run.go has the publish gate: %t; %s before it %d times and after it %d times, want 0 and 1", found, start,
-			strings.Count(before, start), strings.Count(after, start))
+	var broker *refilledQueue
+	aRunningNodeBooted(t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+		broker = &refilledQueue{Queue: b.Queue.(*jetstream.Queue)}
+		b.Queue = broker
+	})
+	if told := broker.told.Load(); told != 1 {
+		t.Errorf("a start told the broker %d times to refill its short copies, want once", told)
 	}
 }

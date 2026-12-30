@@ -86,6 +86,7 @@ var oneShots = map[string]oneShot{
 	"muse-approved":     {run: runMuseApproved},
 	boxrun.Adapter:      {run: runBoxRun},
 	mcprelay.Command:    {run: runMCPRelay},
+	"mcp-http":          {run: runMCPHTTP, config: true},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,

@@ -146,7 +146,7 @@ func (m oauthLanding) CompleteSignIn(ctx context.Context, l webhooks.Landing) (w
 	var refused *engine.SignInRefusal
 	if errors.As(err, &refused) {
 		return out, &webhooks.SignInRefusal{Status: refused.Status, Reason: refused.Reason,
-			Remedy: refused.Remedy}
+			Remedy: refused.Remedy, At: refused.At}
 	}
 	return out, err
 }

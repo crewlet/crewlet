@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -258,37 +256,6 @@ func presenceRow(t *testing.T, e *Engine) coord.Lease {
 		t.Fatalf("read the node's own presence lease: %v (%v)", lease, err)
 	}
 	return *lease
-}
-
-// A NODE IN A MAINTENANCE MODE DECIDES NO PUSH, ITS OWN OR A PEER'S.
-//
-// The mode promises the node appends nothing, so it holds a committer it never
-// hands the estate server ([Engine.writeSide]): a proposal is refused as a node
-// that ran nothing, and the router asks the repository's runner-up with the
-// same push id. Reads are still answered: the mode stops writes, never the copy.
-func TestAMaintenanceModeNodeRefusesAProposal(t *testing.T) {
-	t.Parallel()
-	e, _ := aNodeOf(t, gitletHostCompany, statelog.ModeMaintenance)
-	if n := e.native.Load(); n == nil || n.committer == nil {
-		t.Fatal("the premise: the runtime built a committer, which only the gate withholds")
-	}
-	servesCodeReads(t, e)
-	push := gitlet.Proposal{
-		PushID: uuid.Must(uuid.NewV7()).String(), RepoID: uuid.NewString(),
-		Principal: gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "op-1", Seat: "ceo"},
-		Via:       gitlet.ViaGit, Node: e.id, ReceivedAt: time.Now().UTC(),
-		Commands: []gitlet.Command{{Ref: "refs/heads/main", Old: gitlet.ZeroOID,
-			New: "0123456789abcdef0123456789abcdef01234567"}},
-	}
-	if err := push.Validate(); err != nil {
-		t.Fatalf("the premise: the proposal is one a committer would decide: %v", err)
-	}
-	res, err := e.router.Code().Propose(t.Context(), push)
-	var unserved *estate.ErrUnserved
-	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "publishes nothing") {
-		t.Fatalf("a maintenance-mode node answered a proposal (%+v, %v), want it unserved "+
-			"as a node that publishes nothing", res, err)
-	}
 }
 
 // THE CODE LOG'S CENSUS COUNTS ITS GIT CLIENTS, WHATEVER THIS NODE HOSTS.

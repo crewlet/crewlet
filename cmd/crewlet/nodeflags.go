@@ -19,8 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
-	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // nodeFlags is the command line of `crewlet run`, which its engine and what stands in for
@@ -30,7 +28,7 @@ type nodeFlags struct {
 	cfg                          configFlags
 	logLevel, logFormat, logFile *string
 	debug, check                 *bool
-	roles, mode, apiHost         *string
+	roles, apiHost               *string
 	apiPort                      *int
 	importCompany, devPrincipal  *string
 }
@@ -59,11 +57,6 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 			"an empty value writes no file")
 	f.roles = fs.String("roles", "",
 		"what this node runs, overriding node.roles: "+roleNames(", "))
-	f.mode = fs.String("mode", string(statelog.ModeNormal),
-		"normal (default) or maintenance, which starts this node's broker and "+
-			"nothing that writes, so that the company's files can be moved to "+
-			"another store with `crewlet objects migrate`: every node has to be "+
-			"in it for that")
 	f.apiHost = fs.String("api-host", "", "bind address, overriding api.host")
 	f.apiPort = fs.Int("api-port", -1,
 		"bind port, overriding api.port; 0 serves no HTTP at all")
@@ -97,7 +90,7 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 		fmt.Fprintln(stderr, "usage: crewlet", command, "[<config.yaml>] "+
 			"[-company <company.yaml> | -import-company <company.yaml>] "+
 			"[-log-level …] [-log-format …] [-log-file …] [-debug] "+
-			"[-roles …] [-mode …] [-api-host …] [-api-port …] "+
+			"[-roles …] [-api-host …] [-api-port …] "+
 			"[-dev-principal …] [-check]")
 		return nil, errors.New("name at most one config document")
 	}
@@ -183,7 +176,6 @@ func (f *nodeFlags) nodeOf(boot *config.Bootstrap) (string, error) {
 // startPlan is what a start of the node comes to.
 type startPlan struct {
 	nodeID string
-	mode   statelog.MaintenanceMode
 	dev    *auth.DevPrincipal
 }
 
@@ -201,20 +193,11 @@ func (f *nodeFlags) plan(boot *config.Bootstrap) (startPlan, error) {
 	if err != nil {
 		return startPlan{}, err
 	}
-	// The mode is a flag, never a config field: it is a property of this run (every node
-	// restarts into and out of it for one move of the files), and a file carrying it would
-	// leave a node refusing to publish after an unrelated restart.
-	mode := statelog.MaintenanceMode(strings.TrimSpace(*f.mode))
-	if !mode.Valid() {
-		return startPlan{}, fmt.Errorf("-mode %q is not one of %s: maintenance mode "+
-			"starts no publisher, so a typo here would be a node that boots, "+
-			"reports healthy and runs nothing", *f.mode, words.Or(statelog.MaintenanceModes))
-	}
 	nodeID, err := config.ResolveNodeID(boot, nil)
 	if err != nil {
 		return startPlan{}, err
 	}
-	return startPlan{nodeID: nodeID, mode: mode, dev: dev}, nil
+	return startPlan{nodeID: nodeID, dev: dev}, nil
 }
 
 // settingFlags is the setting that each flag gives in place of the node's file. The two of them that give

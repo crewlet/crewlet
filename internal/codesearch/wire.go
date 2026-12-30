@@ -63,7 +63,7 @@ const ClockAllowance = 2 * objstore.AssumedClockSkew
 
 // NewWire builds a node's envelopes over the fleet keyring every state-log
 // record is signed under ([signedask.New]), with [ClockAllowance].
-func NewWire(ring recordseal.Keyring) (*Wire, error) {
+func NewWire(ring recordseal.Source) (*Wire, error) {
 	return signedask.New[Request, Reply](Channel, ring, ClockAllowance)
 }
 

@@ -20,12 +20,15 @@ import (
 // the sweep's sample argument, so an entry whose method is gone does not compile.
 var unexportedPaths = map[string]func(Paths) string{
 	"boxTag":                 Paths.boxTag,
+	"claudeFaultsHome":       Paths.claudeFaultsHome,
 	"claudeMemorySeen":       Paths.claudeMemorySeen,
 	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
 	"codexRememberedControl": Paths.codexRememberedControl,
 	"codexRememberIDs":       Paths.codexRememberIDs,
 	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
 	"grokMemoryDir":          Paths.grokMemoryDir,
+	"kept":                   func(p Paths) string { return p.kept("x") },
+	"laid":                   func(p Paths) string { return p.laid("x") },
 	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
 	"memoryLaunchLast":       Paths.memoryLaunchLast,
 	"memoryAnnounced":        Paths.memoryAnnounced,
@@ -33,6 +36,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryOwnerRead":        Paths.memoryOwnerRead,
 	"memorySetupCopy":        Paths.memorySetupCopy,
 	"memorySetupRead":        Paths.memorySetupRead,
+	"memorySettingsRead":     Paths.memorySettingsRead,
 	"memoryStoreRead":        Paths.memoryStoreRead,
 	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
 	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
@@ -45,6 +49,9 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memorySavesURLFresh":    Paths.memorySavesURLFresh,
 	"claudeMemoryPlugin":     Paths.claudeMemoryPlugin,
 	"sessionReportStaging":   Paths.sessionReportStaging,
+	"mcpNetwork":             Paths.mcpNetwork,
+	"mcpMissing":             Paths.mcpMissing,
+	"mcpServerFile":          func(p Paths) string { return p.mcpServerFile("x") },
 }
 
 // workDirPaths is every path of [Paths] in the work directory, by the name of
@@ -483,23 +490,25 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // the call that makes the read safe from what a run left there: a refusal
 // read as no record ([setupRecordRefused]), or the record staged afresh by
 // the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
-// [readSetupFiles]). A held copy is read by the hold that has just made it:
+// [memoryFactsCommand], [readSetupFiles]). A held copy is read by the hold that has just made it:
 // [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
-	"Runner.checkoutScopes": "setupRecordRefused",
-	"Runner.priorPlaces":    "setupRecordRefused",
-	"Runner.SaveMemory":     "setupRecordRefused",
-	"Runner.takeRow":        "setupRecordRefused",
-	"codexHomeConfig":       "holdHomeShell",
-	"codexThreadsChosen":    "readCodexAnswered",
-	"codexThreadsKept":      "readCodexAnswered",
-	"judgeSetup":            "readSetupFiles",
-	"keepStated":            "setupRecordRefused",
-	"listScopes":            "memoryListCommand",
-	"qwenStatedProjects":    "setupRecordRefused",
-	"readIfAny":             "clearLaunchFiles",
-	"readSetupFiles":        "clearLaunchFiles",
-	"setupRecord":           "setupRecordRefused",
+	"Runner.checkoutScopes":  "setupRecordRefused",
+	"Runner.priorPlaces":     "setupRecordRefused",
+	"Runner.SaveMemory":      "setupRecordRefused",
+	"Runner.takeRow":         "setupRecordRefused",
+	"codexHomeConfig":        "holdHomeShell",
+	"codexThreadsChosen":     "readCodexAnswered",
+	"codexThreadsKept":       "readCodexAnswered",
+	"judgeSetup":             "readSetupFiles",
+	"keepStated":             "setupRecordRefused",
+	"listScopes":             "memoryListCommand",
+	"memoryStore.clearParts": "setupRecordRefused",
+	"qwenStatedProjects":     "setupRecordRefused",
+	"readIfAny":              "clearLaunchFiles",
+	"readMemoryFacts":        "memoryFactsCommand",
+	"readSetupFiles":         "clearLaunchFiles",
+	"setupRecord":            "setupRecordRefused",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a

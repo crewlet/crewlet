@@ -271,13 +271,11 @@ func removedOwners(ctx context.Context, reader assistantRows,
 	return removed(ctx, ids)
 }
 
-// assistantSource is the assistant's trash reaper source on this node, false
-// where it writes nothing: a mode that publishes nothing, or a core runtime
-// missing the assistant's or identity estate's sides.
+// assistantSource is the assistant's trash reaper source on this node, false on
+// a core runtime missing the assistant's or identity estate's sides.
 func (e *Engine) assistantSource() (assistantTrash, bool) {
 	c := e.core.Load()
-	if c == nil || !e.mode.Publishes() || c.assistantReader == nil ||
-		c.assistantWriter == nil || c.iamReader == nil {
+	if c == nil || c.assistantReader == nil || c.assistantWriter == nil || c.iamReader == nil {
 		return assistantTrash{}, false
 	}
 	return assistantTrash{reader: c.assistantReader, writer: c.assistantWriter,

@@ -703,7 +703,9 @@ A rule of the company's goes where its seats read it, in `policies` or
 `behavioral_guidelines`. Claude Code's
 [own rules for its reviewer](https://code.claude.com/docs/en/auto-mode-config) are read
 beside Crewlet's from the box home's `~/.claude/settings.json`, which a
-[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes.
+[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes. A run that adds to
+them adds for [every later run of its seat](code-sandbox.md#what-a-claude-code-run-writes-for-itself),
+and the reviewer judges that write first.
 
 ---
 
@@ -3266,7 +3268,7 @@ removes a field.
 | `event_type_path` | Where a `jsonl` line names its event kind. |
 | `text_events` | The event kinds whose text is the answer. |
 | `error_paths` | A boolean the harness sets when it failed despite exiting zero. |
-| `error_match` | Each line the harness prints when the run failed despite exiting zero: its `match`, conditions by `path` and `equals` (or `prefix`, or `one_of`, a list of values), and what the run's error `says` of it, in the profile's own words, since a run with tools prints the tools' words. For a harness that says so by a value rather than a boolean: `antigravity-cli`'s `result` with `status: "ERROR"`, which a per-minute 429 it gave up on ends with, exit 0, and its step of a builtin the call refuses that ran to `DONE` anyway, the hook's refusal ending it `ERROR`. |
+| `error_match` | Each line the harness prints when the run failed despite exiting zero: its `match`, conditions by `path` and `equals` (or `prefix`, or `one_of`, a list of values), and what the run's error `says` of it, in the profile's own words, since a run with tools prints the tools' words. For a harness that says so by a value rather than a boolean: `antigravity-cli`'s `result` with `status: "ERROR"`, which a per-minute 429 it gave up on ends with, exit 0, and its step of a builtin the call refuses that ran to `DONE` anyway, the hook's refusal ending it `ERROR`. `unasked` says the run asked its model nothing, so no limit or refused sign-in is read out of what it printed, and no error quotes that: `claude-code`'s success of `num_turns` 0, how it ends a prompt that a `UserPromptSubmit` hook of its managed settings, the only settings a call reads, refused, in the hook's words and the whole prompt (measured on 2.1.358). |
 | `usage` | `{input, output, cache_read, cache_write, reasoning, input_includes_cache}`: where the token counts are, each a list of paths tried in order. `reasoning` is added to output, for a harness that reports it apart. `input_includes_cache: true` says the input count already holds the cache reads and writes, which are then not added to it. A step spelled `*` sums over every member of the object or array there — usage paths only ([Token accounting](#token-accounting)). |
 | `usage_file_args` | The flag asking the harness to write its counts to a file, with `{usage_file}`. |
 | `session_args` | The flag naming the call's session, with `{session}` — 32 hex characters minted per call. |

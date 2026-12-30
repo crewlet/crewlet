@@ -276,11 +276,6 @@ func (e *Engine) stopKeeper(ctx context.Context) {
 // who to ask. BEFORE the native runtime stops, as the search slices go first:
 // a leaving node stops being asked before it stops being able to answer, so
 // the next request goes to a peer rather than waiting out its budget here.
-//
-// AND BEFORE THE ADMISSION IS WITHDRAWN ([Engine.withdraw]), with every other
-// state-log publisher: a peer's routed write and a linearizable read's barrier
-// are appended through this node's publishers, and one appended after the
-// admission is a write a capacity coordinator was told nobody was making.
 func (e *Engine) stopServingEstate(ctx context.Context) {
 	if e.stopEstate == nil {
 		return

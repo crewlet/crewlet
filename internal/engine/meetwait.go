@@ -186,9 +186,17 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string
 // other mail for it, carries the run on ([Engine.heardInMeet]). A park the
 // row refuses takes the wait off the record again, one refused for a message of
 // the meet's once that is heard ([Engine.holdMeetWait], for at most bound).
+//
+// ONE THAT ASKED A PERSON ASKS NOTHING MORE: it parks on that question, beside which the
+// meet's next message carries it on ([sandbox.PendingRun.HearsBesideQuestion]). The
+// record then says it waits for no message, since the answer may come first.
 func (e *Engine) parkInMeet(ctx context.Context, run sandbox.PendingRun, m meet.Meet, key string,
 	bound time.Duration) (meetWaited, error) {
 
+	if run.AsksInWords() && run.Answer == nil {
+		e.unwaitMeet(ctx, m.ID, key, run.LaunchID)
+		return meetWaited{Ended: meetHoldParked}, nil
+	}
 	mail := e.runSteers.mailFor(run.TurnID, run.LaunchID)
 	outcome, err := e.runSteers.store.RecordAsk(ctx, run.TurnID, run.LaunchID, sandbox.Ask{
 		Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: m.ID},

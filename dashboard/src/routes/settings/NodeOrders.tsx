@@ -18,8 +18,6 @@ import {
   Button,
   Callout,
   Card,
-  FormField,
-  Select,
   TableDateCell,
   TableKeyCell,
   useToast,
@@ -29,7 +27,7 @@ import {
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { href } from "~/app/router.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
-import { NODE_MODES, NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
+import { NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
 import { ago } from "~/lib/ago.ts";
 import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
 import { relTime } from "~/lib/format.ts";
@@ -61,29 +59,6 @@ const VERB: Record<NodeOp, string> = {
 
 /** The orders a node that works is offered. */
 const WORKING_OPS: WorkingNodeOp[] = NODE_OPS.filter((op) => op !== "start");
-
-/** What the next start can run as, in the words of the guide's own table. */
-const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; description: string }> = {
-  normal: { label: "Normal", description: "Out of a mode its command line names." },
-  maintenance: {
-    label: "Maintenance",
-    description: "Runs no agent and writes nothing, for moving the company’s files.",
-  },
-};
-
-/** The mode of an order that names none. */
-const UNNAMED = "";
-
-/** What there is to choose from, by what a node comes back in where the order names none. */
-const modes = (unnamed: string) => [
-  { value: UNNAMED, label: unnamed },
-  ...NODE_MODES.map((mode) => ({ value: mode, ...MODE_WORDS[mode] })),
-];
-
-const MODES = modes("As usual");
-
-/** Until an engine runs, each start is asked for the mode that the one before it was. */
-const MODES_AGAIN = modes("Same as the last try");
 
 /** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
 export const UNSPARED =
@@ -151,7 +126,6 @@ function costOf(op: NodeOp, refused: Refused): string {
 
 /** How an order is to be followed, beside what it is. */
 interface How {
-  mode: string;
   now: boolean;
   force: boolean;
 }
@@ -162,7 +136,6 @@ async function tell(op: NodeOp, node: string, how: How): Promise<AwayNode> {
     body: {},
     query: {
       confirm: node,
-      mode: how.mode || undefined,
       now: how.now ? "true" : undefined,
       force: how.force ? "true" : undefined,
     },
@@ -323,7 +296,7 @@ export function NodeOrderDialog({
 }) {
   const verb = VERB[op];
   const toast = useToast();
-  const [how, setHow] = useState<How>({ mode: UNNAMED, now: false, force: false });
+  const [how, setHow] = useState<How>({ now: false, force: false });
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
   // One whose engine can't run is on its way back, as one that restarts is.
@@ -345,7 +318,7 @@ export function NodeOrderDialog({
       onClose();
     } catch (err) {
       const why = refusedBy(err);
-      if (why.code === "node_running" && how.mode === UNNAMED) {
+      if (why.code === "node_running") {
         // ALL THAT WAS ASKED FOR, of a node this screen is behind.
         toast.show({ variant: "success", title: `${node.id} runs already` });
         onTold();
@@ -437,21 +410,6 @@ export function NodeOrderDialog({
       open
       title={following && op === "start" ? `Start ${node.id} now?` : `${verb} ${node.id}?`}
       message={following ? awaySentence(following) : orderWords(op, node, answer)}
-      moveTo={
-        op === "restart" || op === "start" ? (
-          <FormField label="Start it">
-            {(field) => (
-              <Select
-                id={field.id}
-                value={how.mode}
-                options={following && op === "start" ? MODES_AGAIN : MODES}
-                onChange={(mode) => setHow({ ...how, mode: String(mode) })}
-                disabled={busy}
-              />
-            )}
-          </FormField>
-        ) : undefined
-      }
       consequences={items}
       confirmLabel={verb}
       confirmVariant={how.force ? "danger" : "primary"}

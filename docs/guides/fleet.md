@@ -769,9 +769,7 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in
-  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
-  start alone.
+  systemd).
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -941,8 +939,7 @@ as [one that should run](#a-node-that-should-run-and-doesnt).
 
 **Start it** on its page or through any other node. With no other to ask, open the node's
 [own address](../reference/api-endpoints.md#while-a-node-is-stopped) and give the page one of
-its own tokens that holds `admin`. It starts as its command line says, unless you name a
-`-mode`.
+its own tokens that holds `admin`.
 
 **A stop lasts as long as `crewlet run` does.** Whoever starts the node's service again, or
 its machine, starts the node: to keep it down through a reboot, disable the service too.
@@ -971,9 +968,8 @@ crewlet fleet start node-b -wait
 ```
 
 The node is down already, so nothing holds the start up or is checked first: it says
-itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
-the node comes back in the mode it was last asked for. To have it tried no more, [stop
-it](#stopping-a-node-and-starting-it-again).
+itself what is still wrong. A node that is back by then is left as it is. To have it tried
+no more, [stop it](#stopping-a-node-and-starting-it-again).
 
 **With no other node to ask, open the node's own address in a browser.** Give the page a
 token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
@@ -1018,8 +1014,7 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in
-[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+**Neither is raised** for a node somebody drained or stopped, for one that starts for the
 first time, or for one evicted from every log.
 
 ### Removing a node
@@ -1116,9 +1111,11 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
 ([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
-be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
-removal, and nothing but the answer to your request says so: re-anchor what one of them asks
-about, and it goes on. After half an hour without a step forward,
+be re-anchored on them. A node sees to removals only while its own copy of every log that
+says who counts is in service and up to date, and leaves them to another otherwise. Where
+every node left does that, nobody has taken the removal on: it says so within a few
+minutes, names one of them and why, and goes on once one of them is back in order. The
+answer to your request says it at once, where the node you ask can tell. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 
@@ -1300,6 +1297,9 @@ nodes.
   files in the same bucket and prefix, so [neither's collector deletes
   anything](../concepts/object-store.md#another-company-in-the-same-place). Give
   one of them a place of its own.
+- **`files_left_behind`**: the company's files were moved out of the fleet's own
+  bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
+  can't be deleted. The alarm names what keeps it.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

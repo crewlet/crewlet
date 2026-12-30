@@ -543,7 +543,8 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 // newest record removed the two are told apart, at the node and for a copy of its rows.
 //
 // Mutations: the runner asks nothing of the trim, and the node goes on serving without
-// the records; the copy is not held to it, and a new node adopts the same hole.
+// the records; the copy is not held to it, and a new node adopts the same hole; ask of its own snapshot only where the log
+// starts, and it goes back at every beat.
 func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 	t.Parallel()
 	for name, restored := range map[string]bool{"restored": true, "never restored": false} {
@@ -586,6 +587,23 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); refused != nil || unread != nil {
 					t.Fatalf("a copy of its rows is refused: %v, %v", refused, unread)
 				}
+				asks := joinNeed{behind: []string{usageName}}
+				if err := s.helps(t.Context(), copied, nil, asks); err != nil {
+					t.Fatalf("its own snapshot is refused as no help: %v", err)
+				}
+				// BY WHERE ITS ROWS GO ON FROM, and what can't be read is no help, nor said to lose nothing.
+				start := map[string]statelog.Placement{usageName: {KeyedTo: stats.CreatedAt}}
+				if err := s.helps(t.Context(), copied, start, asks); err == nil {
+					t.Fatal("a snapshot whose rows go on from the start of a trimmed log is taken for a help")
+				}
+				ended, cancel := context.WithCancel(t.Context())
+				cancel()
+				if err := s.helps(ended, copied, nil, asks); err == nil || !strings.Contains(err.Error(), "couldn't be read") {
+					t.Fatalf("with nothing readable, whether its snapshot helps is answered as %v", err)
+				}
+				if err := s.losesNothing(ended, copied, ""); err == nil {
+					t.Fatal("with nothing readable its snapshot is said to lose nothing")
+				}
 				return
 			}
 			waitUntil(t, 10*time.Second, "node A to say what its rows lack", func() bool {
@@ -598,6 +616,13 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 			if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); unread != nil ||
 				!errors.Is(refused, statelog.ErrCopyUnusable) || !strings.HasPrefix(refused.Error(), usageName) {
 				t.Fatalf("a copy of its rows is weighed as %v (%v), want it refused by its usage days", refused, unread)
+			}
+
+			// NOR DOES A SNAPSHOT OF ITS OWN HELP that lacks the same records: put back, the next beat would find them
+			// missing again. By its number alone it follows the log.
+			none := s.helps(t.Context(), copied, nil, joinNeed{behind: []string{usageName}})
+			if why, told := statelog.Tell(none); !told || !strings.Contains(why, running.spec.Name) {
+				t.Fatalf("whether its own snapshot helps is answered as %v, want no, over %s", none, running.spec.Name)
 			}
 
 			// THE OPERATOR'S WORD HOLDS: what it went on without is not found missing again.

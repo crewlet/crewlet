@@ -334,7 +334,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -915,7 +917,7 @@ type Service struct {
 	// invitation's request to it ([requestKeys]).
 	issuer   RelyingParty
 	flights  *flights
-	requests *requestKeys
+	requests *keyring.Derived[runtoken.Material, *requestKeys]
 	checks   IssuerChecks
 	claims   NoticeClaims
 	marks    NoticeMarks
@@ -1016,7 +1018,7 @@ func New(opts Options) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		requests, err := newRequestKeys(material)
+		requests, err := keyring.Derive(material, deriveRequestKeys)
 		if err != nil {
 			return nil, err
 		}

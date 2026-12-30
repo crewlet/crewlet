@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -63,6 +65,55 @@ func TestAFlightAnotherNodeBeganIsNeverLostEarly(t *testing.T) {
 		_, err := fs.open(cookie, tc.judge)
 		if lost := errors.Is(err, errFlightLost); lost != tc.lost || (err != nil && !lost) {
 			t.Errorf("%s: open = %v, want lost %v", name, err, tc.lost)
+		}
+	}
+}
+
+// A RENEWAL REACHES THE FLIGHTS' SEAL AND THE REQUESTS' KEYS that are built
+// already, once, as the node starts: a sign-in under way as the fleet's keys are
+// renewed ends as it would have, the next one is sealed under the new key, and
+// what signs an invitation's request is among the keys that are published.
+func TestARenewalReachesASignInThroughTheIssuer(t *testing.T) {
+	t.Parallel()
+	k1 := runtoken.KeyMaterial{ID: "k1", Material: "a-fixture-signing-key"}
+	k2 := runtoken.KeyMaterial{ID: "k2", Material: "another-fixture-signing-key"}
+	live := keyring.NewLive(runtoken.Material{ActiveID: "k1", Keys: []runtoken.KeyMaterial{k1}})
+	fs, err := newFlights(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := keyring.Derive(live, deriveRequestKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := fleettime.New(nil, nil)
+	sealed := func() string {
+		t.Helper()
+		v, sealErr := fs.seal(flight{Purpose: purposeSignIn, State: "s", Nonce: "n", Verifier: "v",
+			Began: node.Started()})
+		if sealErr != nil {
+			t.Fatal(sealErr)
+		}
+		return v
+	}
+	before, signedBefore := sealed(), requests.Get()
+
+	live.Replace(runtoken.Material{ActiveID: "k2", Keys: []runtoken.KeyMaterial{k1, k2}})
+	after, signedAfter := sealed(), requests.Get()
+	for name, cookie := range map[string]string{"before": before, "after": after} {
+		if _, openErr := fs.open(cookie, node); openErr != nil {
+			t.Errorf("a flight sealed %s the renewal: %v", name, openErr)
+		}
+	}
+	if tag, _, _ := strings.Cut(after, "."); tag != runtoken.KeyTag(flightDomain, "k2") {
+		t.Errorf("after the renewal a flight is sealed under the key tagged %q, want k2's", tag)
+	}
+	if signedAfter.active.ID == signedBefore.active.ID {
+		t.Error("after the renewal an invitation's request is signed with the key that signed before it")
+	}
+	for name, id := range map[string]string{"the old key": signedBefore.active.ID, "the new key": signedAfter.active.ID} {
+		if !strings.Contains(string(signedAfter.set), id) {
+			t.Errorf("after the renewal the published keys lack %s", name)
 		}
 	}
 }

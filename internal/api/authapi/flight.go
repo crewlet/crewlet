@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -124,32 +125,40 @@ func (f flight) protocol() oidc.Flight {
 
 // flights seals and opens flight cookies under the fleet keyring.
 type flights struct {
-	active string
-	keys   map[string]cipher.AEAD
+	keys *keyring.Derived[runtoken.Material, flightKeys]
 }
 
-// newFlights derives one sealing key per keyring entry, so a flight sealed
-// before a rotation opens after it, as a session's bearer does.
-func newFlights(m runtoken.Material) (*flights, error) {
-	out := &flights{keys: map[string]cipher.AEAD{}}
-	for _, k := range m.Keys {
-		block, err := aes.NewCipher(runtoken.DeriveKey(flightDomain, k.ID, k.Material))
-		if err != nil {
-			return nil, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
-		}
-		aead, err := cipher.NewGCM(block)
-		if err != nil {
-			return nil, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
-		}
-		tag := runtoken.KeyTag(flightDomain, k.ID)
-		out.keys[tag] = aead
-		if k.ID == m.ActiveID {
-			out.active = tag
-		}
+// flightKeys are one sealing key per keyring entry, each under its tag, so a
+// flight sealed before a rotation opens after it, as a session's bearer does.
+type flightKeys struct {
+	active string
+	byTag  map[string]cipher.AEAD
+}
+
+// newFlights builds the flights' seal over m, refusing one with no active key.
+func newFlights(m runtoken.Source) (*flights, error) {
+	keys, err := keyring.Derive(m, deriveFlightKeys)
+	if err != nil {
+		return nil, err
 	}
-	if out.active == "" {
-		return nil, errors.New("authapi: the keyring has no active key to seal a " +
+	return &flights{keys: keys}, nil
+}
+
+func deriveFlightKeys(ring runtoken.Material) (flightKeys, error) {
+	derived := runtoken.KeysIn(flightDomain, ring)
+	if derived.Active == "" {
+		return flightKeys{}, errors.New("authapi: the keyring has no active key to seal a " +
 			"sign-in flight under. Set `secrets.keys` and its active key")
+	}
+	out := flightKeys{active: derived.Active, byTag: make(map[string]cipher.AEAD, len(derived.ByTag))}
+	for tag, key := range derived.ByTag {
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return flightKeys{}, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
+		}
+		if out.byTag[tag], err = cipher.NewGCM(block); err != nil {
+			return flightKeys{}, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
+		}
 	}
 	return out, nil
 }
@@ -161,13 +170,14 @@ func (fs *flights) seal(f flight) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	aead := fs.keys[fs.active]
+	keys := fs.keys.Get()
+	aead := keys.byTag[keys.active]
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
 	sealed := aead.Seal(nonce, nonce, plain, []byte(flightDomain))
-	return fs.active + "." + base64.RawURLEncoding.EncodeToString(sealed), nil
+	return keys.active + "." + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
 // errFlightLost is a flight cookie that does not open: absent, forged, sealed
@@ -179,7 +189,7 @@ var errFlightLost = errors.New("authapi: no sign-in flight this node can open")
 // [oidc.Skew] past it.
 func (fs *flights) open(value string, fleet fleettime.Clock) (flight, error) {
 	tag, body, ok := strings.Cut(value, ".")
-	aead, held := fs.keys[tag]
+	aead, held := fs.keys.Get().byTag[tag]
 	if !ok || !held {
 		return flight{}, errFlightLost
 	}

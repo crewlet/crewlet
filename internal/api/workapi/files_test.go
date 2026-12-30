@@ -900,18 +900,20 @@ func TestTheFileWritesAreRecordedAndTheRemovalIsTheLeads(t *testing.T) {
 
 // THE BYTE ROUTES ARE SERVED BY THE HALVES THEIR REQUEST FINDS, for
 // [TestARouteIsServedByTheHalvesItsRequestFinds]' reason: before a node's
-// first company they are `503 no_active_revision`, and on a node whose company
-// keeps its tracker here but which runs no object store they are the route's
-// absence — the one wait cannot bring.
+// first company they are `503 no_active_revision`, and on a node that lacks any
+// of what a file's bytes go through they are the route's absence, which no wait
+// brings.
 //
-// Mutation: take the object store as the work half's, and the second phase
-// answers as though the bytes were served.
+// Mutation: leave any of it out of servesFiles, and an upload gets to what isn't
+// there.
 func TestTheByteRoutesAreServedByTheHalvesTheirRequestFinds(t *testing.T) {
 	t.Parallel()
 	fake := newFakeFiles(t)
-	full := fake.halves()
-	noStore := full
-	noStore.Objects = nil
+	lacks := func(part func(*workapi.Halves)) workapi.Halves {
+		h := fake.halves()
+		part(&h)
+		return h
+	}
 	for _, c := range []struct {
 		name   string
 		halves workapi.Halves
@@ -921,7 +923,14 @@ func TestTheByteRoutesAreServedByTheHalvesTheirRequestFinds(t *testing.T) {
 	}{
 		{"before any company", workapi.Halves{}, false,
 			http.StatusServiceUnavailable, httpjson.CodeNoActiveRevision},
-		{"no object store", noStore, true, http.StatusNotFound, httpjson.CodeNoRoute},
+		{"no object store", lacks(func(h *workapi.Halves) { h.Objects = nil }), true,
+			http.StatusNotFound, httpjson.CodeNoRoute},
+		{"no rows of files", lacks(func(h *workapi.Halves) { h.Work.Files = nil }), true,
+			http.StatusNotFound, httpjson.CodeNoRoute},
+		{"no writer of them", lacks(func(h *workapi.Halves) { h.Work.FileWriter = nil }), true,
+			http.StatusNotFound, httpjson.CodeNoRoute},
+		{"no read of a project", lacks(func(h *workapi.Halves) { h.Work.Reader = nil }), true,
+			http.StatusNotFound, httpjson.CodeNoRoute},
 	} {
 		halves := func() (workapi.Halves, bool) { return c.halves, c.up }
 		s := filesSurfaceOver(t, halves, chart{}, fake.clock.Now)
@@ -934,52 +943,6 @@ func TestTheByteRoutesAreServedByTheHalvesTheirRequestFinds(t *testing.T) {
 		if fake.objects != 0 {
 			t.Errorf("%s: the body was stored", c.name)
 		}
-	}
-}
-
-// A FILE'S BYTES ARE SERVED WHERE NO WRITER IS. A node in a maintenance mode
-// hands no writer to any surface and serves its reads, the file listing among
-// them — so the download, a read, is served by the halves that hold the rows
-// and the object store, while the upload and the removal, which write, answer
-// the mux's own 404 and reach no store. One predicate over both halves answered
-// every download on such a node as a route it does not serve.
-//
-// Mutation: gate the download on servesFileWrites and the download is a 404.
-func TestAFilesBytesAreServedWhereNoWriterIs(t *testing.T) {
-	t.Parallel()
-	fake := newFakeFiles(t)
-	data := []byte("the quarter's report")
-	fake.holding(t, data)
-	stored := fake.objects
-	reads := fake.halves()
-	reads.Work.FileWriter = nil
-	s := filesSurfaceOver(t, serving(reads), chart{}, fake.clock.Now)
-
-	rec := httptest.NewRecorder()
-	if aborted := s.download(rec); aborted != nil {
-		t.Fatal(aborted)
-	}
-	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
-		t.Fatalf("a node with no writer answered the download %d %q, want 200 "+
-			"and the file", rec.Code, rec.Body.String())
-	}
-	rec = httptest.NewRecorder()
-	s.upload(strings.NewReader("x"), rec)
-	if rec.Code != http.StatusNotFound || answerOf(t, rec)["error"] != string(httpjson.CodeNoRoute) {
-		t.Errorf("a node with no writer answered the upload %d %s, want the "+
-			"mux's own 404", rec.Code, rec.Body.String())
-	}
-	if fake.objects != stored {
-		t.Error("a node with no writer stored an upload's body")
-	}
-	rec = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodDelete, "/worklet/files/ENG/reports/q3.bin", nil)
-	if aborted := s.serve(rec, req, admin("ana")); aborted != nil {
-		t.Fatal(aborted)
-	}
-	if rec.Code != http.StatusNotFound || answerOf(t, rec)["error"] != string(httpjson.CodeNoRoute) {
-		t.Errorf("a node with no writer answered the removal %d %s, want the "+
-			"mux's own 404", rec.Code, rec.Body.String())
 	}
 }
 

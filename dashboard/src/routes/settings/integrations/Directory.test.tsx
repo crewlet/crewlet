@@ -1082,8 +1082,88 @@ test.each([
   const form = await screen.findByRole("form", { name: "Acme Ads settings" });
   expect(location.hash).toBe("#/company/integrations/acme_ads?edit=signin");
   const button = within(form).getByRole("button", { name: "Sign in again" });
-  expect(button.closest("details")?.open).toBe(true);
+  // The sign-in alone has no fold.
+  expect(button.closest("details")?.open ?? viewer !== ADMIN).toBe(true);
   expect(document.activeElement).toBe(button);
+});
+
+// THE SIGN-IN ALONE where others write the document: everything else on the form would change
+// it, and an app where nobody signs in opens nothing for it.
+// Mutation: draw the whole form, or keep its Save.
+test("a managed document's sign-in form holds the sign-in alone", async () => {
+  const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
+  const held = tool("acme_ads", true);
+  const consent = {
+    field: "session",
+    label: "Sign in with Acme",
+    kind: "consent",
+    config_path: "",
+    required: false,
+    present: true,
+    resolved: true,
+  };
+  const body = { ...listing, tools: [{ ...held, requirements: [...held.requirements, consent] }] };
+  location.hash = "#/company/integrations/acme_ads?edit=signin";
+  mount(managed, ROUTED, BUILT_IN, { status: 200, body });
+  const form = await screen.findByRole("form", { name: "Acme Ads settings" });
+  expect(within(form).getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  expect(within(form).queryByLabelText(/Admin token/)).toBeNull();
+  expect(within(form).queryByRole("button", { name: "Save" })).toBeNull();
+  cleanup();
+  mount(managed, ROUTED);
+  await screen.findByRole("tab", { name: /Agents/ });
+  expect(screen.queryByRole("form")).toBeNull();
+});
+
+// WHAT WAS TYPED IS NOT LOST TO A CLICK: another tab, as any other way out, asks first and
+// keeps both the form and the words. With nothing typed it asks nothing.
+// Mutation: hold the guard always, or never.
+test("leaving the settings asks first where something was typed", async () => {
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  mount(ADMIN, ROUTED);
+  const box = async () => (await screen.findByLabelText(/Admin token/)) as HTMLInputElement;
+  await box();
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(location.hash).toContain("tab=activity");
+  cleanup();
+
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  mount(ADMIN, ROUTED);
+  fireEvent.change(await box(), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(await screen.findByText("Leave without saving?")).toBeTruthy();
+  expect(location.hash).toContain("edit=settings");
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect((await box()).value).toBe("typed");
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => expect(location.hash).toContain("tab=activity"));
+});
+
+// "LEAVE" SAVES NOTHING, pressed or answered with Enter: the question is a form of its own, and
+// its submit is not the settings'. The form here is complete, so a submit of it would be sent.
+// Mutation: draw the question inside the settings' form.
+test.each([
+  ["pressed", (leave: HTMLElement) => fireEvent.click(leave)],
+  ["answered with Enter", (leave: HTMLElement) => fireEvent.submit(leave.closest("form")!)],
+])("leaving a changed form writes nothing, %s", async (_how, answered) => {
+  const writes = (m: Mounted) => m.fetched.filter((path) => path.endsWith("/inputs"));
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  const page = mount(ADMIN, ROUTED);
+  fireEvent.change(await screen.findByLabelText(/Admin token/), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  answered(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => expect(location.hash).toContain("tab=activity"));
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  expect(writes(page)).toEqual([]);
+  cleanup();
+
+  // The same form, saved, is sent: what the silence above is worth.
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  const saved = mount(ADMIN, ROUTED);
+  fireEvent.change(await screen.findByLabelText(/Admin token/), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes(saved)).toHaveLength(1));
 });
 
 // WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own

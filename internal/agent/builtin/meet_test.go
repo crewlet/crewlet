@@ -678,6 +678,9 @@ func TestAWaitThatHeardNothingSaysWhatTheOthersAreDoing(t *testing.T) {
 			{Seat: "agent-ceo", Owes: true, Doing: builtin.MeetDoingWaitElsewhere}, {Seat: run, Owes: true,
 				Doing: builtin.MeetDoingEnded}}}, says: "Asked and not answered yet: agent-ceo (waiting for something " +
 			"outside this meet) and " + run + " (its run has ended)."},
+		"one waits for a person": {heard: builtin.MeetHeard{Others: []builtin.MeetOther{
+			{Seat: "agent-ceo", Owes: true, Doing: builtin.MeetDoingWaitPerson}}}, says: "Asked and not answered yet: " +
+			"agent-ceo (waiting for a person's answer, and still reached by a message here)."},
 		"some are done": {heard: builtin.MeetHeard{Outcome: 6, Others: []builtin.MeetOther{
 			{Seat: "agent-ceo", Done: true, Doing: builtin.MeetDoingWaitHere}, {Seat: run, Doing: builtin.MeetDoingWork}}},
 			says:    "Done with the outcome in message 6: agent-ceo. Not done yet: " + run + " (at work).",

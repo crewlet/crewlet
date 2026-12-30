@@ -29,10 +29,10 @@ import (
 // ([engine.FleetNodes]); `crewlet fleet restart`, `drain`, `stop` and `start` are clients.
 // After POST /fleet/{op}/{node}?confirm={node} the node
 //
-//   - restart: finishes its work, goes down and is started again, in `mode=` that once;
+//   - restart: finishes its work, goes down and is started again;
 //   - drain: finishes its work, takes no more and goes on serving, until it is restarted;
 //   - stop: finishes its work, goes down and stays so, until somebody has it started;
-//   - start: starts its next engine now, in `mode=` as well, and none beside one that runs.
+//   - start: starts its next engine now, and none beside one that runs.
 //
 // `now=true` has it not wait for its work, and `force=true` has it go although another node is away,
 // the fleet needs it or it wouldn't start again. Each answers 202 with what the node says of itself
@@ -99,8 +99,8 @@ func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.N
 	// ([engine.NodeOrderWait]).
 	says, err := a.fleetNodes.Order(context.WithoutCancel(r.Context()), node, order)
 	refusal, _ := RenderNodeRefusal(node, err)
-	a.auditNodeOrder(r, order.By, types.NodeOrdered{Ordered: node, Action: string(order.Op), Mode: string(order.Mode),
-		Now: order.Now, Force: order.Force}, err, refusal)
+	a.auditNodeOrder(r, order.By, types.NodeOrdered{Ordered: node, Action: string(order.Op), Now: order.Now,
+		Force: order.Force}, err, refusal)
 	answerNodeOrder(w, r, node, order, says, err)
 }
 
@@ -112,8 +112,7 @@ func nodeOrdered(w http.ResponseWriter, r *http.Request, op engine.NodeOp) (stri
 		return "", engine.NodeOrder{}, false
 	}
 	asked := r.URL.Query()
-	return node, engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
-		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
+	return node, engine.NodeOrder{Op: op, Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
 }
 
 // nodeNamed is the node that r's path names. False is one that names none, and is answered.
@@ -152,7 +151,7 @@ func answerNodeOrder(w http.ResponseWriter, r *http.Request, node string, order 
 	switch {
 	case err == nil:
 		log.WarnContext(r.Context(), "api_node_ordered", "by", order.By.Name, "operator", order.By.OperatorID,
-			"node", node, "op", order.Op, "mode", order.Mode, "now", order.Now, "force", order.Force)
+			"node", node, "op", order.Op, "now", order.Now, "force", order.Force)
 		writeJSON(w, http.StatusAccepted, says)
 		return
 	case !known:
@@ -160,8 +159,7 @@ func answerNodeOrder(w http.ResponseWriter, r *http.Request, node string, order 
 			Fields: httpjson.Detail{"detail": err.Error(), "hint": "look at how the node is before asking again"}}
 	}
 	log.WarnContext(r.Context(), "api_node_order_refused", "by", order.By.Name, "operator", order.By.OperatorID,
-		"node", node, "op", order.Op, "mode", order.Mode, "now", order.Now, "force", order.Force,
-		"code", refusal.Code, "error", err)
+		"node", node, "op", order.Op, "now", order.Now, "force", order.Force, "code", refusal.Code, "error", err)
 	refusal.Write(w)
 }
 
@@ -308,8 +306,7 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 			"put that right and ask again", allTheSame)
 	case errors.Is(err, engine.ErrInvalidNodeOrder):
 		return refuse(http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, err.Error(),
-			"a restart and a start take a mode the node runs in, a drain and a stop take none, and a "+
-				"start is neither hurried nor forced")
+			"a start is neither hurried nor forced")
 	case errors.Is(err, engine.ErrNodeNotRunning):
 		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
 			"name a node that runs, or ask again once this one is back")

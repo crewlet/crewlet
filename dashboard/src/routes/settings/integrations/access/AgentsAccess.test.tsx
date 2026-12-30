@@ -1486,7 +1486,7 @@ test("a scope list that could not be read, or holds nothing, says so in place of
   data.options[0] = { ...data.options[0]!, scope: undefined, scope_live: false };
   const { redraw } = draw(data);
   details("QA", "Harbor");
-  expect(screen.getByText("Crewlet could not read your repositories")).toBeTruthy();
+  expect(screen.getByText("Crewlet could not read what Harbor offers")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /QA's Harbor repositories$/ })).toBeNull();
   redraw({ ...data, options: [{ ...data.options[0]!, scope_live: true }] });
   expect(screen.getByText("No repositories to choose from")).toBeTruthy();
@@ -1618,6 +1618,19 @@ test("an agent's access keeps its names while the app is silent", () => {
   draw(silentCloud(false));
   const bare = screen.getByText("operate").closest<HTMLElement>('[role="row"]')!;
   expect(within(bare).getByTitle(CLOUD_PROD)).toBeTruthy();
+});
+
+// WHILE THE APP IS READ, A LEVEL STANDS BY ITS NAME AND THE ROW SAYS "READING", never that it
+// could not be read. Mutation: say the words of a read that failed while one runs.
+test("an agent's access stands while the app is read", () => {
+  draw({ ...silentCloud(), options_pending: true });
+  details("SRE", "Acme Cloud");
+  const choices = document.querySelector<HTMLElement>(
+    'dl[aria-label="What SRE may do on Acme Cloud"]',
+  )!;
+  expect(within(choices).getByText("Operate")).toBeTruthy();
+  expect(within(choices).getByText("Reading what Acme Cloud offers")).toBeTruthy();
+  expect(within(choices).queryByText(/could not read/)).toBeNull();
 });
 
 // A REVIEW SAYS THE LEVEL AN AGENT IS TURNED ON AT, listed now or not. Mutation: say it only where
@@ -1856,7 +1869,7 @@ test("an idle access table does not re-render as the clock ticks", async () => {
 /** The integration's page, as the frame publishes it under the assistant. */
 const INTEGRATION_PAGE: FramePage = {
   screen: "integration",
-  title: "Settings › Integrations › Pager",
+  title: "Company › Integrations › Pager",
   path: ["company", "integrations", "pager"],
   params: {},
   query: {},

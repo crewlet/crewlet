@@ -51,7 +51,7 @@ func (f *fakeFleetNodes) Order(_ context.Context, node string, order engine.Node
 	if f.refuse != nil {
 		return engine.AwayNode{}, f.refuse
 	}
-	return engine.AwayNode{Node: node, Reason: coord.AwayRestart, State: coord.AwayDraining, Mode: string(order.Mode),
+	return engine.AwayNode{Node: node, Reason: coord.AwayRestart, State: coord.AwayDraining,
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock, InFlight: 2}, nil
 }
 
@@ -134,12 +134,11 @@ func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
 	for path, want := range map[string]toldNode{
 		"/fleet/restart/node-b?confirm=node-b": {"node-b", engine.NodeOrder{Op: engine.NodeRestart, By: by}},
 		"/fleet/drain/node-a?confirm=node-a":   {"node-a", engine.NodeOrder{Op: engine.NodeDrain, By: by}},
-		"/fleet/restart/node-b?confirm=node-b&mode=maintenance&now=true": {"node-b",
-			engine.NodeOrder{Op: engine.NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: by}},
+		"/fleet/restart/node-b?confirm=node-b&now=true": {"node-b",
+			engine.NodeOrder{Op: engine.NodeRestart, Now: true, By: by}},
 		"/fleet/drain/node-b?confirm=node-b&force=true": {"node-b",
 			engine.NodeOrder{Op: engine.NodeDrain, Force: true, By: by}},
-		"/fleet/start/node-b?confirm=node-b&mode=normal": {"node-b",
-			engine.NodeOrder{Op: engine.NodeStart, Mode: statelog.ModeNormal, By: by}},
+		"/fleet/start/node-b?confirm=node-b": {"node-b", engine.NodeOrder{Op: engine.NodeStart, By: by}},
 		"/fleet/stop/node-b?confirm=node-b&now=true&force=true": {"node-b",
 			engine.NodeOrder{Op: engine.NodeStop, Now: true, Force: true, By: by}},
 	} {
@@ -251,7 +250,7 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			continue
 		}
 		want := types.NewNodeOrdered(types.NodeOrdered{ActorName: "token:founder", ActorKind: string(iam.ActorOperator),
-			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Mode: "maintenance", Now: true, Force: true,
+			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Now: true, Force: true,
 			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
 		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)

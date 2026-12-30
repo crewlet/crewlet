@@ -2664,6 +2664,39 @@ func TestReadPostureReportsAnUnreadablePlaneAndStillReopensTheGate(t *testing.T)
 	}
 }
 
+// SOMEBODY WHO ASKS AND LEAVES DECIDES NOTHING: a page closed while its health is read ends
+// the read, and a node that shed its work goes on refusing it.
+//
+// Mutation: take the read that was given up for a plane that can't be read, and it takes work.
+func TestAReaderThatLeavesReopensNoGate(t *testing.T) {
+	t.Parallel()
+	p := newPlane(t)
+	p.activatePayload(t, "broken", brokenRevision)
+	_ = p.recon.Tick(t.Context())
+	target, _, err := p.fleet.Target(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.fleet.RecordApply(t.Context(), coord.NodeApply{
+		NodeID: "node-b", Epoch: target.Epoch, Status: string(configplane.StatusOK),
+		UpdatedAt: pinnedNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.posture(t); got != configplane.PostureShed || p.recon.Admits() {
+		t.Fatalf("posture = %q, want shed, and no work admitted — the premise", got)
+	}
+
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if got, err := p.recon.ReadPosture(left); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a read that was given up answered %q (%v), want its cancellation — the premise", got, err)
+	}
+	if p.recon.Admits() {
+		t.Error("a reader that left had the node take work again")
+	}
+}
+
 // blindPlane is a control plane that stops answering on command, as a broker
 // that became unreachable: the state the fail-open rule exists for.
 type blindPlane struct {

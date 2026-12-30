@@ -56,8 +56,8 @@ var (
 	_ AccessWriter = (*accessdomain.Writer)(nil)
 )
 
-// AccessHalf is the access log a data node serves; a nil writer beside a reader
-// is a node that publishes nothing, whose writes move on to one that does.
+// AccessHalf is the access log a data node serves: both sides, or neither until its
+// core runtime is up.
 type AccessHalf struct {
 	Reader AccessReader
 	Writer AccessWriter

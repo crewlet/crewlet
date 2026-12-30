@@ -240,7 +240,7 @@ func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 		return nil
 	}
 	// NOBODY GETS IN WHILE IT WAITS for the work it runs, which the next start takes up again.
-	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: true, Force: overdue,
+	t, err := e.takes(NodeOrder{Op: NodeRestart, Now: true, Force: overdue,
 		By: iam.Actor{Name: "engine", Kind: iam.ActorSystem}})
 	if err != nil {
 		return err

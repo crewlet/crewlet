@@ -41,43 +41,20 @@ func TestTheCommitterStopsBeforeTheEstateStopsAnswering(t *testing.T) {
 	}
 }
 
-// THE CODE-RETENTION LOOP STOPS BEFORE THE DUTIES ARE GIVEN BACK.
+// EVERY LOOP THAT CLAIMS A DUTY OR APPENDS TO A LOG STOPS BEFORE THE DUTIES ARE GIVEN BACK.
 //
-// The loop claims its duty afresh every turn, so one still running after the
-// release takes the duty back and the node exits holding it, keeping every
-// other node from purging for the duty's whole TTL.
-func TestTheCodeRetentionLoopStopsBeforeTheDutiesAreReleased(t *testing.T) {
+// A duty's loop claims it afresh every turn, so one still running after the release takes the
+// duty back and the node exits holding it, keeping every other node from its work for the duty's
+// whole TTL. And a loop that appends for a duty after the release writes beside the node that
+// has it by then.
+//
+// Mutation: move any of them after `e.releaseDuties(ctx)` and its row goes red.
+func TestEveryStateLogPublisherStopsBeforeTheDutiesAreReleased(t *testing.T) {
 	t.Parallel()
 	at := teardownOrder(t)
-	loop, ok := at["stopCodeRetention"]
-	if !ok {
-		t.Fatal("the teardown never stops the code-retention duty's loop")
-	}
 	release, ok := at["releaseDuties"]
 	if !ok {
 		t.Fatal("the teardown never gives the node's duties back")
-	}
-	if loop > release {
-		t.Errorf("the teardown gives the duties back (statement %d) before it stops the "+
-			"code-retention loop (statement %d): the loop's next turn claims the duty "+
-			"again, and the node exits holding it", release, loop)
-	}
-}
-
-// THE ADMISSION IS WITHDRAWN ONLY ONCE EVERY STATE-LOG PUBLISHER HAS STOPPED.
-//
-// The admission is what keeps whoever moves the company's files from calling them
-// all there while this node may publish ([Engine.stillStoring]): withdrawn while a
-// loop still appends, a file that this node still names may be left behind.
-// Every teardown loop that appends to a log is named below.
-//
-// Mutation: move any of them after `e.withdraw(ctx)` and its row goes red.
-func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) {
-	t.Parallel()
-	at := teardownOrder(t)
-	withdraw, ok := at["withdraw"]
-	if !ok {
-		t.Fatal("the teardown never withdraws this node's admission")
 	}
 	for _, c := range []struct{ stop, appends string }{
 		{"stopEmail", "what the workers of agents' email write of each step"},
@@ -86,6 +63,7 @@ func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) 
 		{"stopCodeRetention", "the code log's purge steps and re-declarations"},
 		{"stopCodeRepos", "a code log record for every repository an activation changed"},
 		{"stopObjectCollector", "a barrier on every declaring domain's log at each pass"},
+		{"stopTrashReaper", "a purge of each thing whose time in the trash is over"},
 		{"stopCommitter", "a code log record for every batch of pushes peers propose"},
 		{"stopServingEstate", "every write and linearizable read a peer routes here"},
 	} {
@@ -93,11 +71,9 @@ func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) 
 		switch {
 		case !ok:
 			t.Errorf("the teardown never calls %s", c.stop)
-		case stop > withdraw:
-			t.Errorf("the teardown withdraws the admission (statement %d) before %s "+
-				"(statement %d), which appends %s: a coordinator may take its "+
-				"exclusion while this node is still appending", withdraw, c.stop, stop,
-				c.appends)
+		case stop > release:
+			t.Errorf("the teardown gives the duties back (statement %d) before %s "+
+				"(statement %d), which appends %s", release, c.stop, stop, c.appends)
 		}
 	}
 }

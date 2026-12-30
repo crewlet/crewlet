@@ -145,13 +145,6 @@ const (
 	// RefuseTooStale — this node's lag is past what the caller said it
 	// would accept.
 	RefuseTooStale ReadRefusal = "too_stale"
-
-	// RefuseMaintenance — this node runs in a mode that publishes nothing
-	// ([MaintenanceMode.Publishes]), and a linearizable read APPENDS a
-	// barrier; the other levels keep answering. Not retryable: the mode is the
-	// process's for its life, and every node of a fleet whose files move to
-	// another store is in one.
-	RefuseMaintenance ReadRefusal = "maintenance"
 )
 
 // ReadRefusals are every code. A count of them is derived from this slice,
@@ -160,7 +153,7 @@ var ReadRefusals = []ReadRefusal{
 	RefuseBehind, RefuseDeferred, RefuseDeferredScopeUnknown, RefuseStalled,
 	RefuseBelowFloor, RefuseFloorUnknown, RefuseEvicted, RefuseBrokerUnreachable,
 	RefuseStoreUnreadable, RefuseNoQuorum, RefuseBrokerStalled, RefuseLogFull,
-	RefuseBrokerRefused, RefuseWrongStream, RefuseTooStale, RefuseMaintenance,
+	RefuseBrokerRefused, RefuseWrongStream, RefuseTooStale,
 }
 
 // Valid reports whether a refusal code off the wire is one this build knows.
@@ -187,11 +180,10 @@ func (r ReadRefusal) Retryable() bool {
 func (r ReadRefusal) lag() bool { return r == RefuseBehind || r == RefuseTooStale }
 
 // Elsewhere reports whether ANOTHER node may serve a read this one refused
-// with r: every code but four facts about the whole fleet — `log_full` and
-// `broker_refused` (every node appends its barrier to the one log),
+// with r: every code but three facts about the whole fleet — `log_full` and
+// `broker_refused` (every node appends its barrier to the one log) and
 // `broker_stalled` (a log one member stores takes every barrier through
-// that member's one write path, [Spent.Unconfirmed]) and `maintenance`
-// (every node of a fleet whose files move is in one). A node that
+// that member's one write path, [Spent.Unconfirmed]). A node that
 // cannot decode a record never serves the read while a peer may at once;
 // `wrong_stream` may be this node's rows alone. A code every node gives
 // alike costs the router only a question per node, never a different
@@ -200,7 +192,7 @@ func (r ReadRefusal) lag() bool { return r == RefuseBehind || r == RefuseTooStal
 // one bound.
 func (r ReadRefusal) Elsewhere() bool {
 	switch r {
-	case RefuseLogFull, RefuseBrokerRefused, RefuseBrokerStalled, RefuseMaintenance:
+	case RefuseLogFull, RefuseBrokerRefused, RefuseBrokerStalled:
 		return false
 	}
 	return r.Valid()
@@ -415,7 +407,6 @@ type Incomplete struct {
 // Reader answers reads at a level, over one domain.
 type Reader struct {
 	domain  Domain
-	mode    MaintenanceMode
 	stream  string
 	tables  tables
 	db      readStore
@@ -456,14 +447,6 @@ type ReaderDeps struct {
 	// barrier and the deferrals its coverage probe reads are all that
 	// stream's.
 	Spec StreamSpec
-
-	// Mode is what this node started for, and decides whether a read may
-	// append. A BARRIER IS A PUBLISH, so in a mode that publishes nothing a
-	// linearizable read is refused [RefuseMaintenance], the reader gets no
-	// [ReadIndex] ([NewReader] refuses one), and every other level is served.
-	// REQUIRED: the zero mode is refused, since either reading of it is wrong
-	// in one posture.
-	Mode MaintenanceMode
 
 	DB     readStore
 	Index  *ReadIndex
@@ -506,13 +489,6 @@ func NewReader(d ReaderDeps) (*Reader, error) {
 		return nil, fmt.Errorf("statelog: reader has no waiter")
 	case d.Health == nil:
 		return nil, fmt.Errorf("statelog: reader has no health source")
-	case !d.Mode.Valid():
-		return nil, fmt.Errorf("statelog: reader has no mode (%q; want one of %s): "+
-			"whether a read may append a barrier turns on it", d.Mode, words.Or(MaintenanceModes))
-	case !d.Mode.Publishes() && d.Index != nil:
-		return nil, fmt.Errorf("statelog: a reader in %s mode was given a read index, "+
-			"and a read index appends barriers to a log this mode publishes nothing to",
-			d.Mode)
 	}
 	t, err := newTables(d.Domain, d.Spec)
 	if err != nil {
@@ -528,7 +504,6 @@ func NewReader(d ReaderDeps) (*Reader, error) {
 	}
 	return &Reader{
 		domain:  d.Domain,
-		mode:    d.Mode,
 		stream:  d.Spec.Name,
 		tables:  t,
 		db:      d.DB,
@@ -913,24 +888,12 @@ func (r *Reader) target(ctx context.Context, q Query, floor Position, h Health,
 	switch q.Level {
 	case ReadLinearizable:
 		// A READ INDEX THIS READ ALREADY HOLDS, from a node asked earlier,
-		// is waited through with nothing appended, whatever this node's
-		// mode: as linearizable as its own barrier ([Spent]). Not one from
-		// a generation this node's log has passed, whose sequence is in
-		// another space and would read as reached.
+		// is waited through with nothing appended: as linearizable as its own
+		// barrier ([Spent]). Not one from a generation this node's log has
+		// passed, whose sequence is in another space and would read as reached.
 		if at, held := spent.IndexOn(r.stream); held &&
 			at.Generation >= r.waiter.Reached().Generation {
 			return furthest(waitsThrough(at), floor), at, true, nil
-		}
-		if !r.mode.Publishes() {
-			return Position{}, Position{}, false, &Refused{
-				Code: RefuseMaintenance, Level: q.Level,
-				Detail: fmt.Sprintf("this node runs in %s mode, which publishes "+
-					"nothing, and a linearizable read establishes the log's end "+
-					"by appending a barrier to it — `session`, `consistent_prefix` "+
-					"and `stale` reads append nothing and are still served here, "+
-					"and `linearizable` is answered again once the fleet is back "+
-					"in normal mode", r.mode),
-			}
 		}
 		if r.index == nil {
 			return Position{}, Position{}, false, &Refused{

@@ -2,8 +2,10 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -178,5 +180,44 @@ func TestAnAbsolutePathLiesInTheWorkspaceHoweverItsHomeIsSpelled(t *testing.T) {
 		if got, inside := InWorkspace(tc.box, tc.p); got != tc.want || inside != (tc.want != "") {
 			t.Errorf("%s lies in the workspace at %q (%t), want %q", tc.p, got, inside, tc.want)
 		}
+	}
+}
+
+// A HOME HAS A SECOND PATH ONLY WHERE A LINK LEADS TO IT, and has it too through what reads the home's
+// files over its links, which is how a run's memory is read.
+//
+// Mutations, each red: ask the box alone; name the home's own path.
+func TestAHomeHasASecondPathOnlyBehindALink(t *testing.T) {
+	t.Parallel()
+	at, err := filepath.EvalSymlinks(t.TempDir()) // macOS keeps those behind a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, link := filepath.Join(at, "state"), filepath.Join(at, "link")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{state, link} {
+		local, err := NewLocal(LocalOptions{Placement: Direct, StateDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		box := mustCreate(t, local, Spec{})
+		want := ""
+		if dir == link {
+			want = strings.Replace(box.Home(), link, state, 1)
+		}
+		for name, b := range map[string]Sandbox{"the box": box, "its home's files": ThroughHomeFiles(box),
+			"a home not reached": unreachedHome{box, errors.New("no")}} {
+			if got := RealHome(b); got != want {
+				t.Errorf("%s below %s: the home's second path is %q, want %q", name, dir, got, want)
+			}
+		}
+	}
+	if got := RealHome(NewFakeSandbox("box-1")); got != "" {
+		t.Errorf("a box whose files are not this process's names a second path %q", got)
 	}
 }

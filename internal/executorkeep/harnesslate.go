@@ -145,7 +145,7 @@ func lateGaps(base []EntryDigest, captured []Entry) []lateGap {
 	return gaps
 }
 
-// digestsByKey is each entry's text's [FileDigest] by its key: the base's own,
+// digestsByKey is each entry's [entryDigest] by its key: the base's own,
 // was, for one that says what the base did ([sameText]), and else of the text
 // without its last newline where f may leave that off, so two copies compare.
 func digestsByKey(f Format, entries []Entry, was map[string]string) map[string]string {
@@ -159,7 +159,7 @@ func digestsByKey(f Format, entries []Entry, was map[string]string) map[string]s
 		case open:
 			out[e.Key] = FileDigest(strings.TrimSuffix(e.Text, "\n"))
 		default:
-			out[e.Key] = FileDigest(e.Text)
+			out[e.Key] = entryDigest(f, e.Text)
 		}
 	}
 	return out
