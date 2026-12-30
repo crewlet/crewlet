@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // scriptedRuntime writes an executable named name in a fresh directory that runs
@@ -21,14 +23,15 @@ func scriptedRuntime(t *testing.T, name, script string) string {
 // THE CONTAINER CELL IS READY WHEN ITS DAEMON ANSWERS, and not otherwise: a
 // runtime on PATH whose daemon is down launches no box, and one that hangs is
 // cut off at the probe's budget rather than holding the probe. Each refusal
-// names the one thing to do.
+// names what to do, in words the node's status record carries whole.
 //
 // THE HUNG DAEMON SLEEPS TEN MINUTES, far past the minute the case waits, so
 // the probe answers only by ending its read at its budget, which its detail
 // names; no bound on the machine's clock decides it.
 //
-// Mutation: report ready on a resolved binary alone, or wait on a hung daemon
-// rather than end its read at the budget, and this fails.
+// Mutations, each red: report ready on a resolved binary alone, or where the
+// runtime failed; say what it printed rather than why; wait on a hung daemon past
+// the budget; leave runtime_env out of the fix.
 func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -39,6 +42,7 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 	}{
 		"a daemon that answers": {script: `echo 24.0.7`, ready: true, detail: "Docker 24.0.7", budget: 5 * time.Second},
 		"a daemon that is down": {script: `echo "Cannot connect to the Docker daemon" >&2; exit 1`, detail: "Cannot connect to the Docker daemon", budget: 5 * time.Second},
+		"a runtime that failed": {script: `echo 24.0.7; echo "permission denied" >&2; exit 1`, detail: "permission denied", budget: 5 * time.Second},
 		"a daemon that never answers": {script: `exec sleep 600`, detail: "did not answer a version read within 200ms",
 			budget: 200 * time.Millisecond},
 	} {
@@ -56,8 +60,9 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 			if got.Ready != tc.ready || !strings.Contains(got.Detail, tc.detail) {
 				t.Fatalf("probe = %+v, want ready %v saying %q", got, tc.ready, tc.detail)
 			}
-			if !tc.ready && got.Fix == "" {
-				t.Error("a cell that is not ready names nothing to do about it")
+			if !tc.ready && (!strings.Contains(got.Fix, "providers.sandbox.local.runtime_env") ||
+				len(got.Fix) > coord.MaxModelSaidBytes) {
+				t.Errorf("fix = %q, want it to name runtime_env within %d bytes", got.Fix, coord.MaxModelSaidBytes)
 			}
 		})
 	}

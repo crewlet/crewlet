@@ -245,7 +245,7 @@ Each node probes the cells `providers.sandbox` declares and publishes the answer
 | Cell | Ready when |
 |---|---|
 | `direct` | the node's engine id reads, the box root under `local.state_dir` is writable and a job's [supervisor](#local-sandboxes) starts. A host that cannot end everything a run detaches (a seccomp filter that refuses `PR_SET_CHILD_SUBREAPER`, or a macOS without the calls the supervisor rests on) is ready all the same, and its detail says so |
-| `container` | the node's engine id reads, `local.image` is set, the runtime (`docker` or `podman`, per `local.runtime`) is on the engine's `PATH`, and its daemon answers `version --format '{{.Server.Version}}'` within 5 s |
+| `container` | the node's engine id reads, `local.image` is set, the runtime (`docker` or `podman`, per `local.runtime`) is on the engine's `PATH`, and its daemon answers `version --format '{{.Server.Version}}'` within 5 s, asked as every command of a box is: with the runtime's own environment and [`local.runtime_env`](#local-sandboxes) |
 | `kubernetes` | the cluster's API server answers a list of this node's box pods in the boxes namespace within 5 s |
 
 A cell the company does not declare reads `unconfigured`, never not ready. A cell not ready carries its fix, for example "Install Docker or Podman on this node and restart the engine: PATH is read at start". The probe runs at boot, at every apply and every minute, and never makes a box. `direct` is not probed for host confinement: its box is not confined, so a host without bubblewrap or Landlock still runs it.

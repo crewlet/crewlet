@@ -127,15 +127,18 @@ func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 
 // probeRuntime asks cli's runtime for its daemon's version within budget.
 func probeRuntime(ctx context.Context, cli containerCLI, budget time.Duration) CellProbe {
+	// IT NAMES runtime_env because the runtime is handed little of the engine's
+	// environment ([containerCLI.command]): one that reaches its daemon from a shell
+	// may lack a variable here.
+	const fix = "Start the container daemon on this node, check that the engine's user may reach it, or declare any " +
+		"variable the runtime needs to reach it in providers.sandbox.local.runtime_env"
 	got, err := runHost(ctx, cli.command(budget, "version", "--format", "{{.Server.Version}}"))
 	answer := strings.TrimSpace(got.Stdout)
 	switch {
 	case got.ExitCode == exitTimedOut:
-		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.path, budget),
-			Fix: "Start the container daemon on this node, or check that the engine's user may reach it"}
+		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.path, budget), Fix: fix}
 	case err != nil || got.ExitCode != 0 || answer == "":
-		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.path, whyNoAnswer(got, err)),
-			Fix: "Start the container daemon on this node, or check that the engine's user may reach it"}
+		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.path, whyNoAnswer(got, err)), Fix: fix}
 	}
 	name := "Docker"
 	if cli.podman() {
