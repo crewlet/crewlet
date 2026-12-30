@@ -81,7 +81,7 @@ func TestTheSignInCallbackShowsNothingItWasSent(t *testing.T) {
 	// the integration and where to go back to.
 	if res := mcpLanding(t, e, "code=abc&state=integration"); res.Code != http.StatusOK ||
 		!strings.Contains(res.Body.String(), "Signed in to Acme Shop") ||
-		!strings.Contains(res.Body.String(), "Settings, Integrations") {
+		!strings.Contains(res.Body.String(), "go back to Company › Integrations.") {
 		t.Fatalf("an integration's finished sign-in = %d:\n%s", res.Code, res.Body.String())
 	}
 	got := signIns.seen()

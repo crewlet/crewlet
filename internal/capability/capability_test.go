@@ -126,14 +126,14 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 		"## Your access",
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
 		"- Acme Robots: Build. Everything View does, plus starting a build. Your Crewlet grant " +
-			"sets this; an administrator changes it under Settings, Integrations, Acme Robots, Agents.",
+			"sets this; an administrator changes it under Company › Integrations › Acme Robots › Agents.",
 		"- Acme Hub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
-			"changes it under Settings, Integrations, Acme Hub, Agents.",
+			"changes it under Company › Integrations › Acme Hub › Agents.",
 		"- Not in your Crewlet grant: SSH. An administrator grants an integration under " +
-			"Settings, Integrations, then its Agents tab.",
+			"Company › Integrations, then the integration's Agents tab.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Your access lacks %q:\n%s", want, text)

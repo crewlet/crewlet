@@ -29,6 +29,14 @@ func (d *Definition) Module() *Definition {
 	return d
 }
 
+// Ref is what a connection to d is to, by its names.
+func (d *Definition) Ref() Ref {
+	if d.Base != nil {
+		return Ref{Installed: d.Base.Name, Product: d.Name}
+	}
+	return Ref{Installed: d.Name}
+}
+
 // ParseAll reads a module that has products: file is its own definition, and products
 // are the files of its products, by name. It refuses them together, as [Parse] does one.
 func ParseAll(file []byte, products map[string][]byte) (*Definition, error) {

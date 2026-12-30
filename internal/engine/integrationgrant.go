@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -56,7 +57,7 @@ func (moduleGrants) family() coord.GrantFamily { return coord.IntegrationGrantFa
 func (moduleGrants) source() secrets.Source    { return secrets.SourceIntegrationSignIn }
 func (moduleGrants) key(name string) string    { return integrationKeyPrefix + name }
 func (moduleGrants) page() string {
-	return "the integration's page in Settings, Integrations"
+	return "the integration's page under " + seataccess.IntegrationsPage
 }
 
 // revokesReplaced is false: a revocation may end every grant that the person

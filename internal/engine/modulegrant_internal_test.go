@@ -471,8 +471,12 @@ func TestAModulesSignInComesBackFromWhereItBegan(t *testing.T) {
 		}
 		code, asked := v.allows(t, started.AuthorizeURL)
 		_, err = b.CompleteSignIn(t.Context(), SignInLanding{State: asked.Get("state"), Code: code, Issuer: issuer})
-		if _, refused := errors.AsType[*SignInRefusal](err); refused == taken || taken && err != nil {
+		no, refused := errors.AsType[*SignInRefusal](err)
+		if refused == taken || taken && err != nil {
 			t.Errorf("back from %s it says %v", issuer, err)
+		}
+		if refused && no.Remedy != "Start it again from the integration's page under Company › Integrations" {
+			t.Errorf("back from %s a person is told %q", issuer, no.Remedy)
 		}
 		_, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
 		if err != nil || found != taken {

@@ -53,6 +53,9 @@ func TestAProductIsReadWithItsModule(t *testing.T) {
 	if mail.Name != "suite_mail" || mail.Title != "Acme Mail" || mail.Version != d.Version || mail.Module() != d || d.Module() != d {
 		t.Errorf("a product is %s %s, %q, of %s", mail.Name, mail.Version, mail.Title, mail.Module().Name)
 	}
+	if of, own := mail.Ref(), d.Ref(); of != (module.Ref{Installed: "suite", Product: "suite_mail"}) || own != (module.Ref{Installed: "suite"}) {
+		t.Errorf("a connection to a product is to %+v, one to its module to %+v", of, own)
+	}
 	if mail.Program == nil || mail.Program.Protocol != d.Program.Protocol || len(mail.Program.Reads) != 1 || len(d.Program.Reads) != 0 {
 		t.Errorf("a product's part of the program is %+v", mail.Program)
 	}
