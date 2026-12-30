@@ -229,6 +229,73 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 	})
 }
 
+// ONE THAT WENT ON AFTER ITS EVICTION COUNTS AGAIN, also once its row can't be read: what the row showed against the eviction isn't
+// taken back, so no flag opens a generation past it. Evicted once more, it is gone past.
+//
+// Mutation: have a reanchor forget what the row showed.
+func TestAReanchorGoesPastNobodyThatWentOnAfterItsEviction(t *testing.T) {
+	t.Parallel()
+	p := startsOnARecord(t)
+	p.says("node-x", true)
+	p.beats()
+	evictsX(t, p.e)
+	at := p.level
+	at.Generation++
+	at.Seq += 10
+	p.readsTo(at, nil)
+	unreadRow(t, p.back, "node-x", false)
+	p.beats()
+	nothingToDo(t, "once it went on", p.e)
+	evictsX(t, p.e)
+	p.beats()
+	goesPastX(t, "evicted once more", p.e)
+}
+
+// NOR DOES ONE OF THIS LOG GO PAST A NODE THAT WENT ON WITH ANOTHER, by what its row last said: this node would open a generation here and
+// need that one's snapshot for the other log.
+//
+// Mutation: go by the rows that read alone.
+func TestAReanchorSplitsFromNobodyWhoseUnreadRowWentOnWithAnotherLog(t *testing.T) {
+	t.Parallel()
+	p := startsOnARecord(t)
+	own, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, pages := p.level, own.Domains[doclet.Domain{}.Name()]
+	past.Generation++
+	says := func() {
+		t.Helper()
+		if err := p.back.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): past, doclet.Domain{}.Name(): pages}}); err != nil {
+			t.Fatal(err)
+		}
+		p.beats()
+	}
+	says()
+	evictsX(t, p.e)
+	pages.Generation++
+	says()
+	unreadRow(t, p.back, "node-x", false)
+	p.beats()
+
+	other := doclet.Domain{}.Stream().Name
+	view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil || !strings.Contains(view.Splitting, "node-x") || !strings.Contains(view.Splitting, other) {
+		t.Errorf("the status says %+v (%v), want that node-x re-anchored %s", view, err, other)
+	}
+	for _, force := range []bool{false, true} {
+		_, err := p.e.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, By: reanchorOperator,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: force, Discard: true})
+		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other) {
+			t.Errorf("forced %v the reanchor says %v, want it refused over %s", force, err, other)
+		}
+	}
+	evictsX(t, p.e)
+	p.beats()
+	goesPastX(t, "evicted once more", p.e)
+}
+
 // THE REANCHOR IS THIS NODE'S, NOT THE FLEET'S: a node that never read that row serves the log and rightly says that there is nothing
 // to re-anchor. Once this one opened its generation the other takes its rows by itself.
 //
