@@ -159,6 +159,7 @@
   - `internal/sandbox/executor.TestAConfigurationFileWithASecretIsLeftOutWhole`
   - `internal/sandbox/executor.TestAFolderThatIsALinkIsLeftAloneAndItsNotesAreNot`
   - `internal/sandbox/executor.TestAFolderPastAListingCostsItselfAlone`
+  - `internal/executorkeep.TestASeatsNotesKeepRoomInItsSet`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -730,7 +731,8 @@ of the machine.
 the seat's files are there. So one that is a link, or holds more than a launch
 lists, is left alone and named, where any other shared directory fails the launch
 or costs the box; no file of it that was not kept holds back what the turn
-removed; and its files take half of the set at most, after the notes and skills.
+removed; and its files take half of the set at most, or three quarters with the
+seat's skills, so what one command installs leaves the notes their room.
 
 **A file with a secret in it is kept nowhere**, where a note is kept redacted. A
 script or a definition with a word missing fails in every later run.

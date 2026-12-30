@@ -242,17 +242,20 @@ func TestNothingLeftOutOfTheConfigurationHoldsRemovals(t *testing.T) {
 	}
 }
 
-// A HARNESS'S CONFIGURATION TAKES HALF OF A SET AT MOST, by its files, its bytes and its
-// keyed entries each, whichever came first, and everything else may fill all of it.
+// A SEAT'S NOTES KEEP ROOM IN ITS SET, whichever came first: its harness's configuration
+// takes half at most, that and its skills three quarters, by files, bytes and keyed entries
+// each, and its notes and instructions may fill all of it. A set already past a part, as one
+// kept before that part was made smaller, takes every file the part is not of.
 //
-// Mutations, each red: let configuration fill the set; hold it by two of the three; hold the
-// other kinds to half as well; count what went out of the set as in it still.
-func TestConfigurationTakesHalfOfASetAtMost(t *testing.T) {
+// Mutations, each red: let configuration, or skills, fill the set; count either's room apart
+// from the other's; hold them by two of the three; hold a note, or a skill, to a part that is
+// not its own; count what went out of the set as in it still.
+func TestASeatsNotesKeepRoomInItsSet(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ half, more Room }{
-		"files":   {half: Room{Files: HarnessSetMaxFiles / 2}, more: Room{Files: 1}},
-		"bytes":   {half: Room{Bytes: HarnessSetMaxBytes / 2}, more: Room{Bytes: 1}},
-		"entries": {half: Room{Entries: HarnessSetMaxEntries / 2}, more: Room{Entries: 1}},
+	for name, c := range map[string]struct{ half, quarter, more Room }{
+		"files":   {Room{Files: HarnessSetMaxFiles / 2}, Room{Files: HarnessSetMaxFiles / 4}, Room{Files: 1}},
+		"bytes":   {Room{Bytes: HarnessSetMaxBytes / 2}, Room{Bytes: HarnessSetMaxBytes / 4}, Room{Bytes: 1}},
+		"entries": {Room{Entries: HarnessSetMaxEntries / 2}, Room{Entries: HarnessSetMaxEntries / 4}, Room{Entries: 1}},
 	} {
 		var set SetRoom
 		fits := func(kind FileKind, of Room, want bool, where string) {
@@ -264,15 +267,24 @@ func TestConfigurationTakesHalfOfASetAtMost(t *testing.T) {
 		fits(FileConfig, c.half, true, "an empty set")
 		set.Add(FileConfig, c.half, 1)
 		fits(FileConfig, c.more, false, "beside half a set of configuration")
-		for _, kind := range []FileKind{FileMemory, FileSkill, FileInstructions} {
-			fits(kind, c.half, true, "beside half a set of configuration")
-		}
-		set.Add(FileMemory, c.half, 1)
-		fits(FileMemory, c.more, false, "a full set")
+		fits(FileMemory, c.half, true, "beside half a set of configuration")
+		fits(FileSkill, c.quarter, true, "beside half a set of configuration")
+		set.Add(FileConfig, c.more, 1)
+		fits(FileSkill, c.more, true, "beside more configuration than its part")
+		set.Add(FileConfig, c.more, -1)
+		set.Add(FileSkill, c.quarter, 1)
+		fits(FileSkill, c.more, false, "beside three quarters of configuration and skills")
+		set.Add(FileSkill, c.more, 1)
+		fits(FileMemory, c.more, true, "beside more skills than their part")
+		set.Add(FileSkill, c.more, -1)
+		fits(FileInstructions, c.quarter, true, "beside three quarters of configuration and skills")
 		set.Add(FileConfig, c.half, -1)
 		fits(FileConfig, c.half, true, "where the configuration went")
+		fits(FileSkill, c.half, true, "where the configuration went")
 		set.Add(FileSkill, c.half, 1)
-		fits(FileInstructions, c.more, false, "a set full of notes and skills")
+		fits(FileConfig, c.more, false, "beside three quarters of skills")
+		set.Add(FileMemory, c.quarter, 1)
+		fits(FileMemory, c.more, false, "a full set")
 	}
 }
 

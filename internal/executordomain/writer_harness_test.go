@@ -894,7 +894,7 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
-	part := strings.Repeat("p", 900<<10)
+	part := strings.Repeat("p", 700<<10)
 	archived := skill("skills/.archive/old/SKILL.md", part)
 	archived.Unloaded = true
 	res := applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), archived,
@@ -966,9 +966,9 @@ func TestANewerFileEvictsTheOldestStoredUnloadedOnes(t *testing.T) {
 			gone: []string{"global/observations/_inbox/a.md"},
 		},
 		"a live skill, archived ones": {
-			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(900)))},
-				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(900)))}},
-			last: skill("skills/live/SKILL.md", part(900)),
+			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(700)))},
+				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(700)))}},
+			last: skill("skills/live/SKILL.md", part(700)),
 			left: []executorkeep.LeftOut{{Path: "skills/.archive/z/SKILL.md", Why: executorkeep.LeftEvicted}},
 			kept: map[string]bool{"skills/.archive/a/SKILL.md": true, "skills/live/SKILL.md": false},
 			gone: []string{"skills/.archive/z/SKILL.md"},
