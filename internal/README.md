@@ -206,7 +206,7 @@
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
 | `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. |
-| `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
+| `nodestart` | What one start of a node leaves for the next, in files beside its store (its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
 | `selfprofile` | What this process is busy with and waits for, watched for a moment, by places in the code. |
 | `stacks` | The stacks of a process's goroutines, read from the text that Go prints them as. |
