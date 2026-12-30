@@ -49,6 +49,8 @@ type fleetSight struct {
 	data    []logHolders
 	// more is what those nodes had read that the logs don't hold, by id, read with data.
 	more map[string]readMore
+	// declines is why the node that looks leaves the removals to another ([Engine.declinesRemovals]), where whoever looks asked.
+	declines declineReason
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -399,34 +401,46 @@ func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
 	return nodes
 }
 
-// unseenTo is the nodes that would see to it that this one, which is down, is gone, where every one of them asks: such a node leaves that to
-// another ([Engine.declinesRemovals]), and none is left. None where one of them doesn't ask.
-func (n *nodeSight) unseenTo(went map[string]bool) (nodes []words.Said) {
-	if n.heard() {
-		return nil
-	}
-	asking := n.asking(went)
+// carriers is the nodes that run beside this one and may see to the removals, by id: whether one leaves them to another now only that one
+// knows ([Engine.declinesRemovals]).
+func (n *nodeSight) carriers(went map[string]bool) (nodes []string) {
 	for _, p := range n.besides(went) {
-		switch {
-		case !p.RunsWorkers() || !p.HoldsData():
-		case !slices.Contains(asking, words.Said(p.ID)):
-			return nil
-		default:
-			nodes = append(nodes, words.Said(p.ID))
+		if p.RunsWorkers() && p.HoldsData() {
+			nodes = append(nodes, p.ID)
 		}
 	}
 	slices.Sort(nodes)
 	return nodes
 }
 
-// unseen says that of the nodes of unseenTo, and what somebody has to do, "" where there is none.
+// unseen says that nobody would see to it that this node, which is down, is gone, and what somebody has to do, "" where one may. A node that
+// asks leaves that to another, which its row shows, and so may the one that looks. OF EVERY OTHER ONE IT ISN'T KNOWN, and the record says it
+// once nobody took it ([nodeRemovalsDuty.saysNobodyDoes]).
 func (n *nodeSight) unseen(went map[string]bool) string {
-	asking := n.unseenTo(went)
-	if len(asking) == 0 {
+	if n.heard() {
 		return ""
 	}
-	return fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as `crewlet retention status` "+
-		"there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks"))
+	asking, may := n.asking(went), n.carriers(went)
+	asks := func(node string) bool { return slices.Contains(asking, words.Said(node)) }
+	open := slices.DeleteFunc(slices.Clone(may), asks)
+	here := slices.Contains(open, n.self.ID) && n.declines.key != ""
+	switch {
+	case len(may) == 0:
+		return ""
+	case len(open) == 0:
+		asked := make([]words.Said, len(may))
+		for i, node := range may {
+			asked[i] = words.Said(node)
+		}
+		return fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as `crewlet retention "+
+			"status` there says, and it goes on.", words.And(asked), oneOf(len(asked), "it asks", "one of them asks"))
+	case !here:
+		return ""
+	case len(open) == 1:
+		return "Nobody sees to it yet: " + leavesRemovals(n.self.ID, n.declines) + "."
+	}
+	return fmt.Sprintf("Whether anybody sees to it can't be told yet: %s. Unless another one takes it, `crewlet fleet removals` says so "+
+		"within a few minutes.", leavesRemovals(n.self.ID, n.declines))
 }
 
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether

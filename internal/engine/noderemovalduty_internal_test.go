@@ -36,6 +36,7 @@ type removalFleet struct {
 	gates   *GateResult // what the logs answer, nil where each of them takes it
 	unread  error       // by the fleet's own sight
 	unsaid  error       // by what its broker keeps
+	may     []string    // the nodes that may see to the removals
 	lands   int         // at how many looks more a copy that moves is still on its way
 }
 
@@ -60,6 +61,8 @@ func (f *removalFleet) fleetSight(context.Context) (*fleetSight, error) {
 	out.streams = nil
 	return out, nil
 }
+
+func (f *removalFleet) carriers(context.Context) ([]string, error) { return f.may, nil }
 
 func (f *removalFleet) copiesOn(_ context.Context, fleet *fleetSight, _ ...string) error {
 	fleet.streams = slices.Clone(f.streams)
@@ -974,19 +977,31 @@ func TestOnlyWhoHoldsTheDutySeesToTheRemovals(t *testing.T) {
 
 // WHOEVER SEES TO THE REMOVALS HAS ALL THAT THE LOGS SAY OF WHOM THEY COUNT, and is counted by them itself. One that hasn't, or isn't, leaves
 // them to another, and gives back the duty that it may hold: by its own rows a node that is evicted may be one that never was. A copy that is
-// wrong stays so until somebody acts, which is said as a warning.
+// wrong stays so until somebody acts, which is said as a warning. One that is out of service since its log has the node evicted is said as that:
+// nobody can put the copy right.
 //
-// Mutations: ask whether a copy is wrong and not whether it has caught up, or say the one as the other; ask it of the log that carries no
+// Mutations: say each copy that is out as wrong; say the eviction before another copy that is wrong; take one that is out for an eviction that
+// is over for one that serves; ask whether a copy is wrong and not whether it has caught up, or say the one as the other; ask it of the log that carries no
 // evictions; have one see to them that a log evicted; keep the duty.
 func TestWhoSeesToTheRemovalsKnowsWhomTheLogsCount(t *testing.T) {
 	t.Parallel()
+	executorName := executordomain.Domain{}.Name()
+	evictedBesideAWrongCopy := faultyOn(statelog.RefuseEvicted, executorName)
+	evictedBesideAWrongCopy.domains[trackerName] = wrongOn(trackerName).domains[trackerName]
 	for name, tc := range map[string]struct {
 		copies  copyVerdict
 		evicted string // by one of the logs
 		leaves  bool
 		said    slog.Level
+		since   string
 	}{
-		"it has all of them":                       {copies: soundCopy()},
+		"it has all of them": {copies: soundCopy()},
+		"it is evicted, and its copy is out for that": {copies: faultyOn(statelog.RefuseEvicted, executorName), evicted: "node-a", leaves: true,
+			said: slog.LevelDebug, since: "it is evicted itself"},
+		"the same, and another copy is wrong": {copies: evictedBesideAWrongCopy, evicted: "node-a", leaves: true, said: slog.LevelWarn,
+			since: "its copy of the " + trackerName + " log is out of service"},
+		"a copy is out for an eviction that is over": {copies: faultyOn(statelog.RefuseEvicted, executorName), leaves: true, said: slog.LevelWarn,
+			since: "its copy of the " + executorName + " log is out of service"},
 		"one is to catch up":                       {copies: laggingOn(iamdomain.Domain{}.Name()), leaves: true, said: slog.LevelDebug},
 		"one that carries no evictions is":         {copies: laggingOn(usageName)},
 		"it is evicted itself":                     {copies: soundCopy(), evicted: "node-a", leaves: true, said: slog.LevelDebug},
@@ -1012,9 +1027,116 @@ func TestWhoSeesToTheRemovalsKnowsWhomTheLogsCount(t *testing.T) {
 			if asked, gaveBack := claim.asked.Load() != 0, claim.gaveBack.Load() != 0; asked == tc.leaves || gaveBack != tc.leaves {
 				t.Errorf("it asked for the duty: %v, and gave it back: %v, want that it leaves them: %v", asked, gaveBack, tc.leaves)
 			}
-			if said := e.declinesRemovals(t.Context()).level; said != tc.said {
-				t.Errorf("it says so at %s, want %s", said, tc.said)
+			if why := e.declinesRemovals(t.Context()); why.level != tc.said || tc.since != "" && why.since != tc.since {
+				t.Errorf("it says %q at %s, want %q at %s", why.since, why.level, tc.since, tc.said)
 			}
 		})
 	}
+}
+
+// A REMOVAL THAT NOBODY TAKES ON SAYS SO ON ITS RECORD, or no alarm would come of it: once the duty was seen free for as long as a claim of it
+// lasts, by one node that leaves the removals to another. What it couldn't read isn't free, and isn't held either.
+//
+// Mutations: say it at once; take a lease that couldn't be read for one that nobody holds, or begin anew after it; say it while another one
+// holds the duty; go on counting from before that; write over what a node that runs says already, or leave what one says that doesn't run any
+// more; say it of a removal that is over; have a node say it that may never see to them.
+func TestARemovalThatNobodyTakesOnSaysSo(t *testing.T) {
+	t.Parallel()
+	const goes, over, held, unread = "node-c", "node-d", "node-b", "?"
+	copyOut := copyDeclineReason(t.Context(), nodeRemovalsDecline, func(context.Context, ...string) (string, bool) { return trackerName, true }, nil)
+	says := func(node string) string {
+		return "nobody has taken it on: " + node + " leaves it to another one, since its copy of the " + trackerName + " log is out of service, and " +
+			"`crewlet retention status` there says what to do"
+	}
+	both := []string{"node-a", "node-b"}
+	for name, tc := range map[string]struct {
+		looks []string // who holds the duty at each look, one every [nodeRemovalsLook]
+		waits string   // what the record says before
+		may   []string
+		at    int    // the look that writes it, 0 for none
+		want  string // what the record says at last
+	}{
+		"nobody holds the duty":                   {looks: []string{"", "", "", "", ""}, may: both, at: 4, want: says("node-a")},
+		"the last holder waited for something":    {looks: []string{"", "", "", ""}, waits: "room", may: both, at: 4, want: says("node-a")},
+		"another one holds it":                    {looks: []string{held, held, held, held, held}, waits: "room", may: both, want: "room"},
+		"another one held it in between":          {looks: []string{"", "", held, "", "", "", ""}, may: both, at: 7, want: says("node-a")},
+		"the lease can't be read for a while":     {looks: []string{"", "", unread, "", "", ""}, may: both, at: 6, want: says("node-a")},
+		"the lease can't be read":                 {looks: []string{unread, unread, unread, unread, unread}, may: both},
+		"another one that runs says so":           {looks: []string{"", "", "", "", ""}, waits: says("node-b"), may: both, want: says("node-b")},
+		"another one that is gone said so":        {looks: []string{"", "", "", ""}, waits: says("node-b"), may: both[:1], at: 4, want: says("node-a")},
+		"one that another's name begins said so":  {looks: []string{"", "", "", ""}, waits: says("node-bb"), may: both, at: 4, want: says("node-a")},
+		"it may never see to the removals itself": {looks: []string{"", "", "", "", ""}, may: both[1:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := &removalFleet{may: tc.may}
+				d, records := f.duty()
+				d.declines = func(context.Context) declineReason { return copyOut }
+				d.claim = func(context.Context) (bool, error) { t.Error("it asks for the duty"); return false, nil }
+				by := ""
+				d.holder = func(context.Context) (string, error) {
+					if by == unread {
+						return "", errors.New("store unreachable")
+					}
+					return by, nil
+				}
+				asksFor(t, records, func(is *coord.NodeRemoval) { is.Waits = tc.waits }, goes)
+				asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = coord.RemovalOut }, over)
+				was, out := removalOf(t, records, goes), removalOf(t, records, over)
+				wrote := 0
+				for i, holds := range tc.looks {
+					by = holds
+					if next, err := d.look(t.Context()); next != nodeRemovalsLook || (err != nil) != (by == unread) {
+						t.Fatalf("look %d is answered %v, and the next comes in %s", i+1, err, next)
+					}
+					if is := removalOf(t, records, goes); is.Version != was.Version {
+						was, wrote = is, wrote*10+i+1
+					}
+					time.Sleep(nodeRemovalsLook)
+				}
+				if wrote != tc.at || was.Waits != tc.want {
+					t.Errorf("it was written at look %d, and says %q, want at %d and %q", wrote, was.Waits, tc.at, tc.want)
+				}
+				if is := removalOf(t, records, over); is.Version != out.Version || len(f.did) != 0 {
+					t.Errorf("one that is over says %+v, and it did %q", is, f.did)
+				}
+			})
+		})
+	}
+}
+
+// WHOEVER TAKES THE DUTY HAS THE LAST WORD: what a node writes that found it free goes over nothing that was written since it read the record,
+// and is gone once somebody sees to the removal.
+//
+// Mutations: write whatever the record says by then; keep the word of nobody.
+func TestWhoTakesARemovalOnHasTheLastWord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const goes = "node-c"
+		f := &removalFleet{may: []string{"node-a"}}
+		d, records := f.duty()
+		leaves := declineReason{key: "copy", since: "its copy is out", ends: "somebody has to help"}
+		d.declines = func(context.Context) declineReason { return leaves }
+		d.holder = func(context.Context) (string, error) { return "", nil }
+		asksFor(t, records, nil, goes)
+		d.free.span = nodeRemovalsDutyTTL
+		d.records = &hurried{fleetStore: records, change: func() {
+			is := removalOf(t, records, goes)
+			is.Waits = "room"
+			if _, ok, err := records.SetNodeRemoval(t.Context(), is); err != nil || !ok {
+				t.Fatalf("have another one write: %v, %v", ok, err)
+			}
+		}}
+		if _, err := d.look(t.Context()); err != nil || removalOf(t, records, goes).Waits != "room" {
+			t.Errorf("over the word of who took it it wrote %q (%v)", removalOf(t, records, goes).Waits, err)
+		}
+		if _, err := d.look(t.Context()); err != nil || !strings.HasPrefix(removalOf(t, records, goes).Waits, nobodyTook+"node-a ") {
+			t.Fatalf("the premise: the next look has it say %q (%v)", removalOf(t, records, goes).Waits, err)
+		}
+		leaves = declineReason{}
+		if _, err := d.look(t.Context()); err != nil || len(f.did) != 1 || removalOf(t, records, goes).Waits != "" || d.free != (seenFree{}) {
+			t.Errorf("once it sees to it it did %q, and the record says %q (%v)", f.did, removalOf(t, records, goes).Waits, err)
+		}
+	})
 }

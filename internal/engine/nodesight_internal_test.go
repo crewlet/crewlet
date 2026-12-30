@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -50,6 +51,7 @@ type seenFleet struct {
 	more    map[string]readMore // what a node had read that the logs don't hold
 	badRows map[string]bool     // whose rows can't be read, and whether node-a had read them before
 	asks    []string            // the nodes that serve nothing of a log until somebody answers them
+	leaves  declineReason       // why node-a leaves the removals to another
 	report  time.Time           // when each wrote its row, where a case goes by that
 	stood   uint64              // how far it had read then
 	needed  []placement.NodeRole
@@ -64,7 +66,7 @@ func (f seenFleet) sight() *fleetSight {
 	if f.data == nil {
 		f.data = fleetServers
 	}
-	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
+	out := &fleetSight{declines: f.leaves, self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
 		known: map[string]bool{}, unread: map[string]bool{}, counted: map[string]int{},
 		needed: func(role placement.NodeRole) bool { return slices.Contains(f.needed, role) },
 		where:  fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, now: clockHere()}}
@@ -618,6 +620,9 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"node-a": {placement.RoleData, placement.RoleWorkers}, "node-b": {placement.RoleData}, "node-d": {placement.RoleData}}
 	both := []placement.NodeRole{placement.RoleMail, placement.RoleGitlet}
 	kbRead := map[string]readMore{goes: {logs: []words.Said{"KB up to record 90 of generation 1"}}}
+	copyOut := copyDeclineReason(t.Context(), nodeRemovalsDecline, func(context.Context, ...string) (string, bool) { return "tracker", true }, nil)
+	const outOfService = "node-a leaves it to another one, since its copy of the tracker log is out of service, and `crewlet retention status` " +
+		"there says what to do"
 	drained := seenFleet{data: four, roles: map[string][]placement.NodeRole{goes: {placement.RoleData, placement.RoleGitlet}},
 		needed: []placement.NodeRole{placement.RoleGitlet}, away: map[string]coord.NodeAway{goes: isAway(goes, coord.AwayDrained)}}
 	failing := drained
@@ -744,7 +749,16 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 				"there says, and it goes on.", steps}},
 		"one that is down, while one of the others asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"}},
 			down: true, warns: []string{steps}},
-		"one that runs, while the others ask": {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
+		"one that is down, while the only one that could see to it leaves it": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut,
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-d": {placement.RoleData}}}, down: true,
+			warns: []string{"Nobody sees to it yet: " + outOfService + ".", steps}},
+		"the same, where the others ask": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut, asks: []string{"node-b", "node-d"}},
+			down: true, warns: []string{"Nobody sees to it yet: " + outOfService + ".", steps}},
+		"the same, where of another one it isn't known": {fleet: seenFleet{data: four, silent: []string{goes}, leaves: copyOut, asks: []string{"node-b"}},
+			down: true, warns: []string{"Whether anybody sees to it can't be told yet: " + outOfService + ". Unless another one takes it, `crewlet fleet " +
+				"removals` says so within a few minutes.", steps}},
+		"one that runs, while the one that is asked leaves it": {fleet: seenFleet{data: four, leaves: copyOut}, warns: []string{steps}},
+		"one that runs, while the others ask":                  {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
 		"one that is down, and last said what it had read in a row that can't be read any more": {fleet: seenFleet{data: four, silent: []string{goes},
 			badRows: map[string]bool{goes: true}, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, down: true,
 			warns: []string{"What it had read of the logs is known by its report of 2031-04-02T03:00:00Z: whatever it read after that and they don't " +
