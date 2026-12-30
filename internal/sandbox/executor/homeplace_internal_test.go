@@ -244,7 +244,12 @@ func (h *placedHome) do(err error) {
 // runs runs cmd, a lock a killed one left broken after a few polls.
 func (h *placedHome) runs(cmd string) (int, string) {
 	h.t.Helper()
-	code, _, said := saidUnder(h.t, h.argv, "", soonLock(h.t, cmd))
+	if cmd = soonLock(h.t, cmd); len(cmd) >= 128<<10 { // past one argument: from a file, as the engine hands it ([Paths.ClearScript])
+		file := h.t.TempDir() + "/script.sh"
+		putAt(h.t, file, cmd)
+		cmd = ". " + shellword.Quote(file)
+	}
+	code, _, said := saidUnder(h.t, h.argv, "", cmd)
 	return code, said
 }
 

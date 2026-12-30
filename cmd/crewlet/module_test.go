@@ -74,11 +74,11 @@ func moduleCmd(t *testing.T, n *moduleNode, typed string, args ...string) (strin
 const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func offeredTracker() modulesapi.Offer {
-	a := moduleasks.Asks{Hosts: []string{"api.example.com", "<Site address>"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
+	a := moduleasks.Asks{Hosts: []string{"api.example.com", "<Site address>"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true, Optional: true}},
 		SignIn: &moduleasks.SignIn{Label: "Sign in to Acme", Scopes: []string{"issues.read"}},
 		Box:    []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment.", "You were named"}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
-		Program: true, Accounts: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
-		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}}, Runs: []moduleasks.Run{{Name: "anchor", Label: "Setup script"}},
+		Program: true, Accounts: true, AccountsChosen: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
+		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}}, Runs: []moduleasks.Run{{Name: "anchor", Label: "Setup script"}, {Name: "key", Label: "Public key", Text: true}},
 		Permissions: []moduleasks.Permission{{Name: "issues", Label: "Issues"}},
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
@@ -101,15 +101,18 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
 		}
 		for _, want := range []string{"Made by Acme\n", "Sends requests to\n  api.example.com\n  the address you give as Site address\n", "Shows links to\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
-			"API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
+			"API key, the company's\n", "Token, each agent's own. It can be left out.\n", "TRACKER_TOKEN",
 			"Asks one person to sign in at Acme Tracker for the whole company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
+			"Makes an account at Acme Tracker for each agent you give one of its own\n  The others work there with your company's account.\n  It turns the account off or deletes it with the agent. Where you choose",
 			"Signs each agent's git in to", "git.example.com",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "  Somebody commented. Answer the comment. You were named.\n",
-			"Runs a program beside Crewlet, which can't read your files or secrets", "Makes an account at Acme Tracker for each agent you turn on", "Cancels an agent's token at Acme Tracker once you turn the agent off or paste another",
-			"Sends you to Acme Tracker to approve each agent", "Install at Acme", "Writes a script for you to run at Acme Tracker, which sets it up\n  Setup script\n  It runs with your own rights there.", "Can be where your company's code lives", trackerDigest, "Lets agents ask to spend money at Acme Tracker\n  An administrator allows each call that does, within the two caps you set",
+			"Runs a program beside Crewlet, which can't read your files or secrets", "Cancels an agent's token at Acme Tracker once you turn the agent off or paste another",
+			"Sends you to Acme Tracker to approve each agent", "Install at Acme", "Writes a script for you to run at Acme Tracker, which sets it up\n  Setup script\n  It runs with your own rights there.",
+			"Gives you a text to paste at Acme Tracker, which sets it up\n  Public key\n  What you paste works there with your own rights. You see all of it first.",
+			"Gives agents the tool sets\n  tracker\n  The tools there are their maker's, who can change them. With them an agent can make changes at Acme Tracker,", "Can be where your company's code lives", trackerDigest, "Lets agents ask to spend money at Acme Tracker\n  An administrator allows each call that does, within the two caps you set",
 			"Can be your company's chat", "Reads threads for your agents", "Can be where your company's tasks are kept",
 			"\nIf you also connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
 			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
@@ -124,6 +127,41 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker","as":""}` || n.summary != "Install Acme Tracker 1.4.0" ||
 			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
 			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
+		}
+	}
+}
+
+func TestAnAddressToAddMayEndWithADigest(t *testing.T) {
+	t.Parallel()
+	const pinned = "ghcr.io/acme/tracker:1.4.0@" + trackerDigest
+	n := &moduleNode{offer: offeredTracker()}
+	if _, err := moduleCmd(t, n, "y\n", "add", pinned); err != nil || n.looked != `{"address":"`+pinned+`","as":""}` {
+		t.Errorf("%v, looked at %s", err, n.looked)
+	}
+}
+
+// ONE LINE FOR WHAT IS TRUE of it: whose account an agent works with, and whether somebody has
+// to sign in, each said in other words where the answer is another.
+func TestWhatIsAskedForIsSaidAsItIs(t *testing.T) {
+	t.Parallel()
+	const some, every, moves = "Makes an account at Acme for each agent you give one of its own\n  The others work there with your company's account.",
+		"Makes an account at Acme for each agent you turn on\n  It turns", "Has agents work at Acme with your company's account until you give them one of their own\n  An agent"
+	const asked, may = "Asks one person to sign in at Acme for the whole company\n  Sign in\n  What",
+		"Lets one person sign in at Acme for the whole company\n  Sign in\n  Nobody has to. It does some of its work without.\n  What"
+	all := []string{some, every, moves, asked, may}
+	for want, now := range map[string]moduleasks.Asks{
+		some:  {Accounts: true, AccountsChosen: true},
+		every: {Accounts: true},
+		moves: {AccountsChosen: true},
+		asked: {SignIn: &moduleasks.SignIn{Label: "Sign in"}},
+		may:   {SignIn: &moduleasks.SignIn{Label: "Sign in", Optional: true}},
+	} {
+		var out bytes.Buffer
+		printAsks(&out, "Acme", now)
+		for _, says := range all {
+			if strings.Contains(out.String(), says) != (says == want) {
+				t.Errorf("it says\n%s\nwant %q and none of the others", out.String(), want)
+			}
 		}
 	}
 }

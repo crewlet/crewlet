@@ -90,7 +90,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `name` | *needed* | The module's name |
 | `version` | *needed* | Three numbers, `1.4.0`, and a suffix after a dash for one that isn't final |
 | `title` | *needed* | What the vendor calls itself, at most 40 |
-| `summary` | *needed* | What the module does, at most 160 |
+| `summary` | *needed* | What the module does, at most 160. The store's search reads it: beside the title and what its category is looked for by (`tickets`, `wiki`, `dns`), write here what people look for this one by |
 | `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
 | `products` | | Names of the [products](#products) in the package, at most 12 |
 | `hosts` | | Where requests go: [Hosts](#hosts) |
@@ -159,7 +159,7 @@ A module may hold several products that share one connection to the vendor. Each
 
 | Key | | What it holds |
 |---|---|---|
-| `steps` | | What a person does at the vendor first: at most 12 *words* of 300 |
+| `steps` | | What a person does at the vendor first: at most 12 *words* of 300. Where an agent's link one page alone, a Test whose key the vendor does not accept sends the person there for a new one |
 | `settings` | | What a person fills in, by name, in the form's order. At most 40 |
 | `keeps` | | What nobody types: made by the engine, or found in an answer. At most 24 |
 | `check` | | The request that says whether the credentials work |
@@ -179,7 +179,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
 | `shape` | | What a text, a secret or each entry of a list looks like |
 | `options` | | A choice's answers, at most 64 |
-| `run` | | A text a person runs at the vendor, whose last line is the answer. The company's alone |
+| `run` | | A text a person runs or pastes at the vendor, which then shows the answer. The company's alone |
 | `units` | | For a list of the company's: `project` or `space`. While nobody fills it in, it is each one that the company's units and seats name |
 
 A setting that nothing uses is refused, unless the module has a program, which is told every answer but the secrets.
@@ -206,7 +206,7 @@ A **run** sets the vendor up to trust a key of the company's own. The person see
 |---|---|---|
 | `by` | *needed* | `program`, which writes the text as the form is filled in |
 | `label` | *needed* | What the form calls it |
-| `language` | *needed* | `sh`, `json`, `yaml`, `sql`, or `text` for none |
+| `language` | *needed* | `sh` or `sql` for a script, whose last line is the answer; `json`, `yaml`, or `text` for none of them, for what is pasted as it stands. The question before an install says which of the two it is |
 | `from` | *needed* | What the program is told: open settings, and at most one key the engine makes, each as `company.<name>` |
 | `hint`, `more` | | *Words* on where to run it, and what else to know |
 
@@ -335,7 +335,7 @@ A **scope**:
 | `whole`, `account` | *needed* | Where one that names no entry of the scope holds, and one for the whole connection |
 | `permission`, `refusal` | | What an agent asks for one by, and how the vendor says that it lacks one |
 
-**`changes`** has a list of at most 6 steps for any of `create`, `enable`, `level`, `scope`, `grants`, `mint`, `disable`, `revoke`, `remove`, `rotate` and `retire`. Where a person makes the account, only `level`, `scope` and `grants`. A step is a sentence, or:
+**`changes`** has a list of at most 6 steps for any of `create`, `enable`, `level`, `scope`, `grants`, `mint`, `disable`, `revoke`, `remove`, `rotate` and `retire`. Where a person makes the account, only `level`, `scope` and `grants`, which the agent's form says too of a key that gives something else than turning the agent on does. A step is a sentence, or:
 
 | Key | | What it holds |
 |---|---|---|
@@ -347,7 +347,7 @@ A **trip**, by its name, has `by: program` and the `label` of its button. Both a
 
 #### Working as the company
 
-With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent. The question before that update says so.
 
 - **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
 - **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.

@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
 import type { AccessOptions } from "~/contract/access.ts";
-import type { ModuleRow } from "~/contract/modules.ts";
+import type { ModuleRow, StoreAnswer } from "~/contract/modules.ts";
 import type { SetupToolState } from "~/contract/setup.ts";
 import {
   engineAnswer,
@@ -17,6 +17,7 @@ import {
   stubEngine,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Integrations } from "./Directory.tsx";
 import { DESK, SPENDING_DESK, connectedAs, deskAccess, deskSetup } from "./moduleFixtures.ts";
 
@@ -41,6 +42,7 @@ async function open(
     offers,
     document = {},
     engine = () => undefined,
+    viewer,
   }: {
     module?: ModuleRow;
     answers?: Record<string, unknown>;
@@ -48,6 +50,7 @@ async function open(
     document?: Record<string, unknown>;
     /** What answers before the answers below do. */
     engine?: (call: EngineCall) => Response | undefined;
+    viewer?: Record<string, unknown> | undefined;
   } = {},
 ): Promise<EngineCall[]> {
   const keys = [...new Set(["desk", ...connected])];
@@ -79,7 +82,11 @@ async function open(
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(connected), ...answers }, { hash });
+  mountSettings(
+    <Routed />,
+    { integrations: connectedAs(connected), settings: { settings: [] }, ...answers },
+    { hash, ...(viewer ? { viewer } : {}) },
+  );
   await act(async () => {});
   return calls;
 }
@@ -272,6 +279,60 @@ test("the list says Not set up until the module is connected, then how each conn
 });
 
 // A SECOND ACCOUNT IS A CONNECTION OF ITS OWN, and the engine judges its name.
+// THE LIST CUTS A LONG NAME, and what it is cut from is somebody else's to choose. Mutation:
+// give the list the bare name and this is red.
+test("a module's whole name is said on pointing at its line", async () => {
+  for (const connected of [[], ["desk"]]) {
+    await open("#/company/integrations", connected);
+    expect(within(await list()).getByTitle("Acme Desk").textContent).toBe("Acme Desk");
+    cleanup();
+  }
+});
+
+// THE PAGE PEOPLE COME BACK TO IS THE CONNECTION'S, so that is where an update is seen; the
+// list is about what works, and says nothing of it.
+test("a connection's page says that the store has a newer version of its module", async () => {
+  const source = "ghcr.io/acme/crewlet-desk";
+  const { name, title, summary, category, logo, readme, licence, asks } = DESK;
+  const listed = { name, title, summary, category, publisher: "acme", logo, readme, licence };
+  const newest = { version: "1.1.0", source, digest: `sha256:${"b".repeat(64)}`, asks };
+  const shelf: StoreAnswer = {
+    off: false,
+    problem: "",
+    read_at: "2026-12-26T09:00:00Z",
+    modules: [{ ...listed, newest: { ...newest, published: "2026-12-14T00:00:00Z", format: 1 } }],
+  };
+  const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
+  const none = { ...shelf, problem: "the registry did not answer", read_at: null, modules: [] };
+  for (const { module = {}, store = engineAnswer(shelf, 200), viewer, says, asked } of [
+    { says: true, asked: 1 },
+    { module: { version: "1.1.0" }, says: false, asked: 1 },
+    { module: { source: "ghcr.io/example/desk" }, says: false, asked: 1 },
+    { module: { source: "" }, says: false, asked: 0 },
+    { store: engineAnswer(none, 200), says: false, asked: 1 },
+    { store: engineAnswer({ error: "unavailable" }, 503), says: false, asked: 1 },
+    { viewer: managed, says: false, asked: 0 },
+  ]) {
+    const calls = await open(PAGE, ["desk"], undefined, {
+      module: { ...DESK, source, ...module },
+      engine: ({ path }) => (path === "/modules/store" ? store.clone() : undefined),
+      viewer,
+    });
+    await screen.findByRole("tab", { name: /Agents/ });
+    const words = "Acme Desk 1.1.0 is in the store, and 1.0.0 is installed.";
+    if (says) {
+      const line = await screen.findByText(words, { exact: false });
+      expect(within(line).getByRole("link").getAttribute("href")).toBe(
+        "#/company/integrations/store/desk",
+      );
+    }
+    expect(calls.filter((c) => c.path === "/modules/store")).toHaveLength(asked);
+    expect(document.body.textContent.includes("is in the store")).toBe(says);
+    expect((await list()).textContent).not.toContain("1.1.0");
+    cleanup();
+  }
+});
+
 test("another account asks for a name, then the same form under it", async () => {
   const calls = await open(PAGE, ["desk"]);
   fireEvent.click(await screen.findByRole("button", { name: "Connect another" }));
@@ -349,6 +410,42 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
     "/setup/integrations/desk_eu",
   ]);
+});
+
+// THE LOCK IS THERE FROM THE PRESS ON, on a page nobody left: the connection's row knows of the
+// disconnect at once, while the answer about its agents is not read yet.
+// Mutation: hand the access no row, and the switch stays free.
+test("an open Agents tab is locked as soon as a disconnect is asked for", async () => {
+  let leaving = false;
+  const reads: string[] = [];
+  await open(PAGE, ["desk"], undefined, {
+    answers: {
+      integrations: () => {
+        const answer = connectedAs(["desk"]);
+        const [row] = answer.integrations;
+        return {
+          ...answer,
+          integrations: [{ ...row, reconcile: { phase: "ready", disconnecting: leaving } }],
+        };
+      },
+    },
+    engine: (call) => {
+      if (call.method === "DELETE") leaving = true;
+      if (!call.path.endsWith("/access")) return undefined;
+      reads.push(leaving ? "after" : "before");
+      // IT CANNOT BE REACHED once the disconnect runs, which keeps what was read.
+      if (leaving) throw new TypeError("Failed to fetch");
+      return engineAnswer(deskAccess("desk", { sre: "on" }), 200);
+    },
+  });
+  expect(await screen.findByRole("switch")).toHaveProperty("disabled", false);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("alertdialog");
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
+  fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.getByRole("switch")).toHaveProperty("disabled", true));
+  expect(reads).toContain("after");
 });
 
 /** The module with a tool that gives money back, and whether an administrator allows each call. */

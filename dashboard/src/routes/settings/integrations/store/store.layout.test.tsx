@@ -18,8 +18,8 @@ const ASKS: ModuleAsks = {
   hosts: ["api.payments.example.com", "<Workspace>.a-rather-long-name-of-a-host.example.com"],
   links: ["dash.payments.example.com"],
   secrets: [
-    { name: "key", label: "Secret key", agents: false },
-    { name: "token", label: "Restricted key", agents: true },
+    { name: "key", label: "Secret key", agents: false, optional: false },
+    { name: "token", label: "Restricted key", agents: true, optional: true },
   ],
   people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
   box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
@@ -44,17 +44,22 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
   program: true,
   accounts: true,
+  accounts_chosen: true,
   permissions: [
     { name: "contents", label: "Contents" },
     { name: "pull_requests", label: "Pull requests" },
   ],
   ends: true,
-  runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
+  runs: [
+    { name: "anchor", label: "Setup script for the account agents work in", text: false },
+    { name: "key", label: "Public key of the account agents work in", text: true },
+  ],
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
   sign_in: {
     label: "Sign in with Payments",
     hint: [],
     scopes: ["https://www.example.com/auth/payments.accounts.readonly", "payments.write"],
+    optional: true,
   },
   spend: {
     label: "Billing account",
@@ -72,7 +77,7 @@ const ASKS: ModuleAsks = {
       asks: {
         hosts: ["tax.a-rather-long-name-of-a-host.example.com"],
         links: [],
-        secrets: [{ name: "token", label: "Tax token", agents: true }],
+        secrets: [{ name: "token", label: "Tax token", agents: true, optional: false }],
         people: null,
         box: [],
         git: [],
@@ -84,6 +89,7 @@ const ASKS: ModuleAsks = {
         servers: [],
         program: false,
         accounts: false,
+        accounts_chosen: false,
         permissions: [],
         ends: false,
         runs: [],
@@ -132,10 +138,11 @@ function Routed() {
   return <Integrations kind={path[2]} module={path[3]} />;
 }
 
-function open(hash: string) {
+function open(hash: string, looked?: Response) {
   stubEngine((call) => {
     const [path] = call.path.split("?");
     const m = SHELF[0]!;
+    if (path === "/modules/look" && looked) return looked.clone();
     if (path === "/modules/look") {
       const offered = { ...m, ...m.newest!, connections: [] };
       return engineAnswer(
@@ -199,6 +206,22 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   expect(overflowing(document.body)).toEqual([]);
+});
+
+// A REFUSAL REPEATS THE ADDRESS, which is one long word. Mutation: let it run on as it
+// stands and it leaves the dialog on the right.
+test.each([1440, 390])("at %ipx a refused address breaks inside the dialog", async (width) => {
+  await page.viewport(width, 1000);
+  const address = `registry.example.com/a-publisher/crewlet-payments:2.1.0@sha256:${"a".repeat(63)}`;
+  const detail = `"${address}" must have sha256: and 64 hex digits after the @, or end before it`;
+  open("#/company/integrations/store", engineAnswer({ error: "module_unusable", detail }, 422));
+  fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: address } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look it up" }));
+  const refusal = await within(dialog).findByText(/64 hex digits/);
+  expect(refusal.scrollWidth).toBeLessThanOrEqual(refusal.clientWidth + 1);
+  expect(refusal.getBoundingClientRect().right).toBeLessThan(dialog.getBoundingClientRect().right);
 });
 
 // WHAT IS AGREED TO IS SEEN AT ONCE, whatever a module asks for: this one has every kind

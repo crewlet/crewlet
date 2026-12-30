@@ -32,6 +32,7 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    accounts_chosen: false,
     permissions: [],
     ends: false,
     runs: [],
@@ -95,6 +96,7 @@ export const SUITE: ModuleRow = {
         asks: {
           ...PEOPLED_DESK.asks,
           accounts: true,
+          accounts_chosen: false,
           tools: [{ name: "send", about: "Send a mail.", writes: true, asks: "each", from: "" }],
         },
       },
@@ -268,16 +270,25 @@ export type Standings = Readonly<Record<string, Standing>>;
 const NAMES: Record<string, string> = { cto: "CTO", dev: "Dev", qa: "QA" };
 
 /** The connection as [deskSetup] has it, with what it asks of each agent. */
-export function staffedSetup(key: string, standings: Standings): SetupToolState {
+export function staffedSetup(
+  key: string,
+  standings: Standings,
+  levels?: typeof LEVELS,
+): SetupToolState {
   const handles = Object.keys(standings);
   return {
     ...deskSetup(key, true),
     agents_waiting: handles.filter((handle) => standings[handle] === "waiting"),
-    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!)),
+    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!, levels)),
   };
 }
 
-function agentSetup(key: string, handle: string, standing: Standing): SetupSeatState {
+function agentSetup(
+  key: string,
+  handle: string,
+  standing: Standing,
+  levels?: typeof LEVELS,
+): SetupSeatState {
   const sealed = `MODULE_DESK__TOKEN__${handle.toUpperCase()}`;
   const on = standing !== "off";
   return {
@@ -322,6 +333,15 @@ function agentSetup(key: string, handle: string, standing: Standing): SetupSeatS
           present: on,
         },
       ],
+      // Of an agent that is off, where there is a level to have.
+      ...(on || !levels
+        ? {}
+        : {
+            turns_on: {
+              says: `Saving turns ${NAMES[handle] ?? handle} on at ${levels[0]!.name}.`,
+              choose: "another level",
+            },
+          }),
     },
   };
 }

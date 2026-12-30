@@ -53,6 +53,7 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  accounts_chosen: false,
   permissions: [],
   ends: false,
   runs: [],
@@ -66,7 +67,7 @@ const NOTHING: ModuleAsks = {
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
   links: ["dashboard.stripe.com"],
-  secrets: [{ name: "key", label: "Stripe key", agents: false }],
+  secrets: [{ name: "key", label: "Stripe key", agents: false, optional: false }],
   people: { label: "Stripe user ID", hint: [], mention: "@{id}" },
   box: ["STRIPE_KEY"],
   git: ["git.stripe.example.com"],
@@ -87,11 +88,17 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  accounts_chosen: false,
   permissions: [],
   ends: true,
-  runs: [{ name: "anchor", label: "Setup script" }],
+  runs: [{ name: "anchor", label: "Setup script", text: false }],
   trips: [{ name: "install", label: "Install at Stripe" }],
-  sign_in: { label: "Sign in with Stripe", hint: [], scopes: ["read_only", "refunds.write"] },
+  sign_in: {
+    label: "Sign in with Stripe",
+    hint: [],
+    scopes: ["read_only", "refunds.write"],
+    optional: false,
+  },
   spend: {
     label: "Balance",
     hint: [],
@@ -320,6 +327,85 @@ test("a search finds the start of a word, names first, and says which product it
   expect(said("monitoring")).toEqual([]);
 });
 
+// THE BEST FIT, NOT THE FIRST: a whole word before the beginning of one, and what is
+// called exactly that before what only has it in its name. Mutation: name the first product
+// that fits, or keep the page's order among the names that do.
+test("a search names the product that fits best, and puts the best fit first", () => {
+  const product = (title: string) => ({ title, summary: "Its own", category: "advertising" });
+  const offers = [
+    {
+      key: "acme",
+      category: "cloud",
+      title: "Acme Cloud",
+      summary: "Projects",
+      products: ["Acme AdSpace", "Acme Ads Reports", "Acme Ads"].map(product),
+    },
+    { key: "adsorb", category: "chat", title: "Adsorb", summary: "Rooms" },
+    { key: "orchard", category: "advertising", title: "Orchard Ads", summary: "Campaigns" },
+  ].map((o) => ({ ...o, href: "", mark: null }));
+  const said = (words: string) =>
+    found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
+  expect(said("ads")).toEqual(["acme: Acme Ads Reports", "orchard", "adsorb"]);
+  expect(said("Acme Ads")).toEqual(["acme: Acme Ads"]);
+  expect(said("acme ad")).toEqual(["acme: Acme AdSpace"]);
+  expect(said("acme cloud")).toEqual(["acme"]);
+});
+
+// LOOKED FOR BY WHAT ONE WANTS TO DO WITH IT, which no app has to write into its own two
+// lines: a category's own words find what is in it, after everything that says it itself.
+// Mutation: leave a category's words out, or rank them with what an app says.
+test("a search finds an app by what its category is looked for by", () => {
+  const offers = [
+    { key: "desk", category: "work", title: "Desk", summary: "Boards for a team" },
+    {
+      key: "suite",
+      category: "work",
+      title: "Suite",
+      summary: "Work, together",
+      products: [{ title: "Suite Papers", summary: "Written together", category: "docs" }],
+    },
+    { key: "forge", category: "code", title: "Forge", summary: "Closes tickets as it merges" },
+    { key: "rack", category: "cloud", title: "Rack", summary: "Machines by the hour" },
+  ].map((o) => ({ ...o, href: "", mark: null }));
+  const said = (words: string) =>
+    found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
+  expect(said("tickets")).toEqual(["forge", "desk", "suite"]);
+  for (const words of ["wiki", "documents"]) expect(said(words)).toEqual(["suite: Suite Papers"]);
+  for (const words of ["repository", "repositories", "repo", "pull request", "ci", "pipeline"]) {
+    expect(said(words)).toEqual(["forge"]);
+  }
+  // ISSUES ARE WORKED ON WHERE THE CODE IS, as they are in a tracker.
+  expect(said("issues")).toEqual(["desk", "suite", "forge"]);
+  for (const words of [
+    "kubernetes",
+    "dns",
+    "domain",
+    "database",
+    "website",
+    "hosting",
+    "cdn",
+    "firewall",
+  ]) {
+    expect(said(words)).toEqual(["rack"]);
+  }
+  expect(said("suite wiki")).toEqual(["suite: Suite Papers"]);
+});
+
+// A SERVER REACHED OVER SSH is among the clouds and sells none of what they do.
+// Mutation: let the category's words find it.
+test("SSH is found by its own words and not by what a cloud is looked for by", async () => {
+  await open(STORE);
+  await screen.findByRole("link", { name: "SSH" });
+  const looked = (value: string) => {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the store" }), {
+      target: { value },
+    });
+    return screen.queryByText(/^Nothing matches/) === null;
+  };
+  expect(looked("servers")).toBe(true);
+  expect(looked("kubernetes")).toBe(false);
+});
+
 // NOTHING FOUND IS NO EMPTY PAGE: what there is stands under a line that says so.
 test("a search that finds nothing shows everything there is", async () => {
   await open(STORE);
@@ -331,6 +417,17 @@ test("a search that finds nothing shows everything there is", async () => {
   expect(said.getAttribute("role")).toBe("status");
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
+});
+
+// AN APP'S NAME STANDS ONCE ON ITS PAGE: a README opens on it, and so does the page. A first
+// heading that says something else is the README's own. Mutation: draw the README as it came.
+test("an app's page leaves out the README's own title", async () => {
+  await open(PAGE, {
+    shelf: { ...SHELF, modules: [{ ...LISTED, readme: "# Stripe\n\nIt charges.\n\n## Set up" }] },
+  });
+  expect(await screen.findByText("It charges.")).toBeTruthy();
+  expect(screen.getAllByRole("heading", { name: "Stripe" })).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Set up" }).tagName).toBe("H3");
 });
 
 // WHAT IT IS FOR is said before what it may do. Mutation: leave the summary out.
@@ -391,7 +488,7 @@ test("an install says in a line each what it asks for", async () => {
     "Signs in with 1 secret of your company, which Crewlet keeps",
     "Runs a program beside Crewlet, which can't read your files or secrets",
     "Gives agents 2 tools, 1 of which makes changes",
-    "Gives agents the tool set stripe-docs",
+    "Gives agents the tool set stripe-docs, which can make changes",
     "Lets agents ask to spend money at Stripe",
     "Wakes agents when 1 kind of event happens at Stripe",
     "Can be your company's chat",
@@ -447,6 +544,108 @@ test("a line names the app it is about, and a product's its own", () => {
   expect(buttons()).toEqual(expect.arrayContaining(lines("Stripe Tax")));
 });
 
+/** What stands under the line that begins with `says`, once it is opened. */
+function opened(asks: Partial<ModuleAsks>, says: RegExp): string {
+  const { container, unmount } = render(<Asks title="Stripe" asks={{ ...NOTHING, ...asks }} />);
+  fireEvent.click(screen.getByRole("button", { name: says }));
+  const words = shown(container);
+  unmount();
+  return words;
+}
+
+// A KEY TO PASTE IS NO SCRIPT, and either works with the person's own rights. Mutation: say
+// one line for both, or leave the warning out of either.
+test("a text to paste is told from a script to run", () => {
+  const key = { name: "key", label: "Public key", text: true };
+  const pasted = opened({ runs: [key] }, /^Gives you a text to paste at Stripe, which sets it up$/);
+  expect(pasted).toContain("Public key");
+  expect(pasted).toContain("What you paste works there with your own rights. You see all of it");
+  expect(pasted).not.toContain("script");
+  const both = opened({ runs: [...ASKS.runs, key] }, /^Writes a script for you to run at Stripe/);
+  expect(both).toContain("Setup scriptIt runs with your own rights there.");
+  expect(both).toContain("Gives you a text to paste at Stripe");
+  expect(both).not.toContain("Public key");
+});
+
+// NOT EVERY AGENT GETS ONE where agents share the company's account, and an update that moves
+// them there makes none.
+test("whose account an agent works with is said", () => {
+  const some = { accounts: true, accounts_chosen: true };
+  const words = opened(some, /^Makes an account at Stripe for each agent you give one of its own$/);
+  expect(words).toContain("The others work there with your company's account.");
+  expect(words).not.toContain("for each agent you turn on");
+  const permissions = [{ name: "issues", label: "Issues" }];
+  const every = opened({ accounts: true, permissions }, /for each agent you turn on$/);
+  expect(every).not.toContain("The others");
+  expect(every).toContain("You choose for each: Issues.");
+  expect(every).not.toContain("Can give agents");
+  const moved = opened(
+    { accounts_chosen: true, permissions },
+    /^Has agents work at Stripe with your company's account until you give them one of their own$/,
+  );
+  expect(moved).toContain("An agent whose account you never chose moves to it from its own");
+  expect(moved).toContain("Can give agents 1 permission at Stripe");
+  expect(moved).not.toContain("Makes an account");
+  const tax = { ...ASKS.products[0]!, asks: { ...NOTHING, accounts_chosen: true } };
+  opened({ products: [tax] }, /^If you also connect Stripe Tax: your company's account for agents/);
+});
+
+// NOBODY HAS TO GIVE IT, so a line that only counts it would ask for too much.
+test("what can be left out is said to be", () => {
+  const key = { name: "key", label: "Atlas key", agents: false, optional: true };
+  const token = { name: "token", label: "Token", agents: true, optional: false };
+  const more = { ...key, name: "more", label: "More" };
+  expect(opened({ secrets: [key] }, /^Signs in with 1 .*, and can do without it$/)).toContain(
+    "Atlas key, one for the company. You can leave it out.",
+  );
+  opened({ secrets: [key, more] }, /2 secrets of your company, .*, and can do without them$/);
+  const both = opened({ secrets: [key, token] }, /1 of each agent, .*, and can do without 1 of/);
+  expect(both).toMatch(/Token, one for each agent(?!\. You can)/);
+
+  const signIn = { ...ASKS.sign_in!, optional: true };
+  const spare = opened({ sign_in: signIn }, /^Lets one person sign in at Stripe for the whole/);
+  expect(spare).toContain("Nobody has to. It does some of its work without.");
+  expect(opened({ sign_in: ASKS.sign_in }, /^Asks one person to sign in/)).not.toContain("Nobody");
+});
+
+// A PRODUCT'S LIST LEAVES OUT what its app has already, and an update's what was agreed to.
+test("where else requests go is said beside the addresses that are new", () => {
+  const hosts = { ...NOTHING, hosts: ["api.stripe.com"] };
+  const tax = { ...ASKS.products[0]!, asks: { ...NOTHING, hosts: ["tax.stripe.com"] } };
+  const words = (also: boolean) => {
+    const { container, unmount } = render(
+      <Asks title="Stripe" asks={{ ...hosts, products: [tax] }} also={also} />,
+    );
+    const all = container.textContent;
+    unmount();
+    return all;
+  };
+  const [own, products] = words(false).split("If you also connect Stripe Tax");
+  expect(own).toContain("It sends requests nowhere else.");
+  expect(products).toContain("It sends requests to these and where Stripe does, and nowhere else.");
+  const [update, more] = words(true).split("If you also connect Stripe Tax");
+  expect(update).toContain("It sends requests to these and where it did before, and nowhere else.");
+  expect(more).toContain(
+    "It sends requests to these and where it did before and where Stripe does, and nowhere else.",
+  );
+});
+
+// SAID ONCE: a list under its line is for the names the line leaves out.
+test("a tool set the line names isn't named again under it", () => {
+  const four = ["a-set", "b-set", "c-set", "d-set"];
+  expect(opened({ servers: four }, /^Gives agents the tool sets/).match(/a-set/g)).toHaveLength(1);
+  const five = opened({ servers: [...four, "e-set"] }, /1 more, which can make changes$/);
+  expect(five).toContain("e-set");
+});
+
+// THE WORDS ARE FOR THE AGENT, so "you" in them isn't whoever reads the page.
+test("what an event says is quoted as what the agent reads", () => {
+  const events = [{ did: "Somebody named you", told: ["Answer there."], wakes: ["a"] }];
+  const words = opened({ events }, /^Wakes agents when 1 kind of event/);
+  expect(words).toContain("The agent it wakes reads one of these:“Somebody named you”");
+  expect(words).not.toContain("Answer there.");
+});
+
 // NOTHING IS SAVED BEFORE IT IS AGREED TO, and everything it asks for is in the
 // question when it is, closed or open. Mutation: leave a kind out of `Asks` and
 // this is red.
@@ -462,7 +661,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "dashboard.stripe.com",
     "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
-    "The tools there are their maker's, who can change them.",
+    "The tools there are their maker's, who can change them. With them an agent can make changes at Stripe, as far as what it signs in with allows.",
     "Stripe key, one for the company",
     "Sign in with Stripe",
     "read_only",
@@ -479,7 +678,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "reaches nothing but the addresses this integration sends requests to",
-    "It changes what an account may do as you choose here",
+    "It turns the account off or deletes it with the agent.",
     "it stops working everywhere",
     "Setup script",
     "Install at Stripe",
@@ -527,6 +726,35 @@ test("each node says for itself whether it has the module, and why not", async (
 });
 
 // AN UPDATE ASKS FOR WHAT IS NEW and shows other words folded, before and after.
+// THE STORE'S VERSION IS AN UPDATE OF ITS OWN PACKAGE ALONE: one of the name from another
+// address or a file is somebody else's, and so is not said to be the store's maker's either.
+test("a tile and a module's page say Update where the store has a newer version of that package", async () => {
+  const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
+  const others = [
+    { ...OLD, source: "ghcr.io/example/crewlet-stripe" },
+    { ...OLD, source: "" },
+  ];
+  for (const [installed, says, viewer] of [
+    [OLD, "Update", undefined],
+    [OLD, "Installed", managed],
+    [STRIPE, "Installed", undefined],
+    ...others.map((m) => [m, "Installed", undefined] as const),
+  ] as const) {
+    await open(STORE, { installed: [installed], ...(viewer ? { viewer } : {}) });
+    const link = await screen.findByRole("link", { name: "Stripe" });
+    const tile = link.closest("li")!.textContent;
+    expect(["Update", "Installed"].filter((word) => tile.includes(word))).toEqual([says]);
+    cleanup();
+  }
+  for (const [installed, offers] of [[OLD, 1], ...others.map((m) => [m, 0] as const)] as const) {
+    await open(PAGE, { installed: [installed] });
+    await screen.findByText("2.0.0");
+    expect(screen.queryAllByRole("button", { name: "Update to 2.1.0" })).toHaveLength(offers);
+    expect(screen.queryAllByText("Made by")).toHaveLength(offers);
+    cleanup();
+  }
+});
+
 test("an update asks only for what the installed version didn't", async () => {
   const calls = await open(PAGE, {
     installed: [OLD],
@@ -538,6 +766,7 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
+        accounts_chosen: false,
         permissions: [
           { name: "contents", label: "Contents" },
           { name: "issues", label: "Issues" },

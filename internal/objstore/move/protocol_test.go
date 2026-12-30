@@ -132,13 +132,20 @@ func (w *world) never(format string, args ...any) {
 	w.wrong = append(w.wrong, fmt.Sprintf("turn %d: ", w.turns)+fmt.Sprintf(format, args...))
 }
 
+// goes has it go on beside whatever else does, and waits until it asks for its first turn. ONLY THEN DOES THE NEXT THING BEGIN OR CHANGE: whoever
+// moves the files reads where they are wished before that, and a wish that is another one a moment later would be read in some runs of a world alone.
+func (w *world) goes(it func()) {
+	w.doing.Go(it)
+	synctest.Wait()
+}
+
 // does has n do something with a file, which goes by that name.
 func (w *world) does(n *node, what string, it func(context.Context)) {
 	ctx := w.as(n.ctx, what)
 	w.mu.Lock()
 	w.under++
 	w.mu.Unlock()
-	w.doing.Go(func() {
+	w.goes(func() {
 		it(ctx)
 		w.mu.Lock()
 		w.under--
@@ -548,7 +555,7 @@ func (w *world) begins(name string) {
 			}
 			return whereabouts.Opened{Backend: is}, err
 		}}
-	w.doing.Go(func() {
+	w.goes(func() {
 		defer stop()
 		var at *whereabouts.Whereabouts
 		for at == nil {
@@ -798,7 +805,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 	w.mover = n
 	w.movers++
 	w.mu.Unlock()
-	w.doing.Go(func() {
+	w.goes(func() {
 		defer stop()
 		defer m.End()
 		var open time.Time // when the last pass ended that something was left open to
@@ -990,7 +997,7 @@ func TestNothingIsLostOnTheWay(t *testing.T) {
 // them is one figure each.
 //
 // Mutation: hand out a turn while somebody still goes on; have two that work at the same time be called the same; count what a pass still did
-// once it was over.
+// once it was over; wish the files elsewhere before whoever was to move them has read where to.
 func TestAWorldIsTheSameInEveryRun(t *testing.T) {
 	t.Parallel()
 	for seed := range uint64(16) {

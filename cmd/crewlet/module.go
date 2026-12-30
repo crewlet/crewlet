@@ -192,7 +192,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
 	}
-	if _, err := registry.ParseReference(from); err != nil {
+	if _, err := registry.ParsePinned(from); err != nil {
 		return offer, fmt.Errorf("there is no file %s here, and as an address %w", from, err)
 	}
 	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from, "as": as}, &offer)
@@ -278,6 +278,9 @@ func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 		if s.Agents {
 			whose = "each agent's own"
 		}
+		if s.Optional {
+			whose += ". It can be left out."
+		}
 		secrets = append(secrets, s.Label+", "+whose)
 	}
 	for _, t := range now.Tools {
@@ -303,7 +306,11 @@ func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 		if len(s.Scopes) == 0 {
 			lines = []string{s.Label}
 		}
-		section(w, says(moduleasks.LineSignIn), append(lines, "What is done there with it is done as that person."))
+		line := moduleasks.LineSignIn
+		if s.Optional {
+			line, lines = moduleasks.LineMaySignIn, append(lines, "Nobody has to. It does some of its work without.")
+		}
+		section(w, says(line), append(lines, "What is done there with it is done as that person."))
 	}
 	if p := now.People; p != nil {
 		people := []string{p.Label}
@@ -314,14 +321,24 @@ func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 	}
 	section(w, says(moduleasks.LineBox), now.Box)
 	section(w, says(moduleasks.LineGit), hostsSaid(now.Git))
-	section(w, "Gives agents the tool sets", now.Servers)
+	if len(now.Servers) > 0 {
+		section(w, "Gives agents the tool sets", append(slices.Clone(now.Servers), "The tools there are their maker's, who can change them. "+
+			"With them an agent can make changes at "+title+", as far as what it signs in with allows."))
+	}
 	if now.Program {
 		section(w, says(moduleasks.LineProgram), []string{"It reaches nothing but the addresses this integration sends requests to. " +
 			"The engine sends each request for it, and signs in there itself."})
 	}
-	if now.Accounts {
-		section(w, says(moduleasks.LineAccounts), []string{"It changes what the account may do as you choose for " +
-			"the agent, and turns it off or deletes it with the agent."})
+	about := "It turns the account off or deletes it with the agent. Where you choose what the agent may do there, " +
+		"it changes the account too."
+	switch {
+	case now.Accounts && now.AccountsChosen:
+		section(w, says(moduleasks.LineChosen), []string{"The others work there with your company's account.", about})
+	case now.Accounts:
+		section(w, says(moduleasks.LineAccounts), []string{about})
+	case now.AccountsChosen:
+		section(w, says(moduleasks.LineAsCompany), []string{"An agent whose account you never chose moves to it from its own, " +
+			"which is turned off and kept."})
 	}
 	var permissions []string
 	for _, p := range now.Permissions {
@@ -336,12 +353,19 @@ func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 		trips = append(trips, t.Label)
 	}
 	section(w, says(moduleasks.LineTrips), trips)
-	if len(now.Runs) > 0 {
-		var runs []string
-		for _, r := range now.Runs {
+	var runs, texts []string
+	for _, r := range now.Runs {
+		if r.Text {
+			texts = append(texts, r.Label)
+		} else {
 			runs = append(runs, r.Label)
 		}
+	}
+	if len(runs) > 0 {
 		section(w, says(moduleasks.LineRuns), append(runs, "It runs with your own rights there. You see all of it first."))
+	}
+	if len(texts) > 0 {
+		section(w, says(moduleasks.LineTexts), append(texts, "What you paste works there with your own rights. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
 		section(w, says(moduleasks.LineChat), []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +

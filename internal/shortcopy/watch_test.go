@@ -224,13 +224,13 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	defer func() { stop(); <-ran }()
-	for n, end := range []string{writesSaid, countsSaid, closerSaid, closerSaid} { // The first two are the regular look.
+	for n, end := range []string{writesSaid, countsSaid, placeSaid + mine.group, closerSaid, placeSaid + mine.group, placeSaid + mine.group} { // The first two are the regular look.
 		asked, err := questions.NextMsg(4 * relookEvery)
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)
 		}
-		whom, settings := everyServer, n == 1
-		if end == closerSaid {
+		whom, settings := everyServer, n == 1 || n == 3 // The other time for who reads the streams, which is told with them.
+		if n > 1 {
 			whom = "C1"
 		}
 		var of server.JSzOptions

@@ -415,7 +415,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(word(qa)).toBe("Turned on");
   expect(qa.className).not.toContain("crewlet-card--rail-danger");
   expect(states(qa)).toEqual(["default", "default"]);
-  expect(word(sre)).toBe("Level changed");
+  expect(word(sre)).toBe("Access changed");
   expect(sre.className).not.toContain("crewlet-card--rail-danger");
   expect(states(sre)).toEqual(["default", "default"]);
 });
@@ -621,6 +621,30 @@ test("a vendor's refusal is said under the row with a retry", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "retry" }]);
+});
+
+// A FAULT ON THE WAY IS NO REFUSAL: nobody at the app said no, and nobody is asked for
+// anything. Mutation: title it as every failed sync.
+test("a sync that Crewlet makes again is not called refused", () => {
+  draw(
+    pagerAnswer({
+      sync: {
+        at: new Date().toISOString(),
+        outcome: "failed",
+        steps: [],
+        error: {
+          said: "Pager could not be reached.",
+          remedy: "Crewlet tries again by itself",
+          actor: "crewlet",
+          step: "observe",
+        },
+      },
+      status: "trying_again",
+    }),
+  );
+  expect(screen.getByText("Trying again")).toBeTruthy();
+  expect(screen.getByText("The last sync did not finish")).toBeTruthy();
+  expect(screen.queryByText(/refused/i)).toBeNull();
 });
 
 test("a role changed by hand offers restore or keep", () => {

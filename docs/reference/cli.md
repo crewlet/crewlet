@@ -84,7 +84,7 @@ subcommand below is served by it.
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
 | `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
 | `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
-| `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
+| `crewlet module add <name\|address[:version][@digest]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
@@ -985,6 +985,7 @@ Prints what the company installed. Takes `config.read`.
 crewlet module add stripe [-name NAME] [-yes]
 crewlet module add ghcr.io/acme/crewlet-stripe
 crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
+crewlet module add ghcr.io/acme/crewlet-stripe@sha256:9f2c…
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
@@ -993,6 +994,7 @@ One word names a module of the [store](../getting-started/configuration.md#modul
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
 - `-yes` skips the question. Without it, a command nobody answers changes nothing.
+- An address may end with a digest: the package's own, as `crewlet module push` prints it, or its image's, as a registry's page writes it. The digest decides, whatever version stands before it.
 - A file is handed to the node, which has the company keep it, so it needs no registry.
 
 ### `crewlet module remove`

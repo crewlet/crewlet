@@ -270,15 +270,16 @@ export interface ChangeSummary {
 
 /**
  * The change a draft makes on one lane, said in the head of its card in the
- * review: on, off, or the one part that moved ("Projects changed"). Two parts
- * at once are "Access changed", and the rows under the word say which.
+ * review: on, off, or the one part that moved ("Projects changed"), a level by
+ * its column's name. Two parts at once are "Access changed" as well, and the
+ * rows under the word say which.
  */
 export function changeSummary(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeSummary {
   if (!from.enabled && to.enabled) return { label: "Turned on", tone: "success" };
   if (from.enabled && !to.enabled) return { label: "Turned off", tone: "danger" };
   const parts = [
     identityIn(lane, from) !== identityIn(lane, to) && "Account",
-    (from.level ?? "") !== (to.level ?? "") && "Level",
+    (from.level ?? "") !== (to.level ?? "") && "Access",
     !samePermissions(lane, from.permissions, to.permissions) && "Permissions",
     !sameGrants(from.grants, to.grants) && "Grants",
     scopeApplies(lane) &&
@@ -314,7 +315,7 @@ export function scopeApplies(lane: Lane): boolean {
 /** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
   if (!want.enabled || want.level || lane.levels.length === 0) return null;
-  return `Choose a role at ${lane.name} for every agent that is on.`;
+  return `Choose the access at ${lane.name} for every agent that is on.`;
 }
 
 /**
@@ -509,6 +510,7 @@ const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   turning_off: () => ({ label: "Turning off", tone: "info" }),
   syncing: () => ({ label: "Syncing", tone: "info", busy: true }),
   refused: () => ({ label: "Refused", tone: "danger" }),
+  trying_again: () => ({ label: "Trying again", tone: "info" }),
   changed_at_vendor: (lane) => ({ label: `Changed at ${lane.name}`, tone: "warning" }),
   needs_you: () => ({ label: "Needs you", tone: "warning" }),
   next_sync: () => ({ label: "Next sync", tone: "info" }),
@@ -579,7 +581,9 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
   const applied = !s
     ? "never applied"
     : s.outcome === "failed"
-      ? `refused ${ago(s.at, now)}`
+      ? s.error?.actor === "crewlet"
+        ? `not finished ${ago(s.at, now)}`
+        : `refused ${ago(s.at, now)}`
       : s.outcome === "waiting"
         ? `waiting on a person since ${ago(s.at, now, { since: true })}`
         : `last applied ${ago(s.at, now)}`;

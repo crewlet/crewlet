@@ -50,9 +50,11 @@ func (r itemRanker) Candidates(ctx context.Context, q worklet.SearchQuery) (work
 	return out, nil
 }
 
-// Building implements [worklet.Ranker].
+// Building implements [worklet.Ranker], for the work items alone: they are all
+// that it ranks, and the pages' first lap may come after theirs, where the
+// company turned Doclet on later.
 func (r itemRanker) Building(_ context.Context) bool {
-	return r.index != nil && !r.index.Ready()
+	return r.index != nil && !r.index.ReadyFor(string(search.SourceTask))
 }
 
 // WorkSearcher is the ranked item search as people's surfaces take it (the

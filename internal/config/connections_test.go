@@ -1240,3 +1240,34 @@ func TestAListThatTheUnitsFillIsAnswered(t *testing.T) {
 		}
 	}
 }
+
+// WHAT MAKES A CONNECTION THE SAME ONE is what it is to: another module under its name, another
+// product or another connection beneath it is another, and other answers are not.
+func TestAConnectionIsTheSameOneByWhatItIsTo(t *testing.T) {
+	t.Parallel()
+	of := func(conns map[string]config.Connection) *config.Company {
+		c := &config.Company{Modules: map[string]config.Module{"suite": {}, "desk": {}}}
+		c.Integrations.Connections = conns
+		return c
+	}
+	was := of(map[string]config.Connection{"work": {Module: "suite"}, "ads": {Base: "work"}, "other": {Module: "suite"}})
+	for name, tc := range map[string]struct {
+		now  *config.Company
+		of   string
+		same bool
+	}{
+		"as it was":      {was, "work", true},
+		"other answers":  {of(map[string]config.Connection{"work": {Module: "suite", Settings: map[string]any{"key": "k"}}}), "work", true},
+		"another module": {of(map[string]config.Connection{"work": {Module: "desk"}}), "work", false},
+		"another base":   {of(map[string]config.Connection{"other": {Module: "suite"}, "ads": {Base: "other"}}), "ads", false},
+		"gone":           {of(nil), "work", false},
+		"a new one":      {of(map[string]config.Connection{"more": {Module: "suite"}}), "more", false},
+	} {
+		if got := tc.now.Continues(was, tc.of); got != tc.same {
+			t.Errorf("%s: the same one: %t, want %t", name, got, tc.same)
+		}
+	}
+	if was.Continues(nil, "work") {
+		t.Error("the first company's connection goes on from none")
+	}
+}
