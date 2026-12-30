@@ -132,6 +132,11 @@ func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.
 	if err := p.run(putCtx, r, m); err != nil {
 		p.clean(context.WithoutCancel(ctx))
 		if jsprovision.StreamFull(err) {
+			// ONE THAT RESTS IS GIVEN ROOM BY THE ENGINE before files go there, and by
+			// nobody else: whoever puts one meanwhile asks again.
+			if info, unread := b.info(ctx); unread == nil && info.Config.MaxBytes == AtRest {
+				return fmt.Errorf("natsobj: put %s: %s keeps no room for files now: %w", name, Bucket, err)
+			}
 			// THE RESERVATION IS SPENT: the stream refused a message past
 			// its ceiling, which is the bucket filling, never the broker
 			// failing, and the one refusal its caller can name to a person
