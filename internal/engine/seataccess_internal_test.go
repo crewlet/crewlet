@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -73,6 +74,41 @@ func TestWithSeatAccessKeepsTheCompanyAnswerWhereNoVendorIsRegistered(t *testing
 	if _, err := e.withSeatAccess(t.Context(), "desk", setup.PassInput{},
 		func(context.Context, setup.PassInput) ([]integration.Finding, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("a company-level fault = %v, want it raised", err)
+	}
+}
+
+// AN APP THAT IS AWAY FOR AN AGENT ENDS THE PASS as it does for the company's own look, so
+// that nobody is sent to put it right. What a person owes stays, with the app's trouble beside
+// it once.
+//
+// Mutation: end every pass on it, and the step is lost; none, and nothing says what is wrong.
+func TestAnAppAwayForAnAgentEndsThePassUnlessAPersonOwesAStep(t *testing.T) {
+	t.Parallel()
+	away := &integration.Plain{Says: "Desk could not be reached.", Err: errors.New("dial tcp"), Unreached: true}
+	step := integration.Finding{Kind: integration.FindingApprovalRequired, Subject: "bob", Detail: "Fill in its key", Seat: true}
+	note := integration.Finding{Kind: integration.FindingGrantExcess, Subject: "bob"}
+	trouble := integration.Finding{Kind: integration.FindingIdentityPending, Detail: "Desk could not be reached",
+		Remedy: "Crewlet tries again by itself"}
+	for name, c := range map[string]struct {
+		found []integration.Finding
+		away  error
+		want  []integration.Finding
+	}{
+		"nothing else":     {nil, away, nil},
+		"a note beside it": {[]integration.Finding{note}, away, nil},
+		"a step beside it": {[]integration.Finding{step}, away, []integration.Finding{step, trouble}},
+		"it answered":      {[]integration.Finding{note}, nil, []integration.Finding{note}},
+	} {
+		got, err := besideAway("desk", c.found, c.away)
+		if !reflect.DeepEqual(got, c.want) || (err != nil) != (c.want == nil) {
+			t.Errorf("%s: %+v, %v, want %+v", name, got, err, c.want)
+		}
+		if state, _ := integration.Observe(integration.State{}, "desk", got, err, time.Now()); err != nil &&
+			(state.Label() != "Can't be reached" || state.LastProblem != away.Says || state.Report.Actor != integration.ActorEngine) {
+			t.Errorf("%s: the status reads %+v", name, state)
+		} else if name == "a step beside it" && (state.Report.Detail != step.Detail || state.Report.Actor != integration.ActorAdmin) {
+			t.Errorf("%s: it reports %+v", name, state.Report)
+		}
 	}
 }
 

@@ -553,7 +553,14 @@ type Plain struct {
 
 	// Unreached says that the third-party app gave no answer, so it refused nothing.
 	Unreached bool
+
+	// Failing says that it answered with an error of its own, so it refused nothing either.
+	Failing bool
 }
+
+// Away reports that nobody has anything to do about the fault: the third-party app gave no
+// answer, or an error of its own.
+func (p *Plain) Away() bool { return p.Unreached || p.Failing }
 
 func (p *Plain) Error() string { return p.Err.Error() }
 
@@ -575,7 +582,7 @@ func Problem(err error) string {
 func Because(what string, err error) error {
 	chain := fmt.Errorf("%s: %w", what, err)
 	if plain, ok := errors.AsType[*Plain](err); ok {
-		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached}
+		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached, Failing: plain.Failing}
 	}
 	return chain
 }
