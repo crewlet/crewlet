@@ -85,7 +85,7 @@ func configSurface(t *testing.T, docs ...string) (*configapi.Service, []string) 
 	}
 	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: plane, Cipher: cipher, Node: "core-1",
-		Secrets: fleetsecrets.New(plane, cipher), Grants: noGrants{},
+		Secrets: fleetsecrets.New(plane, cipher), Grants: noGrants{}, Statuses: plane,
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
@@ -341,7 +341,7 @@ func TestAConfigQuestionOnARevisionThisNodeCannotOpenSaysWhatFixesIt(t *testing.
 	}
 	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: plane, Cipher: keyring(), Node: "core-1",
-		Secrets: fleetsecrets.New(plane, keyring()), Grants: noGrants{},
+		Secrets: fleetsecrets.New(plane, keyring()), Grants: noGrants{}, Statuses: plane,
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 

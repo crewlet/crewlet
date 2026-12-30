@@ -248,13 +248,15 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 		"a command with a variable's value in it": {calls: []call{{Command: "sleep 304; : planted-306-word", Detach: true}},
 			handed: []string{asked, asked}, stopped: []string{"sleep 304; : planted-306-word"}, why: sandbox.WhyDefault},
 		// A CHOICE IS FOR THE WORK OF ITS OWN TURN AND BEFORE: the engine has the
-		// choice here before the turn it asks in opens.
+		// first here before the turn it asks in opens. The second comes a minute
+		// into the next turn, or a report that travels a little longer than the
+		// last would make that turn look younger than it ([RunHold.chosenFor]).
 		"work of a turn after the choice": {calls: []call{{Command: "sleep 307", Detach: true}}, later: []call{{Command: "sleep 308", Detach: true}},
 			choose: func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
 				if h.Choice == "" {
 					return h.Choose(sandbox.HoldKeepOpen, nil, 0, now)
 				}
-				return h.Choose(sandbox.HoldEnd, nil, 0, now)
+				return h.Choose(sandbox.HoldEnd, nil, 0, coord.StoreNowOn[coord.InRuns](now.Shown().Add(time.Minute)))
 			}, handed: []string{asked, asked}, stopped: []string{"sleep 307", "sleep 308"}, why: sandbox.WhyChosen},
 		"nothing left running": {calls: []call{}},
 		"asked to end, the engine answering not": {calls: []call{{Command: "sleep 305", Detach: true}}, silent: true, end: true,

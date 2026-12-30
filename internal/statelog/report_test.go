@@ -581,6 +581,28 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 	}
 }
 
+// A NODE WHOSE ROW CAN'T BE READ IS ON THE NODE BLOCK, counted and marked, beside every other as it is: neither missing nor one that
+// has yet to report.
+//
+// Mutations: leave it off the block; count it on no log; leave the mark off.
+func TestANodeWhoseRowCantBeReadIsCountedAndMarked(t *testing.T) {
+	t.Parallel()
+	d := healthyDomain("tracker", true)
+	rep := statelog.NewReport(statelog.ReportInputs{
+		NodeID: "node-1", At: reportAt, RegisterReadable: true, Unread: []string{"node-x"},
+		Register: []coord.NodePositions{{NodeID: "node-1", At: reportAt,
+			Domains: map[string]coord.DomainPosition{"tracker": {Generation: d.Generation, Seq: d.LastSeq}}}},
+		Domains: []statelog.DomainInputs{d},
+	})
+	if len(rep.Nodes) != 2 || !rep.RegisterReadable {
+		t.Fatalf("the report shows %+v (whole: %v), want node-1 and node-x", rep.Nodes, rep.RegisterReadable)
+	}
+	if own, x := rep.Nodes[0], rep.Nodes[1]; own.RowUnreadable || len(own.Domains) != 1 ||
+		x.NodeID != "node-x" || !x.RowUnreadable || !x.Counted || !x.At.IsZero() || len(x.Domains) != 0 {
+		t.Errorf("the rows are %+v and %+v, want node-1's as it is, and node-x counted and marked with no place", own, x)
+	}
+}
+
 // A NODE THAT IS ONLY AWAY SAYS SO ON ITS ROW, whatever a lease its killed process left says
 // beside it: read as one that is gone, somebody would evict it. Its row says what it does and not
 // what its engine ended on, words of somebody else's; and one that no log counts and no row names

@@ -136,10 +136,11 @@ func (s *Searcher) CanSearch(*org.Role, *org.Organization) bool { return s.index
 // down". A seat on a freshly joined node would otherwise be told the second
 // for the whole first index build.
 //
-// It answers from the indexer's own walk and does no I/O: it is asked on
-// every empty search, which is a path every turn's knowledge block takes.
+// OF THE PAGES ALONE, all that a search here reads: a node with many work items
+// indexes the last of those much later. It does no I/O: it is asked on every
+// empty search, which is a path every turn's knowledge block takes.
 func (s *Searcher) Building(_ context.Context) bool {
-	return s.index != nil && !s.index.Ready()
+	return s.index != nil && !s.index.ReadyFor(string(search.SourcePage))
 }
 
 // Search returns up to Limit ranked hits, and what the search covered. Best

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -128,6 +129,17 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	down, ok := pass.(setup.Teardowner)
 	if !ok {
 		t.Fatal("a connection's pass cannot be undone")
+	}
+	// WHAT IS SEALED IS THE NEW CONNECTION'S once this one ended another way.
+	over := func(context.Context) error { return integration.ErrMoved }
+	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty, Still: over}); !errors.Is(err, integration.ErrMoved) {
+		t.Errorf("a teardown of a connection that ended says %v", err)
+	}
+	e.refreshSecrets(t.Context())
+	for name, want := range map[string]string{signer: secret, left: "pat-1"} {
+		if got, _ := e.LookupSecret(name); got != want {
+			t.Errorf("a teardown of a connection that ended left %s as %q, want %q", name, got, want)
+		}
 	}
 	if _, err := down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
 		t.Fatal(err)
