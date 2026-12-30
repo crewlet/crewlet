@@ -82,6 +82,9 @@ const (
 	emailEndRestMost = 30 * time.Second
 )
 
+// A SLOW RECEIVER IS STILL KNOWN AS ONE AT ITS NEXT TRY, though that has to wait for a place until another try is over.
+var _ [(emailSlowFor - book.TriedAgainWithin - emailTryTime) / time.Second]struct{}
+
 // emailAtOnce brings the next step of an email forward to now, as the book's own clock has it:
 // a moment that has passed counts as that ([email.Outcome.Due]).
 var emailAtOnce = time.Unix(0, 0)
