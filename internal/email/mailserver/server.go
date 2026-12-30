@@ -68,9 +68,8 @@ type limit struct {
 // own, and the stacks of its threads, at 8 MiB each. Its time is the others': what it computes
 // over is our own email, so only somebody who got in needs more.
 //
-// Two hundred talks that stop in the handshake took 130 MiB, the most that talks took. That is two
-// of those pieces, and they may have two more. Their time has no limit, since their process lives as
-// long as its engine.
+// Two hundred talks took 130 MiB at most, when they stop in the handshake: two of those pieces.
+// They may have two more. Their time has no limit, since their process lives as long as its engine.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},
