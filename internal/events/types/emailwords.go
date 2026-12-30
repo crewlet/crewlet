@@ -97,8 +97,8 @@ const maxReasonLine = 300
 var emailShown = pathSet(
 	// WHICH EVENT IT IS, and of which turn, run and conversation.
 	`id type timestamp source node emails trace_id span_id parent_span_id parent_turn_id delegation_chain
-	agent_id agent_handle role turn_id run_turn_id work_key conversation_key partition_key launch_id sandbox_id
-	handed_to wake_id trigger_id trigger_ids note_id task_id meet_id`,
+	agent_id agent_handle role turn_id run_turn_id work_key conversation_key partition_key launch_id asked_in
+	sandbox_id handed_to wake_id trigger_id trigger_ids note_id task_id meet_id`,
 	// WHAT STARTED IT: its kind and its ids, never who wrote it or what it said.
 	`trigger.id trigger.type trigger.timestamp trigger.integration trigger.source_event_type
 	trigger.origin.kind trigger.origin.id trigger.origin.reason

@@ -552,12 +552,13 @@ type CoordinatorOptions struct {
 	// note filed once it is decided is refused ([PendingStore.FileNote]).
 	SteersEnded func(ctx context.Context, run PendingRun) error
 
-	// MeetsLeft takes an ending run out of every meet its row names
-	// ([PendingRun.Meets]): the engine records its seat left each, with how
-	// the run ended, and tells the rest. A STEP OF THE ENDING like
-	// SteersEnded, from the row alone, made before the record is deleted and
-	// repeated by a later attempt; it answers nothing, since a meet's word is
-	// best effort and never holds an ending. Nil leaves none.
+	// MeetsLeft takes a run out of every meet run names ([PendingRun.Meets]): the
+	// engine records its seat left each, with how the run ended, and tells the
+	// rest. A STEP OF THE ENDING like SteersEnded, from the row alone, made before
+	// the record is deleted and repeated by a later attempt; it answers nothing,
+	// since a meet's word is best effort and never holds an ending. ONE NOT ENDING
+	// left them to wait for its person, a meet having failed to carry it on beside
+	// its question (meetbeside.go). Nil leaves none.
 	MeetsLeft func(ctx context.Context, run PendingRun)
 
 	// FreshSession tells whom the run talks with live (the engine: its meets)
@@ -3439,11 +3440,11 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		// ENDED BY A PERSON, NOT FAILED ([Coordinator.StopSeat]): marked failed
 		// it would list with the runs that broke. Who stopped it is the note.
 		rec.Notes = "stopped by " + run.Stop.By + " before it finished"
-	case run.Lost != nil && !run.asked():
+	case run.Lost != nil && !run.askedItself():
 		// LOST, NOT FAILED: its host cut it off mid-step ([JobLoss]), saying
 		// nothing about the run, and its round is carried on.
 		rec.Notes = lostNote(*run.Lost)
-	case run.asked():
+	case run.askedItself():
 		// STOPPED, NOT FAILED: parked, to be resumed by its answer. The question
 		// is the note, redacted where the ask was recorded.
 		rec.Notes = "stopped to ask: " + run.Question
@@ -3454,6 +3455,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 	case !result.Success:
 		rec.Failed = true
 		rec.Error, rec.ErrorKind = launchFailure(run, result)
+	case run.asked():
+		rec.Notes = "its question still waits for a person: " + run.Question
 	}
 	// THE KERNEL'S KILLS FOR MEMORY, on any ending, so a run that survived a
 	// killed command is evidence of its box's size too.
@@ -3517,6 +3520,10 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	heldAnswered := run.HeldAnswerUntaken()
 	h := run.JobHold()
 	announced := heldAnswered || h.Put
+	var left []uuid.UUID
+	if h.AskedIn != "" && (run.Lost != nil || !result.Success) {
+		left = run.Meets // the job a meet carried on beside the question failed there
+	}
 	// THE ANCHOR, taken BEFORE the announcement: nobody can answer before this
 	// instant, so an earlier reply is not its answer ([PendingRun.AskedAt]). A
 	// question put while held keeps the instant it was put at.
@@ -3561,6 +3568,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		Answerers: c.audience.ResolveAudience(run, run.Audience),
 		AskedAt:   asked,
 		Steps:     run.RoundSteps,
+		LeftMeets: left,
 	})
 	// Freed and opened as one move: between two writes the seat would read idle
 	// and the answer would run as an unrelated turn. Made in the step ending the
@@ -3615,6 +3623,9 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	// THE AGENT HAS STOPPED, durably: what the engine holds up while a turn works
 	// comes down here ([CoordinatorOptions.Stopped]).
 	c.reportStopped(ctx, run)
+	if c.meetsLeft != nil && len(left) > 0 {
+		c.meetsLeft(ctx, run)
+	}
 	if c.parked != nil {
 		c.parked(ctx, run)
 	}
@@ -3908,7 +3919,10 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			answered(run, types.AnswerGone)
 			return AnswerNotMine, nil
 		}
-		if !run.AwaitsAnswer(given.LaunchID) {
+		if run.NamesQuestion(given.LaunchID) && run.betweenJobs() {
+			return AnswerDeferred, fmt.Errorf("%w: run %s", ErrRunBetweenJobs, given.TurnID)
+		}
+		if !run.NamesQuestion(given.LaunchID) || !run.AwaitsAnswer(run.LaunchID) {
 			// NOT WAITING ON THE QUESTION THIS ANSWERS: answered another way or
 			// moved on since ("The question it answers" above).
 			answered(run, types.AnswerNotAwaiting)
@@ -4073,6 +4087,12 @@ func (c *Coordinator) OnAnswerGiven(ctx context.Context, given types.ExecutorAns
 var errRunMovedOn = errors.New("sandbox: the run moved on to another holder before this " +
 	"attempt could end it")
 
+// ErrRunBetweenJobs is an answer to a question whose run is claimed between two of
+// its jobs ([PendingRun.betweenJobs]): the question stands and the row takes no answer
+// until the claim is over, so the delivery is handed back, at no fault of its own.
+var ErrRunBetweenJobs = errors.New("sandbox: the run is between two of its jobs and takes an answer " +
+	"to its question once the next one is open")
+
 // errAnswerNamesNoQuestion is an answer by turn that carries no
 // [types.ExecutorAnswerGiven.LaunchID]: it is spent rather than resumed with,
 // because the question it answers cannot be known.
@@ -4196,7 +4216,7 @@ func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 		// THE QUESTION AND ITS ANSWER, which the row forgets once the run moves
 		// on: the one account outliving the run, read from the event log for a
 		// person's answered decisions (ADR-0068).
-		LaunchID: run.LaunchID, Question: run.Question, QuestionContext: run.QuestionContext,
+		LaunchID: run.QuestionJob(), Question: run.Question, QuestionContext: run.QuestionContext,
 		Decision: run.Decision, Questions: run.Questions, AudienceHandles: slices.Clone(run.AudienceHandles),
 		Choice: by.choice, Answers: by.answers, Answer: by.said,
 	}
@@ -4325,6 +4345,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			// anybody gives the take back, so it is spent once the turn that took it
 			// keeps it ([Coordinator.spendRefused]).
 			c.spend(ctx, run.AgentHandle, *run.Answer)
+			c.spendHeard(ctx, run)
 		case claimedWaitOver(run):
 			// THE TURN TAKES THE ENGINE'S CARRYING ON, as an answer's: a claim
 			// stopping before it is revived to waiting, one after it is used.
@@ -4337,12 +4358,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 				return fmt.Errorf("sandbox: run %s is no longer the claim that carries it on: the seat's "+
 					"next holder fenced the row", run.TurnID)
 			}
-			// AND THE MESSAGE HEARD IS SPENT AT THE TAKE, as an answer is: its delivery
-			// may be waiting to be tried again, its writer never told that the row had it,
-			// and past the next job's opening nothing on the row would recognise it.
-			if wait := run.MeetWait; wait != nil && wait.Heard != nil {
-				c.spendIDs(ctx, run.AgentHandle, []string{wait.Heard.ID})
-			}
+			c.spendHeard(ctx, run)
 		default:
 			c.markResumeBegun(ctx, run, carry)
 		}
@@ -4486,11 +4502,15 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// failure or one another node can get past ([Coordinator.resumeGivenUp]).
 		// A completion's only, for the deadline's reason.
 		if !refused && !claimedAnswer(run) && c.runsOwnFailure(ctx, run, err) {
-			now := c.now()
-			if c.resumeGivenUp(ctx, run, now, err) {
+			switch now := c.now(); {
+			case run.MeetBeside != nil && c.resumeGiveUpDue(run, now):
+				// THE MEET IS GIVEN UP, NOT THE RUN, whose person is still asked.
+				failed.meetLetGo = true
+			case c.resumeGivenUp(ctx, run, now, err):
 				return AnswerConsumed, nil
+			default:
+				failed.resumeFailed, failed.clock = now, c.incarnation
 			}
-			failed.resumeFailed, failed.clock = now, c.incarnation
 		}
 		// AND EVERY FAILURE WAITS, whoever's it is, before the next attempt, on one
 		// schedule for every copy of the completion ([Coordinator.backOffResume]).
@@ -4509,6 +4529,10 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			// nothing is sent back for a retry to claim and nothing is owed the
 			// delivery (ended and announced, a recorded reply gone back by its row).
 			return AnswerNotMine, nil
+		}
+		if failed.meetLetGo {
+			c.meetLetGo(ctx, run, err.Error())
+			return AnswerConsumed, nil
 		}
 		// THE RUN IS BACK WHERE THE CLAIM FOUND IT (on the answer route, awaiting
 		// this reply), so the delivery is still owed and comes back, not worked as
@@ -4692,6 +4716,16 @@ func (c *Coordinator) spend(ctx context.Context, handle string, answer RecordedA
 func (c *Coordinator) spendRefused(ctx context.Context, run PendingRun) {
 	if refusal, refused := run.Refused(); refused {
 		c.spendIDs(ctx, run.AgentHandle, refusal.EventIDs)
+	}
+}
+
+// spendHeard spends the message run heard in a meet AT THE TAKE, as an answer is:
+// its delivery may be waiting to be tried again, its writer never told that the
+// row had it, and past the next job's opening nothing on the row would recognise
+// it.
+func (c *Coordinator) spendHeard(ctx context.Context, run PendingRun) {
+	if heard := heardInMeet(run); heard != nil && heard.Heard != nil {
+		c.spendIDs(ctx, run.AgentHandle, []string{heard.Heard.ID})
 	}
 }
 
@@ -7190,9 +7224,16 @@ type AskedRun struct {
 	Called        []types.CallReturned
 	CallsReturned bool
 
-	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
-	// the message heard there, still sealed, or other mail; nil otherwise.
+	// Meet is what came for the run in a meet it is in ([PendingRun.MeetWait],
+	// [PendingRun.MeetBeside]): the message heard there, still sealed, or other
+	// mail; nil otherwise. It carried the run on, or came beside what did: a
+	// person's answer, or their refused one.
 	Meet *MeetHeard
+
+	// Stands is the run, by its turn id, whose Question still waits for its person,
+	// the engine having carried it on in a meet beside it (meetbeside.go): the job is
+	// told so, and parks on it again as it ends. "" where none waits.
+	Stands string
 
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told
@@ -7217,7 +7258,7 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 		return &AskedRun{
 			Question: redact.Secrets(run.AskedText()), Branch: run.Branch, SessionID: run.SessionRan(),
 			BoxKept: run.SandboxID != "", Refused: &refusal, Called: run.CallsReturned(),
-			Prompt: answeredPrompt(run, ""),
+			Prompt: answeredPrompt(run, ""), Meet: heardInMeet(run),
 		}
 	}
 	chosen, text, err := run.answered(answer.Choice, answer.Answers, answer.Text)
@@ -7238,5 +7279,6 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 		Withdrawn: WithdrawnBy(run, answer.By, answer.ByKind),
 		Called:    run.CallsReturned(),
 		Prompt:    answeredPrompt(run, answer.Choice),
+		Meet:      heardInMeet(run),
 	}
 }

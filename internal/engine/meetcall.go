@@ -187,10 +187,11 @@ func (e *Engine) meetRunAnswers(ctx context.Context, caller sandbox.PendingRun, 
 }
 
 // meetRunAnswer is the answer of the run in names, from its row: joined in that run
-// where it is live and takes a note now, else declined, busy on its work or
-// unavailable where its row could not be read. A run no row names, another seat's,
-// one ending or one the caller's may not talk with ([mayMeet]) is refused
-// ([meetRunRefused]).
+// where it is live and takes a note now, or goes on in the meet from a wait and may
+// ([Engine.meetMayCarryOn], asked again as the first message lands, with nothing claimed
+// till then), else declined, and why, busy on its work or unavailable where its row could
+// not be read. A run no row names, another seat's, one ending or one the caller's may
+// not talk with ([mayMeet]) is refused ([meetRunRefused]).
 func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, in meetInvite) (meetSeatAnswer,
 	error) {
 
@@ -214,6 +215,10 @@ func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, i
 	case !mayMeet(runsFor(caller), runsFor(run)):
 		return meetSeatAnswer{}, &meetRunRefused{said: "Run " + in.Run + " does not meet this one: " + apartLine +
 			". Go on without it."}
+	case goesOnInMeet(run):
+		if why := e.meetMayCarryOn(ctx, run); why != "" {
+			return declined(key, why), nil
+		}
 	case run.LaunchID == "" || !(&runsDesk{engine: e}).takesMessages(run):
 		return declined(key, meet.ReasonBusyOnWork), nil
 	}
@@ -401,7 +406,7 @@ func (e *Engine) releaseMeet(ctx context.Context, id uuid.UUID, answers map[stri
 	for _, a := range asked {
 		var claims []uuid.UUID
 		for _, seat := range a.seats {
-			if answer := answers[seat]; answer.State == meet.StateCalled && answer.Claim != uuid.Nil {
+			if answer := answers[seat]; answer.Claim != uuid.Nil {
 				claims = append(claims, answer.Claim)
 			}
 		}
@@ -580,7 +585,7 @@ func (e *Engine) beginMeet(ctx context.Context, m meet.Meet, c standingCall, msg
 	// THE FIRST MESSAGE TO EVERY RUN THAT JOINED, before any start can fail
 	// and say so in the meet: a run reads message 1 before the engine's word
 	// on another seat.
-	m = e.joinMeetRuns(ctx, m, c.caller)
+	m = e.joinMeetRuns(ctx, m, c)
 	joined := meetAddressees(m, c.caller.AgentHandle, nil).To
 	unheard, err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined)
 	if err != nil {
@@ -718,9 +723,11 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 // caller's, each seat's run on the work and each run of the caller's seat it
 // called, so the seat's holder hands the meet's messages to it
 // ([sandbox.PendingRun.Meets]). A run in as many meets as it may be leaves
-// this one busy on its work; a row that could not be written is said, and its
-// seat's messages then find the run on the work, a run's its run by turn.
-func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.PendingRun) meet.Meet {
+// this one busy on its work, a slot claimed for it given back; a row that could not
+// be written is said, and its seat's messages then find the run on the work, a run's
+// its run by turn.
+func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, c standingCall) meet.Meet {
+	full := map[string]meetSeatAnswer{}
 	for _, p := range m.Participants {
 		if p.State != meet.StateJoined || p.How != meet.HowRun || p.TurnID == "" {
 			continue
@@ -728,7 +735,8 @@ func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.P
 		_, err := e.runSteers.store.JoinMeet(ctx, p.TurnID, m.ID)
 		switch {
 		case err == nil:
-		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Key() != caller.AgentHandle:
+		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Key() != c.caller.AgentHandle:
+			full[p.Key()] = c.answers[p.Key()]
 			e.leaveMeet(ctx, m.ID, p.Key(), meet.ReasonBusyOnWork)
 			if left, readErr := e.meets.Get(ctx, m.ID); readErr == nil {
 				m = left
@@ -738,6 +746,7 @@ func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.P
 				"turn_id", p.TurnID, "error", err.Error())
 		}
 	}
+	e.releaseMeet(ctx, m.ID, full, c.asked)
 	return m
 }
 

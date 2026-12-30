@@ -1286,7 +1286,7 @@ export function questionOf(row: InboxRow): string | null {
     case "ask":
       return row.key;
     case "run":
-      return runQuestionKey(row.subject.run.turn_id, row.subject.run.launch_id);
+      return runQuestionKey(row.subject.run.turn_id, row.subject.run.asked_in);
     case "seat":
       return null;
   }

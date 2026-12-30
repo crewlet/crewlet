@@ -43,6 +43,9 @@ type meetTopic struct {
 	// named is the session the call names, nil for none: a turn starts in it only where the
 	// meet's work may go on there ([meetSight.goesOn]).
 	named *seatSession
+	// waits is the seat's run on it that works no job now and is met there in its next
+	// ([meetHolder.joinedIn]), the zero run for none.
+	waits sandbox.PendingRun
 }
 
 // topicOfCall is the caller's work, which a meet is about where its call names no session:

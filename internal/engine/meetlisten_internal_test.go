@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -693,6 +694,21 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 			t.Fatalf("filed again by its id, the message is on the record %d times; want once", got)
 		}
 	})
+}
+
+// A RESUME IS TOLD WHICH QUESTION STANDS, AND THAT ITS MEET LEFT IT MESSAGES TO READ:
+// its agent goes by both, and its session's own record has neither.
+//
+// Mutations, each red: put the coordinator's account in the runner's terms without either.
+func TestAResumeIsToldWhatStandsAndWhatItsMeetLeftUnread(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	told := runnerAsked(&sandbox.AskedRun{Question: besideAsked, Stands: "run-1",
+		Meet: &sandbox.MeetHeard{Meet: id, Mail: true, Unread: true}}, nil)
+	if told.Question != besideAsked || told.Stands != "run-1" || told.Meet == nil ||
+		*told.Meet != (runner.MeetHeard{Meet: id, Mail: true, Unread: true}) {
+		t.Errorf("told %+v (meet %+v); want the question said to stand and the meet's messages unread", told, told.Meet)
+	}
 }
 
 // THE RESUME OPENS THE MESSAGE A MEET CARRIED A RUN ON WITH. Sealed to the job

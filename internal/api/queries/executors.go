@@ -521,6 +521,7 @@ var runKeys = map[string]runShown{
 	"work_item":           runTracker,
 	"agent_handle":        runStatus,
 	"launch_id":           runStatus,
+	"asked_in":            runStatus,
 	"role":                runStatus,
 	"status":              runStatus,
 	"harness":             runStatus,
@@ -733,9 +734,13 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// the live output of the job it is showing rather than of whichever
 		// replaced it.
 		"launch_id": run.LaunchID,
-		"role":      run.Role,
-		"status":    run.Status,
-		"harness":   run.Harness,
+		// THE JOB THAT ASKED THE QUESTION IT HOLDS, which an answer names: the
+		// row's own, or an earlier one a meet carried the run on from, the
+		// question standing. One name for as long as it waits.
+		"asked_in": run.QuestionJob(),
+		"role":     run.Role,
+		"status":   run.Status,
+		"harness":  run.Harness,
 		// THE EXECUTOR-CHAIN MEMBER THE JOB RUNS ON, and its model: a
 		// fallback at launch makes it other than the chain's head, and
 		// which entry's plan a job is spending is the first thing an admin
@@ -766,8 +771,8 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// WHETHER A PERSON IS WAITED ON, which the status alone no longer says:
 		// a held run's question is put while it still works (ADR-0213).
 		"question_waits": run.QuestionWaits(),
-		// SINCE WHEN A PERSON IS WAITED ON ([waitingSince]): the pause, or a held
-		// run's put; empty where nobody is.
+		// SINCE WHEN A PERSON IS WAITED ON ([waitingSince]): the question's put, or
+		// the pause that put it; empty where nobody is.
 		"waiting_since": waitingSinceOf(run),
 		"branch":        run.Branch,
 		"trace_id":      run.TraceID,

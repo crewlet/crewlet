@@ -149,12 +149,13 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		// running throughout (ADR-0213). Only the question it answers.
 		held := s.executors[turnID]
 		if outcome := str(payload, "outcome"); held != nil && (outcome == "resumed" || outcome == "withdrawn") &&
-			str(payload, "launch_id") == held.entry.LaunchID {
-			held.entry.QuestionWaits = false
+			str(payload, "launch_id") == held.entry.AskedIn {
+			held.entry.QuestionWaits, held.entry.AskedIn = false, ""
 		}
 		return endUnheld
 
 	case "executor_launched":
+		before := s.executors[turnID]
 		s.executors[turnID] = &heldExecutor{seen: s.clock(), entry: ExecutorEntry{
 			TurnID:      turnID,
 			Role:        str(payload, "role"),
@@ -174,6 +175,11 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			Owner:    str(payload, "node"),
 			LaunchID: str(payload, "launch_id"),
 		}}
+		// CARRIED ON IN A MEET BESIDE A QUESTION its person still has: shown as it was,
+		// since nothing asks it again.
+		if asked := str(payload, "asked_in"); asked != "" && before != nil && before.entry.AskedIn == asked {
+			s.executors[turnID].entry.keepQuestion(before.entry)
+		}
 
 	default:
 		// A clarification request. The start may have been missed — the
@@ -215,6 +221,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		if launch := str(payload, "launch_id"); launch != "" {
 			held.entry.LaunchID = launch
 		}
+		held.entry.AskedIn = held.entry.LaunchID
 		held.entry.HeldCall = heldCallOf(payload)
 		// A parked run collected its question and paused its box to wait: the
 		// question is published once the box is held, so its instant is
@@ -224,6 +231,13 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		}
 	}
 	return endUnheld
+}
+
+// keepQuestion puts on e the question before's run asked, as its person still has it.
+func (e *ExecutorEntry) keepQuestion(before ExecutorEntry) {
+	e.Question, e.QuestionContext, e.Decision = before.Question, before.QuestionContext, before.Decision
+	e.Questions, e.Audience, e.AudienceHandles = before.Questions, before.Audience, before.AudienceHandles
+	e.QuestionWaits, e.AskedIn = before.QuestionWaits, before.AskedIn
 }
 
 // ReconcileExecutors replaces the live set with what the durable run record

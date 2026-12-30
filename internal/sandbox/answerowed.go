@@ -1273,7 +1273,7 @@ func (c *Coordinator) dropUnopened(ctx context.Context, run PendingRun, cause er
 	// is still counted as (countwrite.go).
 	write := c.writingCount(run, StatusAnswered, answer.declinedTo())
 	defer c.settleWrite(write)
-	_, let, err := c.pending.DeclineAnswer(ctx, run.TurnID, run.LaunchID, answer.EventIDs, nil, fenceOf(run))
+	declined, let, err := c.pending.DeclineAnswer(ctx, run.TurnID, run.LaunchID, answer.EventIDs, nil, fenceOf(run))
 	c.mu.Lock()
 	moved := c.wroteCountLocked(write, err == nil && let)
 	c.mu.Unlock()
@@ -1291,6 +1291,9 @@ func (c *Coordinator) dropUnopened(ctx context.Context, run PendingRun, cause er
 		c.mu.Unlock()
 		c.scheduleOwed(run.TurnID, answerRetryCeiling)
 		return
+	}
+	if let {
+		c.waitsAgain(ctx, declined)
 	}
 	if let && refused {
 		// ITS TOO_LARGE RECORD SAID THE RUN WOULD BE TOLD, and it is waiting
@@ -1568,8 +1571,9 @@ func (c *Coordinator) retryOwed(turnID string) {
 	// lands while they are deciding is one the wait below must not sleep
 	// through. See [Coordinator.waitOwed].
 	seen := c.signalsSeen()
-	if refusal, refused := c.seatRefusal(run.TurnID, handle, run.ConversationKey); refused {
-		c.waitOwed(ctx, turnID, refusal, seen)
+	var refused *TurnRefused
+	if errors.As(c.MayCarryOn(run), &refused) {
+		c.waitOwed(ctx, turnID, refused.Refusal, seen)
 		return
 	}
 	if c.admit != nil {
@@ -2108,6 +2112,7 @@ func (c *Coordinator) declineAnswer(ctx context.Context, run PendingRun, cause e
 		c.settleOwed(ctx, run.AgentHandle, run.TurnID)
 		return
 	}
+	c.waitsAgain(ctx, declined)
 	if refusal, refused := run.Refused(); refused {
 		// ITS TOO_LARGE RECORD SAID THE RUN WOULD BE TOLD, and no turn told
 		// it: the let-go is said, by whom the seal names where it opens
@@ -2138,6 +2143,15 @@ func (c *Coordinator) declineAnswer(ctx context.Context, run PendingRun, cause e
 		return
 	}
 	c.settleOwed(ctx, run.AgentHandle, run.TurnID)
+}
+
+// waitsAgain has the seat's watch carry run on where the engine does so
+// ([PendingRun.EngineCarriesOn]), its answer let go of: what came for it in a meet
+// while it was answered is on its row still, and nothing else would.
+func (c *Coordinator) waitsAgain(ctx context.Context, run PendingRun) {
+	if c.parked != nil && run.EngineCarriesOn() {
+		c.parked(ctx, run)
+	}
 }
 
 // handBackOf is what letting go of a recorded answer owes the seat's inbox:

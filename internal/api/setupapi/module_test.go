@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -561,6 +563,12 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 
+// narrowed is the robots' service where a person pastes each robot's token, which it ends when
+// it is asked to, and where one that is on has to be given a project.
+var narrowed = strings.NewReplacer("empty: every project}", "required: true}", "\nauth:\n",
+	"\n  revoke: {post: \"https://api.robots.example.com/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n",
+).Replace(moduletest.Pasted())
+
 // unasking is the robots' service whose form may be left empty, and openKey the same with a
 // key as its one question.
 var (
@@ -589,6 +597,7 @@ var (
 	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
+	narrowedDigest     = strings.ReplaceAll(moduletest.Digest, "11", "19")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
 	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
@@ -940,6 +949,81 @@ func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
 	after, _ := decode(t, res)["state"].(map[string]any)
 	if held := seat(t, after, "cto"); held["enrolled"] != true || form(after, "cto")["turns_on"] != nil {
 		t.Errorf("once saved its form says %v", held)
+	}
+}
+
+// AN AGENT THAT CAN'T BE ON YET SAYS SO ON ITS FORM, before anybody types a key there. A save
+// sent all the same is refused in words that name no place of the document, and leaves the
+// store as it was: neither the key is in it, nor the one before it among those to be ended.
+// Once its projects are chosen the form is free, and the same save turns the agent on.
+//
+// Mutations: say of the form what a module without a required reach has it say; have
+// [configWriter.CheckSeat] take every seat; set aside before the writer runs; answer the
+// problem's Message.
+func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
+	t.Parallel()
+	const token, past = "MODULE_ROBOTS__TOKEN__CTO", "MODULE_ROBOTS__RETIRED__CTO"
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, narrowedDigest, `"level": "build"`, `"level": "build", "scope": ["p1"]`).Replace(robotsCompany))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1", token: "pat-1"}
+	var reaches []string
+	s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+		return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"cto": {There: true, On: true, ID: "R1", Level: "view", Scope: reaches}}}, nil
+	}})
+	turnsOn := func() string {
+		of, _ := seat(t, s.state(t, "robots"), "cto")["module"].(map[string]any)
+		said, _ := json.Marshal(of["turns_on"])
+		return string(said)
+	}
+	if got := turnsOn(); got != `{"choose":"CTO's projects","held":true,"says":"With no project chosen, CTO can't be turned on at Acme Robots."}` {
+		t.Errorf("its form says of what saving it does %s", got)
+	}
+
+	save := func() *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/robots/inputs",
+			`{"seat": "cto", "values": {"connection.enabled": "true", "token": "pat-2"}}`, nil)
+	}
+	res := save()
+	body := decode(t, res)
+	if want := "Choose at least one project for CTO at Acme Robots first: an agent turned on with none can reach nothing there."; res.Code != http.StatusBadRequest ||
+		body["error"] != "validation_error" || body["detail"] != want || body["wrote_secrets"] != nil {
+		t.Errorf("the save answered %d: %s", res.Code, res.Body)
+	}
+	if held, _ := s.vault.get(token); held != "pat-1" {
+		t.Errorf("after a refused save the agent has %q", held)
+	}
+	if kept, there := s.vault.get(past); there {
+		t.Errorf("a refused save set %q aside", kept)
+	}
+
+	cto := func() (role *config.Role) {
+		for r := range s.activeCompany(t).EachRole() {
+			if r.Handle == "cto" {
+				role = r
+			}
+		}
+		return role
+	}
+	role := cto()
+	role.Integrations.Connections["robots"] = config.RoleConnection{Enabled: new(false), Scope: []string{"p1"}}
+	entity, err := json.Marshal(role)
+	if err == nil {
+		_, err = s.config.ApplyEntity(t.Context(), configapi.ApplyEntityRequest{Kind: "roles", ID: "cto", Body: entity,
+			Summary: "a project for it", By: iam.Actor{Name: "operator", Kind: iam.ActorOperator}})
+	}
+	if err != nil {
+		t.Fatalf("choose a project for it: %v", err)
+	}
+	reaches = []string{"p1"}
+	if got := turnsOn(); got != `{"choose":"another level and its projects","says":"Saving turns CTO on at View for p1."}` {
+		t.Errorf("once a project is chosen its form says %s", got)
+	}
+	if res := save(); res.Code != http.StatusCreated || !*cto().Integrations.Connections["robots"].Enabled {
+		t.Fatalf("once a project is chosen the save answered %d: %s", res.Code, res.Body)
+	}
+	held, _ := s.vault.get(token)
+	if kept, _ := s.vault.get(past); held != "pat-2" || kept != `[{"token":"pat-1"}]` {
+		t.Errorf("the agent signs in with %q, and %q waits for its end", held, kept)
 	}
 }
 

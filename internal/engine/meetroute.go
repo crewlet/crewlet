@@ -26,8 +26,8 @@ import (
 // A meet's message reaching a run: the node holding the recipient seat decides
 // each meet_message wake, first match, and an answer that is a decision settles
 // the delivery. A message waits, for its run's next job, only where that job
-// is sure to open (another message carries the run on, or it waits on its own
-// calls), or nobody can be told the run missed it
+// is sure to open (another message or an answer carries the run on, or it waits
+// on its own calls), or nobody can be told the run missed it
 // ([meetWaits]): the engine's own, and a member's in a meet that is over.
 // NOTHING ABOUT ONE MESSAGE STOPS THE SEAT'S INBOX: a deferral is for what holds
 // all of the seat's mail ([meetUndecided]), and where a write did not land the
@@ -55,11 +55,16 @@ const (
 	// meetHeardBy: a run of the seat listening in the meet heard it (rules 2
 	// and 3), held or parked; its delivery is settled under that run.
 	meetHeardBy
+	// meetBeside: a run of the seat waiting for a person takes it beside its question
+	// ([sandbox.PendingRun.HearsBesideQuestion]): a member's carries it on, in the meet or
+	// joining it, and the closing word the one that posts the outcome; any other of the
+	// engine's, in a meet that is over, takes the meet off it.
+	meetBeside
 	// meetWaits: a run in the meet cannot take it now, and waits for its next job.
-	// Either that job is sure to open (its wait there heard another message, or it
-	// waits on its own calls), or nobody could be told it was missed: the engine's
-	// own word has no writer, and the writer of a member's last message is told
-	// nothing in a meet that is over.
+	// Either that job is sure to open (its wait there heard another message, it was
+	// answered, or it waits on its own calls), or nobody could be told it was missed:
+	// the engine's own word has no writer, and the writer of a member's last message is
+	// told nothing in a meet that is over.
 	meetWaits
 	// meetSilent: a write the decision needed did not land, on the meet's record or
 	// the run's row: the leave, the note, what the run heard, or the word that tells
@@ -67,9 +72,9 @@ const (
 	meetSilent
 )
 
-// meetVerdict is one decision: its act, the run a note goes to, whether that
-// run joins the meet with the note, why the seat leaves, and the room the turn it
-// starts was given.
+// meetVerdict is one decision: its act, the run it is for, which a seat that leaves
+// names where that run waits for a person, whether that run joins the meet with the
+// message, why the seat leaves, and the room the turn it starts was given.
 type meetVerdict struct {
 	act   meetAct
 	run   sandbox.PendingRun
@@ -82,8 +87,9 @@ type meetVerdict struct {
 // message: the participant it is for (key, the seat's own or one of its
 // runs'), the work the seat is met on, as the message names it (conversation and
 // item), its runs here (the whole listing), which of them reads a note now,
-// its conditions as every delivery reads them, and hear, rules 2 and 3 for
-// the message being decided ([Engine.meetHearing]; nil hears nothing).
+// its conditions as every delivery reads them, why a run of it that waits for a
+// person may not go on in a meet now ([Engine.meetMayCarryOn]), and hear, rules 2
+// and 3 for the message being decided ([Engine.meetHearing]; nil hears nothing).
 type meetSeat struct {
 	handle       string
 	key          string
@@ -92,6 +98,7 @@ type meetSeat struct {
 	runs         []sandbox.PendingRun
 	takes        func(sandbox.PendingRun) bool
 	c            inbox.Conditions
+	mayCarryOn   func(sandbox.PendingRun) meet.Reason
 	hear         func(meet.Meet) (meetVerdict, bool)
 }
 
@@ -169,20 +176,24 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 
 // meetRuleNote is rule 4: a note into s's run in m, or into its run on the work it is
 // met on, which joins m with it (#2823: "a seat already on that work joins in
-// that run") where the two may talk ([mayMeet]). A run in m that waits
-// on its own calls takes it in its next job, for which it waits ([meetWaits]);
-// any other run of s in m or on its work that reads no note now leaves the seat
-// busy on the work, since a turn of its own beside that run would duplicate it.
-// The engine's word (from empty) leaves no seat: it waits for that run
-// ([meetWaits]). ok false is no run of s there.
+// that run") where the two may talk ([mayMeet]). A run of s in m, or else on its
+// work, that works no job now takes it as it goes on ([meetSeat.goesOnWith]), one in m
+// whose next job is sure to open once it has ([meetWaits]). ANY OTHER RUN of s in m or
+// on its work, which reads no note now, leaves the seat busy on the work, since a turn of
+// its own beside that run would duplicate it. The engine's word (from empty) leaves no
+// seat: it waits for the run in m. ok false is no run of s there.
 func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 	live := slices.DeleteFunc(slices.Clone(s.runs), func(run sandbox.PendingRun) bool { return run.Ending != nil })
 	if _, turn, _ := meet.ParseKey(s.key); turn != "" {
 		return meetRunNote(m, s, from, live), true
 	}
 	live = slices.DeleteFunc(live, func(run sandbox.PendingRun) bool { return meetRunIsParticipant(m, run) })
+	in := func(run sandbox.PendingRun) bool { return runInMeet(run, m, s.key) }
+	joins := func(run sandbox.PendingRun) bool {
+		return onMeetWork(run, s) && mayMeet(whomOf(m.WorkingFor), runsFor(run))
+	}
 	for _, run := range live {
-		if runInMeet(run, m, s.key) && s.takes(run) {
+		if in(run) && s.takes(run) {
 			return meetVerdict{act: meetNote, run: run}, true
 		}
 	}
@@ -190,34 +201,88 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 		return meetLastNote(m, s, from, live)
 	}
 	for _, run := range live {
-		if onMeetWork(run, s) && s.takes(run) && mayMeet(whomOf(m.WorkingFor), runsFor(run)) {
+		if joins(run) && s.takes(run) {
 			return meetVerdict{act: meetNote, run: run, joins: true}, true
 		}
 	}
 	for _, run := range live {
-		switch in := runInMeet(run, m, s.key); {
-		case in && (from == "" || run.WaitsOnOwnCalls()) && goesOn(run):
-			return meetVerdict{act: meetWaits, run: run}, true
-		case from != "" && (in || onMeetWork(run, s)):
-			return meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, true
+		if !in(run) {
+			continue
 		}
+		if v, ok := s.goesOnWith(m, run, from); ok {
+			return v, true
+		}
+		if (from == "" || nextJobOpens(run)) && goesOn(run) {
+			return meetVerdict{act: meetWaits, run: run}, true
+		}
+	}
+	for _, run := range live {
+		if !joins(run) {
+			continue
+		}
+		if v, ok := s.goesOnWith(m, run, from); ok {
+			v.joins = true
+			return v, true
+		}
+	}
+	if from != "" && slices.ContainsFunc(live, func(run sandbox.PendingRun) bool {
+		return in(run) || onMeetWork(run, s)
+	}) {
+		return meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, true
 	}
 	return meetVerdict{}, false
 }
 
+// goesOnWith is the verdict on run, s's, that waits for a person or was just answered, for
+// a word of m from from. A member's in an open m reaches it: beside its question
+// ([meetBeside]), or in the job its answer opens; it leaves with why where it may not go
+// on now ([Engine.meetMayCarryOn]). The engine's says nothing to it but that m is over,
+// which carries on the one that posts what m came to and takes m off any other
+// ([Engine.hearBeside]). ok false is any other run, or word.
+func (s meetSeat) goesOnWith(m meet.Meet, run sandbox.PendingRun, from string) (meetVerdict, bool) {
+	answered := run.Status == sandbox.StatusAnswered
+	switch hears := run.HearsBesideQuestion() && !run.GoesOnFromWait(); {
+	case !hears && !answered, m.Open() == (from == ""):
+		return meetVerdict{}, false
+	case from == "":
+		// ONE BEING COLLECTED hears it once it has parked, for which it waits ([goesOn]).
+		return meetVerdict{act: meetBeside, run: run}, !slices.Contains(sandbox.Holding, run.Status)
+	}
+	if why := s.mayCarryOn(run); why != "" {
+		return meetVerdict{act: meetLeave, run: run, why: why}, true
+	}
+	if answered {
+		return meetVerdict{act: meetWaits, run: run}, true
+	}
+	return meetVerdict{act: meetBeside, run: run}, true
+}
+
+// nextJobOpens reports whether run works no job now and opens another without its agent
+// being asked anything: its own calls return, or it goes on from a wait, answered.
+func nextJobOpens(run sandbox.PendingRun) bool {
+	return run.Ending == nil &&
+		(run.WaitsOnOwnCalls() || run.GoesOnFromWait() || run.Status == sandbox.StatusAnswered)
+}
+
 // meetLastNote is rule 4 in a meet that is over, for the seat's own place: a note
-// into its run there, or waiting for that run's next job. A member's message was
+// into its run there, or waiting for that run's next job; the engine's word takes the
+// meet off one that waits for a person ([meetSeat.goesOnWith]). A member's message was
 // written before the close, which may have come first and taken the meet off the
 // run's row, so its run is the one the meet's record names too. ok false is no run
 // of s to tell.
 func meetLastNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRun) (meetVerdict, bool) {
 	p, _ := m.Participant(s.key)
 	for _, run := range live {
-		switch {
-		case !runInMeet(run, m, s.key) && (from == "" || run.TurnID != p.TurnID):
-		case s.takes(run):
+		if !runInMeet(run, m, s.key) && (from == "" || run.TurnID != p.TurnID) {
+			continue
+		}
+		if s.takes(run) {
 			return meetVerdict{act: meetNote, run: run}, true
-		case goesOn(run):
+		}
+		if v, ok := s.goesOnWith(m, run, from); ok {
+			return v, true
+		}
+		if goesOn(run) {
 			return meetVerdict{act: meetWaits, run: run}, true
 		}
 	}
@@ -226,19 +291,20 @@ func meetLastNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRu
 
 // goesOn reports whether run comes to a next job, or its end, without a person:
 // what waits for it waits aside under its key, which it holds meanwhile
-// ([sandbox.MeetWordKey]). One left to a person holds none, for days perhaps, and
-// is told that the meet is over by its next call there.
+// ([sandbox.MeetWordKey]). One left to a person holds none, for days perhaps, but for the
+// moments before what came for it in a meet carries it on.
 func goesOn(run sandbox.PendingRun) bool {
-	return slices.Contains(sandbox.Holding, run.Status) || run.EngineAnswers()
+	return slices.Contains(sandbox.Holding, run.Status) || run.EngineCarriesOn()
 }
 
 // meetRunNote is rule 4 for a run participant, whose own run alone takes its
 // messages, live among live: a note into it (joining its row to m where the
-// call could not), waiting for its next job where it waits on its own calls,
-// else it leaves busy, or ended where its run is gone. It never reaches rule 5: a run
-// of the caller's seat is never started. In a closed meet, and for the engine's
-// word, nobody leaves: it is a note, waits for the run ([meetWaits]), or is
-// nobody's; a close says nothing to a run that never held the meet.
+// call could not), taken as it goes on where it works no job now
+// ([meetSeat.goesOnWith]) or waiting for a next one sure to open, else it leaves
+// busy, or ended where its run is gone. It never reaches rule 5: a run of the caller's
+// seat is never started. In a closed meet, and for the engine's word, nobody leaves: it is
+// a note, waits for the run ([meetWaits]), or is nobody's; a close says nothing to a run
+// that never held the meet.
 func meetRunNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRun) meetVerdict {
 	i := slices.IndexFunc(live, func(run sandbox.PendingRun) bool { return runInMeet(run, m, s.key) })
 	if i < 0 {
@@ -254,7 +320,13 @@ func meetRunNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRun
 		return meetVerdict{act: meetStale}
 	case s.takes(run):
 		return meetVerdict{act: meetNote, run: run, joins: !holds && m.Open()}
-	case (from == "" || !m.Open() || run.WaitsOnOwnCalls()) && goesOn(run):
+	}
+	if v, ok := s.goesOnWith(m, run, from); ok {
+		v.joins = !holds
+		return v
+	}
+	switch {
+	case (from == "" || !m.Open() || nextJobOpens(run)) && goesOn(run):
 		return meetVerdict{act: meetWaits, run: run}
 	case from == "" || !m.Open():
 		return meetVerdict{act: meetStale}
@@ -299,12 +371,13 @@ func meetWake(ev *events.Event) (*types.MeetMessage, bool) {
 
 // meetSeatOf is handle's runs here under its conditions c, for a decision of msg, for its
 // participant key.
-func (e *Engine) meetSeatOf(handle, key string, msg *types.MeetMessage, listed []sandbox.PendingRun,
-	c inbox.Conditions) meetSeat {
+func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.MeetMessage,
+	listed []sandbox.PendingRun, c inbox.Conditions) meetSeat {
 
 	desk := &runsDesk{engine: e}
 	return meetSeat{handle: handle, key: key, conversation: msg.Conversation, item: msg.WorkItem, runs: listed, c: c,
-		takes: func(run sandbox.PendingRun) bool { return run.LaunchID != "" && desk.takesMessages(run) }}
+		takes:      func(run sandbox.PendingRun) bool { return run.LaunchID != "" && desk.takesMessages(run) },
+		mayCarryOn: func(run sandbox.PendingRun) meet.Reason { return e.meetMayCarryOn(ctx, run) }}
 }
 
 // routeMeets decides every meet message of mail for seat handle, held at its
@@ -333,7 +406,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 			continue
 		}
-		s := e.meetSeatOf(handle, key, msg, listed, e.conditionsFor(nil)(handle))
+		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 		e.actOnMeet(ctx, s, ev, msg, m,
 			decideMeet(m, s, msg.From, func() meetVerdict {
@@ -380,7 +453,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	if err != nil {
 		return nil, nakFailure(ctx, err), true
 	}
-	s := e.meetSeatOf(handle, key, msg, listed, c)
+	s := e.meetSeatOf(ctx, handle, key, msg, listed, c)
 	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, s, msg) })
 	switch e.actOnMeet(ctx, s, ev, msg, m, v) {
@@ -412,8 +485,9 @@ var errMeetSilent = errors.New("engine: a record the meet's message needs did no
 // meetWordAside sets a meet's message to run aside until run's next job opens, it
 // leaves the seat or it waits in a meet ([Engine.handBackWords]), under a key of
 // its own ([sandbox.MeetWordKey]). An inbox that keeps no more aside is held, as
-// for any other mail; a run that left meanwhile, which nothing would readmit it
-// for, has it decided again.
+// for any other mail; one to a run that holds no key now, which left meanwhile, was just
+// answered or is about to go on from its wait, is decided again, since nothing would
+// readmit it.
 func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.PendingRun) queue.Result {
 	key := sandbox.MeetWordKey(run.TurnID)
 	rt := e.sandbox.Load()
@@ -424,7 +498,7 @@ func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.P
 	case err != nil:
 		return queue.NakNode(err)
 	case !held:
-		return queue.NakNode(fmt.Errorf("engine: run %s left the seat as a meet's word waited for it", run.TurnID))
+		return queue.NakNode(fmt.Errorf("engine: run %s holds no key a meet's word could wait aside under", run.TurnID))
 	}
 	full := func() bool {
 		room, known := queue.AsideRoom(ctx)
@@ -524,9 +598,14 @@ func (e *Engine) actOnMeet(ctx context.Context, s meetSeat, ev *events.Event, ms
 		if !e.leaveMeet(ctx, msg.MeetID, s.key, v.why) {
 			return meetSilent
 		}
+		if v.run.TurnID != "" {
+			e.meetOverFor(ctx, v.run, m.ID)
+		}
 		e.settleMeet(ctx, s.handle, ev, meetTurn(msg.MeetID))
 	case meetNote:
 		return e.noteMeet(ctx, s, ev, msg, m, v)
+	case meetBeside:
+		return e.hearBeside(ctx, s, ev, msg, m, v)
 	case meetHeardBy:
 		e.settleMeet(ctx, s.handle, ev, v.run.TurnID)
 	}
@@ -655,6 +734,74 @@ func (e *Engine) noteMeet(ctx context.Context, s meetSeat, ev *events.Event, msg
 	}
 	e.settleMeet(ctx, handle, ev, v.run.TurnID)
 	return meetNote
+}
+
+// hearBeside writes msg, ev's, on v's run, which waits for a person, as what carries it
+// on in m beside its question, joining it there where v says so. ITS NEXT JOB'S SLOT IS
+// CLAIMED FIRST, so nothing takes it before the run does: the seat leaves where another
+// did already, or where the run is in as many meets as it may be. Of a meet that is over
+// it hears the closing word alone, and only where it is the one to post what the meet came
+// to: whatever else, the meet is taken off it.
+func (e *Engine) hearBeside(ctx context.Context, s meetSeat, ev *events.Event, msg *types.MeetMessage,
+	m meet.Meet, v meetVerdict) meetAct {
+
+	leaves := func(why meet.Reason) meetAct {
+		return e.actOnMeet(ctx, s, ev, msg, m, meetVerdict{act: meetLeave, run: v.run, why: why})
+	}
+	closing := msg.Kind == types.MeetKindClosing
+	unheard := !m.Open() && (!closing || m.Poster() != s.key)
+	if unheard {
+		e.meetOverFor(ctx, v.run, m.ID)
+	}
+	stamp, ok := e.meetStamp(ctx, s.handle, ev, msg, m)
+	rt := e.sandbox.Load()
+	if unheard || !ok || rt == nil {
+		e.settleMeet(ctx, s.handle, ev, meetTurn(msg.MeetID))
+		return meetStale
+	}
+	claim, err := rt.coordinator.LendMeetClaim(v.run, m.ID)
+	if err != nil && m.Open() {
+		return leaves(claimRefusal(err))
+	}
+	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, stamp(v.run))
+	outcome := sandbox.HeardNotParked
+	if err == nil {
+		outcome, err = e.hearInMeet(ctx, s.handle, v.run, sandbox.Hearing{Launch: v.run.LaunchID, Meet: m.ID,
+			Wake: &sealed, Closing: closing, Join: v.joins})
+	}
+	if err == nil && outcome != sandbox.HeardNotParked {
+		if v.joins {
+			e.joinMeetRun(ctx, m.ID, s.key, v.run)
+		}
+		e.settleMeet(ctx, s.handle, ev, v.run.TurnID)
+		return meetHeardBy
+	}
+	rt.coordinator.ReleaseMeetClaim(claim)
+	switch {
+	case errors.Is(err, sandbox.ErrHeardPending):
+		return meetWaits
+	case errors.Is(err, sandbox.ErrRunMeetsFull):
+		return leaves(meet.ReasonBusyOnWork)
+	}
+	// THE RUN MOVED ON, or its record did not answer: decided again on the listing the next
+	// read finds.
+	log.DebugContext(ctx, "meet_beside_unheard", "seat", s.handle, "turn_id", v.run.TurnID, "meet", m.ID.String(),
+		"seq", msg.Seq, "outcome", string(outcome), "error", err)
+	return meetSilent
+}
+
+// meetOverFor takes meet id off run: with what it heard there and has not gone on with
+// while it waits for a person ([sandbox.Hearing.Closing]), and alone once it was answered.
+// Best effort, as [Engine.dropMeet].
+func (e *Engine) meetOverFor(ctx context.Context, run sandbox.PendingRun, id uuid.UUID) {
+	switch outcome, err := e.runSteers.store.HearInMeet(context.WithoutCancel(ctx), run.TurnID,
+		sandbox.Hearing{Launch: run.LaunchID, Meet: id, Closing: true}); {
+	case err != nil:
+		log.DebugContext(ctx, "meet_kept_on_run", "turn_id", run.TurnID, "meet", id.String(),
+			"error", err.Error())
+	case outcome == sandbox.HeardNotParked:
+		e.dropMeet(ctx, run, id)
+	}
 }
 
 // fileMeetNote seals stamp's wake for v's run and files it into the run's

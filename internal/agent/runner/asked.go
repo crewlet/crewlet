@@ -90,10 +90,16 @@ type Asked struct {
 	Called        []types.CallReturned
 	CallsReturned bool
 
-	// Meet is what carried a run parked in a meet on, where the engine did
-	// ([MeetHeard]): told as a colleague's message there, or as other mail,
-	// never as a person's answer ([Asked.meetContinuation]). Nil otherwise.
+	// Meet is what came for the run in a meet ([MeetHeard]): what carried it on,
+	// where the engine did ([Asked.meetContinuation]), else what came beside a
+	// person's answer ([Asked.meetToo]). Told as a colleague's message there, or as
+	// mail, never as the answer. Nil otherwise.
 	Meet *MeetHeard
+
+	// Stands is the run, by its turn id, whose Question still waits for its person,
+	// a meet having carried it on meanwhile (internal/sandbox's meetbeside.go): told
+	// so, since it waits again as it ends ([Asked.stands]). "" where none waits.
+	Stands string
 
 	// returned is each of Called as the round's log keeps it, by place, on
 	// the relaunch's own copy ([Asked.withReturned]); nil where the log keeps
@@ -307,19 +313,21 @@ func (a Asked) asked(b provenance.Boundary) string {
 // from where it stopped. Short, because the conversation already holds the
 // task, the work so far and the question.
 func (a Asked) Continuation(b provenance.Boundary) string {
-	return a.answerContinuation(b) + a.calledToo(b, a.calledHeading("## Your call that ran on returned too",
+	return a.answerContinuation(b) + a.meetToo(b) + a.calledToo(b, a.calledHeading(
+		"## Your call that ran on returned too",
 		"## Your calls that ran on returned too", "## Your call that ran on", "## Your calls that ran on"),
 		"You", "your")
 }
 
-// answerContinuation is [Asked.Continuation] but for the calls it parked on
-// beside an answer that was not theirs ([Asked.calledToo]).
+// answerContinuation is [Asked.Continuation] but for what came beside the
+// answer: in a meet ([Asked.meetToo]), and of the calls it parked on where the
+// answer was not theirs ([Asked.calledToo]).
 func (a Asked) answerContinuation(b provenance.Boundary) string {
+	if a.byMeet() {
+		return a.meetContinuation(b)
+	}
 	if a.Refused != nil {
 		return a.refusedContinuation(b)
-	}
-	if a.Meet != nil {
-		return a.meetContinuation(b)
 	}
 	if a.Waited != nil {
 		return "## The run you waited for has left its seat\n\n" + a.waited(b, "You") + "\n\n" + carryOn
@@ -361,19 +369,20 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 // was reclaimed while the question waited, so it is pointed at the branch,
 // git being the durable state, not at files that may be gone.
 func (a Asked) Reseed(b provenance.Boundary) string {
-	return a.answerReseed(b) + a.calledToo(b, a.calledHeading("## A call that run made returned too",
+	return a.answerReseed(b) + a.meetToo(b) + a.calledToo(b, a.calledHeading(
+		"## A call that run made returned too",
 		"## Calls that run made returned too", "## A call that run made ran on", "## Calls that run made ran on"),
 		"It", "its")
 }
 
-// answerReseed is [Asked.Reseed] but for the calls it parked on beside an
-// answer that was not theirs ([Asked.calledToo]).
+// answerReseed is [Asked.Reseed] but for what came beside the answer, as
+// [Asked.answerContinuation] is.
 func (a Asked) answerReseed(b provenance.Boundary) string {
+	if a.byMeet() {
+		return a.meetReseed(b)
+	}
 	if a.Refused != nil {
 		return a.refusedReseed(b)
-	}
-	if a.Meet != nil {
-		return a.meetReseed(b)
 	}
 	if a.Waited != nil {
 		return "## A run before you on this task waited for another run, which has left its seat\n\n" +
@@ -445,22 +454,27 @@ func (a Asked) refusedReseed(b provenance.Boundary) string {
 // workLeft is [workLeft] for the asking run's box and the branch it pushed.
 func (a Asked) workLeft() string { return workLeft(a.BoxKept, a.Branch) }
 
-// workLeft is where a run carrying another's work on in a session of its own
+// workLeft is [workFound], and to finish the task from there.
+func workLeft(boxKept bool, branch string) string {
+	return workFound(boxKept, branch) + " Then finish the task."
+}
+
+// workFound is where a run carrying another's work on in a session of its own
 // finds that work: on the branch the other pushed (branch, "" where none is
 // known), or in its box where that was kept (boxKept). WHERE TO LOOK EITHER
 // WAY, never a working tree promised: whether this run is in the kept box is
 // known only at its launch, which this is written before.
-func workLeft(boxKept bool, branch string) string {
+func workFound(boxKept bool, branch string) string {
 	pushed := "check out any work-in-progress branch it pushed"
 	if branch != "" {
 		pushed = "check out the branch `" + branch + "` it pushed"
 	}
 	if !boxKept {
 		return "Its box is gone, with anything it had not pushed: you are on a FRESH machine, so " + pushed +
-			" and re-read the code there. Then finish the task."
+			" and re-read the code there."
 	}
 	return "If its working tree is in front of you, read `git status`, `git diff` and `git log` first; if not, " +
-		pushed + " and re-read the code there. Then finish the task."
+		pushed + " and re-read the code there."
 }
 
 // waited is the account of how the run a wait was for left its seat, under

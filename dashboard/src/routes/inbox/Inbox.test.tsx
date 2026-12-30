@@ -625,6 +625,7 @@ describe("the list", () => {
     const theirs = {
       turn_id: "turn-11",
       launch_id: "q11",
+      asked_in: "q11",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -1990,6 +1991,7 @@ describe("the pane", () => {
     const run = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -2050,6 +2052,7 @@ describe("the pane", () => {
     const run = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -2718,6 +2721,7 @@ describe("the pane", () => {
       return {
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         agent_handle: "cto",
         status: "awaiting_clarification",
         question_waits: true,
@@ -3208,6 +3212,7 @@ describe("the pane", () => {
       run: {
         turn_id: "turn-8",
         launch_id: "q8",
+        asked_in: "q8",
         agent_handle: "cto",
         status: "paused",
         question_context: "",
@@ -3237,15 +3242,20 @@ describe("the pane", () => {
   // tool now: a one-sentence question, its context as Markdown and, where it
   // asks to choose, a decision of an ask's own shape.
   //
+  // An answer names it by the job that asked it (`asked_in`): the run went on in
+  // a meet beside it since, under another.
+  //
   // Mutation: quote the question verbatim again, render the context as plain
-  // text, or send the option as `answer`, and a case below fails.
+  // text, send the option as `answer`, or name the question by the job the run
+  // holds, and a case below fails.
   describe("a parked run's question", () => {
     const parkedRun = (extra: Record<string, unknown>) => ({
       kind: "run",
       at: new Date(Date.now() - 5 * 60_000).toISOString(),
       run: {
         turn_id: "turn-7",
-        launch_id: "q1",
+        launch_id: "job-2",
+        asked_in: "q1",
         agent_handle: "cto",
         status: "awaiting_clarification",
         question_waits: true,
@@ -3573,6 +3583,7 @@ describe("the pane", () => {
       const first = parkedRun({ question: "2 questions", questions: [DATABASE, CHECKS] });
       const now = parkedRun({
         launch_id: "q2",
+        asked_in: "q2",
         question: "2 others",
         questions: [{ ...DATABASE, question: "Which cache should it use?" }, CHECKS],
       });
@@ -3772,6 +3783,7 @@ describe("the pane", () => {
       const first = parkedRun({ question: "May I delete the fixtures directory?" });
       const now = parkedRun({
         launch_id: "q2",
+        asked_in: "q2",
         question: "May I move the fixtures under testdata?",
         question_context: "The **golden files** move with them.",
       });
@@ -3824,6 +3836,7 @@ describe("the pane", () => {
     const parked = {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -3913,6 +3926,7 @@ describe("the pane", () => {
         ...parked,
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         status: "running",
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
@@ -3936,6 +3950,7 @@ describe("the pane", () => {
         ...parked,
         turn_id: "turn-9",
         launch_id: "q9",
+        asked_in: "q9",
         status: "resumed",
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
@@ -4608,6 +4623,7 @@ describe("what was answered", () => {
         run: {
           turn_id: "turn-7",
           launch_id: "q1",
+          asked_in: "q1",
           agent_handle: "cto",
           question: "Which branch should the fix target?",
           question_context: "The release branch is **frozen** until Friday.",
@@ -4842,6 +4858,7 @@ describe("what was answered", () => {
         run: {
           turn_id: "turn-7",
           launch_id: "q1",
+          asked_in: "q1",
           agent_handle: "cto",
           status: "awaiting_clarification",
           question_waits: true,
@@ -4869,7 +4886,10 @@ describe("what was answered", () => {
       cleanup();
       mount({
         answers: {
-          decisions: decisionsOf({ ...parked, run: { ...parked.run, launch_id: "q2" } }),
+          decisions: decisionsOf({
+            ...parked,
+            run: { ...parked.run, launch_id: "q2", asked_in: "q2" },
+          }),
           answered_decisions: { handle: "jane", items: [answeredRun()] },
         },
       });
@@ -5141,6 +5161,7 @@ describe("every item has its own address", () => {
     run: {
       turn_id: "turn-7",
       launch_id: "q1",
+      asked_in: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -5393,6 +5414,7 @@ describe("every item has its own address", () => {
       run: {
         turn_id: "turn-7",
         launch_id: launch,
+        asked_in: launch,
         agent_handle: "cto",
         question: `Question ${launch}?`,
         question_context: "",

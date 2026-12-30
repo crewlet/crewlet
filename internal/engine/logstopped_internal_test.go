@@ -377,7 +377,7 @@ func TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the log's health under the peer's floor: %v", err)
 	}
-	said := health.NotReady(time.Now(), running.spec.Name)
+	said := health.NotReady(time.Now(), running.spec.Name, false)
 	if said == nil || said.Code != string(statelog.RefuseWrongStream) {
 		t.Fatalf("the log is refused as %+v, want %s", said, statelog.RefuseWrongStream)
 	}

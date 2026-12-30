@@ -571,6 +571,22 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"LendMeetClaim": {{
+		// IT ENDS NOTHING: a slot is reserved for a parked run's next job, in memory.
+		name: "a meet's call claiming a slot for a run that waits for a person",
+		call: func(t *testing.T, rig *coordRig) {
+			run := PendingRun{TurnID: "t-parked", AgentHandle: "swe", ConversationKey: "c-parked"}
+			if id, err := rig.coordinator.LendMeetClaim(run, uuid.New()); err == nil {
+				rig.coordinator.ReleaseMeetClaim(id)
+			}
+		},
+	}},
+	"MayCarryOn": {{
+		name: "whether a parked run gets a slot of its seat now",
+		call: func(_ *testing.T, rig *coordRig) {
+			_ = rig.coordinator.MayCarryOn(PendingRun{TurnID: "t-parked", AgentHandle: "swe"})
+		},
+	}},
 	"ReleaseMeetClaim": {{
 		// IT ENDS NOTHING: an unbound claim is given back in memory.
 		name: "a call giving back a claim no start bound",
@@ -698,7 +714,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		name:    "whether a turn of the seat would be given room",
 		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
 		call: func(t *testing.T, rig *coordRig) {
-			_, _ = rig.coordinator.HasRoom(t.Context(), "swe", hostRoom(4))
+			_, _ = rig.coordinator.HasRoom(t.Context(), "swe", "", hostRoom(4))
 		},
 	}},
 	"LeaveRoomLine": {{

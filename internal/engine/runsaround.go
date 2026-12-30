@@ -553,7 +553,7 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out := prompts.RunAround{
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
 		Stage: string(stageAround(run)), Item: itemOf(run), SameRequester: sandbox.SameRequester(caller, run),
-		TakesMessages: d.takesMessages(run),
+		TakesMessages: d.takesMessages(run) || goesOnInMeet(run),
 		// THE CALLER'S OWN CONVERSATION, so saying it is there gives nothing away.
 		SameConversation: run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey,
 	}

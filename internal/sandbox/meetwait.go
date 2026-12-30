@@ -99,21 +99,26 @@ func hearsInMeet(run PendingRun) bool {
 	return run.Answer == nil && run.Ending == nil && (run.Status == StatusRunning || run.EndedToWait())
 }
 
-// MeetHeard is what carried a job parked on a meet on, as its resume is told
-// it ([AskedRun.Meet]): the meet, and the message heard there, sealed by the
-// engine to the job ([MeetWait.Job]) and opened by the resume, or, Heard nil,
-// that other mail did.
+// MeetHeard is what came for a run in a meet, as its resume is told it
+// ([AskedRun.Meet]): the meet, and the message heard there, sealed by the engine
+// to the job ([MeetWait.Job]) and opened by the resume, or, Heard nil, that other
+// mail came (Mail), or, for a run beside its question, that its job ended with what
+// was said there unread, which the next brief tells (Unread, [PendingRun.BriefWakes]).
 type MeetHeard struct {
-	Meet  uuid.UUID
-	Job   string
-	Heard *SealedWake
-	Mail  bool
+	Meet   uuid.UUID
+	Job    string
+	Heard  *SealedWake
+	Mail   bool
+	Unread bool
 }
 
 // Hearing is what carries a job parked on a meet on ([PendingStore.HearInMeet]):
 // the job and the meet it parked in, and the message, sealed by the engine as
 // a wake is; a nil Wake is other mail for the run. Closing is a message that
-// closes the meet: the run carried on with it is no longer in the meet.
+// closes the meet: the run carried on with it is no longer in the meet. With no Wake it
+// says only that the meet is over for a run beside its question to a person. Join is a
+// run that joins the meet as it hears it, in the one write: one waiting for a person
+// ([PendingRun.HearsBesideQuestion]) that was not in it.
 //
 // NO SEQUENCE FLOOR: a message the job may have read is told again rather than
 // one it never read acked unheard. The wake's id is the meet's delivery's, one
@@ -123,6 +128,7 @@ type Hearing struct {
 	Meet    uuid.UUID
 	Wake    *SealedWake
 	Closing bool
+	Join    bool
 }
 
 // LeaveMeet records that run turnID is no longer in meet id. See the contract
@@ -155,10 +161,26 @@ const (
 // opens, which it reaches as a note.
 var ErrHeardPending = errors.New("sandbox: the run is being carried on with another message")
 
-// HearInMeet records what carries a job parked on a meet on. See the contract
-// on [PendingStore].
+// waitIn is the wait run hears meet id by, as the section it is recorded in: its
+// job's own, asked to be held there ([PendingRun.MeetWait]), or the one beside its
+// question to a person ([PendingRun.MeetBeside]), empty until something came. ok false is
+// a run nothing in that meet carries on now.
+func (r *PendingRun) waitIn(id uuid.UUID) (wait MeetWait, section **MeetWait, ok bool) {
+	switch {
+	case r.MeetWait != nil:
+		return *r.MeetWait, &r.MeetWait, r.MeetWait.Meet == id && r.MeetWait.Job == r.LaunchID && hearsInMeet(*r)
+	case !r.hearsBeside(id):
+		return MeetWait{}, nil, false
+	case r.MeetBeside != nil:
+		return *r.MeetBeside, &r.MeetBeside, true
+	}
+	return MeetWait{Meet: id, Job: r.LaunchID}, &r.MeetBeside, true
+}
+
+// HearInMeet records what carries a job parked on a meet on, or one of the meet
+// that waits for a person. See the contract on [PendingStore].
 //
-// ONE LIVE WRITE, pinned to the job, its meet and its waiting ([hearsInMeet]):
+// ONE LIVE WRITE, pinned to the job, its meet and its waiting ([PendingRun.waitIn]):
 // a row that moved on hears nothing, and the delivery is placed by the order's
 // later rules.
 func (s *CoordStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error) {
@@ -172,13 +194,27 @@ func (s *CoordStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (
 		}
 	}
 	outcome := HeardNotParked
+	var full error
 	_, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
-		wait := run.MeetWait
-		outcome = HeardNotParked
+		outcome, full = HeardNotParked, nil
+		if h.Join {
+			if _, full = run.JoinMeet(h.Meet); full != nil {
+				return false
+			}
+		}
+		wait, section, ok := run.waitIn(h.Meet)
 		switch {
-		case run.LaunchID != h.Launch || wait == nil || wait.Meet != h.Meet || wait.Job != h.Launch ||
-			!hearsInMeet(*run):
+		case run.LaunchID != h.Launch || !ok:
 			return false
+		case h.Closing && h.Wake == nil && section == &run.MeetBeside:
+			// THE MEET IS OVER FOR IT: what was agreed is on the work, for its next job
+			// to read, and what it heard there and has not gone on with is worth no job
+			// now.
+			outcome = HeardNow
+			if wait.Meet == h.Meet && !claimedWaitOver(*run) {
+				run.MeetBeside = nil
+			}
+			return run.LeaveMeet(h.Meet)
 		case wait.Over():
 			if h.Wake != nil && wait.Heard != nil && wait.Heard.ID == h.Wake.ID {
 				outcome = HeardBefore
@@ -193,18 +229,17 @@ func (s *CoordStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (
 			outcome = ""
 			return false
 		}
-		next := *wait
 		if h.Wake != nil {
 			heard := *h.Wake
 			heard.At = s.clock()
-			next.Heard = &heard
+			wait.Heard = &heard
 			if h.Closing {
 				run.LeaveMeet(h.Meet)
 			}
 		} else {
-			next.Mail = true
+			wait.Mail = true
 		}
-		run.MeetWait = &next
+		*section = &wait
 		outcome = HeardNow
 		return true
 	})
@@ -213,6 +248,8 @@ func (s *CoordStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (
 		return HeardNotParked, nil
 	case err != nil:
 		return "", err
+	case full != nil:
+		return "", fmt.Errorf("sandbox: hearing run %s: %w", turnID, full)
 	case outcome == "":
 		return "", fmt.Errorf("sandbox: hearing run %s: %w", turnID, ErrHeardPending)
 	case won:

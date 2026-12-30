@@ -626,14 +626,15 @@ type ExecutorEntry struct {
 	// ([sandbox.PendingRun.HeldSince]) — and empty while the box is live.
 	PausedAt string `json:"paused_at,omitempty"`
 
-	// LaunchID is the job the run is on, which an answer to its question
-	// names; HeldCall the tool call that question is about, where the run
-	// asked for a person's approval of one (ADR-0077). Both from the
-	// question's announcement, then the record. A surface needs them to offer
-	// the answer the engine takes: `answer_executor` names the launch, and a
-	// held call is answered through `POST /mcp-approvals/{id}` alone. The
-	// call is the question's, withheld with it ([ExecutorEntry.For]).
+	// LaunchID is the job the run is on. AskedIn is the job that asked the question
+	// waiting on a person, which an answer names ([sandbox.PendingRun.QuestionJob]):
+	// LaunchID, or an earlier one a meet carried the run on from; empty where none
+	// waits. HeldCall is the tool call that question is about, where the run asked for a
+	// person's approval of one (ADR-0077), answered through `POST /mcp-approvals/{id}`
+	// alone and withheld with the question ([ExecutorEntry.For]). All from the
+	// announcements, then the record.
 	LaunchID string    `json:"launch_id,omitempty"`
+	AskedIn  string    `json:"asked_in,omitempty"`
 	HeldCall *HeldCall `json:"held_call,omitempty"`
 }
 

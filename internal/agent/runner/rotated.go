@@ -47,7 +47,7 @@ func (r *Rotated) continuation(provenance.Boundary) string { return RotatedConti
 func (r *Rotated) reseed(provenance.Boundary) string       { return r.Reseed() }
 func (r *Rotated) tellsHeld() (id, tool string)            { return "", "" }
 func (r *Rotated) tellsCalled() []types.CallReturned       { return nil }
-func (r *Rotated) lead() *sandbox.Lead                     { return nil }
+func (r *Rotated) leads() []*sandbox.Lead                  { return nil }
 func (r *Rotated) keeps() bool                             { return true }
 func (r *Rotated) branch() string                          { return "" }
 func (r *Rotated) refusal() error                          { return nil }
