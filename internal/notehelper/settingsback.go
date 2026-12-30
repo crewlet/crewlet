@@ -1016,8 +1016,9 @@ func (k keeping) asItStands(path string, run homesettings.Run, t homesettings.Te
 }
 
 // keeping is where a text of the settings file that is not to be its own is kept: beside it, or, WHERE THAT DIRECTORY TAKES NO NEW
-// FILE, beside home, the run's own copy in the box's home, as the put-back does with a file of such a directory itself. One
-// that was closed during the run never gets here: the put-back's lock beside the file fails first.
+// FILE, beside home, the run's own copy in the box's home, as the put-back does with a file of such a directory itself. The
+// file's own directory, closed during the run, never gets here: the put-back's lock beside the file fails first. That of a
+// link a file was saved over does.
 type keeping struct{ file, home string }
 
 // asideText is a text kept: where, that place as it is said, whether it stood there already, and what to say of values starred out.
