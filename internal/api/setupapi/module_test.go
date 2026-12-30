@@ -1404,6 +1404,22 @@ func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T
 	}
 }
 
+// A SECRET THAT STAYS IS NAMED ONCE, also a key that a text to run carries, which is a row
+// of the form and kept for the connection too. Mutation: join the two lists as they are.
+func TestAForcedDisconnectNamesASecretOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},
+	"integrations": {"cloud": {"settings": {"slug": "acme", "region": "eu-1", "anchor": "acme:12:anchor/a1"}}},`, 1))
+	s.vault.values["MODULE_CLOUD__AUTHORITY"], s.vault.values["MODULE_CLOUD__KEY"] = "made-1", "made-2"
+	res := s.do(t, http.MethodDelete, "/setup/integrations/cloud", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_CLOUD__AUTHORITY","MODULE_CLOUD__KEY"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+}
+
 // AN AGENT'S ACCOUNT STAYS WHOLE through a forced disconnect, so that it can be turned on
 // again: the ID beside its secret is there as before. Every secret that still works is
 // named, one that no form shows too.

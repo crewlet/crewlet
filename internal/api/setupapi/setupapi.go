@@ -1327,7 +1327,12 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	if req.Force {
 		var named []string
 		named, found = state.left(s.resolve) // no teardown runs
-		orphaned = append(orphaned, named...)
+		for _, name := range named {
+			// A KEY A TEXT TO RUN CARRIES is on the form and kept for the connection too.
+			if !slices.Contains(orphaned, name) {
+				orphaned = append(orphaned, name)
+			}
+		}
 	}
 
 	// Asked for, not done here: the block carries the credential the teardown
