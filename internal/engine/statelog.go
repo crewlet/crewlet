@@ -144,7 +144,7 @@ type runningLog struct {
 
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
-	// compacted, one writer each, so "as of a position" has no answer about
+	// compacted, derived by one node each, so "as of a position" has no answer about
 	// them.
 	reader *statelog.Reader
 

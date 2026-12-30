@@ -768,9 +768,9 @@ func TestABarrierAndTheTrimsRecordAreWatchedToo(t *testing.T) {
 	}
 }
 
-// EVERY LOG'S FENCE COMPARES THE RECORD AT THE CHECKPOINT, each through its own wiring, but the usage log's: there a node writes
-// only its own days, so a restored log takes nothing that it could write over. While a node is behind there, a newer record can
-// have replaced its checkpoint's, and a healthy node would be refused wherever the trim's row can't be read.
+// EVERY LOG'S FENCE COMPARES THE RECORD AT THE CHECKPOINT, each through its own wiring, but the usage log's: there a node derives
+// only its own days, and joins another's with the log's last record of it before it puts that back. While it is behind, a newer
+// record can have replaced its checkpoint's, and a healthy node would be refused wherever the trim's row can't be read.
 //
 // Mutations: give one domain's fence the bare ends; compare on the usage log too.
 func TestEveryFenceButTheUsageLogsComparesTheRecordAtTheCheckpoint(t *testing.T) {

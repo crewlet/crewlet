@@ -1763,8 +1763,8 @@ func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 }
 
 // A WRITE OVER A RECORD BELOW THE CHECKPOINT THAT NO ANCHOR NAMES ASKS THE FENCE AS A FIRST ONE DOES: on a restored log it can be
-// another history's, which these rows never read. NOT ON A LOG THAT CLAIMS NO IDENTITY, whose subjects each have one writer: there
-// every write comes this way, and would pay for the question.
+// another history's, which these rows never read. NOT ON A LOG THAT CLAIMS NO IDENTITY: every write comes this way there, and would
+// pay for the question, and its domain joins another node's record itself before it writes over it.
 //
 // Mutations: ask nothing there; ask whatever the domain claims.
 func TestAWriteOverACoveredRecordAsksTheFenceWhereALogClaimsIdentity(t *testing.T) {

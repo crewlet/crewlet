@@ -1082,10 +1082,10 @@ func (r *Runner) VerifyCheckpoint(ctx context.Context) (established, err error) 
 
 // VerifyCheckpointWithin is [Runner.VerifyCheckpoint] for a write that has just read the log's ends, so it costs the record alone.
 //
-// NOTHING IS COMPARED WHERE A DOMAIN CLAIMS NO IDENTITY: a node writes only its own objects there, decided from no other node's,
-// so a restored log takes nothing it could overwrite. Its log is compacted, too: while a node is behind, a newer record of the same
-// subject can have replaced its checkpoint's, and telling that from a restore can take the trim's row, which that domain's
-// fence asks for on no write.
+// NOTHING IS COMPARED WHERE A DOMAIN CLAIMS NO IDENTITY, as the usage log's alone does: a node derives only its own days there, and
+// joins another node's with the log's own last record of it before it puts that back. That log is compacted, too: while a node is
+// behind, a newer record of the same subject can have replaced its checkpoint's, and telling that from a restore can take the
+// trim's row, which that domain's fence asks for on no write.
 func (r *Runner) VerifyCheckpointWithin(ctx context.Context, ends LogEnds) (established, err error) {
 	if !r.domain.ClaimsIdentity() {
 		return nil, nil

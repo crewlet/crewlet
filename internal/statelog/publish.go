@@ -1096,8 +1096,8 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 	//
 	// FENCED LIKE ZERO: on a restored log written past these rows it is
 	// another node's record there, which nobody here ever read, and the write
-	// would go over it. A domain that claims no identity has no other
-	// writer's record on a subject, and comes here with every write.
+	// would go over it. A domain that claims no identity comes here
+	// with every write, and joins another node's record itself.
 	if snap.Checkpoint.Generation == gen && seq <= snap.Checkpoint.Seq {
 		if p.domain.ClaimsIdentity() {
 			if err := p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
