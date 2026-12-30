@@ -52,7 +52,7 @@ func (p Paths) memoryLaunchLast() string { return p.WorkDir() + "/harness-memory
 func (p Paths) memoryAnnounced() string { return p.WorkDir() + "/harness-memory-dir" }
 
 // memoryCheckouts is where a box keeps, per harness, each scope, stored, a
-// launch in it found in a repository's checkout ([Runner.checkoutScopes]): under
+// launch in it found among a repository's files ([Runner.checkoutScopes]): under
 // a name no launch clears, so neither one that did not read the seat's memory,
 // which keeps no record, nor another harness's forgets whose files they are. It
 // goes with the box, and nothing removes it earlier.
@@ -293,10 +293,10 @@ func (s setupState) passedOver(row memoryStore) map[string]bool {
 // not the setup's to put back. It is unseen, as is a hidden one, a harness's folder that
 // is not listed whole, and one a revert or the record names so ([setupState.Unseen]),
 // never one the setup left nothing in.
-// One of linked, at a link of the setup's, is not listed either, and is not unseen: the
-// setup left the link and nothing else there.
+// One of apart is not listed either, and is not unseen: at a link of the setup's, which
+// left that and nothing else there, or among a repository's files ([repoScopes]).
 func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	src sandbox.MemorySetup, rec memoryLaunch, outside, linked map[string]bool) (setupState, error) {
+	src sandbox.MemorySetup, rec memoryLaunch, outside, apart map[string]bool) (setupState, error) {
 	switch {
 	case !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }):
 		return setupState{}, nil
@@ -305,7 +305,7 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		for _, s := range src.Reverted.Unseen {
 			unseen[s] = true
 		}
-		scopes := sharedListScopes(paths, row, bothOf(unseen, linked))
+		scopes := sharedListScopes(paths, row, bothOf(unseen, apart))
 		read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 		if err != nil {
 			return setupState{}, err
@@ -358,7 +358,7 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 				copied = append(copied, f)
 			}
 		}
-		parts, unread, err := row.setupParts(ctx, box, paths, bothOf(unseen, linked))
+		parts, unread, err := row.setupParts(ctx, box, paths, bothOf(unseen, apart))
 		if err != nil {
 			return setupState{}, err
 		}
@@ -370,7 +370,7 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		}
 		maps.DeleteFunc(unseen, func(s string, _ bool) bool { return unknown[s] })
 		slices.Sort(copied)
-		return setupState{Files: out, Unseen: sharedOf(paths, row, unseen), Unknown: unknown}, copySetup(ctx, box, paths, copied, parts)
+		return setupState{Files: out, Unseen: sharedOf(row, unseen), Unknown: unknown}, copySetup(ctx, box, paths, copied, parts)
 	}
 	state := rec.setupState(row)
 	state.Lost = nil // that job's alone: this one judges the setup's files itself
@@ -385,20 +385,12 @@ func bothOf(a, b map[string]bool) map[string]bool {
 	return out
 }
 
-// sharedOf is each of scopes, stored, that a launch lists for the box's setup
-// ([sharedListScopes]). Not one in a checkout: no launch lists or empties it, so
-// its files were never told apart, and once back in the home it is restored and
-// taken as ever.
-func sharedOf(paths Paths, row memoryStore, scopes map[string]bool) map[string]bool {
+// sharedOf is each of scopes, stored, that is one of row's shared ones.
+func sharedOf(row memoryStore, scopes map[string]bool) map[string]bool {
 	out := map[string]bool{}
-	for _, l := range sharedListScopes(paths, row, nil) {
-		if scopes[l.stored] {
-			out[l.stored] = true
-		}
-	}
-	for _, s := range row.partScopes(nil) {
-		if scopes[s.stored()] {
-			out[s.stored()] = true
+	for _, s := range row.Scopes {
+		if at := s.stored(); s.Shared && scopes[at] {
+			out[at] = true
 		}
 	}
 	return out
@@ -478,17 +470,14 @@ func copySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, files []st
 	return nil
 }
 
-// sharedListScopes is how a listing finds row's shared scopes: never keyed,
-// and never one in a checkout, which is the repository's, nor of outside, none
-// of the box's ([memoryStore.scopesOutside]).
-func sharedListScopes(paths Paths, row memoryStore, outside map[string]bool) []memoryListScope {
-	var out []memoryListScope
-	for _, ls := range memoryListScopes(paths, row, nil, outside) {
-		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
-			out = append(out, ls)
-		}
-	}
-	return out
+// sharedListScopes is how a listing finds row's shared scopes, never keyed, but for those
+// of apart: none of the box's ([memoryStore.scopesOutside]), at a link its setup left, or
+// among a repository's files ([repoScopes]).
+func sharedListScopes(paths Paths, row memoryStore, apart map[string]bool) []memoryListScope {
+	return slices.DeleteFunc(memoryListScopes(paths, row, nil, apart), func(ls memoryListScope) bool {
+		sc, _ := row.scopeOf(paths, ls.stored)
+		return !sc.Shared
+	})
 }
 
 // under reports whether home, a path under the box's home, is one of dirs or
@@ -1422,7 +1411,8 @@ func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
 // emptied where this launch places it and where the last one recorded it: a
 // run that moved it left the seat's memory there, which its take took. One that
 // stands outside the box's home is not emptied ([memoryStore.scopesOutside]), nor
-// one at a link the box's setup left ([noteSetupLinks]).
+// one at a link the box's setup left ([noteSetupLinks]) or among a repository's files
+// ([repoScopes]).
 func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	req sandbox.RunRequest, stated string) (memoryCleared, error) {
 	row, on := memoryOf(r.harness.Name())
@@ -1435,6 +1425,9 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if on {
 		var err error
 		if sides, err = row.scopeSides(ctx, box, paths, nil); err != nil {
+			return memoryCleared{}, err
+		}
+		if setup.repos, err = r.checkoutScopes(ctx, box, paths, row); err != nil {
 			return memoryCleared{}, err
 		}
 		rec, err := setupRecord(ctx, box, paths, req.MemorySetup)
@@ -1454,7 +1447,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			return memoryCleared{}, err
 		}
 		linked = row.behindLinks(paths, nil, links)
-		if err = r.letGoOfDeadSkills(ctx, box, paths, row, bothOf(notInside(sides), linked)); err != nil {
+		outside, apart := setup.repos.none(notInside(sides)), bothOf(linked, setup.repos.both())
+		if err = r.letGoOfDeadSkills(ctx, box, paths, row, bothOf(outside, apart)); err != nil {
 			return memoryCleared{}, err
 		}
 		here := map[string]string{} // where this launch places what a folder around it is not
@@ -1462,19 +1456,13 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			here, _ = row.memoryPlaces(facts)
 		}
 		if setup.setupState, err = memorySetup(ctx, box, paths, row.apartFrom(here, prior.places), req.MemorySetup, rec,
-			notInside(sides), linked); err != nil {
+			outside, apart); err != nil {
 			return memoryCleared{}, err
 		}
 		setup.Links, setup.Unsure = noted, unsure
 		setup.Lost = map[string]bool{}
 		for _, s := range req.MemorySetup.Reverted.Lost {
 			setup.Lost[s] = true
-		}
-	}
-	if on {
-		var err error
-		if setup.checkout, err = r.checkoutScopes(ctx, box, paths, row); err != nil {
-			return memoryCleared{}, err
 		}
 	}
 	on = on && req.Memory != nil
@@ -1490,7 +1478,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		homeInsideShell(paths.Home)
 	if on {
 		for i, s := range row.Scopes {
-			if s.Shared || slices.Contains(setup.checkout, s.stored()) {
+			if s.Shared || slices.Contains(setup.repos.In, s.stored()) {
 				continue
 			}
 			here := s.at()
@@ -1550,7 +1538,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		leave(homeSide(rec[1]-'0'), rec[2:])
 	}
 	for _, s := range row.Scopes {
-		if linked[s.stored()] && !slices.Contains(setup.checkout, s.stored()) {
+		if linked[s.stored()] && !slices.Contains(setup.repos.In, s.stored()) {
 			leave(homeLinked, s.stored())
 		}
 	}
@@ -1584,7 +1572,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		"a name that is not UTF-8): "+
 		"while this box is kept the seat's files are neither put there nor taken from there, and a new box gets them again, unless "+
 		"its setup leaves the same there")
-	alone := bothOf(bothOf(notInside(sides), linked), setup.Unseen)
+	alone := bothOf(bothOf(notInside(sides), linked), bothOf(setup.repos.both(), setup.Unseen))
 	for s := range setup.Unknown {
 		alone[s] = true
 	}
@@ -1701,9 +1689,40 @@ type memoryCleared struct {
 	// ([memoryLaunch.Uncleared]).
 	uncleared []string
 
-	// checkout is each scope, stored, in a checkout at this launch or an earlier
-	// one in the box ([Runner.checkoutScopes]).
-	checkout []string
+	repos repoScopes // as [Runner.checkoutScopes] finds them
+}
+
+// repoScopes is which of a row's scopes in the workspace, stored, are among a repository's
+// files at this launch or were at an earlier one in the box ([Runner.checkoutScopes]).
+type repoScopes struct {
+	// In is each that lies in a checkout: the repository's alone, neither emptied,
+	// restored nor taken ([executorkeep.LeftInCheckout]).
+	In []string `json:"in,omitempty"`
+
+	// Beside is each shared one of a workspace that is itself a checkout, the seat's files
+	// there being its own all the same ([memoryScope.WorkspaceRepo]). They are restored and
+	// taken, but WHAT STANDS THERE MAY BE WORK IN THAT REPOSITORY: no launch removes a file or
+	// puts one back, so none is told to be the setup's either. What stands as the seat has it
+	// is the seat's ([memoryStore.standing]).
+	Beside []string `json:"beside,omitempty"`
+}
+
+// both is each of either.
+func (s repoScopes) both() map[string]bool {
+	out := map[string]bool{}
+	for _, stored := range slices.Concat(s.In, s.Beside) {
+		out[stored] = true
+	}
+	return out
+}
+
+// none is scopes but for those of either.
+func (s repoScopes) none(scopes map[string]bool) map[string]bool {
+	out := maps.Clone(scopes)
+	for stored := range s.both() {
+		delete(out, stored)
+	}
+	return out
 }
 
 // priorMemory is where the box's last launch placed row's placed scopes, and
@@ -1714,70 +1733,79 @@ type priorMemory struct {
 	row          memoryStore
 }
 
-// checkoutScopes is each of row's scopes, stored, whose files are a
-// repository's: one that lies in a checkout now, or that a launch in this box
-// found in one before, a `.git` the run has since removed making nothing there
-// the seat's. EVERY LAUNCH OF ITS HARNESS LOOKS, whether or not the seat's memory
-// was read, since its run may be the one to remove it, and what it finds is kept
-// before that run starts ([Paths.memoryCheckouts]); one another harness's run
-// removed before this harness's first launch is not known. A placed scope is not
-// looked at: its place is judged where the launch chooses it ([Runner.placeMemory]).
-// The file is the run's to break, as the box's other records are: one that does not
-// read is none kept.
-func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) ([]string, error) {
+// checkoutScopes is which of row's scopes are among a repository's files now, or
+// were as a launch in this box looked before, a `.git` the run has since removed
+// making nothing there the seat's. EVERY LAUNCH OF ITS HARNESS LOOKS, whether or
+// not the seat's memory was read, since its run may be the one to remove it, and
+// what it finds is kept before that run starts ([Paths.memoryCheckouts]); one
+// another harness's run removed before this harness's first launch is not known.
+// A placed scope is not looked at: its place is judged where the launch chooses it
+// ([Runner.placeMemory]). The file is the run's to break, as the box's other records
+// are: one that does not read is none kept.
+func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (repoScopes, error) {
 	at := paths.memoryCheckouts(r.harness.Name())
-	tests := map[string]string{}
-	var stored []string
+	type look struct{ stored, in, beside string }
+	var looks []look
 	for _, s := range row.Scopes {
-		if dir, fixed := s.inBox(nil); fixed {
-			if test := s.inCheckout(paths, path.Join(row.Root(paths), dir)); test != "" {
-				stored = append(stored, s.stored())
-				tests[s.stored()] = test
+		dir, fixed := s.inBox(nil)
+		if !fixed {
+			continue
+		}
+		if in := s.inCheckout(paths, path.Join(row.Root(paths), dir)); in != "" {
+			l := look{stored: s.stored(), in: in, beside: "false"}
+			if s.Shared && !s.WorkspaceRepo {
+				l.beside = holdsGit(path.Join(paths.Home, sandbox.WorkspaceSubdir))
 			}
+			looks = append(looks, l)
 		}
 	}
-	if len(stored) == 0 {
-		return nil, nil
+	if len(looks) == 0 {
+		return repoScopes{}, nil
 	}
 	raw, err := box.ReadFile(ctx, at)
 	if err != nil && !setupRecordRefused(err) {
-		return nil, fmt.Errorf("executor: reading which of the seat's memory lies in a checkout: %w", err)
+		return repoScopes{}, fmt.Errorf("executor: reading which of the seat's memory lies in a checkout: %w", err)
 	}
-	var kept []string
+	var kept, found repoScopes
 	_ = json.Unmarshal(raw, &kept)
-	var in, look []string
-	for _, s := range stored {
-		if slices.Contains(kept, s) {
-			in = append(in, s)
-			continue
+	var cmd strings.Builder
+	for _, l := range looks {
+		switch {
+		case slices.Contains(kept.In, l.stored):
+			l.in = "true"
+		case slices.Contains(kept.Beside, l.stored):
+			l.beside = "true"
 		}
-		look = append(look, "if "+tests[s]+"; then printf '%s\\0' "+shellword.Quote(s)+"; fi")
+		q := shellword.Quote(l.stored)
+		cmd.WriteString("if " + l.in + "; then printf 'I%s\\0' " + q + "; elif " + l.beside + "; then printf 'B%s\\0' " + q + "; fi\n")
 	}
-	if len(look) == 0 {
-		return in, nil
-	}
-	res, err := box.Exec(ctx, strings.Join(look, "\n")+"\n:", sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, cmd.String()+":", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: finding which of the seat's memory lies in a checkout: %w", err)
+		return repoScopes{}, fmt.Errorf("executor: finding which of the seat's memory lies in a checkout: %w", err)
 	}
-	found := strings.FieldsFunc(res.Stdout, func(c rune) bool { return c == 0 })
-	if len(found) == 0 {
-		return in, nil
+	for said := range strings.SplitSeq(res.Stdout, "\x00") {
+		if stored, ok := strings.CutPrefix(said, "I"); ok {
+			found.In = append(found.In, stored)
+		} else if stored, ok = strings.CutPrefix(said, "B"); ok {
+			found.Beside = append(found.Beside, stored)
+		}
 	}
-	in = append(in, found...)
-	if raw, err = json.Marshal(in); err != nil {
-		return nil, err
+	if slices.Equal(found.In, kept.In) && slices.Equal(found.Beside, kept.Beside) {
+		return found, nil
+	}
+	if raw, err = json.Marshal(found); err != nil {
+		return repoScopes{}, err
 	}
 	if err = execOK(ctx, box, clearLaunchFiles(paths.WorkDir(), at), "clearing "+path.Base(at)); err != nil {
-		return nil, err
+		return repoScopes{}, err
 	}
 	if err = box.WriteFile(ctx, at, raw); err != nil {
-		return nil, fmt.Errorf("executor: keeping which of the seat's memory lies in a checkout: %w", err)
+		return repoScopes{}, fmt.Errorf("executor: keeping which of the seat's memory lies in a checkout: %w", err)
 	}
-	return in, nil
+	return found, nil
 }
 
 // memoryLaunchFiles is what a launch's memory setup clears once it has read
@@ -1852,7 +1880,8 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 // ([sandbox.SetupReverter]): each emptied of everything but what the listing
 // of the launch whose record digest from names holds, judged and put back as
 // a clear does from that launch's copy, the harness's own files kept as a
-// clear keeps them. A record not the engine's or refused, for any harness, or one shared
+// clear keeps them, and one among a repository's files left as it stands ([repoScopes]).
+// A record not the engine's or refused, for any harness, or one shared
 // scope in the home whose listing is unknown, is [sandbox.ErrSetupUnknown]; a box that did
 // not answer, the read's error. A LINK A RUN MADE at any scope's directory goes first
 // ([Runner.dropRunLinks]).
@@ -1867,7 +1896,11 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	if err != nil {
 		return sandbox.SetupReverted{}, err
 	}
-	links, err := r.dropRunLinks(ctx, box, paths, row, rec)
+	repos, err := r.checkoutScopes(ctx, box, paths, row)
+	if err != nil {
+		return sandbox.SetupReverted{}, err
+	}
+	links, err := r.dropRunLinks(ctx, box, paths, row, rec, repos)
 	if err != nil || !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }) {
 		return sandbox.SetupReverted{}, err
 	}
@@ -1875,13 +1908,14 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	if err != nil {
 		return sandbox.SetupReverted{}, err
 	}
-	linked := row.behindLinks(paths, nil, links)
-	if err = r.letGoOfDeadSkills(ctx, box, paths, row, bothOf(outside, linked)); err != nil {
+	outside = repos.none(outside)
+	apart := bothOf(row.behindLinks(paths, nil, links), repos.both())
+	if err = r.letGoOfDeadSkills(ctx, box, paths, row, bothOf(outside, apart)); err != nil {
 		return sandbox.SetupReverted{}, err
 	}
 	places, _ := row.recorded(rec).recordedPlaces(rec.Places, rec.Left)
 	row = row.apartFrom(places)
-	setup, err := memorySetup(ctx, box, paths, row, src, rec, outside, linked)
+	setup, err := memorySetup(ctx, box, paths, row, src, rec, outside, apart)
 	switch {
 	case err != nil:
 		return sandbox.SetupReverted{}, err
@@ -1893,12 +1927,12 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	// WHAT THE REVERT PASSES OVER IS UNSEEN FROM HERE ON: the steps may bring it
 	// back into the home with the seat's restored files in it.
 	maps.Copy(outside, setup.Unseen)
-	cleared, err := r.clearShared(ctx, box, paths, row, setup.Files, r.restored(rec), bothOf(outside, linked))
+	cleared, err := r.clearShared(ctx, box, paths, row, setup.Files, r.restored(rec), bothOf(outside, apart))
 	if err == nil && len(cleared.cut) > 0 {
 		// THE SETUP LEFT FEWER, so it is the last run's files that fill it: likewise.
 		err = fmt.Errorf("%w: %s holds more files than a revert lists", sandbox.ErrSetupUnknown, strings.Join(cleared.cut, ", "))
 	}
-	unseen := sharedOf(paths, row, outside)
+	unseen := sharedOf(row, outside)
 	for _, s := range cleared.hidden {
 		unseen[s] = true
 		delete(cleared.lost, s)
@@ -1918,10 +1952,10 @@ var _ sandbox.SetupReverter = (*Runner)(nil)
 // letGoOfDeadSkills puts back what stood at each skill of row's shared scopes
 // that only dead runs still hold ([dropDeadSkills]), before a listing: a dead
 // run's text is no owner's, and what it held is. One that will not go back is
-// left held, so passed over, and logged. A scope of outside is not the box's.
+// left held, so passed over, and logged. No scope of apart is looked in.
 func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	outside map[string]bool) error {
-	for _, s := range sharedListScopes(paths, row, outside) {
+	apart map[string]bool) error {
+	for _, s := range sharedListScopes(paths, row, apart) {
 		if !s.skills {
 			continue
 		}
@@ -1950,9 +1984,9 @@ type sharedCleared struct {
 // seat nor what stands in its way, and its state ([memoryStore.Never]), every
 // skill another box's run holds, whose own it puts back ([memoryRead.held]), and
 // the box's setup (setup, [memorySetup]) as [judgeSetup] finds it. A directory
-// emptied is removed; a scope in a checkout is the repository's, and one of alone
-// not the box's ([memoryStore.scopesOutside]) or of a setup no listing saw
-// ([setupState.Unseen]): none is touched.
+// emptied is removed. None of alone is touched: one not the box's
+// ([memoryStore.scopesOutside]), among a repository's files ([repoScopes]) or of a setup
+// no listing saw ([setupState.Unseen]).
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	setup map[string]setupFile, seat, alone map[string]bool) (sharedCleared, error) {
 	setup, lost, err := row.clearParts(ctx, box, paths, setup, alone)
@@ -2267,16 +2301,16 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		return "", err
 	}
 	passed := setup.passedOver(row)
-	for _, u := range slices.Concat(setup.uncleared, setup.checkout) {
+	for _, u := range slices.Concat(setup.uncleared, setup.repos.In) {
 		passed[u] = true
 	}
 	delivered, err := listMemory(ctx, box, paths, row, placing.places, passed)
 	if err != nil {
 		return "", err
 	}
-	// A LINK STILL AT A SCOPE, one no clear empties (a shared scope in the
-	// workspace), leads to files that are not the launch's: a restore would
-	// write over them, and a take call them the seat's.
+	// A LINK STILL AT A SCOPE, one no clear empties ([repoScopes.Beside]), leads to files
+	// that are not the launch's: a restore would write over them, and a take call them
+	// the seat's.
 	var links []string
 	for _, s := range row.Scopes {
 		if p := s.stored(); !s.File && slices.Contains(delivered.unread, p) {
@@ -2291,7 +2325,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.listings(paths, row),
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
 		SetupLinks: setup.Links, LinksUnsure: setup.Unsure, Unlisted: delivered.unlisted, Uncleared: setup.uncleared,
-		InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
+		InCheckout: slices.Concat(setup.repos.In, delivered.inCheckout)}
 	if dir, saves := r.SavedMemoryDir(); saves {
 		// A DIRECTORY THE LAUNCH LEFT ALONE IS NAMED TO NO HELPER: what is there is a
 		// repository's or a person's, and a text merged into it is the seat's no more.
@@ -2318,8 +2352,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		rec.Own = r.launchOwn(ctx, req, paths, placing)
 	}
 	r.parted(ctx, paths, row, delivered, &rec)
+	standing := row.standing(paths, delivered, setup.repos, mem.Files)
 	for p, content := range delivered.files {
-		if _, parted := rec.Under[p]; !parted {
+		if _, parted := rec.Under[p]; !parted && !standing[p] {
 			rec.Delivered[p] = executorkeep.FileDigest(content)
 		}
 	}
@@ -2458,6 +2493,21 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	return writeMemoryLaunch(ctx, box, paths, req.MemoryNext, rec)
+}
+
+// standing is which of files, a seat's stored set, stand as the seat has them in a scope of
+// repos no launch empties ([repoScopes.Beside]), as read lists it: left there by an earlier
+// launch or run in the box, so THE SEAT'S STILL, restored where they stand, and a change a
+// run makes to one is taken.
+func (row memoryStore) standing(paths Paths, read memoryRead, repos repoScopes, files []sandbox.HarnessMemoryFile) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range files {
+		s, _ := row.scopeOf(paths, f.Path)
+		if content, stands := read.files[f.Path]; stands && slices.Contains(repos.Beside, s.stored()) {
+			out[f.Path] = paths.kept(content) == f.Content && read.executable[f.Path] == f.Executable
+		}
+	}
+	return out
 }
 
 // blocked is which of files, a seat's stored set, no launch can write, for what is where it

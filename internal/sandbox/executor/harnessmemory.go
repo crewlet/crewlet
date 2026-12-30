@@ -431,7 +431,8 @@ type memoryScope struct {
 	// WorkspaceRepo is a scope in the workspace whose files are a repository's
 	// where the workspace is one's checkout itself: the launch then neither
 	// empties nor restores it, and nothing is taken from it
-	// ([executorkeep.LeftInCheckout]).
+	// ([executorkeep.LeftInCheckout]). A shared one that is not has the seat's
+	// there beside the repository's ([repoScopes.Beside]).
 	WorkspaceRepo bool
 
 	// Folder, on a shared scope, is a directory its harness works in whether or not the
