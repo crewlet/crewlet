@@ -436,6 +436,18 @@ func TestInstructionsWithNoEndGoAsFarAsTheirText(t *testing.T) {
 	}
 }
 
+// INSTRUCTIONS THAT STAND IN NO TEXT GO TO THE FILE'S END where their closing line is gone: nothing tells where they end, and what is
+// before them stays.
+//
+// Mutation, red: end them where they begin.
+func TestInstructionsInNoTextGoToTheFilesEnd(t *testing.T) {
+	const before, its = "a = 1\ndeveloper_instructions = ", "<crewlet-seat-instructions>\nYou are a seat\nof it's own\n"
+	want := before + strings.Repeat("*", 27) + "\n" + strings.Repeat("*", 14) + "\n" + strings.Repeat("*", 11) + "\n"
+	if got := string(TOML.WithoutFormed(text(before + its)).Bytes); got != want {
+		t.Errorf("it is kept as\n%s\nwant\n%s", got, want)
+	}
+}
+
 // A LAUNCH OVER A FILE THAT DOES NOT READ IS KNOWN BY THE LINES IT ADDED: what somebody saved elsewhere is kept without them,
 // and not at all where it did more than add lines.
 //
