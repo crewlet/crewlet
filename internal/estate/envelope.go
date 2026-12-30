@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -47,7 +48,7 @@ const clockAllowance = 2 * objstore.AssumedClockSkew
 // wired value can come from another.
 type Envelopes struct {
 	channel   *signedask.Channel[request, reply]
-	verifiers verifierKeys
+	verifiers *keyring.Derived[recordseal.Keyring, verifierKeys]
 }
 
 // NewEnvelopes builds a node's envelopes from the fleet keyring — Tier A
@@ -55,14 +56,16 @@ type Envelopes struct {
 // is signed under. It refuses a keyring that names no active key or holds no
 // key at all, for the state log's reason: a node that signed under nothing
 // would be refused by every peer, one request at a time, for ever.
-func NewEnvelopes(ring recordseal.Keyring) (*Envelopes, error) {
+func NewEnvelopes(ring recordseal.Source) (*Envelopes, error) {
 	channel, err := signedask.New[request, reply](channelName, ring, clockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("estate: %w", err)
 	}
-	// signedask.New has held the ring to a signing shape (an id on every
-	// entry, the active one among them), so every key derives.
-	return &Envelopes{channel: channel, verifiers: newVerifierKeys(ring)}, nil
+	verifiers, err := keyring.Derive(ring, newVerifierKeys)
+	if err != nil {
+		return nil, fmt.Errorf("estate: %w", err)
+	}
+	return &Envelopes{channel: channel, verifiers: verifiers}, nil
 }
 
 // errNoEnvelopes is a router or a server built without envelopes.

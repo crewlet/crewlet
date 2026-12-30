@@ -340,7 +340,7 @@ type stateLog struct {
 
 	// ring is the Tier A keyring every record is signed under and verified
 	// against, read once: only a restart changes it.
-	ring recordseal.Keyring
+	ring recordseal.Source
 
 	// snapshot is what this node's snapshot loop last concluded, for the
 	// position heartbeat (the loop runs on the staleness interval, the

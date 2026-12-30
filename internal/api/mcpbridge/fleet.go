@@ -46,7 +46,7 @@ type FleetOptions struct {
 
 	// Keyring is the fleet's: every relayed request and frame is signed
 	// under it.
-	Keyring recordseal.Keyring
+	Keyring recordseal.Source
 
 	// Answers is the node's answer budget the relay's OPENs and frames
 	// hold their weight of (internal/httprelay).

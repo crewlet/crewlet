@@ -86,7 +86,7 @@ func NodeOrderWait() time.Duration { return nodeJudgeWait + nodeReplyMargin }
 // nodeOrderWire is the orders' envelopes: one per node, both halves.
 type nodeOrderWire = signedask.Channel[nodeRequest, nodeReply]
 
-func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
+func newNodeOrderWire(ring recordseal.Source) (*nodeOrderWire, error) {
 	wire, err := signedask.New[nodeRequest, nodeReply](nodeOrderChannel, ring, nodeOrderClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the envelopes of the orders to nodes: %w", err)

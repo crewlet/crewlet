@@ -173,6 +173,10 @@
   - `internal/sandbox/executor.TestAHookARunSetByItsPathRunsInTheSeatsNextBox`
   - `internal/sandbox/executor.TestASetupsFilesThatNameTheHomeStayTheSetups`
   - `internal/sandbox.TestASavesAnswerNamesTheHomeOfItsBox`
+  - `internal/executorkeep.TestTwoRunsServersEachLand`
+  - `internal/sandbox/executor.TestAServerARunAddsIsInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestAServerThatIsNotKeptCostsTheSeatNothingElse`
+  - `internal/sandbox/executor.TestNothingOfClaudeCodesStateButItsServersIsCopied`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -774,6 +778,12 @@ for one, the image's settings with it, and tells the run nothing. Which those ar
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own.
 
+**Of a file that holds more than the seat's, the seat keeps a part.** Claude Code has
+the MCP servers somebody added in its state, with an account, the machine's ids and
+what it has asked and shown. So those servers are taken out of it, one at a time as
+the settings are, and put into it as the box has it, and nothing else of it is stored.
+Its vendor's runner seeds a session with that member of the file and no other.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -786,6 +796,8 @@ alone and in a home of their own.
   outlive the image, and a run would put back the hook another one took out.
 - **A list of the settings to keep.** Each release adds some, and a person's
   machine keeps them all. What is named is what decides a launch.
+- **Handing the kept servers over with the run's own** (`--mcp-config`). A run could
+  neither list one nor take it out, and one it changed would stand twice.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
 

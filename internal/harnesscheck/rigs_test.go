@@ -100,6 +100,10 @@ type rig struct {
 	ownFiles map[string]string
 	ownLinks map[string]string
 	ownFault executorkeep.LeftOut
+	// ownAdds is each command of the harness's by which a run adds to a file the harness keeps
+	// more in, by that file's path below the home, and the one entry of it that is then the run's:
+	// of an MCP server, [ownServer], whose start leaves a file of its name in its box's home.
+	ownAdds map[string]ownAdd
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -225,6 +229,8 @@ var rigs = map[string]rig{
 			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`},
 		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
+		ownAdds: map[string]ownAdd{".claude.json": {entry: "mcpServers." + ownServer,
+			command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`}},
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",

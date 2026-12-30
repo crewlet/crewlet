@@ -331,7 +331,7 @@ const otelBoxEndpointVar = "OTEL_EXPORTER_OTLP_ENDPOINT"
 // drops, it would turn on exports that go nowhere and pull boxes off a fleet
 // address ([OtelReceiverURLVar]) that forwards. With neither, it builds none;
 // [ParseBoxURL] refuses an undialable address. Tokens live [OtelTokenTTL].
-func BuildOtelReceiver(env func(string) string, material runtoken.Material,
+func BuildOtelReceiver(env func(string) string, material runtoken.Source,
 	hostURL string, clock fleettime.Clock,
 ) (*OtelReceiver, error) {
 	if env == nil {

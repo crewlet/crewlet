@@ -170,7 +170,7 @@ type declaringLog struct {
 // PER DOMAIN, as the applier's are: a record's signature binds the name of the
 // domain whose log it was appended to, so one verifier for every log would
 // open none of them (statelog's deriveRecordKey).
-func verifiers(tables []objstore.ReferenceTable, ring recordseal.Keyring) (map[string]*recordseal.Verifier, error) {
+func verifiers(tables []objstore.ReferenceTable, ring recordseal.Source) (map[string]*recordseal.Verifier, error) {
 	out := map[string]*recordseal.Verifier{}
 	for _, t := range tables {
 		if t.Standing != objstore.Required {

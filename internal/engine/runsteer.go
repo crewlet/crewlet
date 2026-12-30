@@ -222,7 +222,7 @@ type sealPair struct {
 	verifier *recordseal.Verifier
 }
 
-func newSealPair(domain string, ring recordseal.Keyring) (*sealPair, error) {
+func newSealPair(domain string, ring recordseal.Source) (*sealPair, error) {
 	signer, err := recordseal.NewSigner(domain, ring)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the seal on %s: %w", domain, err)
@@ -239,7 +239,7 @@ func newSealPair(domain string, ring recordseal.Keyring) (*sealPair, error) {
 // are.
 type steerSeals struct{ note, seat, wake, dropped *sealPair }
 
-func newSteerSeals(ring recordseal.Keyring) (steerSeals, error) {
+func newSteerSeals(ring recordseal.Source) (steerSeals, error) {
 	note, err := newSealPair(SteerNoteDomain, ring)
 	if err != nil {
 		return steerSeals{}, err

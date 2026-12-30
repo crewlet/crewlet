@@ -88,7 +88,7 @@ type Codec struct {
 // fleettime.Deadline (ADR-0203). Every ticket is a frame bound to a
 // credential's lineage and ending with it, so the clock is held to
 // [fleettime.WindowClockErr].
-func New(m runtoken.Material, clock fleettime.Clock) (*Codec, error) {
+func New(m runtoken.Source, clock fleettime.Clock) (*Codec, error) {
 	if clock.IsZero() {
 		return nil, errors.New("ticket: New's clock is unset; pass the engine's FleetTime()")
 	}
