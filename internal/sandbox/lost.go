@@ -240,6 +240,11 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// ([Coordinator.publishUnread]).
 		result = unreadSpend(result, types.SpendWhyBoxLost)
 		run.Launch = c.publishUnread(ctx, run, result)
+		if run.asked() && !run.askedItself() {
+			// CARRIED ON BESIDE ITS QUESTION, which the job before it put: what went
+			// with this one is the meet's, and the run waits for its person again.
+			return nil, c.park(ctx, run, result)
+		}
 	}
 	outcome := runOutcome{
 		DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,

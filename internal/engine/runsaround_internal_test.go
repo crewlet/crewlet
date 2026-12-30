@@ -184,6 +184,43 @@ func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	}
 }
 
+// A RUN IS LISTED AS TAKING A MESSAGE WHERE A MEET'S REACHES IT NOW: at work under a harness
+// that reads one between its steps, waiting for a person's answer, or about to go on from a
+// wait by itself. Never one that waits for a permission or for another run, nor one whose
+// end is decided.
+//
+// Mutations, each red: list by its steps alone; or list one whose end is decided.
+func TestARunIsListedAsTakingAMessageWhereAMeetsReachesIt(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want bool
+	}{
+		"at work": {sandbox.PendingRun{Harness: "claude-code", Status: sandbox.StatusRunning}, true},
+		"at work, reading no message as it works": {sandbox.PendingRun{Harness: "quiet",
+			Status: sandbox.StatusRunning}, false},
+		"waiting for an answer": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "Which branch?"}, true},
+		"waiting for a permission": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "May I?",
+			HeldCall: &sandbox.HeldCall{ID: "h-1"}}, false},
+		"waiting for another run": {sandbox.PendingRun{Status: sandbox.StatusAwaiting, Question: "Its tests first",
+			WaitsFor: &sandbox.RunWait{Turn: "run-c"}}, false},
+		"waiting on its own calls": {sandbox.PendingRun{Status: sandbox.StatusAwaiting,
+			ParkedCalls: []sandbox.CallWait{{Ask: true}}}, true},
+		"waiting on its own calls, its end decided": {sandbox.PendingRun{Status: sandbox.StatusAwaiting,
+			ParkedCalls: []sandbox.CallWait{{Ask: true}}, Ending: &sandbox.RecordedEnding{}}, false},
+		"just answered": {sandbox.PendingRun{Status: sandbox.StatusAnswered}, true},
+		"just answered, its end decided": {sandbox.PendingRun{Status: sandbox.StatusAnswered,
+			Ending: &sandbox.RecordedEnding{}}, false},
+	} {
+		tc.run.TurnID, tc.run.AgentHandle, tc.run.LaunchID = "run-b", "swe", "job-1"
+		got := r.desk.aroundOf(sandbox.PendingRun{TurnID: "run-a", AgentHandle: "swe"}, tc.run)
+		if got.TakesMessages != tc.want {
+			t.Errorf("%s: the run is listed as taking a message: %v, want %v", name, got.TakesMessages, tc.want)
+		}
+	}
+}
+
 // NO WAIT PASSES BETWEEN RUNS FOR ONE PERSON UNDER TWO PINS (ADR-0109): a run
 // handed on for ana under worklet is refused a wait on another seat's run for
 // her under doclet, as another requester's, the refusal saying it is ana's work
@@ -1164,5 +1201,24 @@ func TestATurnWhoseEndIsNotLoggedYetIsTold(t *testing.T) {
 	}
 	if _, ok := told["run-both"]; !ok {
 		t.Error("the turn the log has by then is not told")
+	}
+}
+
+// A WATCH KEEPS NOTHING OF A WAIT PAST ITS BACKSTOP: a run goes on from a wait under another
+// job, so nothing reads the one it was answered for again.
+//
+// Mutation: drop what is past its backstop only where the wait is read again, and the node
+// keeps one entry for each wait it ever answered.
+func TestAWatchKeepsNothingOfAWaitPastItsBackstop(t *testing.T) {
+	t.Parallel()
+	var w runWaits
+	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	wait := func(job string) sandbox.PendingRun { return sandbox.PendingRun{TurnID: "run-1", LaunchID: job} }
+	if !w.due(wait("job-1"), at) || w.due(wait("job-1"), at.Add(runWaitBackstop-1)) ||
+		!w.due(wait("job-1"), at.Add(runWaitBackstop)) {
+		t.Error("a wait is not answered once in each backstop")
+	}
+	if !w.due(wait("job-2"), at.Add(2*runWaitBackstop)) || len(w.delivered) != 1 {
+		t.Errorf("the watch holds %v, want the newest wait alone", w.delivered)
 	}
 }

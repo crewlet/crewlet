@@ -38,6 +38,9 @@ type meetTopic struct {
 	item         *types.WorkItem
 	// on is the work as a run is found on it ([sandbox.RunsOn.Near]).
 	on sandbox.RunsOn
+	// waits is the seat's run on it that works no job now and is met there in its next
+	// ([meetHolder.joinedIn]), the zero run for none.
+	waits sandbox.PendingRun
 }
 
 // topicOfCall is the caller's work, which a meet is about where its call names no session:

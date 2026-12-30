@@ -57,11 +57,11 @@ export function runAskTexts(
  * AN ANSWER NAMES THE QUESTION IT ANSWERS (`answer_executor{launch_id}`), the one
  * the reader saw, so an executor that moved on to another question refuses it
  * rather than taking it as an answer to that one. A live entry the screen
- * read before the executor's durable row carries no launch yet, and an answer
+ * read before the executor's durable row does not name it yet, and an answer
  * pressed then would name nothing.
  */
-export function unanswerable(run: Pick<ExecutorRow, "launch_id">): string | undefined {
-  return run.launch_id ? undefined : "Reading the executor’s question first.";
+export function unanswerable(run: Pick<ExecutorRow, "asked_in">): string | undefined {
+  return run.asked_in ? undefined : "Reading the executor’s question first.";
 }
 
 /**

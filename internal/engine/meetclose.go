@@ -212,24 +212,31 @@ func (e *Engine) closeIdleMeet(ctx context.Context, id uuid.UUID, cutoff time.Ti
 // and the engine tells the rest in it, closing it where fewer than two are
 // left. From the row alone, on whichever node finishes
 // the ending; repeated after a crash, a leave recorded already is no change and
-// says nothing again.
+// says nothing again. One that has not ended waits for its person, and the meets it leaves
+// are those no job of it could go on in beside the question.
 func (e *Engine) leaveRunMeets(ctx context.Context, run sandbox.PendingRun) {
 	why := meet.ReasonEnded
 	switch {
 	case run.Stop != nil:
 		why = meet.ReasonStopped
-	case run.Ending != nil && run.Ending.Reason != "":
+	case run.Ending == nil:
+		why = meet.ReasonBusyOnWork
+	case run.Ending.Reason != "":
 		why = meet.ReasonLost
 	}
 	for _, id := range run.Meets {
-		for _, key := range []string{meetRunKey(run), run.AgentHandle} {
-			if !e.leaveMeetIf(ctx, id, key, why, func(p meet.Participant) bool {
-				return p.TurnID == run.TurnID
-			}) {
-				log.WarnContext(ctx, "meet_leave_unrecorded", "seat", key, "turn_id", run.TurnID,
-					"meet", id.String(), "detail", "the run ended and its meet still names it; the idle close "+
-						"ends the meet if nobody else speaks")
-			}
+		e.leaveMeetAs(ctx, run, id, why)
+	}
+}
+
+// leaveMeetAs takes each place of meet id that its record names run in, as the run or as
+// its seat, out of it for why.
+func (e *Engine) leaveMeetAs(ctx context.Context, run sandbox.PendingRun, id uuid.UUID, why meet.Reason) {
+	for _, key := range []string{meetRunKey(run), run.AgentHandle} {
+		if !e.leaveMeetIf(ctx, id, key, why, func(p meet.Participant) bool { return p.TurnID == run.TurnID }) {
+			log.WarnContext(ctx, "meet_leave_unrecorded", "seat", key, "turn_id", run.TurnID, "meet", id.String(),
+				"reason", string(why), "detail", "the run is out of the meet and its record still names it; the "+
+					"idle close ends the meet if nobody else speaks")
 		}
 	}
 }
