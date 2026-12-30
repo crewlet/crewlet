@@ -1609,6 +1609,13 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		t.Errorf("two findings read %+v, want both causes and the applier's own sentence", got)
 	}
 
+	below := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
+		Floor: statelog.Floor{State: statelog.FloorBelow, ReadAt: now}}).NotReady(now, "S")
+	if below == nil || below.Code != string(statelog.RefuseBelowFloor) ||
+		!strings.Contains(below.Detail, "`crewlet retention reanchor -stream S`") {
+		t.Errorf("a log that lost its next record reads %+v, want the way on where no node has a snapshot", below)
+	}
+
 	if ready := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
 		Floor: fresh}).NotReady(now, "S"); ready != nil {
 		t.Errorf("a healthy domain reads not ready: %+v", ready)

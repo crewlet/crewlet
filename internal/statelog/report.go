@@ -323,8 +323,10 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 			"be above; it clears once coordination and the broker answer"
 	case RefuseBelowFloor:
 		out.Detail = fmt.Sprintf("the record this node's applier needs next is gone "+
-			"from %s (its checkpoint is %d): it adopts a peer's snapshot, and another "+
-			"node serves meanwhile", stream, h.Position.Seq)
+			"from %s (its checkpoint is %d): it adopts another node's snapshot by itself. "+
+			"Where no node has one that it can take, `crewlet retention reanchor -stream %s` "+
+			"on this node says what going on without the missing records gives up",
+			stream, h.Position.Seq, stream)
 	case RefuseWrongStream:
 		if h.StreamRecreated {
 			out.Causes = append(out.Causes, CauseRecreated)
