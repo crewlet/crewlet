@@ -2,13 +2,16 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -197,6 +200,45 @@ func TestACallCutOnceItsMeetIsWrittenStillStartsItsSeats(t *testing.T) {
 	eventually(t, "swe to be recorded joined", func() bool {
 		return r.participant(t, got.Meet.ID, "swe").State == meet.StateJoined
 	})
+}
+
+// A MEET IS FOR WHOMEVER ITS CALLER'S RUN WORKS FOR (ADR-0109), on its record as on the start that wakes the
+// colleague it calls: for a stranger where somebody the company doesn't know woke that run, and for the
+// caller's own seat where nobody did.
+//
+// Mutation: open a meet for the caller's seat, whoever woke its run, and the first is the seat's.
+func TestAMeetIsForWhomeverItsCallersRunWorksFor(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	var mu sync.Mutex
+	started := map[uuid.UUID]*types.WorkingFor{}
+	r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			started[start.MeetID] = start.Message.WorkingFor
+		}
+	})
+	for turn, tc := range map[string]struct {
+		woken authz.CeilingKind
+		want  *types.WorkingFor
+	}{
+		"for-a-stranger": {authz.CeilingStranger, &types.WorkingFor{Kind: types.WorkingForStranger}},
+		"for-its-seat":   {authz.CeilingNone, asSeat("lead")},
+	} {
+		r.atWork(t, sandbox.PendingRun{TurnID: turn, AgentHandle: "lead", ConversationKey: "chatlet:" + turn, CeilingKind: tc.woken})
+		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: turn, Summary: "the release plan",
+			Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: "swe", Needed: true}}})
+		if err != nil || got.Meet == nil {
+			t.Fatalf("%s: the call opened nothing: %+v, %v", turn, got.Seats, err)
+		}
+		mu.Lock()
+		start := started[got.Meet.ID]
+		mu.Unlock()
+		if !reflect.DeepEqual(got.Meet.WorkingFor, tc.want) || !reflect.DeepEqual(start, tc.want) {
+			t.Errorf("%s: the meet is for %+v and starts swe for %+v, want %+v", turn, got.Meet.WorkingFor, start, tc.want)
+		}
+	}
 }
 
 // A START THAT COULD NOT BE PUBLISHED GIVES ITS CLAIM BACK: its seat is declined,

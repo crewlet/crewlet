@@ -111,3 +111,9 @@ func asRun(turn *turnctx.Turn, handle string) sandbox.PendingRun {
 		RequesterLogin: turn.RequesterLogin, RequesterApps: turn.RequesterApps, WorkingFor: turn.WorkingFor,
 		CeilingKind: builtin.TurnCeilingKind(turn, handle)}
 }
+
+// asRun is [asRun] of the turn t describes, as it begins and as it ends with no row left.
+func (t turnTelemetry) asRun() sandbox.PendingRun {
+	return asRun(&turnctx.Turn{ConversationKey: t.convKey, Requester: t.requester, RequesterLogin: t.requesterLogin,
+		RequesterApps: t.requesterApps, WorkingFor: t.workingFor, Senders: t.senders}, t.handle)
+}
