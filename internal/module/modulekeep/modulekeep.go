@@ -196,7 +196,7 @@ func (p *Packages) archive(ctx context.Context, m config.Module) ([]byte, error)
 // Look answers how the settings would name the version published at address,
 // and what it is. Nothing is installed: this node has read it.
 func (p *Packages) Look(ctx context.Context, address string) (config.Module, *module.Definition, error) {
-	r, err := registry.ParseReference(address)
+	r, err := registry.ParsePinned(address)
 	if err != nil {
 		return config.Module{}, nil, err
 	}
@@ -204,8 +204,8 @@ func (p *Packages) Look(ctx context.Context, address string) (config.Module, *mo
 	if err != nil {
 		return config.Module{}, nil, err
 	}
-	r.Version = ""
-	m := config.Module{Source: r.String(), Digest: digest}
+	source := registry.Reference{Host: r.Host, Repository: r.Repository}
+	m := config.Module{Source: source.String(), Digest: digest}
 	d, err := p.Definition(ctx, "", m)
 	if err != nil {
 		return config.Module{}, nil, err

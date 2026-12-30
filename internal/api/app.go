@@ -1685,6 +1685,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	mount("POST /backup", authz.EffectCreates, a.serveBackup)
 	// The move of the company's files to an S3 bucket. See objectsmigrate.go.
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
+	// A store that they were in and that is gone for good. See objectsgiveup.go.
+	mount(giveUpStore, authz.EffectDestroys, a.giveUpObjectStore)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
 	// A log's reanchor. See retention.go.
@@ -1714,7 +1716,7 @@ func deploymentPolicy(pattern string) authz.Policy {
 	switch method, _, _ := strings.Cut(pattern, " "); {
 	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
-	case method == http.MethodPatch, pattern == removeNode: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}

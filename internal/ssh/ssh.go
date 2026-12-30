@@ -4,12 +4,21 @@
 //
 // # One authority, minted and never shown (ADR-0105)
 //
-// The authority is an Ed25519 key the connect form mints on Save and seals as
+// The authority is an Ed25519 key the first connect mints and seals as
 // SSH_CERTIFICATE_AUTHORITY (setup.ShapeSSHCertificateAuthority). Only its
 // public line is ever rendered; servers trust that line once
 // (TrustedUserCAKeys), so adding or removing an agent touches no server. A
 // rotation stages a second authority beside it, which the engine never signs
 // with until it is promoted.
+//
+// Every server set up trusts that line, so connecting never replaces it:
+// disconnecting leaves the key sealed, and a connect that finds one under its
+// name writes the reference to it. A key is made only where the name holds
+// nothing. One that does not parse or open is refused by name, and a store that
+// can't be asked is an error, never an empty name. A rotation is the only way
+// to another key. What one left sealed stays too: the staged key is inert with
+// the block that named it gone (a new stage writes over it), and the retired
+// public lines are still shown.
 //
 // # Hosts are pinned, never learned
 //

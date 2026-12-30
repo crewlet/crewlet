@@ -124,17 +124,19 @@ func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
 // ([refreshingSink]), where every other node reads it with the revision the save
 // ends in. An agent's own secret is named by no document, so the answer to a save
 // could not say that it is there, nor the sync the save starts sign in with it.
-func (e *Engine) SetupSecrets(store *fleetsecrets.Store) setup.Secrets {
-	return setupSecrets{Store: store, engine: e}
+func (e *Engine) SetupSecrets(store *fleetsecrets.Store) FormSecrets {
+	return FormSecrets{Store: store, engine: e}
 }
 
-type setupSecrets struct {
+// FormSecrets is [Engine.SetupSecrets]: the fleet's store, read and removed
+// from as it is, whose writes this node takes up at once.
+type FormSecrets struct {
 	*fleetsecrets.Store
 	engine *Engine
 }
 
 // Set implements [setup.Secrets].
-func (s setupSecrets) Set(ctx context.Context, name, value string, by secrets.Author,
+func (s FormSecrets) Set(ctx context.Context, name, value string, by secrets.Author,
 	source secrets.Source, now time.Time) error {
 
 	if err := s.Store.Set(ctx, name, value, by, source, now); err != nil {
@@ -192,6 +194,13 @@ func (s *refreshingSink) Forget(ctx context.Context, names ...string) error {
 		s.changed = true
 	}
 	return err
+}
+
+// ForgetWhile is [refreshingSink.Forget] for a teardown: everything sealed that
+// match names, as long as still says so ([fleetsecrets.Store.UnsetWhile]).
+func (s *refreshingSink) ForgetWhile(ctx context.Context, still func(context.Context) error, match func(name string) bool) error {
+	s.changed = true
+	return s.store.UnsetWhile(ctx, still, match)
 }
 
 func (s *refreshingSink) Flush(ctx context.Context) error {

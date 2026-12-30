@@ -66,21 +66,34 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
 	default:
-		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
-				Identity: IdentityMode(part.Identity)}
-			if len(part.Permissions) > 0 {
-				d.Permissions = Permissions(part.Permissions)
-			}
-			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
-				d.Level = of.Levels()[0].Value
-			}
-			return d.Keyed(), true
+		part, ok := in.Connections[string(lane)]
+		if !ok {
+			return Desired{}, false
 		}
-		return Desired{}, false
+		return atConnection(c, lane, part), true
 	}
 	_, d.Scope = role.SeatScope(string(lane))
 	return d.Keyed(), true
+}
+
+// Unchosen is what a block at a connection that says nothing asks for: what an agent with none
+// is turned on with by whoever chooses nothing else for it. [DesiredOf] says none of an absent
+// block, so that who turns the agent on where levels are chosen has to choose one.
+func Unchosen(c *config.Company, lane Lane) Desired {
+	return atConnection(c, lane, config.RoleConnection{})
+}
+
+// atConnection is what a role's part at the connection of lane asks for.
+func atConnection(c *config.Company, lane Lane, part config.RoleConnection) Desired {
+	d := Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
+		Identity: IdentityMode(part.Identity)}
+	if len(part.Permissions) > 0 {
+		d.Permissions = Permissions(part.Permissions)
+	}
+	if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
+		d.Level = of.Levels()[0].Value
+	}
+	return d.Keyed()
 }
 
 // SetDesired writes d into role's block for lane, creating the block where it

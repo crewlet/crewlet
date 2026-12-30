@@ -172,6 +172,9 @@ export function groupsInUse(
     .filter((group) => group.lines.length > 0);
 }
 
+/** A module's name in the list, which cuts a long one: whole on pointing at it. */
+const Name = ({ children }: { children: string }) => <span title={children}>{children}</span>;
+
 /**
  * `groups` with the modules installed, last under their category: each
  * connection to one, and one nobody has connected at the store's page of it.
@@ -192,7 +195,7 @@ export function withModules(
         href: href(["company", "integrations", t.entry.key]),
         selected: t.entry.key === kind,
         mark: <EntryMark entry={t.entry} size="md" />,
-        label: t.entry.name,
+        label: <Name>{t.entry.name}</Name>,
         status: (
           <StatusDot tone={BUCKET_WORDS[t.bucket].tone}>{BUCKET_WORDS[t.bucket].label}</StatusDot>
         ),
@@ -207,7 +210,7 @@ export function withModules(
           href: storeHref(m.name),
           selected: m.name === module || m.name === kind,
           mark: <ModuleLogo logo={m.logo} size={16} />,
-          label: m.title,
+          label: <Name>{m.title}</Name>,
           status: <StatusDot tone="neutral">Not set up</StatusDot>,
         },
       })),

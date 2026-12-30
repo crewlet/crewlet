@@ -61,7 +61,7 @@
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
  * `backup_requested`, `code_repair_requested`, `node_ordered`, `fleet_settings_changed`,
- * `model_acted`, `mcp_server_acted`,
+ * `object_store_given_up`, `model_acted`, `mcp_server_acted`,
  * the Dashboard Assistant's `assistant_turn_completed` and
  * `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
  * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
@@ -155,6 +155,7 @@ import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { calledAuthor, throughOf } from "~/lib/attribution.ts";
 import { Credential } from "~/components/Credential.tsx";
+import { FILES_AT } from "~/lib/fleetFiles.ts";
 import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { eventHistorySpan, sentence } from "~/lib/format.ts";
 import { andList, withoutActor } from "~/lib/words.ts";
@@ -281,6 +282,7 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
       return "gitlet";
     case "node_ordered":
     case "fleet_settings_changed":
+    case "object_store_given_up":
       return "nodes";
     case "model_acted":
       return "models";
@@ -389,6 +391,14 @@ const RUNTIME_ROW: Record<
     subject: "Every node",
     titled: true,
     ...fleetSettingsLink(),
+  }),
+  // A STORE THAT IS GONE FOR GOOD IS ABOUT THE FILES THAT GO ON WITHOUT IT, which have a row among
+  // the fleet's settings: which store it was is the detail.
+  object_store_given_up: () => ({
+    kind: "object store",
+    subject: "The company’s files",
+    titled: true,
+    ...fleetSettingsLink(FILES_AT),
   }),
   // A MODEL GESTURE NAMES ITS ENTRY AND WHAT WAS DONE TO IT (a check, a
   // retry, a credential, a sign-in), and the secret NAMES a credential call

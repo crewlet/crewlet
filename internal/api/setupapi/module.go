@@ -65,6 +65,9 @@ type AgentState struct {
 
 	// Kept are the values the engine keeps for the agent that nobody typed.
 	Kept []connection.Kept `json:"kept,omitempty"`
+
+	// TurnsOn is what a save of the agent's form turns it on with, of one that is off.
+	TurnsOn *connection.TurnsOn `json:"turns_on,omitempty"`
 }
 
 // moduleSeats is every agent's own part of a connection, one that is off among
@@ -90,6 +93,7 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 			InboundPath: c.Pasted(handle),
 			Module: &AgentState{
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
+				TurnsOn: c.TurnsOn(handle),
 			},
 		}
 		if !c.Made {
