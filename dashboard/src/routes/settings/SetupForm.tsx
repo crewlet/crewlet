@@ -58,6 +58,7 @@ import {
   Button,
   Callout,
   CodeBlock,
+  ConfirmModal,
   Disclosure,
   FormField,
   InlineCode,
@@ -72,6 +73,7 @@ import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { useAfterPress } from "~/lib/afterPress.ts";
+import { useLeaveGuard } from "~/app/router.tsx";
 import { isWholeReference } from "~/lib/references.ts";
 import { movedFrom } from "./moved.ts";
 import { wrongForm } from "./wrongForm.ts";
@@ -695,6 +697,22 @@ export function SetupForm({
     return initial;
   });
 
+  // WHAT WAS TYPED AND NOT SAVED asks before the page is left. Cancel says it itself, and
+  // a form that opened with its defaults has nothing of anybody's in it.
+  const [kept, setKept] = useState(values);
+  const [leaving, setLeaving] = useState<null | (() => void)>(null);
+  const typed = Object.keys(values).some(
+    (key) => (values[key] ?? "").trim() !== (kept[key] ?? "").trim(),
+  );
+  useLeaveGuard(
+    typed
+      ? (_to, leave) => {
+          setLeaving(() => leave);
+          return true;
+        }
+      : null,
+  );
+
   // WHAT ANOTHER FIELD HOLDS RIGHT NOW, for a gated requirement. See
   // [gateOpen]: the gating field is being answered in this same dialog, so
   // the stored value is the one being replaced and reading it would hide the
@@ -1259,6 +1277,7 @@ export function SetupForm({
         else letGo(file);
       }
       handed.current.clear();
+      setKept(values);
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
@@ -1564,6 +1583,19 @@ export function SetupForm({
           )}
         </div>
       </div>
+      <ConfirmModal
+        open={leaving !== null}
+        destructive
+        title="Leave without saving?"
+        message="What you typed here isn’t saved."
+        cancelLabel="Keep editing"
+        confirmLabel="Leave"
+        onClose={() => setLeaving(null)}
+        onConfirm={() => {
+          setLeaving(null);
+          leaving?.();
+        }}
+      />
     </form>
   );
 

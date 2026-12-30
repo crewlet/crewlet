@@ -1115,6 +1115,31 @@ test("a managed document's sign-in form holds the sign-in alone", async () => {
   expect(screen.queryByRole("form")).toBeNull();
 });
 
+// WHAT WAS TYPED IS NOT LOST TO A CLICK: another tab, as any other way out, asks first and
+// keeps both the form and the words. With nothing typed it asks nothing.
+// Mutation: hold the guard always, or never.
+test("leaving the settings asks first where something was typed", async () => {
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  mount(ADMIN, ROUTED);
+  const box = async () => (await screen.findByLabelText(/Admin token/)) as HTMLInputElement;
+  await box();
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(location.hash).toContain("tab=activity");
+  cleanup();
+
+  location.hash = "#/company/integrations/acme_ads?edit=settings";
+  mount(ADMIN, ROUTED);
+  fireEvent.change(await box(), { target: { value: "typed" } });
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(await screen.findByText("Leave without saving?")).toBeTruthy();
+  expect(location.hash).toContain("edit=settings");
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect((await box()).value).toBe("typed");
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => expect(location.hash).toContain("tab=activity"));
+});
+
 // WHERE OTHERS WRITE THE DOCUMENT the settings can't be opened to change, so the issue's own
 // button says who to ask rather than doing nothing. Mutation: hold it with the tool alone.
 test("a managed document holds an issue's way to the settings, with why", async () => {

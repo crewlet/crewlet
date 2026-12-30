@@ -5,7 +5,7 @@
  */
 
 import type { ReactElement, ReactNode } from "react";
-import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { LayerHost } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConsentSignIn, SetupForm } from "./SetupForm.tsx";
@@ -351,4 +351,24 @@ test("another address asks for the stored key again", async () => {
   expect(wrote).not.toHaveBeenCalled();
   fireEvent.change(address, { target: { value: "https://old.example.com" } });
   expect(said()).not.toContain(again);
+});
+
+// A TAB CLOSED OVER WHAT WAS TYPED asks first, and what a save took is nobody's to lose.
+// Mutation: hold what the form opened with for as long as it is open.
+test("a form asks before it goes away until what was typed is saved", async () => {
+  vi.stubGlobal("fetch", async () => engineJson({}, 200));
+  form({
+    ...acmeClub({ connected: true }),
+    configured: true,
+    requirements: [
+      req({ field: "url", label: "Address", kind: "url", value: "https://old.example.com" }),
+    ],
+  });
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(asks()).toBe(false);
+  const address = screen.getByLabelText(/^Address/);
+  fireEvent.change(address, { target: { value: "https://old.example.com/desk" } });
+  expect(asks()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(asks()).toBe(false));
 });
