@@ -96,6 +96,7 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 		return e.native.Load().writer.UpdateTask(t.Context(), "op-edit-1", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
 	})
+	keepsItsAlarms(t, e)
 	e.Stop(context.Background())
 	back.Close(context.Background())
 
@@ -129,6 +130,33 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 	// THE RESTORE.
 	restoreBroker(t, copyDir, &d.a, &d.b)
 	return d
+}
+
+// keepsItsAlarms waits until e's own file holds every alarm that e raised, which it does once
+// somebody was told of it. A copy of a node stopped before that raises it again as it starts,
+// and has a record of its own on the advisor's log that no case staged.
+func keepsItsAlarms(t *testing.T, e *Engine) {
+	t.Helper()
+	alarms := e.retention.Load().alarms
+	waitUntil(t, 20*time.Second, "the node to keep the alarms it raised", func() bool {
+		if _, evaluated := alarms.Standing(); !evaluated {
+			return false
+		}
+		up, kept := 0, 0
+		for _, a := range alarms.Latest() {
+			logs := 0
+			for _, d := range a.Domains {
+				logs += len(d.Domains)
+			}
+			up += max(1, len(a.Entries), logs)
+		}
+		if err := e.backends.Store.Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM alarm_standing WHERE cleared IS NULL`).Scan(&kept)
+		}); err != nil {
+			t.Fatalf("read the alarms the node keeps: %v", err)
+		}
+		return kept >= up
+	})
 }
 
 // copyStoppedBroker copies the store directory of an embedded broker whose

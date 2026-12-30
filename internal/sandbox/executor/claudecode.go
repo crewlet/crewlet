@@ -497,8 +497,9 @@ const claudeSettingsPinFloor = "2.1.310"
 // [ClaudeCode.WriteConfig] writes with their pinned copies, and no other file
 // is named.
 //
-// A GUARDED run (handed a bridge) is handed the guarded copy instead, on every
-// release ([Paths.ClaudeSettingsGuarded], [Paths.ClaudeNotesSettingsGuarded]).
+// A GUARDED run (handed a bridge) is handed the guarded copy instead ([Paths.ClaudeSettingsGuarded],
+// [Paths.ClaudeNotesSettingsGuarded]): before [claudeExecFloor], where no gate chose the notes'
+// file, the one whose guard is a command line ([Paths.ClaudeSettingsGuardedLine]).
 func claudePinGate(paths Paths, notes, guarded bool) string {
 	files := [][3]string{{paths.ClaudeSettings(), paths.ClaudeSettingsPinned(), paths.ClaudeSettingsGuarded()}}
 	if notes {
@@ -517,7 +518,8 @@ func claudePinGate(paths Paths, notes, guarded bool) string {
 	if !guarded {
 		return fmt.Sprintf("if at %s; then %s; fi\n", floorArgs(claudeSettingsPinFloor), arms(1))
 	}
-	return arms(2) + "\n"
+	return fmt.Sprintf("if at %s; then %s; else cs=%s; fi\n", floorArgs(claudeExecFloor), arms(2),
+		shellword.Quote(paths.ClaudeSettingsGuardedLine()))
 }
 
 // claudeNotesGate is the part of a run's script wired to its notes that, by the
@@ -2073,25 +2075,22 @@ func (ClaudeCode) resumeRead(release string) bool { return claudeResumeRead(rele
 
 // artifactFiles is the files a Claude Code run leaves in its box of its own.
 func (ClaudeCode) artifactFiles(p Paths) []string {
-	return []string{p.ClaudeNotesSystem(), p.ClaudeSettings(), p.ClaudeNotesSettings(), p.ClaudeHooksOff(),
-		p.ClaudeHooksOffBy(),
-		p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(), p.ClaudeNoProxy(),
-		p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded(), p.ClaudeBridgeGuard(), p.ClaudeUnbridged(),
-		p.ClaudeAutoSettings(), p.ClaudeModeSaid(), p.ClaudeReviewHook(), p.ClaudeUnreviewed(),
+	files := []string{p.ClaudeNotesSystem(), p.ClaudeHooksOff(), p.ClaudeHooksOffBy(), p.ClaudeNoProxy(),
+		p.ClaudeBridgeGuard(), p.ClaudeUnbridged(), p.ClaudeModeSaid(), p.ClaudeReviewHook(), p.ClaudeUnreviewed(),
 		p.ClaudeUnreviewed() + ".refused",
-		// Each one's copy with the NO_PROXY list written in ([claudeNoProxyMerge]).
-		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
-		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
-		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np", p.ClaudeAutoSettings() + ".np",
-		// And with what a checkout may not decide, as it is written ([claudeStartSettings]).
-		p.ClaudeSettings() + ".si", p.ClaudeNotesSettings() + ".si",
-		p.ClaudeSettingsPinned() + ".si", p.ClaudeNotesSettingsPinned() + ".si",
-		p.ClaudeSettingsGuarded() + ".si", p.ClaudeNotesSettingsGuarded() + ".si", p.ClaudeAutoSettings() + ".si",
 		p.ClaudeTrustAdded() + ".next", p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
 		p.memorySavesURL(), p.memorySavesURLFresh(), p.ClaudeTakeConfig(), p.ClaudeTakeConfigFresh(),
 		p.ClaudeSaid()}
+	for _, settings := range []string{p.ClaudeSettings(), p.ClaudeNotesSettings(), p.ClaudeSettingsPinned(),
+		p.ClaudeNotesSettingsPinned(), p.ClaudeSettingsGuarded(), p.ClaudeSettingsGuardedLine(),
+		p.ClaudeNotesSettingsGuarded(), p.ClaudeAutoSettings()} {
+		// EACH WITH ITS COPIES: with the NO_PROXY list written in ([claudeNoProxyMerge]), and
+		// with what a checkout may not decide, as it is written ([claudeStartSettings]).
+		files = append(files, settings, settings+".np", settings+".si")
+	}
+	return files
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its

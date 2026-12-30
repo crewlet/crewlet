@@ -17,6 +17,7 @@
   - `internal/capability.TestADefaultToolLevelChangeIsTold`
   - `internal/capability.TestTheLargestSnapshotFitsItsRecord`
   - `internal/capability.TestAShortenedSnapshotIsComparedAtItsOwnLevel`
+  - `internal/capability.TestWhatOnlyMovesPastAFoldIsNotToldAsGone`
   - `internal/engine.TestATurnsLaunchWritesItsToldRecordOnce`
   - `internal/engine.TestAnIncompleteBaselineTellsOnlyTheAccess`
   - `internal/engine.TestASnapshotPastItsBoundIsKeptAsItsDigest`
@@ -50,7 +51,9 @@ that record is the next turn's baseline. A snapshot
 is bounded by design for any company: every name and word to its own bound,
 every list to its cap with the rest counted and digested, and shortened in two
 fixed steps past 48 KiB, so a told record is never refused for its size; two
-snapshots shortened differently are compared at the coarser level.
+snapshots shortened differently are compared at the coarser level. An entry that
+may only have moved past a cap is never told as gone or as new; the digest says
+that the list changed, and one line that some of the change might be missing.
 
 **The boxes a seat's runs use are part of its access.** Each cell its executor
 chain places a run in is told with the memory the box is held to and whether

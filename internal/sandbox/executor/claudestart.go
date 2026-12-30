@@ -21,9 +21,9 @@ import (
 // CONFIG, as a person's session does, and in the workspace otherwise: in print mode
 // Claude Code asks nobody and loads all a directory it starts in holds, so where it
 // starts is the gate (ADR-0215; internal/notehelper's startInside). What a start there
-// adds: the checkout's settings may not move the run's sign-in ([claudeSignInHeld]),
-// and a checkout that changes during the run is held to a trusted digest
-// ([writeClaudeStart]). Measured on 2.1.358.
+// adds: the checkout's settings may not move the run's sign-in ([claudeSignInHeld]) nor
+// overrule what it is launched with ([claudeLaunchEnv]), and a checkout that changes
+// during the run is held to a trusted digest ([writeClaudeStart]). Measured on 2.1.358.
 
 // claudeStartFloor is the oldest release that starts in a checkout: the one the above
 // was measured on. An older one starts in the workspace, and the run is told why.
@@ -38,7 +38,7 @@ const claudeStartAbove = "CREWLET_START_ABOVE"
 const claudeRepoListMax = 4 << 10
 
 // claudeChangeTimeout is the guard's limit in Claude Code, past the helper's own of 20
-// seconds: a change is LET IN where a hook runs out of its time (measured).
+// seconds.
 const claudeChangeTimeout = time.Minute
 
 // claudeEventConfigChange fires as a settings file or a skill of the session changed on
@@ -54,6 +54,7 @@ const (
 // checkoutSignIn is the helper's launchSignIn.
 type checkoutSignIn struct {
 	Env     []string              `json:"env"`
+	IfSet   []string              `json:"ifSet"`
 	Routes  []checkoutSignInRoute `json:"routes"`
 	Keys    []string              `json:"keys"`
 	Managed []string              `json:"managed"`
@@ -78,10 +79,30 @@ var claudeTransportEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_
 
 // claudeRunEnv is what decides, whatever the route, whether a run has its memory, where
 // that and its session are, and the folders of its plugins, which the run's own hooks
-// look for by these too. Not CLAUDE_CODE_SIMPLE or CLAUDE_CODE_SAFE_MODE, which a
-// settings file sets to no effect (measured on 2.1.358).
+// look for by these too.
 var claudeRunEnv = []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY", claudeRemoteMemory, "CLAUDE_CODE_PROJECT_DIR_NAME",
 	"CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_SEED_DIR"}
+
+// claudeLaunchEnv are the variables by which any settings file, the home's or a checkout's,
+// would overrule what a run is launched with, WHATEVER ITS LAUNCH SETS: each measured in a
+// checkout's on 2.1.358 but the engine's own names. A checkout's sets others to no effect,
+// CLAUDE_CODE_SIMPLE and CLAUDE_CODE_SAFE_MODE among them ([claudeHomeEnv]).
+var claudeLaunchEnv = []string{
+	// Where a run finds its programs, and what the engine tells those.
+	"PATH", "CREWLET_*",
+	// The model its alias stands for, and what goes into every request.
+	"ANTHROPIC_DEFAULT_*_MODEL", "CLAUDE_CODE_EXTRA_BODY",
+	// The instructions and the memory it is given, and the transcript its next turn goes on from.
+	"CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_SKIP_PROMPT_HISTORY",
+}
+
+// claudeEffortVar is the variable that decides a run's effort before the launch's --effort does.
+const claudeEffortVar = "CLAUDE_CODE_EFFORT_LEVEL"
+
+// claudeScriptEnv are those a run's wrapper and script set by what they find: git's settings
+// for the engine's hooks ([attributionExports]) and the most blocks of the hook that asks
+// ([claudeHoldGate]). In a run they set none in, a checkout's stand.
+var claudeScriptEnv = []string{sandbox.GitConfigParametersVar, claudeBlockCapVar}
 
 // claudeSignInKeys are the settings that run a command for a key or a sign-in, each
 // measured on 2.1.358 but gcpAuthRefresh, here by the others' example.
@@ -130,7 +151,14 @@ func claudeRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 	if req.RepoConfig == nil {
 		return nil
 	}
+	// WHAT THE LAUNCH GIVES COUNTS BEFORE WHAT THE CHECKOUT SETS, as in Claude Code's own cloud,
+	// but an effort where the launch says none.
 	held := claudeSignInHeld()
+	held.IfSet = claudeScriptEnv
+	held.Env = slices.Concat(held.Env, claudeLaunchEnv, slices.Sorted(maps.Keys(req.Env)), slices.Sorted(maps.Keys(req.Held)))
+	if req.Effort != "" {
+		held.Env = append(held.Env, claudeEffortVar)
+	}
 	own := append(crewletServers(req.MCPServers), config.ToolServerName)
 	rc := &checkoutRepoConfig{Harness: repoconfig.ClaudeCode, RuleMax: claudeRepoListMax,
 		Servers:    append([]string{config.ToolServerName}, slices.Sorted(maps.Keys(req.MCPServers))...),
@@ -174,8 +202,8 @@ func claudeSystemWritten(req sandbox.RunRequest) bool {
 // digest: a ConfigChange hook that asks the note helper about the checkout as it stands
 // (internal/notehelper's changedConfig). A PLUGIN OF ITS OWN, started with such a start
 // alone, so that ANYTHING BUT A CLEAN YES BLOCKS: a helper that is gone, crashes or
-// answers anything else exits 2, where Claude Code lets a change in on any other end of
-// the hook, its timeout included (measured).
+// answers anything else exits 2, and OnFailure blocks where the hook ends in any other way,
+// out of its time included, on which Claude Code lets a change in (measured).
 func writeClaudeStart(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
 	q := shellword.Quote
 	command := "r=$(" + q(paths.ClaudeNoteHelper()) + " -adapter claude-change -config " + q(paths.ClaudeCheckoutLaunch()) +
@@ -185,15 +213,17 @@ func writeClaudeStart(ctx context.Context, box sandbox.Sandbox, paths Paths) err
 	if err != nil {
 		return err
 	}
-	hook := func(matcher, command string, timeout time.Duration) []any {
-		return []any{map[string]any{"matcher": matcher, "hooks": []claudeCommandHook{{Type: "command", Command: command,
-			Timeout: int(timeout.Seconds())}}}}
+	on := func(matcher string, hook claudeCommandHook) []any {
+		return []any{map[string]any{"matcher": matcher, "hooks": []claudeCommandHook{hook}}}
 	}
+	changed := claudeExecHook(claudeChangeTimeout, claudeShell, "-c", command)
+	changed.OnFailure = "block"
 	hooks, err := json.MarshalIndent(map[string]any{"hooks": map[string]any{
-		claudeEventConfigChange: hook(claudeChangeSources, command, claudeChangeTimeout),
+		claudeEventConfigChange: on(claudeChangeSources, changed),
 		// WHAT ITS READS BROUGHT IS GONE WITH A COMPACTION, and comes again with the next
 		// read, as Claude Code's own does: the helper's record of it goes (claimReads).
-		claudeEventStart: hook("compact", "rm -f "+q(ClaudeCode{}.checkoutHome(paths).state+"/reads/main"), ClaudeHookTimeout),
+		claudeEventStart: on("compact", claudeExecHook(ClaudeHookTimeout, claudeShell, "-c",
+			"rm -f "+q(ClaudeCode{}.checkoutHome(paths).state+"/reads/main"))),
 	}}, "", "  ")
 	if err != nil {
 		return err

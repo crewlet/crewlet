@@ -465,12 +465,23 @@ func TestAReplacedNodeGoesPastThePeerThatReadmittedIt(t *testing.T) {
 
 // THE SAME WHERE THE PEER OPENED THE GENERATION, so that being readmitted there is all that says
 // this node was in it: it wrote nothing there, and its rows lack what the peer's held. Passed over,
-// that generation would be void, and b's room with it.
+// that generation would be void, and b's room with it. WHERE ITS ROW SAYS NOTHING of it, nobody can tell whether its database was
+// replaced too, and the question says that.
 //
-// Mutation: go by what this node wrote there alone.
+// Mutations: go by what this node wrote there alone; leave its replaced database out where only the readmission shows it.
 func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	t.Parallel()
-	for name, quiet := range map[string]bool{"its row says so too": false, "its heartbeats stayed away": true} {
+	const readmitted = "Nothing shows whether its database was replaced too. If it was, stop this node, " + statelog.MoveAside +
+		", put the replaced one back" // which may lack what these rows hold of the deleted log
+	for name, tc := range map[string]struct {
+		quiet string // since when its heartbeats stay away
+		says  []string
+	}{
+		"its row says so too": {"never", []string{"database was replaced since generation 1"}},
+		"its heartbeats stayed away, and its row had read further than the copy": {"its readmission",
+			[]string{"database was replaced since generation 1"}},
+		"its heartbeats stayed away since the copy": {"the copy", []string{"this node was readmitted since generation 1", readmitted}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
@@ -478,6 +489,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			a.opensRoom(1)
 			a.sync()
 			kept := a.copied()
+			w.quiet["a"] = tc.quiet == "the copy"
 			a.opensRoom(2)
 			a.sync()
 			b.sync()
@@ -485,7 +497,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			b.takes("a", false)
 			b.goesOn(false)
 			b.takes("a", true)
-			w.quiet["a"] = quiet
+			w.quiet["a"] = tc.quiet != "never"
 			a.adopts(b)
 			op := b.opensRoom(3)
 			a.sync()
@@ -495,7 +507,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			w.nodes = []*fleetNode{a}
 			a.replaced(kept)
 			a.takes("b", false)
-			a.staysOutUnasked("FINAL", "database was replaced since generation 1")
+			a.staysOutUnasked(append(tc.says, "FINAL")...)
 			a.goesOn(true)
 			if at := a.stands(); at.gen != stood+1 || !a.holdsOp(op) || !a.rows()["b"] {
 				w.fails("a stands at %d, holds b's room %v and b evicted %v, want %d and both", at.gen, a.holdsOp(op), a.rows()["b"], stood+1)
@@ -1094,7 +1106,7 @@ func TestARecordWithNoWriterNamesNobodyToAsk(t *testing.T) {
 	last.frame = w.signer.Seal(body)
 	a.sync()
 	a.replaced(nil)
-	a.staysOutUnasked("No other node was seen in that generation")
+	a.staysOutUnasked("No other node is known to hold it.")
 	a.goesOn(true)
 	a.runs()
 }
@@ -1329,6 +1341,52 @@ func TestANodePastItsOwnReanchorIsAskedWhatThatHolds(t *testing.T) {
 	}
 }
 
+// NO REANCHOR GOES PAST A RUNNING NODE THAT HOLDS WHAT IT GIVES UP, one of an earlier generation included: a's rows are a
+// copy from the first reanchor, which was opened over a room that the log has lost, and b's are gone. b sends to a, whose
+// rows go on. Where a is away, b's question names it.
+//
+// Mutations: leave out a peer whose own record is on the log; name only those seen in the newest generation.
+func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
+	t.Parallel()
+	for name, away := range map[string]bool{"it runs": false, "it is away": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			a.sync()
+			a.lostTo(2, b)
+			kept := a.copied()
+			b.sync()
+			b.lostTo(3, a)
+			a.sync()
+			w.agrees()
+			b.replaced(nil)
+			a.replaced(kept)
+			a.sync()
+			w.runs = map[string]bool{"a": !away, "b": true}
+			if away {
+				b.staysOutUnasked(`"a" may still hold record 2 of generation 0`, "start it FIRST")
+				return
+			}
+			if _, err := b.reanchorsAs(false, false, false); err == nil {
+				w.fails("b goes on without what a holds, unasked")
+			} else {
+				b.says(err.Error(), `no flag goes past a node that runs. "a" holds more than this node, so go on with those rows: run `+
+					`the verb on "a". Its answer says whether this node is evicted first and readmitted afterwards. This node then `+
+					"takes its snapshot. That's by the positions they last published")
+			}
+			if _, err := b.reanchorsAs(true, false, true); err == nil {
+				w.fails("b goes past a, which runs and holds room-2")
+			} else {
+				b.says(err.Error(), "no flag goes past a node that runs", `run the verb on "a"`)
+			}
+			a.takes("b", false)
+			a.goesOnByWord("room-1", "room-2")
+		})
+	}
+}
+
 // A PEER WITH FULLER ROWS THAT COMES BACK AFTER THE LOSS WAS ACCEPTED takes the rows that went on
 // without it, readmitted or not: then every node holds the same again. Were the fewer rows to go on
 // in the open generation, both would stand at one record of it with other rooms, and nothing would
@@ -1348,7 +1406,7 @@ func TestAPeerThatComesBackAfterALossTakesTheRowsThatWentOn(t *testing.T) {
 	w.agrees()
 	a.replaced(nil)
 	a.takes("b", false)
-	a.staysOutUnasked(`"b" stood in that generation`, "crewlet retention readmit b -confirm b", "FINAL")
+	a.staysOutUnasked(`"b" may still hold record 2 of generation 0`, "crewlet retention readmit b -confirm b", "FINAL")
 	a.goesOn(true)
 	if at := a.stands(); at.gen != 2 || !slices.Equal(a.rooms(), []string{"room-1", "room-3"}) {
 		w.fails("a stands in generation %d with %q, want the next one and all that the log holds", at.gen, a.rooms())

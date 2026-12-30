@@ -523,8 +523,13 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 // skips is which records a reanchor from these facts into opens makes void with nobody asked, up
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
+	return in.skipsOver(opens, in.opensOver())
+}
+
+// skipsOver is [ReanchorInputs.skips], with whether the next generation is opened over the one these rows go on in.
+func (in ReanchorInputs) skipsOver(opens uint32, over bool) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	over := which == ReanchorReplaced && in.opensOver()
+	over = over && which == ReanchorReplaced
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
 		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal

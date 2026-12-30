@@ -268,6 +268,9 @@ type Fleet struct {
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
 
+	// fleetKeys is the fleet's keys and the uses of them, by their entries' names.
+	fleetKeys entryRecords[coord.FleetKey, coord.FleetKeyUpdate]
+
 	// filesMove is how far the company's files have come, version 0 until written.
 	filesMove coord.FilesMove
 	// collectorMarks is which marks the company's collectors left in each object store, by the record's entry.
@@ -410,6 +413,7 @@ func NewFleet() *Fleet {
 		nodeStatuses:        map[string]statusRow{},
 		retries:             newRetryRecords(),
 		signIns:             newSignInRecords(),
+		fleetKeys:           newFleetKeyRecords(),
 		modelChecks:         newModelCheckRecords(),
 		keptHomes:           newKeptHomeRecords(),
 		listings:            newListingRecords(),

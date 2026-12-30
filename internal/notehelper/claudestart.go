@@ -194,7 +194,10 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			}
 		}
 	}
-	return "", ""
+	if slices.ContainsFunc(read, func(s map[string]json.RawMessage) bool { return claudesettings.Text(s["agent"]) != "" }) {
+		return "", ""
+	}
+	return rc.claudeHomeMain(fsys, plugins)
 }
 
 // checkoutFile is the file name of fsys, whole within [repoconfig.MaxBytes], and
@@ -270,9 +273,14 @@ type homeMarkets struct {
 }
 
 // readRun reads what the run under getenv has whatever a checkout of its holds: the
-// marketplaces its home knows, and whether it works in auto mode.
+// marketplaces its home knows, the agent the home's settings run its main thread as, and
+// whether it works in auto mode.
 func (rc *launchRepoConfig) readRun(getenv func(string) string) {
 	rc.markets, rc.autoMode = rc.readHomeMarkets(getenv), getenv(claudeAutoVar) != ""
+	dir, settings, _ := claudeHome(getenv)
+	if rc.agent = claudesettings.Text(settings["agent"]); rc.agent != "" {
+		rc.agentAtHome, _ = rc.claudeAgent(os.DirFS(dir), "agents", rc.agent)
+	}
 }
 
 // readHomeMarkets reads what the home of a run under getenv knows of marketplaces: those

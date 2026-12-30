@@ -119,15 +119,25 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		instant := statelog.ConfirmationOf(status.CreatedAt)
 		fmt.Fprintf(stdout, "%s is at generation %d and was created at %s.\n\n",
 			status.Stream, status.Generation, instant)
+		// WHEREVER A LOSS IS DECIDED, an eviction that a refusal sends to included.
+		whatElseGoes := func(as string) {
+			for _, said := range []string{status.LeavesOut, status.GivesBack} {
+				if said != "" {
+					fmt.Fprintf(stdout, as, said)
+				}
+			}
+		}
 		if !status.Case.Valid() {
 			// NOTHING TO CONFIRM: the node would refuse the transition, and
 			// printing a command it would refuse invites running it.
 			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
+			whatElseGoes("\n%s.\n")
 			return errors.New("nothing to re-anchor")
 		}
 		if status.Splitting != "" {
 			// NOR ONE NO FLAG LETS THROUGH.
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
+			whatElseGoes("\n%s.\n")
 			return errors.New("another node's rows come first")
 		}
 		if own := status.Snapshot; own != nil {
@@ -163,12 +173,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 				flags += " -force"
 			}
 		}
-		if status.LeavesOut != "" {
-			fmt.Fprintf(stdout, "%s.\n\n", status.LeavesOut)
-		}
-		if status.GivesBack != "" {
-			fmt.Fprintf(stdout, "%s.\n\n", status.GivesBack)
-		}
+		whatElseGoes("%s.\n\n")
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
 			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,
 			status.Stream, instant, flags)
@@ -325,16 +330,15 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"this node's rows hold that, and it's given up, as you accepted.\n", answer.Over, answer.Lost)
 	}
 	if answer.Over > 0 {
-		who := "another node"
+		who := fmt.Sprintf("another node comes back from generation %d", answer.Over)
 		if len(answer.Holders) > 0 {
 			nodes := make([]words.Said, len(answer.Holders))
 			for i, node := range answer.Holders {
 				nodes[i] = words.Said(node)
 			}
-			who = words.Or(nodes)
+			who = words.Or(nodes) + " comes back"
 		}
-		fmt.Fprintf(stdout, "If %s comes back from generation %d now, it takes this node's rows. What only its "+
-			"own held is lost then.\n", who, answer.Over)
+		fmt.Fprintf(stdout, "If %s now, it takes this node's rows. What only its own held is lost then.\n", who)
 	}
 	if answer.Then > 0 {
 		fmt.Fprintf(stdout, "Only evicted nodes went on into generation %d, where this node stops again. Re-anchor "+
