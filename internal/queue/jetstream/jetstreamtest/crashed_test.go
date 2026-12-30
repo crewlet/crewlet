@@ -92,7 +92,7 @@ type usedMail struct {
 	c             *Cluster
 	stream        string
 	waiting, lost int
-	heavy         atomic.Bool // Whether as many letters come as the members take.
+	heavy, still  atomic.Bool // Whether as many letters come as the members take, and whether none does.
 }
 
 func mailInUse(t *testing.T, cfg js.Config) *usedMail {
@@ -141,9 +141,11 @@ func mailInUse(t *testing.T, cfg js.Config) *usedMail {
 			next := time.NewTicker(400 * time.Millisecond) //fixedwait:simulated the time between two letters of one writer
 			defer next.Stop()
 			for using.Err() == nil {
-				_, _ = api.Publish(using, m.stream+".busy", make([]byte, 100))
-				if m.heavy.Load() {
-					continue
+				if !m.still.Load() {
+					_, _ = api.Publish(using, m.stream+".busy", make([]byte, 100))
+					if m.heavy.Load() {
+						continue
+					}
 				}
 				select {
 				case <-next.C:
@@ -186,14 +188,14 @@ func (m *usedMail) allWhole(t *testing.T) bool {
 }
 
 // neverWhole asks member asker about the mailbox's copy on back, which lost a block, until it is found short. No answer up to then may
-// call it whole, nor may asker's word on who holds what, by which copies are moved ([js.Server.Stores]).
+// call it whole, nor may either other one's word on who holds what, by which copies are moved ([js.Server.Stores]).
 //
 // WHERE THE SHORT ONE LED AS ASKER STARTED, asker's copy is as short and can't find it so. Then it is asked until it finds either one
 // short, which it does once the whole one leads. Two that are alike have had the half minute by then in which they prove each other.
 func (m *usedMail) neverWhole(t *testing.T, asker, back int) {
 	t.Helper()
-	name, asks := m.c.Configs[back].ServerName, m.c.Client(t, asker)
-	eventually(t, 10*time.Minute, name+"'s copy to be found short, or its own by the one that asks", func() bool {
+	name, asks, began := m.c.Configs[back].ServerName, m.c.Client(t, asker), time.Now()
+	eventually(t, 5*time.Minute, name+"'s copy to be found short, or its own by the one that asks", func() bool {
 		got, err := asks.OthersLack(t.Context())
 		if _, heard := got.Heard[raftpeer.IDOf(name)]; err != nil || !heard {
 			return false
@@ -203,19 +205,25 @@ func (m *usedMail) neverWhole(t *testing.T, asker, back int) {
 			t.Fatalf("a mailbox that lost a block is taken for whole: %+v; %s", got, m.held(t))
 		}
 		alike := !brokertest.HasBlock(t, m.c.Configs[asker].StoreDir, m.stream, m.lost)
-		stores, err := m.c.Servers[asker].Stores(t.Context())
-		if err != nil {
-			return false
-		}
-		for _, is := range stores {
-			own := is.Node == m.c.Configs[asker].ServerName
-			if (is.Node == name || alike && own) && is.Copies[m.stream].Whole {
-				t.Fatalf("%s says that %s holds all of the mailbox: %s", m.c.Configs[asker].ServerName, is.Node, m.held(t))
+		for i, srv := range m.c.Servers {
+			if i == back {
+				continue
 			}
-			lacks = lacks || own && is.Copies[m.stream].Short
+			stores, err := srv.Stores(t.Context())
+			if err != nil {
+				return false
+			}
+			for _, is := range stores {
+				askers := is.Node == m.c.Configs[asker].ServerName
+				if (is.Node == name || alike && askers) && is.Copies[m.stream].Whole {
+					t.Fatalf("%s says that %s holds all of the mailbox: %s", m.c.Configs[i].ServerName, is.Node, m.held(t))
+				}
+				lacks = lacks || askers && i == asker && is.Copies[m.stream].Short
+			}
 		}
 		return lacks
 	})
+	t.Logf("that took %s", time.Since(began).Round(time.Second)) //fixedwait:measure what the log says
 }
 
 // OF A MAILBOX IN USE A WHOLE COPY IS LET GO after a crash though single looks call it short now and then, AND A SHORT
@@ -355,11 +363,14 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 	const whole, back, other = 0, 1, 2
 	m, leads := twoShort(t, back, other)
 	c := m.c
-	// THE MAIL STAYS HEAVY FOR THIS, which makes it take some minutes. With light mail the whole copy leads after one, and that ends
-	// the step before two that are alike have proven each other: a wrong answer would never be seen.
+	// NO LETTER COMES MEANWHILE, so the two that are alike rest at the same entry all along, and by the wrong rule each would prove
+	// the other after half a minute. The whole one leads only after a whole one. While letters come the two may not meet before that,
+	// and a wrong answer would never be seen.
+	m.still.Store(true)
 	m.neverWhole(t, other, back)
 
 	m.heavy.Store(false)
+	m.still.Store(false)
 	clients := make([]*js.Queue, len(c.Servers))
 	refills := func(member int) {
 		clients[member] = c.Client(t, member)
