@@ -173,7 +173,7 @@ func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
 // since an end does not say which pin its turn was under.
 //
 // Mutations, each red: read a pinned run as its requester's own; take a credential for the
-// seat of its name; or read a seat's own work as anybody's.
+// seat of its name; read a seat's own work as anybody's; or name an outsider or a stranger.
 func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
 	t.Parallel()
 	seat, own := executorkeep.WorkedForSeat, executorkeep.WorkedForOwn
@@ -203,6 +203,11 @@ func TestAnEndedTurnIsForTheRunsOfWhomItWorkedFor(t *testing.T) {
 	} {
 		if got := sandbox.SameRequesterAs(tc.run, "qa", tc.worked); got != tc.same {
 			t.Errorf("%s: SameRequesterAs = %v, want %v", name, got, tc.same)
+		}
+	}
+	for name, run := range map[string]sandbox.PendingRun{"an outsider": outsiders, "a stranger": strangers, "a person, under a pin": pinned} {
+		if who := sandbox.RequesterEnded(run); who != (executorkeep.WorkedFor{}) {
+			t.Errorf("work for %s is said to be for %+v, whom no end names", name, who)
 		}
 	}
 }
