@@ -453,6 +453,10 @@ type Engine struct {
 	// signIns is the device sign-ins this node runs, and the watch that hears
 	// their cancels ([deviceSignIns]).
 	signIns deviceSignIns
+	// starterAsks is [Engine.starterStands] outside a test, and landingWait, how long a
+	// browser waits while this node can't tell, [oauthStoreBudget].
+	starterAsks func(ctx context.Context, name string) error
+	landingWait time.Duration
 	// modelChecks is the model checks this node runs on its own time
 	// (modelcheckrun.go).
 	modelChecks modelChecks

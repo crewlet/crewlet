@@ -22,12 +22,21 @@ import (
 // here before anything that comes of it is kept. Otherwise whoever had got into an
 // account goes on with it once they were signed out.
 
-// errStarterOut and errStarterUnknown are why nothing is kept of a sign-in, in the words
-// that its page and its record say.
+// errStarterOut and errStarterUnknown are why nothing is kept of it, in the words that
+// its page and its record say.
 var (
-	errStarterOut     = errors.New("the Crewlet session that this sign-in was started in has ended")
-	errStarterUnknown = errors.New("this node could not tell whether the Crewlet session that this sign-in was started in still stands")
+	errStarterOut     = errors.New("the Crewlet session that this was started in has ended")
+	errStarterUnknown = errors.New("this node could not tell whether the Crewlet session that this was started in still stands")
 )
+
+// starterAskBudget bounds one question of whether what somebody began may be kept
+// ([Engine.awaitStarter]): this node's wait for its rows ([requestReadBudget]), and once
+// more where their file was replaced meanwhile ([statelog.OnOneFile]).
+const starterAskBudget = 2 * requestReadBudget
+
+// starterAskPause is between two of them where this node can't tell: a replay or
+// a broker's election takes seconds, and a node without rows answers at once.
+const starterAskPause = time.Second
 
 // CredentialStands reports whether the session or the machine token called name still
 // lets its holder in, ON ROWS THAT HOLD ALL THE IDENTITY LOG DID as this was asked. A
@@ -133,4 +142,40 @@ func (e *Engine) starterStands(ctx context.Context, name string) error {
 		return errStarterOut
 	}
 	return nil
+}
+
+// awaitLanded is [Engine.awaitStarter] for whoever set out for a vendor and is back with what
+// that hands out once. THEIR BROWSER WAITS, so for no longer than [oauthStoreBudget], and for
+// that long whatever becomes of it: they would have to approve it all again.
+func (e *Engine) awaitLanded(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.signIns.budget(e.landingWait, oauthStoreBudget))
+	defer cancel()
+	return e.awaitStarter(ctx, name)
+}
+
+// awaitStarter is [Engine.starterStands] for what somebody approved at its vendor, and
+// would have to approve again: asked until this node can tell, for as long as a node may
+// be behind before that is anybody's concern ([statelog.StallGrace]), and ONCE where run
+// is over, since a person's cancel or the node's stop waits for it.
+func (e *Engine) awaitStarter(run context.Context, name string) error {
+	asks := e.starterAsks
+	if asks == nil {
+		asks = e.starterStands
+	}
+	long := time.NewTimer(statelog.StallGrace)
+	defer long.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(run), starterAskBudget)
+		err := asks(ctx, name)
+		cancel()
+		if errors.Is(err, errStarterUnknown) {
+			select {
+			case <-time.After(starterAskPause):
+				continue
+			case <-long.C:
+			case <-run.Done():
+			}
+		}
+		return err
+	}
 }

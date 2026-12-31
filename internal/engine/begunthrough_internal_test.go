@@ -149,7 +149,7 @@ func TestASignInWaitsForWhoeverCanTellOfItsSession(t *testing.T) {
 	}
 
 	var answers []error
-	models.signIns.asks = func(ctx context.Context, name string) error {
+	models.starterAsks = func(ctx context.Context, name string) error {
 		if len(answers) == 1 {
 			models.core.Store(d.node.core.Load())
 		}
@@ -186,13 +186,13 @@ func TestAnApprovedLoginIsAskedForUntilThisNodeCanTell(t *testing.T) {
 	}{
 		"it stands":             {answers: []error{nil}, asked: 1},
 		"it is over":            {answers: []error{errStarterOut}, want: errStarterOut, asked: 1},
-		"it can tell later":     {answers: []error{unknown, unknown, nil}, asked: 3, took: 2 * deviceAskPause},
+		"it can tell later":     {answers: []error{unknown, unknown, nil}, asked: 3, took: 2 * starterAskPause},
 		"it never can":          {answers: []error{unknown}, want: errStarterUnknown, took: statelog.StallGrace},
 		"the run was over":      {answers: []error{unknown}, over: true, want: errStarterUnknown, asked: 1},
 		"the run was, it stood": {answers: []error{nil}, over: true, asked: 1},
-		"the run ends then": {answers: []error{unknown}, ends: 5 * deviceAskPause / 2, want: errStarterUnknown, asked: 3,
-			took: 5 * deviceAskPause / 2},
-		"nobody answers": {hangs: true, over: true, want: errStarterUnknown, asked: 1, took: deviceAskBudget},
+		"the run ends then": {answers: []error{unknown}, ends: 5 * starterAskPause / 2, want: errStarterUnknown, asked: 3,
+			took: 5 * starterAskPause / 2},
+		"nobody answers": {hangs: true, over: true, want: errStarterUnknown, asked: 1, took: starterAskBudget},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -206,7 +206,7 @@ func TestAnApprovedLoginIsAskedForUntilThisNodeCanTell(t *testing.T) {
 				}
 				var asked int
 				var e Engine
-				e.signIns.asks = func(ctx context.Context, name string) error {
+				e.starterAsks = func(ctx context.Context, name string) error {
 					if asked++; ctx.Err() != nil || name != "a session" {
 						t.Errorf("question %d is of %q, with %v left of its time", asked, name, ctx.Err())
 					}
@@ -227,6 +227,26 @@ func TestAnApprovedLoginIsAskedForUntilThisNodeCanTell(t *testing.T) {
 			})
 		})
 	}
+}
+
+// WHOEVER IS BACK FROM A VENDOR IS ASKED ABOUT FOR AS LONG AS A BROWSER WAITS, not for as long
+// as a sign-in that goes on without one, and for that long also where they leave: what the
+// vendor handed out it hands out once.
+//
+// Mutations: ask for as long as for a sign-in that nobody waits for; ask once they left once.
+func TestALandingIsAskedAboutForAsLongAsABrowserWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var e Engine
+		e.starterAsks = func(context.Context, string) error { return errStarterUnknown }
+		left, leave := context.WithCancel(t.Context())
+		leave()
+		began := time.Now()
+		err := e.awaitLanded(left, "a session")
+		if took := time.Since(began); !errors.Is(err, errStarterUnknown) || took != oauthStoreBudget {
+			t.Errorf("it is told %v after %s, want %v after %s", err, took, errStarterUnknown, oauthStoreBudget)
+		}
+	})
 }
 
 // A SESSION THAT ENDS WHILE THE VENDOR ANSWERS KEEPS NOTHING EITHER: the grant is revoked

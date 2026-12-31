@@ -201,10 +201,12 @@ func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.T
 	return f.way, f.tripErr
 }
 
-func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error) {
+func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor,
+	session string) (connection.Landed, error) {
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name))
+	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s in %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name, session))
 	return f.landed, f.tripErr
 }
 

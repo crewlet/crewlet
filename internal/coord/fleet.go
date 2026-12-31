@@ -1345,10 +1345,12 @@ type SecretRecord struct {
 	OperatorID    string
 	Source        string
 
-	// OpID is the operation key of the create-only write that sealed the
-	// row (internal/api/opkey, scoped by its principal), so the same
-	// request retried can finish what it sealed without the store being
-	// read for a value. Empty for every other write, which clears it.
+	// OpID names the write that sealed the row where that has to know the row
+	// again. For a create-only request it is the operation key
+	// (internal/api/opkey, scoped by its principal), so the same request
+	// retried can finish what it sealed without the store being read for a
+	// value. For a write that may be taken back it is one of its own
+	// (fleetsecrets.Store.Replace). Empty for every other write, which clears it.
 	// NEVER ANSWERED: no route, listing, log or audit carries it.
 	OpID string
 

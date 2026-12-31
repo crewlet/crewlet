@@ -80,9 +80,10 @@ type Access interface {
 	SetOut(ctx context.Context, q AccessQuery, t trips.Trip, state string) (trips.Way, error)
 
 	// CameBack has it see to what somebody came back from t with, and seals what
-	// that brings, as by. That nothing came of it is an [*seataccess.Refusal],
-	// which changed nothing here; any other error may have left something sealed.
-	CameBack(ctx context.Context, q AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error)
+	// that brings, as by, while the session that they set out in stands. That
+	// nothing came of it is an [*seataccess.Refusal], which changed nothing here;
+	// any other error may have left something sealed.
+	CameBack(ctx context.Context, q AccessQuery, t trips.Trip, query url.Values, by iam.Actor, session string) (connection.Landed, error)
 
 	// GrantRequest is one agent's stored request for a grant, or
 	// [seataccess.ErrNoRequest] where it lapsed or was settled.
