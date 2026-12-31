@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -278,8 +279,8 @@ func keyMissing(row iamdomain.PersonRow, held []iamdomain.CredentialRow) Finding
 	case password != "":
 		way = link
 	}
-	out.Detail = "This node can't check their " + what + ": this node's keyring doesn't " +
-		"have key " + words.And(keys) + ". Add the key back, or " + way + "."
+	out.Detail = "This node can't check their " + what + ": it doesn't have key " + words.And(keys) +
+		", and " + keyring.Shut + ". If the key is gone, " + way + "."
 	if password != "" {
 		out.Detail += " If they won't be back, revoke the password (DELETE " +
 			"/iam/credentials/" + password + "?person=" + row.ID + ")."

@@ -37,13 +37,9 @@ func TestABrowserIsToldOfUntilItsPersonSignsOutEverywhere(t *testing.T) {
 		b.API.ExternalURL = "https://crewlet.example.com"
 	})
 	e := newEngine(t, engine.Options{Bootstrap: boot, Company: parsedCompany(t, peopleDoc)})
-	cipher, err := boot.Secrets.Cipher()
-	if err != nil {
-		t.Fatalf("keyring: %v", err)
-	}
-	devices, store := e.PushDevices(), fleetsecrets.New(e.Backends().Fleet, cipher).Estate()
+	devices, store := e.PushDevices(), fleetsecrets.New(e.Backends().Fleet, peersCipher(t, boot, e.Backends().Fleet)).Estate()
 
-	if _, err = store.Get(t.Context(), pushdevice.SecretName); !errors.Is(err, secrets.ErrNotFound) {
+	if _, err := store.Get(t.Context(), pushdevice.SecretName); !errors.Is(err, secrets.ErrNotFound) {
 		t.Fatalf("a fresh company already holds %s (%v)", pushdevice.SecretName, err)
 	}
 	key, err := devices.ServerKey(t.Context())

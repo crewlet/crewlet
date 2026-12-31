@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 )
 
 // A REFUSED QUESTION ANSWERS IN THE AUTHORITY TABLE'S ENVELOPE.
@@ -92,8 +93,7 @@ func TestAQuestionOnARevisionThisNodeCannotOpenIsTheRoutesConflict(t *testing.T)
 	t.Parallel()
 	got := httptest.NewRecorder()
 	refusal := &stream.RevisionError{What: "config", Code: stream.CodeUnreadableFleetRevision,
-		Detail: "This node doesn't hold the key the fleet sealed this revision under. Add " +
-			"the key the fleet seals under to this node's secrets.keys and restart it."}
+		Detail: "This node doesn't hold the key the fleet sealed this revision under: " + keyring.Shut + "."}
 	writeQueryError(got, httptest.NewRequest(http.MethodGet, "/query/config", nil), "config",
 		fmt.Errorf("answering config: %w", refusal))
 	var body struct{ Error, Detail string }

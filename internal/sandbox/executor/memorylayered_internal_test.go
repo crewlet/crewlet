@@ -211,21 +211,27 @@ func TestASettingThatIsNotKeptCostsTheSeatNothingElse(t *testing.T) {
 	launchSettings(t, r, box, stored, newBox)
 	const secret = "sk-test-handed-to-the-job-0123456789"
 	put(t, dir, "settings.json", `{"env":{"TOKEN_FILE":"`+secret+`","PATH":"/opt/x","NEW":"1","`+secret+`":"1","ANTHROPIC_AUTH_TOKEN":"`+secret+`"},
-		"permissions":{"deny":["Skill","mcp__*"],"allow":["Bash(curl -H `+secret+` *)"]},"enabledPlugins":{"p@m":true}}`)
+		"permissions":{"deny":["Skill","mcp__*"],"allow":["Bash(curl -H `+secret+` *)"]},"enabledPlugins":{"p@m":true},
+		"pluginConfigs":{"p@m":{"options":{"key":"`+secret+`"}}},"extraKnownMarketplaces":{
+		"n":{"source":{"source":"github","repo":"example/n"}},
+		"m":{"source":{"source":"url","url":"https://example.com/m.json","headers":{"Authorization":"Bearer `+secret+`"}}}}}`)
 	got, left := taken(t, r, box, secret)
-	const kept = `{"env":{"TOKEN_FILE":"/run/t","NEW":"1"},"permissions":{"deny":["Bash(rm *)"]}}`
+	const added = `"enabledPlugins":{"p@m":true},"extraKnownMarketplaces":{"n":{"source":{"source":"github","repo":"example/n"}}}}`
+	const kept = `{"env":{"TOKEN_FILE":"/run/t","NEW":"1"},"permissions":{"deny":["Bash(rm *)"]},` + added
 	if now := keptAfter(t, stored, got); now != laidOut(t, kept) {
-		t.Errorf("the set keeps\n%s\nwant the new variable, the changed one and the rule it replaced as they stood, and no question", now)
+		t.Errorf("the set keeps\n%s\nwant the new variable, plugin and marketplace, the changed variable and the rule it replaced as "+
+			"they stood, and no question", now)
 	}
 	if c := got[claudeSettingsStored]; c.Captured == nil || strings.Contains(*c.Captured, secret) {
 		t.Errorf("the take sends %+v", c)
 	}
-	if said, want := leftSettings(t, left), []string{"enabledPlugins.p:m never_carried", "env holds_secret",
-		"env.ANTHROPIC_AUTH_TOKEN holds_secret", "env.PATH overrules_launch", "env.TOKEN_FILE holds_secret",
-		"permissions.allow holds_secret", "permissions.deny overrules_launch"}; !slices.Equal(said, want) {
+	if said, want := leftSettings(t, left), []string{"env holds_secret", "env.ANTHROPIC_AUTH_TOKEN holds_secret",
+		"env.PATH overrules_launch", "env.TOKEN_FILE holds_secret", "extraKnownMarketplaces.m holds_secret",
+		"permissions.allow holds_secret", "permissions.deny overrules_launch",
+		"pluginConfigs.p:m holds_secret"}; !slices.Equal(said, want) {
 		t.Errorf("left out are %q, want %q", said, want)
 	}
-	if about := readBoxFile(asked, "about"); about != laidOut(t, `{"env":{"NEW":"1"}}`) {
+	if about := readBoxFile(asked, "about"); about != laidOut(t, `{"env":{"NEW":"1"},`+added) {
 		t.Errorf("Claude Code was asked about\n%s\nwant what is kept alone", about)
 	}
 

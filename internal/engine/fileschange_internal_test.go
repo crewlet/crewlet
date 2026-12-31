@@ -156,7 +156,7 @@ func TestAChangeOfWhereTheFilesAreSaysWhatBecomesOfThem(t *testing.T) {
 	f := newFilesFleet(&boot, onBroker, in(ours, "FILES_KEY"), in("", "FILES_KEY"))
 	e := f.runs(t, "node-a")
 	e.objects.mover = f.moves(t, e)
-	e.backends.Queue = aBroker{most: 1000}
+	e.backends.Queue, e.backends.Keys = aBroker{most: 1000}, fleetKeysOn(t, f.records, &boot)
 	f.keeps(t, e, "a file")
 	check := func(name, patch, files string, warns ...string) {
 		t.Helper()
@@ -276,7 +276,7 @@ func TestABucketByTwoAddressesIsSaidToBeOne(t *testing.T) {
 		case tc.also:
 			record = coord.ObjectBackends{In: toldEntry(t, onBroker), Also: []coord.ObjectBackend{toldEntry(t, is)}}
 		}
-		e := &Engine{boot: &boot, backends: &Backends{Fleet: fleet}}
+		e := &Engine{boot: &boot, backends: &Backends{Fleet: fleet, Keys: fleetKeysOn(t, fleet, &boot)}}
 		if tc.unread {
 			e.backends.Fleet = noMarks{fleet}
 		}

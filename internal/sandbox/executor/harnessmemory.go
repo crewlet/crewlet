@@ -211,11 +211,6 @@ type memoryStore struct {
 	// the launch's, and is never the seat's ([memoryStore.shadowing]).
 	Reserved func(name string) bool
 
-	// Overruling, where set, is each skill of the seat's in files, by its directory, that
-	// would overrule every launch it is in ([launchOwn]), the harness taking settings from
-	// it too: left out whole ([executorkeep.LeftOverrules]).
-	Overruling func(files map[string]string, seats func(p string) bool, own launchOwn) []string
-
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -670,7 +665,6 @@ var harnessMemory = map[string]memoryStore{
 		SavedAsItWorks: true,
 		SkillName:      claudeSkillName,
 		Reserved:       claudeReserved,
-		Overruling:     claudeOverrulingSkills,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},
@@ -681,10 +675,11 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
 			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
-			"time, and other text files up to 1 MiB each. So are the MCP servers it adds and, where `~/workspace` is no " +
-			"checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not `plugins/`, " +
-			"a secret, whose file may go with it, what a program fetched there (`node_modules`), or a setting that would " +
-			"decide how a run is started: its model, sign-in, permission mode or own tools.",
+			"time, and other text files up to 1 MiB each. So are the MCP servers it adds, the plugins it installs for the " +
+			"user (a new box fetches them again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` " +
+			"and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not a secret, whose file may go with it, what a program " +
+			"fetched there (`node_modules`), or a setting that would decide how a run is started: its model, sign-in, " +
+			"permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +

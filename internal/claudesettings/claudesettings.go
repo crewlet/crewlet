@@ -209,6 +209,33 @@ func Members(raw json.RawMessage) map[string]json.RawMessage {
 	return object
 }
 
+// The setting by which a file adds marketplaces of plugins, as Claude Code writes it, and the other name
+// it reads it by in a file that holds none under the first (measured).
+const (
+	MarketplacesKey   = "extraKnownMarketplaces"
+	MarketplacesAlias = "additionalMarketplaces"
+)
+
+// Marketplaces is each marketplace of plugins that settings add, by its name.
+func Marketplaces(settings map[string]json.RawMessage) map[string]json.RawMessage {
+	added, ok := settings[MarketplacesKey]
+	if !ok {
+		added = settings[MarketplacesAlias]
+	}
+	return Members(added)
+}
+
+// MainAgent is the agent settings run the main thread as, "" for Claude Code's own, and whether they
+// say: a value that is no text has Claude Code drop the whole file. OF SEVERAL FILES THE LAST THAT SAYS
+// COUNTS, by an empty name too (each measured on 2.1.358).
+func MainAgent(settings map[string]json.RawMessage) (name string, says bool) {
+	var agent *string
+	if json.Unmarshal(settings["agent"], &agent) != nil || agent == nil {
+		return "", false
+	}
+	return *agent, true
+}
+
 // Text is a setting's value as the variable or the word it is.
 func Text(raw json.RawMessage) string {
 	var text string

@@ -14,6 +14,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -576,13 +577,9 @@ func aProvisionedTrackerLog(t *testing.T) (*stateLog, *jetstream.Queue, *jetstre
 	}
 	// A runner verifies every record against the keyring and refuses to
 	// start without one.
-	ring, err := recordKeyring(&boot)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &stateLog{
 		nodeID: "node-a", db: db,
-		ceilings: ceilings, run: t.Context(), ring: ring,
+		ceilings: ceilings, run: t.Context(), ring: fleetKeysOn(t, coordmem.NewFleet(), &boot).Signing(),
 	}
 	// The replicated estate first, as the runtime's start opens it before
 	// reading any checkpoint.

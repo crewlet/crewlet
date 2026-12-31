@@ -18,7 +18,7 @@ var (
 	ErrNotDue = errors.New("accessdomain: nothing in that hour is past its retention")
 
 	// ErrUnreadable reports a sealed command this node's keyring does not
-	// open: its key left the ring before the record aged out.
+	// open: it is under one of the fleet's keys that the node can't open.
 	ErrUnreadable = errors.New("accessdomain: a sealed value does not open under this node's keyring")
 
 	// ErrConflict reports a write that lost its compare-and-set every round.

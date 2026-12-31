@@ -1884,11 +1884,12 @@ var table = []rule{
 		},
 		remedy: "Each entry is a wake nobody has had; `crewlet feeds dead-letters` " +
 			"lists them by id, each with its record and why no node read it. Bring a " +
-			"node that can read the records up — the build they need, or the keyring: " +
-			"a key in `secrets.keys` on every node and a restart — and the first node " +
+			"node that can read the records up — the build they need, or the key: a node " +
+			"without it names in its warning `fleet_key_shut` what its `secrets.keys` " +
+			"needs — and the first node " +
 			"whose feed starts able to read an entry derives its wake, once, and drops " +
 			"the entry. A record no build reads needs a build that fixes it. An entry no " +
-			"node will ever read, such as one sealed under a key retired from every node, " +
+			"node will ever read, such as one under a key that the fleet lost, " +
 			"is given up with `crewlet feeds discard <id> -confirm <id>`, its wake lost for good " +
 			"(`crewlet.tracker.feed.dead_letter_discarded`). An entry nothing replays " +
 			"or discards expires after `stream.event_retention_hours` and its wake is " +
@@ -2280,7 +2281,7 @@ var table = []rule{
 		remedy: "The `harness_memory_still_waits` and `harness_memory_passed_over` lines name each seat and " +
 			"why. An upgrade left unfinished: finish it, since nothing is applied while a node reads " +
 			"records older than these. A key it is sealed under that no node holds, which this alarm " +
-			"names: put it back in `secrets.keys`, the same on every node. An executor log that refuses " +
+			"names: the nodes' warning `fleet_key_shut` says what their `secrets.keys` need. An executor log that refuses " +
 			"writes has an alarm of its own. What waits is applied within a quarter of an hour once it can " +
 			"be. Until then what its seat learns next waits behind it, except behind what is over a day old " +
 			"and no live node was found able to open for an hour: past the seat's or the company's bound a " +
@@ -3219,9 +3220,9 @@ var table = []rule{
 			"(`disk_full`), mounted read-only (`disk_read_only`) or failing to " +
 			"read or write (`disk_failed`) is the host's: make room on it, " +
 			"remount it read-write or replace it. A process at its limit of " +
-			"open files (`open_files_exhausted`) needs the limit raised. Nodes " +
-			"holding different keys (`fleet_keys_differ`) need the same " +
-			"`secrets.keys` on every node, and nodes running different builds " +
+			"open files (`open_files_exhausted`) needs the limit raised. A node " +
+			"without one of the fleet's keys (`fleet_keys_differ`) names in its warning " +
+			"`fleet_key_shut` what its `secrets.keys` needs, and nodes running different builds " +
 			"(`fleet_builds_differ`) need the upgrade finished. The run waits " +
 			"rather than ends, so the review of its finished job is not thrown " +
 			"away: the next attempt after the fix resumes it, and the alarm " +

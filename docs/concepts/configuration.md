@@ -231,7 +231,7 @@ The engine boots in this order:
 4. Hold the Tier A this process is about to run (the file with every run flag applied: `-roles`, `-api-host`, `-api-port` and the four logging flags) to Tier A's rules once more. A flag reaches every rule that reads what it moved (`-api-port` on a file with no `api:` block turns on an API that has to name `api.external_url`), so `crewlet run` asks before it binds or opens anything, and its refusal names the flags. Then every advisory Tier A raises is logged, one `config_advisory` line at `WARN` each, on that same document (see [what every start says](../reference/cli.md#every-start-says-what-its-tier-a-is-worth-knowing))
 5. Bind `api.host:api.port` (and `api.public.port` and `api.artifacts.port` on an `ingress` node that sets them) and log `api_bound`. A port somebody holds fails the boot here, before anything slow has run. Until step 13 the sockets answer as a starting node: `/health` `503` with `"phase": "recovering"` until step 11 and `200` with `"phase": "preparing"` from step 11 to step 13, `/ready` `503 starting` throughout, and every route the node will serve `503 starting` with a `Retry-After` (see [While a node is starting](../reference/api-endpoints.md#while-a-node-is-starting))
 6. Decide, once, what the Tier B file on the command line is for and what the engine starts on. The engine's start and the import in step 12 both take this one decision, so the engine never starts on a file the import then ignores.
-   - On a data node, read the revision its own store boots on (`is_active`) and the fleet's revision as the node last saw it (`is_fleets`); this opens and migrates the store and closes it again. The process **keeps the store's lock** until the engine opens the same file in step 8. Meanwhile a command that opens this node's store meets it as it meets a running node: `crewlet config activate`, `rekey` or `show`, `crewlet migrate` and the rest are refused, naming it; `crewlet config import` and the commands that reach the fleet's secret store (`crewlet secrets`, `crewlet llm`, the provisioners) go to its API instead, which answers `503 starting` until step 13, so run them again once the node serves.
+   - On a data node, read the revision its own store boots on (`is_active`) and the fleet's revision as the node last saw it (`is_fleets`); this opens and migrates the store and closes it again. The process **keeps the store's lock** until the engine opens the same file in step 8. Meanwhile a command that opens this node's store meets it as it meets a running node: `crewlet config activate` or `show`, `crewlet migrate` and the rest are refused, naming it; `crewlet config import` and the commands that reach the fleet's secret store (`crewlet secrets`, `crewlet llm`, the provisioners) go to its API instead, which answers `503 starting` until step 13, so run them again once the node serves.
    - A start with `-import-company` reads no store here and takes no lock until step 8, so a stored revision this build cannot run does not refuse the boot that replaces it.
    - The revision it boots on is the last one its engine applied, or a change an offline command made on it (see [Versioned Revisions](#versioned-revisions)): at the instant of the activation it applied, or at no instant for an offline change the fleet has not taken yet, which the first apply of the activation that publishes it stamps. A node that refused the fleet's revision starts on what its boot row names (the one it was serving, unless the write moving the row was still being retried when the node stopped, which leaves the one before), never on the one it refused.
    - A `-company` file beside it is either that revision byte for byte or one the store's company outranks, which is logged as `company_seed_ignored`. A node that boots on nothing but has seen the fleet run a company (it joined and refused that company's revision, or never finished applying it) starts with no company, and a `-company` file is ignored there the same way.
@@ -462,10 +462,10 @@ CREATE TABLE company_config (
                                                   -- through: pat:<id>, session:<lineage>,
                                                   -- a Tier A token's login; empty for a
                                                   -- write no credential made
-    source             TEXT    NOT NULL,          -- "api" | "file" | "rekey"
+    source             TEXT    NOT NULL,          -- "api" | "file"
     summary            TEXT    NOT NULL,          -- short human-readable change note
     payload            TEXT    NOT NULL,          -- the whole document, sealed under
-                                                  -- the keyring every node holds
+                                                  -- the fleet's own key
     is_active          INTEGER NOT NULL DEFAULT 0, -- this node BOOTS on it
     activated_at       INTEGER,                    -- an activation instant: see below
     is_fleets          INTEGER NOT NULL DEFAULT 0, -- the fleet's revision as this
@@ -514,11 +514,10 @@ Two instants stay apart. **`activated_at`**, on every row (the boot row's includ
 
 ### Offline commands make an offer
 
-`crewlet config import`, `activate` and `rekey` run while the engine is stopped do not open the coordination store (on an embedded broker it lives inside the running engine), so they cannot move the pointer. Each writes an **offer**: the revision this node boots on at its next start, built on the company this node knows (above). "Stopped" means not starting either: a start holds the store from the read it decides on (step 6 of the [Bootstrap Sequence](#bootstrap-sequence)), so the offer it publishes is the one it read, and a command run while it starts is refused or sent to its API as beside the running engine.
+`crewlet config import` and `activate` run while the engine is stopped do not open the coordination store (on an embedded broker it lives inside the running engine), so they cannot move the pointer. Each writes an **offer**: the revision this node boots on at its next start, built on the company this node knows (above). "Stopped" means not starting either: a start holds the store from the read it decides on (step 6 of the [Bootstrap Sequence](#bootstrap-sequence)), so the offer it publishes is the one it read, and a command run while it starts is refused or sent to its API as beside the running engine.
 
 - `import` writes the file as a new revision built on that company, with a redacted file's masks restored from it. A file equal to it imports nothing.
 - `activate <id>` makes a stored revision the offer, holding it to the runnable rules first: a revision this build cannot run is refused with nothing written. Activating the fleet's own revision is the offline [rotation](#rotation) gesture: it is published over itself, as a new epoch.
-- `rekey` re-seals the revision this node boots on (which, on a node that refused the fleet's revision, is not the fleet's) and offers the copy over that revision, or, where it is itself an offer, over the revision that offer was built on. On a node that refused the fleet's revision the copy is therefore withheld, as below, and the fleet's own document is re-sealed through a running node with `POST /config/reload`.
 
 The next start publishes the offer by a compare-and-set against its base: only while the pointer still names the revision it was built on, expecting the very activation of it the start read (so it lands at exactly that instant or not at all), at an instant later than the pointer's, so it always mints a new epoch. Where the company this node knew was itself an offer an earlier start published and could not confirm (it crashed between publish and record), whether the fleet took it is unknown offline: the new offer is built on both it and the revision under it, and is published over whichever the pointer names. Where the pointer is gone, it is published create-only if its base is the fleet's revision this node last saw, or if this node saw none; built on no company, it is published only while the fleet has none.
 
@@ -738,7 +737,7 @@ With `company_writers` set, every write that **changes** the document refuses an
 |---|---|
 | `PUT` and `PATCH /config`, every per-entity `PUT /config/{kind}/{id}`, `POST /config/revisions/{id}/revert`, and the `?dry_run=true` check of each — a check answers what the write would, and the write would be refused | `POST /config/reload`, which re-publishes the fleet's document's own bytes |
 | A `/setup` connect that writes a pointer, a disconnect — each refused **before** anything is sealed, queued or created at the vendor | A `/setup` submission that only rotates a value the document already names, and the provisioning pass and its check |
-| An offline `crewlet config import`, an offline `crewlet config activate` of any revision but the company's own, and `crewlet run -import-company`; a `-company` bootstrap seed is not read at all — neither imported nor run, so a stray `./company.yaml` neither becomes the company nor fails the boot — and a `company_seed_ignored` warning names it | `/secrets`, `crewlet secrets` and `crewlet config rekey`, and `crewlet config activate` of the company's own revision (the one `crewlet config show` prints), the offline re-publish a rotated credential needs |
+| An offline `crewlet config import`, an offline `crewlet config activate` of any revision but the company's own, and `crewlet run -import-company`; a `-company` bootstrap seed is not read at all — neither imported nor run, so a stray `./company.yaml` neither becomes the company nor fails the boot — and a `company_seed_ignored` warning names it | `/secrets` and `crewlet secrets`, and `crewlet config activate` of the company's own revision (the one `crewlet config show` prints), the offline re-publish a rotated credential needs |
 
 **Why the secret store and a rotation stay open.** A leaked credential must be replaced now, by whoever holds the new one, and the managing system cannot know it is needed. Writing the new value and re-publishing the unchanged document (`PUT /secrets/{name}` then `POST /config/reload`, or one rotation through Company › Integrations) changes nothing the managing system renders, so it is the break-glass a person keeps. If the managing system also syncs the secret store, it overwrites a rotated name it owns at its next sync; fix the value at its source too.
 
@@ -766,7 +765,7 @@ A repository's mirror and import credentials in `code.repos` (`mirror_from.crede
 
 ### Encrypted at rest, and authenticated
 
-Crewlet encrypts the **entire** `company_config` payload as one opaque blob (AES-256-GCM) under the keyring before it reaches the DB:
+Crewlet encrypts the **entire** `company_config` payload as one opaque blob (AES-256-GCM) before it reaches the DB, under [the fleet's own key](secret-store.md#the-files-keys-and-the-fleets-own), which the keyring in the node's file opens:
 
 ```yaml
 # crewlet.yaml (Tier A) — the keyring is the sole root of trust
@@ -783,7 +782,7 @@ The document is stored as `{"__encrypted__": "enc:v1:<key_id>:<base64>"}`: nothi
 
 - **Encrypt on write.** Every write path (`PUT /config`, per-entity `PUT`, `crewlet config import`, `crewlet run -company` / `-import-company`) encrypts the whole document before it reaches the DB.
 - **Decrypt at the read boundary.** The engine, the API, migrations and the CLI each decrypt the blob (`secrets.Open`, then `config.DecodeCompany`) before use, so the Tier A key is required for **every** config read. `${VAR}` references *inside* the config stay verbatim in the blob and resolve from the environment at construction.
-- **Fail closed.** A revision sealed under a key this node's keyring does not hold is refused rather than run as an opaque blob, and so is one sealed in a form this build does not read, most likely by a newer build. No write replaces either: each is somebody's document that the key, or the build that sealed it, recovers whole.
+- **Fail closed.** A revision under one of the fleet's keys that this node can't open is refused rather than run as an opaque blob, and so is one sealed in a form this build does not read, most likely by a newer build. No write replaces either: each is somebody's document that the key, or the build that sealed it, recovers whole.
 - **Authenticated, not only hidden.** The document a node fetches from its peers comes through the coordination store, which anything reaching the broker can write, so the seal also proves a node of this fleet wrote it. A revision stored **unsealed** is never applied, kept, shown, edited or reverted to. The error says an admin sends the whole document again, from their own copy, with `PUT /config` or `crewlet config import`, and either stores it sealed. Neither reads anything from the unsealed revision; they only replace it (see [A whole document replaces an unsealed revision](../reference/api-endpoints.md#a-whole-document-replaces-an-unsealed-revision)). See [Control Plane § The design](control-plane.md#the-design).
 - **One key, not N env vars.** The engine needs only the Tier A key in its environment, not a per-secret env var for every LLM key, MCP token and webhook secret.
 
@@ -793,27 +792,10 @@ Because the key gates every read, keep it as available as the database itself: t
 
 ### Rotation
 
-**Rotating one secret** (e.g. a leaked LLM key) needs no host access: `PUT /config` (or a per-entity write) with the new value re-encrypts the whole document under the active key as a new revision.
+**Rotating one secret** (e.g. a leaked LLM key) needs no host access: `PUT /config` (or a per-entity write) with the new value re-encrypts the whole document under the fleet's key in use as a new revision.
 
-**Rotating the master key** uses the keyring's multi-key support, with no downtime. [The rotation runbook](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) is the whole procedure; in outline:
+**Changing the key in the file** touches no revision, since the fleet's own keys are all that it seals: [Changing the key in the file](secret-store.md#changing-the-key-in-the-file).
 
-```bash
-crewlet secrets keygen -key-id 2026-07      # mint the new key
-# 1. add it to secrets.keys on every node, leaving active_key_id alone; restart
-# 2. set active_key_id: 2026-07 on every node; restart again
-crewlet secrets rekey                         # 3. the secret store and every person's sealed values, through the running node
-curl -X POST "$CREWLET_URL/config/reload" \
-  -H "Authorization: Bearer $CREWLET_API_TOKEN"   #    and the company document
-# 4. drop the old key only once the runbook's conditions hold
-```
-
-**Both re-seals are required.** The company document, the secret store (the engine's own blind-index key included, once anybody has been added) and every person's name, address, password and second factor in the identity estate are all sealed under this keyring, so a key dropped while any is still under it leaves that thing unreadable, and a password under it [can't be checked](identity-and-access.md#what-is-in-the-clear-and-what-is-not).
-
-- A reload stores the fleet's document again under the node's active key and activates it.
-- On a stopped node, `crewlet config rekey` re-seals the revision that node boots on, and its next start publishes the re-sealed copy only while the fleet still runs the revision it was built on ([offline commands make an offer](#offline-commands-make-an-offer)); `crewlet config rekey -dry-run` reports whether it would re-encrypt without writing. The envelope carries the id of the key that sealed it, so either way the document is decrypted under whichever key sealed it and re-encrypted under the active key.
-- `crewlet secrets rekey` moves every person's sealed values only through a running node, whose engine holds the identity estate. With the node's engine stopped, it reaches the fleet's store itself and re-seals that store's rows (the engine's own keys among them), and says to run it again through a running node for the rest.
-
-On a single node, steps 1 and 2 can be one restart. On a fleet they cannot: a node that flips first signs records, cookies and requests under a key its peers do not hold yet, and presents a broker credential its peers do not hold either, so a leaf restarted onto a flipped keyring before any member links nowhere and fails its boot naming the key. The broker needs no step of its own beyond that order: every node accepts every key of its keyring. An operator key `crewlet fleet broker credential` wrote keeps working until its key is dropped; write it again after step 4.
 ### Reads and export
 
 Every configuration read **redacts** credentials: `GET /config` (JSON and `?format=yaml`), `GET /config/revisions/{id}`, the revision diff, the entity reads (`GET /config/roles/{handle}`, `/config/units/{id}`, `/config/llm-providers/{key}`, `/config/mcp-servers/{name}`), the dashboard's `config` and `config_entities` queries, `crewlet config show` and `crewlet config diff`. The read opens the whole document and replaces every credential value with the literal `"__redacted__"`. The `/org` view, read by everybody signed in, needs no masking: it is an explicit projection of the charter and organization tree with no credential field (see [API endpoints](../reference/api-endpoints.md#get-org)). A revision sealed under a key the node does not hold is refused, not served.

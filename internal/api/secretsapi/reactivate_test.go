@@ -84,7 +84,7 @@ func (c *company) summaries() []string {
 func over(t *testing.T, c *company) http.Handler {
 	t.Helper()
 	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock }, Config: c,
 	}, iam.AllGrants...)
 }
@@ -349,7 +349,7 @@ func TestAReactivationAsksConfigWriteBeforeAnythingChanges(t *testing.T) {
 	t.Parallel()
 	c := &company{reads: map[string][]string{"ANTHROPIC_API_KEY": {"providers.llm.default.auth.api_key"}}}
 	fleet := coordmem.NewFleet()
-	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock }, Config: c,
 		Guard: func(r *http.Request, p authz.Policy) authz.Decision {
 			if p.Action == authz.ActionConfigWrite {
@@ -358,7 +358,7 @@ func TestAReactivationAsksConfigWriteBeforeAnythingChanges(t *testing.T) {
 			return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
 		}}
 	h := mounted(t, opts, iam.AllGrants...)
-	seeded := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+	seeded := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock }}, iam.AllGrants...)
 	if code, body := call(t, seeded, http.MethodPut, "/secrets/ANTHROPIC_API_KEY", "sk-old"); code != http.StatusOK {
 		t.Fatalf("seed = %d %s", code, body)
@@ -399,7 +399,7 @@ func TestWhatTheWholeFleetReadsIsSaidAndReactivatesNothing(t *testing.T) {
 	t.Parallel()
 	const secretKey, model = "store.objects.s3.secret_access_key", "providers.llm.default.auth.api_key"
 	c, unread, mayWrite := &company{reads: map[string][]string{"BOTH": {model}}}, error(nil), false
-	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		Now: func() time.Time { return clock }, Config: c,
 		FleetReads: func(context.Context) ([]config.Reference, error) {
 			return []config.Reference{{Path: secretKey, Name: "FILES_KEY"}, {Path: secretKey, Name: "BOTH"}}, unread
