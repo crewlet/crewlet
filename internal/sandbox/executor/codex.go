@@ -965,7 +965,7 @@ func (Codex) artifactFiles(p Paths) []string {
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
-		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
+		p.CodexServerLog(), p.CodexGuardConfig(), p.codexAskedConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never

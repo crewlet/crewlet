@@ -22,6 +22,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"boxTag":                 Paths.boxTag,
 	"claudeFaultsHome":       Paths.claudeFaultsHome,
 	"claudeMemorySeen":       Paths.claudeMemorySeen,
+	"codexAskedConfig":       Paths.codexAskedConfig,
 	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
 	"codexRememberedControl": Paths.codexRememberedControl,
 	"codexRememberIDs":       Paths.codexRememberIDs,

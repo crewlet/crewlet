@@ -17,8 +17,9 @@ import (
 // subagents, command rules and files of any other name a run writes there are in the seat's next
 // one, and Codex finds each by where it lies (measured, 0.180.0). WHAT IS NOT THE SEAT'S is what
 // Codex keeps there for itself, by its program's own names (testdata/codex/0.180.0/folder/home.json):
-// sign-ins, databases, sessions, caches and logs. So are its skills of `~/.agents/skills`, where
-// an installer keeps one for several harnesses, and what it reads where a run starts.
+// sign-ins, databases, sessions, caches and logs. The seat's too are the settings its runs make in
+// config.toml (codexkeptsettings.go), its skills of `~/.agents/skills`, where an installer keeps one for
+// several harnesses, and what it reads where a run starts.
 
 // codexFolder is where the set keeps Codex's folder, and where every box has it ([Paths.CodexHome]).
 const codexFolder = ".codex"
@@ -52,9 +53,10 @@ var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConf
 			"tui-thread-reference-capabilities", "version.json", "worktrees",
 			// What its configuration has it fetch.
 			"plugins",
-			// How a run is started, and where its commands run: one Codex can't read ends every
-			// start. The run's script holds the first (homehold.go).
-			"config.toml", "config.toml" + heldShared + "*", "environments.toml",
+			// Where a run's commands run: one Codex can't read ends every start.
+			"environments.toml",
+			// What a run's hold of its settings keeps beside them (homehold.go).
+			"config.toml" + heldShared + "*",
 			"**/__pycache__", "skills" + heldShared + "*",
 			// A settings text kept beside its file is for whoever looks at it, and nothing Codex wrote.
 			"**/*" + heldAside + "*",
@@ -97,15 +99,6 @@ var codexMemoryScopes = func() []memoryScope {
 	}
 	return append(scopes, codexFolderScope)
 }()
-
-// codexStartInstructions reports whether files, a seat's stored set, hold instructions Codex reads
-// in the directory a run starts in.
-func codexStartInstructions(files []sandbox.HarnessMemoryFile) bool {
-	return slices.ContainsFunc(files, func(f sandbox.HarnessMemoryFile) bool {
-		dir, name := path.Split(f.Path)
-		return path.Clean(dir) == sandbox.WorkspaceSubdir && slices.Contains(codexInstructions, name)
-	})
-}
 
 // codexSkillName is the name Codex lists a skill by (read, skills/src/parser.rs at rust-v0.180.0):
 // its header's `name`, each run of white space one space, the directory's where that is empty.

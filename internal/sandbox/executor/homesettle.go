@@ -43,6 +43,21 @@ func (p Paths) museSettings() homeSettings {
 // putBack is the shell putting the file back once its run has stopped ([putBackHome]).
 func (s homeSettings) putBack() string { return putBackHome(s.live, s.held, s.box, s.settle()) }
 
+// stillHeld reports whether a run's own stands in the file's place, this box's run or, where their homes
+// lead to one file, another's: a hold's copy of the home's, or its mark of none, stays until it is given back.
+func (s homeSettings) stillHeld(ctx context.Context, box sandbox.Sandbox) (bool, error) {
+	held := shellword.Quote(s.held)
+	res, err := box.Exec(ctx, homeTarget(shellword.Quote(s.live), "hct")+`; if [ -e `+held+` ] || [ -e `+held+heldNone+
+		` ] || { [ -n "$hct" ] && `+sharedStands(`"$hct"`)+`; }; then echo held; fi`, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = heldFailure(res)
+	}
+	if err != nil {
+		return false, fmt.Errorf("executor: asking the box whether %s is its home's own: %w", s.live, err)
+	}
+	return strings.TrimSpace(res.Stdout) != "", nil
+}
+
 // The records a settings file's hold keeps beside the copy given back, "$k" or a run's own. EACH MAY
 // HOLD A RUN'S BRIDGE TOKEN, so all are their owner's alone and go with the copy.
 const (
