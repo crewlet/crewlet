@@ -678,6 +678,9 @@ func (f *SoloFleet) Nodes() []Node {
 // (Fleet).
 func (f *SoloFleet) Token(_ testing.TB, person string) string { return f.creds.Token(person) }
 
+// Credentials are the fleet's people, for a case that has one of them go.
+func (f *SoloFleet) Credentials() *Credentials { return f.creds }
+
 // Runs is the fleet's executors' rows (Fleet).
 func (f *SoloFleet) Runs() *FixtureRuns { return f.runs }
 

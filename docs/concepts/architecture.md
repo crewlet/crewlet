@@ -266,7 +266,7 @@ lease goes. That child's credentials *are* the seat's identity, and two children
 decision.** The backend *classifies* and never retries. The one thing it holds is a spent plan: a harness that reported its
 vendor's rate limit (in its structured status or the vendor's words) is
 `rate_limit`, and the entry sits out on this node until the reset the
-vendor named (never more than an hour away), or, where none was named, for 1, 2, 5, then 15 minutes, stepping up with each probe the limit
+vendor named, however far away, or, where none was named, for 1, 2, 5, then 15 minutes, stepping up with each probe the limit
 refuses. The sit-out is node-local, not shared with the fleet: an
 entry holds one login, every other node learns the same from its own
 calls once per window, and a coordination read before every model call

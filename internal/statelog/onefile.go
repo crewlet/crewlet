@@ -38,9 +38,9 @@ func OnOneFile(file Opened, ask func(same func() error) error) error {
 	return err
 }
 
-// wholeOnOneFile is [OnOneFile] for an ask of several transactions, judged once it is over. It
+// WholeOnOneFile is [OnOneFile] for an ask of several transactions, judged once it is over. It
 // may be asked again though it ended on one file, so it must change nothing.
-func wholeOnOneFile(file Opened, ask func() error) error {
+func WholeOnOneFile(file Opened, ask func() error) error {
 	return OnOneFile(file, func(same func() error) error {
 		err := ask()
 		return cmp.Or(same(), err)

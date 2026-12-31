@@ -168,7 +168,7 @@ func TestAListingOfSomeKeysLearnsTheBucketsNewestMessage(t *testing.T) {
 		{[]string{a, b}, []string{a, b}, newest},
 		{[]string{jetstream.AllKeys}, []string{a, b, encodeKey("c")}, ""},
 	} {
-		names, index, err := indexUnder(t.Context(), f.js, f.budgets, tc.keys, "the budgets")
+		names, index, err := indexUnder(t.Context(), f.js, f.budgets, tc.keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,8 +236,8 @@ func TestAPassThatDidNotComeToItsEndIsMadeAgain(t *testing.T) {
 	}{
 		{"none lost", 0, nil, 1, 0},
 		{"one lost", 1, jsapi.ErrPassLost, 2, 0},
-		{"all but the last lost", passesMost - 1, jsapi.ErrPassLost, passesMost, 0},
-		{"every one lost", 1 << 30, jsapi.ErrPassLost, passesMost, 4},
+		{"all but the last lost", jsapi.PassesMost - 1, jsapi.ErrPassLost, jsapi.PassesMost, 0},
+		{"every one lost", 1 << 30, jsapi.ErrPassLost, jsapi.PassesMost, 4},
 		{"another copy's", 1 << 30, jsapi.ErrOtherCopy, 1, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -315,8 +315,8 @@ func TestAListingWhosePassesAreLostReadsEveryKeyByItself(t *testing.T) {
 		why    error
 		passes int32
 	}{
-		"lost":                          {jsapi.ErrPassLost, passesMost},
-		"lost to a server led before":   {fmt.Errorf("%w: %w", jsapi.ErrPassLost, jsapi.ErrLedBefore), passesMost},
+		"lost":                          {jsapi.ErrPassLost, jsapi.PassesMost},
+		"lost to a server led before":   {fmt.Errorf("%w: %w", jsapi.ErrPassLost, jsapi.ErrLedBefore), jsapi.PassesMost},
 		"the server makes no such pass": {jsapi.ErrOtherCopy, 1},
 	} {
 		t.Run(name, func(t *testing.T) {

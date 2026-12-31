@@ -341,7 +341,7 @@ func flatSettings(t *testing.T, v any) map[string]string {
 func codexServerFlags(t *testing.T, req sandbox.RunRequest, paths Paths) []string {
 	t.Helper()
 	for line := range strings.Lines(codexScript(req, Session{ID: "s"}, paths, codexRunTimes())) {
-		if _, flags, ok := strings.Cut(line, "codex app-server --listen "); ok {
+		if flags, ok := strings.CutPrefix(line, "set -- "); ok && strings.Contains(flags, `${mt:+-c "$mt"}`) {
 			flags = strings.Replace(flags, `${mt:+-c "$mt"}`, "-c "+codexMemoryToolOff, 1)
 			return strings.Fields(flags)
 		}

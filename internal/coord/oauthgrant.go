@@ -355,6 +355,11 @@ type OAuthSignIn struct {
 	ByKind     iam.ActorKind `json:"by_kind"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
+	// Credential is the one that it was started through, by name, and which it
+	// ends with: OperatorID's, but for Ask Crewlet's, whose grant ends as the
+	// request does (auth.BegunThrough).
+	Credential string `json:"credential"`
+
 	// Version is the store's version of the record as it was read. Not on
 	// the wire.
 	Version uint64 `json:"-"`
@@ -377,6 +382,10 @@ func (s OAuthSignIn) Validate(f GrantFamily) error {
 		return errors.New("coord: an OAuth sign-in in progress needs what its callback finishes it with")
 	case s.By == "" || !s.ByKind.Valid():
 		return errors.New("coord: an OAuth sign-in needs who started it")
+	case s.Credential == "":
+		return errors.New("coord: an OAuth sign-in needs the credential it was started through, which it ends with")
+	case !plainWithin(s.Credential, MaxActorBytes):
+		return fmt.Errorf("coord: an OAuth sign-in names a credential past %d plain bytes", MaxActorBytes)
 	case len(s.Detail) > MaxGrantWords:
 		return fmt.Errorf("coord: an OAuth sign-in's detail is over %d bytes", MaxGrantWords)
 	case !plainWithin(s.Name, MaxGrantNameBytes):

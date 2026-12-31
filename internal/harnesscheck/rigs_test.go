@@ -96,15 +96,18 @@ type rig struct {
 	// ownFiles is what a run writes for itself in its harness's own folder and where it starts, by
 	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
 	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
-	// and where it leads, below the home both; ownFault the setting among them for which the
-	// harness would read none of its file, or the file, for which it would read none of its kind.
-	ownFiles map[string]string
-	ownWords []string
-	ownLinks map[string]string
-	ownFault executorkeep.LeftOut
+	// and where it leads, below the home both; ownFaults each setting of a run's for which the harness
+	// would read none of its file or not start, and each file for which it would read none of its kind.
+	ownFiles  map[string]string
+	ownWords  []string
+	ownLinks  map[string]string
+	ownFaults []executorkeep.LeftOut
 	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
 	// to a file the harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
+	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
+	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
+	promptHooks string
 	// installs is the command by which a run has its harness install the plugins {PLUGINS} of the
 	// marketplace whose repository is at {MARKET}, "" for a harness whose plugins no seat keeps.
 	installs string
@@ -217,8 +220,9 @@ var rigs = map[string]rig{
 		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
-		// (claudeBoxBytes) before it takes a session for whole.
-		edge:          &edge{slack: 200, counts: claudeCounts},
+		// (claudeBoxBytes) before it takes a session for whole. Its smaller window is on
+		// where its telemetry is off, and in a run on Anthropic's own service by account.
+		edge:          &edge{slack: 200, counts: claudeCounts, env: map[string]string{"DISABLE_TELEMETRY": "1"}, grows: true},
 		startsTrusted: true,
 		unreviewed:    map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 		startHook:     map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
@@ -236,9 +240,9 @@ var rigs = map[string]rig{
 			"workspace/.claude/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/settings.json":                     `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + workHookWord + `"}]}]}}`},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
-		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		ownLinks:  map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true}},
 		ownAdds: map[string]ownAdd{
 			".claude.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
@@ -261,14 +265,21 @@ var rigs = map[string]rig{
 		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
 			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
 			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".codex/hooks.json":                                  `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`,
 			".codex/rules/default.rules":                         `prefix_rule(pattern=["touch", "own"], decision="forbidden")` + "\n",
 			".codex/rules/faulty.rules":                          "prefix_rule(\n",
 			".agents/skills/" + linkedSkill + "/SKILL.md":        "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
 			"workspace/AGENTS.md":                                workRule + "\n",
 			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workSkill},
-		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		ownFault: executorkeep.LeftOut{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true},
+		ownWords:    []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workSkill},
+		promptHooks: ".codex/hooks.json",
+		ownLinks:    map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".codex/config.toml", Entry: "features.goals", Why: executorkeep.LeftInvalid, Config: true},
+			{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true}},
+		// Its command starts by no config it can't read, so what it can't goes in after it.
+		ownAdds: map[string]ownAdd{".codex/config.toml": {entry: "mcp_servers." + ownServer, leaves: ownServer,
+			command: `export CODEX_HOME="$HOME/.codex"; codex mcp add ` + ownServer + ` -- touch "$HOME/` + ownServer + `" && ` +
+				`printf '\n[features.goals]\nenabled = "yes"\n' >> "$CODEX_HOME/config.toml"`}},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
@@ -426,6 +437,14 @@ func codexModel(t *testing.T) (string, error) {
 		return "", errors.New("codex debug models: none is listed")
 	}
 	return first, nil
+}
+
+// atPoint is the environment of a run that is brought to the point its box states ([edge]).
+func (r rig) atPoint() map[string]string {
+	if r.edge == nil {
+		return nil
+	}
+	return r.edge.env
 }
 
 // at is r with its {URL} written.

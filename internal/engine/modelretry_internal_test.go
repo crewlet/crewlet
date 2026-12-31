@@ -37,7 +37,7 @@ func retryNode(t *testing.T, fleet coord.Fleet) (*Engine, *Company) {
 // spend sits c's plan entry out on a report made at `at`.
 func spend(t *testing.T, c *Company, at time.Time) {
 	t.Helper()
-	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Answer: limitReport(at), At: at}) {
+	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Error: limitReport(at), Failed: true, At: at}) {
 		t.Fatal("the premise: the entry sits out")
 	}
 }
@@ -50,7 +50,9 @@ func limitReport(at time.Time) string {
 	return "Usage limit reached · resets " + at.UTC().Add(3*time.Hour).Format("3pm") + " (UTC)"
 }
 
-var person = iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman, OperatorID: "session-1"}
+// person acts through a token of a node's file: the engines here have no rows to say
+// whether a session stands.
+var person = iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman, OperatorID: iam.TokenLoginPrefix + "jane"}
 
 // A RETRY CLEARS EVERY NODE'S SIT-OUT, FOR THE REPORTS BEFORE IT AND NONE AFTER.
 // A clear through one node reaches every node's own memory of the limit; a

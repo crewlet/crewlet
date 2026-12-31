@@ -17,6 +17,7 @@
   - `internal/config.TestADelegatedLimitIsTheDocumentsWithinItsRange`
   - `internal/agent/builtin.TestARequestOnASensitiveItemReachesPeople`
   - `internal/agent/builtin.TestAVerdictActsOnlyOnTheRequestItWasShown`
+  - `internal/agent/builtin.TestADelegatesCodeSaysNothingOfTheCall`
   - `internal/agent/builtin.TestAVerdictActsOnlyOnceRecorded`
   - `internal/agent/builtin.TestWordsInsideARequestChangeNoEnforcedOutcome`
   - `internal/agent/builtin.TestAnApprovalAtTheDecisionRunsOnlyTheExactCall`
@@ -75,8 +76,11 @@ A request of a delegated kind goes to its delegates first, as a
 call's sealed arguments, never the stream) and fences the requester's words
 as data. It is put to nobody's Inbox until escalated. A delegate answers with
 `review_delegated` (`allow`, `escalate` or `deny`, a confidence, its reason
-and findings, and the request's digest, which binds the verdict to the exact
-request shown). The engine then decides, not the model:
+and findings, and the code its brief gives, which binds the verdict to the exact
+request shown). The code is random and the arguments sealed under a held call
+never change, so it binds as a digest of them would, and it tells whoever reads
+the delegate's turn nothing of them. Only an escalate goes without it: people
+read the request whole. The engine then decides, not the model:
 
 - **Low confidence escalates**, and so does a panel's disagreement; a panel
   allows only when both delegates allow.
@@ -121,7 +125,8 @@ request shown). The engine then decides, not the model:
 What people keep: escalations with the delegates' answers first, a digest of
 what was decided for them each day, one decision in `sample_one_in`
 (default 10) shown for a spot-check after the fact, and every verdict in the
-SSH audit and `GET /delegated-decisions`.
+SSH audit and `GET /delegated-decisions`, which shows one on a command in words
+to whoever may read that audit (ADR-0107).
 
 **Approve once at the decision.** `ask_to_operate` puts one exact operate
 command to a person as an engine-composed decision whose ask carries the act

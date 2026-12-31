@@ -55,11 +55,10 @@ const (
 )
 
 // look asks box whether the directory is somebody else's: whether it holds one
-// of the names the harness reads, more among them, or is a repository. given
-// says it is whatever box answers: the launch lays the seat's own instructions
-// there after this, or the harness's names could not be read. The answer is
+// of the names the harness reads, more among them, or is a repository. unread
+// says those names could not be read, so it is taken for one. The answer is
 // kept for the script, the names after it.
-func (s startRules) look(ctx context.Context, box sandbox.Sandbox, more []string, given bool) (bool, error) {
+func (s startRules) look(ctx context.Context, box sandbox.Sandbox, more []string, unread bool) (bool, error) {
 	names := []string{".git"}
 	for _, n := range append(append([]string{}, s.reads...), more...) {
 		if n != "" && !strings.ContainsAny(n, "\n\x00") {
@@ -74,7 +73,7 @@ func (s startRules) look(ctx context.Context, box sandbox.Sandbox, more []string
 	if err != nil {
 		return false, fmt.Errorf("executor: asking the box whether %s has instructions of its own: %w", s.dir, err)
 	}
-	taken, answer := given || strings.TrimSpace(res.Stdout) == startRulesTaken, startRulesFree
+	taken, answer := unread || strings.TrimSpace(res.Stdout) == startRulesTaken, startRulesFree
 	if taken {
 		answer = startRulesTaken
 	}

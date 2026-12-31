@@ -218,6 +218,7 @@ function RuleFields({
         />
         <SampleField
           value={draft.sample}
+          commands={draft.kinds.includes("ssh_operate")}
           range={sample}
           error={errorOf("sample")}
           disabled={busy}
@@ -336,12 +337,15 @@ function presetOf(value: string, range: SampleRange | undefined): string {
  */
 function SampleField({
   value,
+  commands,
   range,
   error,
   disabled,
   onChange,
 }: {
   value: string;
+  /** The rule decides commands for servers. */
+  commands: boolean;
   range: SampleRange | undefined;
   error: string | undefined;
   disabled: boolean;
@@ -362,7 +366,7 @@ function SampleField({
       label="Spot-checks"
       helper={
         rate !== undefined && Number.isInteger(rate) && rate > 0
-          ? sampleWords(rate)
+          ? sampleWords(rate, commands)
           : "How often these people review a decision afterwards."
       }
       error={error}

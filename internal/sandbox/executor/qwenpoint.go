@@ -43,7 +43,7 @@ var qwenPointQuestion string
 // BoxBytes; a mark where it states none this build can use, and an error where
 // the box could not be asked.
 func (QwenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
 	return qwenPointWithin(ctx, box, ask, qwenPointWait)
 }

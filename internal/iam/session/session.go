@@ -59,7 +59,7 @@
 // that signed it, a verifier looks that tag up, and a tag it does not hold is
 // refused rather than retried against the active key. That is what lets the
 // fleet take a new key into use while people are signed in: what an older one
-// signed goes on for as long as the fleet has that one.
+// signed goes on until everybody is signed out, which ends it ([Options.Known]).
 package session
 
 import (
@@ -340,9 +340,14 @@ var ErrNoKeyring = errors.New("session: no fleet keyring")
 
 // Options configure [New].
 type Options struct {
-	// Material is the fleet's keys. A ring that cannot sign for the fleet is
-	// REFUSED — see the package doc.
+	// Material is the fleet's keys whose bearers count. A ring that cannot sign for
+	// the fleet is REFUSED — see the package doc.
 	Material runtoken.Source
+
+	// Known is every key that this node has, those too that count no more since
+	// everybody was signed out: what one of these signed is a session that is over
+	// ([RowEnded]) and no forgery. Nil is none but Material's.
+	Known runtoken.Source
 
 	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
 	// bearer carries was written on another node, so it is stamped at the
@@ -366,6 +371,7 @@ type Options struct {
 // which is the same sentence as "there is no validation cache".
 type Signer struct {
 	keys   *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
+	known  *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
 	clock  fleettime.Clock
 	limits func() Limits
 }
@@ -382,12 +388,21 @@ func New(opts Options) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.Known == nil {
+		opts.Known = opts.Material
+	}
+	known, err := keyring.Derive(opts.Known, func(ring runtoken.Material) (runtoken.DomainKeys, error) {
+		return runtoken.KeysIn(SigningDomain, ring), nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	if opts.Clock.IsZero() {
 		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
 	}
 	// Every deadline a bearer carries is a session's end: its clock is held to
 	// the identity windows' measure (ADR-0203).
-	s := &Signer{keys: keys, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr), limits: opts.Limits}
+	s := &Signer{keys: keys, known: known, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr), limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()

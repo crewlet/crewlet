@@ -32,10 +32,13 @@ type pendingEntry struct {
 // commit counts p, the transcript's next entry, and keeps it on the page where
 // the page holds it, answering errTranscriptPage, the cut said, once the page
 // is full. THE FIRST ENTRY OF A PAGE IS ALWAYS KEPT: one entry is bounded on its
-// own, and a page that could not hold it would be a page no read gets past.
+// own, and a page that could not hold it would be a page no read gets past. A
+// call goes onto it as a record keeps one ([transcriptBuilder.recorded]), here
+// where every harness's reader has named its tool.
 func (b *transcriptBuilder) commit(p pendingEntry) error {
 	ordinal := b.seen
 	b.seen++
+	p = b.recorded(p)
 	switch {
 	case ordinal < b.from:
 		return nil
@@ -87,8 +90,11 @@ func (b *transcriptBuilder) shapes(kind EntryKind, ordinal int) bool {
 // every one ([redact.OwnWords]). A MATCH IS DECIDED ON WHAT ITS READER IS SHOWN,
 // never on the recorded text, where a term inside a credential confirmed a
 // guess at it; MayHold on the recorded text, failing no hit, picks what is
-// redacted.
+// redacted. A brief is shown without a command it hands over ([recordedBrief]).
 func (b *transcriptBuilder) held(e TranscriptEntry, raw string, ordinal int) pendingEntry {
+	if b.handsCommand(e.Kind) && b.shapes(e.Kind, ordinal) {
+		raw = recordedBrief(raw)
+	}
 	switch {
 	case ordinal < b.from:
 		return pendingEntry{}

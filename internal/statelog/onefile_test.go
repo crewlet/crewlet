@@ -282,6 +282,45 @@ func TestAWriteDecidedOverAReplacedFileWaitsForItsSessionAgain(t *testing.T) {
 	}
 }
 
+// AND FROM ROWS THAT HOLD THE WHOLE LOG where it asks for that, over a replaced file too, with
+// one barrier for all its rounds.
+//
+// Mutations: wait for the log's end once, before the rounds; or ask for it in each.
+func TestAWriteDecidedOnTheWholeLogOverAReplacedFileWaitsAgain(t *testing.T) {
+	t.Parallel()
+	for name, behind := range map[string]bool{"the new file gets there": false, "it doesn't": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			first, err := h.write(probeSubject("a"), "op-1", "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.rows.mu.Lock()
+			h.rows.afterSnapshot = func() {
+				if h.rows.opens.Load() == 0 {
+					h.replacesFile(first.Position)
+					h.applier.mu.Lock()
+					h.applier.stalled = behind
+					h.applier.mu.Unlock()
+				}
+			}
+			h.rows.mu.Unlock()
+			barriers := &countingBarriers{Appender: h.log}
+			write := sessionWrite(probeSubject("b"), "op-2", statelog.Position{}, func() {})
+			write.WholeLog = true
+			before := h.appends.appends.Load()
+			_, err = provedBy(t, h, barriers).Publish(t.Context(), write)
+			var refused *statelog.Unavailable
+			if behind != (errors.As(err, &refused) && refused.Reason == statelog.ReasonBehind) || !behind && err != nil ||
+				behind && h.appends.appends.Load() != before || barriers.appended.Load() != 1 {
+				t.Errorf("= %v after %d appends and %d barriers, want refused behind with nothing appended: %v, and one barrier",
+					err, h.appends.appends.Load()-before, barriers.appended.Load(), behind)
+			}
+		})
+	}
+}
+
 // ANOTHER NODE'S COPY IS VOUCHED FOR BY ONE FILE'S ROWS: its writer's eviction is in the rows
 // the node now has, though not in those it had when it looked how far they reach.
 //

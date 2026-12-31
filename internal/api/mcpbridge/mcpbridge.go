@@ -343,6 +343,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -623,8 +624,9 @@ type Begun struct {
 	// record carries too ([Call.StartedAt]).
 	StartedAt time.Time
 	// Digest is the identity the call was admitted under ([Call.Digest]), EMPTY
-	// WHERE ITS TOOL MAY ASK A PERSON FIRST: a digest of sealed arguments would
-	// confirm a guess at them (ADR-0077). Such a call counts as one of its tool
+	// WHERE ITS TOOL MAY ASK A PERSON FIRST, OR A RECORD LEAVES ITS ARGUMENTS
+	// OUT ([kept.LeavesOut]): a digest of what the record does not hold would
+	// confirm a guess at it (ADR-0077). Such a call counts as one of its tool
 	// with unknown arguments, an over-count, the safe direction.
 	Digest string
 	// Until is the instant past which nobody waits for the call to finish:
@@ -677,9 +679,10 @@ type Call struct {
 	// empty for a call never admitted. The record carries it so a later segment
 	// seeds the log by the identity it counted.
 	//
-	// EMPTY FOR A HELD CALL too: a digest beside the tool's name would confirm a
-	// guess at its sealed arguments (ADR-0077); it counts as one of its tool with
-	// unknown arguments.
+	// EMPTY FOR A HELD CALL too, and on the record of one whose arguments it
+	// leaves out ([kept.LeavesOut]): a digest beside the tool's name would confirm
+	// a guess at them (ADR-0077); it counts as one of its tool with unknown
+	// arguments.
 	Digest string
 
 	// ArgsUnparsed marks a call whose arguments did not parse: answered, not run,
@@ -1884,7 +1887,7 @@ func (o *binding) Call(in toolsession.Call) toolsession.Result {
 	// ITS IDENTITY, written ahead of it ([Begun]): the instant the bridge took the
 	// call (also in its record, so the span includes the write), the bound past
 	// which nobody waits ([callBound]), and a digest unless its tool may hold it
-	// for a person first ([asksFirst]).
+	// for a person first ([asksFirst]) or a record leaves its arguments out.
 	started := time.Now()
 	// ITS HARNESS'S CEILING COUNTS FROM HERE, as its own clock does from the
 	// request ([binding.park]).
@@ -1892,7 +1895,7 @@ func (o *binding) Call(in toolsession.Call) toolsession.Result {
 	defer stopParks()
 	entry := Begun{Name: in.Name, Seq: seq, StartedAt: started.UTC(), Digest: digest,
 		Until: started.Add(callBound(s.Surface, in.Name) + callMargin).UTC(), CallID: callID}
-	if asksFirst(s.Surface, in.Name) {
+	if asksFirst(s.Surface, in.Name) || kept.LeavesOut(in.Name) {
 		entry.Digest = ""
 	}
 
@@ -2504,10 +2507,17 @@ var errNoSeat = errors.New("mcpbridge: this run's tool surface is bound to no " 
 // bound (no entry written) is asked once. NEVER FAILED BACK TO THE BOX: the
 // tool ran, and failing the call would make a harness retry done work. Under
 // the run's context, not the request's, so a hang-up does not take the row.
+//
+// THE ONE WAY A CALL REACHES THE LEDGER, so what no record keeps of one is left
+// out here ([kept.Arguments]), and with it the digest that would confirm a
+// guess at it.
 func (o *binding) record(call Call, until time.Time) func() {
 	s := o.session
 	if s.Ledger == nil {
 		return nil
+	}
+	if kept.LeavesOut(call.Name) {
+		call.Args, call.Digest = kept.Arguments(call.Name, call.Args), ""
 	}
 	err := s.Ledger.Record(o.ctx, s.RunID, call)
 	switch {

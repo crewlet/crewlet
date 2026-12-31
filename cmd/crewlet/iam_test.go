@@ -860,10 +860,11 @@ var iamKeyedArgs = map[string][]string{
 	"cancel-invite":     {"cancel-invite", "inv-1"},
 }
 
-// SIGNING EVERYONE OUT OUTLASTS THE NODE'S WAIT for its clock, and says that there is one: given
-// up on before, a command reports an end as unanswered that the node goes on to make.
+// SIGNING EVERYONE OUT OUTLASTS THE NODE'S WAIT for each server to go by another key: given up on
+// before, a command reports an end as unanswered that the node goes on to make. Where one still
+// goes by an older key it says what the node says of it.
 //
-// Mutations: give it the limit every other call has; say nothing while it waits.
+// Mutations: give it the limit every other call has; print where the write stands alone.
 func TestSigningEveryoneOutOutlastsTheNodesWait(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
@@ -871,7 +872,7 @@ func TestSigningEveryoneOutOutlastsTheNodesWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for sub, want := range map[string]time.Duration{"invalidate-all": iamapi.MeasureWait + apiTimeout, "revoke": apiTimeout} {
+	for sub, want := range map[string]time.Duration{"invalidate-all": iamapi.KeysWait + apiTimeout, "revoke": apiTimeout} {
 		client, err := newIAMClient(tokenEnviron("a-tier-a-token"), boot, "http://localhost:1", sub)
 		if err != nil {
 			t.Fatal(err)
@@ -881,14 +882,15 @@ func TestSigningEveryoneOutOutlastsTheNodesWait(t *testing.T) {
 		}
 	}
 	node := newFakeKeyedNode(t)
-	node.status, node.body = http.StatusOK, map[string]any{"outcome": "applied"}
+	const once = "Some older sessions may still work. Do this once more in a minute."
+	node.status, node.body = http.StatusOK, map[string]any{"outcome": "applied", "older_keys_accepted": true, "detail": once}
 	var out, errs bytes.Buffer
 	if err := runIAM(tokenEnviron("a-tier-a-token"), []string{"invalidate-all", "-config", cfg, "-api", node.server.URL},
 		nil, &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if said := errs.String(); !strings.Contains(said, statelog.Spoken(iamapi.MeasureWait)) {
-		t.Errorf("the command said %q, want how long it can take", said)
+	if said := out.String(); !strings.Contains(said, "applied") || !strings.Contains(said, once) {
+		t.Errorf("the command printed %q, want where the end stands, and %q", said, once)
 	}
 }
 

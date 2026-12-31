@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -170,9 +171,9 @@ const UnfinishedNote = "This call's outcome is unknown: its turn stopped waiting
 // is the safe direction. Each is seeded by digest ([ledger.Call.Digest]), not
 // by the args a record kept, which may be cut and let a different call derive
 // its operation id and be answered `applied` without landing. A call no record
-// identifies (withheld, digestless in flight, args unread) matches no other
-// ([turnctx.SeededCall.Unknown]); another digestless one is seeded by its
-// canonical args through this surface ([tools.Surface.ArgsOf]), as later
+// identifies (withheld, digestless in flight, args unread or left out) matches
+// no other ([turnctx.SeededCall.Unknown]); another digestless one is seeded by
+// its canonical args through this surface ([tools.Surface.ArgsOf]), as later
 // calls are: records keep the model's spelling ("Draft" after "draft").
 func seedCalls(turn *turnctx.Turn, surface *tools.Surface, history []ledger.Iteration, round roundCalls) {
 	calls, seen := turn.CallLog(), turn.Answers()
@@ -189,7 +190,7 @@ func seedCalls(turn *turnctx.Turn, surface *tools.Surface, history []ledger.Iter
 				seen.Lost(call.Name, 1)
 			}
 			switch {
-			case call.Withheld, (call.Unfinished || call.ArgsUnread) && call.Digest == "":
+			case call.Withheld, (call.Unfinished || call.ArgsUnread || kept.LeavesOut(call.Name)) && call.Digest == "":
 				// No record holds these arguments.
 				calls.Seed(turnctx.SeededCall{Tool: call.Name, Unknown: true})
 				continue

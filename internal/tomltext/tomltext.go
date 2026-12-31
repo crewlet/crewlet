@@ -23,7 +23,6 @@
 package tomltext
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,15 +38,6 @@ func Decode(text string, v any) error {
 	}
 	_, err := toml.Decode(text, v)
 	return err
-}
-
-// Encode is v as TOML.
-func Encode(v any) ([]byte, error) {
-	var b bytes.Buffer
-	if err := toml.NewEncoder(&b).Encode(v); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
 }
 
 // Fault is where err, a text [Decode] refused, says the fault is, for a sentence to end on:

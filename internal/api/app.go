@@ -1287,7 +1287,9 @@ func New(opts Options) (*App, error) {
 				"Options.Dispatcher: every call a turn makes carries a grant they mint " +
 				"and send")
 		}
-		if err := opts.Assistant.Routes(mux); err != nil {
+		if err := opts.Assistant.Routes(mux, func(r *http.Request) (context.Context, func()) {
+			return a.stream.While(a.guard, r)
+		}); err != nil {
 			return nil, fmt.Errorf("api: mount the assistant surface: %w", err)
 		}
 	}

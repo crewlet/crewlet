@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // chatReadFleet opens a fleet store on its own buckets with one person's
@@ -539,7 +540,7 @@ func (k *inFlightForever) publish(context.Context, *nats.Msg, ...jetstream.Publi
 // state onto that seat's tabs. A flush after the answer is the next update.
 func TestAChatReadWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 4*passIdle)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*jsapi.PassIdle)
 	defer cancel()
 	f, _ := chatReadFleet(t, "founder")
 	if _, err := f.AdvanceChatRead(ctx, "designer", coord.ChatReadDelta{

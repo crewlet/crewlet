@@ -109,7 +109,7 @@ func clockReset(rest string, now time.Time, zone *time.Location) time.Time {
 		return time.Time{}
 	}
 	// THE ZONE is the parenthesised one where named, else zone: the engine hands
-	// every child an explicit TZ ([childZone]), so a sentence without one is read
+	// every harness an explicit TZ ([childZone]), so a sentence without one is read
 	// in the zone it was written in. An unknown zone name is no instant.
 	if trimmed := strings.TrimLeft(rest, " "); strings.HasPrefix(trimmed, "(") {
 		shut := strings.Index(trimmed, ")")

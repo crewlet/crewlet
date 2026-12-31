@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -14,15 +15,15 @@ import (
 // A REPLY ANSWERS ONLY A RUN WORKING FOR WHOM IT WAS WRITTEN FOR (ADR-0077,
 // ADR-0109). Every writer here was put the question, so the rows judge that
 // clause alone. A reply for nobody else always matches; otherwise the run's
-// principal, read in the ceiling's order (WorkingFor, Requester where not its
-// own seat, RequesterLogin, its own work) before the directory, matches by
-// kind and handle or login, never apps, under one pin in any grant order. And no
-// reply brings a run an outsider's words that are not in it.
+// principal, read in the ceiling's order (WorkingFor, a stranger by the ceiling's
+// kind, Requester where not its own seat, RequesterLogin, its own work) before the
+// directory, matches by kind and handle or login, never apps, under one pin in any
+// grant order. And no reply brings a run an outsider's words that are not in it.
 //
 // Mutation: drop the clause, let any words in, compare kinds alone, read Requester before
-// WorkingFor, let own work match only nobody, read the carrier off any writer, compare apps, read a
-// no-apps credential as itself, an outsider or an unknown kind as nobody, or leave the pin out,
-// read none as no pin or compare one in its order.
+// WorkingFor, let own work match only nobody, read a stranger's run as own work, read the carrier off
+// any writer, compare apps, read a no-apps credential as itself, an outsider or an unknown kind as
+// nobody, or leave the pin out, read none as no pin or compare one in its order.
 func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
@@ -47,6 +48,7 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		return func(r *PendingRun) { r.RequesterLogin, r.RequesterApps = l, apps }
 	}
 	ownWork := func(*PendingRun) {}
+	strangers := func(r *PendingRun) { r.CeilingKind = authz.CeilingStranger }
 	// R UNDER A PIN, the grants the handing turn held for them.
 	pinned := func(handle string, grants ...iam.Grant) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: &grants}
@@ -94,6 +96,10 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		{"a stranger's run, a reply of a kind this build does not know", workingFor(stranger, ""), unknown, true},
 		{"R's run, a reply of a kind this build does not know", requester("r"), unknown, false},
 		{"the seat's own run, a reply of a kind this build does not know", ownWork, unknown, false},
+		{"a run a stranger woke, a reply for nobody else", strangers, nil, true},
+		{"a run a stranger woke, a reply for a stranger", strangers, stranger, true},
+		{"a run a stranger woke, a reply for its seat", strangers, seat("swe"), false},
+		{"a run a stranger woke, a reply for R", strangers, seat("r"), false},
 		{"a run for its own seat, a reply for R", workingFor(seat("swe"), ""), seat("r"), false},
 		{"a run for its own seat, a reply for a stranger", workingFor(seat("swe"), ""), stranger, false},
 		{"R's run, a reply for its seat", requester("r"), seat("swe"), false},

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // scriptedRuntime writes an executable named name in a fresh directory that runs
@@ -21,14 +23,15 @@ func scriptedRuntime(t *testing.T, name, script string) string {
 // THE CONTAINER CELL IS READY WHEN ITS DAEMON ANSWERS, and not otherwise: a
 // runtime on PATH whose daemon is down launches no box, and one that hangs is
 // cut off at the probe's budget rather than holding the probe. Each refusal
-// names the one thing to do.
+// names what to do, in words the node's status record carries whole.
 //
 // THE HUNG DAEMON SLEEPS TEN MINUTES, far past the minute the case waits, so
 // the probe answers only by ending its read at its budget, which its detail
 // names; no bound on the machine's clock decides it.
 //
-// Mutation: report ready on a resolved binary alone, or wait on a hung daemon
-// rather than end its read at the budget, and this fails.
+// Mutations, each red: report ready on a resolved binary alone, or where the
+// runtime failed; say what it printed rather than why; wait on a hung daemon past
+// the budget; leave runtime_env out of the fix.
 func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -39,6 +42,7 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 	}{
 		"a daemon that answers": {script: `echo 24.0.7`, ready: true, detail: "Docker 24.0.7", budget: 5 * time.Second},
 		"a daemon that is down": {script: `echo "Cannot connect to the Docker daemon" >&2; exit 1`, detail: "Cannot connect to the Docker daemon", budget: 5 * time.Second},
+		"a runtime that failed": {script: `echo 24.0.7; echo "permission denied" >&2; exit 1`, detail: "permission denied", budget: 5 * time.Second},
 		"a daemon that never answers": {script: `exec sleep 600`, detail: "did not answer a version read within 200ms",
 			budget: 200 * time.Millisecond},
 	} {
@@ -46,7 +50,7 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 			t.Parallel()
 			path := scriptedRuntime(t, "docker", tc.script)
 			probed := make(chan CellProbe, 1)
-			go func() { probed <- probeRuntime(t.Context(), path, tc.budget) }()
+			go func() { probed <- probeRuntime(t.Context(), containerCLI{path: path}, tc.budget) }()
 			var got CellProbe
 			select {
 			case got = <-probed:
@@ -56,8 +60,9 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 			if got.Ready != tc.ready || !strings.Contains(got.Detail, tc.detail) {
 				t.Fatalf("probe = %+v, want ready %v saying %q", got, tc.ready, tc.detail)
 			}
-			if !tc.ready && got.Fix == "" {
-				t.Error("a cell that is not ready names nothing to do about it")
+			if !tc.ready && (!strings.Contains(got.Fix, "providers.sandbox.local.runtime_env") ||
+				len(got.Fix) > coord.MaxModelSaidBytes) {
+				t.Errorf("fix = %q, want it to name runtime_env within %d bytes", got.Fix, coord.MaxModelSaidBytes)
 			}
 		})
 	}
@@ -68,9 +73,27 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 // engine restarts.
 func TestAMissingRuntimeIsNotReady(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	got := ProbeContainer(t.Context(), "docker", nil)
+	got := ProbeContainer(t.Context(), "docker", nil, nil)
 	if got.Ready || !strings.Contains(got.Fix, "restart the engine") {
 		t.Fatalf("probe = %+v, want not ready, saying to restart after installing", got)
+	}
+}
+
+// THE PROBE ASKS THE RUNTIME AS THE CELL'S BACKEND DOES, with the runtime's own
+// settings and what the operator declared for it: a daemon that a declared variable
+// alone reaches is as ready as a box there starts. Nothing else of the engine's
+// environment, which holds its secrets, reaches the runtime.
+//
+// Mutations, each red: start it as os/exec does with no environment set; leave out
+// what is declared.
+func TestTheProbeAsksTheRuntimeAsItsBackendDoes(t *testing.T) {
+	docker := scriptedRuntime(t, "docker", `echo "at $DOCKER_HOST with $DECLARED_FOR_IT and ${CREWLET_TEST_KEY-no key}"`)
+	t.Setenv("PATH", filepath.Dir(docker))
+	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
+	t.Setenv("DOCKER_HOST", "tcp://docker.example.com:2376")
+	got := ProbeContainer(t.Context(), "docker", map[string]string{"DECLARED_FOR_IT": "a role"}, nil)
+	if want := "Docker at tcp://docker.example.com:2376 with a role and no key"; !got.Ready || got.Detail != want {
+		t.Fatalf("probe = %+v, want ready, saying %q", got, want)
 	}
 }
 

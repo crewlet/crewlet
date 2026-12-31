@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -206,6 +207,18 @@ type Request struct {
 	// (`worklet.Writer.After`).
 	Session Position
 
+	// WholeLog has the publisher wait, BEFORE opening a snapshot, for this
+	// node's rows to hold all that the log does then. It is for a decision
+	// that hangs on another object than Subject: the broker arbitrates on
+	// Subject alone, so a record about the other one is missed for as long as
+	// these rows may be behind ([StallGrace]). A barrier proves the log's end
+	// ([Deps.Index]), so it costs an append of its own.
+	WholeLog bool
+
+	// whole is where the log ended as this write was asked for, once a barrier said it:
+	// every round waits for it, over a file replaced since too, and none asks again.
+	whole Position
+
 	// Pattern is how this write arbitrates.
 	Pattern Pattern
 
@@ -319,6 +332,7 @@ type Publisher struct {
 	log       Appender
 	records   VerifiedReader
 	standings StandingReads
+	index     *ReadIndex
 	peers     PeerReader
 	rows      Rows
 	fence     Fence
@@ -419,6 +433,11 @@ type Deps struct {
 	// Standings is where the same log's records stand, read past this node's rows:
 	// required of a domain with an [EvictionProbe], whose evictions are read off it.
 	Standings StandingReads
+
+	// Index proves where the same log ends, for a write decided on all of it
+	// ([Request.WholeLog]), which is refused without one. The [Reader]'s own:
+	// a log has one ([NewReadIndex]).
+	Index *ReadIndex
 
 	// Peers reads where a node stands off the register: required where Standings is.
 	Peers PeerReader
@@ -532,6 +551,7 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		log:           log,
 		records:       d.Records,
 		standings:     d.Standings,
+		index:         d.Index,
 		peers:         d.Peers,
 		rows:          d.Rows,
 		fence:         d.Fence,
@@ -573,6 +593,10 @@ func (p *Publisher) publish(ctx context.Context, req Request) (Result, error) {
 			"empty scope claims the record makes nothing stale, which is the one "+
 			"claim a record no build may be able to read cannot make", req.Subject)
 	}
+	if req.WholeLog && p.index == nil {
+		return Result{}, fmt.Errorf("statelog: a write on %s is decided on the whole "+
+			"log, and its publisher appends no barrier to learn where that ends", req.Subject)
+	}
 
 	// FENCE 0, BEFORE ANYTHING ELSE AND ON EVERY APPEND, for a field read
 	// and one indexed local read: it refuses the two nodes that KNOW their
@@ -585,7 +609,13 @@ func (p *Publisher) publish(ctx context.Context, req Request) (Result, error) {
 	// THE SESSION WAIT IS BEFORE THE SNAPSHOT: one taken below the caller's
 	// own previous write forms an expectation that write already made
 	// stale, and re-snapshotting reads the same anchor every round.
-	if err := p.waitSession(ctx, req); err != nil {
+	err := p.waitSession(ctx, req)
+	if err == nil && req.WholeLog {
+		if req.whole, err = p.wholeLogEnd(ctx, req); err == nil {
+			err = p.waitSession(ctx, req)
+		}
+	}
+	if err != nil {
 		return Result{}, err
 	}
 
@@ -726,10 +756,10 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 		Unvouched: true}, nil
 }
 
-// snapshot takes one round's snapshot, of rows the caller's own last write is in
+// snapshot takes one round's snapshot, of rows that hold what the write waits for
 // ([Publisher.waitSession], which costs nothing where the file is the one it waited on).
 func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err error) {
-	err = wholeOnOneFile(p.rows, func() (err error) {
+	err = WholeOnOneFile(p.rows, func() (err error) {
 		if err = p.waitSession(ctx, req); err != nil {
 			return err
 		}
@@ -740,8 +770,8 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err e
 		return Snap{}, &Unavailable{
 			Reason: ReasonBehind,
 			Detail: "this node's rows were replaced by a snapshot's twice while this write was " +
-				"being decided from them, and may end before this caller's own last write",
-			Position: req.Session,
+				"being decided from them, and may end before what it is to be decided on",
+			Position: cmp.Or(req.whole, req.Session),
 			OpID:     req.OpID,
 		}
 	}
@@ -1387,7 +1417,7 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 // true only of the rows its wait was for. Over two swaps no row is asked: this call's own
 // append is pending, and anything else unknown ([Publisher.unresolved]).
 func (p *Publisher) resolve(ctx context.Context, req Request, at Position, landed landing, gen uint32, body []byte) (res Result, err error) {
-	err = wholeOnOneFile(p.rows, func() (err error) {
+	err = WholeOnOneFile(p.rows, func() (err error) {
 		res, err = p.resolveOnce(ctx, req, at, landed, gen, body)
 		return err
 	})
@@ -1842,13 +1872,58 @@ func (p *Publisher) checkEvicted(ctx context.Context) error {
 	return evictionRefusal(ctx, evicted, err)
 }
 
-// waitSession waits for this node's applier to reach the caller's own
-// high-water mark, before any snapshot opens.
+// waitSession waits for this node's applier to reach what the write is decided
+// on, before any snapshot opens: the caller's own high-water mark, and all that
+// the log held where the write asks for that ([Request.WholeLog]).
 func (p *Publisher) waitSession(ctx context.Context, req Request) error {
-	if req.Session.IsZero() {
+	if err := p.waitDecidable(ctx, req, req.Session, "this caller's own write"); err != nil {
+		return err
+	}
+	return p.waitDecidable(ctx, req, req.whole, "the last record of the log")
+}
+
+// wholeLogEnd is where the log ends now, proved by a barrier.
+func (p *Publisher) wholeLogEnd(ctx context.Context, req Request) (Position, error) {
+	// WITHIN WHAT THE ASKER LEFT, as a read's barrier is ([Reader.Read]).
+	proving, cancel, _ := untilAnswered(ctx)
+	defer cancel()
+	end, err := p.index.End(proving)
+	if err != nil {
+		return Position{}, endUnproved(ctx, req, err)
+	}
+	return end, nil
+}
+
+// endUnproved is what a write decided on the whole log is told where err kept a
+// barrier from saying where that ends: the broker's own refusal (a full log), which
+// the write's record would meet as well, or else that this node can't tell how far
+// behind it is.
+func endUnproved(ctx context.Context, req Request, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if refused := (*Unavailable)(nil); errors.As(err, &refused) {
+		// A COPY: everybody who waited on the barrier was handed this one.
+		own := *refused
+		own.OpID = req.OpID
+		return &own
+	}
+	return &Unavailable{
+		Reason: ReasonBehind,
+		Detail: "no barrier was committed on the log, so nobody can tell where it ends " +
+			"and whether this node has applied all of it",
+		OpID:  req.OpID,
+		Cause: err,
+	}
+}
+
+// waitDecidable waits for this node's applier to reach at, where what a write is
+// decided on stands. The zero position waits for nothing.
+func (p *Publisher) waitDecidable(ctx context.Context, req Request, at Position, what string) error {
+	if at.IsZero() {
 		return nil
 	}
-	if before, err := p.waiter.Reached().Before(req.Session); err != nil {
+	if before, err := p.waiter.Reached().Before(at); err != nil {
 		return err
 	} else if !before {
 		return nil
@@ -1856,7 +1931,7 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 	started := time.Now()
 	waitCtx, cancel, bound := WaitWithin(ctx, p.budget(ctx))
 	defer cancel()
-	err := p.waiter.WaitReached(waitCtx, req.Session)
+	err := p.waiter.WaitReached(waitCtx, at)
 	p.observeMillis(metrics.StatelogWriteSessionWait, started, metrics.Attrs{
 		"domain": p.domain.Name(),
 	})
@@ -1865,12 +1940,13 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 			return ctx.Err()
 		}
 		// NEVER A SILENT STALE SNAPSHOT: deciding below the caller's own write is
-		// the every-round conflict this wait exists to avoid.
+		// the every-round conflict this wait exists to avoid, and below another's
+		// on something else nothing would show it.
 		return &Unavailable{
 			Reason: ReasonBehind,
-			Detail: fmt.Sprintf("this node has not applied this caller's own "+
-				"write at %s within %s", req.Session, bound),
-			Position: req.Session,
+			Detail: fmt.Sprintf("this node has not applied %s "+
+				"at %s within %s", what, at, bound),
+			Position: at,
 			OpID:     req.OpID,
 		}
 	}

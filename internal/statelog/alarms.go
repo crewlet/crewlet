@@ -2750,7 +2750,7 @@ var table = []rule{
 		},
 		remedy: "Nothing is lost meanwhile: everything goes on under the key in use. A node that needs a key has none of that " +
 			"name in its `secrets.keys`, or another one than the other nodes have under that name: give it theirs, and restart it. " +
-			"One that hasn't said that it has the next key doesn't get through to the fleet's store: its own log says why, and " +
+			"One that hasn't said that it has the new key doesn't get through to the fleet's store: its own log says why, and " +
 			"it is no longer waited for once it is stopped. The renewal goes on by itself then. See " +
 			"docs/concepts/secret-store.md, Renewing the fleet's own keys.",
 	},

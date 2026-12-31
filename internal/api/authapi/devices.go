@@ -154,10 +154,11 @@ func (s *Service) StateDevice(w http.ResponseWriter, r *http.Request) {
 	if in.TurnedOn {
 		state = s.devices.TurnOn
 	}
+	// UNDER THE COMPANY'S OWN NUMBER ([session.Validation.Generation]): a device outlasts its session.
 	kept, err := state(r.Context(),
 		pushdevice.Caller{Person: principal.ID, Proved: d.Allowed, Session: coord.PushSession{
-			Lineage: v.Bearer.Lineage.String(), Epoch: v.Bearer.Epoch, Generation: v.Bearer.Generation,
-			Start: v.Bearer.StartPosition}},
+			Lineage: v.Bearer.Lineage.String(), Epoch: v.Bearer.Epoch, Generation: v.Generation,
+			Start: v.Bearer.StartPosition, KeyTag: v.Bearer.KeyTag}},
 		pushdevice.Stated{ServerKey: in.ServerKey, Agent: r.UserAgent(), Groups: in.Groups,
 			Subscription: webpush.Subscription{Endpoint: in.Endpoint, P256dh: in.P256dh, Auth: in.Auth}})
 	if err != nil {

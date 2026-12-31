@@ -185,7 +185,7 @@ func personBenchRead(b *testing.B, c personBenchCarrier, bc personBenchCase) {
 	b.ResetTimer()
 	for range b.N {
 		start := time.Now()
-		got, err := ReadTranscriptAs(b.Context(), bc.by, bc.filter, c.name, h.ArchiveFormat(), open, 0)
+		got, err := ReadTranscriptAs(b.Context(), bc.by, bc.filter, "", c.name, h.ArchiveFormat(), open, 0)
 		elapsed := time.Since(start) //fixedwait:measure the read's time is what the case reports
 		if err != nil {
 			b.Fatalf("the read: %v", err)

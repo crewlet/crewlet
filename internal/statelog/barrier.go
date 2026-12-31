@@ -224,6 +224,18 @@ func (r *ReadIndex) since(ctx context.Context, arrived time.Time) (Position, err
 	}
 }
 
+// End is the last record the log held as the caller arrived, or one that came right after:
+// the one before the barrier [ReadIndex.Read] answers. Whatever is decided on rows that no
+// [Reader.Read] hands over waits for it: a write ([Request.WholeLog]), an engine's own check
+// ([Reader.End]).
+func (r *ReadIndex) End(ctx context.Context) (Position, error) {
+	at, err := r.Read(ctx)
+	if err != nil {
+		return Position{}, err
+	}
+	return waitsThrough(at), nil
+}
+
 // EndCheckInterval is how long [ReadIndex.Beyond] appends nothing after it found
 // a position on the log: a node that only lags is behind the next question's
 // position too, and each append would add to what it owes. A MINUTE: a node

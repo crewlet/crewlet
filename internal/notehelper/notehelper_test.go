@@ -20,8 +20,12 @@ const testToken = "tok-5ecret-d0-not-print"
 
 // TestMain runs the helper's own main where a case re-runs this binary as
 // the helper (NOTEHELPER_TEST_ARGS, a JSON list of its arguments), so a case
-// can signal a real process.
+// can signal a real process, or a stand-in Codex where the helper starts it
+// ([spokenCodex]).
 func TestMain(m *testing.M) {
+	if dir := os.Getenv(spokenCodexEnv); dir != "" {
+		os.Exit(spokenCodex(dir))
+	}
 	if raw := os.Getenv("NOTEHELPER_TEST_ARGS"); raw != "" {
 		var args []string
 		if err := json.Unmarshal([]byte(raw), &args); err != nil {

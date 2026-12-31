@@ -56,12 +56,17 @@ type PushDevice struct {
 type PushSession struct {
 	// Lineage names the session.
 	Lineage string `json:"lineage"`
-	// Epoch and Generation are the person's and the company's revocation
-	// counters it was opened at.
-	Epoch      uint64 `json:"epoch"`
+	// Epoch is the person's revocation counter it was opened at.
+	Epoch uint64 `json:"epoch"`
+	// Generation is the company's, as the node that confirmed the device has it
+	// and never as the bearer states it: nobody can forge one that no end reaches.
 	Generation uint64 `json:"generation"`
 	// Start is where the identity log recorded its start, packed.
 	Start uint64 `json:"start"`
+	// KeyTag names the fleet's key that its bearer was signed under
+	// (runtoken.KeyTag). THE DEVICE ENDS WITH THAT KEY, whatever else this says:
+	// whoever has the key can have written all of it.
+	KeyTag string `json:"key_tag"`
 }
 
 const (
@@ -75,6 +80,9 @@ const (
 
 	// MaxPushDeviceGroupBytes is the longest group's name.
 	MaxPushDeviceGroupBytes = 32
+
+	// MaxPushKeyTagBytes is the longest tag of a key.
+	MaxPushKeyTagBytes = 32
 )
 
 // The shapes a record's names are held to, compiled at first use for the
@@ -96,6 +104,9 @@ func (d PushDevice) Validate() error {
 		return fmt.Errorf("coord: a push device must name its person by id")
 	case uuid.Validate(d.Session.Lineage) != nil:
 		return fmt.Errorf("coord: a push device must name the session it was confirmed from")
+	case d.Session.KeyTag == "" || !plainWithin(d.Session.KeyTag, MaxPushKeyTagBytes):
+		return fmt.Errorf("coord: a push device must name the key its session was signed under, in at most %d plain bytes",
+			MaxPushKeyTagBytes)
 	case !pushDeviceKeyShape().MatchString(d.Key):
 		return fmt.Errorf("coord: a push device must name the public key its browser takes messages under")
 	case d.AddedAt.IsZero() && !d.SeenAt.IsZero():

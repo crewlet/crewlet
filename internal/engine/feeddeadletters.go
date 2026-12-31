@@ -368,9 +368,8 @@ func (w *deadLetterWatch) listMoved(ctx context.Context, tree *letterTree, subje
 		}
 		w.seen[subject] = sight
 		if uint64(len(listed)) != count {
-			// A REPLICA BEHIND THE LEADER, or an entry kept or let go
-			// between the marks and the listing: the next beat lists it
-			// again.
+			// AN ENTRY KEPT OR LET GO between the marks and the listing, or
+			// one just dropped and still shown: the next beat lists it again.
 			agrees = false
 		}
 	}

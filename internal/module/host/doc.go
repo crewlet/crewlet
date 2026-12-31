@@ -39,11 +39,12 @@
 //   - LANDLOCK, on Linux from 5.13 where it is switched on. Before the program is read
 //     it leaves a worker this binary and the program's folder, to read.
 //   - SYSTEM CALL FILTERS, on every Linux. The first is set before the program is read
-//     and takes sockets and starting programs. The second is set once it is loaded and
-//     leaves what a Go program computes with.
+//     and takes sockets, starting programs and other namespaces. The second is set once it
+//     is loaded and leaves what a Go program computes with.
 //
 // The last two are internal/walled's, which says what each takes, what gets past it, and
-// why a worker has to start its binary again to be held as a whole.
+// why a worker has to start its binary again to be held as a whole. It also leaves a worker
+// none of root's rights, where the engine has any.
 //
 // ON macOS THE LAST TWO ARE MISSING, and the host says so once
 // (module_worker_unlocked). A fault in the runtime there is one in a process that can

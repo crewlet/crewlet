@@ -393,7 +393,7 @@ const (
 		`{"node":"node-b","needs":[]},{"node":"node-c","needs":["k2","k3"]}]}`
 )
 
-// twoWait are a node that hasn't said yet that it has the next key, and one whose file opens none of what it is sealed under.
+// twoWait are a node that hasn't said yet that it has the new key, and one whose file opens none of what it is sealed under.
 func twoWait() []fleetkeys.Waiting {
 	return []fleetkeys.Waiting{{Node: "node-b"}, {Node: "node-c", Needs: []string{"k2", "k3"}}}
 }

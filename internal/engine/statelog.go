@@ -1275,7 +1275,11 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	if err != nil {
 		return nil, err
 	}
-	publisher, evicted, err := s.publisherFor(domain, spec, appendTo, runner, reserve)
+	index, err := s.indexFor(domain, spec, appendTo, runner, signer, reserve)
+	if err != nil {
+		return nil, err
+	}
+	publisher, evicted, err := s.publisherFor(domain, spec, appendTo, runner, reserve, index)
 	if err != nil {
 		return nil, err
 	}
@@ -1288,7 +1292,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 	// After the struct exists: the reader's health closure reads through it,
 	// and one built first would report progress as never observed.
-	if running.reader, err = s.readerFor(domain, spec, appendTo, runner, running); err != nil {
+	if running.reader, err = s.readerFor(domain, spec, index, runner, running); err != nil {
 		return nil, err
 	}
 	// The loop starts in [stateLog.launchAppliers], after every domain is
@@ -1303,10 +1307,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 // still counts). It also returns the domain's eviction reader, so readiness asks the
 // write path's question of the same row.
 func (s *stateLog) publisherFor(domain statelog.Domain, spec statelog.StreamSpec,
-	appendTo *jetstream.DomainLog, runner *statelog.Runner,
-	reserve *statelog.Reserve) (*statelog.Publisher, func(context.Context) (bool, error), error) {
+	appendTo *jetstream.DomainLog, runner *statelog.Runner, reserve *statelog.Reserve,
+	index *statelog.ReadIndex) (*statelog.Publisher, func(context.Context) (bool, error), error) {
 
-	return s.publisherOver(domain, spec, appendTo, appendTo, runner, reserve)
+	return s.publisherOver(domain, spec, appendTo, appendTo, runner, reserve, index)
 }
 
 // reserveFor is the gate reserve on one domain's log, reading usage from the
@@ -1337,23 +1341,23 @@ func reserveFor(domain statelog.Domain, spec statelog.StreamSpec,
 // the log whose ends its fence reads, so a case can see exactly what reached
 // the broker.
 func (s *stateLog) publisherOver(domain statelog.Domain, spec statelog.StreamSpec,
-	publishTo statelog.Appender, appendTo *jetstream.DomainLog, runner *statelog.Runner,
-	reserve *statelog.Reserve) (*statelog.Publisher, func(context.Context) (bool, error), error) {
+	publishTo statelog.Appender, appendTo *jetstream.DomainLog, runner *statelog.Runner, reserve *statelog.Reserve,
+	index *statelog.ReadIndex) (*statelog.Publisher, func(context.Context) (bool, error), error) {
 
 	entry, found := registrationFor(domain.Name())
 	if !found {
 		return nil, nil, fmt.Errorf("engine: domain %q is not registered, so this "+
 			"build has no write authority for its log", domain.Name())
 	}
-	return s.publisherFrom(entry, spec, publishTo, appendTo, runner, reserve)
+	return s.publisherFrom(entry, spec, publishTo, appendTo, runner, reserve, index)
 }
 
 // publisherFrom is [stateLog.publisherOver] over one register entry, so a test
 // can hand it an entry the shipped register lacks: a write authority short of a
 // seam must be refused here, before the domain starts.
 func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
-	publishTo statelog.Appender, appendTo *jetstream.DomainLog, runner *statelog.Runner,
-	reserve *statelog.Reserve) (*statelog.Publisher, func(context.Context) (bool, error), error) {
+	publishTo statelog.Appender, appendTo *jetstream.DomainLog, runner *statelog.Runner, reserve *statelog.Reserve,
+	index *statelog.ReadIndex) (*statelog.Publisher, func(context.Context) (bool, error), error) {
 
 	domain := entry.Domain
 	if entry.NewSeams == nil {
@@ -1379,6 +1383,7 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		// raw frame would read every record as nobody's.
 		Records:   statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
 		Standings: appendTo,
+		Index:     index,
 		Peers:     s.lastStandsOn(domain),
 		// The rules its reanchors void records by, the runner's own, so a
 		// write they dropped is refused under them.
@@ -1457,21 +1462,43 @@ func trimmedEncoder(domain statelog.Domain) func(statelog.Envelope) ([]byte, err
 	return entry.Trimmed
 }
 
-// readerFor builds a domain's read authority: the four levels, the refusal
-// ladder, the coverage probe and, only for a domain [barrierEncoder] knows, the
-// quorum-committed barrier a linearizable read waits through. Absent and
-// deliberately absent must be told apart: a forgotten domain was a working
+// indexFor is the quorum-committed barrier of one domain's log, which its reads and
+// its writes prove the log's end by, and nil for a domain [barrierEncoder] doesn't know.
+// Absent and deliberately absent must be told apart: a forgotten domain was a working
 // node that quietly refused its strongest read level.
-func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
-	appendTo *jetstream.DomainLog, runner *statelog.Runner,
-	running *runningLog) (*statelog.Reader, error) {
+func (s *stateLog) indexFor(domain statelog.Domain, spec statelog.StreamSpec, appendTo *jetstream.DomainLog,
+	runner *statelog.Runner, signer *recordseal.Signer, reserve *statelog.Reserve) (*statelog.ReadIndex, error) {
 
 	encode := barrierEncoder(domain)
+	if encode == nil {
+		return nil, nil
+	}
+	// Signed like every record, and admitted through the gate reserve: a
+	// barrier bypassing it would spend the room a node gate is promised.
+	var admission statelog.Admission
+	if reserve != nil {
+		admission = reserve
+	}
+	index, err := statelog.NewReadIndex(domain, spec, s.watchesEnd(appendTo, domain.Name(), runner), appendTo.Members,
+		signer, admission, encode, func() uint32 { return runner.Committed().Generation }, s.metrics)
+	if err != nil {
+		return nil, fmt.Errorf("engine: build %s's read index: %w", domain.Name(), err)
+	}
+	return index, nil
+}
 
-	deps := statelog.ReaderDeps{
+// readerFor builds a domain's read authority: the four levels, the refusal
+// ladder, the coverage probe and the barrier a linearizable read waits through
+// ([stateLog.indexFor]).
+func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
+	index *statelog.ReadIndex, runner *statelog.Runner,
+	running *runningLog) (*statelog.Reader, error) {
+
+	reader, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   spec,
 		DB:     s.estate().Reader(),
+		Index:  index,
 		Waiter: runner,
 		// Assembled on every read: a captured value would freeze the
 		// refusals. The two remote terms (published floors, log ends) are
@@ -1488,23 +1515,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		Drain:   runner.Drain,
 		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
-	}
-	if encode != nil {
-		// Signed like every record, and admitted through the gate reserve: a
-		// barrier bypassing it would spend the room a node gate is promised.
-		var admission statelog.Admission
-		if running.reserve != nil {
-			admission = running.reserve
-		}
-		index, err := statelog.NewReadIndex(domain, spec, s.watchesEnd(appendTo, domain.Name(), runner), appendTo.Members,
-			running.signer, admission, encode,
-			func() uint32 { return runner.Committed().Generation }, s.metrics)
-		if err != nil {
-			return nil, fmt.Errorf("engine: build %s's read index: %w", domain.Name(), err)
-		}
-		deps.Index = index
-	}
-	reader, err := statelog.NewReader(deps)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: build %s's read authority: %w", domain.Name(), err)
 	}

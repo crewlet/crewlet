@@ -427,10 +427,22 @@ func (r *Reader) RefusedRun(now time.Time) RefusedRun { return r.runs.longest(no
 // ([ReadIndex.Beyond]). A node that appends nothing cannot say.
 func (r *Reader) Beyond(ctx context.Context, at Position, asked time.Time) (Position, bool, error) {
 	if r.index == nil {
-		return Position{}, false, fmt.Errorf("statelog: %s: this node appends no barrier, so it can't say where "+
-			"the log ends", r.stream)
+		return Position{}, false, r.noBarrier()
 	}
 	return r.index.Beyond(ctx, at, asked)
+}
+
+// End is where this log ends as the caller asks, proved ([ReadIndex.End]). A node that
+// appends nothing cannot say.
+func (r *Reader) End(ctx context.Context) (Position, error) {
+	if r.index == nil {
+		return Position{}, r.noBarrier()
+	}
+	return r.index.End(ctx)
+}
+
+func (r *Reader) noBarrier() error {
+	return fmt.Errorf("statelog: %s: this node appends no barrier, so it can't say where the log ends", r.stream)
 }
 
 // readStore is the database, as narrowly as a read needs it.

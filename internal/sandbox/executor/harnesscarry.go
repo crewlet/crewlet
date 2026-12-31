@@ -745,6 +745,14 @@ func (m memoryRead) listed() map[string]bool {
 	return out
 }
 
+// passOver has the listing name p as one it read nothing of, whatever stands there.
+func (m *memoryRead) passOver(p string) {
+	is := func(at string) bool { return at == p }
+	delete(m.files, p)
+	m.tooLarge = slices.DeleteFunc(m.tooLarge, is)
+	m.unread = append(slices.DeleteFunc(m.unread, is), p)
+}
+
 // asLeft is what is at p as a setup's listing keeps it.
 func (m memoryRead) asLeft(p string) setupFile {
 	content, whole := m.files[p]
@@ -2422,7 +2430,6 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
-	laid := map[string]string{} // each layered file as the box gets it, by its stored path
 	dirs := map[string]bool{}
 	var boxPaths []string
 	closed := slices.Concat(slices.Collect(maps.Keys(passed)), delivered.inCheckout, delivered.unlisted)
@@ -2430,7 +2437,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if err != nil {
 		return "", err
 	}
-	for _, f := range mem.Files {
+	for _, f := range row.askedLast(mem.Files) {
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, placing.places)
 		if s := scope.stored(); in && !slices.Contains(rec.HeldBack, s) &&
@@ -2446,13 +2453,6 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		if !in || !placed || blocked[f.Path] || runs || row.toStored(at, placing.places) != f.Path ||
 			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
-		}
-		if _, layered := row.Layered[f.Path]; layered {
-			var whole string
-			if f, whole = r.lay(ctx, paths, row, &rec, f, delivered.files, mem.Files); whole == "" {
-				continue
-			}
-			laid[f.Path] = whole
 		}
 		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
 		dirs[path.Dir(path.Join(root, at))] = true
@@ -2495,8 +2495,10 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			continue
 		}
 		content := f.Content
-		if whole, layered := laid[f.Path]; layered {
-			content = whole
+		if _, layered := row.Layered[f.Path]; layered {
+			if f, content = r.lay(ctx, box, paths, row, &rec, f, delivered.files, mem.Files); content == "" {
+				continue
+			}
 		}
 		// AS THE BOX HOLDS IT before an index is cut, whose harness counts what it reads.
 		content = paths.laid(content)
@@ -3179,9 +3181,20 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	// THE SETTINGS FILE A RUN'S OWN STOOD IN THE PLACE OF is read once it is the home's again, and else not
+	// at all: named as one that was not taken, whatever the run removed of it staying.
+	notBack := ""
+	if p, settings := row.composed(paths); p != "" {
+		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, paths, settings, room != nil) {
+			notBack = p
+		}
+	}
 	read, err := listTaken(ctx, box, paths, row, places, linked.read, skipped, outside)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
+	}
+	if notBack != "" {
+		read.passOver(notBack)
 	}
 	read.unread = slices.DeleteFunc(read.unread, func(p string) bool { return linked.doubles[p] })
 	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
@@ -3480,8 +3493,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 	}
 	for _, p := range read.unread {
+		why := cmp.Or(linked.refused[p], executorkeep.LeftBadPath)
+		if p == notBack {
+			why = executorkeep.LeftUntaken
+		}
 		if !others(p) {
-			leave(p, cmp.Or(linked.refused[p], executorkeep.LeftBadPath))
+			leave(p, why)
 		}
 	}
 	seats := func(p string) bool {

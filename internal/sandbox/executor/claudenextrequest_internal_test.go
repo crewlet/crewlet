@@ -126,11 +126,11 @@ func TestTheNextRequestRestartsAtACompaction(t *testing.T) {
 		nxtBoundary("b1", ""), nxtText("b1", "u4", 9)}
 	wantNext(t, "a boundary no request has followed", nxtNext(0, before...),
 		sandbox.NextRequest{Tokens: 3})
-	figure, _, next, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(before...))),
+	read, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(before...))),
 		ctSession, "2.1.322", testPass(t))
-	if err != nil || figure != 900_000 || next.Tokens != 3 {
+	if err != nil || read.tokens != 900_000 || read.next.Tokens != 3 {
 		t.Errorf("the meter read the last request's input %d and the next request %+v (%v), want 900,000 beside 3",
-			figure, next, err)
+			read.tokens, read.next, err)
 	}
 	wantNext(t, "a reply after the boundary", nxtNext(0, append(before, cntAnchor("u4", "u5", "m2", 1000, 0, 0,
 		40))...), sandbox.NextRequest{Tokens: 1040})

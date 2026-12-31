@@ -83,7 +83,7 @@ func copilotAnchorTier(anchor string) string {
 // compacts on the launch's model, a mark where it states none this build can
 // use, and an error where the box could not be asked.
 func (Copilot) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
 	return copilotPointWithin(ctx, box, ask, copilotPointWait, copilotPointAnswerWait)
 }

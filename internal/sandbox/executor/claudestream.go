@@ -1044,7 +1044,8 @@ type claudeDenied struct {
 // else the tool and what it was to work on.
 func (c claudeDenied) noteIn(steps []string) []string {
 	block := claudeBlock{Name: looseString(c.Tool), Input: c.Input}
-	step := firstNonBlank(claudeShellCommand(block), strings.TrimSpace(block.Name+" "+claudeToolSubject(block)))
+	step := firstNonBlank(claudeShellCommand(block), strings.TrimSpace(block.Name+" "+
+		recordedSubject(block.Name, claudeToolSubject(block), block.Input)))
 	if step == "" || len(steps) >= maxPendingCalls || slices.Contains(steps, step) {
 		return steps
 	}
