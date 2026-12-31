@@ -181,7 +181,7 @@ func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	case lower && !again:
 		return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, end)
 	}
-	if older || lower || index.Made.After(p.made) && !p.made.IsZero() {
+	if older || lower || index.Made.After(p.made) {
 		p.end, p.asked = wrote(p.own, asked.Before), time.Time{} // A write of meanwhile isn't in its word.
 	}
 	p.made, p.end, p.less = index.Made, max(p.end, index.Last), lesser{} // A write may have shown more meanwhile.

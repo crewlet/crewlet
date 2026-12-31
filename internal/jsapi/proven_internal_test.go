@@ -106,6 +106,9 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 			t.Errorf("a word asked for before a write that was stored meanwhile = %v, want it taken", err)
 		}
 		upTo("with the write's own", 12)
+		if len(p.own) != 1 {
+			t.Errorf("%d writes are kept, want the last alone, which shows all before it", len(p.own))
+		}
 
 		time.Sleep(time.Hour)
 		says("an hour after the write", Index{Last: 11, Made: first}, false)
@@ -153,18 +156,12 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		p.Wrote(9, time.Now())
 		time.Sleep(2 * time.Millisecond)
 		third := time.Now()
-		p.Wrote(4, time.Now())
-		time.Sleep(time.Millisecond)
-		says("of the third, before an own write", Index{Last: 3, Made: third}, false)
-		says("of it, with that", Index{Last: 4, Made: third}, true)
 		p.Wrote(5, time.Now())
-		p.Wrote(7, time.Now())
-		p.Wrote(6, time.Now()) // of a stream made anew, and crossed the last to the one before
+		p.Wrote(4, time.Now()) // told of last, though stored before
 		time.Sleep(time.Millisecond)
-		says("before two own writes that crossed", Index{Last: 5, Made: third}, false)
-		time.Sleep(lessFor)
-		says("of it, with both", Index{Last: 7, Made: third}, true)
-		upTo("then", 7)
+		says("of the third, before the last own write", Index{Last: 4, Made: third}, false)
+		says("of it, with that", Index{Last: 5, Made: third}, true)
+		upTo("then", 5)
 		first, second = second, third
 
 		// OF ONE MADE ANEW BY A CLOCK THAT IS BEHIND, whose writes may show more than was known.
