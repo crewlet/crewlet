@@ -103,15 +103,14 @@ func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
 // outside the fence and as the engine stamped them: a seat by the chart's
 // label, an outside writer by platform and account with the name it shows
 // after, each it may have chosen quoted (a rune with no glyph as U+FFFD, none
-// left as unnamed), whom they wrote for, and whom the run works for. A seat
-// writing for the requester, or for a lead, writes for them, never is them, and
-// the requester stays whom the run works for whomever they wrote for; the seat's
-// own record and the engine's are said to be records.
+// left as unnamed), whom they wrote for, and whom the run works for. One writing
+// for the requester or a lead is neither, and the requester is said to be that
+// whomever they wrote for; the seat's own record and the engine's are records.
 //
 // Mutation: omit the principal line, name an outside writer by the name it
-// shows, say nothing of a write under another pin, say of the writer what their
-// relation holds of whom they wrote for, or quote a glyphless rune or an empty
-// account, and a case goes red.
+// shows, say nothing of a write under another pin, say of the writer what holds
+// of whom they wrote for, or quote a glyphless rune or an empty account, and a
+// case goes red.
 func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()

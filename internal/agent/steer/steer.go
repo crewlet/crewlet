@@ -681,10 +681,21 @@ func (w Wake) InAMeet() bool { return w.Meet != "" }
 // are shown by, which a cut or a credential's login may make agree.
 func (w Wake) WritesForAnother() bool { return w.WritesFor.Kind != "" && !w.writtenBy(w.WritesFor) }
 
-// FromRequester reports whether whom its run works for wrote w ([Wake.RunsFor],
-// [Wake.By]), by identity too, WHOMEVER THEY WROTE IT FOR, which its relation goes
-// by ([Wake.Relation]).
-func (w Wake) FromRequester() bool { return w.writtenBy(w.RunsFor) }
+// WriterIs is what w's writer is to its run THEMSELVES, where its relation is that of
+// whom they wrote it for ([Wake.Relation]): the requester where the run works for them
+// ([Wake.RunsFor]), by identity too, and a colleague where they wrote it for the
+// requester or a lead under the run's pin.
+func (w Wake) WriterIs() Relation {
+	switch {
+	case w.writtenBy(w.RunsFor):
+		return RelationRequester
+	case w.By == "" || w.OtherPin || !w.WritesForAnother():
+		return w.Relation
+	case w.Relation == RelationRequester, w.Relation == RelationLead:
+		return RelationColleague
+	}
+	return w.Relation
+}
 
 // writtenBy reports whether p is w's writer.
 func (w Wake) writtenBy(p Principal) bool {
