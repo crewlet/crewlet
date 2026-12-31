@@ -421,7 +421,7 @@ func (in ReanchorInputs) apart() error {
 func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	t := in.OwnTail
 	stands := in.standing(node)
-	if t == nil || stands == nil && !slices.Contains(in.ReanchoredPeers, node) || stands != nil && stands.Generation <= in.Generation {
+	if t == nil || stands != nil && stands.Generation <= in.Generation {
 		return nil, false
 	}
 	at := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })

@@ -203,6 +203,40 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 	}
 }
 
+// WHAT ANOTHER NODE'S ROWS LACK OF THESE IS SURE ONLY WHERE SOMETHING SHOWS IT: a node without a row in the register, which the log
+// alone shows, may hold the record.
+//
+// Mutations: be sure of a node nobody has a row of; of one that may hold it; of a record that a trim can have taken.
+func TestOnlyALossThatIsShownIsSure(t *testing.T) {
+	t.Parallel()
+	held := HeldRecord{StreamCreatedAt: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC), Generation: 1, Seq: 9}
+	holds := func(proven bool) []LostHolder {
+		return []LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: proven}}
+	}
+	at := func(gen uint32) []PeerStanding {
+		return []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: gen}}}
+	}
+	for name, tc := range map[string]struct {
+		peers       []PeerStanding
+		holders     []LostHolder
+		first       uint64
+		lacks, sure bool
+	}{
+		"its rows are of a later generation, without it": {at(2), nil, 1, true, true},
+		"nobody has a row of it":                         {nil, nil, 1, true, false},
+		"it may hold it":                                 {at(2), holds(false), 1, true, false},
+		"a trim can have taken it":                       {at(2), nil, 10, true, false},
+		"it holds it":                                    {at(2), holds(true), 1, false, false},
+		"its rows are of this generation":                {at(1), nil, 1, false, false},
+	} {
+		in := ReanchorInputs{Node: "node-a", Generation: 1, FirstSeq: tc.first, ReanchoredPeers: []string{"node-b"}, Peers: tc.peers,
+			OwnTail: &LostRecord{Held: held, Holders: tc.holders}}
+		if own, sure := in.tailLostTo("node-b"); (own != nil) != tc.lacks || sure != tc.sure {
+			t.Errorf("where %s: lost %v, for sure %v, want %v and %v", name, own != nil, sure, tc.lacks, tc.sure)
+		}
+	}
+}
+
 // A NODE THAT IS EVICTED SAYS SO BEFORE ANYTHING ELSE, and who readmits it: whoever follows an answer that has it evict another node
 // first has two that are. Nothing is said where its rows needn't be readmitted, or where the rest says how.
 //
