@@ -205,6 +205,8 @@
   - `internal/sandbox/executor.TestACodexRunHasItsPluginsBeforeItsCodexStarts`
   - `internal/notehelper.TestAToolServerAPluginRequiresIsTriedBeforeTheRun`
   - `internal/notehelper.TestACodexPluginOfAFolderIsThereAsItStandsNow`
+  - `internal/engine.TestALaunchHandsItsBoxEachFilesExecutableBitAndAge`
+  - `internal/sandbox/executor.TestARestoredFileIsAsOldAsTheSeatsLastWriteOfIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -216,9 +218,11 @@ what was measured or read. A store that is on is restored into every box the
 seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
-two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off, and a background memory
-pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+two turns' memories merge and a person's delete during a turn sticks. A
+restored note is as old as the seat's last write of it, since Claude Code and
+Qwen Code tell their model a note's age by its file's time, and warn it of an
+old one. A store that rests on state the box does not carry stays off, and a
+background memory pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
 A switch Crewlet turns on sits below the person's own settings: it is set only
 where no file below it the box holds (its home's, its image's, a managed file
 an organization puts there) turns it either way, and at a layer every setting
