@@ -2023,11 +2023,11 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 }
 
 // offersItsRows waits until e has a snapshot of the rows it stands on now, so that a node that starts takes them then,
-// before it says anything of its own.
+// before it says anything of its own. Longer than the longest pause between two tries, which one may have just begun.
 func offersItsRows(t *testing.T, e *Engine) {
 	t.Helper()
 	s, want := e.core.Load().log, generations(e)
-	waitUntil(t, 30*time.Second, "a snapshot of the rows the node stands on", func() bool {
+	waitUntil(t, snapshotSkipRetry+30*time.Second, "a snapshot of the rows the node stands on", func() bool {
 		m, ok := newestSnapshot(s.snapshotDir)
 		for _, running := range s.running() {
 			ok = ok && (!running.domain.ClaimsIdentity() ||
@@ -2226,16 +2226,21 @@ func TestAManifestSaysHowFarItsRowsHoldTheLog(t *testing.T) {
 // TWO NODES THAT BOTH ASK, each of which could evict the other: A NODE THAT RUNS is refused as a healthy node refuses it, and
 // forced, the first eviction on the log decides. The other's applies nowhere, its answer says so, and it opens no
 // generation: it takes the rows of the one that went on, once it is told of its eviction, as one does that was only cut off.
-// Those are of a newer generation, which ends its question though its eviction doesn't answer it.
+// Those are of a newer generation, which ends its question though its eviction doesn't answer it. IT GETS THEM HOWEVER LATE IT
+// COMES BACK: once its eviction has taken effect the fleet counts it no more, and the one that went on, alone since, takes a
+// snapshot for it all the same. Its own loop has to take that one: a snapshot that the test took itself, or a number of
+// recipients given to it, would hide that nobody is there to take one for.
 //
-// Mutations: evict one that runs without being told to; answer the second eviction by its append alone; let the evicted
-// node re-anchor; ask it again about what the eviction gave up; ask on over rows of a newer generation.
+// Mutations: take a snapshot only for whom the fleet counts; evict one that runs without being told to; answer the second
+// eviction by its append alone; let the evicted node re-anchor; ask it again about what the eviction gave up; ask on over rows
+// of a newer generation.
 func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ cutOff, later bool }{
+	for name, tc := range map[string]struct{ cutOff, later, aged bool }{
 		"both run":       {},
 		"one is cut off": {cutOff: true},
-		"both run, and one reads on after its eviction": {later: true},
+		"one is cut off, and comes back once its eviction has taken effect": {cutOff: true, aged: true},
+		"both run, and one reads on after its eviction":                     {later: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2304,6 +2309,16 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			if res, err := evicts(a, "node-a", false); err != nil || !res.Complete() {
 				t.Fatalf("the eviction of who is gone = %+v (%v), want every log to hold it", res, err)
 			}
+			if tc.aged {
+				waitUntil(t, 20*time.Second, "every log's rows to hold both evictions", func() bool {
+					return len(unevictedOn(t, a, other.Node.ID)) == 0 && len(unevictedOn(t, a, "node-a")) == 0
+				})
+				agesEvictions(t, a, statelog.EvictionFenceWindow+time.Minute)
+				waitUntil(t, 20*time.Second, "the first one to have nobody to take a snapshot for", func() bool {
+					others, err := a.recipients(t.Context(), a.core.Load().log)
+					return err == nil && others == 0
+				})
+			}
 			for _, running := range a.core.Load().log.running() {
 				if running.runner.LostRead() == nil {
 					continue
@@ -2314,12 +2329,12 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			}
 			servesEveryLog(t, "the first one", a)
 			writesIdentity(t, a, "written-on")
-			offersItsRows(t, a)
 			stood := generations(a)
 			if tc.cutOff {
 				b, _ = bootPresent(t, &other, n.cfg)
 				quietRetention(t, b)
 			}
+			offersItsRows(t, a) // with the other one running, since for a node alone none is taken
 			takesTheRowsOf(t, b, a)
 			asksNothing(t, b)
 			publishAll(t, []*Engine{b}) // a readmission goes by where its row stands
