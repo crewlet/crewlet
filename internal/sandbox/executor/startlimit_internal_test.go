@@ -97,23 +97,33 @@ func TestClaudeCodesOneBoundHoldsEveryServersLimit(t *testing.T) {
 }
 
 // A SCRIPT WAITS AS LONG AS ITS HARNESS MAY, a limit for the handshake and one for
-// the tools, and never as long as its clock cannot read; Codex's resume, which starts
-// every server, as long and half a minute more.
+// the tools, and never as long as its clock cannot read. Codex's resume, and its check's
+// listing of other servers, wait four and half a minute more: it holds each of a server's
+// setting up, two handshakes and its listing to the whole limit.
 //
-// Mutation: wait one limit, leave a long one uncut, or bound the resume by the bridge's.
+// Mutation: wait one limit, leave a long one uncut, or bound either of Codex's by the bridge's.
 func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 	t.Parallel()
-	for limit, want := range map[time.Duration]time.Duration{
-		0: 0, 5 * time.Second: 20 * time.Second, 2 * time.Minute: 250 * time.Second,
-		240 * time.Hour: sinceMostSeconds * time.Second / 2,
+	const most = sinceMostSeconds * time.Second / 2
+	for limit, want := range map[time.Duration]struct{ script, codex time.Duration }{
+		0:               {0, 90 * time.Second},
+		5 * time.Second: {20 * time.Second, 90 * time.Second},
+		2 * time.Minute: {250 * time.Second, 520 * time.Second},
+		240 * time.Hour: {most, most + 30*time.Second},
 	} {
-		servers := map[string]sandbox.MCPServer{"files": {Command: "x", StartTimeout: limit}, "docs": {Command: "x"}}
-		if got := startsWait(servers); got != want {
-			t.Errorf("a script waits %s for a limit of %s, want %s", got, limit, want)
+		servers := map[string]sandbox.MCPServer{"files": {Command: "x", StartTimeout: limit}, "docs": {Command: "x"},
+			"crewlet": {URL: "http://127.0.0.1:9100/mcp/x", AlwaysLoaded: true}}
+		if got := startsWait(servers); got != want.script {
+			t.Errorf("a script waits %s for a limit of %s, want %s", got, limit, want.script)
 		}
-		room := `"wait_seconds":` + strconv.FormatInt(int64(max(90*time.Second, want+30*time.Second)/time.Second), 10) + "}"
-		if resume := codexResume(Paths{Home: "/home/user"}, "th", servers); !strings.Contains(resume, room) {
-			t.Errorf("a resumed Codex thread with a limit of %s is not given %s to load:\n%s", limit, room, resume)
+		room := `wait_seconds":` + strconv.Itoa(int(want.codex/time.Second))
+		paths := Paths{Home: "/home/user"}
+		if resume := codexResume(paths, "th", servers); !strings.Contains(resume, `"`+room+"}") {
+			t.Errorf("a resumed Codex thread with a limit of %s is not given %s to load:\n%s", limit, want.codex, resume)
+		}
+		if check := codexBridgeCheck(sandbox.RunRequest{MCPServers: servers}, paths); !strings.Contains(check, `"servers_`+room+",") ||
+			!strings.Contains(check, `"wait_seconds":90}`) {
+			t.Errorf("Codex's check with a limit of %s does not give its other listings %s:\n%s", limit, want.codex, check)
 		}
 	}
 }

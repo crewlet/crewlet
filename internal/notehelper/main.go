@@ -265,13 +265,13 @@
 // own `mcp__crewlet` namespace, and a server `crewle` listing `tsubmit_work`
 // renames its `submit_work` to `submit_work_<hash>` (measured), each unseen. The
 // helper reads Codex's effective configuration with its layers (config/read, from
-// the thread's working directory), its plugins' servers (plugin/installed,
-// plugin/read), and the tools of the bridge and of each server whose namespace
-// could spell one of them (mcpServerStatus/list by `serverName`, which starts
-// that server alone), names them as Codex does, and refuses whatever would hide
-// or rename a bridge's tool, naming the server and its layer ([bridgeRefusals],
-// [placeRefusals]), and each feature that could ([codexRenamingFeatures]), which
-// the run pins off where no managed layer turns it on.
+// the thread's working directory) and the tools of the bridge and of each server
+// whose namespace could spell one of them (mcpServerStatus/list by `serverName`,
+// which starts that server alone; of all where a plugin may be on), names them
+// as Codex does, and refuses whatever would hide or rename a bridge's tool,
+// naming the server and its layer ([bridgeRefusals], [placeRefusals]), and each
+// feature that could ([codexRenamingFeatures]), which the run pins off where no
+// managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //

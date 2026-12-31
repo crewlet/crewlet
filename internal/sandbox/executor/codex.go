@@ -477,7 +477,8 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		bridges = append(bridges, b)
 	}
 	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges},
+		"wait_seconds": waitSeconds(codexAskWait), "servers_wait_seconds": waitSeconds(codexServersWait(req.MCPServers)),
+		"bridges": bridges},
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
@@ -515,7 +516,7 @@ func codexSignIn(paths Paths) string {
 func codexResume(paths Paths, thread string, servers map[string]sandbox.MCPServer) string {
 	return `if [ "$k" = yes ]; then
 ` + askSession(paths) + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(max(codexAskWait, startsWait(servers)+30*time.Second)),
+		"wait_seconds": waitSeconds(codexServersWait(servers)),
 		"thread":       thread}, "Codex would not resume the session on this launch's model") + `fi
 `
 }
@@ -538,9 +539,17 @@ wait "$cpid" || { echo %[3]s >&2; exit 1; }
 // codexAskWait bounds each answer [codexAsk] waits for: a tool listing starts
 // the bridge under its own startup bound ([codexMCPStartupWait]), past which the
 // run would fail anyway, so that and the helper's own thirty-second bound on an
-// answer. A thread's load starts every server, so it has their limits as well
-// ([startsWait]).
+// answer.
 const codexAskWait = codexMCPStartupWait + 30*time.Second
+
+// codexServersWait bounds an answer that starts the run's servers: a thread's
+// load, and the bridge check's listing of others. FOUR LIMITS: Codex holds each
+// of a server's setting up, its handshake, that of a command it starts again and
+// its listing to the whole limit (read, 0.180.0's rmcp_client.rs), and past this
+// wait the run would not start.
+func codexServersWait(servers map[string]sandbox.MCPServer) time.Duration {
+	return max(codexAskWait, limitsWait(servers, 4)+30*time.Second)
+}
 
 // codexServerLog is the server's log filter that writes each MCP server a thread
 // could not start, codexServerFailed how each such line opens its fields: a

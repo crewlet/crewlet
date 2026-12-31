@@ -36,15 +36,18 @@ func longestStart(servers map[string]sandbox.MCPServer) time.Duration {
 // startsWait is how long a run's script waits, at the most, for its harness to
 // have started or given up every one of servers that has a limit, zero where
 // none has: twice the longest limit, one for the handshake and one for the
-// tools, and the harness's own time around them ([startRoom]). Never as long
-// as crewlet_since reads ([sinceMostSeconds]).
-func startsWait(servers map[string]sandbox.MCPServer) time.Duration {
+// tools, and the harness's own time around them ([startRoom]).
+func startsWait(servers map[string]sandbox.MCPServer) time.Duration { return limitsWait(servers, 2) }
+
+// limitsWait is as many of servers' longest limit, and [startRoom]. Never as
+// long as crewlet_since reads ([sinceMostSeconds]).
+func limitsWait(servers map[string]sandbox.MCPServer, limits time.Duration) time.Duration {
 	limit := longestStart(servers)
 	if limit <= 0 {
 		return 0
 	}
 	most := sinceMostSeconds * time.Second / 2
-	return min(2*min(limit, most)+startRoom, most)
+	return min(limits*min(limit, most)+startRoom, most)
 }
 
 // startRoom is the time past its servers' limits a harness has to say that it

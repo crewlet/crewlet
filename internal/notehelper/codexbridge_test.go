@@ -164,8 +164,13 @@ func TestTheBridgeCheckRefusesEveryServerThatWouldRenameTheBridge(t *testing.T) 
 	}
 }
 
+// unanswered is a [fakeCodex]'s refusal that is never sent: the request goes
+// without an answer, and those after it have theirs.
+var unanswered = &rpcError{Message: "never sent"}
+
 // fakeCodex is an app-server on a unix socket that answers each request as
-// answer does, with a result or a refusal, and is its path.
+// answer does, with a result or a refusal ([unanswered]: not at all), and is its
+// path.
 func fakeCodex(t *testing.T, answer func(method string, params json.RawMessage) (any, *rpcError)) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s")
@@ -184,10 +189,13 @@ func fakeCodex(t *testing.T, answer func(method string, params json.RawMessage) 
 				continue
 			}
 			reply := map[string]any{"jsonrpc": "2.0", "id": m.ID}
-			if result, refused := answer(m.Method, m.Params); refused != nil {
-				reply["error"] = refused
-			} else {
+			switch result, refused := answer(m.Method, m.Params); refused {
+			case nil:
 				reply["result"] = result
+			case unanswered:
+				continue
+			default:
+				reply["error"] = refused
 			}
 			raw, _ := json.Marshal(reply)
 			if _, err := ws.Write(raw); err != nil {
@@ -206,11 +214,13 @@ type checkedCodex struct {
 	listed  *record[string]          // each server mcpServerStatus/list was asked for, "" for all
 }
 
-// fakeCodexForCheck is a [fakeCodex] answering config/read with read, and
-// mcpServerStatus/list with those of listing it is asked for, a server a page
-// behind an empty first one. A server of plugins is one its plugin brings: in
-// listing and in no configuration.
-func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServerStatus, plugins ...string) (string, checkedCodex) {
+// noPlugins is plugin/installed's answer where none is.
+func noPlugins() (any, *rpcError) { return map[string]any{"marketplaces": []any{}}, nil }
+
+// fakeCodexForCheck is a [fakeCodex] answering config/read with read,
+// plugin/installed as plugins does, and mcpServerStatus/list with those of
+// listing it is asked for, a server a page behind an empty first one.
+func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServerStatus, plugins func() (any, *rpcError)) (string, checkedCodex) {
 	t.Helper()
 	asked := checkedCodex{&record[json.RawMessage]{}, &record[string]{}}
 	return fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
@@ -219,23 +229,7 @@ func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServer
 			asked.configs.add(params)
 			return read, nil
 		case "plugin/installed":
-			of := func(name string, installed, enabled bool) map[string]any {
-				return map[string]any{"name": name, "installed": installed, "enabled": enabled}
-			}
-			return map[string]any{"marketplaces": []any{
-				map[string]any{"name": "here", "path": "/m/marketplace.json", "plugins": []any{of("ours", true, true), of("off", true, false)}},
-				map[string]any{"name": "there", "path": nil, "plugins": []any{of("theirs", true, true), of("offered", false, true)}},
-			}}, nil
-		case "plugin/read":
-			var p struct{ PluginName, MarketplacePath, RemoteMarketplaceName string }
-			_ = json.Unmarshal(params, &p)
-			switch p.PluginName + " " + p.MarketplacePath + p.RemoteMarketplaceName {
-			case "ours /m/marketplace.json":
-				return map[string]any{"plugin": map[string]any{"mcpServers": plugins}}, nil
-			case "theirs there":
-				return map[string]any{"plugin": map[string]any{"mcpServers": []string{}}}, nil
-			}
-			return nil, &rpcError{Message: "no such plugin: " + string(params)}
+			return plugins()
 		case "mcpServerStatus/list":
 			var p struct{ Cursor, ServerName string }
 			_ = json.Unmarshal(params, &p)
@@ -277,8 +271,8 @@ func TestTheBridgeCheckReadsEveryPageOfCodexsListing(t *testing.T) {
 		code  int
 	}{{"docs", exitDone}, {"crewle", exitError}} {
 		read, listing := bridgeCase(map[string][]string{c.other: {"tsubmit_work"}})
-		socket, asked := fakeCodexForCheck(t, read, listing)
-		raw, _ := json.Marshal(bridgeConfig{Socket: socket, Wait: 30, Bridges: theBridge()})
+		socket, asked := fakeCodexForCheck(t, read, listing, noPlugins)
+		raw, _ := json.Marshal(bridgeConfig{Socket: socket, Wait: 30, ServersWait: 30, Bridges: theBridge()})
 		config := filepath.Join(t.TempDir(), "bridge.json")
 		if err := os.WriteFile(config, raw, 0o600); err != nil {
 			t.Fatal(err)
@@ -306,16 +300,16 @@ func TestTheBridgeCheckReadsEveryPageOfCodexsListing(t *testing.T) {
 // THE CHECK STARTS NO SERVER IT HAS NO QUESTION FOR: Codex starts each server it
 // is asked to list, and the thread starts them all again, so one that never
 // answers would cost the run its limit twice. The bridge is asked for, and any
-// other only where its namespace opens one of the bridge's tools: one of the
-// configuration, one a plugin brings, and none that is turned off.
+// other only where its namespace opens one of the bridge's tools, and none that
+// is turned off.
 //
-// Mutation: ask for them all, leave the plugins out, or ask for one turned off.
+// Mutation: ask for them all, for the bridge alone, or for one turned off.
 func TestTheBridgeCheckStartsOnlyTheServersItHasToAsk(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		others  map[string][]string
-		plugins []string
 		off     string
+		plugins string // the configuration's own, each off
 		listed  []string
 		refuses string
 	}{
@@ -327,29 +321,23 @@ func TestTheBridgeCheckStartsOnlyTheServersItHasToAsk(t *testing.T) {
 			refuses: `"crewle" (declared in /etc/codex/config.toml) could not be listed`},
 		"one in the bridge's namespace": {others: map[string][]string{"mcp::crewlet": {"x"}}, listed: []string{"crewlet", "mcp::crewlet"},
 			refuses: `"mcp::crewlet" (declared in /etc/codex/config.toml) takes the namespace`},
-		"one turned off":       {others: map[string][]string{"crewle": {"tsubmit_work"}}, off: "crewle", listed: []string{"crewlet"}},
-		"a plugin's, ordinary": {others: map[string][]string{"notes": {"x"}}, plugins: []string{"notes"}, listed: []string{"crewlet"}},
-		"a plugin's that spells one": {others: map[string][]string{"crewle": {"tsubmit_work"}}, plugins: []string{"crewle"}, listed: []string{"crewlet", "crewle"},
-			refuses: `lists the tool "tsubmit_work"`},
+		"one turned off":             {others: map[string][]string{"crewle": {"tsubmit_work"}}, off: "crewle", listed: []string{"crewlet"}},
+		"beside a plugin turned off": {others: map[string][]string{"docs": {"search"}}, plugins: `{"notes@here":{"enabled":false}}`, listed: []string{"crewlet"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			read, listing := bridgeCase(c.others)
-			for _, brought := range c.plugins {
-				delete(read.Config.MCPServers, brought)
-				delete(read.Layers[1].Config.MCPServers, brought)
-			}
+			read.Config.Plugins = json.RawMessage(c.plugins)
 			if e, ok := read.Config.MCPServers[c.off]; ok {
 				e.Enabled = new(bool)
 				read.Config.MCPServers[c.off] = e
 			}
-			socket, asked := fakeCodexForCheck(t, read, listing, c.plugins...)
-			raw, _ := json.Marshal(bridgeConfig{Socket: socket, Wait: 30, Bridges: theBridge()})
-			config := filepath.Join(t.TempDir(), "bridge.json")
-			if err := os.WriteFile(config, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			why, err := checkCodexBridge(t.Context(), config)
+			socket, asked := fakeCodexForCheck(t, read, listing, func() (any, *rpcError) {
+				return map[string]any{"marketplaces": []any{map[string]any{"name": "here", "plugins": []any{
+					map[string]any{"name": "notes", "installed": true, "enabled": false},
+					map[string]any{"name": "offered", "installed": false, "enabled": true}}}}, "marketplaceLoadErrors": []any{}}, nil
+			})
+			why, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, bridgeConfig{Socket: socket, Wait: 30, ServersWait: 30}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -361,4 +349,110 @@ func TestTheBridgeCheckStartsOnlyTheServersItHasToAsk(t *testing.T) {
 			}
 		})
 	}
+}
+
+// WHERE A PLUGIN MAY BE ON, EVERY SERVER IS ASKED FOR, since nothing names a
+// plugin's servers before Codex lists them: the run starts beside an ordinary
+// one, and one that would rename a tool is refused by name. Codex not saying
+// which plugins are on ends no run.
+//
+// Mutation: return the failed answer's error, take one for no plugin, or drop
+// the configuration's plugins.
+func TestTheBridgeCheckAsksForEveryServerWhereAPluginMayBeOn(t *testing.T) {
+	t.Parallel()
+	one := func(name string) func() (any, *rpcError) {
+		return func() (any, *rpcError) {
+			return map[string]any{"marketplaces": []any{map[string]any{"name": name, "plugins": []any{
+				map[string]any{"name": "notes", "installed": true, "enabled": true}}}}}, nil
+		}
+	}
+	for name, c := range map[string]struct {
+		configured string
+		installed  func() (any, *rpcError)
+	}{
+		"an account's":                     {"", one("there")},
+		"the configuration's, unlisted":    {`{"notes@gone":{"enabled":true}}`, noPlugins},
+		"the configuration's by default":   {`{"notes@gone":{}}`, noPlugins},
+		"the configuration's in new words": {`["notes"]`, noPlugins},
+		"an answer that fails":             {"", func() (any, *rpcError) { return nil, &rpcError{Message: "no network"} }},
+		"no answer":                        {"", func() (any, *rpcError) { return nil, unanswered }},
+		"an answer in new words":           {"", func() (any, *rpcError) { return map[string]any{"plugins": []any{}}, nil }},
+		"an answer of another shape":       {"", func() (any, *rpcError) { return []any{}, nil }},
+		"a marketplace Codex could not read": {"", func() (any, *rpcError) {
+			return map[string]any{"marketplaces": []any{}, "marketplaceLoadErrors": []any{map[string]any{"message": "x"}}}, nil
+		}},
+	} {
+		for brought, refuses := range map[string]string{"docs": "", "crewle": `"crewle"`} {
+			t.Run(name+", "+brought, func(t *testing.T) {
+				t.Parallel()
+				read, listing := bridgeCase(map[string][]string{brought: {"tsubmit_work"}})
+				delete(read.Config.MCPServers, brought) // a plugin's is in no configuration
+				delete(read.Layers[1].Config.MCPServers, brought)
+				read.Config.Plugins = json.RawMessage(c.configured)
+				ask := bridgeConfig{Wait: 30, ServersWait: 30}
+				if name == "no answer" {
+					ask.Wait = 1
+				}
+				var asked checkedCodex
+				ask.Socket, asked = fakeCodexForCheck(t, read, listing, c.installed)
+				why, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, ask))
+				if err != nil {
+					t.Fatalf("the check ends the run: %v", err)
+				}
+				if got := asked.listed.all(); !slices.Equal(got, []string{""}) {
+					t.Errorf("Codex was asked to list %q, want every server once", got)
+				}
+				if got := strings.Join(why, "\n"); (refuses == "") != (got == "") || !strings.Contains(got, refuses) {
+					t.Errorf("the check says %q, want %q", got, refuses)
+				}
+			})
+		}
+	}
+}
+
+// ANOTHER SERVER'S LISTING HAS THE SERVERS' OWN BOUND, not the bridge's: it takes
+// as long as their limits allow, asked for by name or with all of them.
+//
+// Mutation: leave either listing the bound of the other answers.
+func TestTheBridgeChecksOtherListingsHaveTheServersBound(t *testing.T) {
+	t.Parallel()
+	for name, plugins := range map[string]string{"by name": "", "all of them": `{"notes@here":{}}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			read, listing := bridgeCase(map[string][]string{"crewle": {"x"}})
+			read.Config.Plugins = json.RawMessage(plugins)
+			socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+				switch {
+				case method == "config/read":
+					return read, nil
+				case method == "plugin/installed":
+					return noPlugins()
+				case method == "mcpServerStatus/list" && strings.Contains(string(params), `"serverName":"crewlet"`):
+					return map[string]any{"data": listing[:1]}, nil
+				case method == "mcpServerStatus/list":
+					return nil, unanswered
+				}
+				return map[string]any{}, nil
+			})
+			_, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, bridgeConfig{Socket: socket, Wait: 30, ServersWait: 1}))
+			if err == nil || !strings.Contains(err.Error(), "no answer to mcpServerStatus/list within 1s") {
+				t.Errorf("a listing that never comes ends the check with %v, want the servers' own bound", err)
+			}
+		})
+	}
+}
+
+// bridgeCheckConfig is the file of c, for [theBridge].
+func bridgeCheckConfig(t *testing.T, c bridgeConfig) string {
+	t.Helper()
+	c.Bridges = theBridge()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "bridge.json")
+	if err := os.WriteFile(config, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return config
 }
