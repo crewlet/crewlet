@@ -573,7 +573,10 @@ again, whatever goes down:
   until every other server holds all of them, and says which one still lacks what. Until
   the server has everything again, keep the others running: with one of them away as well,
   the company stands still until that one is back. **Keep its `store.path`**: on the first
-  server that holds the company's only databases.
+  server that holds the company's only databases. **With one copy of each stream**
+  (`stream.replicas: 1`) no other server has that server's streams, and it waits for good.
+  End it, give every server a new, empty `stream.store_dir` and `store.path`, keep the old
+  ones, and restore the backup, which gives up what was written since.
 - **Two or more servers didn't hear it or went down:** start no engine, on any server,
   before each of them has said that it is done there. Without them a stream may have no
   leader: no engine comes up then, and those that wait for the others wait for good. Where
