@@ -3,6 +3,7 @@ package jetstreamtest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -90,19 +91,28 @@ func TestAServerKeepsItsCopiesWhileAnotherFills(t *testing.T) {
 		mayGo <- second.HeldElsewhere(t.Context(), c.Configs[0].ServerName, servers-1,
 			shortcopy.Stood{At: time.Now(), Ends: map[string]uint64{stream: records}}, func(missing string) { said <- missing })
 	}()
+	lacks := fmt.Sprintf("%s hasn't all of %q", c.Configs[1].ServerName, stream)
+	late := time.After(2 * time.Minute) //fixedwait:liveness ends a wait for words that never come
 	for waits := false; !waits; {
 		select {
+		case <-late:
+			t.Fatalf("it never says that %s", lacks)
 		case missing := <-said:
 			t.Logf("it waits: %s", missing)
-			waits = strings.Contains(missing, c.Configs[1].ServerName+" hasn't all of "+stream)
+			waits = strings.Contains(missing, lacks)
 		case err := <-mayGo:
 			t.Fatalf("it may let go while another one has none of the messages: %v", err)
 		}
 	}
 	c.Reconnect(t, 1, 2)
 	write()
-	if err := <-mayGo; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-mayGo:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Minute): //fixedwait:liveness ends a wait that has no end of its own
+		t.Fatal("it may not let go though the first can get everything")
 	}
 	second.Close()
 	c.Reconnect(t, 0, 1)
