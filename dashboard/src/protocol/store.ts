@@ -584,11 +584,16 @@ function emptyState(): StoreState {
 }
 
 /**
- * A revision this node applied, said to every read that asks again on one
- * (`APPLIED_REVISION`), whether a push or a snapshot carried it.
+ * Another revision this node applied, said to every read that asks again on
+ * one (`APPLIED_REVISION`), whether a push or a snapshot carried it.
+ *
+ * AT ANOTHER EPOCH, not only at a higher one: a broker put back from an older
+ * copy of its store names its revisions at epochs below the last. And never at
+ * 0, a node that has applied none since it started.
  */
 function announceApplied(was: number | undefined, health: EngineHealth | null | undefined): void {
-  if (health && was !== undefined && health.applied_epoch > was)
+  const epoch = health?.applied_epoch ?? 0;
+  if (was !== undefined && epoch !== 0 && epoch !== was)
     session.written(null, null, [APPLIED_REVISION]);
 }
 

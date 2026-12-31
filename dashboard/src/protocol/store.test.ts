@@ -1686,7 +1686,11 @@ describe("chat", () => {
 // answers once its revision is active, before this node applies it, so the
 // read it fired drew the state from before it, and a screen with no poll kept
 // that until a reload.
-test("a newer revision applied on this node is said once, by a push or a snapshot, and nothing else is", () => {
+//
+// AT A LOWER EPOCH TOO: a broker put back from an older copy of its store names
+// an older revision, and every one after it, at epochs below the last. A node
+// at epoch 0 has applied none since it started.
+test("another revision applied on this node is said once, by a push or a snapshot, and nothing else is", () => {
   const heard: (readonly string[])[] = [];
   const stop = session.onWritten((_, refreshes) => heard.push(refreshes));
   const store = new Store();
@@ -1700,5 +1704,11 @@ test("a newer revision applied on this node is said once, by a push or a snapsho
   store.applySnapshot({ health: healthFrame({ applied_epoch: 6 }) } as never);
   store.applySnapshot({ health: healthFrame({ applied_epoch: 6 }) } as never);
   expect(heard).toEqual([[APPLIED_REVISION], [APPLIED_REVISION]]);
+  store.applyHealth(healthFrame({ applied_epoch: 2 }));
+  expect(heard).toHaveLength(3);
+  store.applyHealth(healthFrame({ applied_epoch: 0 }));
+  expect(heard).toHaveLength(3);
+  store.applyHealth(healthFrame({ applied_epoch: 2 }));
+  expect(heard).toHaveLength(4);
   stop();
 });
