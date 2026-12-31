@@ -12,12 +12,15 @@ import (
 
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 )
 
@@ -86,6 +89,35 @@ func TestACommittedRecordWakesThePeopleWatchingThePage(t *testing.T) {
 		if c.To.Handle == "jane" {
 			t.Error("jane was woken about her own save")
 		}
+	}
+}
+
+// THE LONGEST PAGE'S CHANGE FITS THE MAILBOX IT WAKES THROUGH, whatever is in it: a body
+// at its cap, of a character that JSON writes six bytes for. Refused there, it would wake
+// nobody.
+//
+// Mutation: let a page be twice as long.
+func TestTheLongestPagesChangeFitsTheInboundMailbox(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	r.write(author("jane"), doclet.NewPage{
+		Title: "Runbook", Body: strings.Repeat("<", doclet.MaxBody), Watchers: []string{"carla"},
+	})
+	delivery, wakes, err := doclet.NewTranslator(nil).Translate(t.Context(),
+		changefeed.Record{Payload: r.lastRecord(), Key: "k"})
+	if err != nil || !wakes {
+		t.Fatalf("translate: %v (wakes %v)", err, wakes)
+	}
+	wire, err := json.Marshal(events.New(types.RawWebhook{Body: delivery.Body, Handle: delivery.Actor,
+		FirstParty: true}, events.NewTrace()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.EventFits(topics.NotificationsInbound, wire); err != nil {
+		t.Error(err)
+	}
+	if len(wire) < 6*doclet.MaxBody {
+		t.Fatalf("the change takes %d bytes, so the body is not in it", len(wire))
 	}
 }
 
