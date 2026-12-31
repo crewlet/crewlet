@@ -1,9 +1,11 @@
 package shortcopy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -84,7 +86,7 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 			if i >= len(tc.copies) {
 				break
 			}
-			has := holding{copies: map[string]streamCopy{"S": tc.copies[i]}, readers: map[string]map[string]*server.ConsumerInfo{}}
+			has := holding{server: member, copies: map[string]streamCopy{"S": tc.copies[i]}, readers: map[string]map[string]*server.ConsumerInfo{}}
 			if i < len(tc.at) {
 				has.readers["S"] = map[string]*server.ConsumerInfo{"reader": tc.at[i]}
 			}
@@ -94,6 +96,66 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 			Msgs: 5, FirstSeq: 1, LastSeq: 5, FirstTime: noon.Add(-time.Hour), LastTime: noon.Add(-30 * time.Minute)}}}
 		if short := shortOf(in, said, 3); (len(short) == 0) != tc.whole {
 			t.Errorf("%s: short is %v, want it whole: %t", name, short, tc.whole)
+		}
+	}
+}
+
+// WHOEVER READS THE END LEARNS WHICH SERVER HAS HOW MUCH, and which reader isn't where it was: no server that has everything is named, unless
+// they all have enough and differ. Of many readers the first few are.
+//
+// Mutations: name a server that lacks nothing; name every reader; leave out who leads none, or that one is silent.
+func TestWhatIsMissingIsSaidByServer(t *testing.T) {
+	t.Parallel()
+	mailbox := func(msgs, last uint64) streamCopy {
+		return with(held("any", msgs, 1, last), func(c *streamCopy) { c.dropsOnAcks = true })
+	}
+	owed := []Owed{{Stored: noon, Messages: 7}}
+	reads := func(names ...string) (all []RestoredReader) {
+		for _, name := range names {
+			all = append(all, RestoredReader{Name: name, Copies: 3, Owed: owed})
+		}
+		return all
+	}
+	for name, tc := range map[string]struct {
+		copies  map[string]streamCopy
+		readers []RestoredReader
+		at      map[string]server.ConsumerInfo // every reader's, by its server
+		want    []string
+	}{
+		"each lacks something else": {copies: map[string]streamCopy{"c": mailbox(5, 9), "a": mailbox(7, 8), "b": {}, "d": mailbox(7, 9)},
+			want: []string{"a has it up to message 8 of 9", "b has it up to message 0 of 9", "c has 5 of 7 messages"}},
+		"one has none, and one joins": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": with(mailbox(7, 9), func(c *streamCopy) { c.moving = true }), "c": {group: "none"}},
+			want: []string{"b's copy is still joining its group or leaving it", "c has none of it"}},
+		"one is silent": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": mailbox(7, 9)}, want: []string{"2 servers answered"}},
+		"they differ": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": mailbox(8, 10), "c": mailbox(7, 9)},
+			want: []string{"its copies aren't alike", "a has 7 messages up to 9 in the group S-1", "b has 8 messages up to 10 in the group S-1",
+				"c has 7 messages up to 9 in the group S-1"}},
+		"its readers are gone": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": mailbox(7, 9), "c": mailbox(7, 9)}, readers: reads("p", "q", "r", "s", "t"),
+			want: []string{"its reader p is where it was on 0 of 3 servers", "its reader q is where it was on 0 of 3 servers",
+				"its reader r is where it was on 0 of 3 servers", "and 2 more readers"}},
+		"its reader lacks some": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": mailbox(7, 9), "c": mailbox(7, 9)}, readers: reads("p"),
+			at:   map[string]server.ConsumerInfo{"a": {}, "b": {NumPending: 2, NumAckPending: 1, Cluster: &server.ClusterInfo{Leader: "b"}}, "c": {}},
+			want: []string{"its reader p has 3 of its 7 messages"}},
+		"nobody leads its reader": {copies: map[string]streamCopy{"a": mailbox(7, 9), "b": mailbox(7, 9), "c": mailbox(7, 9)}, readers: reads("p"),
+			at: map[string]server.ConsumerInfo{"a": {}, "b": {}, "c": {}}, want: []string{"nobody leads its reader p"}},
+	} {
+		said := map[peerID]holding{}
+		for member, c := range tc.copies {
+			has := holding{server: member, copies: map[string]streamCopy{"S": c}, readers: map[string]map[string]*server.ConsumerInfo{"S": {}}}
+			if c.group == "none" {
+				has.copies = nil
+			}
+			if at, there := tc.at[member]; there {
+				at.Cluster = cmp.Or(at.Cluster, &server.ClusterInfo{Leader: "another"})
+				for _, one := range tc.readers {
+					has.readers["S"][one.Name] = &at
+				}
+			}
+			said[idOf(member)] = has
+		}
+		in := Restored{Stream: "S", Owed: owed, Readers: tc.readers, State: server.StreamState{Msgs: 7, FirstSeq: 1, LastSeq: 9, FirstTime: noon, LastTime: noon}}
+		if got := shortOf([]Restored{in}, said, 3); len(got) != 1 || got[0].Stream != "S" || !slices.Equal(got[0].Lacks, tc.want) {
+			t.Errorf("%s: it says %q, want %q", name, got, tc.want)
 		}
 	}
 }
@@ -252,10 +314,11 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 	for _, look := range []struct {
 		when  string
 		says  []answer
-		short []string
+		short []ShortRestored
 	}{
-		{"while one lacks some", []answer{{"a", 5}, {"b", 5}, {"c", 3}}, []string{"S"}},
-		{"while that has them and another is silent", []answer{{"a", 5}, {"c", 5}}, []string{"S"}},
+		{"while one lacks some", []answer{{"a", 5}, {"b", 5}, {"c", 3}}, []ShortRestored{{Stream: "S", Lacks: []string{"c has it up to message 3 of 5"}}}},
+		{"while that has them and another is silent", []answer{{"a", 5}, {"c", 5}}, []ShortRestored{{Stream: "S",
+			Lacks: []string{"2 servers answered", "its reader reader is where it was on 2 of 3 servers"}}}},
 		{"once all have them", []answer{{"a", 5}, {"b", 5}, {"c", 5}}, nil},
 	} {
 		rounds <- look.says
@@ -265,7 +328,7 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 		}
 		short, err := ShortOfRestored(ctx, asks, in, 3, 3)
 		end()
-		if err != nil || !slices.Equal(short, look.short) {
+		if err != nil || !reflect.DeepEqual(short, look.short) {
 			t.Errorf("%s short is %v (%v), want %v", look.when, short, err, look.short)
 		}
 	}

@@ -1076,22 +1076,30 @@ func (r *restoreCluster) stored(ctx context.Context, broker storingBroker) map[s
 	return all
 }
 
+// restoreShortNamed is how many streams the end names, each with what is missing of it: what stops one server mostly stops all of them.
+const restoreShortNamed = 5
+
 // filling is how far the copies of a restore ever got. A LOOK IS HELD TO THE BEST ONE BEFORE IT, never to the last: a server that answers every
 // other look alone would else move something for good, with a full disk.
 type filling struct {
 	most  map[string]uint64 // by server: the most that it ever said it holds
-	short []string          // the streams that no look has found whole yet
+	short []string          // the streams that no look has found whole yet, by name
 	look  bool              // whether short is there
 }
 
 // further is whether a look finds anything that none did before: which streams are short, where it could tell, and what each server holds.
-func (f *filling) further(short []string, told bool, stored map[string]uint64) bool {
+func (f *filling) further(short []shortcopy.ShortRestored, told bool, stored map[string]uint64) bool {
 	on := false
 	if told && !f.look {
-		f.short, f.look, on = slices.Clone(short), true, true
+		f.look, on = true, true
+		for _, is := range short {
+			f.short = append(f.short, is.Stream)
+		}
 	} else if told {
 		had := len(f.short)
-		f.short = slices.DeleteFunc(f.short, func(name string) bool { return !slices.Contains(short, name) })
+		f.short = slices.DeleteFunc(f.short, func(name string) bool {
+			return !slices.ContainsFunc(short, func(is shortcopy.ShortRestored) bool { return is.Stream == name })
+		})
 		on = len(f.short) < had
 	}
 	for node, holds := range stored {
@@ -1100,6 +1108,21 @@ func (f *filling) further(short []string, told bool, stored map[string]uint64) b
 		}
 	}
 	return on
+}
+
+// lacks is what the last look, short, found missing of the streams that none has found whole. Of all that it names where each was whole at some look
+// and never all of them at one.
+func (f *filling) lacks(short []shortcopy.ShortRestored) string {
+	var says []string
+	for _, is := range short {
+		if len(f.short) == 0 || slices.Contains(f.short, is.Stream) {
+			says = append(says, is.Stream+" ("+strings.Join(is.Lacks, "; ")+")")
+		}
+	}
+	if more := len(says) - restoreShortNamed; more > 0 {
+		says = append(says[:restoreShortNamed], "and "+words.Count(more, "more stream", "more streams"))
+	}
+	return cmp.Or(strings.Join(says, ", "), "nobody could say which stream")
 }
 
 // says is what each of servers got to, and which of them the last look, stored, had nothing of.
@@ -1122,11 +1145,11 @@ func (f *filling) says(servers []string, stored map[string]uint64) string {
 
 // everyCopyWhole waits until short names no stream, whose copies servers fill meanwhile. IT ENDS WHERE NOTHING GETS ANY FURTHER for
 // restoreStands ([filling]): a server whose disk is full or hangs takes no more, says so in its own log alone, and answers as before.
-func everyCopyWhole(ctx context.Context, copies int, servers []string, short func(context.Context) ([]string, error),
+func everyCopyWhole(ctx context.Context, copies int, servers []string, short func(context.Context) ([]shortcopy.ShortRestored, error),
 	stored func(context.Context) map[string]uint64, progress backup.Progress) error {
 	said, unread := false, ""
 	got := filling{most: map[string]uint64{}}
-	var last []string
+	var last []shortcopy.ShortRestored
 	moved := time.Now()
 	for {
 		is, err := short(ctx)
@@ -1150,14 +1173,9 @@ func everyCopyWhole(ctx context.Context, copies int, servers []string, short fun
 			moved = time.Now()
 		}
 		if ctx.Err() == nil && time.Since(moved) >= restoreStands {
-			lacks := got.short
-			if len(lacks) == 0 {
-				lacks = last // Each was whole at some look, and never all at one.
-			}
-			return fmt.Errorf("engine: the copies haven't got any further for %s, and short of %s is %s (%s). Look at the disk under "+
-				"stream.store_dir on every server. %s: %w", restoreStands, words.Count(copies, "copy", "copies"),
-				cmp.Or(words.AndMore(lacks, 5), "every stream, for all that can be read"), got.says(servers, holds), beginAgain,
-				cmp.Or(err, ErrRestoreServer))
+			return fmt.Errorf("engine: the copies haven't got any further for %s, and aren't whole: %s. In all, %s. What stopped "+
+				"them isn't known here: read what `crewlet restore` said meanwhile on each server that lacks something. %s: %w", restoreStands,
+				got.lacks(last), got.says(servers, holds), beginAgain, cmp.Or(err, ErrRestoreServer))
 		}
 		select {
 		case <-ctx.Done():
@@ -1179,12 +1197,12 @@ func restoredStands(in []shortcopy.Restored) map[string]uint64 {
 	return ends
 }
 
-// shortOf is what [everyCopyWhole] asks for: which streams are short of copies on broker's cluster of so many servers, held against in and
+// shortOf is what [everyCopyWhole] asks for: which streams are short of copies, and of what, on broker's cluster of so many servers, held against in and
 // against what the restore made itself, counted at the first look. A SERVER HAS restoreSilence TO ANSWER, as for any other question: one
 // that counts thousands of readers on a busy disk is slow, and would hold nothing at any look that is shorter than its answer takes.
-func shortOf(broker *jetstream.Coordination, in *[]shortcopy.Restored, copies, servers int) func(context.Context) ([]string, error) {
+func shortOf(broker *jetstream.Coordination, in *[]shortcopy.Restored, copies, servers int) func(context.Context) ([]shortcopy.ShortRestored, error) {
 	counted := false
-	return func(ctx context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]shortcopy.ShortRestored, error) {
 		if !counted {
 			all, err := broker.Counted(ctx, *in)
 			if err != nil {

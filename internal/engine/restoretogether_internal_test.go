@@ -476,7 +476,7 @@ func TestTheServerLooksForUnplacedConsumersBeforeARestoreBegins(t *testing.T) {
 // with the streams that are short without it. The end says how far each server got.
 //
 // Mutations: wait for good; end by the time alone, or by what is short alone; begin the time again at each look; hold a look to the one before;
-// leave out who never answered.
+// leave out who never answered; name every stream; name one that was whole.
 func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 	t.Parallel()
 	errAway := errors.New("no stream answers")
@@ -487,7 +487,7 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 	}
 	every := func(after time.Duration) bool { return after/restoreAskEvery%2 == 0 } // other look
 	for name, tc := range map[string]struct {
-		short  func(after time.Duration) ([]string, error)
+		short  func(after time.Duration) ([]string, error) // Each lacks what "it" says.
 		stored func(after time.Duration) map[string]uint64
 		ends   time.Duration
 		says   string // the refusal
@@ -505,10 +505,14 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				return []string{"A", "B", "C"}[min(int(after/time.Minute), 3):], nil
 			},
 			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
-		"nothing moves": {ends: restoreStands, says: `short of 3 copies is "A" and "B" (node-0 has 7 bytes; node-1 has 7 bytes; node-2 has 7 bytes).`,
+		"nothing moves": {ends: restoreStands, says: "and aren't whole: A (node-2 has 1 of 2 messages of A), " +
+			"B (node-2 has 1 of 2 messages of B). In all, node-0 has 7 bytes; node-1 has 7 bytes; node-2 has 7 bytes. ",
 			short:  func(time.Duration) ([]string, error) { return []string{"A", "B"}, nil },
 			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
-		"nothing moves any more": {ends: time.Minute + restoreStands, says: `short of 3 copies is "B" (node-0 `,
+		"six stand still": {ends: restoreStands, says: "messages of E), and 1 more stream. In all, ",
+			short:  func(time.Duration) ([]string, error) { return []string{"A", "B", "C", "D", "E", "F"}, nil },
+			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
+		"nothing moves any more": {ends: time.Minute + restoreStands, says: "whole: B (node-2 has 1 of 2 messages of B). In all, ",
 			short: func(after time.Duration) ([]string, error) {
 				return []string{"A", "B"}[min(int(after/time.Minute), 1):], nil
 			},
@@ -517,7 +521,7 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 			short:  func(time.Duration) ([]string, error) { return nil, errAway },
 			stored: func(time.Duration) map[string]uint64 { return nil }},
 		"one with a full disk answers now and then": {ends: restoreStands,
-			says: `is "B" (node-0 has 200 MiB; node-1 never said what it has; node-2 has 50 MiB).`,
+			says: "whole: B (node-2 has 1 of 2 messages of B). In all, node-0 has 200 MiB; node-1 never said what it has; node-2 has 50 MiB. ",
 			short: func(after time.Duration) ([]string, error) {
 				if every(after) {
 					return []string{"B"}, nil
@@ -545,7 +549,7 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				}
 				return holds
 			}},
-		"one drops again and again what it took": {ends: restoreStands, says: "node-2 has 100 MiB).",
+		"one drops again and again what it took": {ends: restoreStands, says: "node-2 has 100 MiB. ",
 			short: func(time.Duration) ([]string, error) { return []string{"A"}, nil },
 			stored: func(after time.Duration) map[string]uint64 {
 				holds := alike(200 << 20)
@@ -554,7 +558,7 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				}
 				return holds
 			}},
-		"one is silent at the end": {ends: restoreStands, says: `node-2 had 7 bytes, and doesn't answer now)`,
+		"one is silent at the end": {ends: restoreStands, says: `node-2 had 7 bytes, and doesn't answer now. `,
 			short: func(time.Duration) ([]string, error) { return []string{"A"}, nil },
 			stored: func(after time.Duration) map[string]uint64 {
 				if after == 0 {
@@ -569,7 +573,13 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 				from := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), 2*long)
 				defer cancel()
-				err := everyCopyWhole(ctx, 3, servers, func(context.Context) ([]string, error) { return tc.short(time.Since(from)) },
+				err := everyCopyWhole(ctx, 3, servers, func(context.Context) (short []shortcopy.ShortRestored, err error) {
+					names, err := tc.short(time.Since(from))
+					for _, name := range names {
+						short = append(short, shortcopy.ShortRestored{Stream: name, Lacks: []string{"node-2 has 1 of 2 messages of " + name}})
+					}
+					return short, err
+				},
 					func(context.Context) map[string]uint64 { return tc.stored(time.Since(from)) }, func(string) {})
 				if took := time.Since(from); took < tc.ends || took > tc.ends+restoreAskEvery {
 					t.Errorf("it ends after %s, want %s", took, tc.ends)

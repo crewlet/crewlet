@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Restored is a stream as a restore put it onto a cluster: what every copy of it has to hold.
@@ -72,6 +76,13 @@ const askedAgain = 2 * time.Second
 // lookedAgain is how long after the last server's answer all are asked again, where what they said isn't enough yet.
 const lookedAgain = 100 * time.Millisecond
 
+// ShortRestored is a stream that isn't as it was restored on every server yet, and what is known to be missing, for people: which server has
+// how much of it, and which reader isn't where it was.
+type ShortRestored struct {
+	Stream string
+	Lacks  []string
+}
+
 // ShortOfRestored names each of the streams in that fewer than copies of the cluster's servers hold as it was restored, nil once none is
 // left. servers is how many there are.
 //
@@ -82,7 +93,7 @@ const lookedAgain = 100 * time.Millisecond
 // whatever it said before: each look has answers of its own.
 //
 // ONE THAT IS SLOW IS WAITED FOR, for as long as ctx lasts, and only then is it silent: it says where thousands of readers are.
-func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies, servers int) (short []string, err error) {
+func ShortOfRestored(ctx context.Context, system *nats.Conn, in []Restored, copies, servers int) (short []ShortRestored, err error) {
 	err = eachHolding(ctx, system, servers, func(said map[peerID]holding) bool {
 		short = shortOf(in, said, copies)
 		return len(short) == 0 || len(said) >= servers
@@ -186,13 +197,52 @@ func holdingIn(info *server.JSInfo, name string) holding {
 //
 // THEY ALSO HAVE TO AGREE: one that was written to since holds more than was restored, and all of its copies the same more. AGREEING ISN'T
 // ENOUGH: were an empty copy to lead, the others would drop what that one lacks, and all agree on nothing.
-func shortOf(in []Restored, said map[peerID]holding, copies int) (short []string) {
+func shortOf(in []Restored, said map[peerID]holding, copies int) (short []ShortRestored) {
 	for _, r := range in {
-		if r.wholeOn(said) < copies || !r.readOn(said) {
-			short = append(short, r.Stream)
+		whole, unread := r.wholeOn(said) >= copies, r.unreadOn(said)
+		if whole && len(unread) == 0 {
+			continue
 		}
+		is := ShortRestored{Stream: r.Stream}
+		if !whole {
+			is.Lacks = r.lacksOn(said, copies)
+		}
+		if more := len(unread) - missingNamed; more > 0 {
+			unread = append(unread[:missingNamed], "and "+words.Count(more, "more reader", "more readers"))
+		}
+		is.Lacks = append(is.Lacks, unread...)
+		short = append(short, is)
 	}
 	return short
+}
+
+// lacksOn is what each server that said something has of r, where that is too little. COPIES THAT ARE EACH ENOUGH AND NOT ALIKE are all
+// told, since nobody knows which one is right.
+func (r Restored) lacksOn(said map[peerID]holding, copies int) (lacks []string) {
+	var alike []string
+	for _, is := range slices.SortedFunc(maps.Values(said), func(a, b holding) int { return strings.Compare(a.server, b.server) }) {
+		c, holds := is.copies[r.Stream]
+		end, least := r.wants(c)
+		switch {
+		case !holds:
+			lacks = append(lacks, is.server+" has none of it")
+		case c.moving:
+			lacks = append(lacks, is.server+"'s copy is still joining its group or leaving it")
+		case c.last < end:
+			lacks = append(lacks, fmt.Sprintf("%s has it up to message %d of %d", is.server, c.last, end))
+		case c.msgs < least:
+			lacks = append(lacks, fmt.Sprintf("%s has %d of %s", is.server, c.msgs, words.Count(int(least), "message", "messages")))
+		default:
+			alike = append(alike, fmt.Sprintf("%s has %s up to %d in the group %s", is.server, words.Count(int(c.msgs), "message", "messages"), c.last, c.group))
+		}
+	}
+	if len(said) < copies {
+		lacks = append(lacks, words.Count(len(said), "server answered", "servers answered"))
+	}
+	if len(lacks) == 0 {
+		return append([]string{"its copies aren't alike"}, alike...)
+	}
+	return lacks
 }
 
 // wholeOn is how many of the servers that said something hold all of r, and the same.
@@ -214,20 +264,24 @@ func (r Restored) wholeOn(said map[peerID]holding) int {
 	return most
 }
 
-// lackedBy is whether c holds less of r than a copy may that nobody but the restore has written since. A LATER WRITE EXCUSES NOTHING: it
-// adds a message, and replaces at most the one before it under its key. WHAT MAY BE GONE:
+// lackedBy is whether c holds less of r than a copy has to ([Restored.wants]).
+func (r Restored) lackedBy(c streamCopy) bool {
+	end, least := r.wants(c)
+	return c.last < end || c.msgs < least
+}
+
+// wants is where c, a copy that nobody but the restore has written since, has to end at least, and how many messages it has to have. A LATER
+// WRITE EXCUSES NOTHING: it adds a message, and replaces at most the one before it under its key. WHAT MAY BE GONE:
 //   - at the beginning, what was old enough for the stream's age limit;
 //   - of a mailbox, what nobody is owed: each server drops by itself what all have acknowledged, and a backup can hold some of it still.
 //     Where that doesn't list its messages, whatever lies below the furthest reader.
 //
-// WHOSE MESSAGES ARE MISSING it can't tell, where a copy hasn't dropped all that it may: each reader's own leader does ([Restored.readOn]).
-func (r Restored) lackedBy(c streamCopy) bool {
+// WHOSE MESSAGES ARE MISSING it can't tell, where a copy hasn't dropped all that it may: each reader's own leader does ([Restored.unreadOn]).
+func (r Restored) wants(c streamCopy) (end, least uint64) {
 	was := r.State
-	if c.last < max(was.LastSeq, r.Last) {
-		return true
-	}
+	end = max(was.LastSeq, r.Last)
 	if c.dropsOnAcks && !r.Unlisted && len(r.Readers) > 0 {
-		return c.msgs < c.stillOwed(r.Owed)
+		return end, c.stillOwed(r.Owed)
 	}
 	may := uint64(0)
 	if c.agedOut(was.FirstTime) && c.first > was.FirstSeq && (c.msgs > 0 || c.agedOut(was.LastTime)) {
@@ -244,7 +298,7 @@ func (r Restored) lackedBy(c streamCopy) bool {
 			may += given - was.FirstSeq + 1
 		}
 	}
-	return was.Msgs > c.msgs && was.Msgs-c.msgs > may
+	return end, was.Msgs - min(may, was.Msgs)
 }
 
 // agedOut is whether the stream's age limit may have taken what was stored then from c.
@@ -262,15 +316,19 @@ func (c streamCopy) stillOwed(owed []Owed) (n uint64) {
 	return n
 }
 
-// readOn is whether each reader of r is on as many servers as keep it, where it was, AND STILL TO BE GIVEN ALL THAT IT IS OWED: a reader
+// unreadOn is each reader of r that isn't on as many servers as keep it, where it was, OR ISN'T TO BE GIVEN ALL THAT IT IS OWED: a reader
 // that was deleted takes its messages along, and one that is made anew in its place stands right and has nothing to read. Its leader
 // counts them, by its own copy, and copies are alike ([Restored.wholeOn]). NEITHER BEHIND NOR AHEAD: nobody reads during a
 // restore, and a copy from before it that is ahead would pass over messages once it leads. Only the age limit moves one, up to the first
 // message that is left. One that was given nothing counts from zero where it isn't led. One that ends by itself may be over everywhere.
-func (r Restored) readOn(said map[peerID]holding) bool {
-	return !slices.ContainsFunc(r.Readers, func(reader RestoredReader) bool {
+func (r Restored) unreadOn(said map[peerID]holding) (short []string) {
+	for _, reader := range r.Readers {
 		there, far := 0, 0
-		has := len(reader.Owed) == 0
+		var has, owed uint64 // by its leader
+		led := false
+		for _, some := range reader.Owed {
+			owed += some.Messages
+		}
 		for _, is := range said {
 			at := is.readers[r.Stream][reader.Name]
 			if at == nil {
@@ -278,7 +336,9 @@ func (r Restored) readOn(said map[peerID]holding) bool {
 			}
 			there++
 			if at.Cluster == nil || at.Cluster.Leader == is.server {
-				has = has || at.NumPending+uint64(at.NumAckPending) >= is.copies[r.Stream].stillOwed(reader.Owed)
+				if counts, still := at.NumPending+uint64(at.NumAckPending), is.copies[r.Stream].stillOwed(reader.Owed); !led || counts >= still {
+					led, has, owed = true, counts, still
+				}
 			}
 			gone := max(is.copies[r.Stream].first, 1) - 1
 			behind := at.AckFloor.Stream < reader.Acked || reader.Given && at.Delivered.Stream < reader.Delivered
@@ -286,6 +346,14 @@ func (r Restored) readOn(said map[peerID]holding) bool {
 				far++
 			}
 		}
-		return !has || far < reader.Copies && (there > 0 || !reader.Ends)
-	})
+		switch {
+		case far < reader.Copies && (there > 0 || !reader.Ends):
+			short = append(short, fmt.Sprintf("its reader %s is where it was on %d of %s", reader.Name, far, words.Count(reader.Copies, "server", "servers")))
+		case !led && owed > 0:
+			short = append(short, "nobody leads its reader "+reader.Name)
+		case has < owed:
+			short = append(short, fmt.Sprintf("its reader %s has %d of its %s", reader.Name, has, words.Count(int(owed), "message", "messages")))
+		}
+	}
+	return short
 }

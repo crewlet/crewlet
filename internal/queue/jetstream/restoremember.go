@@ -142,10 +142,10 @@ func (c *Coordination) Counted(ctx context.Context, in []shortcopy.Restored) ([]
 	return all, err
 }
 
-// Short names each of the restored streams in that fewer than copies of the cluster's servers have, of which there are so many, nil once
+// Short is each of the restored streams in that fewer than copies of the cluster's servers have, of which there are so many, nil once
 // none is left: only then may they stop. By each server's own word, as it is asked, which it has as long for as ctx lasts
 // ([shortcopy.ShortOfRestored]).
-func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copies, servers int) ([]string, error) {
+func (c *Coordination) Short(ctx context.Context, in []shortcopy.Restored, copies, servers int) ([]shortcopy.ShortRestored, error) {
 	system, err := c.owned.auth.system.connect(c.owned.ns)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: connect to ask the servers what they hold: %w", err)
