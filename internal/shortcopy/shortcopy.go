@@ -667,17 +667,29 @@ type difference struct {
 	past uint64
 	// unsure is whether no look that found it could tell whether the other copy is written.
 	unsure bool
+	// near is the closer looks that found it, from the first one's start to the latest one's end ([record.nears]).
+	near span
 }
 
-// stands is whether looks a lookEvery apart found it.
-func (d difference) stands() bool { return d.last.Sub(d.since) >= lookEvery }
+// span is the time over which looks said the same.
+type span struct{ since, last time.Time }
+
+// stands is whether looks a lookEvery apart found it: single ones, or closer ones. THE TWO DON'T ADD UP, for under mail a single
+// one finds any copy short now and then, and would make a minute of one closer look.
+func (d difference) stands() bool {
+	return d.last.Sub(d.since) >= lookEvery || d.near.last.Sub(d.near.since) >= lookEvery
+}
 
 // told is since when a person is told of it, if at all yet.
 func (d difference) told() (since time.Time, tell bool) {
 	if !d.known.IsZero() {
 		return d.known, true
 	}
-	return d.since, d.stands()
+	since = d.since
+	if !d.near.since.IsZero() && d.near.since.Before(since) {
+		since = d.near.since
+	}
+	return since, d.stands()
 }
 
 // handed is a stream's lead given to a member: to which start of its server, and
@@ -1069,20 +1081,13 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		delete(r.mending, p)
 		d, found := r.differs[p]
 		_, told := d.told()
-		if k, was := r.known[stream]; was {
-			d.known = k.Since // The restart in between made nothing whole.
-		}
 		if !found || d.since.After(d.last) || (!d.stands() && now.Sub(d.last) > maxUnseen) {
 			d.since, d.unsure = now, true
 		}
 		// A LOSS UNTIL THE OTHER SAYS THAT ITS COPY STANDS STILL: waiting for its word would
 		// leave a short copy the lead for as long as a whole fleet takes to start.
 		d.last, d.missing, d.past, d.unsure = now, v.missing, max(mine.last, theirs.last), d.unsure && v.unsure
-		r.differs[p] = d
-		if _, tell := d.told(); tell && !told {
-			r.disproves(pair{stream, r.self})
-			r.weighAnew(stream)
-		}
+		d = r.foundShort(p, d, told)
 		if !v.unsure {
 			r.compared(stream, p.member, mine.members)
 		}
@@ -1106,6 +1111,19 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		}
 	}
 	return hand, again
+}
+
+// foundShort notes d, that this member's own copy is short beside the one p names. told is whether a person was told of it before.
+func (r *record) foundShort(p pair, d difference, told bool) difference {
+	if k, was := r.known[p.stream]; was {
+		d.known = k.Since // The restart in between made nothing whole.
+	}
+	r.differs[p] = d
+	if _, tell := d.told(); tell && !told {
+		r.disproves(pair{p.stream, r.self})
+		r.weighAnew(p.stream)
+	}
+	return d
 }
 
 // fullest is who holds the most of stream as far as is known, and whether this member's copy
@@ -1181,7 +1199,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	if doubt {
 		v.more = judge(fullest, c).missing > 0
 		var over bool
-		if v, over = r.looksCloser(of, v, now); !over {
+		if v, _, over = r.looksCloser(of, v, now); !over {
 			return
 		}
 	}
@@ -1310,6 +1328,10 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 		if !seen || now.Sub(since) < stays || mailbox && !r.proofs[pair{p.stream, r.self}][p.member].stands() {
 			return false
 		}
+	} else if !d.near.last.IsZero() && now.Sub(d.near.last) <= nearFor {
+		d.since = now // A closer look says more than one asking, and only another one ends what it found ([record.nears]).
+		r.differs[p] = d
+		return false
 	}
 	delete(r.mending, p)
 	return true

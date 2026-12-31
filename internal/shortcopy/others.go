@@ -234,7 +234,7 @@ func (n names) byStream(pairs []pair) map[string][]string {
 
 // lasts is whether looks lacksFor apart found it, which is enough to wait for a copy. To
 // report one takes longer ([difference.stands]).
-func (d difference) lasts() bool { return d.last.Sub(d.since) >= lacksFor }
+func (d difference) lasts() bool { return d.stands() || d.last.Sub(d.since) >= lacksFor }
 
 // fuller is the members whose copy of any stream was found to hold messages that this one's lacks,
 // for as long as a member that wants to stop looks for that ([difference.lasts]), and is written.

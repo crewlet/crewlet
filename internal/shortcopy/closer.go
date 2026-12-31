@@ -26,6 +26,17 @@ const (
 	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
+
+	// shortIn is of how many askings one at least has to show a loss, besides, for a closer look to find this member's own copy short:
+	// under mail so few may tell that a share of them alone says nothing. Measured at 97 to 240 letters a second, also in the first two
+	// minutes after a crash and over a link with 100 ms: 17 of 513 such looks at whole copies went by the share, and of those none had
+	// more than 11 askings of 39 that showed a loss. Of 160 at copies that lacked one letter or more, 158 had a third.
+	shortIn = 3
+	// fewestAsked is how many askings such a look needs for that. Of those cut down to their first 5, 10, 15 and 20, a third at whole
+	// copies would have found 33 of 800 short, 4 of 727, 1 of 684 and none of 623. So many come where an answer takes half a second.
+	fewestAsked = 20
+	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
+	nearFor = 3 * lookEvery
 )
 
 // closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
@@ -35,6 +46,9 @@ type closeLook struct {
 	short, more   int
 	missing       uint64
 }
+
+// alike is whether enough of the askings that could tell showed nothing missing.
+func (l closeLook) alike() bool { return l.level*levelIn >= l.level+l.short }
 
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
 // nothing since. BY FEWER THAN THAT ONE CAN'T TELL whether what is gone was acknowledged or lost.
@@ -49,12 +63,12 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 
 // looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
 // soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
-// [record.rests] none begins.
-func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, over bool) {
+// [record.rests] none begins. l is what it was over.
+func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, l closeLook, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || now.Sub(l.latest) > closeGap {
 		if r.rests(of, now) {
-			return verdict{}, false
+			return verdict{}, l, false
 		}
 		l = closeLook{began: now}
 	}
@@ -67,7 +81,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
-		return verdict{compared: true, readers: v.readers}, true
+		return verdict{compared: true, readers: v.readers}, l, true
 	case v.level:
 		l.level++
 	case v.missing > 0:
@@ -75,14 +89,40 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	}
 	if now.Sub(l.began) < closeFor {
 		r.closer[of] = l
-		return verdict{}, false
+		return verdict{}, l, false
 	}
 	delete(r.closer, of)
 	r.rest[of] = now.Add(r.restsFor(of, now))
-	if l.level*levelIn < l.level+l.short {
-		return verdict{compared: true, missing: l.missing, settles: true}, true
+	if !l.alike() {
+		return verdict{compared: true, missing: l.missing, settles: true}, l, true
 	}
-	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, true
+	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, l, true
+}
+
+// nears takes l, a closer look at mine that is over and said v: this member's own copy beside other. ONE THAT FINDS IT SHORT COUNTS,
+// for under heavy mail a single asking shows nothing missing now and then, and one of those within the minute has the regular looks
+// begin anew. What it found ends by one that finds the two alike, or if none says so again within [nearFor]. ONCE THAT STANDS it ends
+// as any other does ([record.mends]).
+func (r *record) nears(p pair, l closeLook, v verdict, mine, other streamCopy, now time.Time) {
+	d, found := r.differs[p]
+	_, told := d.told()
+	switch {
+	case v.missing > 0 && l.asked >= fewestAsked && l.short*shortIn >= l.asked:
+		if now.Sub(d.near.last) > nearFor {
+			d.near.since = l.began
+		}
+		if !found {
+			d.since, d.missing = now, l.missing // Past last, which the next single one goes by.
+		}
+		d.near.last, d.past = now, max(d.past, mine.last, other.last)
+		r.foundShort(p, d, told)
+	case found && !d.stands() && !d.near.last.IsZero() && (v.sure() || l.level > 0 && l.alike()):
+		if d.near = (span{}); d.since.After(d.last) {
+			delete(r.differs, p)
+		} else {
+			r.differs[p] = d
+		}
+	}
 }
 
 // restsFor is how long after a look that is over at now, and didn't find the copy whole, the next one at it begins: A
@@ -147,10 +187,12 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 	}
 	v := compare(mine, before, other)
 	if v.compared && r.inDoubt(of, mine) {
-		var over bool
-		if v, over = r.looksCloser(of, v, now); !over {
+		all, l, over := r.looksCloser(of, v, now)
+		if !over {
 			return
 		}
+		v = all
+		r.nears(pair{stream, other.member}, l, v, mine, other, now)
 	}
 	r.proves(of.pair, of.against, v, now)
 	r.vouched(stream)

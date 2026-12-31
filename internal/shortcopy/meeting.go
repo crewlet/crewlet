@@ -184,7 +184,7 @@ func (r *record) meets(of versus, readers string, now time.Time) {
 // mail one count beside another tells neither that c is short nor that it isn't.
 func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) {
 	of := versus{p, r.self}
-	if v, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
+	if v, _, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
 		r.meets(of, v.readers, now)
 		r.vouched(p.stream)
 	}

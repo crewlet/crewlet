@@ -1,0 +1,138 @@
+package shortcopy
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// two is member's copy of a mailbox that only a and b hold, at work and with msgs letters.
+func two(member string, msgs uint64) streamCopy {
+	return atWork(with(mail(member, msgs), func(c *streamCopy) { c.members, c.copies = ids("a", "b"), 2 }))
+}
+
+// nearLook has r look closer at this member's own copy beside b's from at on with asks askings, at which short ones show three letters
+// missing, level ones nothing, and the rest can't tell. A meeting is one at which the two are found alike.
+func nearLook(r *record, asks, short, level int, meeting bool, at time.Time) {
+	mine := two("a", 990)
+	for i := range asks {
+		other := two("b", 990)
+		switch {
+		case meeting && i == 20:
+			mine, other = with(mine, func(c *streamCopy) { c.place = place{1, 2000} }), with(other, func(c *streamCopy) { c.place = place{1, 2000} })
+		case i < short:
+			other = two("b", 993)
+		case i >= short+level:
+			other = with(two("b", 991), func(c *streamCopy) { c.last = 1003 }) // Three came since, and one of those is dropped, or lost here.
+		}
+		if r.itself("S", mine, mine, other, at.Add(closeFor*time.Duration(i)/time.Duration(asks-1))); len(r.closer) == 0 {
+			return
+		}
+	}
+}
+
+// WHAT CLOSER LOOKS A MINUTE APART FIND THIS MEMBER'S OWN COPY TO LACK, IT LACKS, though every single look between them shows nothing
+// missing, as under heavy mail some do. One of them is not enough, nor is it with single ones that find it short, which under mail
+// a whole one is now and then. What it found ends by one that finds the two alike.
+//
+// Mutations: have a single look end it; have one closer look be enough, or make a minute of it and single ones; go by a look at which
+// few askings showed the loss, or of few askings; go on past one that finds the two alike, or that they meet; have one that can't tell end it; or have
+// what one found wait for ever.
+func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
+	t.Parallel()
+	type looks struct {
+		at           time.Duration
+		short, level int
+		meeting      bool
+		asks         int // 41 where it isn't said.
+	}
+	at := func(seconds ...int) map[time.Duration]bool {
+		short := map[time.Duration]bool{}
+		for _, s := range seconds {
+			short[time.Duration(s)*time.Second] = true
+		}
+		return short
+	}
+	b := pair{"S", idOf("b")}
+	for name, tc := range map[string]struct {
+		closer []looks
+		single map[time.Duration]bool // Which of the single looks find it short.
+		want   bool
+	}{
+		"two of them":                           {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 41}}, want: true},
+		"two, and a third of the askings":       {closer: []looks{{short: 14}, {at: 70 * time.Second, short: 14}}, want: true},
+		"two, and fewer askings than that":      {closer: []looks{{short: 13}, {at: 70 * time.Second, short: 13}}},
+		"two of twenty askings each":            {closer: []looks{{asks: 20, short: 20}, {at: 70 * time.Second, asks: 20, short: 20}}, want: true},
+		"two of nineteen":                       {closer: []looks{{asks: 19, short: 19}, {at: 70 * time.Second, asks: 19, short: 19}}},
+		"one of them":                           {closer: []looks{{short: 41}}},
+		"one, and a single one a minute later":  {closer: []looks{{short: 41}}, single: at(15, 65)},
+		"one, and every third single one":       {closer: []looks{{short: 41}}, single: at(15, 30, 45, 60, 75)},
+		"one between them finds the two alike":  {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 5, level: 30}, {at: 140 * time.Second, short: 41}}},
+		"the two meet between them":             {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 20, meeting: true}, {at: 140 * time.Second, short: 41}}},
+		"one between them can't tell":           {closer: []looks{{short: 41}, {at: 70 * time.Second}, {at: 140 * time.Second, short: 41}}, want: true},
+		"they meet once after two of them":      {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 41}, {at: 140 * time.Second, short: 20, meeting: true}}, want: true},
+		"the second comes four minutes after":   {closer: []looks{{short: 41}, {at: 4 * time.Minute, short: 41}}},
+		"and single ones just before that":      {closer: []looks{{short: 41}, {at: 4 * time.Minute, short: 41}}, single: at(195, 200, 205, 210, 215, 220, 225, 230, 235)},
+		"none of them, and single ones at last": {closer: []looks{{}}, single: at(15, 65)},
+	} {
+		r, began := startedRecord("a"), time.Now()
+		mine := copies(two("a", 990), false)
+		r.own, r.before, r.groups["S"] = mine, mine, ids("a", "b")
+		r.hears(b.member, "b1", copies(two("b", 990), false), began)
+		for i, l := range tc.closer {
+			at := began.Add(l.at)
+			nearLook(r, cmp.Or(l.asks, 41), l.short, l.level, l.meeting, at)
+			end := at.Add(closeFor + 18*relookEvery)
+			if i+1 < len(tc.closer) {
+				end = began.Add(tc.closer[i+1].at)
+			}
+			for single := at.Add(closeFor + relookEvery); single.Before(end); single = single.Add(relookEvery) { //fixedwait:stated the instants of the looks this test takes
+				theirs := two("b", 990)
+				if tc.single[single.Sub(began)] { //fixedwait:stated the instants of the looks this test takes
+					theirs = two("b", 993)
+				}
+				r.rest[versus{pair{"S", r.self}, b.member}] = end // The closer looks are this test's.
+				r.look(mine, copies(theirs, false), single)
+			}
+		}
+		since, got := r.differs[b].told()
+		if _, short := r.fullest("S"); got != tc.want || short != tc.want {
+			t.Errorf("%s: a person is told that it is short: %t, and it counts as that: %t; want %t", name, got, short, tc.want)
+		}
+		if got && !slices.Contains(r.fuller(), b.member) {
+			t.Errorf("%s: whoever stops b isn't told that it holds more", name)
+		}
+		if got && !since.Equal(began) {
+			t.Errorf("%s: it is short since %v after the first look began", name, since.Sub(began)) //fixedwait:stated the instant a person is told
+		}
+	}
+}
+
+// ONE THAT IS FOUND SHORT WRONGLY IS LOST TO NOBODY FOR THAT: its member gives it away only while the leader's shows more letters at each
+// of the last looks, and no other one fewer than the leader's.
+//
+// Mutation: go by what was found alone.
+func TestACopyWronglyFoundShortIsKeptBesideAShortLeader(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		leads, other uint64
+		want         string
+	}{
+		"the leader's is short":                 {980, 990, "no member that holds more leads the stream"},
+		"the leader's and the other's":          {980, 980, "no member that holds more leads the stream"},
+		"the leader's is alike":                 {990, 990, "no member that holds more leads the stream"},
+		"the other's is short of the leader's":  {993, 980, `members "a" and "c" have short copies: restart member c`},
+		"both others hold more than this one's": {993, 993, ""},
+	} {
+		r, own := threeCopies(mail("a", 990), leader(mail("b", tc.leads)), mail("c", tc.other), now)
+		r.differs[pair{"S", idOf("b")}] = difference{since: now, near: span{since: now.Add(-70 * time.Second), last: now}, missing: 3}
+		m := menderOf(r, t.TempDir())
+		m.ends = before(1000)
+		if _, why := m.spareNow("S", own, now); !strings.HasPrefix(why, tc.want) || tc.want == "" && why != "" {
+			t.Errorf("%s: it isn't given away for %q; want %q", name, why, tc.want)
+		}
+	}
+}

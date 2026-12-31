@@ -80,13 +80,13 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 			if i > 0 && i == tc.gap {
 				now = now.Add(closeGap)
 			}
-			if got, over := r.looksCloser(of, v, now); over {
+			if got, _, over := r.looksCloser(of, v, now); over {
 				t.Errorf("%s: over after %d askings: %+v", name, i+1, got)
 			}
 			now = now.Add(closeEvery)
 		}
 		tc.want.hides = false
-		if got, over := r.looksCloser(of, untell, now); over != tc.over || got != tc.want {
+		if got, _, over := r.looksCloser(of, untell, now); over != tc.over || got != tc.want {
 			t.Errorf("%s: %+v, over: %t; want %+v, %t", name, got, over, tc.want, tc.over)
 		}
 	}
@@ -96,7 +96,7 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 			r.looksCloser(of, v, now)
 			now = now.Add(closeEvery)
 		}
-		if got, over := r.looksCloser(of, met, now); !over || got != whole || len(r.closer) > 0 {
+		if got, _, over := r.looksCloser(of, met, now); !over || got != whole || len(r.closer) > 0 {
 			t.Errorf("they meet %s: %+v, over: %t, looking on: %t; want it whole and over", name, got, over, len(r.closer) > 0)
 		}
 	}
@@ -199,7 +199,7 @@ func TestTheNextLookAtACopyWaits(t *testing.T) {
 			t.Errorf("%s: the next look comes a second before %v: %t, and then: %t", name, tc.lasts,
 				r.proving(c.member, over.Add(tc.lasts-time.Second)), r.proving(c.member, over.Add(tc.lasts)))
 		}
-		if _, over := r.looksCloser(versus{c, r.self}, verdict{}, over.Add(tc.lasts-time.Second)); over || tc.lasts > 0 && len(r.closer) > 0 {
+		if _, _, over := r.looksCloser(versus{c, r.self}, verdict{}, over.Add(tc.lasts-time.Second)); over || tc.lasts > 0 && len(r.closer) > 0 {
 			t.Errorf("%s: a regular look begins the next one sooner: %+v", name, r.closer)
 		}
 	}
@@ -213,11 +213,11 @@ func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
 	t.Parallel()
 	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
 	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
-		if _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(d)); over {
+		if _, _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(d)); over {
 			t.Fatalf("over after %v", d)
 		}
 	}
-	if got, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(closeFor)); !over || got.missing != 1 {
+	if got, _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(closeFor)); !over || got.missing != 1 {
 		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it short", over, got)
 	}
 }
