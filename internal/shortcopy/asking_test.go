@@ -383,7 +383,7 @@ func TestOpenLooksKeepNoDifferenceAlive(t *testing.T) {
 	}
 	look(lookEvery, short)
 	if d := r.differs[p]; !d.since.Equal(noon.Add(lookEvery)) {
-		t.Errorf("the look a minute later goes on with the difference of %v before it", lookEvery-d.since.Sub(noon))
+		t.Errorf("the look a minute later goes on with the difference noted at %s, want its own of %s", d.since, noon.Add(lookEvery))
 	}
 }
 
