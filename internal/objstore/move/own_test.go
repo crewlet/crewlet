@@ -896,6 +896,54 @@ func TestASecondLookEndsWithTheRecordItBeganAt(t *testing.T) {
 	})
 }
 
+// NOR DOES A SECOND LOOK CALL A FILE LOST THAT WENT ELSEWHERE SINCE IT BEGAN, whoever asks for what it found: the rows that it goes by are as they are by then.
+//
+// Mutation: leave it unasked whether the record still stands.
+func TestASecondLookCallsNoFileLostThatWentElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		since string // what the record says by the time it asks the rows, "" for what it did
+		lost  bool
+	}{
+		"while they are where they were":    {lost: true},
+		"once somebody has them go further": {since: "c, b ~"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				l := newLeft(t, "b")
+				l.file("", "old", l.own)
+				l.looks("b", "b ~")
+				time.Sleep(24 * time.Hour)
+				goesOn := make(chan struct{})
+				l.asks(2, func() error { <-goesOn; return nil })
+				if at := l.looks("b", "b ~"); !at.Own.Look {
+					t.Fatalf("the premise: %+v", at.Own)
+				}
+				l.says = func(*whereabouts.State) { // The next look has read the record, and the second one ends before that goes on.
+					if tc.since != "" {
+						record := recordOf(tc.since)
+						record.Version = l.record().Version
+						if _, ok, err := l.fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
+							t.Fatalf("SetObjectBackends = %v, %v", ok, err)
+						}
+					}
+					l.file("ENG/a.md", "one", memobj.New())
+					close(goesOn)
+					synctest.Wait()
+				}
+				at, err := l.Look(t.Context(), toB)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if lost := at.Looked != nil && at.Looked.Report.Lost.Count > 0; lost != tc.lost {
+					t.Errorf("it came to %+v, want one said to be lost: %v", at.Looked, tc.lost)
+				}
+			})
+		})
+	}
+}
+
 // WHAT IS WRONG WITH THE STORE THAT IS EMPTIED KEEPS NO FILE FROM GOING ELSEWHERE, and is said beside it. Where they are to be in it, or are, it is what
 // they wait for, unless they wait for something else that nobody is about to change. What failed is said besides, also where nobody waits for it. Once
 // nothing is there it is said to be emptied, whether it rests or not, and while they only leave it nobody minds that it has no room.

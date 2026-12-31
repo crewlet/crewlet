@@ -269,8 +269,9 @@ func (m *Mover) looksAgain(ctx context.Context, record coord.ObjectBackends) {
 	if m.passes != nil || kept.Version != record.Version || kept.In.Shut != nil {
 		return
 	}
-	m.goes(ctx, &passes{version: record.Version, second: true}, func(ctx context.Context) (keep func()) {
-		looked := m.looks(ctx, kept.In.Backend)
+	one := &passes{version: record.Version, second: true}
+	m.goes(ctx, one, func(ctx context.Context) (keep func()) {
+		looked := m.looks(ctx, kept.In.Backend, func(ctx context.Context) error { return m.stands(ctx, one) })
 		looked.Version, looked.Ended = record.Version, m.cfg.Now()
 		return func() { m.looked = &looked }
 	})
@@ -281,7 +282,9 @@ func (m *Mover) looksAgain(ctx context.Context, record coord.ObjectBackends) {
 //
 // THE PLACE COMES FIRST AND THE ROWS AFTER IT, so that none can be missed that names something up to there. WHAT IS LISTED THERE AND NO
 // ROW NAMES STAYS THERE: it came along when they left, and what somebody deleted since would be back.
-func (m *Mover) looks(ctx context.Context, to objstore.Backend) (l Looked) {
+//
+// It ends where stands says so ([Options.Stands]).
+func (m *Mover) looks(ctx context.Context, to objstore.Backend, stands func(context.Context) error) (l Looked) {
 	from, err := m.cfg.Own.Open(ctx)
 	if err == nil {
 		l.Through, l.Waits, err = m.settled(ctx, from, to)
@@ -293,7 +296,7 @@ func (m *Mover) looks(ctx context.Context, to objstore.Backend) (l Looked) {
 		return l
 	}
 	var pass Passed
-	pass.Report, pass.Err = Run(ctx, Options{From: []objstore.Backend{from}, To: to, Rows: m.cfg.Rows, Proves: true, Owed: true})
+	pass.Report, pass.Err = Run(ctx, Options{From: []objstore.Backend{from}, To: to, Rows: m.cfg.Rows, Proves: true, Owed: true, Stands: stands})
 	if l.Report = pass.Report; !pass.whole() {
 		l.Through, l.Waits = 0, pass.why()
 	}

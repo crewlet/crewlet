@@ -17,6 +17,7 @@ import (
 type Records interface {
 	ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool, error)
 	SetObjectBackends(ctx context.Context, b coord.ObjectBackends) (coord.ObjectBackends, bool, error)
+	ObjectBackendsStand(ctx context.Context, version uint64) (bool, error)
 }
 
 // Config is what a mover works with. Every field is needed but Hinders, Spares, Own and Changed.
@@ -207,6 +208,7 @@ func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last boo
 	}
 	from = append(from, givenUp...)
 	one := &passes{version: version}
+	opts.Stands = func(ctx context.Context) error { return m.stands(ctx, one) }
 	opts.Seen = func(r Report) {
 		m.mu.Lock()
 		one.report = r
@@ -239,6 +241,20 @@ func (m *Mover) goes(ctx context.Context, one *passes, run func(ctx context.Cont
 			m.cfg.Changed()
 		}
 	})
+}
+
+// stands answers nil while the record is the one that one began at, and ends one where it is another by now, as the next look would
+// ([Mover.leave]).
+func (m *Mover) stands(ctx context.Context, one *passes) error {
+	stands, err := m.cfg.Records.ObjectBackendsStand(ctx, one.version)
+	switch {
+	case err != nil:
+		return fmt.Errorf("objstore/move: ask whether the files are still where they were: %w", err)
+	case !stands:
+		one.end()
+		return context.Canceled
+	}
+	return nil
 }
 
 // cantYet is that p, which this node doesn't reach, keeps a pass from beginning.

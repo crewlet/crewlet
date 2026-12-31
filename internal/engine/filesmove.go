@@ -435,6 +435,12 @@ func (s askedStores) SetObjectBackends(ctx context.Context, b coord.ObjectBacken
 	})
 }
 
+func (s askedStores) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
+	defer cancel()
+	return s.ObjectStores.ObjectBackendsStand(ctx, version)
+}
+
 // filesRows is what names the company's files, as a move of them asks it.
 type filesRows struct {
 	collect.References

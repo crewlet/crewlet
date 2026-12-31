@@ -50,7 +50,8 @@
 // left may be the only thing to repair it from, so somebody has to bring the file back or delete it first. Whether a row
 // names it is asked of rows as new as the logs, since the ones that a node holds may be older. What the company isn't owed
 // is left behind ([Report.Left]): the engine builds it again, or nothing names it. And what a row names that no store has
-// was lost before ([Report.Lost]): there is nothing to wait for.
+// was lost before ([Report.Lost]): there is nothing to wait for. That is said only while the record is the one that the pass
+// began at ([Options.Stands]): by a later one the file may have gone into a store that the pass doesn't know.
 //
 // WHAT A READER GOES ON WITHOUT GOES WHERE THERE IS A PLACE FOR IT ([objstore.Expendable], [Options.Spares]): a box sealed for
 // a conversation's next turn takes up to 1,280 MiB, and none is restored from the broker's own bucket. Between two others it
@@ -155,6 +156,10 @@ type Options struct {
 	// Spares is whether To is given nothing that a reader goes on without ([Rows.Expendable]).
 	Spares bool
 
+	// Stands answers nil while the files are to be found where the pass takes them to be, and else what ends it. It is asked before a file
+	// is called lost. Nil is a pass that nobody overtakes.
+	Stands func(context.Context) error
+
 	// Seen is handed the report whenever it changed, or nil. The pass waits for it, and calls it from one goroutine at a time.
 	Seen func(Report)
 }
@@ -239,6 +244,7 @@ type pass struct {
 	owed   bool
 	spares bool
 	last   bool
+	stands func(context.Context) error
 	window int
 
 	// mu guards the rest: the report, how many objects failed since the last one that didn't, and those that no store gives
@@ -267,7 +273,8 @@ func newPass(opts Options) (*pass, error) {
 	if len(opts.From)+len(opts.GivenUp) == 0 || opts.To == nil || opts.Rows == nil {
 		return nil, errors.New("objstore/move: a pass needs the stores to copy from, the one to copy into and the rows")
 	}
-	p := &pass{rows: opts.Rows, proves: opts.Proves, owed: opts.Owed, spares: opts.Spares, last: opts.Last, window: Window, seen: opts.Seen}
+	p := &pass{rows: opts.Rows, proves: opts.Proves, owed: opts.Owed, spares: opts.Spares, last: opts.Last, stands: opts.Stands, window: Window,
+		seen: opts.Seen}
 	for _, b := range opts.From {
 		from, err := newSide(b)
 		if err != nil {
@@ -758,10 +765,18 @@ func (p *pass) judge(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		lost := func(o object) bool { return rows[o.name] != nil && errors.Is(o.why, objstore.ErrNotFound) }
+		if p.stands != nil && slices.ContainsFunc(some, lost) {
+			// ASKED ONCE THE ROWS ARE READ: a file that one of them names was put before that. If the record still stands, it went into a
+			// store that this pass asked.
+			if err = p.stands(ctx); err != nil {
+				return err
+			}
+		}
 		p.note(func(r *Report) {
 			for _, o := range some {
 				switch row := rows[o.name]; {
-				case row != nil && errors.Is(o.why, objstore.ErrNotFound):
+				case lost(o):
 					r.Lost.add(Object{Name: o.name, NamedBy: row.NamedBy, Why: o.why})
 				case row != nil:
 					r.Damaged.add(Object{Name: o.name, NamedBy: row.NamedBy, Why: o.why})

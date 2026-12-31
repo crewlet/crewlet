@@ -71,6 +71,32 @@ func (n *nobodys) Lacking(context.Context, objstore.Backend, func(objstore.Refer
 	return "", nil
 }
 
+// newcomer is rows that name one file, which is in neither store that a pass from a to b knows.
+type newcomer struct {
+	nobodys
+	key  objstore.Key
+	asks func() // what happens as they are read, or nil
+}
+
+func (n *newcomer) row() objstore.Reference {
+	return objstore.Reference{Object: objstore.Object{Key: n.key, Size: 1, Hash: objstore.HashOf([]byte("x"))}, NamedBy: "handbook/plan.pdf"}
+}
+
+func (n *newcomer) Named(_ context.Context, among []objstore.Key, _ bool) (map[objstore.Key]objstore.Reference, bool, error) {
+	named := map[objstore.Key]objstore.Reference{}
+	if n.asks != nil {
+		n.asks()
+	}
+	if slices.Contains(among, n.key) {
+		named[n.key] = n.row()
+	}
+	return named, true, nil
+}
+
+func (n *newcomer) Lacking(_ context.Context, _ objstore.Backend, found func(objstore.Reference, bool) error) (string, error) {
+	return "", found(n.row(), false)
+}
+
 // moving is a company whose files are on their way from a to b, closed or not, with somebody who moves them.
 type moving struct {
 	t       *testing.T
@@ -291,6 +317,81 @@ func TestTheRowsAreAskedByTheLastPass(t *testing.T) {
 			t.Errorf("after it the record says %s, %v, and %d passes were over", m.is(), err, m.changed)
 		}
 	})
+}
+
+// A FILE IS LOST ONLY WHERE NO STORE HAS IT THAT IT MAY HAVE GONE INTO. A pass asks the rows as they are by then, and one may name what was put into a
+// store that somebody had the files go to since the pass began. So it says that a file is lost only as long as the record is the one that it goes by,
+// and ends where that is another, also under a look that read it before.
+//
+// Mutations: ask nobody; ask before the rows are read; go on where the record is another; take no answer for yes.
+func TestAFileThatWentIntoANewerStoreIsNotLost(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		meanwhile func(*moving, *asked, *newcomer)
+		lost      int
+		waits     string
+	}{
+		"where they are still on their way there": {lost: 1},
+		"where somebody has them go elsewhere":    {meanwhile: func(m *moving, _ *asked, _ *newcomer) { m.writes("c, b, a") }},
+		"where somebody does as the rows are read": {meanwhile: func(m *moving, _ *asked, rows *newcomer) {
+			rows.asks = func() { m.writes("c, b, a") }
+		}},
+		"where nobody can say": {meanwhile: func(_ *moving, r *asked, _ *newcomer) { r.stands = errDenied }, waits: errDenied.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := newMoving(t, "b, a (closed)", 1)
+				records, rows, during := &asked{Fleet: m.fleet}, &newcomer{key: objstore.KeyAt(time.Now())}, func() {}
+				cfg := m.config()
+				cfg.Records, cfg.Rows = records, rows
+				nodes := cfg.Nodes
+				cfg.Nodes = func(ctx context.Context, record coord.ObjectBackends) ([]move.Node, error) {
+					during()
+					return nodes(ctx, record)
+				}
+				mover, err := move.NewMover(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at, lookErr := mover.Look(t.Context(), toB); lookErr != nil || !at.Pass {
+					t.Fatalf("the premise: %+v, %v", at, lookErr)
+				}
+				synctest.Wait()
+				during = func() { // The next look has read the record, and the pass comes to its end before that goes on.
+					if tc.meanwhile != nil {
+						tc.meanwhile(m, records, rows)
+					}
+					close(m.to.open)
+					synctest.Wait()
+				}
+				at, err := mover.Look(t.Context(), toB)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var lost move.Objects
+				if at.Report != nil {
+					lost = at.Report.Lost
+				}
+				if lost.Count != tc.lost || tc.lost > 0 && lost.First[0].NamedBy != "handbook/plan.pdf" || !strings.Contains(at.Waits, tc.waits) {
+					t.Errorf("the look says that %+v are lost, want %d, and waits for %q", lost, tc.lost, at.Waits)
+				}
+			})
+		})
+	}
+}
+
+// asked is the fleet's record, of which stands is why nobody can say whether it does, nil where somebody can.
+type asked struct {
+	*coordmemory.Fleet
+	stands error
+}
+
+func (a *asked) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
+	if a.stands != nil {
+		return false, a.stands
+	}
+	return a.Fleet.ObjectBackendsStand(ctx, version)
 }
 
 // NO PASS BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come only minutes later. The look says which one it is and
