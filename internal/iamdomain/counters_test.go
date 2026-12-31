@@ -1,38 +1,28 @@
 package iamdomain_test
 
 import (
-	"context"
-	"encoding/json"
 	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/api/iamapi"
-	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
 // AN END IS ABOVE EVERY NUMBER GIVEN OUT BEFORE IT by a clock that wasn't ahead of its
 // own, whatever these rows hold, on a node with no measure of its clock too where these
-// rows applied a newer record.
-//
-// A node just started on an older copy, rows and log, measures its clock first.
+// rows applied a newer record. On rows and a log that came back from an older copy it need not
+// be: whatever has a row there is below what they hold, and what has none ends with the key that
+// signed it (`POST /iam/invalidate-all`).
 //
 // Mutations: count up from the row, and no second end is above the first; hold an
-// unmeasured clock to nothing, and that node's isn't; end everybody's sessions with
-// no wait for the measure, and the just started node's isn't. Each end by its own: a
+// unmeasured clock to nothing, and that node's isn't. Each end by its own: a
 // suspension or a password change that counts up by one.
 func TestAnEndIsAboveEveryNumberGivenOut(t *testing.T) {
 	t.Parallel()
@@ -66,13 +56,8 @@ func TestAnEndIsAboveEveryNumberGivenOut(t *testing.T) {
 				return err
 			}},
 		{"everybody's", `UPDATE iam_session_generation SET generation = 0`,
-			func(t *testing.T, w *iamdomain.Writer, _, _ string) error {
-				unmeasured := !w.Fleet.MeasuresNumbers()
-				said, err := invalidatesAll(t, w, "")
-				unmeasured = unmeasured && !w.Fleet.MeasuresNumbers()
-				if (said["clock_unmeasured"] == true) != unmeasured || said["clock_unknown"] != nil {
-					t.Errorf("the answer is %v, want it to say that the clock is unmeasured: %v", said, unmeasured)
-				}
+			func(t *testing.T, w *iamdomain.Writer, _, op string) error {
+				_, err := w.InvalidateAll(t.Context(), op, "a case")
 				return err
 			}},
 	} {
@@ -120,106 +105,7 @@ func TestAnEndIsAboveEveryNumberGivenOut(t *testing.T) {
 		t.Run(tc.name+" on a node with no measure, years ahead", func(t *testing.T) {
 			test(t, clock(later.AddDate(3, 0, 0), false), later)
 		})
-		if tc.name == "everybody's" {
-			t.Run(tc.name+" on a node just started, on an older copy", func(t *testing.T) {
-				var measured atomic.Bool
-				test(t, fleettime.New(func() time.Time { return later },
-					func() (time.Duration, time.Duration, bool) { return 0, 0, measured.Load() }).
-					WithMeasured(func() <-chan struct{} {
-						beat := make(chan struct{})
-						go func() { measured.Store(true); close(beat) }()
-						return beat
-					}), brokerAt.Add(-time.Hour))
-			})
-		}
 	}
-}
-
-// directoryOfNobody and the two beside it are what the surface below never asks.
-type (
-	directoryOfNobody struct{ iamapi.Directory }
-	opensNothing      struct{ iamapi.Opener }
-	noAudit           struct{ iamapi.Audit }
-	noSeat            struct{ iamapi.Seats }
-)
-
-func (noAudit) Emit(context.Context, events.Payload) {}
-
-// AN END SENT AGAIN UNDER ITS OWN KEY SAYS WHAT NOBODY CAN TELL: the first try's answer, which
-// may be the lost one, said whether its clock was measured, and its record doesn't. One that
-// had to be made once more would else read as done. A first try knows it, though the broker's
-// answer to it is lost.
-//
-// Mutations: say nothing; say that the clock isn't measured, which it is; say it of every end
-// that was found on the log.
-func TestAnEndSentAgainSaysThatItsClockIsNotKnown(t *testing.T) {
-	t.Parallel()
-	for name, of := range map[string]struct{ measured, lost bool }{
-		"first made without a measure":                  {},
-		"first made with one":                           {measured: true},
-		"first made without a measure, its answer lost": {lost: true},
-		"first made with one, its answer lost":          {measured: true, lost: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			measured := of.measured
-			var broker answersLost
-			rig := newWriteRigWith(t, func(log statelog.Appender) statelog.Appender {
-				broker.Appender, broker.records = log, log.(statelog.LogReader)
-				return &broker
-			})
-			person := tokenOwner(t, rig, "jane.doe")
-			end := func(measured bool, key string) (said map[string]any) {
-				t.Helper()
-				w := rig.writer.As(principalNamed("ana.admin", iam.KindPerson, iam.AllGrants))
-				w.Fleet = fleettime.New(func() time.Time { return brokerAt },
-					func() (time.Duration, time.Duration, bool) { return 0, 0, measured })
-				if err := rig.draining(func() (err error) { said, err = invalidatesAll(t, w, key); return err }); err != nil {
-					t.Fatalf("end: %v", err)
-				}
-				rig.drain()
-				return said
-			}
-			broker.lost.Store(of.lost)
-			first := end(measured, "")
-			broker.lost.Store(false)
-			if (first["clock_unmeasured"] == true) == measured || first["clock_unknown"] != nil {
-				t.Errorf("the first answers %v, want it to say that its clock is measured: %v", first, measured)
-			}
-			made := rig.counters(person)
-			key, _ := first["op_id"].(string)
-			again := end(true, key)
-			detail, _ := again["detail"].(string)
-			if again["clock_unknown"] != true || again["clock_unmeasured"] != nil || !strings.Contains(detail, "new operation id") {
-				t.Errorf("sent again it answers %v, want it to say that it can't tell, and what to do", again)
-			}
-			if now := rig.counters(person); now != made {
-				t.Errorf("sent again it moved %+v to %+v, want nothing written", made, now)
-			}
-		})
-	}
-}
-
-// invalidatesAll ends everybody's sessions as `crewlet iam invalidate-all` does,
-// through the route on w's own clock, under key where there is one, and answers what that said.
-func invalidatesAll(t *testing.T, w *iamdomain.Writer, key string) (said map[string]any, err error) {
-	t.Helper()
-	s, err := iamapi.New(iamapi.Options{Directory: directoryOfNobody{}, Opener: opensNothing{}, Audit: noAudit{},
-		Seats: noSeat{}, TokenIDs: func() []string { return nil }, Fleet: w.Fleet,
-		Authority: func(iam.Principal) iamapi.Writer { return w }})
-	if err != nil {
-		return nil, err
-	}
-	answer, ask := httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/iam/invalidate-all", nil)
-	if key != "" {
-		ask.Header.Set("Idempotency-Key", key)
-	}
-	s.PostInvalidateAll(answer, ask.WithContext(iam.WithPrincipal(t.Context(), principalNamed("ana.admin", iam.KindPerson, iam.AllGrants))))
-	if answer.Code != http.StatusOK {
-		t.Errorf("the route answered %d: %s", answer.Code, answer.Body)
-	}
-	err = json.Unmarshal(answer.Body.Bytes(), &said)
-	return said, err
 }
 
 // numbering is a fleet's two counters as one rule moves them, over one log.
@@ -253,10 +139,7 @@ func TestTheNumbersAnswerAsACountDoes(t *testing.T) {
 		var node int
 		rules := []*numbering{
 			{next: func(last uint64) uint64 { return last + 1 }},
-			{next: func(last uint64) uint64 {
-				next, _ := clocks[node].NumberPast(last, time.Time{})
-				return next
-			}},
+			{next: func(last uint64) uint64 { return clocks[node].NumberPast(last, time.Time{}) }},
 		}
 		for _, n := range rules {
 			n.epochs, n.generations, n.endedAt = []uint64{0}, []uint64{0}, map[int]uint64{}

@@ -705,28 +705,6 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 	}
 }
 
-// AN END MADE BY ANOTHER NODE SAYS WHETHER THAT ONE HAD MEASURED ITS CLOCK, which its
-// number came from: this node's own says nothing of it. Mutation: drop it from either
-// node's answer.
-func TestAnEndMadeElsewhereSaysWhetherItsClockWasMeasured(t *testing.T) {
-	t.Parallel()
-	d := newDirectoryOfTwo(t)
-	for _, measured := range []bool{false, true} {
-		makes, writer := d.changes(), *d.node.IAMWriter()
-		writer.Fleet = fleettime.New(time.Now, func() (time.Duration, time.Duration, bool) { return 0, 0, measured })
-		makes.writer = &writer
-		ended, err := d.pagesOver(makes, func(q estate.Asker) estate.Asker { return q }, nil).
-			InvalidateAll(t.Context(), caseOp(), "a case")
-		if err != nil || !durable(ended.Result) {
-			t.Fatalf("the end = %+v, %v, want it to land", ended, err)
-		}
-		if ended.Unmeasured == measured {
-			t.Errorf("made on a clock measured %v, it answers unmeasured %v", measured, ended.Unmeasured)
-		}
-		d.signIn() // Everybody's end ended the session it was asked under.
-	}
-}
-
 // A CHANGE IS MADE ON ROWS HOLDING ALL THE CALLER SAW: this node's own rows, those
 // they were admitted on and the people page they chose the person from. Mutation:
 // drop any one of the three from the floor.
