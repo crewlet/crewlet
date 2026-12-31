@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -2327,21 +2328,24 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 // says what that leaves open, with both ways. One that ends further down never reads on.
 //
 // Mutations: say that only the replaced database keeps it; send b to wait for one that ends below the trim; say nothing of what a
-// silent row leaves open, or of one that can't be read.
+// silent row leaves open, or of one that can't be read; send them to start a node beside a damaged row.
 func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 	t.Parallel()
 	const waits, only, lack, unknown = "once it has read on it counts again, and the answer then offers its snapshot",
 		"only this node's replaced database keeps it: put it back, and keep the present one", "so they may lack some of what it took", "nothing says now whether"
 	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
+	const damaged = "the trim's row for CREWLET_CHAT_LOG has to go first. It's damaged, and no data node starts while it's there, this one neither, so stop none before that"
 	for name, tc := range map[string]struct {
-		further      uint64 // how many records past a's end the trim took
-		silent, down bool
-		says, not    []string
+		further               uint64 // how many records past a's end the trim took
+		silent, down, damaged bool   // what of the trim's row can be read
+		says, not             []string
 	}{
-		"the trim's row names it":             {0, false, false, []string{waits, rest}, []string{only, lack, unknown}},
-		"the trim's row doesn't say which":    {0, true, false, []string{waits, lack, rest}, []string{only, unknown}},
-		"the trim's row can't be read":        {0, false, true, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack}},
-		"the trim went one record further on": {1, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown}},
+		"the trim's row names it":          {0, false, false, false, []string{waits, rest}, []string{only, lack, unknown, damaged}},
+		"the trim's row doesn't say which": {0, true, false, false, []string{waits, lack, rest}, []string{only, unknown, damaged}},
+		"the trim's row is damaged": {0, true, false, true, []string{damaged, `"An unreadable trim floor" in docs/guides/retention.md says how to remove it, and where nobody can. Then re-run a minute after "a" started`,
+			waits, lack, rest}, []string{only, unknown}},
+		"the trim's row can't be read":        {0, false, true, false, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack, damaged}},
+		"the trim went one record further on": {1, false, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown, damaged}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2370,8 +2374,11 @@ func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 			w.floorSilent = tc.silent
 			w.trimmedTo(a.stands().seq + 1 + tc.further)
 			b.replaced(nil)
-			w.floorDown = tc.down
+			if w.floorDown = tc.down; tc.damaged {
+				w.floorUnread = coord.ErrFloorUnreadable
+			}
 			said := b.asksUnflagged()
+			w.floorUnread = nil
 			b.says(said, append([]string{`"a" is evicted`}, tc.says...)...)
 			for _, not := range tc.not {
 				if strings.Contains(said, not) {

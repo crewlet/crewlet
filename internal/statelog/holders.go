@@ -516,8 +516,13 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 		return replaced + " keeps it" + putBackKept
 	}
 	var left string
+	if damaged := damagedFloor(in.Stream, in.FloorUnread); len(damaged) > 0 && len(on) > 0 {
+		left = fmt.Sprintf("the trim's row for %s has to go first. It's damaged, and no data node starts while it's there, this one "+
+			"neither, so stop none before that. \"An unreadable trim floor\" in docs/guides/retention.md says how to remove it, and "+
+			"where nobody can. Then ", words.And(damaged))
+	}
 	if len(on) > 0 {
-		left = fmt.Sprintf("re-run a minute after %s started: once it has read on it counts again, and the answer then offers its "+
+		left += fmt.Sprintf("re-run a minute after %s started: once it has read on it counts again, and the answer then offers its "+
 			"snapshot.", words.Or(on))
 	}
 	if len(untold) > 0 {
@@ -535,8 +540,9 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 }
 
 // ReadsOn is an evicted node that counts again once it was started and has read on. Untold is that its rows may lack some of what a
-// trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). A DAMAGED ROW IS SUCH A
-// ONE TOO ([RemovedOf]). Unread is why what the trim took couldn't be read, and then nobody knows whether it can.
+// trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). SO DOES ONE BESIDE
+// A DAMAGED ROW ([RemovedOf]), but it starts only once that is removed. Unread is why what the trim took couldn't be read, and then
+// nobody knows whether it can.
 type ReadsOn struct {
 	Node   string
 	Untold bool

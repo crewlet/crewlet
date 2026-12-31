@@ -486,22 +486,23 @@ gone refuses them as `below_floor` and adopts a snapshot.
 ### An unreadable trim floor
 
 Each domain's floor is a key of its own, `floor.<domain>` in the
-`crewlet_statelog_positions` bucket, and every reader asks that key alone. A
-floor that cannot be read stops **that domain** only: its reads refuse
-`floor_unknown` once the floor has gone unread for four heartbeats (a minute),
-its writes at an expectation of zero refuse at once, its trim neither publishes
-nor purges, and the retention answer shows its floor `unreadable`; every other
-domain reads, writes and trims as before. The `floor_unknown` alarm names each
-domain whose reads it refuses (floor unread past the four heartbeats) with how
-long it has gone unread; a domain that began failing more recently is not named
-yet, since its reads are still served. That age is this node's own observation,
-taken on its ten-second alarm heartbeat by the **floor watch** through the read
-path's own two steps (each domain's floor read by its key, then held to the
-generation its applier is on), from the first failed beat to the latest,
-whichever node holds the trim, and forgets the age the moment a read succeeds. A
-floor published at a generation this node has not reached is as unusable as an
-unreadable one, and the alarm says which it was; once the node knows a peer
-re-anchored that log, `log_stopped` judges it and `floor_unknown` leaves it out.
+`crewlet_statelog_positions` bucket, and every reader asks that key alone. On a
+running node, a floor that cannot be read stops **that domain** only: its reads
+refuse `floor_unknown` once the floor has gone unread for four heartbeats (a
+minute), its writes at an expectation of zero refuse at once, its trim neither
+publishes nor purges, and the retention answer shows its floor `unreadable`;
+every other domain reads, writes and trims as before. The `floor_unknown` alarm
+names each domain whose reads it refuses (floor unread past the four heartbeats)
+with how long it has gone unread; a domain that began failing more recently is
+not named yet, since its reads are still served. That age is this node's own
+observation, taken on its ten-second alarm heartbeat by the **floor watch**
+through the read path's own two steps (each domain's floor read by its key, then
+held to the generation its applier is on), from the first failed beat to the
+latest, whichever node holds the trim, and forgets the age the moment a read
+succeeds. A floor published at a generation this node has not reached is as
+unusable as an unreadable one, and the alarm says which it was; once the node
+knows a peer re-anchored that log, `log_stopped` judges it and `floor_unknown`
+leaves it out.
 
 There are two ways a floor cannot be read:
 
@@ -510,20 +511,23 @@ There are two ways a floor cannot be read:
   refusals clear when the store answers again. Check the node's connection to
   the broker, and that the bucket's stream has a leader.
 - **The row does not read as its floor.** Its bytes do not decode, or it is
-  filed under one domain's key and names another. Only that domain refuses, and
-  the refusal (on the trim's `retention_trim_failed` line and on every write it
-  refuses) names the key and the bucket, and says it clears once the key is
-  removed, not when coordination answers. `crewlet retention reanchor` sends you
-  here too, where it can't say which node can still be evicted. The remedy is to remove the key; the next
-  trim tick publishes the floor afresh from what every node has applied. On an
-  external NATS cluster (`stream.type: nats`) that is
+  filed under one domain's key and names another. **No data node starts while
+  such a row is there**, whichever domain it is of, so stop none before it is
+  gone. On the nodes that run, only that domain refuses, and the refusal (on the
+  trim's `retention_trim_failed` line and on every write it refuses) names the
+  key and the bucket, and says it clears once the key is removed, not when
+  coordination answers. `crewlet retention reanchor` sends you here too, where
+  it can't say which node can still be evicted. The remedy is to remove the key;
+  the next trim tick publishes the floor afresh from what every node has
+  applied. On an external NATS cluster (`stream.type: nats`) that is
   `nats kv purge crewlet_statelog_positions floor.<domain>`, and so it is on an
   embedded fleet, through a clustered member's loopback client listener with the
   [operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool).
   A broker that opens no client listener (a solo member's, or one serving only
   leaves) has no socket an outside tool can reach, and no `crewlet` command
-  removes the key. The engine writes neither shape, so something else wrote the
-  row, and it stays until a client of the bucket removes it.
+  removes the key: there **nothing removes it today**, and the nodes that run
+  have to be kept running. The engine writes neither shape, so something else
+  wrote the row, and it stays until a client of the bucket removes it.
 
 ### A node whose row can't be read
 
