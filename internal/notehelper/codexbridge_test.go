@@ -418,10 +418,10 @@ func TestTheBridgeCheckStartsOnlyTheServersItHasToAsk(t *testing.T) {
 // WHERE A PLUGIN MAY BE ON, EVERY SERVER IS ASKED FOR, since nothing names a
 // plugin's servers before Codex lists them: the run starts beside an ordinary
 // one, and one that would rename a tool is refused by name. Codex not saying
-// which plugins are on ends no run.
+// which plugins are on ends no run, nor holds it for longer than [codexPluginsWait].
 //
-// Mutation: return the failed answer's error, take one for no plugin, or drop
-// the configuration's plugins.
+// Mutation: return the failed answer's error, take one for no plugin, wait for one
+// as long as for an answer the run needs, or drop the configuration's plugins.
 func TestTheBridgeCheckAsksForEveryServerWhereAPluginMayBeOn(t *testing.T) {
 	t.Parallel()
 	one := func(name string) func() (any, *rpcError) {
@@ -454,12 +454,16 @@ func TestTheBridgeCheckAsksForEveryServerWhereAPluginMayBeOn(t *testing.T) {
 				delete(read.Layers[1].Config.MCPServers, brought)
 				read.Config.Plugins = json.RawMessage(c.configured)
 				ask := bridgeConfig{Wait: 30, ServersWait: 30}
+				ctx := t.Context()
 				if name == "no answer" {
-					ask.Wait = 1
+					// Past the question's own bound, and before an answer's.
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, 2*codexPluginsWait)
+					defer cancel()
 				}
 				var asked checkedCodex
 				ask.Socket, asked = fakeCodexForCheck(t, read, listing, c.installed)
-				why, err := checkCodexBridge(t.Context(), bridgeCheckConfig(t, ask))
+				why, err := checkCodexBridge(ctx, bridgeCheckConfig(t, ask))
 				if err != nil {
 					t.Fatalf("the check ends the run: %v", err)
 				}

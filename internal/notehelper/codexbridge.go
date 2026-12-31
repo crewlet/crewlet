@@ -228,6 +228,12 @@ func listCodexServer(ctx context.Context, a *appServer, name string) ([]codexSer
 	}
 }
 
+// codexPluginsWait bounds the question which plugins are on. Codex may ask its
+// vendor over the network to answer it, and without an answer every server is
+// listed, which is right in any case: so a vendor that hangs costs a run this and
+// not the bound of an answer the run needs.
+const codexPluginsWait = 10 * time.Second
+
 // codexPluginsOn reports whether a plugin of Codex's may be on, and so bring MCP
 // servers: one its configuration turns on, one an account brings, which only
 // plugin/installed says, and wherever its answer cannot be had or read, since a
@@ -240,6 +246,8 @@ func codexPluginsOn(ctx context.Context, a *appServer, read codexConfigRead) boo
 	if codexConfiguredPlugin(read.Config.Plugins) {
 		return true
 	}
+	defer func(bound time.Duration) { a.bound = bound }(a.bound)
+	a.bound = min(a.bound, codexPluginsWait)
 	answer, err := a.call(ctx, "plugin/installed", map[string]any{})
 	if err != nil {
 		return true
