@@ -126,6 +126,7 @@ type Fleet struct {
 	conversationHoldRevision uint64
 	seen                     map[string]seenMark
 	seenRevision             uint64
+	runsOver                 map[string]coord.RunsOver
 	// sessionClaims is each minted session's claim, by session id, and the
 	// counter its revisions are drawn from.
 	sessionClaims        map[string]coord.SessionClaim
@@ -267,6 +268,9 @@ type Fleet struct {
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
 
+	// fleetKeys is the fleet's keys and the uses of them, by their entries' names.
+	fleetKeys entryRecords[coord.FleetKey, coord.FleetKeyUpdate]
+
 	// filesMove is how far the company's files have come, version 0 until written.
 	filesMove coord.FilesMove
 	// collectorMarks is which marks the company's collectors left in each object store, by the record's entry.
@@ -397,6 +401,7 @@ func NewFleet() *Fleet {
 		conversationHolds:   map[uuid.UUID]map[string]coord.ConversationHold{},
 		sessionClaims:       map[string]coord.SessionClaim{},
 		seen:                map[string]seenMark{},
+		runsOver:            map[string]coord.RunsOver{},
 		boxReadings:         map[boxReadingKey]coord.BoxReading{},
 		boxUses:             map[uuid.UUID]coord.SeatBoxUse{},
 		boxMeter:            map[int]coord.BoxMeterShard{},
@@ -408,6 +413,7 @@ func NewFleet() *Fleet {
 		nodeStatuses:        map[string]statusRow{},
 		retries:             newRetryRecords(),
 		signIns:             newSignInRecords(),
+		fleetKeys:           newFleetKeyRecords(),
 		modelChecks:         newModelCheckRecords(),
 		keptHomes:           newKeptHomeRecords(),
 		listings:            newListingRecords(),

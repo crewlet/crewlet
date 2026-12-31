@@ -11,6 +11,7 @@
  * app reaches of it (`routes/home/board/registry.test.ts`).
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
 import { usePresentedDialog } from "./dialogPresenter.tsx";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -196,7 +197,6 @@ function AssignDialog({
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             onPress={() => void submit()}
             blocked={blocked}
           >
@@ -231,7 +231,6 @@ function AssignDialog({
             />
           </FormField>
         )}
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -658,7 +657,7 @@ function AskAnswer({
         }}
         onGrant={() => void grantRequested()}
         granting={write.busy}
-        refusal={<RefusalNote write={write} />}
+        outcome={<RefusalNote write={write} />}
       />
     ) : (
       <AccessGrantDialog
@@ -713,6 +712,7 @@ export function AnswerRunButton({
         fixed={run.held_call.fixed}
         approvers={run.held_call.approvers}
         act={run.held_call.act}
+        emails={run.emails}
       />
     );
   return (
@@ -751,6 +751,7 @@ type AnsweredRun = Pick<
   | "decision"
   | "questions"
   | "held_call"
+  | "emails"
 >;
 
 /**
@@ -767,7 +768,7 @@ type AnsweredRun = Pick<
  * sent ([unanswerable]). An executor that has moved on to another question
  * refuses the answer `conflict`, in the engine's words, and the refusal asks
  * the durable row again, so the dialog then draws the question it asks now
- * under that sentence.
+ * over that sentence.
  */
 function AnswerRunDialog({
   run,
@@ -849,9 +850,13 @@ function AnswerRunDialog({
           )}
         </>
       }
+      // ONE PLACE for all three ways to answer: a choice is pressed in the body.
+      outcome={<RefusalNote write={write} />}
     >
       <TokenScope texts={runAskTexts(shown)}>
-        <div className="col gap-3">
+        {/* THE WHOLE FORM where the question can repeat an email: its options are
+            the run's words too. */}
+        <div className="col gap-3" {...emailWords(shown.emails)}>
           {question && <RunQuestion question={question} as="dialog" />}
           {context && (
             <Prose as="div" measure="none" className="prose md">
@@ -871,39 +876,34 @@ function AnswerRunDialog({
             </ReadingPaneReasoning>
           )}
           {asForm ? (
-            <>
-              <AnswerQuestions
-                questions={questions}
-                draft={several}
-                disabled={!write.access.can || write.busy}
-              />
-              <RefusalNote write={write} />
-            </>
+            <AnswerQuestions
+              questions={questions}
+              draft={several}
+              disabled={!write.access.can || write.busy}
+            />
           ) : inWords ? (
-            <>
-              <FormField
-                label="Your answer"
-                htmlFor="answer-run-text"
-                helper="The executor carries on with your answer."
-              >
-                {(field) => (
-                  <Composer
-                    id={field.id}
-                    aria-describedby={field.describedBy}
-                    label="Your answer"
-                    rows={5}
-                    value={answer}
-                    autoFocus={open}
-                    onChange={setAnswer}
-                    dictation={dictation}
-                  />
-                )}
-              </FormField>
-              <RefusalNote write={write} />
-            </>
+            <FormField
+              label="Your answer"
+              htmlFor="answer-run-text"
+              helper="The executor carries on with your answer."
+            >
+              {(field) => (
+                <Composer
+                  id={field.id}
+                  aria-describedby={field.describedBy}
+                  label="Your answer"
+                  rows={5}
+                  value={answer}
+                  autoFocus={open}
+                  onChange={setAnswer}
+                  dictation={dictation}
+                />
+              )}
+            </FormField>
           ) : (
             <AnswerChoices
               write={write}
+              showRefusal={false}
               options={options}
               recommended={decision?.recommended}
               pending={write.busy ? chosen : null}

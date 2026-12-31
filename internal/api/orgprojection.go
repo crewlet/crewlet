@@ -64,8 +64,8 @@ type OrgProjection struct {
 	TokenBudget *OrgTokenBudget `json:"token_budget,omitempty"`
 
 	// Services is which tracker, knowledge base and chat the company runs,
-	// and whether the engine hosts its code, as the engine resolves them:
-	// see [OrgServices].
+	// whether the engine hosts its code, and where its agents have email, as
+	// the engine resolves them: see [OrgServices].
 	Services *OrgServices `json:"services,omitempty"`
 
 	Roles []OrgSeat `json:"roles,omitempty"`
@@ -106,6 +106,10 @@ type OrgServices struct {
 	Chat string `json:"chat"`
 	// Code is `gitlet` or `none`.
 	Code string `json:"code"`
+	// Email is the mail domain at which every agent has its address, the agent's handle in
+	// front of it, and absent while the settings have the agents' email off. It is all that
+	// this audience is told of the `email:` block: an address is there to be written to.
+	Email string `json:"email,omitempty"`
 
 	// Restart is what THIS NODE serves only once it restarts, by its key here:
 	// `code`, where the company turned Gitlet on while this node was already
@@ -127,8 +131,9 @@ const VendorService = "vendor"
 
 // servicesOf is the company's resolved backends, and which of them this node
 // serves only once restarted, as awaiting reads them off the same company; a
-// nil awaiting names none.
-func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *OrgServices {
+// nil awaiting names none. emailOn is [config.Company.EmailOn], handed in for
+// the case that holds what is said under each of its answers.
+func servicesOf(c *config.Company, emailOn bool, awaiting func(*config.Company) []string) *OrgServices {
 	tracker := string(c.TrackerBackendFor())
 	if _, connected := c.TrackerConnection(); connected {
 		tracker = VendorService
@@ -146,6 +151,9 @@ func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *Org
 		Knowledge: wiki,
 		Chat:      chat,
 		Code:      string(c.CodeBackendFor()),
+	}
+	if emailOn {
+		services.Email = string(c.Email.Domain)
 	}
 	if awaiting != nil {
 		services.Restart = slices.Clone(awaiting(c))
@@ -314,7 +322,7 @@ func orgProjection(company func() (*config.Company, *org.Organization),
 		Policies:    slices.Clone(c.Policies),
 		Timezone:    c.Location().String(),
 		TokenBudget: orgTokenBudget(c.TokenBudget),
-		Services:    servicesOf(c, awaiting),
+		Services:    servicesOf(c, c.EmailOn(), awaiting),
 		Roles:       b.seats(rootSeats(roster)),
 		Units:       b.units(topUnits(roster)),
 		Derived:     &derived,

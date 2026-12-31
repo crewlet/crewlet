@@ -16,7 +16,7 @@ func mailBlock() PlatformMail {
 		KeyID: "6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60", Key: mailKey}
 }
 
-// UNSET IS OFF, and off is valid: the engine sends no mail.
+// UNSET IS OFF, and off is valid: the engine mails nobody a link.
 func TestAnUnsetPlatformMailBlockIsOff(t *testing.T) {
 	t.Parallel()
 	var m PlatformMail

@@ -247,10 +247,10 @@ func SamePin(a, b *[]iam.Grant) bool { return PinKey(a) == PinKey(b) }
 
 // Kept is w as a row keeps it: w, or a stranger's carrier where its pin is
 // faulty ([WorkingFor.PinFault]), so what an apply writes widens nothing
-// whoever reads it.
+// whoever reads it. Whose words the work came with stays with either.
 func (w *WorkingFor) Kept() *WorkingFor {
 	if w.PinFault() != nil {
-		return &WorkingFor{Kind: WorkingForStranger}
+		return &WorkingFor{Kind: WorkingForStranger, WordsOf: w.WordsOf}
 	}
 	return w
 }

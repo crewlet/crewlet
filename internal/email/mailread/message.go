@@ -75,6 +75,9 @@ type Message struct {
 	Files []File `json:"files,omitempty"`
 	// Signs are what is odd about it, each kind once.
 	Signs []Sign `json:"signs,omitempty"`
+	// Notice is what it says of another message that came back, where it is a mail server's
+	// notice of that.
+	Notice *Notice `json:"notice,omitempty"`
 }
 
 // Header is what the engine needs of a message's header lines. Who wrote it is not among
@@ -89,10 +92,14 @@ type Header struct {
 	// or none that can be read.
 	Date    time.Time `json:"date,omitzero"`
 	Subject string    `json:"subject,omitempty" untrusted:"name"`
-	// To and Cc are who the writer says it was sent to, as many as there is room for. A
-	// line that can't be read has nobody in it, and is counted as a [SignBrokenLine].
-	To []Recipient `json:"to,omitempty"`
-	Cc []Recipient `json:"cc,omitempty"`
+	// To and Cc are who the writer says it was sent to, as many as there is room for: with
+	// More the lines name others too. A line that can't be read is ToUnread or CcUnread, is
+	// counted as a [SignBrokenLine], and has nobody in it but whom it ends in ([mailtext.LastAddress]).
+	To       []Recipient `json:"to,omitempty"`
+	Cc       []Recipient `json:"cc,omitempty"`
+	More     bool        `json:"more,omitempty"`
+	ToUnread bool        `json:"to_unread,omitempty"`
+	CcUnread bool        `json:"cc_unread,omitempty"`
 	// The lines that programs write when no person sent the message, as they stand.
 	AutoSubmitted   string `json:"auto_submitted,omitempty" untrusted:"name"`
 	Precedence      string `json:"precedence,omitempty" untrusted:"name"`
@@ -160,8 +167,9 @@ const (
 	KindMacros Kind = "macros"
 	// KindLockedArchive is an archive that needs a password.
 	KindLockedArchive Kind = "locked_archive"
-	// KindLockedDocument is a document that is encrypted. Many a PDF is one and opens
-	// without a password all the same: only changing it takes one.
+	// KindLockedDocument is a document that is encrypted and was not read. Many a PDF opens
+	// without a password all the same, since only changing it takes one, and is a
+	// [KindDocument] once it was read.
 	KindLockedDocument Kind = "locked_document"
 	// KindMessage is a message sent as a file.
 	KindMessage Kind = "message"
@@ -193,7 +201,7 @@ type Sign struct {
 // SignKind is what is odd.
 type SignKind string
 
-// The signs. The first six are text that a person does not see, by how it is hidden.
+// The signs. The first eight are text that a person does not see, by how it is hidden.
 const (
 	// SignNotShown is text that a style or an element keeps off the page.
 	SignNotShown SignKind = "hidden_not_shown"
@@ -207,6 +215,10 @@ const (
 	SignOffPage SignKind = "hidden_off_page"
 	// SignSameColor is text in the color of what is behind it, or nearly.
 	SignSameColor SignKind = "hidden_same_color"
+	// SignCovered is text in a file that a picture or a box was put over.
+	SignCovered SignKind = "hidden_covered"
+	// SignDeleted is text in a file that its writer deleted, and that stands in it still.
+	SignDeleted SignKind = "hidden_deleted"
 	// SignLinkElsewhere is a link whose words name another host than it opens.
 	SignLinkElsewhere SignKind = "link_elsewhere"
 	// SignNoWidth is characters that take no room and that nobody sees.
@@ -217,6 +229,8 @@ const (
 	SignTagLetters SignKind = "tag_letters"
 	// SignMixedLetters is a host with letters of several alphabets in one word.
 	SignMixedLetters SignKind = "mixed_letters"
+	// SignOtherLetters is text in a file that shows other letters than the file says they are.
+	SignOtherLetters SignKind = "other_letters"
 	// SignUnknownSet is text in a character set that nobody knows.
 	SignUnknownSet SignKind = "unknown_character_set"
 	// SignContradiction is a plain text that says other things than the page beside it.
@@ -232,9 +246,9 @@ const (
 
 // signKinds are the signs in the order that a message has them in.
 var signKinds = []SignKind{
-	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignLinkElsewhere, SignNoWidth,
-	SignDirection, SignTagLetters, SignMixedLetters, SignUnknownSet, SignContradiction, SignSecondSubject,
-	SignBrokenPart, SignBrokenLine,
+	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignCovered, SignDeleted,
+	SignLinkElsewhere, SignNoWidth, SignDirection, SignTagLetters, SignMixedLetters, SignOtherLetters, SignUnknownSet,
+	SignContradiction, SignSecondSubject, SignBrokenPart, SignBrokenLine,
 }
 
 // Valid is whether this is one of the signs.
@@ -281,7 +295,7 @@ func (m Message) Validate() error {
 		if !m.Broken.Valid() {
 			return fmt.Errorf("%w: the reason is none", errMessage)
 		}
-		if m.Text != "" || len(m.Files) > 0 || len(m.Signs) > 0 || !m.Header.isZero() {
+		if m.Text != "" || len(m.Files) > 0 || len(m.Signs) > 0 || m.Notice != nil || !m.Header.isZero() {
 			return fmt.Errorf("%w: a broken message has more than a reason", errMessage)
 		}
 		return nil
@@ -317,13 +331,16 @@ func (m Message) Validate() error {
 		}
 		last = at
 	}
+	if m.Notice != nil && !m.Notice.Why.Valid() {
+		return fmt.Errorf("%w: why another message came back", errMessage)
+	}
 	return nil
 }
 
 func (h Header) isZero() bool {
 	return h.MessageID == "" && len(h.InReplyTo) == 0 && len(h.References) == 0 && h.Date.IsZero() && h.Subject == "" &&
-		len(h.To) == 0 && len(h.Cc) == 0 && h.AutoSubmitted == "" && h.Precedence == "" && h.ListID == "" &&
-		h.ListUnsubscribe == ""
+		len(h.To) == 0 && len(h.Cc) == 0 && !h.More && !h.ToUnread && !h.CcUnread && h.AutoSubmitted == "" && h.Precedence == "" &&
+		h.ListID == "" && h.ListUnsubscribe == ""
 }
 
 func (h Header) validate() error {

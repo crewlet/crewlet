@@ -317,10 +317,12 @@ for step in json.loads(sys.argv[5]):
         fn(session_id=step["session"], parent_session_id="", api_request_id=step["request"], tool_name="terminal",
            result="x", user_message=step.get("message"), turn_id=step.get("turn"))
     if step["hook"] == "script":
-        with open(json.load(open(sys.argv[2]))["held"]["prompt"], "w", encoding="utf-8") as f:
+        held = json.load(open(sys.argv[2]))["held"]
+        with open(held["prompt"], "w", encoding="utf-8") as f:
             f.write(step["message"])
         waited = time.monotonic()
-        while step["message"] == "left" and m._turn["running"] and time.monotonic() - waited < 10:
+        # By the state the plugin writes as the last of a turn's end: its own mark comes before the request is over.
+        while step["message"] == "left" and json.load(open(held["state"]))["running"] and time.monotonic() - waited < 10:
             time.sleep(0.02)
     with open(json.load(open(sys.argv[2]))["open"], encoding="utf-8") as f:
         seen.append({"running": m._turn["running"], "session": m._turn["session"], "open": bool(f.read())})

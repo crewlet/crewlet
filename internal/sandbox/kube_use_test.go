@@ -88,6 +88,12 @@ func TestAPassSaysWhatTheBoxesUseTogether(t *testing.T) {
 	f.boxPod(t, "box-0000000000a4", "f1eet/node-1")
 	f.cluster.SetPod("box-0000000000a4", func(p *corev1.Pod) { p.Labels["crewlet.ai/box-for"] = "question" })
 	step("with a question's alone, not measured", coord.BoxPods{Questions: 1})
+
+	// ONE THAT THE ENGINE HAS JUST TO TRY THE NETWORK FROM is nobody's work.
+	f.boxPod(t, "box-0000000000a5", "f1eet/node-1")
+	f.cluster.SetPod("box-0000000000a5", func(p *corev1.Pod) { p.Labels["crewlet.ai/box-for"] = "try" })
+	f.cluster.SetMetrics("box-0000000000a5", "250m", "64Mi", 15*time.Second)
+	step("with a try's beside it, measured", coord.BoxPods{Questions: 1})
 }
 
 // quota is one as it stands, how much of each thing is used of how much.

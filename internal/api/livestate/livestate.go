@@ -981,6 +981,7 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 		agent.lastError = &ErrorInfo{
 			Kind:    kind,
 			Detail:  str(payload, "last_error", "detail", "error"),
+			Emails:  env.Emails,
 			Phase:   agent.currentPhase,
 			TurnID:  failed,
 			At:      env.Timestamp,
@@ -1076,6 +1077,7 @@ func (s *LiveState) recordEvent(env *Envelope) {
 		Failed:  env.Failed,
 		AgentID: env.AgentID,
 		MeetID:  env.MeetID,
+		Emails:  env.Emails,
 	}
 	s.feed = append(s.feed, row)
 	s.trimFeed()

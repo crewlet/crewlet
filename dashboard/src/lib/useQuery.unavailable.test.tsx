@@ -271,3 +271,45 @@ test.each([
     `${code}|${outcome === "kept" ? "data" : "none"}`,
   );
 });
+
+// A READING THAT WAS KEPT SAYS WHOSE IT IS. Asked for one person's rows and refused, the hook still
+// holds everybody's, and a screen that drew them would show them under that person's name. The same
+// question refused after its own answer is no such case: that reading is only old.
+// Mutation: go by the error alone, or leave out what the last answer was of.
+test("a reading kept from another question says so, until this one is answered", async () => {
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const scripted: Array<() => Promise<unknown>> = [];
+  (socket as unknown as { query: () => Promise<unknown> }).query = () => scripted.shift()!();
+  let ask: () => void = () => {};
+  function Reading({ of }: { of: string }) {
+    const { data, error, ofLastQuestion, refetch } = useQuery("turns", { seat: of });
+    ask = refetch;
+    return (
+      <span data-testid="reading">
+        {error ?? "ok"}|{data ? "data" : "none"}|{ofLastQuestion ? "another's" : "its own"}
+      </span>
+    );
+  }
+  const over = (of: string) => (
+    <ClientContext.Provider value={{ store, socket }}>
+      <Reading of={of} />
+    </ClientContext.Provider>
+  );
+  const reading = () => view.getByTestId("reading").textContent;
+  scripted.push(answer, refuse("timeout"), refuse("bad_params"), answer);
+
+  const view = render(over("maya"));
+  expect(reading()).toBe("ok|none|its own");
+  await afterMicrotasks();
+  expect(reading()).toBe("ok|data|its own");
+  await act(async () => ask());
+  expect(reading()).toBe("timeout|data|its own");
+
+  view.rerender(over("theo"));
+  expect(reading()).toBe("ok|data|another's");
+  await afterMicrotasks();
+  expect(reading()).toBe("bad_params|data|another's");
+  await act(async () => ask());
+  expect(reading()).toBe("ok|data|its own");
+});

@@ -29,7 +29,7 @@ func hitTurns(hits []SearchHit) []string {
 // page, read at `stale` from e's rows.
 func (e *estate) search(seat, query, cursor string, limit int) SearchPage {
 	e.t.Helper()
-	page, err := e.reader().Search(e.t.Context(), seat, SessionSearch{Query: query, Cursor: cursor,
+	page, err := e.reader().Search(e.t.Context(), seat, SessionSearch{Sight: everyEmail, Query: query, Cursor: cursor,
 		Limit: limit}, stale)
 	if err != nil {
 		e.t.Fatalf("%s's search for %q after %q: %v", seat, query, cursor, err)
@@ -105,12 +105,12 @@ func TestASeatsSearchFindsEverySessionHoldingEveryWord(t *testing.T) {
 	}
 
 	for name, query := range map[string]string{"no word at all": "!! ?", "a word of one letter": "a"} {
-		if _, err := e.reader().Search(t.Context(), "ana", SessionSearch{Query: query}, stale); !errors.Is(err,
+		if _, err := e.reader().Search(t.Context(), "ana", SessionSearch{Sight: everyEmail, Query: query}, stale); !errors.Is(err,
 			ErrInvalid) {
 			t.Errorf("a query of %s: %v, want ErrInvalid", name, err)
 		}
 	}
-	if _, err := e.reader().Search(t.Context(), "ana", SessionSearch{Query: "zebra", Cursor: "x"},
+	if _, err := e.reader().Search(t.Context(), "ana", SessionSearch{Sight: everyEmail, Query: "zebra", Cursor: "x"},
 		stale); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a cursor no page handed out: %v, want ErrInvalid", err)
 	}

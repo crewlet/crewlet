@@ -348,14 +348,14 @@ func (w *waitsRig) answers() []wokenRun {
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
 // with its end owed (the first lines of its reviewer's account told, whoever it
-// worked for), finishes (its turn over and its end owed, or
-// logged where it could not be owed, its harness's passes after it running), or
-// is gone with nothing on record, the
-// wait's own job is woken once, its holder reading how.
+// worked for), finishes (its turn over and its end owed, or logged where it could
+// not be owed, its harness's passes after it running), or is gone with nothing on
+// record, the wait's own job is woken once, its holder reading how. Of a run that
+// holds an email of the agent's the holder is told how it ended and none of its words.
 //
 // Mutation: answer a wait while its run still holds a slot (answer-early), withhold
-// the report of a run that worked for somebody else, or read a finishing run's end off its row alone,
-// and this goes red.
+// the report of a run that worked for somebody else, tell that of one that holds an email,
+// or read a finishing run's end off its row alone, and this goes red.
 func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	t.Parallel()
 	owed, err := json.Marshal(executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
@@ -366,6 +366,7 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	for name, tc := range map[string]struct {
 		requester string
 		logged    bool
+		held      executorkeep.EmailHeld
 		leave     func(*testing.T, *waitsRig, string)
 		left      types.RunLeft
 		outcome   string
@@ -421,17 +422,33 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 				defer w.mu.Unlock()
 				w.edit["run-t"] = func(*sandbox.PendingRun) bool { return false }
 			}},
+		"ends, holding an email": {requester: "ana", left: types.RunLeftEnded, outcome: "completed",
+			leave: func(_ *testing.T, w *waitsRig, _ string) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.edit["run-t"] = func(run *sandbox.PendingRun) bool {
+					run.Ending, run.OwedEnd, run.Emails = &sandbox.RecordedEnding{ID: "e-1"}, owed, executorkeep.EmailWritten
+					return true
+				}
+			}},
+		"is gone, logged as holding an email": {requester: "ana", logged: true, held: executorkeep.EmailOfMany,
+			left: types.RunLeftEnded, outcome: "completed",
+			leave: func(_ *testing.T, w *waitsRig, _ string) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.edit["run-t"] = func(*sandbox.PendingRun) bool { return false }
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			w := newWaitsRig(t)
-			w.e.runWaits.logged = func(_ context.Context, _, turn string) (executorkeep.Ending, bool) {
+			w.e.runWaits.logged = func(_ context.Context, _, turn string) (executorkeep.Ending, executorkeep.EmailHeld, bool) {
 				if !tc.logged || turn != "run-t" {
-					return executorkeep.Ending{}, false
+					return executorkeep.Ending{}, executorkeep.EmailNone, false
 				}
 				return executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-					CompletedWork: "landed the logout button\non branch logout"}, true
+					CompletedWork: "landed the logout button\non branch logout"}, tc.held, true
 			}
 			waiter := w.launch(t, "run-w", "ana", "claude-code", "fix the login page", "ENG-1")
 			target := w.launch(t, "run-t", tc.requester, "claude-code", "add the logout button", "ENG-1")
@@ -1128,14 +1145,17 @@ func TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow(t *testing.T) {
 		ended bool
 		fails error
 	}{
-		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed}}, ended: true},
-		"its row taken":  {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed}), ended: true},
-		"no row":         {err: executordomain.ErrNotFound},
-		"not ended":      {},
-		"not read":       {err: unread, fails: unread},
+		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed,
+			Emails: executorkeep.EmailOfMany}}, ended: true},
+		"its row taken": {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed,
+			Emails: executorkeep.EmailOfMany}), ended: true},
+		"no row":    {err: executordomain.ErrNotFound},
+		"not ended": {},
+		"not read":  {err: unread, fails: unread},
 	} {
-		got, ended, err := endingRead(c.read, c.err)
-		if ended != c.ended || !errors.Is(err, c.fails) || ended && got.CompletedWork != landed.CompletedWork {
+		got, held, ended, err := endingRead(c.read, c.err)
+		if ended != c.ended || !errors.Is(err, c.fails) || ended && (got.CompletedWork != landed.CompletedWork ||
+			held != executorkeep.EmailOfMany) {
 			t.Errorf("%s: the run ended %v as %+v, %v; want %v, %v", name, ended, got, err, c.ended, c.fails)
 		}
 	}

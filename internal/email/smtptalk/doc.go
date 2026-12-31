@@ -1,6 +1,6 @@
 // Package smtptalk speaks SMTP with other mail servers: [Server] takes messages from
 // them, and [Deliver] hands them one. Each works on a connection that somebody else
-// opened, opens nothing itself, and closes it at the end.
+// opened, opens nothing itself, and closes it at the end. [LogIn] alone hands it on.
 //
 // It decides nothing about a message. The receiving half asks a [Door] at every step,
 // and the sending half says what the other server answered. It is made for one process
@@ -13,12 +13,9 @@
 // NOTHING IS "250" BEFORE THE DOOR SAID SO. With its answer to the last byte a server
 // takes the message over (RFC 5321 section 4.2.5), and the other one forgets it. So an
 // [Answer] that is none becomes "try again later", and so does a yes to a message that
-// was not read to its end. The [Door] is told where the client seems not to have heard what
-// it said: the client had closed its side, the answer could not be sent, or something was
-// wrong with the message and the server said so itself. It is not told where nobody can
-// know: the answer went out and the connection broke behind it, or the client had sent its
-// next command along with the message (RFC 2920 section 3.1) and left. A message that comes
-// a second time can be told by its Message-ID.
+// was not read to its end. Whether the client heard a yes nobody can know: the connection may
+// break behind it, and then the same message comes again (RFC 1047). To see that is the
+// [Door]'s, by the Message-ID for one.
 //
 // # Where a message ends
 //
@@ -107,6 +104,21 @@
 // without.
 //
 // [Greet] says hello and leaves, which shows whether other servers can be reached at all.
+//
+// # A relay
+//
+// A relay is a mail server that takes email from its customers and hands it on, for a company
+// whose own server can't get out at port 25. [LogIn] opens an [Account] there, and [Deliver] goes
+// on from MAIL FROM over the same connection ([Delivery.Ready]).
+//
+// THERE THE CERTIFICATE IS CHECKED, and nothing is sent without a good one: neither the user name
+// and password nor the email. The settings say which name the relay has to have, so here is
+// something to check against, and a relay has every email in its hands. An old version of TLS is
+// refused for the same reason, since the choice is not between that and the clear but between
+// that and nothing. [NoLogin] says what was in the way, and never in the relay's words.
+//
+// The two are apart because the caller has them in two processes: the one that knows the password
+// reads what the relay answers to a login, which is some lines of numbers, and never an email.
 //
 // net/smtp has a client, and it is not enough: it asks for SMTPUTF8 wherever that is
 // offered, turns a bare LF into a CRLF, reads a line of any length, and does not say

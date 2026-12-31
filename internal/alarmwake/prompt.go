@@ -76,11 +76,6 @@ func (p Prompt) ConversationIdentity(metadata map[string]string, subject string)
 	return p.PartitionKey(metadata, subject)
 }
 
-// DigestBody implements [notify.Prompt]: every transition keeps its line. An
-// alarm that fires, clears and fires again inside one digest window is telling
-// a story whose middle is the part that matters.
-func (Prompt) DigestBody(_, body string) string { return body }
-
 // DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
 func (Prompt) DigestNote(map[string]string) string { return "" }
 

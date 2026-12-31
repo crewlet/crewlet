@@ -185,11 +185,11 @@ func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Pa
 	places, _ := kept.recordedPlaces(rec.Places, rec.Left)
 	q := shellword.Quote
 	cmd := homeInsideShell(paths.Home) + dropLinkShell
-	seen, among := map[string]bool{}, repos.both()
+	seen := map[string]bool{}
 	for _, at := range []memoryStore{row, kept} {
 		for _, s := range at.Scopes {
 			for _, dir := range s.dirs(at.Root(paths), places) {
-				if seen[dir] || among[s.stored()] || atOrBelow(dir, links) {
+				if seen[dir] || repos.holds(dir) || atOrBelow(dir, links) {
 					continue
 				}
 				seen[dir] = true

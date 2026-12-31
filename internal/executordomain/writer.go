@@ -272,6 +272,9 @@ type NewCapture struct {
 	ReadThrough statelog.Position
 	Absorbs     []string
 
+	// Emails is what the turn holds of its agent's emails ([Capture.Emails]).
+	Emails executorkeep.EmailHeld
+
 	// SeatBudget is the company's `max_bytes_per_seat` as the fleet's
 	// revision states it.
 	SeatBudget int64
@@ -488,7 +491,7 @@ func (w *Writer) Capture(ctx context.Context, c Call, n NewCapture) (CaptureResu
 		LaunchSeq: n.LaunchSeq, CaptureSeq: n.CaptureSeq,
 		Home: n.Home, Workspace: n.Workspace, SeatBudget: n.SeatBudget,
 		ContextTokens: n.ContextTokens, Interrupted: n.Interrupted, Trimmed: n.Trimmed,
-		ShedPlans: n.ShedPlans, Absorbs: n.Absorbs,
+		ShedPlans: n.ShedPlans, Absorbs: n.Absorbs, Emails: holding(n.ConversationKey, n.Emails),
 	}
 	if n.ReadThrough.Seq > 0 {
 		p.ReadThrough = n.ReadThrough.Packed()
@@ -635,6 +638,9 @@ type NewBegin struct {
 	// session of its own. Both zero where the read named no head.
 	BaseTurn   string
 	BaseObject objstore.Object
+
+	// Emails is what the turn holds of its agent's emails as it begins ([Begin.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // validate refuses a begin the record could not carry, naming the field.
@@ -711,6 +717,7 @@ func (w *Writer) Begin(ctx context.Context, c Call, n NewBegin) (BeginResult, er
 		Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		ReadThrough: n.ReadThrough.Packed(), Absorbs: n.Absorbs, BaseTurn: n.BaseTurn,
+		Emails: holding(n.ConversationKey, n.Emails),
 	}
 	if n.BaseTurn != "" {
 		p.BaseObject, p.BaseHash = n.BaseObject.Key.String(), string(n.BaseObject.Hash)
@@ -839,6 +846,9 @@ type NewEnd struct {
 	// Served is every other conversation the turn served, the turn's run
 	// having read a wake of it ([End.Served]).
 	Served []string
+
+	// Emails is what the turn held of its agent's emails ([End.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 // End records how a turn ended, and tombstones it: no capture lands for it
@@ -891,7 +901,7 @@ func (n NewEnd) fitted() (End, []executorkeep.Left) {
 		Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		AskExcerpt: executorkeep.Excerpt(n.Ask, AskExcerptMaxBytes), Ending: ending,
-		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: n.Served,
+		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: n.Served, Emails: holding(n.ConversationKey, n.Emails),
 	}.held()
 	return p, append(left, more...)
 }

@@ -300,6 +300,9 @@ type fleetNode struct {
 	db     *store.DB
 	estate store.ReplicatedHandle
 
+	// evicts is whom a question of n takes as evicted already ([fleetNode.onceEvicted]).
+	evicts []string
+
 	// faulty makes a step of n's re-anchors fail, nil for none.
 	faulty func(*statelog.ReanchorDeps)
 	runner *statelog.Runner
@@ -846,7 +849,7 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.w.standing(), n.estate.Reader())
+	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.standing(), n.estate.Reader())
 	if err != nil {
 		return nil, err
 	}
@@ -868,6 +871,28 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 	return out, nil
 }
 
+// registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
+func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, err error) {
+	w := n.w
+	nodes := slices.Sorted(maps.Keys(register))
+	evicted, err := n.evictedOn(ctx, append(slices.Clone(w.damaged), nodes...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range nodes {
+		if at := register[id]; id != n.id {
+			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Runs: w.runs[id], Evicted: evicted[id],
+				Held: statelog.HeldRecord{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
+		}
+	}
+	for _, id := range w.damaged {
+		if id != n.id {
+			out = append(out, statelog.RegisterRow{Node: id, Unread: true, Evicted: evicted[id]})
+		}
+	}
+	return out, nil
+}
+
 // goneOn is internal/engine's stateLog.goneOn.
 func (n *fleetNode) goneOn(ctx context.Context, passing bool, nodes ...string) (map[string]bool, error) {
 	return n.goneOver(ctx, statelog.Register{Passing: passing}, 0, nodes...)
@@ -876,7 +901,7 @@ func (n *fleetNode) goneOn(ctx context.Context, passing bool, nodes ...string) (
 func (n *fleetNode) goneOver(ctx context.Context, by statelog.Register, below uint64, nodes ...string) (map[string]bool, error) {
 	by.Stands, by.Walks = n.w.standsOn, &n.walks
 	out := map[string]bool{}
-	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.w.standing(), n.estate.Reader())
+	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.standing(), n.estate.Reader())
 	for _, node := range nodes {
 		if err == nil {
 			out[node], err = s.Gone(ctx, node, by, below)
@@ -1108,8 +1133,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	past := fleetPast{in.Generation, in.KeyedTo, created, statelog.IdentityOf(in.KeyedTo, created, true) != statelog.StreamSame}
 	var candidates []string
-	for id, at := range register {
-		if id != n.id && (at.gen >= in.Generation || past.overtakenBy(at)) {
+	for id := range register {
+		if id != n.id {
 			candidates = append(candidates, id)
 		}
 	}
@@ -1119,18 +1144,18 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			Before: w.floor.seq > last, Floor: w.floor.seq, Left: w.floor.seq + 1, LeftAt: w.floor.left,
 			Opened: w.floor.opened}
 	}
-	if in.Reanchors, err = statelog.JudgeReanchors(ctx, d, spec, db, w.standing(), in); err != nil {
+	if in.Reanchors, err = statelog.JudgeReanchors(ctx, d, spec, db, n.standing(), in); err != nil {
 		return in, err
 	}
 	floorPast := w.floorBy != "" && w.floorUnread == nil && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
 	}
-	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, w.standing(), past.after())
+	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, n.standing(), past.after())
 	if err != nil {
 		return in, err
 	}
-	standings, err := statelog.NewStandings(ctx, d, spec, w.standing(), db)
+	standings, err := statelog.NewStandings(ctx, d, spec, n.standing(), db)
 	if err != nil {
 		return in, err
 	}
@@ -1152,7 +1177,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	if in.OwnOpened > in.Generation {
-		if in.OwnHere, in.OwnElsewhere, err = statelog.OpenedOver(ctx, d, spec, enc, w.standing(), db, in.StreamCreatedAt,
+		if in.OwnHere, in.OwnElsewhere, err = statelog.OpenedOver(ctx, d, spec, enc, n.standing(), db, in.StreamCreatedAt,
 			in.OwnOpened); err != nil {
 			return in, err
 		}
@@ -1165,7 +1190,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if !past.rebuilt && !short {
 			after = max(after, in.Position)
 		}
-		if stamps, err = statelog.StampsPast(ctx, d, spec, enc, db, w.standing(), in.Generation, past.after(), after,
+		if stamps, err = statelog.StampsPast(ctx, d, spec, enc, db, n.standing(), in.Generation, past.after(), after,
 			last); err != nil {
 			return in, err
 		}
@@ -1186,7 +1211,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		openers[gen] = stamps[gen][live]
 	}
-	if in.Followed, err = statelog.FollowOf(ctx, d, spec, enc, w.standing(), db, in, statelog.FollowFacts{OnLog: onLog,
+	facts := statelog.FollowFacts{OnLog: onLog,
 		Wrote:   func(gen uint32) bool { return stamps.Of(gen, n.id) },
 		Stamped: slices.Collect(maps.Keys(stamps)),
 		In: func(gen uint32) []string {
@@ -1205,7 +1230,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		Gone: func(ctx context.Context, node string) (bool, error) {
 			out, err := n.goneOn(ctx, false, node)
 			return out[node], err
-		}}); err != nil {
+		}}
+	if in.Followed, err = statelog.FollowOf(ctx, d, spec, enc, n.standing(), db, in, facts); err != nil {
 		return in, err
 	}
 	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, stood, n.asking()); err != nil {
@@ -1224,7 +1250,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	highest := in.Generation
 	for _, id := range slices.Sorted(maps.Keys(register)) {
 		at := register[id]
-		if id == n.id || evicted[id] || !in.Beside(at.gen) ||
+		if id == n.id || evicted[id] || !in.Weighs(at.gen) ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
 		}
@@ -1234,7 +1260,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		peer := statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}
 		if on {
-			in.OnLog = append(in.OnLog, peer)
+			if in.Beside(at.gen) {
+				in.OnLog = append(in.OnLog, peer)
+			}
 			continue
 		}
 		holds, err := statelog.RowsHold(ctx, d, spec, db, peer)
@@ -1348,22 +1376,38 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
 		return in, err
 	}
-	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
+	said, err := n.registerRows(ctx, register)
+	if err != nil {
 		return in, err
 	}
-	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, w.standing(), in); err != nil {
+	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
+		statelog.LogPlaces{Log: w.log, Trim: w.trimWord()}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
-	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, w.standing(), in); err != nil {
+	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {
+		return in, err
+	}
+	if len(in.ReanchoredPeers) > 0 {
+		if in.AfterEviction, err = n.onceEvicted(ctx, in.ReanchoredPeers); err != nil {
+			return in, err
+		}
+	}
+	if in.EachWay, err = statelog.EachWay(ctx, d, spec, enc, n.standing(), in, n.peerGone); err != nil {
+		return in, err
+	}
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, n.standing(), in); err != nil {
+		return in, err
+	}
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, n.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
-		in.Skipped, err = statelog.SkippedBy(ctx, d, spec, enc, w.standing(), in, n.peerGone)
+		in.Skipped, err = statelog.SkippedBy(ctx, d, spec, enc, n.standing(), in, n.peerGone)
 		return in, err
 	}
 	next := in.Next()
-	opened, own, err := statelog.OwnGeneration(ctx, d, spec, enc, w.standing(), next, n.id)
+	opened, own, err := statelog.OwnGeneration(ctx, d, spec, enc, n.standing(), next, n.id)
 	if err != nil {
 		return in, err
 	}
@@ -1372,15 +1416,36 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		in.Opened, bound = opened, opened-1
 	}
 	if which == statelog.ReanchorRepeated {
-		in.Unheld, err = statelog.VoidedTail(ctx, d, spec, enc, w.standing(), statelog.RepeatVoids{From: in.Repeats.From,
+		in.Unheld, err = statelog.VoidedTail(ctx, d, spec, enc, n.standing(), statelog.RepeatVoids{From: in.Repeats.From,
 			Opens: next, After: in.Position, Last: bound, Node: n.id, Gone: n.peerGone, Below: in.Opened})
 		return in, err
 	}
-	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, n.standing(), in.Generation, in.FirstSeq, bound)
 	if err == nil && in.Unheld != nil && in.FirstSeq > 1 {
-		in.LackedBelow, err = statelog.LackedBelow(ctx, d, spec, enc, db, w.standing(), in, bound)
+		in.LackedBelow, err = statelog.LackedBelow(ctx, d, spec, enc, db, n.standing(), in, bound)
 	}
 	return in, err
+}
+
+// onceEvicted is internal/engine's Engine.onceEvicted.
+func (n *fleetNode) onceEvicted(ctx context.Context, nodes []string) (statelog.VoidedBy, error) {
+	before := n.evicts
+	if !slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(before, node) }) {
+		return statelog.VoidedBy{Uncounted: true}, nil
+	}
+	defer func() { n.evicts = before }()
+	n.evicts = slices.Concat(before, nodes)
+	after, err := n.inputs(ctx)
+	if err != nil {
+		return statelog.VoidedBy{}, err
+	}
+	d := chatlet.Domain{}
+	return statelog.OnceEvicted(ctx, d, d.Stream(), chatlet.GenerationRecord{}, n.standing(), after, n.peerGone), nil
+}
+
+// standing is the log as n asks it, with whom a question takes as evicted already.
+func (n *fleetNode) standing() statelog.StandingLog {
+	return statelog.Evicting(n.w.standing(), n.evicts)
 }
 
 func (n *fleetNode) peerGone(ctx context.Context, node string, over uint32, below uint64) (bool, error) {

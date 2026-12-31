@@ -286,6 +286,29 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
   );
 });
 
+// A SAVE THAT WENT THROUGH LEAVES NOTHING TO ASK ABOUT, nor does one that lands while the
+// question stands: it goes by itself, and the next move is free.
+// Mutations: keep the question open after the save; hold the guard for as long as the tab is.
+test("a save that went through ends the question before leaving", async () => {
+  location.hash = "#/company/integrations/pager";
+  draw(pagerAnswer());
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(asks()).toBe(false);
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  expect(asks()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const save = await screen.findByRole("button", { name: "Save and sync" });
+  await waitFor(() => expect(calls.plan).toHaveLength(1));
+  location.hash = "#/company/org";
+  expect(await screen.findByText("What you changed for Pager isn’t saved.")).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
+  expect(calls.save).toHaveLength(1);
+  expect(location.hash).toBe("#/company/integrations/pager");
+  expect(asks()).toBe(false);
+  location.hash = "";
+});
+
 // THE REVIEW IS ONE CARD PER AGENT: the change as labels and values in one
 // grid, its turning on said by the tag alone, then the next sync's
 // steps as a timeline whose rail keeps the order, each node a glyph rather
@@ -588,6 +611,7 @@ test("only a row with something waiting draws a row under it", () => {
           said: "Pager refused the role change.",
           remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
+          unasked: false,
           step: "rerole",
         },
       },
@@ -607,6 +631,7 @@ test("a vendor's refusal is said under the row with a retry", () => {
           said: "Pager refused the role change with 403 Forbidden.",
           remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
+          unasked: false,
           step: "rerole",
           action_url: "https://pager.example.com/organization-settings/users",
         },
@@ -636,6 +661,7 @@ test("a sync that Crewlet makes again is not called refused", () => {
           said: "Pager could not be reached.",
           remedy: "Crewlet tries again by itself",
           actor: "crewlet",
+          unasked: false,
           step: "observe",
         },
       },
@@ -645,6 +671,32 @@ test("a sync that Crewlet makes again is not called refused", () => {
   expect(screen.getByText("Trying again")).toBeTruthy();
   expect(screen.getByText("The last sync did not finish")).toBeTruthy();
   expect(screen.queryByText(/refused/i)).toBeNull();
+});
+
+// NOBODY AT THE APP WAS ASKED, so nothing there refused and a retry would end the same: the row
+// says what to choose. Mutation: title it as the app's refusal, or offer the retry.
+test("a sync held by what was chosen says to choose it, with no retry", () => {
+  draw(
+    pagerAnswer({
+      sync: {
+        at: new Date().toISOString(),
+        outcome: "failed",
+        steps: [],
+        error: {
+          said: "no Pager access is set for this agent",
+          remedy: "Choose its access on the integration's Agents tab",
+          actor: "you",
+          unasked: true,
+          step: "grant",
+        },
+      },
+      status: "needs_you",
+    }),
+  );
+  expect(screen.getByText("Needs you")).toBeTruthy();
+  expect(screen.getByText("Choose SRE's access at Pager")).toBeTruthy();
+  expect(screen.queryByText(/refused/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("a role changed by hand offers restore or keep", () => {
@@ -805,7 +857,13 @@ test("where the operator writes the document, only what writes a revision is hid
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Pager refused.", remedy: "Retry.", actor: "crewlet" },
+        error: {
+          step: "rerole",
+          said: "Pager refused.",
+          remedy: "Retry.",
+          actor: "crewlet",
+          unasked: false,
+        },
       },
     }),
     { readOnly: OPERATOR_MANAGED },
@@ -907,6 +965,7 @@ test("a wait says the one thing to do, and links where the engine says", () => {
           said: "The app is waiting for an owner to approve its install.",
           remedy: "An organization owner approves it under Installed apps.",
           actor: "you",
+          unasked: false,
           action_url: "https://example.invalid/approve",
         },
       },
@@ -948,7 +1007,13 @@ test("a seat action draws the answer it returns rather than reading again", asyn
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Refused.", remedy: "Retry.", actor: "crewlet" },
+        error: {
+          step: "rerole",
+          said: "Refused.",
+          remedy: "Retry.",
+          actor: "crewlet",
+          unasked: false,
+        },
       },
     }),
   );
@@ -983,6 +1048,7 @@ const waitsFor = (name: string, label: string) =>
         said: "SRE has no app yet",
         remedy: "",
         actor: "you",
+        unasked: false,
         trip: { name, label },
       },
     },
@@ -1077,6 +1143,7 @@ test("a credential to delete at the vendor is a wait with its page and a check",
       said: "Delete crewlet-acme-pm-… in the control panel",
       remedy: "",
       actor: "you",
+      unasked: false,
       action_url: page,
     },
   };
@@ -1394,6 +1461,12 @@ test("with no app listed yet, the first app is added by its ID", async () => {
   expect(dialog.textContent).not.toContain("Choose at least one app for PM");
 });
 
+/** Why a button is held, as whoever reaches it is told. */
+function reasonOf(button: HTMLElement): string {
+  const id = button.getAttribute("aria-describedby");
+  return (id && document.getElementById(id)?.textContent) || "";
+}
+
 // AN APP IS CHOSEN BY ITS NAME: the kit's scope list draws each app the
 // connection reaches by name, its two identifiers quiet, the chosen ones
 // counted, with Choose all; an ID it does not list may still be added, and only
@@ -1424,6 +1497,12 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
   fireEvent.change(add, { target: { value: "987654321" } });
   expect(within(dialog).queryByText(form)).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+  // ONE THAT IS THERE ALREADY is not asked for again.
+  const held = () => within(dialog).getByRole("button", { name: "Add" });
+  expect(reasonOf(held())).toBe("Type an app to add it");
+  fireEvent.change(add, { target: { value: "987654321" } });
+  expect(reasonOf(held())).toBe("It is in the list already");
+  fireEvent.change(add, { target: { value: "" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));

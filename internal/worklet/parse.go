@@ -532,8 +532,11 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		Sender:      record.Actor,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
-		Body:        body,
-		Metadata:    metadata,
+		// THE TITLE IN IT, by whoever wrote that last, never by who makes this change.
+		SubjectFromOutside: snapshot.TitleFromOutside,
+
+		Body:     body,
+		Metadata: metadata,
 		// WHO THE SENDER IS, by the record's own kind: the actor may be a seat's
 		// handle, a credential's login or a node's name, and only the kind tells
 		// the woken turn whether a colleague is asking or nobody is

@@ -35,6 +35,11 @@
 // a copy that is sent on, to anybody and as often as somebody likes (RFC 6376 section 8.6):
 // a proof says who wrote a message, and not to whom.
 //
+// NOR DO BOTH TOGETHER. The server that SPF finds in the domain's list may be one that sends
+// on what others wrote, and the signature holds there too. So the lines are named whoever
+// brought the message, and who sent it, to whom and when is for those who know the envelope
+// (internal/email/door).
+//
 // In places more counts than the standards allow: a key that is marked as a test (`t=y`),
 // or one that may sign for no name below its domain and does (`t=s`, RFC 6376 section
 // 3.6.1), a server that an SPF record lists ahead of a mistake in it (RFC 7208 section 4.6)

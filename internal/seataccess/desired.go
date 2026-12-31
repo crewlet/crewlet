@@ -135,3 +135,16 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	}
 	return nil
 }
+
+// FieldAt is the part of a seat's setting that key of lane's block holds, as [SetDesired]
+// writes each, or "" for a key that is no part of it (whether the seat is on, a module's own
+// answers).
+func FieldAt(lane Lane, key string) RefusalField {
+	if lane == LaneSSH && key == "hosts" {
+		return FieldScope
+	}
+	if part := RefusalField(key); part.Valid() {
+		return part
+	}
+	return ""
+}

@@ -41,15 +41,11 @@ func AgentScope(agentID string) string { return "agent:" + agentID }
 // person, so a listing holds no scope no ceiling can judge.
 func PersonScope(person uuid.UUID) string { return "person:" + person.String() }
 
-// The counters of what the checks of agents' email spend, on top of the company's own.
-const (
-	// EmailChecksScope is all of it, judged by the company's
-	// `email.checks.token_budget`.
-	EmailChecksScope = "email_checks"
-	// EmailChecksNewScope is the part of it spent on writers no agent has answered yet,
-	// judged by half of that budget (internal/engine, EmailCheckCaps).
-	EmailChecksNewScope = "email_checks_new"
-)
+// EmailChecksScope is the counter of what the checks of agents' email spend, on top of the
+// company's own, judged by the company's `email.checks.token_budget`. What they spend on some of
+// those who write is counted beside it, each under this name with the name of their share behind it
+// (`email_checks_outsiders`), and judged by their part of that budget (internal/email/book, Share).
+const EmailChecksScope = "email_checks"
 
 // Windows is the window of each period a charge is counted in, or a read is
 // read against, in [period.Periods] order, cut on the company's clock by the

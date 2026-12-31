@@ -533,7 +533,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 		r.emailDoor(ctx, &out)
 	}
 	if r.email != nil {
-		r.email(&out)
+		r.email(ctx, &out)
 	}
 	nodes.reading(now, &out)
 	r.observed(&out, window)

@@ -80,7 +80,7 @@ func (l *Log) Delete(ctx context.Context, f email.Filter, goesOn bool) (Decided,
 const (
 	restOfFilter = ` AND (? = '' OR id = ?) AND (? = '' OR thread = ?) AND (? = '' OR ref = ?)
 		AND (? = '' OR address_key = ?) AND (? = '' OR agent_key = ?) AND at <= ? AND (at < ? OR id < ?)
-		AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))`
+		AND (? = '[]' OR state IN (SELECT value FROM json_each(?))) AND (? = '[]' OR kind IN (SELECT value FROM json_each(?)))`
 	newestFirst  = ` ORDER BY at DESC, id DESC LIMIT ?`
 	largestFirst = ` ORDER BY size DESC, at DESC, id DESC LIMIT ?`
 
@@ -92,6 +92,10 @@ const (
 // named is the emails f names, the newest first or the largest, most of them at most.
 func (v *view) named(f email.Filter, most int) ([]book.Row, error) {
 	states, err := list(f.States)
+	if err != nil {
+		return nil, err
+	}
+	kinds, err := list(f.Kinds)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +112,7 @@ func (v *view) named(f email.Filter, most int) ([]book.Row, error) {
 		for _, term := range []string{idText(f.ID), idText(f.Thread), f.Ref, address, f.Agent} {
 			lead = append(lead, term, term)
 		}
-		return append(lead, before, before, idText(f.BeforeID), states, states, most)
+		return append(lead, before, before, idText(f.BeforeID), states, states, kinds, kinds, most)
 	}
 	switch {
 	case f.Largest && (column == "" || column == book.ColumnAgent):

@@ -13,7 +13,8 @@ test("every line's app is one this build serves", () => {
   for (const group of DIRECTORY) {
     expect(group.lines.length, group.label).toBeGreaterThan(0);
     for (const line of group.lines)
-      if (line.kind !== "service") expect(entryOf(line), line.key).toBeTruthy();
+      if (line.kind !== "service" && line.kind !== "email")
+        expect(entryOf(line), line.key).toBeTruthy();
   }
 });
 

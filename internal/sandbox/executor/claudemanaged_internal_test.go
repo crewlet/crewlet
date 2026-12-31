@@ -3,7 +3,9 @@ package executor
 import (
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,18 +87,26 @@ func TestAManagedNoProxyLeavingTheBridgeOutEndsTheRun(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN'S NO_PROXY COPIES OF ITS SETTINGS GO WITH THE NEXT CLEAR:
-// each `.np` copy ([claudeNoProxyMerge]) holds a run's routes' hosts.
+// A CLAUDE CODE RUN'S SETTINGS AND THEIR COPIES GO WITH THE NEXT CLEAR, whichever of its files the
+// run was handed: the `.np` copy ([claudeNoProxyMerge]) holds its routes' hosts, and the `.si` one
+// ([claudeStartSettings]) may hold what it signs in with.
 //
-// Mutation: drop a `.np` copy from the artifact files.
-func TestAClaudeRunsNoProxyCopiesAreItsArtifacts(t *testing.T) {
+// Mutations, each red: drop either copy, or one of the settings files, from the artifact files.
+func TestAClaudeRunsSettingsAndTheirCopiesAreItsArtifacts(t *testing.T) {
 	t.Parallel()
-	p := PathsFor(sandbox.NewFakeSandbox("b"))
-	files := (ClaudeCode{}).artifactFiles(p)
-	for _, settings := range []string{p.ClaudeSettings(), p.ClaudeNotesSettings(), p.ClaudeSettingsPinned(),
-		p.ClaudeNotesSettingsPinned()} {
-		if !strings.Contains(strings.Join(files, "\n")+"\n", settings+".np\n") {
-			t.Errorf("%s.np is not among a Claude Code run's artifacts %v", settings, files)
+	files, found := (ClaudeCode{}).artifactFiles(Paths{Home: "/h"}), 0
+	for name, at := range workDirPaths(t) {
+		if base := path.Base(at); !strings.HasPrefix(base, "claude-settings") || path.Ext(base) != ".json" {
+			continue
 		}
+		found++
+		for _, file := range []string{at, at + ".np", at + ".si"} {
+			if !slices.Contains(files, file) {
+				t.Errorf("%s of %s is not among a Claude Code run's artifacts %v", file, name, files)
+			}
+		}
+	}
+	if found < 8 {
+		t.Errorf("the sweep saw %d settings files", found)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -528,6 +529,9 @@ func TestARevertRemovesNoLinkOutsideTheHomeOrInACheckout(t *testing.T) {
 		for _, in := range []string{"outside the home", "in a checkout"} {
 			if in == "in a checkout" && !s.scope.WorkspaceRepo && !s.beside {
 				continue
+			}
+			if in != "in a checkout" && path.Dir(s.scope.stored()) == sandbox.WorkspaceSubdir {
+				continue // its parent is where every run starts, and none does outside the home
 			}
 			checked++
 			t.Run(name+"/"+in, func(t *testing.T) {

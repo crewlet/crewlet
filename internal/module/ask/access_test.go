@@ -222,6 +222,17 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	if offer.Levels[0].Label != "r1" || offer.Levels[1].Label != "Second role" || offer.Where != "" || offer.VendorAccount != "Acme Inc" {
 		t.Errorf("the offer reads %+v", offer)
 	}
+	long := strings.Repeat("e", maxFact+5)
+	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"}],"scope":{"entries":[{"value":"shop","label":"Acme\nShop\u200b",
+		"detail":"com.acme\n.shop","group":"`+long+`"},{"value":"blog","label":"`+long+`"}]}}`, nil)
+	if offer, err = b.Offer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// AS A LEVEL'S LABEL: on one line, and cut.
+	if shop, blog := offer.Scope.Entries[0], offer.Scope.Entries[1]; shop.Label != "Acme Shop" || shop.Detail != "com.acme .shop" ||
+		len([]rune(shop.Group)) != maxTitle || len([]rune(blog.Label)) != maxFact {
+		t.Errorf("the scope reads %+v", offer.Scope)
+	}
 	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"}],"grants":[{"value":"logs","in_level":"r2"}]}`, nil)
 	if _, err := b.Offer(t.Context()); err == nil {
 		t.Error("a grant in a level that is not listed is taken")

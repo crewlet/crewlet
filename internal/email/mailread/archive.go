@@ -181,22 +181,29 @@ func (r *reader) zipNames(name string, fields []byte) (names []string) {
 	return names
 }
 
+// The types of Microsoft's office files of today.
+const (
+	typeWord   = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	typeExcel  = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	typeSlides = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+
 // office is the type of an office file or a book, or nothing for any other zip, and
 // whether one of LibreOffice's has macros. Those of Microsoft's are found by their names.
 func office(z *zip.Reader) (shown string, macros bool) {
-	const microsoft = "application/vnd.openxmlformats-officedocument."
 	open, scripts := "", false
 	for _, f := range z.File {
-		switch first, _, _ := strings.Cut(f.Name, "/"); first {
-		case "[Content_Types].xml":
+		// The case of a name does not count, and some programs write a path as Windows does.
+		switch first, _, _ := strings.Cut(strings.ToLower(strings.ReplaceAll(f.Name, `\`, "/")), "/"); first {
+		case "[content_types].xml":
 			shown = cmp.Or(shown, "application/vnd.openxmlformats")
 		case "word":
-			shown = microsoft + "wordprocessingml.document"
+			shown = typeWord
 		case "xl":
-			shown = microsoft + "spreadsheetml.sheet"
+			shown = typeExcel
 		case "ppt":
-			shown = microsoft + "presentationml.presentation"
-		case "Basic", "Scripts":
+			shown = typeSlides
+		case "basic", "scripts":
 			scripts = true
 		case "mimetype":
 			open = openType(f)

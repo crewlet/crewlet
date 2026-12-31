@@ -27,12 +27,13 @@ const many = 40_000
 // applier holds the node's one writer: a read that walks all emails is a second for each
 // of them, and fails nowhere. So over 40,000 emails each statement seeks the index it
 // names, none reads the table from its heap, and only a list by size that is about one
-// thread, address or agent sorts what it found. Each finds what it is asked for, too: an
-// index with a condition that its statement does not repeat finds nothing.
+// thread, address or agent sorts what it found. The places held are counted from their index
+// alone. Each finds what it is asked for, too: an index with a condition that its statement
+// does not repeat finds nothing.
 //
 // Mutation: leave the condition out of at, order picked rows by `at DESC, id`, drop an
-// index, read one state after another however many a list names, or read the table in a
-// statement that is not registered here.
+// index or `who` from that of the places held, read one state after another however many a
+// list names, or read the table in a statement that is not registered here.
 func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 	t.Parallel()
 	node, db := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
@@ -70,6 +71,9 @@ func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 			}
 			if s.seeks && !storetest.Seeks(steps, s.index) {
 				t.Errorf("it walks %s from its beginning:\n%s", s.index, shown)
+			}
+			if s.alone && !strings.Contains(shown, "COVERING INDEX "+s.index) {
+				t.Errorf("it reads an email for each entry of %s:\n%s", s.index, shown)
 			}
 			if storetest.Sorts(steps) != s.sorts {
 				t.Errorf("it sorts what it read: %v, want %v:\n%s", !s.sorts, s.sorts, shown)
@@ -135,7 +139,13 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		rows, err := v.Due(book.Span{States: []email.State{email.StateAnswered}, Until: planTime(many), Most: 64})
 		return len(rows), err
 	}, 64)
-	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company.All, err }, many/100)
+	finds("the places held", func() (n int, err error) {
+		held, err := v.Held()
+		for _, p := range held {
+			n += p.Count
+		}
+		return n, err
+	}, many/100)
 	// MOST STATES ARE READ BY TIME, so no more emails are read than are shown.
 	most := newView(t.Context(), tx, keys)
 	finds("the newest of most states", func() (int, error) {
@@ -155,6 +165,8 @@ type planStatement struct {
 	// index is the one it uses, and seeks says that it begins in the middle of it.
 	index string
 	seeks bool
+	// alone is one that the index has all of, so that it reads none of the emails themselves.
+	alone bool
 	// sorts is one that orders what it found by something else than its index does.
 	sorts bool
 	// whole is one that reads a table of a few rows whole.
@@ -165,10 +177,11 @@ type planStatement struct {
 func emailStatements(t *testing.T) []planStatement {
 	t.Helper()
 	const key = "sqlite_autoindex_"
-	rest := make([]any, 16)
+	rest := make([]any, 18)
 	out := []planStatement{
 		{name: "what is due", sql: selectRows + dueRows, args: make([]any, 5), index: "email_messages_due_idx", seeks: true},
-		{name: "the places held", sql: heldRows, args: make([]any, 2), index: "email_messages_held_idx"},
+		// ASKED FOR MOST EMAILS THAT COME, and it goes over every place that is held.
+		{name: "the places held", sql: heldRows, index: "email_messages_held_idx", alone: true},
 		{name: "a count", sql: countRows, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "nobody writes to it", sql: blockedRow, args: make([]any, 1), index: key + "email_blocked_1", seeks: true},
 		{name: "one email", sql: selectRows + at(book.ColumnID), args: make([]any, 1), index: key + "email_messages_1", seeks: true},
@@ -179,9 +192,9 @@ func emailStatements(t *testing.T) []planStatement {
 		{name: "all, the largest first", sql: selectRows + largestOfAll + restOfFilter + largestFirst, args: rest,
 			index: "email_messages_size_idx"},
 		{name: "the largest file", sql: largestFile, index: "email_messages_size_idx"},
+		{name: "the last from outside", sql: wayInRow, index: "email_messages_at_idx", seeks: true},
 		// ONE ROW IS ENOUGH for it, so it needs no index.
 		{name: "whether there is any", sql: anything, whole: true},
-		{name: "whether a copy has a table for it", sql: theTable, args: make([]any, 1), whole: true},
 		{name: "a step", sql: moveRow, args: make([]any, len(new(Step).moving())+1), index: key + "email_messages_1", seeks: true},
 		{name: "a deletion", sql: dropRow, args: make([]any, 1), index: key + "email_messages_1", seeks: true},
 		{name: "what is over", sql: overOfAll, args: make([]any, 2), index: "email_messages_at_idx", seeks: true},
@@ -190,7 +203,7 @@ func emailStatements(t *testing.T) []planStatement {
 		// ONCE FOR AN AGENT THAT HAS GONE, a day after it has.
 		{name: "the agents that have emails", sql: agentsOfRows, index: "email_messages_agent_idx"},
 		{name: "the numbers of agents", sql: countedOf, whole: true},
-		{name: "the room taken", sql: spaceTaken, args: make([]any, 3), index: key + "email_counts_1", seeks: true},
+		{name: "the room taken", sql: spaceTaken, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "a node's eviction", sql: evictionRow, args: make([]any, 1), index: key + "email_evictions_1", seeks: true},
 		{name: "the evictions", sql: evictionRows, whole: true},
 	}
@@ -202,7 +215,7 @@ func emailStatements(t *testing.T) []planStatement {
 		// One id has one row, so an order of them costs nothing.
 		sorted := c == book.ColumnID
 		out = append(out,
-			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 7), index: index,
+			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 9), index: index,
 				seeks: true, sorts: sorted},
 			planStatement{name: "a list by " + string(c), sql: selectRows + at(c) + restOfFilter + newestFirst,
 				args: append(rest, nil), index: index, seeks: true, sorts: sorted},
@@ -249,7 +262,7 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 		"address_key": `'address-' || i`, "writer_key": `'writer-' || i`, "domain_key": `'domain-' || i`,
 	}
 	integers := []string{"asked_at", "silent", "tries", "rewrites", "counted_at", "sent_at", "handed_at", "told", "claims",
-		"copies", "leaving", "out", "new", "spf", "object_size"}
+		"copies", "leaving", "out", "new", "spf", "object_size", "stray"}
 	values := make([]string, len(columns))
 	for i, c := range columns {
 		fallback := `''`

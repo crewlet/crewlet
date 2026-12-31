@@ -388,7 +388,7 @@ func (e *Engine) liveModelRows(ctx context.Context) (map[string][]coord.ModelSta
 	if e.backends == nil || e.backends.Coord == nil {
 		return map[string][]coord.ModelStatus{e.selfNode(): e.modelStatus(ctx)}, nil
 	}
-	records, err := e.liveStatusRecords(ctx)
+	_, records, err := e.liveStatuses(ctx, coord.NodeStatusRead{Models: true})
 	if err != nil {
 		return nil, err
 	}
@@ -397,27 +397,6 @@ func (e *Engine) liveModelRows(ctx context.Context) (map[string][]coord.ModelSta
 		out[node] = r.Models
 	}
 	return out, nil
-}
-
-// liveStatusRecords is every live node's status record with its model rows
-// alone, by node id: presence leases joined to records by epoch
-// ([coord.LiveNodeStatuses]). A live node
-// whose record is not counted is absent, never one with nothing to report.
-// With no coordination store it is empty; a reader needing this node's own
-// rows reads them.
-func (e *Engine) liveStatusRecords(ctx context.Context) (map[string]coord.NodeStatusRecord, error) {
-	if e.backends == nil || e.backends.Coord == nil || e.backends.Fleet == nil {
-		return map[string]coord.NodeStatusRecord{}, nil
-	}
-	leases, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, err
-	}
-	records, err := e.backends.Fleet.NodeStatusRecords(ctx, coord.NodeStatusRead{Models: true})
-	if err != nil {
-		return nil, err
-	}
-	return coord.LiveNodeStatuses(records, leases), nil
 }
 
 // selfNode is this node's id: its node's, or the one a test names.

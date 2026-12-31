@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -204,6 +205,35 @@ func TestAFeedRowNamesItsSeatByAgentIDLiveAndStored(t *testing.T) {
 	rec.AgentID = rec.Tags["agent_id"]
 	if row := observe.FeedRow(rec); row.AgentID != "agent-7" {
 		t.Errorf("stored row names agent %q, want agent-7", row.AgentID)
+	}
+}
+
+// A FEED ROW SAYS WHAT ITS TURN HELD OF ITS AGENT'S EMAILS, live and stored alike, by the event's mark and by the
+// conversation that it is in: whoever may not read those is shown the row without its words only where it says so.
+//
+// Mutation: leave Emails off the envelope or off the row.
+func TestAFeedRowSaysWhatItsTurnHeldOfEmailsLiveAndStored(t *testing.T) {
+	t.Parallel()
+	const thread = "email:0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7"
+	for name, c := range map[string]struct {
+		conversation string
+		marked, want executorkeep.EmailHeld
+	}{
+		"a turn that read one in a chat":      {"chat:C1/1700000000.000100", executorkeep.EmailOfMany, executorkeep.EmailOfMany},
+		"a turn of an email's conversation":   {thread, executorkeep.EmailNone, thread},
+		"a turn that has nothing of an email": {"chat:C1/1700000000.000100", executorkeep.EmailNone, executorkeep.EmailNone},
+	} {
+		ev := events.New(types.AgentTurnCompleted{Agent: "agent-7", TurnID: "turn-7", ConversationKey: c.conversation},
+			events.TraceContext{})
+		ev.Emails = c.marked
+		env, live := observe.Envelope(ev)
+		rec, stored := observe.Record(ev)
+		if !live || !stored {
+			t.Fatalf("%s: the event reaches the live view %t and the store %t", name, live, stored)
+		}
+		if row := observe.FeedRow(rec); env.Emails != c.want || row.Emails != c.want {
+			t.Errorf("%s: live it says %q, stored %q, want %q", name, env.Emails, row.Emails, c.want)
+		}
 	}
 }
 

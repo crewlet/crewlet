@@ -143,7 +143,8 @@ func TestATurnsEndIsDecidedOnceEvenAfterItIsRecorded(t *testing.T) {
 // the first stamp of a capture past begun is held until its own context ends,
 // then answered [coord.ErrUnavailable], as a stamp starved through its whole
 // budget sees. Every other call passes through, and the reads of the run's row
-// while its capture stands begun under an owed end (the end's wait) are counted.
+// while its capture stands begun under an owed end (the end's wait) are counted
+// from that stamp on: the keep reads the row itself before it ([Coordinator.heldNow]).
 type keepsOutcomeLost struct {
 	PendingStore
 
@@ -168,7 +169,9 @@ func (s *keepsOutcomeLost) Get(ctx context.Context, turnID string) (PendingRun, 
 	run, found, err := s.PendingStore.Get(ctx, turnID)
 	if err == nil && found && len(run.OwedEnd) > 0 && run.Capture != nil && run.Capture.State == CaptureBegun {
 		s.mu.Lock()
-		s.waits++
+		if s.lost {
+			s.waits++
+		}
 		s.mu.Unlock()
 	}
 	return run, found, err

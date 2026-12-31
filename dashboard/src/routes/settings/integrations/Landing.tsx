@@ -29,7 +29,9 @@ import {
   CatalogTile,
   Count,
   EmptyState,
+  IconTile,
   Section,
+  Skeleton,
   StatusDot,
   TileGrid,
 } from "@crewlethq/ui";
@@ -51,6 +53,8 @@ import {
   serviceStatus,
 } from "./parts.tsx";
 import { cardFigure, homeFacts, standing, type InUse } from "./home.ts";
+import { emailInUse, emailOwes } from "./email/use.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "./email/words.tsx";
 
 /** How many lines the activity shows: a glance, with each app one press away. */
 const ACTIVITY_LINES = 5;
@@ -70,7 +74,14 @@ export function active(
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
+  if (line.kind === "email") return model?.email !== undefined && emailInUse(model.email);
   return model?.byKey.get(entryOf(line)!.key)?.configured ?? false;
+}
+
+/** Whether how email stands was asked for and nobody has answered yet. */
+function emailPending(model: Model | null): boolean {
+  const email = model?.email;
+  return email !== undefined && email.status === null && !email.unread;
 }
 
 export function Landing({
@@ -90,7 +101,7 @@ export function Landing({
     ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(
-    lines.map((l): InUse => (l.kind === "service" ? "service" : "app")),
+    lines.map((l): InUse => (l.kind === "service" || l.kind === "email" ? "service" : "app")),
     model !== null,
   );
   return (
@@ -112,6 +123,8 @@ export function Landing({
           </TileGrid>
           {facts.hint && <p className="t-caption">{facts.hint}</p>}
         </Section>
+      ) : emailPending(model) ? (
+        <Skeleton variant="text" rows={3} label="Reading what is in use" />
       ) : (
         <EmptyState
           size="compact"
@@ -143,12 +156,19 @@ function Attention({ model }: { model: Model }) {
   const owed = model.tools.flatMap((t) =>
     t.issues.filter((i) => i.owner === "you").map((issue) => ({ tool: t, issue })),
   );
-  if (owed.length === 0) {
-    return standing(model.tools).map((line) => (
-      <StatusDot key={line.words} tone={line.tone} wrap>
-        {line.words}
-      </StatusDot>
-    ));
+  const email = model.email ? emailOwes(model.email) : "";
+  if (owed.length === 0 && !email) {
+    const lines = standing(model.tools);
+    // NOTHING WAITS ONLY ONCE EMAIL HAS SAID SO TOO.
+    return lines.length > 0 && emailPending(model) ? (
+      <Skeleton variant="text" rows={1} label="Checking what needs a look" />
+    ) : (
+      lines.map((line) => (
+        <StatusDot key={line.words} tone={line.tone} wrap>
+          {line.words}
+        </StatusDot>
+      ))
+    );
   }
   return (
     <Section spacing="tight" title="Needs a look">
@@ -162,6 +182,21 @@ function Attention({ model }: { model: Model }) {
             showTool
           />
         ))}
+        {email && (
+          <div className="int-issue">
+            <IconTile size="md" tone="neutral" className="int-issue-mark">
+              <EmailMark size="md" />
+            </IconTile>
+            <div className="int-issue-text">
+              <span className="int-issue-problem">{email}</span>
+            </div>
+            <span className="int-issue-act">
+              <ButtonLink size="small" variant="secondary" href={pageOf(EMAIL)}>
+                Open {EMAIL_NAME}
+              </ButtonLink>
+            </span>
+          </div>
+        )}
       </div>
     </Section>
   );
@@ -199,6 +234,32 @@ function Card({
             variant="secondary"
             href={pageOf(s.key)}
             aria-label={actionName("Open", s.name)}
+          >
+            Open
+          </ButtonLink>
+        }
+      />
+    );
+  }
+  if (line.kind === "email") {
+    return (
+      <CatalogTile
+        as="li"
+        density="compact"
+        mark={<EmailMark size={MARK} />}
+        title={
+          <a className="int-tile-link" href={pageOf(line.key)}>
+            {EMAIL_NAME}
+          </a>
+        }
+        status={standingWords(model!.email!) ?? undefined}
+        description={EMAIL_LINE}
+        action={
+          <ButtonLink
+            size="small"
+            variant="secondary"
+            href={pageOf(line.key)}
+            aria-label={actionName("Open", EMAIL_NAME)}
           >
             Open
           </ButtonLink>

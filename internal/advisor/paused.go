@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The classes of an agent the engine paused for a failure a retry cannot cure
@@ -13,6 +15,7 @@ const (
 	ClassSandboxUnstartable Class = "sandbox.image_unstartable"
 	ClassSignInAddress      Class = "sandbox.sign_in_address"
 	ClassModelsCredential   Class = "models.credential_refused"
+	ClassReachesPort25      Class = "sandbox.reaches_port_25"
 )
 
 // PausedSeat is an agent seat the engine paused, with the failure's kind as
@@ -51,8 +54,15 @@ var pausedFailures = map[string]pausedFailure{
 	"models_refused": {
 		class: ClassModelsCredential, because: "no model accepted the credential",
 		fix: Fix{Kind: FixExternalStep, Setting: "providers.llm",
-			Sentence: "Replace the models' credentials under Settings, Models, then resume each " +
+			Sentence: "Replace the models' credentials under " + words.ModelsPage + ", then resume each " +
 				"paused agent from its page. Changing the models they run on resumes them as well."},
+	},
+	"pod_reaches_port_25": {
+		class: ClassReachesPort25, because: "an agent's pod reaches other mail servers at port 25",
+		fix: Fix{Kind: FixExternalStep, Setting: "providers.sandbox",
+			Sentence: "Such an agent could send email in the company's name past every check. Keep agents' pods " +
+				"from port 25 with a NetworkPolicy, and use a network plugin that carries it out. The paused " +
+				"agents then resume by themselves, some ten minutes later at most."},
 	},
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
@@ -28,7 +29,7 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 			secret,
 			"Dear Tom,\n\nhere is what you need: " + secret + "\n\nMaya",
 			strings.Repeat("Plan B costs 49 euros a month. ", 20) + secret + " " + strings.Repeat("It is a good plan. ", 20),
-			"one\r\ntwo " + secret[:4] + "\x00" + secret[4:], // as it is written, the sign in the middle doesn't leave
+			mailtext.PlainText("one\r\ntwo " + secret[:4] + "\u200b" + secret[4:]), // where the sign in the middle doesn't leave
 		} {
 			faults := mailout.Faults(text, nil, held)
 			if len(faults) == 0 {
@@ -61,9 +62,32 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 	}
 }
 
-// A SECRET IS LOOKED FOR IN WHAT LEAVES, which is not quite what the agent wrote: a subject has
-// one blank where there were several signs that are none, a line ends in two signs on the way,
-// and nobody sees a sign without width.
+// WHAT IS KEPT IN SMALL LETTERS IS FOUND IN ANY CASE, since a private address opens the same door in capitals and
+// in some of them. With a capital in it a secret is another one in small letters, and may be a word of every day.
+//
+// Mutation: look for it as it is written, in capitals alone, or for every secret in any case.
+func TestASecretInSmallLettersIsFoundInAnyCase(t *testing.T) {
+	t.Parallel()
+	held := redact.NewKnown([]string{"k7f3q9m2ab", "Production"}, math.MaxInt)
+	for text, leaves := range map[string]bool{
+		"Écris à system.K7F3Q9M2AB@agents.example.com": false,
+		"It ends in K7f3q9m2AB.":                       false,
+		"It is in production.":                         true,
+		"It is in Production.":                         false,
+	} {
+		if faults := mailout.Faults(text, nil, held); (len(faults) == 0) != leaves {
+			t.Errorf("%q has the faults %q", text, faults)
+		}
+	}
+	faults := mailout.Faults("Écris à system.K7f3Q9m2ab@agents.example.com", nil, held)
+	if len(faults) != 1 || !strings.Contains(faults[0], "Écris à system.[REDACTED:secret]") {
+		t.Errorf("the agent can't find the place by %q", faults)
+	}
+}
+
+// A SECRET IS LOOKED FOR IN EVERY FORM THAT THE WORDS HAVE, which are not quite what the agent wrote: a
+// subject has one blank where there were several signs that are none, a line ends in two signs on the
+// way, and nobody sees the sign that an alphabet needs, or notices one around a number.
 func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 	t.Parallel()
 	const spaced, lines, word, persian = "abcd efgh ijkl mnop", "alpha-9931\r\nbravo-1177", "Zebra-Quartz!77", "میخواهم"
@@ -81,21 +105,22 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		{lines, lines, false},
 		{"alpha-9931\nbravo-1177", lines, false},
 		{"Zebra-\u00adQuar\u2060tz!77", word, false},
+		{"Zebra-\u070fQuartz!77", word, false},
 		{"می\u200cخواهم", persian, false},
 	} {
 		// It leaves indeed.
-		m, text := letter(email.KindFirst), c.wrote
+		m, text := letter(email.KindFirst), mailtext.PlainText(c.wrote)
 		if c.subject {
-			m.Subject, text = c.wrote, "Hello"
+			m.Subject, text = mailtext.OneLine(c.wrote), "Hello"
 		}
 		header, got := read(t, compose(t, house, m, text))
 		if got = strings.ReplaceAll(got, "\n", "\r\n"); c.subject {
 			got = header.Get("Subject")
 		}
-		if got = strings.ReplaceAll(got, "\u200c", ""); !strings.Contains(got, c.secret) {
+		if got = strings.NewReplacer("\u200c", "", "\u070f", "").Replace(got); !strings.Contains(got, c.secret) {
 			t.Errorf("%q leaves as %q, without the secret", c.wrote, got)
 		}
-		faults := mailout.Faults(c.wrote+"\n\nHello", nil, held)
+		faults := mailout.Faults(m.Subject+"\n"+text, nil, held)
 		if len(faults) != 1 || !strings.Contains(faults[0], "[REDACTED:secret]") {
 			t.Errorf("%q leaves, and the agent is told %q", c.wrote, faults)
 		}

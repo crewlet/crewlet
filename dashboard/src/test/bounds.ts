@@ -1,12 +1,12 @@
 /**
  * How long a suite waits before it calls something hung: one bound for a
  * wait (`findBy…`, `waitFor`, Vitest's own wait through `eventually`, and a
- * page laid out in a real browser through `laidOut`), set in `setup.ts`,
+ * page laid out in a real browser through `laidOut`), set in `waits.ts`,
  * `settle.ts` and `laidOut.ts`, one each for a whole case and a hook, set in
  * `vitest.config.ts` and again in `vitest.layout.config.ts`, and one for a
  * benchmark's case, set in `vitest.bench.config.ts`. `environment.test.tsx`
  * holds the first three to what they produce, `environment.layout.test.tsx`
- * the layout suites' case and hook, `environment.bench.ts` a benchmark's
+ * the layout suites' three, `environment.bench.ts` a benchmark's
  * case, and `budgets.test.ts` holds every suite to them: no case, hook or
  * wait names a budget of its own.
  *
@@ -63,15 +63,14 @@ export const WAIT_BOUND_MS = 10_000;
 export const CASE_BOUND_MS = 30_000;
 
 /**
- * A hook's bound. The worst hook measured took 2.51 s: App.session.test.tsx's
- * `beforeAll` importing every screen's chunk, which the other suites that load
- * them all do in 2.2 s and less. Twice it, rounded up to a whole five, is
- * 10 s. Set rather than left to Vitest's default of the same figure, which
- * nobody here measured and a release may move. The layout suites' worst, an
- * atlas case's `afterEach` unmounting its map, took 2.33 s under the same
- * load, and at most 6.3 s in whole layout runs under heavier ones.
+ * A hook's bound. The worst hook measured took 12.5 s: App.test.tsx's
+ * `beforeAll` importing every screen's chunk with nothing transformed yet, as
+ * in the first run after an install and in each one on a runner: once Vitest's
+ * cache is filled it takes 2.5 s. Twice the worst is 25 s. The layout suites'
+ * worst, an atlas case's `afterEach` unmounting its map, took 2.33 s under the
+ * same load, and at most 6.3 s in whole layout runs under heavier ones.
  */
-export const HOOK_BOUND_MS = 10_000;
+export const HOOK_BOUND_MS = 25_000;
 
 /**
  * A benchmark's case bound. A bench takes its count of runs however long each

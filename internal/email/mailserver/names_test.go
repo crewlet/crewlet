@@ -21,30 +21,20 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 )
 
-// noted is a resolver that only writes down what it is asked, and has nothing.
+// noted is what a DNS server is asked that has nothing, each as its type and the name.
 type noted struct {
 	mu    sync.Mutex
 	asked []string
 }
 
-func (n *noted) note(what, name string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.asked = append(n.asked, what+" "+name)
-	return errNowhere
-}
-
-func (n *noted) LookupTXT(_ context.Context, name string) ([]string, error) {
-	return nil, n.note("txt", name)
-}
-func (n *noted) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
-	return nil, n.note("mx", name)
-}
-func (n *noted) LookupNetIP(_ context.Context, network, name string) ([]netip.Addr, error) {
-	return nil, n.note(network, name)
-}
-func (n *noted) LookupAddr(_ context.Context, a string) ([]string, error) {
-	return nil, n.note("ptr", a)
+// dns is who [Names] asks, over that server.
+func (n *noted) dns() *Asker {
+	return server(func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.asked = append(n.asked, strings.TrimPrefix(q.Type.String(), "Type")+" "+q.Name.String())
+		return dnsmessage.RCodeNameError, nil, true
+	}).asked()
 }
 
 // ways are the ones there are to ask a resolver, by the type of what it is asked for. Each
@@ -81,39 +71,34 @@ func all(ctx context.Context, r mailproof.Resolver, name string) []error {
 	return []error{txt, mx, four, six}
 }
 
-// A NAME WITHOUT A DOT AT ITS END IS TRIED IN THE SEARCH DOMAINS OF THIS MACHINE FIRST, and
-// one catch-all entry there would answer for the whole internet.
-func TestEveryNameEndsWithADot(t *testing.T) {
+// A NAME IS ASKED FOR AS IT IS, whether it has its last dot or not, and never within a domain of this
+// machine's, where one catch-all entry would answer for the whole internet.
+func TestANameIsAskedForAsItIs(t *testing.T) {
 	for _, name := range []string{"example.com", "example.com.", "_dmarc.Example.com", "a.b.c.example.com."} {
 		n := &noted{}
-		all(t.Context(), names{n}, name)
+		all(t.Context(), n.dns(), name)
 		want := strings.TrimSuffix(name, ".") + "."
-		if got := strings.Join(n.asked, "\n"); got != fmt.Sprintf("txt %[1]s\nmx %[1]s\nip4 %[1]s\nip6 %[1]s", want) {
+		if got := strings.Join(n.asked, "\n"); got != fmt.Sprintf("TXT %[1]s\nMX %[1]s\nA %[1]s\nAAAA %[1]s", want) {
 			t.Errorf("for %q the DNS is asked %q", name, n.asked)
 		}
 	}
-	// And a server asks through these names where nobody says otherwise, which ask the DNS alone.
+	// And a server asks the DNS servers of its machine alone, where nobody says otherwise.
 	for _, r := range []mailproof.Resolver{Names(), New(Options{}).names} {
-		if of, is := r.(names); !is || of.dns != mailproof.Resolver(machinesDNS) {
-			t.Errorf("the names are %T over %T", r, of.dns)
+		if r != mailproof.Resolver(machinesDNS) {
+			t.Errorf("a server asks %T", r)
 		}
 	}
 }
 
-// WHOEVER ANSWERS FOR A SERVER IS HELD TO THE SAME: that there is no such record can be said in
-// other words than this package's, and taken for a silence it would put off every email that
-// nothing proves, for ever.
-func TestAServerHoldsItsResolverToTheNames(t *testing.T) {
-	n := &noted{}
-	s := New(Options{Names: n})
-	for kind, name := range map[kind]string{kindTXT: "example.com.", kindMX: "example.com.", kindIP4: "example.com.", kindIP6: "example.com.", kindPTR: client} {
-		if a, err := s.questions(netip.MustParseAddr(client)).answer(t.Context(), asks1(kind, name)); err != nil || a.Silent {
-			t.Errorf("%s: that there is none is taken for %+v, %v", kind, a, err)
+// THAT THERE IS NO SUCH RECORD CAN BE SAID IN OTHER WORDS THAN THIS PACKAGE'S, or with none at all:
+// taken for a silence it would put off every email that nothing proves, for ever.
+func TestNoRecordIsNoSilenceWhoeverSaysIt(t *testing.T) {
+	for what, has := range map[string]mailproof.Resolver{"another word": dns(nil), "an empty answer": table{}} {
+		for kind, name := range map[kind]string{kindTXT: "example.com.", kindMX: "example.com.", kindIP4: "example.com.", kindIP6: "example.com.", kindPTR: client} {
+			if a, err := asking(has).answer(t.Context(), asks1(kind, name)); err != nil || a.Silent {
+				t.Errorf("%s: for %s it is taken for %+v, %v", what, kind, a, err)
+			}
 		}
-	}
-	n.asked = nil
-	if a, err := s.questions(netip.MustParseAddr(client)).answer(t.Context(), asks1(kindTXT, "db.internal.")); err != nil || a.Silent || len(n.asked) > 0 {
-		t.Errorf("a name inside a network is answered with %+v, %v, after %q", a, err, n.asked)
 	}
 }
 
@@ -126,7 +111,7 @@ func TestANameInsideANetworkIsNotAskedFor(t *testing.T) {
 		"metadata.google.internal.", "api.default.svc.cluster.local.",
 	} {
 		n := &noted{}
-		for _, err := range all(t.Context(), names{n}, name) {
+		for _, err := range all(t.Context(), n.dns(), name) {
 			if !errors.Is(err, errNone) {
 				t.Errorf("%q is answered with %v, want that there is none", name, err)
 			}
@@ -137,7 +122,7 @@ func TestANameInsideANetworkIsNotAskedFor(t *testing.T) {
 	}
 	for _, name := range []string{"example.com", "internal.example.com", "xlocal.example", "notlocal.io", "mail.example.org", "local.example.net"} {
 		n := &noted{}
-		if all(t.Context(), names{n}, name); len(n.asked) != 4 {
+		if all(t.Context(), n.dns(), name); len(n.asked) != 4 {
 			t.Errorf("for %q the DNS is asked %q", name, n.asked)
 		}
 	}
@@ -151,10 +136,10 @@ type records map[dnsmessage.Type][]dnsmessage.ResourceBody
 type server func(q dnsmessage.Question) (code dnsmessage.RCode, has records, speaks bool)
 
 // asked is who [Names] asks, over that server.
-func (s server) asked() names { return oneAfterTheOther(s) }
+func (s server) asked() *Asker { return oneAfterTheOther(s) }
 
 // oneAfterTheOther is that over several servers.
-func oneAfterTheOther(all ...server) names {
+func oneAfterTheOther(all ...server) *Asker {
 	var at []string
 	for i := range all {
 		at = append(at, fmt.Sprintf("192.0.2.%d:53", i+1))
@@ -169,8 +154,8 @@ func oneAfterTheOther(all ...server) names {
 
 // dnsServerThat is who [Names] asks, over the DNS servers at these addresses and what they say to each
 // message. It is asked over pipes, so that a silence costs a case no time.
-func dnsServerThat(at []string, say func(network, address string, text []byte) [][]byte) names {
-	return names{&asker{servers: func() []string { return at }, dial: func(_ context.Context, network, address string) (net.Conn, error) {
+func dnsServerThat(at []string, say func(network, address string, text []byte) [][]byte) *Asker {
+	return &Asker{servers: func() []string { return at }, dial: func(_ context.Context, network, address string) (net.Conn, error) {
 		near, far := net.Pipe()
 		go func() {
 			defer func() { _ = far.Close() }()
@@ -187,7 +172,7 @@ func dnsServerThat(at []string, say func(network, address string, text []byte) [
 			}
 		}()
 		return near, nil
-	}}}
+	}}
 }
 
 // readFramed is the next message on a pipe, which over TCP has its length ahead, as framed puts
@@ -360,7 +345,7 @@ func TestTheSameOverUDP(t *testing.T) {
 				_, _ = l.WriteTo(c.server.reply(text[:n]), from)
 			}
 		}()
-		over := names{&asker{servers: func() []string { return []string{l.LocalAddr().String()} }, dial: new(net.Dialer).DialContext}}
+		over := &Asker{servers: func() []string { return []string{l.LocalAddr().String()} }, dial: new(net.Dialer).DialContext}
 		for kind, ask := range ways {
 			if many, err := ask(t.Context(), over); many != c.many || !c.right(err) {
 				t.Errorf("%v, %s: %d records and %v", kind, name, many, err)
@@ -402,7 +387,7 @@ func TestASilentServerLeavesTimeForTheNext(t *testing.T) {
 func TestOneFamilyOfAddressesAtATime(t *testing.T) {
 	n := &noted{}
 	for _, network := range []string{"ip", "", "tcp4", "IP4"} {
-		if ips, err := (names{n}).LookupNetIP(t.Context(), network, "example.com"); len(ips) > 0 || !isSilent(err) || len(n.asked) > 0 {
+		if ips, err := n.dns().LookupNetIP(t.Context(), network, "example.com"); len(ips) > 0 || !isSilent(err) || len(n.asked) > 0 {
 			t.Errorf("asked for %q it says %v, %v, and asks %q", network, ips, err, n.asked)
 		}
 	}
@@ -554,7 +539,7 @@ func TestAProofThroughTheNames(t *testing.T) {
 
 // AN ERROR HOLDS NOTHING A STRANGER CHOSE, and says of the DNS server what there is to say.
 func TestAnErrorOfTheDNSNamesNobody(t *testing.T) {
-	refused := names{&asker{servers: dnsServers, dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("connection refused") }}}
+	refused := &Asker{servers: dnsServers, dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("connection refused") }}
 	for _, err := range all(t.Context(), refused, "a-stranger-chose-this.example.com") {
 		if err == nil || strings.Contains(err.Error(), "stranger") || !strings.Contains(err.Error(), "connection refused") {
 			t.Errorf("it is %v", err)

@@ -33,7 +33,10 @@ func startsOnARecord(t *testing.T) *besidePeer {
 // whole, where it stands further on this log, re-anchored it, or re-anchored another one, which no log shows here. Its
 // row comes before theirs by name, where a listing that ends at it has named none of them yet.
 //
-// Mutations: read the register whole or not at all, for the log or for the others.
+// WHERE THE FACTS NAME ONE THAT WENT PAST THESE ROWS they say already that what its eviction costs isn't counted: a status whose
+// time is up before the count sends the operator to evict it.
+//
+// Mutations: read the register whole or not at all, for the log or for the others; count nothing until the count begins.
 func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 	t.Parallel()
 	p := startsOnARecord(t)
@@ -73,9 +76,51 @@ func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 			t.Errorf("%s: beside node-a's row that can't be read the reanchor sees node-c as ahead %+v, past %v, elsewhere %+v (%v)",
 				name, in.Ahead, in.ReanchoredPeers, in.Elsewhere, err)
 		}
+		if facts, err := p.e.reanchorFacts(t.Context(), tracker, time.Time{}); err != nil ||
+			facts.AfterEviction.Uncounted != (len(in.ReanchoredPeers) > 0) {
+			t.Errorf("%s: before anything is counted, what evicting %q costs is said as %+v (%v)", name, facts.ReanchoredPeers,
+				facts.AfterEviction, err)
+		}
 		if in.RegisterReadable || !slices.Equal(in.UnreadRows, []string{"node-a"}) {
 			t.Errorf("%s: the register reads whole: %v, but for %v, want node-a's row named", name, in.RegisterReadable, in.UnreadRows)
 		}
+	}
+}
+
+// WHOSE ROW CAN'T BE READ IS ONE NODE AMONG THE OTHERS, ASKED ABOUT AS UNREAD, though this node knows what it last said: it may have
+// read more since, so nobody can tell what it holds. Beside it a node whose row reads is there by that row.
+//
+// Mutation: list the rows that this node judges its logs by.
+func TestAnUnreadRowIsAmongTheOthersOnceAndAsUnread(t *testing.T) {
+	t.Parallel()
+	p := startsOnARecord(t)
+	s := p.e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	if err := p.back.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-c", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): p.level}}); err != nil {
+		t.Fatal(err)
+	}
+	p.says("node-x", false)
+	p.beats()
+	unreadRow(t, p.back, "node-x", false)
+	register, err := s.registerNow(t.Context())
+	if err != nil || !slices.Contains(idsOf(register.last), "node-x") {
+		t.Fatalf("this node knows the last word of %v (%v), want node-x's, or nothing is shown here", idsOf(register.last), err)
+	}
+	facts, err := p.e.reanchorFacts(t.Context(), tracker, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var others []string
+	for _, row := range facts.Others {
+		if row.Unread {
+			others = append(others, row.Node+" unread")
+		} else {
+			others = append(others, row.Node)
+		}
+	}
+	if !slices.Equal(others, []string{"node-c", "node-x unread"}) {
+		t.Errorf("the other nodes are %q, want node-c by its row, and node-x once and as unread", others)
 	}
 }
 

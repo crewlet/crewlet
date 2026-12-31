@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -684,7 +685,10 @@ func TestTheToolsScreenReadsWhatTheServerStatusSends(t *testing.T) {
 	r := queries.NewRegistry()
 	src := mcpSources(t, mcpFleet(t))
 	src.Alarms = mcpEvaluation
-	src.Sandbox, src.HeldCalls = heldRuns(t)
+	runs, seal := heldRuns(t)
+	emailed := runs[0]
+	emailed.Emails = executorkeep.EmailWritten
+	src.Sandbox, src.HeldCalls = append(runs, emailed), seal
 	src.MCPListings = fakeListings{}
 	queries.Register(r, src)
 	raw, err := r.Answer(everyGrant(t), "mcp_servers_status", nil)
@@ -692,8 +696,13 @@ func TestTheToolsScreenReadsWhatTheServerStatusSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := asMap(t, raw)
-	holdShape(t, "McpServersStatusAnswer", []map[string]any{body}, false)
-	holdShape(t, "McpApproval", rowsOf(t, body["approvals"]), false)
+	// AND AS ASK CREWLET READS IT, without what a run that holds an email would send.
+	if raw, err = r.Answer(asked(t, "ana", true, iam.GrantAdmin), "mcp_servers_status", nil); err != nil {
+		t.Fatal(err)
+	}
+	assisted := asMap(t, raw)
+	holdShape(t, "McpServersStatusAnswer", []map[string]any{body, assisted}, false)
+	holdShape(t, "McpApproval", slices.Concat(rowsOf(t, body["approvals"]), rowsOf(t, assisted["approvals"])), false)
 	for field, shape := range map[string]string{"acting": "McpApprovalActing", "work_item": "McpApprovalItem"} {
 		var held []map[string]any
 		for _, row := range rowsOf(t, body["approvals"]) {

@@ -423,3 +423,93 @@ test("an agent's own page has the module among its integrations, and opens the s
   const link = await screen.findByRole("link", { name: "Set up: Dev" });
   expect(link.getAttribute("href")).toBe(`${TAB}&seat=dev&edit=agent`);
 });
+
+/** Opens the desk's Agents tab after another page, so Back has somewhere to go. */
+async function agentsTab(): Promise<EngineCall[]> {
+  const calls = await open("#/company/integrations/desk?tab=activity", false, LEVELS);
+  fireEvent.click(await screen.findByRole("tab", { name: /Agents/ }));
+  await screen.findByRole("table", { name: "Agents on Acme Desk" });
+  return calls;
+}
+
+/** What the bar over the unsaved changes says; the page's announcer says it too. */
+const unsaved = () => screen.getByRole("toolbar", { name: "Unsaved changes" }).textContent;
+
+/** Every way off the tab that a person has, and where each leads. */
+const WAYS: [string, () => void, string][] = [
+  [
+    "another tab",
+    () => fireEvent.click(screen.getByRole("tab", { name: "Settings" })),
+    "#/company/integrations/desk?tab=settings",
+  ],
+  [
+    "a link",
+    () => {
+      location.hash = "#/company/integrations";
+    },
+    "#/company/integrations",
+  ],
+  ["Back", () => history.back(), "#/company/integrations/desk?tab=activity"],
+];
+
+// WHAT WAS CHOSEN FOR AN AGENT IS NOT LOST TO A CLICK: every way off the tab asks first, stays
+// with the choice, or leaves and writes nothing. Mutation: hold no guard.
+test.each(WAYS)(
+  "leaving the Agents tab by %s asks where a change isn't saved",
+  async (_, go, to) => {
+    const calls = await agentsTab();
+    fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
+    go();
+    expect(await screen.findByText("What you changed for Acme Desk isn’t saved.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
+    expect(location.hash).toBe(TAB);
+    expect(unsaved()).toContain("One change not saved");
+    go();
+    fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(location.hash).toBe(to));
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  },
+);
+
+// A SWITCH TURNED OFF AND ON AGAIN IS NO CHANGE. Mutation: hold the guard always.
+test.each(WAYS)(
+  "leaving the Agents tab by %s asks nothing where nothing changed",
+  async (_, go, to) => {
+    await agentsTab();
+    fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
+    fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
+    go();
+    await waitFor(() => expect(location.hash).toBe(to));
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+  },
+);
+
+// AN AGENT'S FORM WOULD OPEN WITHOUT WHAT ITS ROW HOLDS UNSAVED, so the way there waits for the
+// save and says so; another agent's is free, and asks. A link to a row of the tab stays on it.
+// Mutations: draw the link always; hold every agent's; ask of a move within the tab.
+test("an agent's Set up is held while its own changes aren't saved", async () => {
+  await agentsTab();
+  const row = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name: `Show ${name}'s Acme Desk details` }));
+  row("CTO");
+  expect(screen.getByRole("link", { name: "Set up: CTO" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "CTO on Acme Desk" }));
+  const held = await screen.findByRole("button", { name: "Set up: CTO" });
+  expect(held.getAttribute("aria-disabled")).toBe("true");
+  expect(document.getElementById(held.getAttribute("aria-describedby")!)?.textContent).toBe(
+    "Save CTO's changes first.",
+  );
+  expect(screen.queryByRole("link", { name: "Set up: CTO" })).toBeNull();
+  expect(screen.getAllByRole("link", { name: "Set up: Dev" }).length).toBeGreaterThan(0);
+
+  location.hash = `${TAB}&seat=qa`;
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /^Hide QA's Acme Desk/ })).toBeTruthy(),
+  );
+  expect(screen.queryByText("Leave without saving?")).toBeNull();
+  expect(unsaved()).toContain("One change not saved");
+
+  fireEvent.click(screen.getByRole("switch", { name: "CTO on Acme Desk" }));
+  expect(await screen.findByRole("link", { name: "Set up: CTO" })).toBeTruthy();
+});

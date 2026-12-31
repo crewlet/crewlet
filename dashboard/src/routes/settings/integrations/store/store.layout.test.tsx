@@ -245,7 +245,10 @@ test.each([1440, 390])("at %ipx a refused install is in view without scrolling",
   const dialog = screen.getByRole("dialog");
   const body = dialog.querySelector(".crewlet-modal__body")!;
   const foot = dialog.querySelector(".crewlet-modal__footer")!;
-  fireEvent.click(within(foot as HTMLElement).getByRole("button", { name: "Install" }));
+  const install = within(foot as HTMLElement).getByRole("button", { name: "Install" });
+  // Whoever presses a button is at it. From a field that the answer covers, the body goes there.
+  install.focus();
+  fireEvent.click(install);
   const refusal = (await screen.findByText("Nothing was saved")).getBoundingClientRect();
   expect(body.scrollTop).toBe(0);
   expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);

@@ -29,13 +29,15 @@
 //   - NO WORD OF AN EMAIL REACHES AN AGENT UNCHECKED, AND NONE OF AN AGENT'S LEAVES
 //     UNCHECKED. No answer from a check is never a yes: the message waits, in both
 //     directions. What no agent reads or wrote needs none: a fixed sentence of the
-//     engine's own, and an automatic reply or a notice of failed delivery, of which an
-//     agent learns that it came and never what it says.
+//     engine's own, an automatic reply, and a notice of failed delivery. Of the reply an
+//     agent hears nothing, and of the notice why its email came back, as one of the
+//     reasons that Crewlet has words for.
 //   - AN ANSWER GOES ONLY TO THE ADDRESS THAT WROTE. Work that an outsider's email
-//     started can send email to that outsider and to the company's own people, and to
-//     nobody else, also after it was handed on inside Crewlet.
+//     started can send email to that outsider alone, and to none of the company's own
+//     people either, also after it was handed on inside Crewlet.
 //   - NOBODY IS LEFT WITHOUT A WORD. A writer gets a refusal from their own mail server,
-//     an answer, or after 24 hours one fixed sentence with the company's contact.
+//     an answer, or after 24 hours one fixed sentence with the company's contact. That
+//     sentence doesn't go where nothing shows that they sent their email here ([Message.Stray]).
 //   - LIMITS ARE CODE, for each writer, thread, agent and company, and never something a
 //     model is asked to keep to.
 //

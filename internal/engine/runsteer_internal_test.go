@@ -20,6 +20,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -1369,5 +1370,56 @@ func TestANoteWhoseServeACancelLostIsToldAsOneItMayShow(t *testing.T) {
 	if got, want := servedNotes(run), []string{"polled", "hook-live", "hook-cancelled", "hook-later-loss"}; !slices.Equal(
 		got, want) {
 		t.Errorf("a continued session is told %v as notes it may already show, want %v", got, want)
+	}
+}
+
+// WHAT IS SAID OF A NOTE THAT A RUN READ SAYS WHAT THE RUN HOLDS OF ITS AGENT'S EMAILS BY THEN, off its row: it can come to
+// hold one long after its job began, and its lead's words may be about that. Where the row can't say it holds some. A read
+// that is told of again, after its answer was lost, says it by the row too.
+//
+// Mutations, each red: go by what the run held as its job began, at either; or take a row that can't say for one with none.
+func TestWhatIsSaidOfANoteReadSaysWhatItsRunHoldsOfEmails(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		mute bool
+		want []executorkeep.EmailHeld // as it is read, and as that is told of again
+	}{
+		"off its row":           {want: []executorkeep.EmailHeld{hersThread, executorkeep.EmailOfMany}},
+		"where that can't tell": {mute: true, want: []executorkeep.EmailHeld{executorkeep.EmailOfMany}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rows := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+			var store sandbox.PendingStore = rows
+			if tc.mute {
+				store = unheld{rows}
+			}
+			runs, p := steersOver(t, steerRing, store)
+			launch := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
+			fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "tell her no", By: "founder"})
+			inbox := boundInbox(t, runs, store, "run-1", launch)
+			viewHolds(t, inbox, 1)
+			for i, want := range tc.want {
+				if _, err := rows.HoldEmails(t.Context(), "run-1", want); err != nil {
+					t.Fatal(err)
+				}
+				if err := inbox.Read(t.Context(), []string{"n-1"}, nil); err != nil {
+					t.Fatalf("Read: %v", err)
+				}
+				var said []executorkeep.EmailHeld
+				waitFor(t, "a record for each time that the note was read", func() bool {
+					said = nil
+					for _, ev := range p.published() {
+						if _, ok := events.DataAs[*types.AgentTurnSteered](ev); ok {
+							said = append(said, ev.Emails)
+						}
+					}
+					return len(said) > i
+				})
+				if !slices.Equal(said, tc.want[:i+1]) {
+					t.Errorf("read %d times, the note's records say that its run holds %q, want %q", i+1, said, tc.want[:i+1])
+				}
+			}
+		})
 	}
 }

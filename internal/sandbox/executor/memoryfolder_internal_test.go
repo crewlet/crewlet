@@ -555,8 +555,8 @@ func TestAStoredFileNoLaunchCanWriteFailsNone(t *testing.T) {
 	}
 }
 
-// A FOLDER AROUND OTHERS IS ITS ROW'S LAST: a path is the first scope's that holds it, so one
-// before another would take the other's files. And every folder is shared, a directory, and
+// A FOLDER AROUND OTHERS COMES AFTER EACH OF THEM: a path is the first scope's that holds it, so
+// one before another would take the other's files. And every folder is shared, a directory, and
 // placed nowhere else.
 //
 // Mutation: put it first in its row.
@@ -571,14 +571,17 @@ func TestAScopeAroundOthersComesLast(t *testing.T) {
 				}
 				continue
 			}
-			if !s.Shared || s.placed() || s.File || s.WorkspaceRepo {
+			if !s.Shared || s.placed() || s.File {
 				t.Errorf("%s's folder %s is not a shared directory where its harness is told: %+v", name, s.stored(), s)
 			}
 			if !s.Around {
 				continue
 			}
-			if around++; i != len(row.Scopes)-1 {
-				t.Errorf("%s's folder around others is number %d of %d", name, i+1, len(row.Scopes))
+			around++
+			for _, later := range row.Scopes[i+1:] {
+				if within(later.at(), s.at()) || later.placed() {
+					t.Errorf("%s's folder %s comes before %s, which may lie in it", name, s.stored(), later.stored())
+				}
 			}
 		}
 	}

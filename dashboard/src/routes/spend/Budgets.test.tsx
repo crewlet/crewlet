@@ -110,6 +110,13 @@ function answer(extra: Partial<BudgetsAnswer> = {}): BudgetsAnswer {
         win("month", { used: 900_000 }),
       ],
     },
+    email_checks: {
+      windows: [win("day"), win("week"), win("month")],
+      shares: [
+        { of: "outsiders", percent: 75, windows: [win("day"), win("week"), win("month")] },
+        { of: "new", percent: 50, windows: [win("day"), win("week"), win("month")] },
+      ],
+    },
     ...extra,
   };
 }
@@ -699,6 +706,53 @@ test("the assistant's row draws the viewer's own spend only where it is counted"
   expect(within(uncounted).queryByRole("meter")).toBeNull();
   expect(
     within(uncounted).getByRole("button", { name: /Ask Crewlet's per-person daily token ceiling/ }),
+  ).toBeDefined();
+});
+
+// A COMPANY WITHOUT EMAIL IS SHOWN NOTHING OF IT, and one whose checks spend, or are held to a
+// ceiling, sees both and can change the ceiling. Whose emails wait stands there too: those of the
+// larger part that is used up.
+test("what checking emails spends has its card once there is something of it", async () => {
+  mount(answer());
+  await settle();
+  expect(screen.queryByRole("region", { name: "Checking emails" })).toBeNull();
+  cleanup();
+
+  const spent = async (outsiders: number, byNew: number) => {
+    const day = (used: number, limit: number) => [
+      win("day", { used, limit, state: used < limit ? "ok" : "refusing" }),
+    ];
+    mount(
+      answer({
+        email_checks: {
+          windows: [win("day", { used: 235_000, limit: 300_000 }), win("week"), win("month")],
+          shares: [
+            { of: "outsiders", percent: 75, windows: day(outsiders, 225_000) },
+            { of: "new", percent: 50, windows: day(byNew, 150_000) },
+          ],
+        },
+      }),
+    );
+    await settle();
+    return screen.getByRole("region", { name: "Checking emails" });
+  };
+  const card = await spent(180_000, 150_000);
+  expect(within(card).getByText("235k")).toBeDefined();
+  expect(within(card).getByText(/used up their 50% today, so their emails wait/)).toBeDefined();
+  expect(
+    within(card).getByRole("button", { name: /the email checks' daily token ceiling/ }),
+  ).toBeDefined();
+  cleanup();
+  expect(
+    within(await spent(225_000, 150_000)).getByText(
+      /People outside the company have used up their 75% today, so their emails wait/,
+    ),
+  ).toBeDefined();
+  cleanup();
+  expect(
+    within(await spent(100_000, 90_000)).getByText(
+      /have 75% of each ceiling\. Writers no agent has answered yet have 50% of each ceiling\.$/,
+    ),
   ).toBeDefined();
 });
 

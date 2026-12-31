@@ -154,6 +154,12 @@ type SessionSearch struct {
 	// None is why this run searches none, "" where it does: a launch then
 	// reads nothing.
 	None string
+
+	// ForLater is a harness that writes notes for the seat's later turns out of
+	// what it is handed. NO SESSION THAT HOLDS AN EMAIL IS HANDED TO IT, whoever
+	// the run works for: each of those turns reads the notes, whether it may see
+	// the email or not.
+	ForLater bool
 }
 
 // launchRouter is a [Runner] whose harness was measured to send a resumed

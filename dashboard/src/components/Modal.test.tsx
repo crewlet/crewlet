@@ -1,12 +1,12 @@
 /**
  * A dialog's foot keeps its row when a write control in it is refused: the
  * refusal is drawn above the foot, at the end of the body, and the foot holds
- * its buttons and nothing else.
+ * its buttons and nothing else. And what opens in a dialog is drawn where the dialog is.
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { Button } from "@crewlethq/ui";
+import { Button, LayerHost, Select } from "@crewlethq/ui";
 import { confirmStepUp, setStepUpConfirmer } from "~/protocol/signin.ts";
 import { STILL_WORKING } from "~/lib/waiting.ts";
 import { ConfirmModal, Modal } from "./Modal.tsx";
@@ -156,3 +156,48 @@ test("a confirmation in flight says it is still working", () => {
   );
   expect(closeReason()).toBe(STILL_WORKING);
 });
+
+// A LIST OPENED IN A DIALOG was drawn in the page's own layer, under the dialog that stands on
+// the body over the whole page, so no press reached it.
+//
+// Mutation: open the kit's Modal without a layer of its own, and the option is in the page.
+const list = (
+  <Select
+    ariaLabel="To"
+    value=""
+    options={[{ value: "maya", label: "Maya" }]}
+    onChange={() => {}}
+  />
+);
+const DIALOGS = {
+  dialog: (
+    <Modal open title="Send it" onClose={() => {}}>
+      {list}
+    </Modal>
+  ),
+  confirmation: (
+    <ConfirmModal open title="Send it?" onClose={() => {}} onConfirm={() => {}}>
+      {list}
+    </ConfirmModal>
+  ),
+};
+
+test.each([
+  ["dialog", "anchored", false],
+  ["confirmation", "anchored", false],
+  ["dialog", "all", true],
+  ["confirmation", "all", true],
+] as const)(
+  "a list opened in a %s of a page that takes %s is drawn beside it",
+  (kind, takes, inPage) => {
+    render(
+      <LayerHost scope="region" label="Page" takes={takes}>
+        {DIALOGS[kind]}
+      </LayerHost>,
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "To" }));
+    const pageLayer = document.querySelector(".crewlet-layer-region")!;
+    expect(pageLayer.contains(screen.getByRole("dialog"))).toBe(inPage);
+    expect(pageLayer.contains(screen.getByRole("option", { name: "Maya" }))).toBe(inPage);
+  },
+);

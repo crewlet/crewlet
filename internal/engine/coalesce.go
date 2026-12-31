@@ -10,11 +10,11 @@ import (
 )
 
 // Turning one conversation's partition into one ask. [notify.Coalesce]
-// renders the digest (the chronological list, the latest message in full, the
-// per-integration supersede rules, the same-sender duplicate collapse); this
-// file decides when it runs, what the merged event carries, and what happens
-// when a partition cannot be merged. Batching alone would hand one turn every
-// enriched body concatenated, as separate asks a model answers separately.
+// renders the digest (the chronological list, the latest message in full, a
+// text that comes again once); this file decides when it runs, what the merged
+// event carries, and what happens when a partition cannot be merged. Batching
+// alone would hand one turn every enriched body concatenated, as separate asks a
+// model answers separately.
 
 // mergePartition merges a multi-event partition into the ONE event its turn is
 // asked about, reporting false when it cannot. A conversation's notifications
@@ -160,8 +160,7 @@ func mergeNotifications(prompts notify.Prompts, evs []*events.Event) (*events.Ev
 // promptRegistry is the third-party app registry the merge renders with: a
 // FUNCTION, not a captured value, since the dispatcher is built once and the
 // registry belongs to an epoch a live apply replaces. An empty registry still
-// merges: every source falls back to [notify.Generic], whose DigestBody passes
-// a body through unchanged, so it supersedes nothing.
+// merges: every source falls back to [notify.Generic].
 func (d *Dispatcher) promptRegistry() notify.Prompts {
 	if d.Prompts == nil {
 		return notify.NewPrompts()
@@ -173,7 +172,7 @@ func (d *Dispatcher) promptRegistry() notify.Prompts {
 // the notification service has started. Asked of the service, never cached: an
 // apply calls [notify.Service.Replace] for every integration the new revision
 // enables, so a copy would keep the process's first set and drop a later-added
-// integration's supersede rules from every digest.
+// integration's notes from every digest.
 func (e *Engine) notifyPrompts() notify.Prompts {
 	e.notify.mu.Lock()
 	svc := e.notify.service

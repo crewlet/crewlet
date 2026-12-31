@@ -3,13 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events"
@@ -377,5 +381,47 @@ func TestADelegatedReviewIsReadAgainEachTimeItsWakeComesBack(t *testing.T) {
 	}
 	if left := e.readDelegatedRequests(ctx, "security-a", wake); len(left) != 0 {
 		t.Fatal("a review its delegate had answered came back as work")
+	}
+}
+
+// A REQUEST PUT TO A DELEGATE COMES WITH THE WORDS THAT THE RUN ASKING HAS (ADR-0109): its reason may be a
+// sentence of an outsider's, so what the delegate does of it is the delegate's own work with those words, as an
+// outsider's run and a colleague's with their words ask it alike, and no order in the check of an email. A
+// request of clean work comes with nobody's.
+//
+// Mutation: hand the delegate the request and not whose words its run has.
+func TestARequestPutToADelegateSaysWhoseWordsItsRunHas(t *testing.T) {
+	t.Parallel()
+	outsider := types.OutsiderOf(uuid.MustParse("7d9f3b52-1111-4222-8333-444455556666"))
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ whom, want *types.WorkingFor }{
+		"an outsider's":                  {outsider, types.WithWords(nil, "security", outsider.Login)},
+		"a colleague's with their words": {types.WithWords(forSeat("ada"), "swe", outsider.Login), types.WithWords(nil, "security", outsider.Login)},
+		"a colleague's":                  {forSeat("ada"), nil},
+		"the seat's own":                 {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := memory.NewFleet()
+			held := sandboxtest.DelegatedParked(t, sandbox.NewCoordStore(fleet, unmeasuredFleet), "t-held", []string{"security"},
+				time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), func(run *sandbox.PendingRun) { run.WorkingFor = tc.whom })
+			e := &Engine{backends: &Backends{Fleet: fleet}, cipher: cipher}
+			wake := e.readDelegatedRequests(t.Context(), "security", []*events.Event{events.New(types.DelegatedReview{
+				AgentHandle: "security", Rule: 1, Kind: string(delegated.KindSSHOperate), RequestID: held.ID, HeldTurn: "t-held",
+				HeldLaunch: held.LaunchID, Requester: "swe"}, events.TraceContext{})})
+			if len(wake) != 1 {
+				t.Fatalf("%d reviews are left, want the one", len(wake))
+			}
+			if got := workingForIn(wake, "security"); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("the delegate works for %+v, want %+v", got, tc.want)
+			}
+			ours, others := apartFromOutside(wake[0], prefetch.AskPart{Lead: "decide it", Text: "the release needs it"}, "security")
+			if theirs := len(others) > 0; theirs != (tc.want != nil) {
+				t.Errorf("the check of an email is told %q as the order and %q as read", ours, others)
+			}
+		})
 	}
 }

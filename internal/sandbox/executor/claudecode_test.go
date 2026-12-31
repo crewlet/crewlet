@@ -1031,7 +1031,7 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 			t.Fatalf("WriteConfig: %v", err)
 		}
 		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
-			p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded()} {
+			p.ClaudeSettingsGuarded(), p.ClaudeSettingsGuardedLine(), p.ClaudeNotesSettingsGuarded()} {
 			raw, err := b.ReadFile(t.Context(), file)
 			if err != nil {
 				t.Fatalf("read %s: %v", file, err)

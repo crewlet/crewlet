@@ -186,7 +186,7 @@ func TestADomainSaysWhereItsEmailGoes(t *testing.T) {
 		to      string
 		change  func(w *internet)
 		want    smtptalk.Result
-		dead    bool // nothing should be sent to that address again
+		dead    bool // no agent writes to that address first any more
 		dialled []string
 	}{
 		"the first server is there": {want: delivered, dialled: []string{first}},

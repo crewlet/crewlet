@@ -5,6 +5,8 @@
  * event id pasted out of a log is a destination.
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
+import { emailsKey } from "~/app/crumbs.ts";
 import { useNavigator } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import {
@@ -175,7 +177,9 @@ export function EventScreen({ eventId }: { eventId: string }) {
   // one label a screen publishes and otherwise show the raw path segment: a
   // uuid, which tells a reader returning to it nothing at all.
   const name = data ? eventTitle(data) : "";
-  usePageLabels(name ? { [eventId]: name } : {});
+  usePageLabels(
+    name ? { [eventId]: name, ...(data?.emails ? { [emailsKey(eventId)]: "1" } : {}) } : {},
+  );
 
   return (
     <>
@@ -233,7 +237,7 @@ export function EventScreen({ eventId }: { eventId: string }) {
           kind="Event"
           icon="chart-no-axes-gantt"
           identifier={data.id}
-          title={<EngineLine text={name} refs={data.refs} />}
+          title={<EngineLine text={name} refs={data.refs} emails={data.emails} />}
           status={eventStatus(data)}
           facts={eventFacts(data, now, handle)}
         />
@@ -301,14 +305,16 @@ export function EventScreen({ eventId }: { eventId: string }) {
                 // value (an id, a time, a summary) ran past the card's edge,
                 // cut there at a phone's width and on a long line at any, its
                 // sideways scroll a bar nobody saw.
-                <CodeBlock
-                  plain
-                  copyable={false}
-                  selectable
-                  language="json"
-                  label="The event payload, as JSON"
-                  code={JSON.stringify(data.payload, null, 2)}
-                />
+                <div {...emailWords(data.emails)}>
+                  <CodeBlock
+                    plain
+                    copyable={false}
+                    selectable
+                    language="json"
+                    label="The event payload, as JSON"
+                    code={JSON.stringify(data.payload, null, 2)}
+                  />
+                </div>
               ) : (
                 <span className="t-caption">No payload.</span>
               )}
@@ -382,7 +388,7 @@ export function EventPeek({ eventId }: { eventId: string }) {
           kind="Event"
           icon="chart-no-axes-gantt"
           identifier={data.id}
-          title={<EngineLine text={eventTitle(data)} refs={data.refs} />}
+          title={<EngineLine text={eventTitle(data)} refs={data.refs} emails={data.emails} />}
           status={eventStatus(data)}
           facts={eventFacts(data, now, handle)}
         />
@@ -445,14 +451,16 @@ export function EventPeek({ eventId }: { eventId: string }) {
                     />
                   }
                 >
-                  <CodeBlock
-                    plain
-                    copyable={false}
-                    selectable
-                    language="json"
-                    label="The event payload, as JSON"
-                    code={JSON.stringify(payload, null, 2)}
-                  />
+                  <div {...emailWords(data.emails)}>
+                    <CodeBlock
+                      plain
+                      copyable={false}
+                      selectable
+                      language="json"
+                      label="The event payload, as JSON"
+                      code={JSON.stringify(payload, null, 2)}
+                    />
+                  </div>
                 </Disclosure>
               ) : (
                 <p className="t-caption">No payload.</p>

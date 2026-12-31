@@ -28,7 +28,7 @@ func TestTheNativeWritesDeliverToTheirOwnFeedSource(t *testing.T) {
 		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
 			Watches: newFakeWatcher().as, Fleet: watchFleet()},
 		Pages: builtin.PageDeps{Reader: kb, Writer: kb},
-		Email: emailDepsOver(&mails{}),
+		Email: emailDepsOver(&mails{}), Emails: emailPastOver(&heldRows{}),
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}

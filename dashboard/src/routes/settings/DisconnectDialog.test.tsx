@@ -977,6 +977,13 @@ const asked = () => {
   return { text: dialog.textContent, buttons };
 };
 
+// A DISCONNECT WAITS FOR THE APP, and an agent's tools go on until it has answered, so the
+// question doesn't say that they stop at once. Mutation: say it without the "once".
+test("disconnecting says that agents work there until it has finished", () => {
+  render(asking({ module: { address: false, events: false, agents: "made" } }));
+  expect(asked().text).toContain("Agents stop working in Acme once the disconnect has finished.");
+});
+
 // NOTHING IS TAKEN AWAY AT THE APP ANY MORE, so the question to disconnect anyway says what stays
 // there and what a person does with it, and nothing of what the first one would have deleted.
 // Mutation: keep the first question's steps or its choice, or its button beside the other.

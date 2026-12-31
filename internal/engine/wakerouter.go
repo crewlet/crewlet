@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -203,7 +204,10 @@ type wakeOrigin struct {
 	commit string
 }
 
-// originOf is ev's [wakeOrigin] as seat handle's turn would read it.
+// originOf is ev's [wakeOrigin] as seat handle's turn would read it, but for A VENDOR'S NOTICE THAT NAMES
+// NOBODY: that is nobody's to a run, as any account is that the company doesn't know. That it can't be told whose
+// words it holds is for the turn it starts ([types.ExternalNotification.SentFor]), and a run that is handed it
+// is told that nobody of the company wrote it.
 func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	evs := []*events.Event{ev}
 	interactions := e.interactionsOf(evs, handle)
@@ -215,6 +219,10 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	if what := happeningOf(ev); what != nil {
 		commit = what.Commit
 	}
+	whom := workingForIn(evs, handle)
+	if namesNobody(ev) {
+		whom = nil
+	}
 	return wakeOrigin{
 		commit:       commit,
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
@@ -223,7 +231,7 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 		engine:       engine,
 		ownRun:       fromOwnRun(handle, ev),
 		sender:       sender,
-		workingFor:   workingForIn(evs),
+		workingFor:   whom,
 		conversation: notify.ConversationIdentityOf(ev),
 		item:         item,
 		room:         roomOf(ev),
@@ -821,6 +829,7 @@ func (e *Engine) composeWake(handle string, ev *events.Event, o wakeOrigin, what
 		OwesAnswer: asks || owes != "", At: ev.Timestamp, Owes: owes, Seen: seen,
 		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
 		Text: text, Message: message, Happened: what, Brief: brief,
+		Emails: executorkeep.EmailOf(o.conversation).With(emailsBrought([]*events.Event{ev})),
 	}, true
 }
 

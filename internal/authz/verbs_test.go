@@ -148,7 +148,8 @@ func TestTheSeatOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		// its sessions, its follow-ups and its email
 		authz.ActionSessionsList, authz.ActionSessionRead,
 		authz.ActionFollowUpSchedule, authz.ActionFollowUpsList,
-		authz.ActionEmailSend, authz.ActionEmailThread, authz.ActionEmailClose, authz.ActionEmailSignUp,
+		authz.ActionEmailSend, authz.ActionEmailThread, authz.ActionEmailList, authz.ActionEmailClose,
+		authz.ActionEmailSignUp,
 		// what it asks others in a turn
 		authz.ActionMeetCall, authz.ActionWithdrawAsk, authz.ActionRequestAccess,
 		// what it says that it found, and that another agent's is wrong

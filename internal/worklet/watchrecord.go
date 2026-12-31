@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -204,6 +205,19 @@ func (w *Writer) RecordWatch(ctx context.Context, opID string, rec WatchRecord) 
 	}
 }
 
+// WakeFromWatch moves item's start to at with said as its wait's words, as the
+// engine: what by was set to look for came. THE WAIT IS WRITTEN FOR WHOM THE WATCH WAS
+// SET FOR where an outsider's words came with it (ADR-0109): what it looks at was
+// chosen at that work, and the item's pickup would else say that nobody's are in it.
+func (w *Writer) WakeFromWatch(ctx context.Context, opID string, item Task, by Watch, said string,
+	at time.Time) (WriteResult, error) {
+
+	woken := *w
+	woken.watchedFor = by.WrittenFor
+	return woken.UpdateTask(ctx, opID, item.ID, item.Project, NoIfMatch,
+		TaskPatch{StartAt: &at, WaitReason: &said}, ChangeFields, nil)
+}
+
 // Watch is one watch as an item's detail and the watch duty read it.
 type Watch struct {
 	ID     string             `json:"id"`
@@ -228,6 +242,11 @@ type Watch struct {
 
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// WrittenFor is whom w was set for, where that work came with an outsider's
+	// words, and nil for every other: the wait that w ends has them too
+	// ([Writer.WakeFromWatch]). For the watch duty alone, on no surface.
+	WrittenFor *types.WorkingFor `json:"-"`
 }
 
 // Active reports whether w still runs.
@@ -235,7 +254,7 @@ func (w Watch) Active() bool { return w.Ended == nil }
 
 // watchColumns is every column a watch read scans, in [scanWatch]'s order.
 const watchColumns = `id, task_id, seat, spec, every_seconds, until, wake_on, said,
-	first_result, last_result, ended_at, end_reason, ended_by, created_by, created_at`
+	first_result, last_result, ended_at, end_reason, ended_by, created_by, created_at, working_for`
 
 // scanWatch is one watch's row as [watchColumns] reads it; its until column
 // holds the deadline its registered record carried.
@@ -244,14 +263,19 @@ const watchColumns = `id, task_id, seat, spec, every_seconds, until, wake_on, sa
 func scanWatch(scan func(...any) error) (Watch, error) {
 	var w Watch
 	var spec string
-	var first, last sql.NullString
+	var first, last, writtenFor sql.NullString
 	var until, created int64
 	var ended sql.NullInt64
 	if err := scan(&w.ID, &w.Task, &w.Seat, &spec, &w.Every, &until, &w.WakeOn, &w.Said,
-		&first, &last, &ended, &w.End, &w.EndedBy, &w.CreatedBy, &created); err != nil {
+		&first, &last, &ended, &w.End, &w.EndedBy, &w.CreatedBy, &created, &writtenFor); err != nil {
 		return Watch{}, err
 	}
 	w.Check = json.RawMessage(spec)
+	if writtenFor.Valid {
+		if err := json.Unmarshal([]byte(writtenFor.String), &w.WrittenFor); err != nil {
+			return Watch{}, fmt.Errorf("worklet: whom watch %s was set for does not decode: %w", w.ID, err)
+		}
+	}
 	for _, r := range []struct {
 		col sql.NullString
 		to  **WatchResult

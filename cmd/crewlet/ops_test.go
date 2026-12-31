@@ -282,23 +282,25 @@ func TestBudgetsShowListsEveryWindowOfEachScope(t *testing.T) {
 	}
 }
 
-// WHAT THE CHECKS OF EMAIL SPENT IS SHOWN with the half of it that writers nobody has answered
-// yet may use, since that half is what has their emails wait. A company whose checks neither
-// spent anything nor have a ceiling has no such rows.
+// WHAT THE CHECKS OF EMAIL SPENT IS SHOWN with the part of it that outsiders may use, and writers
+// nobody has answered yet, since that part is what has their emails wait. A company whose checks
+// neither spent anything nor have a ceiling has no such rows.
 //
-// Mutation: print the rows of a company without email, or leave out the half.
+// Mutation: print the rows of a company without email, or leave out a part.
 func TestBudgetsShowListsWhatTheChecksOfEmailSpent(t *testing.T) {
 	t.Parallel()
 	const day = `{"period":"day","window":"2026-08-01","resets_at":"2026-08-01T22:00:00Z",`
 	node := newFakeNode(t)
 	cfg := bootstrapForNode(t, node)
-	for checks, want := range map[string][2]string{
-		`{"windows":[` + day + `"used":1200,"limit":10000,"state":"ok"}],"new_writers":[` + day +
-			`"used":5000,"limit":5000,"refused_at":"2026-08-01T00:05:00Z","state":"refusing"}]}`: {
-			"email_checks day 2026-08-01 1200 10000 ok 2026-08-01T22:00:00Z -",
+	for checks, want := range map[string][3]string{
+		`{"windows":[` + day + `"used":5100,"limit":10000,"state":"ok"}],"shares":[{"of":"outsiders","windows":[` + day +
+			`"used":5050,"limit":7500,"state":"ok"}]},{"of":"new","windows":[` + day +
+			`"used":5000,"limit":5000,"refused_at":"2026-08-01T00:05:00Z","state":"refusing"}]}]}`: {
+			"email_checks day 2026-08-01 5100 10000 ok 2026-08-01T22:00:00Z -",
+			"email_checks_outsiders day 2026-08-01 5050 7500 ok 2026-08-01T22:00:00Z -",
 			"email_checks_new day 2026-08-01 5000 5000 refusing 2026-08-01T22:00:00Z 2026-08-01T00:05:00Z"},
-		`{"windows":[` + day + `"used":0,"state":"ok"}],"new_writers":[` + day + `"used":0,"state":"ok"}]}`: {},
-		`{"windows":[],"new_writers":[]}`: {},
+		`{"windows":[` + day + `"used":0,"state":"ok"}],"shares":[{"of":"outsiders","windows":[` + day + `"used":0,"state":"ok"}]}]}`: {},
+		`{"windows":[],"shares":[]}`: {},
 	} {
 		node.budgets = []byte(`{"durable":true,"timezone":"Europe/Berlin","near_fraction":0.9,"org":{"windows":[]},"seats":[],"email_checks":` +
 			checks + `}`)
@@ -306,7 +308,7 @@ func TestBudgetsShowListsWhatTheChecksOfEmailSpent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("budgets show: %v", err)
 		}
-		for i, scope := range []string{"email_checks", "email_checks_new"} {
+		for i, scope := range []string{"email_checks", "email_checks_outsiders", "email_checks_new"} {
 			got := ""
 			if rows := rowsFor(out, scope); len(rows) > 0 {
 				got = strings.Join(rows[0], " ")

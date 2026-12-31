@@ -69,3 +69,8 @@ func FetchArtefactReporting(ctx context.Context, nc *nats.Conn, offer Offer, des
 		wait: TransferChunkWait, report: report, log: loggerOr(logger),
 	})
 }
+
+// ReadOnBy is [ReanchorInputs.readOn] for this package's own tests: who of in's evicted nodes can read on.
+func (in ReanchorInputs) ReadOnBy(ctx context.Context, places LogPlaces) ([]ReadsOn, error) {
+	return in.readOn(ctx, places)
+}

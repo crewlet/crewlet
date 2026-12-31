@@ -104,6 +104,9 @@ type runningLog struct {
 	// for a domain with no gate: "not evicted".
 	evicted func(ctx context.Context) (bool, error)
 
+	// evicts is who its log is taken to evict beside whom it does, for [runningLog.evicting] alone.
+	evicts []string
+
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
 	// and how long an undecodable record has been held ([progress] says why
 	// it is not in [statelog.Health]).
@@ -161,7 +164,19 @@ type runningLog struct {
 // opened under its domain's verifier. Never the raw signed frames (ADR-0031),
 // whose signature a standing read would decode as the envelope.
 func (d *runningLog) standing() statelog.StandingLog {
-	return statelog.StandingOf(d.log, d.verifier)
+	log := statelog.StandingOf(d.log, d.verifier)
+	if len(d.evicts) > 0 {
+		return statelog.Evicting(log, d.evicts)
+	}
+	return log
+}
+
+// evicting is d as a reanchor's facts are read of it once nodes are evicted too ([statelog.Evicting]): a view, and never run.
+// further is whether any of them isn't taken as evicted there already: where none is, the facts would be the same again.
+func (d *runningLog) evicting(nodes []string) (view *runningLog, further bool) {
+	all := slices.Compact(slices.Sorted(slices.Values(slices.Concat(d.evicts, nodes))))
+	further = slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(d.evicts, node) })
+	return &runningLog{domain: d.domain, spec: d.spec, runner: d.runner, log: d.log, verifier: d.verifier, evicts: all}, further
 }
 
 // observeLag stores this applier's distance behind the log as a duration.

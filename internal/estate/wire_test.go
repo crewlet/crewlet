@@ -61,6 +61,9 @@ var carriedByServer = map[string]string{
 
 	"worklet.PlaceResult.Unplaced": "carried beside the result as a wire error, in placedTask",
 
+	"worklet.Watch.WrittenFor": "for the watch duty alone, which reads its own node's rows " +
+		"(engine.watchTickHere): an item's detail says nothing of it",
+
 	"worklet.Provenance.Written": "the asking turn's own set: a holder that runs the write " +
 		"answers what it committed to in reply.Written, and the router adds it there",
 

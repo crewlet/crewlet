@@ -147,6 +147,9 @@ type TakenError struct {
 	Handle, Turn string
 	Ending       executorkeep.Ending
 	CarriedIn    string
+
+	// Emails is what the turn held of its agent's emails ([Session.Emails]).
+	Emails executorkeep.EmailHeld
 }
 
 func (e *TakenError) Error() string {

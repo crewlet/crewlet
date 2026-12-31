@@ -41,6 +41,10 @@ func (l listed) PersonByLogin(_ context.Context, login string) (iamdomain.Sighti
 	return iamdomain.Sighting{ID: "p-1", Login: login, Seat: l.node}, nil
 }
 
+func (l listed) PersonAtAddress(context.Context, string, uint64) (iamdomain.PersonRow, error) {
+	return iamdomain.PersonRow{ID: "p-1", Login: l.node}, nil
+}
+
 func (l listed) Credentials(context.Context, string) ([]iamdomain.CredentialRow, error) {
 	return []iamdomain.CredentialRow{{ID: "c-1", Label: l.node}}, nil
 }

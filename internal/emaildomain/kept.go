@@ -25,10 +25,10 @@ const (
 	// whoever wrote may come back to it, and somebody ask what an agent told them.
 	KeptFor = 365 * 24 * time.Hour
 
-	// UnreachedKeptFor is how long one is kept that reached nobody ([Unreached]): thirty days,
-	// in which its writer may ask why, and an administrator see what the checks stop. Kept for
-	// less, three of them would not shut their writer out. A stranger causes a thousand a day of
-	// some of them at no cost, so they don't stay a year.
+	// UnreachedKeptFor is how long one is kept that reached nobody ([Unreached]): 37 days, in
+	// which its writer may ask why, and an administrator see what the checks stop. Kept for less,
+	// the first of three would be gone while they still shut their writer out. A stranger causes
+	// a thousand a day of some of them at no cost, so they don't stay a year.
 	UnreachedKeptFor = book.StoppedKept
 )
 
@@ -56,7 +56,7 @@ const (
 		WHERE state = 'closed' AND kind IN ('automatic', 'returned') AND at < ? ORDER BY at, id LIMIT ?`
 	agentsOfRows = `SELECT DISTINCT agent_key FROM email_messages INDEXED BY email_messages_agent_idx WHERE agent_key != ''`
 	countedOf    = `SELECT DISTINCT scope FROM email_counts WHERE used != 0`
-	spaceTaken   = `SELECT counter, used FROM email_counts WHERE scope = ? AND counter IN (?, ?)`
+	spaceTaken   = `SELECT used FROM email_counts WHERE scope = ? AND counter = ?`
 	largestFile  = `SELECT agent_key, size FROM email_messages INDEXED BY email_messages_size_idx WHERE size != 0 ORDER BY size DESC LIMIT 1`
 )
 
@@ -124,9 +124,9 @@ func (l *Log) Agents(ctx context.Context) (handles []string, err error) {
 
 // Space is how many bytes the files of emails take, by the book's reckoning.
 type Space struct {
-	// All is what all of them take, and New those of new writers, who may use half of the
-	// room ([book.LimitSpaceNew]).
-	All, New int64
+	// Used is what they take of each share of the room, that of all of them among them
+	// ([book.ShareAll]).
+	Used map[book.Share]int64
 	// Largest is what the largest takes, and LargestOf its agent, unless that has left.
 	Largest   int64
 	LargestOf string
@@ -135,29 +135,20 @@ type Space struct {
 // Space is how much room the files of emails take.
 func (l *Log) Space(ctx context.Context) (s Space, err error) {
 	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) (err error) {
-		s = Space{}
+		s = Space{Used: map[book.Share]int64{}}
 		err = tx.QueryRowContext(ctx, largestFile).Scan(&s.LargestOf, &s.Largest)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, spaceTaken, coord.OrgScope, book.CounterBytes, book.CounterBytesNew)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var counter string
+		for _, share := range book.Shares() {
 			var used int64
-			if err := rows.Scan(&counter, &used); err != nil {
+			err := tx.QueryRowContext(ctx, spaceTaken, coord.OrgScope, share.Named(book.CounterBytes)).Scan(&used)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if counter == book.CounterBytes {
-				s.All = used
-			} else {
-				s.New = used
-			}
+			s.Used[share] = used
 		}
-		return rows.Err()
+		return nil
 	})
 	return s, err
 }

@@ -1083,7 +1083,7 @@ func completes(t *testing.T, rig *coordRig) {
 // completesUnreadable is the same completion with the settle's own read of the
 // row refused: the failure that reaches the coordinator INSIDE a tail it cannot
 // repeat, the turn having been re-entered. Its own drive, since the matrix
-// refuses a call for the whole drive and the claim reads the row too.
+// refuses a call for the whole drive and the resume reads the row too.
 //
 // IT ASSERTS NO REPORT. [Coordinator.settleClaimed]'s two call sites sit behind
 // a resume returning nil or [ErrResumeAbandoned] (other failures give the claim
@@ -1094,9 +1094,7 @@ func completes(t *testing.T, rig *coordRig) {
 // REPORTS is held by [TestASettleWhoseRecordCannotBeReadEndsTheRunAnyway].
 func completesUnreadable(t *testing.T, rig *coordRig) {
 	t.Helper()
-	rig.coordinator.pending = &refusingStore{
-		inner: rig.coordinator.pending, refuse: []string{"Get"},
-	}
+	rig.unreadOnceResumed()
 	completes(t, rig)
 }
 
@@ -1407,6 +1405,28 @@ func (s *refusingStore) called(name string) bool {
 	return slices.Contains(s.refuse, name)
 }
 
+// refuses is the calls it fails from now on.
+func (s *refusingStore) refuses(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuse = names
+}
+
+// unreadOnceResumed has the runs' rows unreadable from the resume of a turn on,
+// which the settle after it reads: what the claim, the collection and the resume
+// itself read before that lands.
+func (r *coordRig) unreadOnceResumed() {
+	store := &refusingStore{inner: r.coordinator.pending}
+	r.coordinator.pending = store
+	during := r.resumer.during
+	r.resumer.during = func(ctx context.Context, run PendingRun) {
+		store.refuses("Get")
+		if during != nil {
+			during(ctx, run)
+		}
+	}
+}
+
 // refusals is the set one matrix case refuses: the named call, or nothing.
 func refusals(name string) []string {
 	if name == "" {
@@ -1713,6 +1733,20 @@ func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {
 	return s.inner.ListActive(ctx)
 }
 
+func (s *refusingStore) KeepOver(ctx context.Context, run PendingRun) error {
+	if s.called("KeepOver") {
+		return errRefusedCall
+	}
+	return s.inner.KeepOver(ctx, run)
+}
+
+func (s *refusingStore) RunsOver(ctx context.Context, handle string) (coord.RunsOver, error) {
+	if s.called("RunsOver") {
+		return coord.RunsOver{}, errRefusedCall
+	}
+	return s.inner.RunsOver(ctx, handle)
+}
+
 func (s *refusingStore) ListRuns(ctx context.Context) ([]PendingRun, error) {
 	if s.called("ListRuns") {
 		return nil, errRefusedCall
@@ -1733,6 +1767,21 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 		return false, errRefusedCall
 	}
 	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
+}
+
+func (s *refusingStore) HoldEmails(ctx context.Context, turnID string,
+	held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	if s.called("HoldEmails") {
+		return "", errRefusedCall
+	}
+	return s.inner.HoldEmails(ctx, turnID, held)
+}
+
+func (s *refusingStore) HoldWords(ctx context.Context, turnID, of string) error {
+	if s.called("HoldWords") {
+		return errRefusedCall
+	}
+	return s.inner.HoldWords(ctx, turnID, of)
 }
 
 func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,

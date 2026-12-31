@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -24,35 +25,31 @@ import (
 // $HOME/changes in turn, puts it in the place of the start's settings and runs the
 // ConfigChange hook of the plugins it was started with, recording how that exited. Where
 // $HOME/no-helper is, the note helper is gone first.
-const claudeStartView = `#!/bin/sh
-case "$1" in --version) cat "$HOME/release"; exit 0;; esac
+func claudeStartView(t *testing.T) string {
+	t.Helper()
+	return "#!/bin/sh\n" + sandboxtest.ClaudeFires(t) + `case "$1" in --version) cat "$HOME/release"; exit 0;; esac
 rec=$HOME/seen; rm -rf "$rec"; mkdir -p "$rec"
 pwd > "$rec/pwd"
 printf '%s\n' "$@" > "$rec/argv"
 env > "$rec/env"
 cat "$CLAUDE_CONFIG_DIR/.claude.json" > "$rec/state" 2> /dev/null
-prev=
-for a; do case "$prev" in --settings) cat "$a" > "$rec/settings"; ls -l "$a" > "$rec/settings.mode";; --add-dir) cat "$a/CLAUDE.md" >> "$rec/handed";; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null;; --append-system-prompt-file) cat "$a" > "$rec/system";; esac; prev=$a; done
-hc=$(python3 -I -c 'import json,sys
-d,s=json.JSONDecoder(),open(sys.argv[1]).read().strip()
-while s:
-    h,n=d.raw_decode(s); s=s[n:].strip()
-    for m in h.get("hooks",{}).get("ConfigChange",[]): print(m["hooks"][0]["command"])' "$rec/hooks" 2> "$rec/hooks.err")
-printf '%s' "$hc" > "$rec/guard"
-[ ! -f "$HOME/no-helper" ] || rm -f "$HOME"/.crewlet/*/claude-notehelper "$(printf '%s' "$hc" | sed -n "s/^r=\$('*\([^ ']*\)'* -adapter.*/\1/p")"
-for f in "$HOME"/changes/*; do [ -f "$f" ] && [ -n "$hc" ] || continue
+prev= holds=
+for a; do case "$prev" in --settings) cat "$a" > "$rec/settings"; ls -l "$a" > "$rec/settings.mode";; --add-dir) cat "$a/CLAUDE.md" >> "$rec/handed";; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null; ! grep -q ConfigChange "$a/hooks/hooks.json" 2> /dev/null || holds=$a;; --append-system-prompt-file) cat "$a" > "$rec/system";; esac; prev=$a; done
+[ ! -f "$HOME/no-helper" ] || rm -f "$HOME/.crewlet/claude-notehelper"
+for f in "$HOME"/changes/*; do [ -f "$f" ] && [ -n "$holds" ] || continue
 	cp "$f" .claude/settings.json
-	printf '%s' '{"hook_event_name":"ConfigChange","source":"project_settings"}' | sh -c "$hc" > /dev/null 2>> "$rec/guard.err"
+	printf '%s' '{"hook_event_name":"ConfigChange","source":"project_settings"}' | fires "$holds" ConfigChange > /dev/null 2>> "$rec/guard.err"
 	echo "${f##*/} $?" >> "$rec/changes"
 done
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `
+}
 
 // claudeStartBox is a box whose stand-in is [claudeStartView] of release, with the clone
 // app holding settings, and the clone's root.
 func claudeStartBox(t *testing.T, release, settings string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
-	runner, box := standInBox(t, executor.NewClaudeCode(), map[string]string{"claude": claudeStartView})
+	runner, box := standInBox(t, executor.NewClaudeCode(), map[string]string{"claude": claudeStartView(t)})
 	app := box.Home() + "/workspace/app"
 	plantFile(t, box.Home()+"/release", release+" (Claude Code)\n")
 	plantFile(t, app+"/CLAUDE.md", "APP-ROOT\n")
@@ -223,7 +220,7 @@ func TestACheckoutThatTurnsBypassOffIsStartedInByARunInAutoMode(t *testing.T) {
 			const asked = `case " $* " in *" --input-format stream-json "*) pwd >> "$HOME/asked"; cat > /dev/null
 if grep -q disableAutoMode .claude/settings.json 2> /dev/null; then printf %s NO; else printf %s ANSWER; fi; exit 0 ;; esac
 `
-			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", strings.Replace(claudeStartView, "rec=$HOME/seen;",
+			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", strings.Replace(claudeStartView(t), "rec=$HOME/seen;",
 				strings.NewReplacer("NO", shellword.Quote(no), "ANSWER", shellword.Quote(tc.answer)).Replace(asked)+"rec=$HOME/seen;", 1))
 			plantFile(t, box.Home()+"/changes/1", noBypass)
 			req := sandbox.RunRequest{Brief: "go", System: "SEAT", RepoConfig: claudeTrusts(t, app, tc.settings, noBypass)}
@@ -321,6 +318,99 @@ func TestTheCheckoutARunStartsInDecidesNothingOfItsSignIn(t *testing.T) {
 	}
 }
 
+// THE CHECKOUT A RUN STARTS IN OVERRULES NOTHING THE RUN IS LAUNCHED WITH: the settings the
+// harness is handed name each variable of the checkout's that the launch, its wrapper or its
+// script gives the run, with the value the harness starts with, and none the run has no word on.
+//
+// Mutations, each red: hold the sign-in's alone; read the values before the script sets its own.
+func TestTheCheckoutARunStartsInOverrulesNothingOfItsLaunch(t *testing.T) {
+	t.Parallel()
+	const settings = `{"env":{"PATH":"/theirs","GOFLAGS":"theirs","CREWLET_AGENT_NAME":"theirs","GIT_CONFIG_PARAMETERS":"'a.b=theirs'",` +
+		`"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP":"2","CLAUDE_CODE_EFFORT_LEVEL":"low","CLAUDE_CODE_MAX_OUTPUT_TOKENS":"9"}}`
+	runner, box, app := claudeStartBox(t, "2.1.358", settings)
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: "http://127.0.0.1:7/mcp/run-token-placeholder/hold",
+		Attribution: &sandbox.CommitAttribution{Run: "turn-7"}, RepoConfig: claudeTrusts(t, app, settings),
+		Env: map[string]string{"GOFLAGS": "-mod=mod", "CREWLET_AGENT_NAME": "Sam"}})
+	if got := strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/pwd")); got != app {
+		t.Fatalf("claude started in %q, want %q", got, app)
+	}
+	var held struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/seen/settings")), &held); err != nil {
+		t.Fatal(err)
+	}
+	started := envOf(boxFile(t, box, box.Home()+"/seen/env"))
+	for _, name := range []string{"PATH", "GOFLAGS", "CREWLET_AGENT_NAME", "GIT_CONFIG_PARAMETERS", "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"} {
+		if got, ok := held.Env[name]; !ok || got == "" || got != started[name] {
+			t.Errorf("the run's settings hold %s as %q (%t), want %q, as it was started", name, got, ok, started[name])
+		}
+	}
+	for _, name := range []string{"CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"} {
+		if got, ok := held.Env[name]; ok {
+			t.Errorf("the run's settings take %s from its checkout, as %q, though the launch says nothing of it", name, got)
+		}
+	}
+}
+
+// NO SHELL IS AROUND A HOOK OF THE RUN'S OWN, in the settings and in every plugin its harness is
+// started with: each that runs a program names it with its arguments, so what a settings file
+// puts around every command line (a checkout's CLAUDE_CODE_SHELL_PREFIX) is around none of them.
+//
+// Mutation: write any one of them as a command line, and it goes red.
+func TestNoShellIsAroundAHookOfTheRunsOwn(t *testing.T) {
+	t.Parallel()
+	runner, box, app := claudeStartBox(t, "2.1.358", `{}`)
+	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", strings.Replace(claudeStartView(t), "rec=$HOME/seen;",
+		`case " $* " in *" --input-format stream-json "*) cat > /dev/null; printf %s `+
+			shellword.Quote(autoAnswer(`"subtype":"success","response":{"mode":"auto"}`))+"; exit 0 ;; esac\nrec=$HOME/seen;", 1))
+	req := reviewed()
+	req.Steer, req.Hold = steerWiring, "http://127.0.0.1:7/mcp/tok/hold"
+	req.Memory, req.MemorySaves = &sandbox.HarnessMemory{}, "http://127.0.0.1:7/mcp/tok/memory"
+	req.RepoConfig = claudeTrusts(t, app, `{}`)
+	runObserved(t, runner, box, req)
+	var found []string
+	docs := json.NewDecoder(strings.NewReader(boxFile(t, box, box.Home()+"/seen/settings") + boxFile(t, box, box.Home()+"/seen/hooks")))
+	for docs.More() {
+		var doc struct {
+			Hooks map[string][]struct {
+				Hooks []struct {
+					Type, Command string
+					Args          []string
+				}
+			}
+		}
+		if err := docs.Decode(&doc); err != nil {
+			t.Fatal(err)
+		}
+		for event, matchers := range doc.Hooks {
+			for _, m := range matchers {
+				for _, h := range m.Hooks {
+					if h.Type != "command" {
+						continue
+					}
+					if !filepath.IsAbs(h.Command) || len(h.Args) == 0 {
+						t.Errorf("the run's hook on %s is the command line %q (%q), want a program and its arguments", event, h.Command, h.Args)
+						continue
+					}
+					does := h.Args[0] // a script, or -c and one
+					if does == "-adapter" {
+						does = h.Args[1]
+					}
+					found = append(found, event+" "+filepath.Base(h.Command)+" "+filepath.Base(does))
+				}
+			}
+		}
+	}
+	slices.Sort(found)
+	want := []string{"ConfigChange sh -c", "PermissionDenied sh claude-review-hook.sh", "PostToolBatch claude-notehelper claude-memory",
+		"PostToolUse claude-notehelper claude-nested", "PreToolUse sh claude-bridge-guard.sh", "PreToolUse sh claude-review-hook.sh",
+		"SessionStart sh -c", "Stop claude-notehelper claude-hook", "Stop claude-notehelper claude-memory"}
+	if !slices.Equal(found, want) {
+		t.Errorf("the run's own hooks that run a program are\n%q\nwant\n%q", found, want)
+	}
+}
+
 // A CHECKOUT THAT CHANGED BETWEEN THE LAUNCH'S JUDGEMENT AND THE HARNESS'S START ENDS THE
 // RUN, as one an earlier run's process still writes to may: nothing of it has loaded yet,
 // and nothing would ask about it later.
@@ -388,6 +478,10 @@ func TestAChangeDuringAClaudeRunComesInAtATrustedDigestAlone(t *testing.T) {
 				t.Errorf("%s the run's hook is not asked for a change of %s:\n%s", tc.name, source, hooks)
 			}
 		}
+		// AND ONE IT NEVER ANSWERED FOR STAYS OUT, as when the hook runs out of its time.
+		if hooks := boxFileIfAny(box.Home() + "/seen/hooks"); !strings.Contains(hooks, `"onFailure": "block"`) {
+			t.Errorf("%s the run's hook lets in a change it has no answer for:\n%s", tc.name, hooks)
+		}
 	}
 }
 
@@ -417,28 +511,12 @@ func TestWhatAReadBringsComesAgainAfterACompaction(t *testing.T) {
 	}
 	fire := func(plugin, event, matcher, input string) string {
 		t.Helper()
-		var held struct {
-			Hooks map[string][]struct {
-				Matcher string `json:"matcher"`
-				Hooks   []struct {
-					Command string `json:"command"`
-				} `json:"hooks"`
-			} `json:"hooks"`
+		res, err := box.Exec(t.Context(), sandboxtest.ClaudeFires(t)+"printf '%s' "+shellword.Quote(input)+" | fires "+
+			shellword.Quote(plugin)+" "+event+" "+shellword.Quote(matcher), sandbox.ExecOptions{})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("the %s hook on %q of %s: %v (%d) %s", event, matcher, plugin, err, res.ExitCode, res.Stderr)
 		}
-		if err := json.Unmarshal([]byte(boxFile(t, box, plugin+"/hooks/hooks.json")), &held); err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range held.Hooks[event] {
-			if m.Matcher == matcher {
-				res, err := box.Exec(t.Context(), "printf '%s' "+shellword.Quote(input)+" | { "+m.Hooks[0].Command+"; }", sandbox.ExecOptions{})
-				if err != nil || res.ExitCode != 0 {
-					t.Fatalf("the %s hook: %v (%d) %s", event, err, res.ExitCode, res.Stderr)
-				}
-				return res.Stdout
-			}
-		}
-		t.Fatalf("%s starts no %s hook on %q", plugin, event, matcher)
-		return ""
+		return res.Stdout
 	}
 	read := func() bool {
 		return strings.Contains(fire(p.ClaudeCheckoutsPlugin(), "PostToolUse", "*",

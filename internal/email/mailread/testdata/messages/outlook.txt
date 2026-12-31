@@ -1,6 +1,6 @@
 ⟦subject⟧ RE: Contract 2027
 ⟦file 1, 79 bytes, a picture, not read⟧ image001.png (image/png)
-⟦file 2, 136 bytes, a document, not read⟧ Contract 2027 (signed).pdf (application/pdf)
+⟦file 2, 783 bytes, a document, whose 1 page stands below⟧ Contract 2027 (signed).pdf (application/pdf)
 
 ⟦text⟧
 Hello team,
@@ -18,6 +18,15 @@ Two things are still open:
 Kind regards
 Kim Olsen
 ⟦picture: Example Industries logo⟧
+
+⟦text of file 2⟧
+⟦page 1⟧
+Contract 2027
+
+Example Industries delivers 1,200 units in January and
+1,350 units in February.
+
+Signed for the seller: | Kim Olsen
 
 ⟦quoted, which the writer says are earlier messages⟧
 From: Sales <sales@agents.example.com>
@@ -60,7 +69,7 @@ here is the contract for the next year.
       "name": "Contract 2027 (signed).pdf",
       "stated": "application/pdf",
       "shown": "application/pdf",
-      "size": 136,
+      "size": 783,
       "kind": "document"
     }
   ]

@@ -126,9 +126,19 @@ describe("a row's clocks", () => {
     expect(clockValue(lane, now)).toBe("Checked 1 minute ago, last applied 10 minutes ago");
     const refused = { ...lane, sync: { ...lane.sync, outcome: "failed" as const } };
     expect(clockValue(refused, now)).toBe("Checked 1 minute ago, refused 10 minutes ago");
-    const error = { said: "", remedy: "", actor: "crewlet" as const, step: "observe" as const };
+    const error = {
+      said: "",
+      remedy: "",
+      actor: "crewlet" as const,
+      unasked: false,
+      step: "observe" as const,
+    };
     const ours = { ...refused, sync: { ...refused.sync, error } };
     expect(clockValue(ours, now)).toBe("Checked 1 minute ago, not finished 10 minutes ago");
+    const held = { ...ours.sync, error: { ...error, actor: "you" as const, unasked: true } };
+    expect(clockValue({ ...refused, sync: held }, now)).toBe(
+      "Checked 1 minute ago, waiting on a person since 10 minutes ago",
+    );
     const waiting = { ...lane, sync: { ...lane.sync, outcome: "waiting" as const } };
     expect(clockValue(waiting, now)).toBe(
       "Checked 1 minute ago, waiting on a person since 10 minutes ago",
@@ -286,6 +296,12 @@ test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
   // Harbor has permissions rather than levels.
   expect(refusedLevel(HARBOR_LANE, { enabled: true })).toBeNull();
+  // ROLES THAT AREN'T READ are still to be chosen from, and the reason says where they are.
+  const unread = { ...PAGER_LANE, levelled: true, levels: [] };
+  expect(refusedLevel({ ...unread, reading: true }, { enabled: true })).toBe(
+    "Reading what Pager offers…",
+  );
+  expect(refusedLevel(unread, { enabled: true })).toBe("Crewlet could not read what Pager offers.");
 });
 
 test("an agent that left the company reads as such when its details open, not as off", () => {

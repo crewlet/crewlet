@@ -305,7 +305,7 @@ export function framePageOf(
     else if (Array.isArray(value)) params[key] = value.join("/");
   }
   const at = crumbs.at(-1)?.switch ? scopeAt([...path], query) : null;
-  const trail = crumbs.map((c) => c.label);
+  const trail = crumbs.map((c) => c.told ?? c.label);
   if (at) {
     // ACROSS ALL PROJECTS the scope adds nothing the workspace does not say;
     // in one project, the project is what the chip names the lens of.

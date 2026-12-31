@@ -185,10 +185,10 @@ type GrantEntry struct {
 
 	// Name is how a person finds it at the vendor ("Pub/Sub
 	// Editor"), the ID where Crewlet knows no other.
-	Name string `json:"name"`
+	Name string `json:"name" untrusted:"name"`
 
 	// Group is the heading a picker lists it under ("Zone", "Account").
-	Group string `json:"group,omitempty"`
+	Group string `json:"group,omitempty" untrusted:"name"`
 
 	// ScopeKind is what its scope entries are: [Options.GrantScope]'s kind
 	// ("zone"), or [GrantScopeAccount] for a permission that takes none.
@@ -207,18 +207,21 @@ type GrantEntry struct {
 	// can; Missing is what to add, as a person adds it at the vendor, and
 	// ActionURL where. A picker offers it disabled, a stored grant of it is
 	// reported and left off the credential.
-	Unavailable string   `json:"unavailable,omitempty"`
-	Missing     []string `json:"missing,omitempty"`
-	ActionURL   string   `json:"action_url,omitempty"`
+	Unavailable string   `json:"unavailable,omitempty" untrusted:"fence"`
+	Missing     []string `json:"missing,omitempty" untrusted:"name"`
+	ActionURL   string   `json:"action_url,omitempty" untrusted:"name"`
 
 	// Note is what granting it allows beyond its name, which the picker and
 	// a request's decision show; empty where its name says it all.
-	Note string `json:"note,omitempty"`
+	Note string `json:"note,omitempty" untrusted:"fence"`
 
 	// MaxHours, where set, makes it a grant for one change: it lasts at most
 	// that long, [MinGrantHours] unless asked otherwise, and never for good.
 	MaxHours int `json:"max_hours,omitempty"`
 }
+
+// Said is what a sentence of the engine's calls e, which its app named ([SaidName]).
+func (e GrantEntry) Said() string { return SaidName(e.Name) }
 
 // OneChange reports a permission granted for one change at a time.
 func (e GrantEntry) OneChange() bool { return e.MaxHours > 0 }
@@ -251,23 +254,24 @@ func CheckGrant(opts Options, level string, g Grant) error {
 	case !ok:
 		return fmt.Errorf("%s offers no permission %q a seat can be granted", LaneName(opts.Lane), g.Permission)
 	case entry.Unavailable != "":
-		return fmt.Errorf("%s: %s", entry.Name, entry.Unavailable)
+		return fmt.Errorf("%s cannot be granted yet: %s", entry.Said(),
+			SaidName(entry.Unavailable))
 	case entry.InLevel != "" && heldByLevel(opts, entry.InLevel, level):
-		return fmt.Errorf("%s is already in this agent's level", entry.Name)
+		return fmt.Errorf("%s is already in this agent's level", entry.Said())
 	case entry.ScopeKind == GrantScopeAccount && len(g.Scope) > 0:
-		return fmt.Errorf("%s is granted on the whole account and takes no scope", entry.Name)
+		return fmt.Errorf("%s is granted on the whole account and takes no scope", entry.Said())
 	case entry.OneChange() && g.ExpiresAt == nil:
 		return fmt.Errorf("%s is granted for one change, for at most %d hours, never permanently",
-			entry.Name, entry.MaxHours)
+			entry.Said(), entry.MaxHours)
 	// Two stored instants, no clock: [config.SeatGrantedAt] stamps the edge
 	// the expiry is minted from.
 	case entry.OneChange() && !g.GrantedAt.IsZero() &&
 		g.ExpiresAt.Shown().After(g.GrantedAt.Add(time.Duration(entry.MaxHours)*time.Hour)):
-		return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Name, entry.MaxHours)
+		return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Said(), entry.MaxHours)
 	}
 	for _, s := range g.Scope {
 		if !opts.GrantReaches(s) {
-			return fmt.Errorf("%s is not one the company's %s connection reaches", s, LaneName(opts.Lane))
+			return fmt.Errorf("%s is not one the company's %s connection reaches", SaidID(s), LaneName(opts.Lane))
 		}
 	}
 	return nil
@@ -299,18 +303,18 @@ func CheckGrants(opts Options, before, after Desired, c fleettime.Clock) error {
 			continue
 		}
 		if g.Target != "" && g.Request == "" {
-			return fmt.Errorf("%s names a target, which only an agent's request gives a grant", g.Permission)
+			return fmt.Errorf("%s names a target, which only an agent's request gives a grant", SaidID(g.Permission))
 		}
 		if g.ExpiresAt != nil {
 			switch {
 			case !holdsPastLead(g, c):
-				return fmt.Errorf("%s lapses before it could be applied", g.Permission)
+				return fmt.Errorf("%s lapses before it could be applied", SaidID(g.Permission))
 			case g.ExpiresAt.After(*config.SeatGrantLapseIn(c, MaxGrantHours*time.Hour)):
-				return fmt.Errorf("%s lasts past %d hours; make it permanent or shorter", g.Permission, MaxGrantHours)
+				return fmt.Errorf("%s lasts past %d hours; make it permanent or shorter", SaidID(g.Permission), MaxGrantHours)
 			}
 			if entry, ok := opts.Grantable(g.Permission); ok && entry.OneChange() &&
 				g.ExpiresAt.After(*config.SeatGrantLapseIn(c, time.Duration(entry.MaxHours)*time.Hour)) {
-				return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Name, entry.MaxHours)
+				return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Said(), entry.MaxHours)
 			}
 		}
 		if err := CheckGrant(opts, after.Level, g); err != nil {

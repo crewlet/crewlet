@@ -32,7 +32,7 @@ func (s *served) stops(want ...string) {
 // TestAStoppingServerSaysSo: where it waits for a command or for a message it is a 421,
 // and where the client waits for the door's answer it is a 451 first.
 func TestAStoppingServerSaysSo(t *testing.T) {
-	const closing = "421 4.3.2 This server is stopping"
+	const closing = "421 4.3.2 This server has to end the connection"
 	t.Run("before a command", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := talking(t, mx, &record{})
@@ -54,8 +54,8 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 			s := begun(t, door)
 			s.lines("Subject: x", "", "half a")
 			s.stops(closing)
-			if door.mails[0].err == nil || door.unheard != 1 {
-				t.Errorf("the door has %v, unheard %d; want half a message with an error, unheard once", door.mails[0].err, door.unheard)
+			if door.mails[0].err == nil {
+				t.Error("the door has half a message without an error")
 			}
 		})
 	})
@@ -70,9 +70,6 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 			s.lines(".")
 			s.hears()
 			s.stops("451 4.3.0 ", closing)
-			if door.unheard != 0 {
-				t.Error("the door is told that nobody heard the 451, which was heard")
-			}
 		})
 	})
 	t.Run("while the door thinks about a recipient", func(t *testing.T) {
@@ -113,9 +110,6 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 			time.Sleep(3 * time.Second)
 			s.hears("250 2.0.0 Taken", closing)
 			_ = s.ended()
-			if door.unheard != 0 {
-				t.Error("the door is told that nobody heard its yes, which was heard")
-			}
 		})
 	})
 	t.Run("and the client does not listen", func(t *testing.T) {
@@ -217,10 +211,10 @@ func TestALastWordHasTwoSeconds(t *testing.T) {
 	})
 }
 
-// TestTheDoorHearsThatNobodyHeardIt: a client that leaves behind its last byte has no
-// answer and brings the message again. The door is told, and its context ends at once,
-// so that it does not go on thinking for nobody.
-func TestTheDoorHearsThatNobodyHeardIt(t *testing.T) {
+// TestTheDoorDoesNotThinkForNobody: a client that leaves behind its last byte has no answer
+// and brings the message again. The door's context ends at once, and the talk is over as
+// one whose client left.
+func TestTheDoorDoesNotThinkForNobody(t *testing.T) {
 	t.Run("the client leaves while the door thinks", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			door := &record{}
@@ -237,8 +231,8 @@ func TestTheDoorHearsThatNobodyHeardIt(t *testing.T) {
 			if err := s.ended(); !errors.Is(err, errGone) {
 				t.Errorf("Serve says %v, want that the client left", err)
 			}
-			if door.mails[0].err != nil || door.unheard != 1 || door.asked[len(door.asked)-1] != "unheard" {
-				t.Errorf("the door was asked %q and has %+v, want a whole message and to be told that nobody heard", door.asked, door.mails)
+			if door.mails[0].err != nil {
+				t.Errorf("the door has %+v, want a whole message", door.mails)
 			}
 		})
 	})
@@ -250,24 +244,20 @@ func TestTheDoorHearsThatNobodyHeardIt(t *testing.T) {
 			s.hears()
 			_ = s.conn.Close()
 			_ = s.ended()
-			if len(door.mails) != 1 || !errors.Is(door.mails[0].err, io.ErrUnexpectedEOF) || door.unheard != 1 {
-				t.Errorf("the door has %+v, unheard %d; want a message that broke off, unheard once", door.mails, door.unheard)
+			if len(door.mails) != 1 || !errors.Is(door.mails[0].err, io.ErrUnexpectedEOF) {
+				t.Errorf("the door has %+v, want a message that broke off", door.mails)
 			}
 		})
 	})
 	t.Run("the client takes no answer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			door := &record{}
-			s := begun(t, door)
+			s := begun(t, &record{})
 			// The far end of a pipe that nobody reads: the answer has nowhere to go.
 			s.deaf()
 			s.lines(".")
 			time.Sleep(5 * time.Minute)
 			if err := s.ended(); !errors.Is(err, errGone) {
 				t.Errorf("Serve says %v, want that the client is as good as gone", err)
-			}
-			if door.unheard != 1 {
-				t.Errorf("the door was told %d times that nobody heard it, want once", door.unheard)
 			}
 		})
 	})
@@ -291,8 +281,8 @@ func TestTheDoorHearsThatNobodyHeardIt(t *testing.T) {
 			time.Sleep(time.Minute)
 			s.hears("250 ", "221 ")
 			_ = s.ended()
-			if len(door.mails) != 2 || door.unheard != 0 {
-				t.Errorf("the door has %d messages, unheard %d; want two, all heard", len(door.mails), door.unheard)
+			if len(door.mails) != 2 {
+				t.Errorf("the door has %d messages, want two", len(door.mails))
 			}
 		})
 	})

@@ -128,35 +128,15 @@ func (k *KubeBoxes) keepUse(ctx context.Context, seat uuid.UUID, used coord.BoxU
 	}
 }
 
-// appendUse adds used to seat's record, under the seat's lock.
+// appendUse adds used to seat's record, held for the one keep, so two boxes of
+// the seat ending on this node at once both count.
 func (k *KubeBoxes) appendUse(ctx context.Context, seat uuid.UUID, used coord.BoxUse) error {
-	unlock, held := k.lockSeat(ctx, seat)
-	if !held {
-		return ctx.Err()
+	unlock, err := k.keeping.Take(ctx, seat)
+	if err != nil {
+		return err
 	}
 	defer unlock()
 	return KeepSeatUse(ctx, k.uses, seat, used, RunSpent{})
-}
-
-// lockSeat holds seat's record for one keep, so two boxes of the seat ending
-// on this node at once both count; false where ctx ended first.
-func (k *KubeBoxes) lockSeat(ctx context.Context, seat uuid.UUID) (unlock func(), held bool) {
-	k.mu.Lock()
-	if k.keeping == nil {
-		k.keeping = map[uuid.UUID]chan struct{}{}
-	}
-	lock, ok := k.keeping[seat]
-	if !ok {
-		lock = make(chan struct{}, 1)
-		k.keeping[seat] = lock
-	}
-	k.mu.Unlock()
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, true
-	case <-ctx.Done():
-		return nil, false
-	}
 }
 
 // kubeUseMemory keeps the uses in this backend's memory, for a node with no

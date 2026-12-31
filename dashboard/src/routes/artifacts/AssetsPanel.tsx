@@ -38,6 +38,7 @@ import {
   type PickedFile,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
 import { TrashGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState, Section } from "~/components/common.tsx";
 import { fmtBytes } from "~/lib/format.ts";
@@ -247,16 +248,13 @@ export function AssetsPanel({ detail }: { detail: ArtifactDetail }) {
           open
           destructive
           title={`Remove ${removing.name}?`}
-          message={
-            removal.answer && removal.answer.kind !== "done"
-              ? removal.answer.text
-              : "Its page stops showing it at once. No version changes."
-          }
+          message="Its page stops showing it at once. No version changes."
           cancelLabel="Keep it"
           confirmLabel="Remove"
           onClose={() => setRemoving(null)}
           onConfirm={() => remove(removing)}
           submitting={removal.busy}
+          outcome={<KeyedRefused answer={removal.answer} />}
         />
       ) : null}
     </div>

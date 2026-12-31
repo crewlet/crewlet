@@ -170,7 +170,10 @@ func TestACompanyKeyIsMintedOnceWhenTheHoldKeepsNobodyApart(t *testing.T) {
 }
 
 // AND TWO GOROUTINES OF ONE NODE: the fleet's hold answers yes to its own
-// holder again, so the in-process gate keeps them apart.
+// holder again, so the in-process lock keeps them apart, and only one of them
+// mints a key.
+//
+// Mutation: mint without the lock.
 func TestTwoCallersOnOneNodeMintOneKey(t *testing.T) {
 	t.Parallel()
 	fleet := newRacingFleet()
@@ -180,5 +183,8 @@ func TestTwoCallersOnOneNodeMintOneKey(t *testing.T) {
 		if key != stored {
 			t.Errorf("caller %d derives under a key the store does not hold", i)
 		}
+	}
+	if fleet.writes != 1 {
+		t.Errorf("two callers on one node minted %d keys, want one", fleet.writes)
 	}
 }

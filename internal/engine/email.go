@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -23,7 +24,7 @@ type emailPart struct {
 	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
-	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
+	port    emailPort    // its way out, at port 25 or by a relay, and its containers' (emailport.go, emailrelay.go)
 	// entrance is its own port, where other mail servers come in (emaildoor.go), and told what an
 	// operator hears of the email that doesn't come (emailtold.go).
 	entrance emailEntrance
@@ -33,8 +34,8 @@ type emailPart struct {
 	unread   emailUnread  // the emails whose text its loop fails to read (emailwake.go)
 
 	// workers, tests, book, people, road and world stand in for the lists below, for the company's
-	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way out
-	// ([Engine.emailRoad]) and for who is outside, for a test of the engine.
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way straight to a
+	// receiver ([Engine.emailRoad]) and for who is outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
@@ -51,6 +52,9 @@ const (
 	emailNeedsNothing emailNeed = "nothing"
 	// emailNeedsOn: the company has email ([Engine.emailOn]).
 	emailNeedsOn emailNeed = "on"
+	// emailNeedsSafe: the company has email, and it is safe to work on it here, behind a shut door too
+	// ([emailServer.works]).
+	emailNeedsSafe emailNeed = "safe"
 	// emailNeedsOpen: the company has email, and this node's door is open.
 	emailNeedsOpen emailNeed = "open"
 )
@@ -76,18 +80,32 @@ type emailWorker struct {
 	stop func(work context.Context)
 }
 
-// emailTest is one thing that has to be so before a mail server takes email.
+// emailTest is one thing that has to be so before a mail server takes email, or sends any.
 type emailTest struct {
 	name string
 	// where is which nodes ask it.
 	where emailWhere
 	// always is one asked every minute while the door is open too, not every hour.
 	always bool
-	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
+	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut, but for
+	// one that is out.
 	shuts bool
+	// safe is one that says whether the work on emails is safe here, whichever way they came: an agent
+	// runs beside others, a process opens or carries one. The loop goes by these ([emailNeedsSafe]), and
+	// behind a shut door by the address too: where the name doesn't lead, hardly anything is asked
+	// ([emailServer.leaveOut]). The others are about taking an email, checking one or sending one.
+	safe bool
 	// sends is one whose no holds back sending, also where it shuts nothing
-	// ([Engine.emailSendingHeld]).
-	sends bool
+	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door
+	// shut. A server whose address outwards has changed goes on taking email behind a load balancer,
+	// and sends again once the entries fit.
+	sends, out bool
+	// straight is, among those that send, the one about what each try needs on the way straight to a
+	// receiver's own mail server. ANYTHING BUT ITS YES HOLDS BACK SENDING there, since a try without it comes
+	// to nothing. It holds back nothing that a relay takes, whose name the machine's own resolver looks up.
+	straight bool
+	// within ends one that hangs, [emailTestTime] where zero.
+	within time.Duration
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
@@ -98,7 +116,8 @@ type emailWhere string
 const (
 	// emailWhereChosen: a mail server that `email.server_name` points to, as the test
 	// `address` says, or may point to. The others wait for that test alone while their door is
-	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble.
+	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble but
+	// a lock that didn't hold ([Engine.emailTriesOn]).
 	emailWhereChosen emailWhere = ""
 	// emailWhereServer: every node that can be a mail server.
 	emailWhereServer emailWhere = "server"
@@ -117,6 +136,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 		e.emailKeeper(),
 		e.emailDoorWorker(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailIdleWorker(e.emailLanes),
 		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
@@ -131,22 +151,27 @@ func (e *Engine) emailTests() []emailTest {
 		return e.email.tests
 	}
 	return []emailTest{
-		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
-		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
-		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
-		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
-		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
-		{name: "dns", sends: true, run: e.testEmailEntries},
-		{name: "reverse_name", sends: true, run: e.testEmailReverse},
+		{name: "builds", always: true, shuts: true, safe: true, run: e.testEmailBuilds},
+		{name: "settings", always: true, shuts: true, safe: true, run: e.testEmailSettings},
+		// EVERY MINUTE, as `room` too, since nobody's email comes in while one of them says no, and an operator
+		// has to hear of it ([TakesEmail]). Hardly any test of a model asks the model itself.
+		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
+		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
+		// EVERY MINUTE for the same reason, and in front of the three that can't tell while nobody answers it.
+		{name: emailNamesTest, always: true, sends: true, straight: true, run: e.testEmailNames},
+		// EVERY MINUTE as well: every email goes where the name leads. It is a question or two to the DNS.
+		{name: emailAddressTest, where: emailWhereServer, always: true, sends: true, run: e.testEmailAddress},
+		{name: "dns", sends: true, out: true, run: e.testEmailEntries},
+		{name: "reverse_name", sends: true, out: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
-		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
-		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
-		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
+		{name: emailOutTest, always: true, sends: true, out: true, run: e.testEmailOut},
+		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, safe: true, within: podsTestTime, run: e.testEmailBoxes},
+		{name: emailOthersTest, always: true, shuts: true, safe: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
-		{name: emailLockTest, shuts: true, run: e.testEmailLock},
-		{name: "memory", run: e.testEmailMemory},
-		{name: "room", always: true, run: e.testEmailRoom},
+		{name: emailLockTest, shuts: true, safe: true, run: e.testEmailLock},
+		{name: "memory", safe: true, run: e.testEmailMemory},
+		{name: emailRoomTest, always: true, run: e.testEmailRoom},
 	}
 }
 
@@ -201,7 +226,7 @@ func (e *Engine) emailOffs() []EmailOff {
 		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
-			"An administrator turns it on there, with `email.enabled: true`."})
+			"An administrator turns it on there, with `email.enabled: true` or `crewlet email on`."})
 	default:
 		off = append(off, c.emailRules()...)
 	}
@@ -262,6 +287,11 @@ type EmailState struct {
 	Entries []EmailEntry
 	// Systems are the systems that the settings list, with the address of each.
 	Systems []EmailSystem
+	// WayIn is whether other mail servers get in, and Budgets how much of each budget is used up,
+	// both off the book of all emails: nil while the settings have email off. Budgets is nil too where
+	// the book doesn't say what is used up.
+	WayIn   *EmailWayIn
+	Budgets []EmailBudget
 }
 
 // EmailState is how the company's email stands: what this node goes by, which is in its
@@ -275,12 +305,20 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	c := e.Company()
 	state := EmailState{Off: e.emailOffs(), Systems: e.emailSystems(ctx, c)}
 	if c != nil && c.Config != nil {
-		state.Enabled, state.Domain = c.Config.Email.Enabled, c.Config.Email.Domain
+		state.Enabled, state.Domain = c.Config.Email.Enabled, string(c.Config.Email.Domain)
 	}
 	if stands {
 		state.Stop = &stop
 	}
-	if state.Entries, err = e.emailEntries(ctx, c); err != nil {
+	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and `crewlet email
+	// status` gives this node ten for all of it.
+	var asked sync.WaitGroup
+	if state.Enabled && c.Config.EmailOn() {
+		asked.Go(func() { state.WayIn, state.Budgets = e.emailInBook(ctx) })
+	}
+	state.Entries, err = e.emailEntries(ctx, c)
+	asked.Wait()
+	if err != nil {
 		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)
 	}
 	return state, nil
@@ -317,13 +355,18 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 // without `data`.
 func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
+// EmailNoServer is said where no server that runs can be a mail server. ONLY WHAT RUNS IS SEEN, so the
+// one that is missing may be there and down.
+const EmailNoServer = "No server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the " +
+	"own settings of one that has `data`, and restart it."
+
 // emailCarries is what this build can do with the work an email starts
-// ([coord.MailStatus.Carries]): nothing in a version that can't run email, and in this one all
-// there is, the private addresses of systems and sites with it. A server that carries less
-// leaves such an address to this one ([emailWho.Target]).
+// ([coord.MailStatus.Carries]): nothing in a version that can't run email, else 1, and one more for
+// each thing that a later build can do. A server leaves an address that it doesn't know to one that
+// carries more ([emailWho.Target]).
 func emailCarries() int {
 	if config.EmailRuns() {
-		return 2
+		return 1
 	}
 	return 0
 }

@@ -199,6 +199,12 @@ interface AttentionFacts {
    */
   technical?: string;
   /**
+   * What the run or the failed turn behind the condition held of its agent's
+   * emails, where it held any: the detail and the technical text can repeat
+   * one, and are drawn marked so (`emailWords`).
+   */
+  emails?: string;
+  /**
    * How the condition ends, in a sentence: on its own ("when the limit
    * lifts") or by a person ("once someone resumes the seat"). The pane says
    * it under the condition.
@@ -600,6 +606,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
       icon: "circle-question-mark",
       title: `${run.role || run.agent_handle} is waiting on an answer`,
       detail: waitingDetail(run, now),
+      ...(run.emails ? { emails: run.emails } : {}),
       // THE RUN'S OWN PATH. It was a `?run=` query on the board's list,
       // which the board stopped reading when a run became an object with an
       // address.
@@ -817,6 +824,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
         // age says.
         ...(agent.paused?.at ? { at: agent.paused.at } : {}),
         ...(agent.last_error?.detail ? { technical: agent.last_error.detail } : {}),
+        ...(agent.last_error?.emails ? { emails: agent.last_error.emails } : {}),
         who,
       });
       continue;
@@ -836,6 +844,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
         // raw message, which rides along as `technical`.
         detail: failureWords(agent.last_error.kind).sentence,
         ...(agent.last_error.detail ? { technical: agent.last_error.detail } : {}),
+        ...(agent.last_error.emails ? { emails: agent.last_error.emails } : {}),
         path: seatPath,
         action: "Open the seat",
         clears: "Clears when the seat starts its next turn.",
