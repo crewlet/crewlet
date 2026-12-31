@@ -13,7 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
 
@@ -114,4 +116,71 @@ func TestABodyThatIsRefusedLateIsNeverWhole(t *testing.T) {
 			}
 		})).ServeHTTP(httptest.NewRecorder(), r)
 	})
+}
+
+// WHAT ASK CREWLET IS TO DO IS DECIDED ONCE, since its grant is good for that: a route that
+// takes its time before it reads what was approved still does it.
+//
+// Mutation: decide it again as its body is read.
+func TestWhatAskCrewletDoesIsDecidedOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newAssistRig(t)
+		to := auth.NewDispatcher(rig.d)
+		if err := to.Bind(rig.guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(20 * time.Second)
+			if _, err := httpjson.ReadBody(w, r, 1<<10); err != nil {
+				httpjson.Refuse(w, err)
+			}
+		}))); err != nil {
+			t.Fatalf("Bind: %v", err)
+		}
+		call := exec.Request{Method: http.MethodPost, Path: "/operator/act/update_work_item",
+			Body: []byte(`{"args":{"key":"ENG-1"}}`), IdempotencyKey: "op-1"}
+		resp, err := to.Do(t.Context(), rig.mustDerive(execRequest(call)), call)
+		if err != nil || resp.Status != http.StatusOK {
+			t.Errorf("what was approved is answered %d %s (%v), want it done", resp.Status, resp.Body, err)
+		}
+	})
+}
+
+// A PUSH IS TOLD AS IT LANDS WHETHER WHOEVER SENT IT IS STILL LET IN, and why not in a sentence
+// that git prints. Whatever else asks is told nothing: its body does that.
+//
+// Mutations: a seat that is gone is none; what nobody can tell has ended.
+func TestAPushIsToldWhetherItsPusherIsStillLetIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		path      string
+		meanwhile func(s *signedIn)
+		says      string
+		unsure    bool
+	}{
+		{"nothing has changed", "/git/api.git/git-receive-pack", func(*signedIn) {}, "", false},
+		{"signed out", "/git/api.git/git-receive-pack", func(s *signedIn) { s.dir.identity.Session.Ended = true },
+			"has ended meanwhile", false},
+		{"their seat is gone", "/git/api.git/git-receive-pack", func(s *signedIn) { s.chart.seats = map[string]session.Seat{} },
+			sessionSeat, false},
+		{"nobody can tell", "/git/api.git/git-receive-pack", func(s *signedIn) { s.dir.err = errors.New("the rows can't be read") },
+			"", true},
+		{"no push", "/config", func(s *signedIn) { s.dir.identity.Session.Ended = true }, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSignedIn(t)
+			var said string
+			err := errors.New("nobody was let in")
+			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			r.Header.Set("Origin", "http://127.0.0.1:8000")
+			s.withCookie(r)
+			s.guard().Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				tc.meanwhile(s)
+				said, err = auth.StillLetIn(r.Context())
+			})).ServeHTTP(httptest.NewRecorder(), r)
+			if !strings.Contains(said, tc.says) || (said == "") != (tc.says == "") || (err != nil) != tc.unsure {
+				t.Errorf("a push is told %q (%v), want %q, unsure %v", said, err, tc.says, tc.unsure)
+			}
+		})
+	}
 }

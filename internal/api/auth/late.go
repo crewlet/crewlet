@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -12,42 +13,69 @@ import (
 
 // A REQUEST IS DECIDED AS ITS HEADERS COME IN, and acts on a body its sender may then hold
 // back: for [httpjson.BodyReadTimeout], and an upload for as long as it goes on.
-// Whoever is signed out in between would still have what they asked for done. So a body
-// that comes in late has its request decided once more as the last of it arrives, ON AN
-// ANSWER OF ITS OWN ([Guard.resolveAgain]): one that open connections share may be from
-// before they were ([Guard.ResolveOpen]). It ends in the refusal, in place of its end, once
-// the credential has ended: what acts on a whole body acts on nothing.
+// Whoever is signed out in between would still have what they asked for done. So what
+// comes about late is decided once more, ON AN ANSWER OF ITS OWN ([Guard.resolveAgain]):
+// one that open connections share may be from before they were ([Guard.ResolveOpen]).
+// A body that comes in late ends in the refusal, in place of its end, once the
+// credential has ended: what acts on a whole body acts on nothing. A push, whose body
+// git reads, asks as it lands ([StillLetIn]).
 
 // lateAfter is how old the decision that let a request in may be once its body is
 // whole. A SECOND: a body sent in one go is here by then, so only an upload, or one held
 // back, costs another reading of the rows.
 const lateAfter = time.Second
 
-// decideLate has r's body end in its refusal where it comes in late and r would be
-// refused by then.
+// decideLate is r, let in, with whatever of it comes about late decided once more.
 //
-// NOT A GIT CLIENT'S, which git reads as it comes in; NOR ASK CREWLET'S, whose request
-// is whole in this process and whose grant is good for one decision.
-func (g *Guard) decideLate(r *http.Request) {
-	if r.Body == nil || r.Body == http.NoBody || GitAccess(r) != GitNone || IsAssistBearer(g.Credential(r)) {
-		return
-	}
+// NOT ASK CREWLET'S, whose request is whole in this process and whose grant is good for
+// one decision.
+func (g *Guard) decideLate(r *http.Request) *http.Request {
 	//nolint:contextcheck // r's own context, as when it was let in
-	r.Body = &lateBody{ReadCloser: r.Body, decided: time.Now(), again: func() error { return g.refusedNow(r) }}
+	again := func() *endedLate { return g.refusedNow(r) }
+	switch {
+	case IsAssistBearer(g.Credential(r)):
+	case GitAccess(r) != GitNone:
+		return r.WithContext(context.WithValue(r.Context(), stillKey{}, again))
+	case r.Body != nil && r.Body != http.NoBody:
+		r.Body = &lateBody{ReadCloser: r.Body, decided: time.Now(), again: again}
+	}
+	return r
 }
 
-// refusedNow is the refusal that r, let in before, is answered with now, or nil.
-func (g *Guard) refusedNow(r *http.Request) error {
+// stillKey is what a git client's request asks by ([StillLetIn]).
+type stillKey struct{}
+
+// StillLetIn says whether whoever sent the git request of ctx would be let in now: "" while
+// they would, a sentence for them once they wouldn't, and an error where this node can't
+// tell. Any other request's body asks that ([Guard.decideLate]).
+func StillLetIn(ctx context.Context) (refusal string, err error) {
+	again, asks := ctx.Value(stillKey{}).(func() *endedLate)
+	if !asks {
+		return "", nil
+	}
+	ended := again()
+	if ended == nil {
+		return "", nil
+	}
+	return ended.said, ended.unsure
+}
+
+// endedMeanwhile is what whoever pushes is told once their token has ended.
+const endedMeanwhile = "the token that this was sent with has ended meanwhile; send it again with another"
+
+// refusedNow is what r, let in before, is refused with now, or nil.
+func (g *Guard) refusedNow(r *http.Request) *endedLate {
 	now, refusal := g.resolveAgain(r)
 	switch _, how := iam.From(now.Context()); {
 	case how == iam.Unknown:
-		return &endedLate{answer: func(w http.ResponseWriter) { UnavailableIdentity(w, iam.Reason(now.Context())) }}
+		why := iam.Reason(now.Context())
+		return &endedLate{unsure: why, answer: func(w http.ResponseWriter) { UnavailableIdentity(w, why) }}
 	case how != iam.Resolved:
-		return &endedLate{answer: func(w http.ResponseWriter) {
+		return &endedLate{said: endedMeanwhile, answer: func(w http.ResponseWriter) {
 			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 		}}
 	case refusal != nil && refusal.Applies(r):
-		return &endedLate{answer: refusal.Write}
+		return &endedLate{said: refusal.Detail, answer: refusal.Write}
 	}
 	return nil
 }
@@ -58,8 +86,8 @@ func (g *Guard) refusedNow(r *http.Request) error {
 type lateBody struct {
 	io.ReadCloser
 	decided time.Time
-	again   func() error
-	refused error
+	again   func() *endedLate
+	refused *endedLate
 }
 
 func (b *lateBody) Read(p []byte) (int, error) {
@@ -79,8 +107,13 @@ func (b *lateBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// endedLate is what a late body ends in: whoever sent it isn't let in any more.
-type endedLate struct{ answer func(http.ResponseWriter) }
+// endedLate is what a late body ends in: whoever sent it isn't let in any more, said is why,
+// or nobody can tell, unsure is why not.
+type endedLate struct {
+	said   string
+	unsure error
+	answer func(http.ResponseWriter)
+}
 
 func (*endedLate) Error() string {
 	return "auth: the request isn't let in any more now that its body has come in"
