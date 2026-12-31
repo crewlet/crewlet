@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -583,6 +584,90 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	if is, err := restoredFrom(&b, "here"); err == nil {
 		t.Errorf("a note that can't be read says %q", is)
 	}
+}
+
+// A POWER CUT BETWEEN THE NOTE AND THE MARK'S END leaves both, and the restore was whole: the same restore again and the engine's start take the
+// mark away, on whichever server. NOT WHILE SOMEBODY RESTORES, who has both for a moment too: its mark stands, and no engine starts.
+//
+// Mutations: leave the mark; take it from a restore that runs; take one that stands alone.
+func TestAMarkBesideItsNoteIsOver(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	b.Store.ReplicatedPath = filepath.Join(filepath.Dir(b.Store.Path), "replicated.db")
+	b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222, Peers: []string{"nats://node-1.example:6222"}}
+	b.Stream.StoreDir = t.TempDir()
+	marked := func() bool {
+		_, err := os.Stat(RestoreMarker(&b))
+		return err == nil
+	}
+	both := func() {
+		t.Helper()
+		if err := noteRestoredOver(&b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeMarker(&b, "here"); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseUnfinishedRestore(&b); !errors.Is(err, ErrRestoreIncomplete) || !marked() {
+		t.Errorf("a start on half a restore: %v, its mark there: %t, want ErrRestoreIncomplete and the mark", err, marked())
+	}
+	both()
+	runs, err := flock.Try(b.Store.Path + ".lock") // As another process holds it: within one the store's claim is shared.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseUnfinishedRestore(&b); !errors.Is(err, ErrRestoreIncomplete) || !marked() {
+		t.Errorf("a start while a restore runs: %v, its mark there: %t, want ErrRestoreIncomplete and the mark", err, marked())
+	}
+	runs.Release()
+	if err := refuseUnfinishedRestore(&b); err != nil || marked() {
+		t.Errorf("a start where the restore was whole: %v, its mark there: %t, want neither", err, marked())
+	}
+	if is, err := restoredFrom(&b, "here"); err != nil || is != "this" {
+		t.Errorf("its note says %q (%v), want the restore that is done", is, err)
+	}
+	both()
+	ctx, stop := context.WithCancel(t.Context())
+	stop() // Nobody is there to be told.
+	if _, again, err := restoreAgain(ctx, &b, RestoreOptions{From: "here", Progress: func(string) {}}); !again || err == nil || marked() {
+		t.Errorf("the same restore again: %t (%v), the mark there: %t, want it done here and only told, without the mark", again, err, marked())
+	}
+}
+
+// A REMOVAL IS SYNCED BEFORE ANYTHING GOES BY IT, and one that can't be is an error: a note that a power cut brings back beside the mark says
+// that a store is whole which is being filled.
+//
+// Mutations: don't sync; sync first; pass over what the sync says.
+func TestWhatIsRemovedForGoodIsSynced(t *testing.T) {
+	t.Parallel()
+	path, errSync := filepath.Join(t.TempDir(), "note"), errors.New("the disk is gone")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var synced []string
+	err := removeForGood(path, func(dir string) error {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("its directory is synced while it is there (%v)", err)
+		}
+		synced = append(synced, dir)
+		return errSync
+	})
+	if !errors.Is(err, errSync) || !slices.Equal(synced, []string{filepath.Dir(path)}) {
+		t.Errorf("it synced %v and says %v, want its directory and what the sync says", synced, err)
+	}
+	if err := removeForGood(path, func(string) error { return nil }); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("of a file that isn't there it says %v, want ErrNotExist", err)
+	}
+}
+
+// noteRestoredOver has the note of the restore "this" of the backup "here" on b beside the mark.
+func noteRestoredOver(b *config.Bootstrap) error {
+	if err := writeMarker(b, "here"); err != nil {
+		return err
+	}
+	return os.WriteFile(RestoredNote(b), []byte(`{"restore":"this","from":"here"}`), 0o600)
 }
 
 // ONE SERVER OF THREE MAY MISS THE END, since the two others have a majority without it, and it is named. With both missing it the restore

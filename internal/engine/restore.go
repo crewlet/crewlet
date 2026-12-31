@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -143,6 +144,11 @@ func RestoreMarker(b *config.Bootstrap) string { return b.Store.Path + ".restore
 func refuseUnfinishedRestore(b *config.Bootstrap) error {
 	if b.Store.Scratch || b.Store.Path == "" {
 		return nil
+	}
+	locks := &storeLocks{held: map[string]func(){}}
+	defer locks.release()
+	if err := dropMarkerBesideNote(b, locks); err != nil && !errors.Is(err, store.ErrLocked) {
+		return err // Locked, it is the mark of a restore that runs.
 	}
 	if _, err := os.Stat(RestoreMarker(b)); err == nil {
 		if ontoCluster(b) {
@@ -385,7 +391,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 }
 
 // restoreAgain tells the cluster's other servers of the end of the restore of opts' backup, where that is done on this server
-// already, and nothing where it isn't.
+// already, and nothing where it isn't. A marker that a power cut left beside the note goes first.
 func restoreAgain(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (silent []string, again bool, err error) {
 	id, err := restoredFrom(b, opts.From)
 	if err != nil || id == "" {
@@ -394,6 +400,9 @@ func restoreAgain(ctx context.Context, b *config.Bootstrap, opts RestoreOptions)
 	locks := &storeLocks{held: map[string]func(){}}
 	defer locks.release()
 	if err = locks.holdNew(storePaths(b)...); err != nil {
+		return nil, true, err
+	}
+	if err = dropMarkerBesideNote(b, locks); err != nil {
 		return nil, true, err
 	}
 	node, err := config.ResolveNodeID(b, nil)
@@ -425,9 +434,9 @@ func leftHalfway(ctx context.Context, cluster *restoreCluster, broker *jetstream
 	return fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 }
 
-// removeMarker takes [RestoreMarker] away once a restore is over.
+// removeMarker takes [RestoreMarker] away for good, once a restore is over.
 func removeMarker(b *config.Bootstrap) error {
-	if err := os.Remove(RestoreMarker(b)); err != nil {
+	if err := removeForGood(RestoreMarker(b), hostbox.SyncDir); err != nil {
 		return fmt.Errorf("%w: remove %s: %w", ErrPartlyRestored, RestoreMarker(b), err)
 	}
 	return nil
@@ -583,7 +592,8 @@ func renewUsageTotalsEpoch(ctx context.Context, b *config.Bootstrap, broker *jet
 	return next.Value, previous, nil
 }
 
-// writeMarker writes [RestoreMarker], naming the backup it came from.
+// writeMarker writes [RestoreMarker], naming the backup it came from. THE NOTE OF THE RESTORE BEFORE IS GONE FOR GOOD once this returns:
+// back beside the mark after a power cut, over a store that is half filled, it would say that all is done ([restoreAgain]).
 func writeMarker(b *config.Bootstrap, from string) error {
 	path := RestoreMarker(b)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -598,29 +608,23 @@ func writeMarker(b *config.Bootstrap, from string) error {
 		err = cerr
 	}
 	if err == nil {
-		err = syncDir(filepath.Dir(path))
+		err = hostbox.SyncDir(filepath.Dir(path))
 	}
 	if err != nil {
 		return fmt.Errorf("engine: write the restore marker %s: %w", path, err)
 	}
-	if err = os.Remove(RestoredNote(b)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = removeForGood(RestoredNote(b), hostbox.SyncDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("engine: remove the note of the restore before: %w", err)
 	}
 	return nil
 }
 
-// syncDir makes a file just created in dir survive a crash: its directory
-// entry is durable only once the directory is synced.
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
+// removeForGood removes the file at path, which no power cut brings back once this returns: sync has made its directory durable.
+func removeForGood(path string, sync func(dir string) error) error {
+	if err := os.Remove(path); err != nil {
 		return err
 	}
-	err = d.Sync()
-	if cerr := d.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return sync(filepath.Dir(path))
 }
 
 // leftoverNote names the streams the broker holds that the backup does not.

@@ -143,6 +143,32 @@ func noteRestored(b *config.Bootstrap, restore, from string) error {
 	return removeMarker(b)
 }
 
+// dropMarkerBesideNote removes the marker where the note is there too. BOTH ARE LEFT ONLY WHERE THE NOTE'S RESTORE IS WHOLE: by a power cut
+// between the two steps of [noteRestored], once all was synced, or of [writeMarker], before anything was emptied. UNDER THE STORE'S LOCKS,
+// since a restore that runs has both for a moment, and would go on without its mark.
+func dropMarkerBesideNote(b *config.Bootstrap, locks *storeLocks) error {
+	both := func() (bool, error) {
+		for _, path := range []string{RestoredNote(b), RestoreMarker(b)} {
+			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+				return false, nil
+			} else if err != nil {
+				return false, fmt.Errorf("engine: whether a restore onto this server ended: %w", err)
+			}
+		}
+		return true, nil
+	}
+	if are, err := both(); err != nil || !are {
+		return err
+	}
+	if err := locks.holdNew(storePaths(b)...); err != nil {
+		return err
+	}
+	if are, err := both(); err != nil || !are { // Whoever had the locks may have ended.
+		return err
+	}
+	return removeMarker(b)
+}
+
 // restoredIsRun takes the note away, once this node's broker serves with the others.
 //
 // NEVER BEFORE: a server that is started alone and waits for the others has neither mark nor note then, and nothing would let the restore
@@ -152,14 +178,7 @@ func restoredIsRun(b *config.Bootstrap) error {
 		return nil
 	}
 	path := RestoredNote(b)
-	err := os.Remove(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		err = hostbox.SyncDir(filepath.Dir(path))
-	}
-	if err != nil {
+	if err := removeForGood(path, hostbox.SyncDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("engine: remove %s, which says that no engine has run since a restore: %w", path, err)
 	}
 	return nil
