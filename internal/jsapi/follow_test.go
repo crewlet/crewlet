@@ -1,6 +1,7 @@
 package jsapi_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,6 +86,93 @@ func TestAFollowerReadsFromWhereItIsToldAndThenWhatIsWritten(t *testing.T) {
 	reads(t, filtered, fmt.Sprintf("log.b@%d=", at), fmt.Sprintf("log.b@%d=", at+2), fmt.Sprintf("log.b@%d=", at+3))
 	reads(t, newest, fmt.Sprintf("log.c@%d=two", at+1), fmt.Sprintf("log.b@%d=three", at+2), fmt.Sprintf("log.b@%d=four", at+3))
 	reads(t, now, fmt.Sprintf("log.b@%d=four", at+3))
+}
+
+// A FOLLOWER IS HANDED ALL THAT THE STREAM HOLDS, however much: the leader sends some two megabytes and then no
+// more until whoever reads has said that it has them.
+//
+// Mutation: leave what the leader asks for that unanswered.
+func TestAFollowerIsHandedMoreThanIsSentUnasked(t *testing.T) {
+	t.Parallel()
+	_, js := leaderServerFor(t)
+	const count = 16
+	for range count {
+		if _, err := js.Publish(t.Context(), "log.large", make([]byte, 512<<10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, err := leader.Follow(t.Context(), jsprovision.Clustered(false).Timing(), jsapi.Follow{Filters: []string{"log.large"}, From: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, enough := context.WithTimeout(t.Context(), time.Minute)
+	defer enough()
+	read := 0
+	if err := on.Each(ctx, func(jsapi.Delivery) {
+		if read++; read == count {
+			enough()
+		}
+	}); read != count {
+		t.Errorf("the follower was handed %d messages of %d, and then %v", read, count, err)
+	}
+	on.Stop()
+}
+
+// A CONSUMER THAT WAS MADE BESIDE THE ONE THAT IS READ IS GIVEN UP: one is asked for again where nobody answered in
+// time, and then both may be answered at once.
+//
+// Mutation: in [jsapi.Leader.Follow] stop none that is dropped.
+func TestAFollowerGivesUpTheConsumerItDoesNotRead(t *testing.T) {
+	t.Parallel()
+	srv, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
+	timing := jsprovision.Clustered(true).Timing()
+	timing.OwnTerm, timing.ReAsk = 20*time.Millisecond, 5*time.Millisecond
+	// OFTEN, since the scheduler says whether the other answer is taken up before the asking is over.
+	for round := range 24 {
+		filter := fmt.Sprintf("log.%d", round)
+		before := js.Conn().NumSubscriptions()
+		made := make(chan *jsapi.Following, 1)
+		go func() {
+			on, err := leader.Follow(t.Context(), timing, jsapi.Follow{Filters: []string{filter}, From: 1})
+			if err != nil {
+				t.Errorf("round %d: %v", round, err)
+			}
+			made <- on
+		}()
+		var asked []*jsapitest.Read
+		for len(asked) < 2 {
+			one, err := creates.Next(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(one.Request(), []byte(`"`+filter+`"`)) { // Not one more of the round before.
+				asked = append(asked, one)
+			}
+		}
+		for _, one := range asked {
+			if err := reply(js.Conn(), one, server.JSApiConsumerCreateResponse{
+				ConsumerInfo: &server.ConsumerInfo{Config: &server.ConsumerConfig{Direct: true}}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		on := <-made
+		if on == nil {
+			return
+		}
+		if now := js.Conn().NumSubscriptions(); now != before+1 {
+			t.Fatalf("round %d: %d inboxes are open for the one consumer that is read", round, now-before)
+		}
+		on.Stop()
+	}
 }
 
 // A FOLLOWER IS TOLD WHEN ITS CONSUMER IS GONE, with the broker that restarted and with the stream it read, though
@@ -185,9 +273,9 @@ func TestAFollowerOfAServerThatReadsAnotherCopyTakesItsConsumerAway(t *testing.T
 }
 
 // A FOLLOWER THAT IS STOPPED LEAVES NOTHING BEHIND, on its connection at once and on the leader once that has seen
-// nobody listen for a while.
+// nobody listen for a while: its own five seconds, in which a client whose connection broke is back.
 //
-// Mutation: do not unsubscribe.
+// Mutations: do not unsubscribe; have the leader keep it for as long as a pass alone.
 func TestAStoppedFollowerLeavesNoConsumer(t *testing.T) {
 	t.Parallel()
 	srv, js := leaderServerFor(t)
@@ -201,8 +289,10 @@ func TestAStoppedFollowerLeavesNoConsumer(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	_, over := followLog(ctx, t, js, jsapi.Follow{From: 1000})
-	if len(left()) != 1 {
-		t.Fatalf("premise: the broker counts the consumers %v", left())
+	if there := left(); len(there) != 1 {
+		t.Fatalf("premise: the broker counts the consumers %v", there)
+	} else if kept := there[0].Config.InactiveThreshold; kept != server.JsDeleteWaitTimeDefault {
+		t.Errorf("the leader keeps it for %v while nobody listens, want %v", kept, server.JsDeleteWaitTimeDefault)
 	}
 	stop()
 	if err := <-over; !errors.Is(err, context.Canceled) || errors.Is(err, jsapi.ErrConsumerLost) {

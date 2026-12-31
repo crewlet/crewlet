@@ -56,7 +56,7 @@ func TestAFollowersSilenceIsALossOnlyOnceNothingIsOnItsWay(t *testing.T) {
 			}
 			ctx, enough := context.WithTimeout(t.Context(), 2*time.Hour)
 			defer enough()
-			f := &Following{resume: func(string) error { return nil },
+			f := &Following{resume: func(string) error { return nil }, leads: func(context.Context) (Reign, error) { return Reign{}, nil },
 				next: func(ctx context.Context) (*nats.Msg, error) {
 					select {
 					case msg := <-arrives:
@@ -132,6 +132,55 @@ func TestAFollowerHandsOnWhatIsDeliveredWithoutAGap(t *testing.T) {
 		if want := []uint64{10, 20, 30}[:tc.reads]; !slices.Equal(read, want) {
 			t.Errorf("%s: it handed on %v, want %v", name, read, want)
 		}
+	}
+}
+
+// A FOLLOWER GIVES UP A CONSUMER WHOSE MAKER LEADS NO MORE, though it beats: that member's copy may stand still. One
+// that leads again has another lead, before which the stream may have been another's. Where nobody says who leads,
+// it goes on.
+//
+// Mutations: ask nobody; hold the names alone against each other; take the want of an answer for another's lead.
+func TestAFollowerGivesUpACopyWhoseMemberLeadsNoMore(t *testing.T) {
+	t.Parallel()
+	first, nobody := Reign{"node-a", 1}, Reign{}
+	for name, tc := range map[string]struct {
+		leads []Reign // at each asking
+		lost  bool    // at the last of them
+	}{
+		"the same leads on":        {[]Reign{first, first, first, first}, false},
+		"another leads":            {[]Reign{first, {"node-b", 2}}, true},
+		"it leads again":           {[]Reign{{"node-a", 3}}, true},
+		"nobody says, then others": {[]Reign{nobody, nobody, {"node-c", 2}}, true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			began, asked := time.Now(), 0
+			due := time.Duration(len(tc.leads)) * followLook
+			ctx, enough := context.WithTimeout(t.Context(), due+followBeat)
+			defer enough()
+			f := &Following{Under: first, resume: func(string) error { return nil },
+				next: func(ctx context.Context) (*nats.Msg, error) {
+					select {
+					case <-time.After(followBeat):
+						return beatAfter(0), nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				},
+				leads: func(context.Context) (now Reign, err error) {
+					if now = tc.leads[asked]; now == nobody {
+						err = errors.New("nobody answers")
+					}
+					asked++
+					return now, err
+				}}
+			err := f.Each(ctx, func(Delivery) { t.Errorf("%s: a beat was handed on", name) })
+			if lost := errors.Is(err, ErrConsumerLost); lost != tc.lost || lost && time.Since(began) != due {
+				t.Errorf("%s: it ended after %v with %v, want its consumer lost = %v, after %v", name, time.Since(began), err, tc.lost, due)
+			}
+			if asked != len(tc.leads) {
+				t.Errorf("%s: it asked %d times who leads, want %d", name, asked, len(tc.leads))
+			}
+		})
 	}
 }
 

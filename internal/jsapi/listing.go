@@ -537,14 +537,19 @@ func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.Je
 	if err != nil {
 		return nil, err
 	}
-	if nc, ok := leader.conn.(*nats.Conn); ok {
+	return leader.lookup(ctx, t)
+}
+
+// lookup is [LookupStreamWith] of l's own stream.
+func (l *Leader) lookup(ctx context.Context, t jsprovision.Timing) (*jetstream.StreamInfo, error) {
+	if nc, ok := l.conn.(*nats.Conn); ok {
 		t = t.On(Renewing(nc))
 	}
 	info, err := jsprovision.ReadWith(ctx, t, func(ctx context.Context) (ledInfo, error) {
-		return heard(ctx, leader.conn, leader.info, nil, clientsInfo)
+		return heard(ctx, l.conn, l.info, nil, clientsInfo)
 	}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", name, err)
+		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", l.stream, err)
 	}
 	return info.StreamInfo, nil
 }

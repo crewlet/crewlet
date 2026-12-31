@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
@@ -18,10 +20,11 @@ import (
 // word by the client, its ordered one (nats.go v1.56.0, js.go resetOrderedConsumer), and by a cluster,
 // whatever stood on a member that comes back.
 //
-// THE LEADER'S OWN ([Leader.pass]) IS NEITHER: it is in the memory of the server that made it and goes
-// with that, as the server's mirrors follow their origin (server/stream.go, setupMirrorConsumer). So
-// while it is there its stream has not gone back, and its loss is told ([ErrConsumerLost]): whoever
-// follows decides what the stream is worth after it.
+// THE LEADER'S OWN ([Leader.pass]) IS NEITHER: it is in the memory of the server that made it, goes with
+// that, and reads its copy. While that one leads, the stream has not gone back. Once another does, the
+// copy may stand still or hold what the stream no longer does, and the consumer beats on, so it is given
+// up ([Following.ousted]). Either way the loss is told ([ErrConsumerLost]), and whoever follows decides
+// what the stream is worth after it.
 
 // ErrConsumerLost is a consumer that is gone, or a delivery of it.
 var ErrConsumerLost = errors.New("jsapi: the consumer that followed the stream is gone, or a delivery of it")
@@ -30,6 +33,10 @@ var ErrConsumerLost = errors.New("jsapi: the consumer that followed the stream i
 // deliver: as often as the client's own do (nats.go js.go, orderedHeartbeatsInterval). A node has some
 // thirty, and each beat takes some 150 bytes of a slow link.
 const followBeat = 5 * time.Second
+
+// followLook is how often a follower asks who leads: so rarely that the answers, of some 1,400 bytes in a
+// fleet of three, take half as much again of a slow link as the beats do.
+const followLook = 6 * followBeat
 
 // Follow is what is read of a stream as it grows ([Leader.Follow]).
 type Follow struct {
@@ -51,14 +58,49 @@ type Following struct {
 	resume func(subject string) error
 	says   func(context.Context) error
 	stop   func()
+	// Under is the lead that the stream was under as the consumer was asked for, and leads the one it is under now.
+	Under Reign
+	leads func(context.Context) (Reign, error)
+}
+
+// Reign is one member's lead of a stream: who has it, and since when by its own clock. A stream of one copy is
+// always under the same one.
+type Reign struct {
+	Leader string
+	Since  int64
+}
+
+// ReignOf is the lead that a leader gave info under.
+func ReignOf(info *jetstream.StreamInfo) (r Reign) {
+	if info.Cluster == nil {
+		return r
+	}
+	if r.Leader = info.Cluster.Leader; info.Cluster.LeaderSince != nil {
+		r.Since = info.Cluster.LeaderSince.UnixNano()
+	}
+	return r
 }
 
 // Follow has the leader make a consumer that follows the stream as f says, asked for within t as one
 // its maker alone reads ([jsprovision.MakeOwn]). Whoever gets it stops it.
 //
+// WHO LEADS IS ASKED FIRST, so one that another made by then is given up too, and never one kept that a member
+// made which leads no more.
+//
 // A SERVER THAT MAKES AN ORDINARY ONE ([ErrOtherCopy]) is followed all the same, as a listing falls back to
 // reading every key there: its count shows one that was made again, all but one that had yet to deliver.
 func (l *Leader) Follow(ctx context.Context, t jsprovision.Timing, f Follow) (*Following, error) {
+	leads := func(ctx context.Context) (Reign, error) {
+		info, err := l.lookup(ctx, t)
+		if err != nil {
+			return Reign{}, err
+		}
+		return ReignOf(info), nil
+	}
+	under, err := leads(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return jsprovision.MakeOwn(ctx, t, func(ctx context.Context, id string) (*Following, error) {
 		inbox, next, stop, err := openInbox(l.nc())
 		if err != nil {
@@ -83,7 +125,7 @@ func (l *Leader) Follow(ctx context.Context, t jsprovision.Timing, f Follow) (*F
 			listening := stop
 			stop = func() { listening(); l.api.DiscardNamed(l.nc(), l.stream, config.Name) }
 		}
-		return &Following{Pending: made.NumPending, next: next, stop: stop,
+		return &Following{Pending: made.NumPending, next: next, stop: stop, Under: under, leads: leads,
 			resume: func(subject string) error { return l.nc().Publish(subject, nil) },
 			says:   func(ctx context.Context) error { return l.spoken(ctx, t.OwnTerm) }}, nil
 	}, func(_ string, on *Following) {
@@ -105,6 +147,35 @@ func (f *Following) Stop() { f.stop() }
 // that it sent before: only when that is here and nothing else is, the consumer is gone. One whose
 // server leads no more may be taken for gone while a message crosses, which costs another consumer.
 func (f *Following) Each(ctx context.Context, visit func(Delivery)) error {
+	ctx, over := context.WithCancelCause(ctx)
+	var looking sync.WaitGroup
+	defer looking.Wait()
+	defer over(nil)
+	looking.Go(func() { over(f.ousted(ctx)) })
+	err := f.each(ctx, visit)
+	if why := context.Cause(ctx); errors.Is(why, ErrConsumerLost) {
+		return why
+	}
+	return err
+}
+
+// ousted returns with [ErrConsumerLost] once another leads the stream than the one whose copy is read, or with
+// why ctx ended. ASKED BESIDE THE DELIVERIES, which wait for no answer. None says nothing of who leads.
+func (f *Following) ousted(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(followLook):
+		}
+		if now, err := f.leads(ctx); err == nil && now != f.Under {
+			return fmt.Errorf("%w: it reads the copy of %s, and %s leads the stream now", ErrConsumerLost, f.Under.Leader, now.Leader)
+		}
+	}
+}
+
+// each is [Following.Each] for as long as the consumer's maker leads.
+func (f *Following) each(ctx context.Context, visit func(Delivery)) error {
 	for read := uint64(0); ; {
 		msg, err := waited(ctx, followBeat+jsprovision.ReadTerm, f.next)
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -117,7 +188,7 @@ func (f *Following) Each(ctx context.Context, visit func(Delivery)) error {
 			return err
 		}
 		if msg.Header.Get(statusHeader) != "" && len(msg.Data) == 0 {
-			if _, _, err := beat(msg, read, f.resume); err != nil {
+			if _, _, err = beat(msg, read, f.resume); err != nil {
 				return fmt.Errorf("%w: %w", ErrConsumerLost, err)
 			}
 			continue

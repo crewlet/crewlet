@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -214,11 +215,13 @@ func readLetters(t *testing.T, c *Cluster, subject string, count, text int) lett
 // several connections, and what one of them holds up the others overtake: word of the reader's inbox
 // may come to the leader long after the request for its consumer, and a large letter to the reader long
 // after whatever the leader answers meanwhile. The reading waits for both, and none is begun again,
-// which would send the letters once more behind the first.
+// which would send the letters once more behind the first. Nor is a consumer that somebody follows the
+// stream by.
 //
 // Mutations: in jsapi keep a consumer that nobody listens to for a quarter of a second (the first
 // case); take a pass for lost after its five seconds, or once an answer of the API has overtaken the
-// letter (the second); ask for the leader's word once in a pass (its second letter).
+// letter (the second); ask for the leader's word once in a pass (its second letter); take a follower's
+// consumer for lost once an answer of the API is here (the third).
 func TestASlowRouteLosesNoReading(t *testing.T) {
 	c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
 	const topic, group = "seat.slow", "grp"
@@ -332,6 +335,38 @@ func TestASlowRouteLosesNoReading(t *testing.T) {
 			<-held
 		}
 		whole()
+	})
+	t.Run("a follower's letter takes its time", func(t *testing.T) {
+		leader, err := jsapi.NewLeader(q.JetStream(), r.stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, release := c.HoldFrom(t, r.leader, r.reader, r.ids[0])
+		on, err := leader.Follow(t.Context(), jsprovision.Clustered(true).Timing(), jsapi.Follow{From: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(on.Stop)
+		read, over := make(chan uint64, len(r.ids)), make(chan error, 1)
+		go func() { over <- on.Each(t.Context(), func(d jsapi.Delivery) { read <- d.Sequence }) }()
+		<-held
+		for _, want := range []server.DeliverPolicy{server.DeliverByStartSequence, server.DeliverLast} { // Its own, and for the leader's word.
+			if policy := next(); policy != want {
+				t.Fatalf("a consumer was asked for that delivers %v, want %v", policy, want)
+			}
+		}
+		time.Sleep(2 * jsprovision.ReadTerm) //fixedwait:simulated a route that takes seconds for the letter
+		release()
+		for i := range r.ids {
+			select {
+			case at := <-read:
+				if at != uint64(i+1) {
+					t.Errorf("the follower was handed the message %d, want %d", at, i+1)
+				}
+			case err := <-over:
+				t.Fatalf("the follower is over before letter %d: %v", i, err)
+			}
+		}
 	})
 }
 
