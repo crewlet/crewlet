@@ -237,7 +237,7 @@ func TestSettingsSwapReplacesTheTextLookedAtAndNoOther(t *testing.T) {
 			if code != c.code || (code == exitError) != (said.Len() != 0) {
 				t.Errorf("it answers %d saying %q, want %d", code, said.String(), c.code)
 			}
-			stands(t, at, c.stands, c.mode)
+			standsAs(t, at, c.stands, c.mode)
 		})
 	}
 }
@@ -304,13 +304,13 @@ func TestWhatASettingsSwapCutShortLeftIsSettled(t *testing.T) {
 			} else if raw, err := os.ReadFile(left[0]); err != nil || string(raw) != c.kept {
 				t.Errorf("what is left holds %q (%v), want %q", raw, err, c.kept)
 			}
-			stands(t, at, c.stands, 0o600)
+			standsAs(t, at, c.stands, 0o600)
 		})
 	}
 }
 
-// stands holds the file at path to text and mode, or to being gone where text is "", with nothing staged beside it but where it says.
-func stands(t *testing.T, path, text string, mode fs.FileMode) {
+// standsAs holds the file at path to text and mode, or to being gone where text is "", with nothing staged beside it but where it says.
+func standsAs(t *testing.T, path, text string, mode fs.FileMode) {
 	t.Helper()
 	raw, err := os.ReadFile(path) //nolint:gosec // the test's own
 	if text == "" {
