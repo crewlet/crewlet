@@ -74,11 +74,14 @@ const RAIL = {
 let presses: Pressed[];
 
 beforeEach(() => {
+  // In the year of the messages above: a row names the year of a day in another one.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-02T09:00:00Z") });
   presses = actEngine((tool) => applied(tool, {}));
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "#/";
 });
