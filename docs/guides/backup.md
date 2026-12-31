@@ -536,10 +536,12 @@ majority, so one server has the backup and every other one runs its broker for i
 **No engine starts on half a restore.** From before the first write each server has the
 marker `<store.path>.restore-incomplete`, and none starts with it. Where a server goes
 away in the middle, the restore stops and names it. It stops too where the copies get no
-further for two minutes, as with a full disk on one server. It says why at once, and ends
-when its broker has stopped, after five minutes at the latest. Run `crewlet restore -serve`
-again on the others where it ended, and the same command with `-force` on the first. Every
-server starts empty for that, also one that still waits: nothing is left of the first try.
+further for two minutes, as with a full disk on one server, and where for 30 seconds no
+other reader of a stream turns up, as on a machine with too much else to do: run it again
+once that has room. It says why at once, and ends when its broker has stopped, after five
+minutes at the latest. Run `crewlet restore -serve` again on the others where it ended, and
+the same command with `-force` on the first. Every server starts empty for that, also one
+that still waits: nothing is left of the first try, and the backup is untouched.
 
 **Every copy is counted by its own server**, and held to what the restore put in: its last
 sequence, its messages, how far each reader had got, and that every message which a reader

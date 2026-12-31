@@ -469,11 +469,21 @@ func notEmpty(report RestoreReport, broker *jetstream.Coordination) error {
 // IT SAYS SO BEFORE THE BROKER STOPS, which may take minutes ([restoreStops]).
 func leftHalfway(ctx context.Context, cluster *restoreCluster, broker *jetstream.Coordination, progress backup.Progress, err error) error {
 	if cluster != nil {
-		err = cluster.over(ctx, broker.Conn(), err)
+		err = andNow(cluster.over(ctx, broker.Conn(), err))
 	}
 	progress.Say("%s: %v", endsHalfway, err)
 	return fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 }
+// andNow is err with what is left to do for whoever ran a restore onto a cluster that ended with it, in the words of the guide
+// (docs/guides/backup.md). One that lost a server says the first half itself.
+func andNow(err error) error {
+	next := "Run `crewlet restore -serve` again on the others where it ended, and the same command with -force here"
+	if errors.Is(err, ErrRestoreServer) {
+		next = "Run the same command with -force here"
+	}
+	return fmt.Errorf("%w. %s: every server starts empty for that, and the backup is untouched", err, next)
+}
+
 
 // endsHalfway is what a command of a restore says with its error once it has it.
 const endsHalfway = "the restore ends before it is over, and this server's broker is being stopped"

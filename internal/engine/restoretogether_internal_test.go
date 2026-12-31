@@ -1079,3 +1079,17 @@ func TestAServerWithADatabaseServesNoRestore(t *testing.T) {
 		t.Errorf("it has a mark (%v)", err)
 	}
 }
+
+// WHOEVER RAN A RESTORE THAT ENDED READS WHAT TO DO NOW, once: the end over a lost server says itself where to serve again.
+//
+// Mutations: say nothing of the others; say it twice; lose the error.
+func TestARestoreThatEndsSaysWhatToDoNow(t *testing.T) {
+	t.Parallel()
+	for is, others := range map[error]int{fmt.Errorf("%w: node-2 went away", ErrRestoreServer): 0, context.DeadlineExceeded: 1} {
+		said := andNow(is)
+		if n := strings.Count(said.Error(), "`crewlet restore -serve`"); !errors.Is(said, is) || n != others ||
+			!strings.HasSuffix(said.Error(), "the same command with -force here: every server starts empty for that, and the backup is untouched") {
+			t.Errorf("%v: %q sends to the others %d times, want %d, and says what to run here", is, said, n, others)
+		}
+	}
+}
