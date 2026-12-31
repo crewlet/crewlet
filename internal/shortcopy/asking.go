@@ -235,7 +235,7 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 	}
 }
 
-// asAsked is v, what a look at now says of this member's own copy beside p's, other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
+// asAsked is v, what a look at now says of mine, this member's own copy, beside p's, other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
 // copy as it was before the question: what was read since looks the same, and moved the leads of whole copies' consumers by the thousand.
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
@@ -244,16 +244,13 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 //
 // ONE THAT BEGINS LATER may have dropped its first letters by itself (stream.ackMsg of nats-server 2.15.4). So that many count only once
 // other still holds one of them a lookEvery later, when a read one is gone there too.
-func (r *record) asAsked(p pair, v verdict, mailbox bool, before, other streamCopy, now time.Time) verdict {
+func (r *record) asAsked(p pair, v verdict, mine, before, other streamCopy, now time.Time) verdict {
 	if v.missing == 0 {
 		return v
 	}
 	nothing := verdict{compared: true, open: true, undecided: true, unsure: v.unsure, hides: v.hides}
-	if !mailbox {
-		if b := judge(before, other); b.compared && b.missing == 0 && before.last <= other.last {
-			return nothing
-		}
-		return v
+	if !mine.dropsOnAcks {
+		return v.sinceAsked(mine, before, other, nothing)
 	}
 	if before.group != other.group || before.most == 0 || other.least < before.most || other.last < before.last ||
 		other.msgs <= before.msgs+other.last-before.last {
@@ -275,6 +272,21 @@ func (r *record) asAsked(p pair, v verdict, mailbox bool, before, other streamCo
 	if now.Sub(is.at) < lookEvery {
 		return nothing
 	}
+	return v
+}
+
+// sinceAsked is that of a stream that is no mailbox: v, or nothing where the lack may have come since the question. WHERE before CAN'T TELL,
+// since other took in as many messages after it as seem missing, the later reading does, but for as many as mine got smaller by: a purge or
+// an expiry in between looks the same. A bucket that is written all the time would else keep a short leader.
+func (v verdict) sinceAsked(mine, before, other streamCopy, nothing verdict) verdict {
+	b, smaller := judge(before, other), before.msgs-min(before.msgs, mine.msgs)
+	switch {
+	case !b.compared || b.missing > 0:
+		return v
+	case !b.open || v.missing <= smaller:
+		return nothing
+	}
+	v.missing -= smaller
 	return v
 }
 
@@ -304,7 +316,7 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 	if !mine.dropsOnAcks || other.least == 0 {
 		return false
 	}
-	v := r.asAsked(p, compare(mine, before, other), true, before, other, now)
+	v := r.asAsked(p, compare(mine, before, other), mine, before, other, now)
 	if v.missing == 0 {
 		return false
 	}

@@ -1058,7 +1058,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		r.groups[stream] = mine.members
 		theirs := others[stream]
 		p := pair{stream, theirs.member}
-		v := r.asAsked(p, compare(mine, r.before[stream], theirs), mine.dropsOnAcks, r.before[stream], theirs, now)
+		v := r.asAsked(p, compare(mine, r.before[stream], theirs), mine, r.before[stream], theirs, now)
 		if !v.compared {
 			// Not known is not whole: a difference already found stands. But not one that a
 			// copy which stands still now may have shown for that alone. ONE SEEN FOR HALF A

@@ -21,7 +21,8 @@ func box(member string, msgs, first, last, least, most uint64) streamCopy {
 // shows a real lack is enough, at any rate of mail.
 //
 // Mutation: go by the later reading; leave out the log, or hold it against what this one had applied before its counts; count the letters
-// that came since as lacking; or wait for a second look.
+// that came since as lacking; or wait for a second look. In a bucket: take what the earlier reading can't tell for whole, or count what was
+// purged since.
 func TestAReaderGoesOnlyForWhatWasLackingBeforeTheQuestion(t *testing.T) {
 	t.Parallel()
 	bucket := func(member string, msgs, last uint64) streamCopy { return held(member, msgs, 1, last) }
@@ -42,6 +43,10 @@ func TestAReaderGoesOnlyForWhatWasLackingBeforeTheQuestion(t *testing.T) {
 		"its group was made anew since":             {with(box("a", 4, 1, 100, 0, 9), func(c *streamCopy) { c.group = "S-0" }), box("a", 4, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0), 0, true},
 		"a bucket lost one, and one was written":    {bucket("a", 99, 100), bucket("a", 100, 101), bucket("b", 100, 100), 1, false},
 		"a bucket was purged of ten since":          {bucket("a", 100, 100), bucket("a", 91, 101), bucket("b", 100, 100), 0, true},
+		"a bucket lost three, twenty were written":  {bucket("a", 97, 100), bucket("a", 97, 121), bucket("b", 100, 120), 2, false},
+		"and one expired as well":                   {bucket("a", 97, 100), bucket("a", 96, 121), bucket("b", 100, 120), 2, false},
+		"twenty written, and ten were purged since": {bucket("a", 97, 100), bucket("a", 88, 121), bucket("b", 98, 120), 0, true},
+		"purged since, and the other is behind it":  {bucket("a", 101, 101), bucket("a", 90, 101), bucket("b", 100, 100), 0, true},
 		"a bucket that nothing was read of, lacks":  {streamCopy{}, bucket("a", 90, 100), bucket("b", 100, 100), 10, false},
 		"a bucket lost ten, the other is behind it": {bucket("a", 90, 101), bucket("a", 90, 101), bucket("b", 100, 100), 9, false},
 	} {
