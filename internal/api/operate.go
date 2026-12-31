@@ -29,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/words"
@@ -407,7 +406,7 @@ func (a *App) serveOperateMembers(w http.ResponseWriter, r *http.Request) {
 		q.Limit = limit
 	}
 	page, err := a.operate.People.People(r.Context(), q)
-	if errors.Is(err, store.ErrNoEstate) || errors.Is(err, statelog.ErrStoreUnreadable) {
+	if errors.Is(err, store.ErrNoEstate) {
 		err = fmt.Errorf("%w: %w", queries.ErrUnavailable, err)
 	}
 	if err != nil {
