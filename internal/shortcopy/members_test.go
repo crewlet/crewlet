@@ -107,7 +107,7 @@ func TestEachMemberTellsWhatItStores(t *testing.T) {
 //
 // Mutations: say nothing of a short one, or call one short though this one is; vouch for its own mailbox at the first look after its start;
 // vouch for one while another wasn't held against this one's; while this one's is short, is written no more, or came out of a
-// crash and isn't proven; for one that lacks messages; or by a member that has none itself.
+// crash and isn't proven; for one that lacks messages; by a member that has none itself; or while its server names nobody else.
 func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 	t.Parallel()
 	all := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -115,6 +115,9 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 	type said struct {
 		mine, other streamCopy
 		after       time.Duration
+	}
+	alone := func(copies int) streamCopy {
+		return with(all("a"), func(c *streamCopy) { c.members, c.copies = ids("a"), copies })
 	}
 	alike := []said{{all("a"), all("b"), 0}, {all("a"), all("c"), 0}}
 	letters := []said{{mail("a", 990), mail("b", 990), 0}, {mail("a", 990), mail("c", 990), 0}}
@@ -139,6 +142,8 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 		"a mailbox, just started":                {started: true, says: letters},
 		"a mailbox, met twice since the start":   {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor}, said{mail("a", 990), mail("c", 990), staysFor}), want: "a b c"},
 		"a mailbox, met by one alone":            {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor})},
+		"its server names nobody else of three":  {says: []said{{alone(3), all("b"), 0}, {alone(3), all("c"), 0}}},
+		"the only copy there is":                 {says: []said{{alone(1), streamCopy{member: idOf("b")}, 0}}, want: "a"},
 		"one that has no copy itself":            {says: []said{{streamCopy{}, all("b"), 0}, {streamCopy{}, all("c"), 0}}},
 		"behind by what is on its way to it yet": {says: []said{alike[0], {all("a"), held("c", 260, 1, 260), 0}}, want: "a b"},
 	} {
