@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -254,6 +256,47 @@ func TestABucketMadeAnewIsReadAtOnce(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// A REMOVAL IS STORED AS THE CLIENT'S OWN IS, header for header, though this package publishes it itself:
+// a purge without its rollup would leave the key's history behind it in a bucket that keeps one.
+//
+// Mutation: purge with no rollup.
+func TestARemovalIsStoredAsTheClientsOwnIs(t *testing.T) {
+	t.Parallel()
+	_, nc := embeddedServer(t)
+	client := jsOf(nc)
+	ours := openFleetForTest(t, nc, "removal").budgets
+	theirs, err := client.KeyValue(t.Context(), ours.Bucket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := client.Stream(t.Context(), bucketStream(ours))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, remove := range map[string]func(jetstream.KeyValue, string) error{
+		"a delete": func(kv jetstream.KeyValue, key string) error { return kv.Delete(t.Context(), key) },
+		"a purge":  func(kv jetstream.KeyValue, key string) error { return kv.Purge(t.Context(), key) },
+	} {
+		stored := map[string]nats.Header{}
+		for key, kv := range map[string]jetstream.KeyValue{"ours": ours, "theirs": theirs} {
+			if err := remove(kv, key); err != nil {
+				t.Fatal(err)
+			}
+			msg, err := stream.GetLastMsgForSubject(t.Context(), bucketSubjects(ours)+key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, said := range []string{server.JSStream, server.JSSubject, server.JSSequence, server.JSTimeStamp} {
+				msg.Header.Del(said) // The server's own words beside a message, none of them stored.
+			}
+			stored[key] = msg.Header
+		}
+		if len(stored["theirs"]) == 0 || !maps.EqualFunc(stored["ours"], stored["theirs"], slices.Equal) {
+			t.Errorf("%s is stored with %v, the client's own with %v", name, stored["ours"], stored["theirs"])
+		}
 	}
 }
 
