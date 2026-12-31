@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -2058,7 +2059,13 @@ func (r *Runner) Run(ctx context.Context) error {
 			}
 			if unplaced != nil {
 				// NOT TRUSTED YET, so the next pass asks again before it fetches.
-				if stopped := r.faulted(ctx, sideFetch, unplaced); stopped != nil {
+				level := slog.LevelWarn
+				if trusted == 0 && jsprovision.Leaderless(unplaced) {
+					// A fleet that restarts whole elects each reader's leader for some seconds, and
+					// every log of every node would warn of it.
+					level = slog.LevelInfo
+				}
+				if stopped := r.faultedAt(ctx, level, sideFetch, unplaced); stopped != nil {
 					return stopped
 				}
 			} else {
@@ -2346,6 +2353,11 @@ const (
 // logs transitions, not levels). The level lives in [Runner.Fault] and
 // `crewlet.statelog.apply.retries`.
 func (r *Runner) faulted(ctx context.Context, side faultSide, err error) error {
+	return r.faultedAt(ctx, slog.LevelWarn, side, err)
+}
+
+// faultedAt is [Runner.faulted] with the level a run of failures begins at.
+func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide, err error) error {
 	if errors.Is(err, ErrStopped) || ctx.Err() != nil {
 		return err
 	}
@@ -2364,7 +2376,7 @@ func (r *Runner) faulted(ctx context.Context, side faultSide, err error) error {
 	}
 	r.mu.Unlock()
 	if first {
-		r.logger.WarnContext(ctx, "statelog_apply_retrying",
+		r.logger.Log(ctx, level, "statelog_apply_retrying",
 			"domain", r.domain.Name(), "stream", r.spec.Name,
 			"position", r.Committed().String(), "error", err.Error(),
 			"reported_after", ApplyRetryBudget)

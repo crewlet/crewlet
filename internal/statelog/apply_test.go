@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -192,6 +194,9 @@ type probeFetch struct {
 	// unplaced is how many placements of the consumer ([statelog.Fetcher]) still
 	// fail.
 	unplaced int
+
+	// unled is how many placements are answered first that nobody leads the consumer's group.
+	unled int
 
 	// placed is every position the loop put its reader back at, the start of a
 	// loop over a reader nothing was fetched from aside ([statelog.Fetcher]).
@@ -445,6 +450,10 @@ func (f *probeFetch) Fetch(ctx context.Context, maxMessages, maxBytes int, wait 
 func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unled > 0 {
+		f.unled--
+		return &jetstream.APIError{Code: 503, ErrorCode: 10008, Description: "JetStream system temporarily unavailable"}
+	}
 	if f.fetches == 0 {
 		return nil
 	}

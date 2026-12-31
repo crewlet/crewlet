@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,19 +28,23 @@ func (l *lineLog) Write(p []byte) (int, error) {
 }
 
 // count is how many lines carry msg.
-func (l *lineLog) count(msg string) int {
+func (l *lineLog) count(msg string) int { return len(l.levels(msg)) }
+
+// levels is the level of each line that carries msg.
+func (l *lineLog) levels(msg string) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	n := 0
+	var levels []string
 	for _, line := range bytes.Split(l.buf.Bytes(), []byte("\n")) {
 		var record struct {
-			Msg string `json:"msg"`
+			Msg   string `json:"msg"`
+			Level string `json:"level"`
 		}
 		if json.Unmarshal(line, &record) == nil && record.Msg == msg {
-			n++
+			levels = append(levels, record.Level)
 		}
 	}
-	return n
+	return levels
 }
 
 // A READER THE BROKER WILL NOT PLACE IS A FAULT OF THE LOOP'S, like a failed fetch: said
@@ -82,6 +87,43 @@ func TestAReaderTheBrokerWillNotPlaceIsAFaultOfTheLoop(t *testing.T) {
 	}
 	if err := loop.stop(); err != nil {
 		t.Fatalf("the applier stopped with %v", err)
+	}
+}
+
+// A READER WITHOUT A LEADER AS ITS LOOP STARTS IS NO WARNING until the retry budget is over: a
+// fleet that restarts whole elects for some seconds, on every log of every node. A running loop
+// whose reader has none as it goes back warns at once, as for any failure: here over an end of the
+// log below what it holds, so that no failed fetch has warned before.
+//
+// Mutations: begin every run of failures at a warning, and the start warns; begin a run at info
+// whenever nobody leads, and the running loop doesn't.
+func TestAReaderWithoutALeaderAtTheStartIsNoWarningYet(t *testing.T) {
+	t.Parallel()
+	lines := &lineLog{}
+	h := newApplyHarnessOn(t, probeDomain{}, store.Options{},
+		func(d *statelog.RunnerDeps) { d.Logger = slog.New(slog.NewJSONHandler(lines, nil)) })
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
+	h.fetch.unled = 1
+	loop := h.looping(t)
+	until(t, "the write behind the election", func() bool { return h.runner.Committed().Seq >= 1 })
+	if got := lines.levels("statelog_apply_retrying"); !slices.Equal(got, []string{"INFO"}) {
+		t.Errorf("a start beside an election is told at %v, want one INFO", got)
+	}
+
+	h.fetch.mu.Lock()
+	h.fetch.unled = 1
+	h.fetch.mu.Unlock()
+	at := h.runner.Stance()
+	h.runner.ObserveEnd(at, 0)
+	h.runner.ObserveEnd(at, at.At.Seq)
+	until(t, "the running loop to be told of the second election", func() bool {
+		return len(lines.levels("statelog_apply_retrying")) >= 2
+	})
+	if err := loop.stop(); err != nil {
+		t.Fatalf("the applier stopped with %v", err)
+	}
+	if got := lines.levels("statelog_apply_retrying"); !slices.Equal(got, []string{"INFO", "WARN"}) {
+		t.Errorf("the start's election and a running loop's are told at %v, want INFO and WARN", got)
 	}
 }
 
