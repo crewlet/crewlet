@@ -474,6 +474,68 @@ func TestADamagedRowIsNotWrittenOverALaterGeneration(t *testing.T) {
 	}
 }
 
+// WHERE NOBODY CAN TELL WHICH GENERATION THE FLEET IS AT, a damaged row stays too, since it may be of a later one. But not the
+// usage log's: each node re-anchors that for itself, so a later generation there hides nothing and would hold its row up for good.
+//
+// Mutations: take a fleet nobody could ask for one that is no further; hold the usage log to the guard.
+func TestADamagedRowWaitsForAnUnknownGenerationButNotTheUsageLogs(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	tracker, days := worklet.Domain{}.Name(), usage.Domain{}.Name()
+	r := trimsAs(e, "node-t")
+	for _, name := range []string{tracker, days} {
+		damagesRow(t, e.backends, name, `{"domain":`)
+	}
+	shared, err := r.read(t.Context())
+	if err != nil {
+		t.Fatalf("read the tick's inputs: %v", err)
+	}
+	for _, name := range []string{tracker, days} {
+		if shared.damaged[name] == nil || shared.upTo[name] != s.Domain(name).runner.Committed().Generation {
+			t.Fatalf("the premise: %s's row is damaged (%v) and its log at %d, this node's own generation", name, shared.damaged[name], shared.upTo[name])
+		}
+		shared.upTo[name] = statelog.MaxGeneration // what a fleet nobody could ask reads as
+	}
+	if err := trimLog(t.Context(), r, s.Domain(tracker), shared); !errors.Is(err, coord.ErrFloorUnreadable) {
+		t.Errorf("with the fleet's generation unknown the tracker's tick answers %v, want the damaged row's refusal", err)
+	}
+	if err := trimLog(t.Context(), r, s.Domain(days), shared); err != nil {
+		t.Errorf("the usage log's tick answers %v", err)
+	}
+	if row, _, err := e.backends.Fleet.Floor(t.Context(), days); err != nil || row.By != r.nodeID {
+		t.Errorf("the usage log's row is %+v (%v), want this tick's", row, err)
+	}
+}
+
+// A START SAYS WHICH ROW IS DAMAGED, once for each and by its key: it goes on, so nothing else there tells anybody. Not
+// parallel: it reads the process's log.
+//
+// Mutation: no line.
+func TestAStartNamesTheDamagedRowItGoesOnBeside(t *testing.T) {
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	name := worklet.Domain{}.Name()
+	damagesRow(t, e.backends, name, `{"domain":`)
+	logs := captureLogs(t)
+	if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || len(need.behind) != 0 {
+		t.Fatalf("beside a damaged row the start asks for %v (%v), want nothing: its rows hold the whole log", need.behind, err)
+	}
+	var keys []any
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_trim_row_damaged" {
+			keys = append(keys, line["key"])
+		}
+	}
+	if !slices.Equal(keys, []any{coord.FloorKey(name)}) {
+		t.Errorf("the start names the damaged rows %v, want %s alone", keys, coord.FloorKey(name))
+	}
+}
+
 // silentFloor is a store that doesn't answer for one log's row.
 type silentFloor struct {
 	wrappedFleet
