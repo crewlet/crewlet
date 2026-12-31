@@ -56,9 +56,10 @@ type PushDevice struct {
 type PushSession struct {
 	// Lineage names the session.
 	Lineage string `json:"lineage"`
-	// Epoch and Generation are the person's and the company's revocation
-	// counters it was opened at.
-	Epoch      uint64 `json:"epoch"`
+	// Epoch is the person's revocation counter it was opened at.
+	Epoch uint64 `json:"epoch"`
+	// Generation is the company's, as the node that confirmed the device has it
+	// and never as the bearer states it: nobody can forge one that no end reaches.
 	Generation uint64 `json:"generation"`
 	// Start is where the identity log recorded its start, packed.
 	Start uint64 `json:"start"`

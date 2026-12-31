@@ -174,6 +174,30 @@ var (
 	lapsed = clock.Add(-2 * time.Hour)
 )
 
+// A DEVICE IS FILED UNDER THE COMPANY'S NUMBER, WHATEVER ITS COOKIE STATES. It outlasts the session, so under a
+// number that somebody forged with a leaked key it would go on being told after everybody was signed out.
+//
+// Mutation: file it under the cookie's.
+func TestADeviceIsFiledUnderTheCompanysNumber(t *testing.T) {
+	t.Parallel()
+	r := newDeviceRig(t, session.RowValid)
+	forged, err := fixtureSigner(t).Mint(session.Mint{Lineage: r.lineage, Person: r.estate.person.ID, StartPosition: 1, Epoch: 3,
+		Generation: 1000, SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(r.absolute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cookie = forged
+	b := webpushtest.NewBrowser(t, "https://push.example.net/one")
+	code, on := r.ask(t, http.MethodPost, "/auth/push", r.statement(t, b, true), fresh, "")
+	if code != http.StatusOK || on["on"] != true {
+		t.Fatalf("the premise: turning it on answered %d %v", code, on)
+	}
+	rec, found, err := r.fleet.PushDevice(t.Context(), fmt.Sprint(on["id"]))
+	if err != nil || !found || rec.Session.Generation != 2 {
+		t.Errorf("the device is filed under the number %d (%t, %v), want 2, which the company is at", rec.Session.Generation, found, err)
+	}
+}
+
 // A PERSON TURNS NOTIFICATIONS ON IN THEIR BROWSER, SEES IT AMONG THEIR DEVICES
 // AND REMOVES IT, each said once in the trail. The device is filed under the
 // session the cookie names, which is what ends it, and restating it at a load

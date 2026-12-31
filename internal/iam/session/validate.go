@@ -331,6 +331,12 @@ type Validation struct {
 	// are.
 	AsOf iam.RowsAt
 
+	// Generation is the company's own session generation in those rows. WHAT IS
+	// KEPT PAST A SESSION IS KEPT UNDER THIS ONE, never under the bearer's, which
+	// whoever got hold of a key writes as high as they like: no end would reach it.
+	// On [RowValid] an honest bearer states the same.
+	Generation uint64
+
 	// Detail says which fact decided, for a log line. It is NEVER sent to
 	// the caller: the code is, and the code is the same for every refusal.
 	Detail string
@@ -603,7 +609,7 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 
 // filled is a serving row with what its principal is composed from.
 func (v Validation) filled(identity Identity) Validation {
-	v.Person, v.Session = identity.Person, identity.Session
+	v.Person, v.Session, v.Generation = identity.Person, identity.Session, identity.Generation
 	v.AsOf = iam.RowsAt{Position: identity.Applied, Log: identity.AppliedOn}
 	return v
 }
