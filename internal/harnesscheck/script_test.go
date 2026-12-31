@@ -30,6 +30,7 @@ const (
 	bodyWord     = "phalarope-in-every-request"
 	pluginWord   = "knot-from-the-plugin"
 	staleWord    = "ruff-from-the-old-plugin"
+	farWord      = "lapwing-from-the-installed-plugin"
 	importedWord = "godwit-in-the-import"
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"

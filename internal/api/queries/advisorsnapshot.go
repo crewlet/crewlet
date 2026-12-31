@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tokens"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -66,7 +67,7 @@ func (s Sources) AdvisorSnapshot(ctx context.Context, now time.Time, days int) a
 		in.LedgerBefore, err = s.ledgerOver(ctx, tokens.LastDays(days, from.Add(-time.Nanosecond), zone))
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_snapshot_ledger_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_snapshot_ledger_unreadable", "error", err.Error())
 		in.LedgerUnread = true
 	}
 	switch kept, kerr := keptHere(s.Work); {
@@ -79,7 +80,7 @@ func (s Sources) AdvisorSnapshot(ctx context.Context, now time.Time, days int) a
 			in.FlowBefore, in.PickupsBefore, err = s.flowOver(ctx, before, from)
 		}
 		if err != nil {
-			log.WarnContext(ctx, "advisor_snapshot_flow_unreadable", "error", err.Error())
+			log.Log(ctx, logging.UnreadLevel(ctx), "advisor_snapshot_flow_unreadable", "error", err.Error())
 			in.FlowUnread = true
 		}
 	}
@@ -87,11 +88,11 @@ func (s Sources) AdvisorSnapshot(ctx context.Context, now time.Time, days int) a
 		in.CapacityBefore, err = s.advisorCapacityOf(ctx, company, from.Add(-time.Nanosecond), days)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_snapshot_capacity_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_snapshot_capacity_unreadable", "error", err.Error())
 		in.Capacity, in.CapacityBefore, in.CapacityUnread = nil, nil, true
 	}
 	if in.Open, err = s.openHolders(ctx, company, now); err != nil {
-		log.WarnContext(ctx, "advisor_snapshot_work_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_snapshot_work_unreadable", "error", err.Error())
 		in.WorkUnread = true
 	}
 	return advisor.ComputeSnapshot(in, now.UTC())

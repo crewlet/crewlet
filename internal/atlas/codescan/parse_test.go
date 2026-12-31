@@ -264,9 +264,13 @@ twilio = {version = "^9", source = "private"}
 	}
 }
 
-// A file that is not its format declares nothing, says so, and never fails.
+// A file that is not its format declares nothing, says so, and never fails. Nor does one that nests too deep to be read
+// ([tomltext.Decode]): the TOML library alone takes minutes over one of 64 KiB.
+//
+// Mutation: read TOML by the library alone, and the nested ones declare what they hold.
 func TestAFileThatIsNotItsFormatDeclaresNothing(t *testing.T) {
 	t.Parallel()
+	nested := "x = " + strings.Repeat("[", 300) + strings.Repeat("]", 300) + "\n"
 	for file, body := range map[string]string{
 		"compose.yaml":   "services: [unterminated",
 		"k8s/api.yaml":   "{{ template \"x\" . }}\nkind: [",
@@ -275,6 +279,10 @@ func TestAFileThatIsNotItsFormatDeclaresNothing(t *testing.T) {
 		"Cargo.toml":     "= =",
 		"fly.toml":       "app = ",
 		"render.yaml":    "\tservices: {",
+
+		"a/pyproject.toml": nested + "[project]\nname = \"a\"\ndependencies = [\"fastapi\"]\n",
+		"a/Cargo.toml":     nested + "[package]\nname = \"a\"\n[dependencies]\nserde = \"1\"\n",
+		"a/fly.toml":       nested + "app = \"a\"\n",
 	} {
 		if p := parse(t, file, body); !p.Unparsed || len(p.Claims) != 0 {
 			t.Errorf("%s: unparsed=%v with %d claims", file, p.Unparsed, len(p.Claims))

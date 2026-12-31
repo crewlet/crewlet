@@ -67,7 +67,7 @@ func claimUngated(ctx context.Context, t *testing.T, s *Store, resource, owner s
 
 // A RENEWAL OF A RECORD THIS STORE LAST WROTE IS ONE ROUND TRIP: one write at
 // its own last revision, no read. A peer's write moves the revision, and the
-// renewal reads and decides (true for the same tenure, false once a peer took
+// renewal asks for the leader's word, reads and decides (true for the same tenure, false once a peer took
 // it), then is one round trip again, or a read for a lease it lost. Thirty-two
 // renewals at once are thirty-two messages.
 //
@@ -102,21 +102,21 @@ func TestARenewOfARecordThisStoreLastWroteIsOneRoundTrip(t *testing.T) {
 		renew(fmt.Sprintf("renewal %d of the store's own claim", i+1), true, 1)
 	}
 
-	// Another handle of the same tenure moves the revision: refused, read,
-	// written at what was read.
+	// Another handle of the same tenure moves the revision: refused, so the
+	// leader's word is asked anew, then read, and written at what was read.
 	if ok, err := peer.Renew(ctx, seat, owner, lease.Epoch, knownTTL); err != nil || !ok {
 		t.Fatalf("the peer's renewal of the same tenure = (%v, %v)", ok, err)
 	}
-	renew("a renewal after another handle's write", true, 3)
+	renew("a renewal after another handle's write", true, 4)
 	renew("the renewal after that", true, 1)
 
-	// A peer takes the lease: refused, read, false; then nothing is known,
-	// so the next renewal only reads.
+	// A peer takes the lease: refused, the word, read, false; then nothing is
+	// known, so the next renewal only reads, on that word.
 	if ok, err := peer.Release(ctx, seat, owner, lease.Epoch); err != nil || !ok {
 		t.Fatalf("the peer's release = (%v, %v)", ok, err)
 	}
 	claimUngated(ctx, t, peer, seat, "node-b:1", knownTTL)
-	renew("a renewal after a peer took the lease", false, 2)
+	renew("a renewal after a peer took the lease", false, 3)
 	renew("a renewal of a lease nothing knows", false, 1)
 
 	// Many at once, as a pass sends them.
@@ -151,8 +151,9 @@ func TestARenewOfARecordThisStoreLastWroteIsOneRoundTrip(t *testing.T) {
 
 // A CLAIM ITS OWNER STILL HOLDS IS ITS WRITE AND ITS READ-BACK: the presence's
 // renewing claim writes at the revision its store last wrote, with no read
-// first, then reads back the store's deadline: two round trips. A peer's write
-// moves the revision, and the claim reads and decides as before.
+// first, then reads back the store's deadline: two round trips, whenever the
+// leader last gave its word, since the write is one. A peer's write moves the
+// revision, and the claim asks for that word, reads and decides as before.
 //
 // Mutation: read on the first round too (three, where two are wanted).
 func TestAClaimItsOwnerStillHoldsIsItsWriteAndItsReadBack(t *testing.T) {
@@ -180,7 +181,7 @@ func TestAClaimItsOwnerStillHoldsIsItsWriteAndItsReadBack(t *testing.T) {
 	claim("the owner's claim of its own presence", 2)
 	claim("the next", 2)
 	claimUngated(ctx, t, peer, presence, owner, knownTTL)
-	claim("a claim after another handle's write", 4)
+	claim("a claim after another handle's write", 5)
 	claim("the claim after that", 2)
 }
 

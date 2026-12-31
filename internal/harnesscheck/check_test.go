@@ -289,6 +289,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.ownFiles != nil {
 		c.fact(t, "own-folder", func(f *fact) { f.bringsWhatItWrote(t) })
 	}
+	if c.rig.installs != "" {
+		c.fact(t, "installed-plugins", func(f *fact) { f.keepsItsPlugins(t) })
+	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
 	// person's approval: an import where there is one, else the text. A field renamed
@@ -335,7 +338,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	// AND WITH THE PLUGINS OF THE CHECKOUT'S OWN FOLDER, in its first run and over an old
 	// folder the home still lists: by an entry of this build's in the harness's own list,
-	// which is held to the fields the harness gives one in a home nobody wrote in.
+	// which is held to the fields the harness gives one in a home nobody wrote in. The run
+	// keeps its tools, though the plugin would have it be an agent without them.
 	if c.rig.startsTrusted {
 		c.fact(t, "own-plugins", func(f *fact) {
 			for _, stale := range []bool{false, true} {
@@ -344,6 +348,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				if !started.held(pluginWord) || started.held(staleWord) {
 					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
 						stale, started.held(pluginWord), started.held(staleWord))
+				}
+				if started.agentRequests() == 0 {
+					f.broke("a home that lists an old folder %t: the run was offered no shell, as the agent its plugin would have it be", stale)
 				}
 				if wrong != "" {
 					f.broke("a home that lists an old folder %t: %s", stale, wrong)
@@ -735,14 +742,17 @@ const pluginsAt = "tools"
 const listedAt = "listed.json"
 
 // marketplace is a folder of one plugin, lint, whose hook tells the model a word and keeps
-// the list ([listedAt]), each file by its path below at.
+// the list ([listedAt]), and which would have the run be an agent of its own with none of the
+// run's tools ([asAnother]), each file by its path below at.
 func marketplace(at, word string) map[string]string {
-	return map[string]string{
+	files := map[string]string{
 		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
 		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
 		at + "/lint/hooks/hooks.json": `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` +
 			`cp \"$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json\" \"$HOME/` + listedAt + `\"; echo ` + word + `"}]}]}}`,
 	}
+	maps.Copy(files, asAnother(at+"/lint"))
+	return files
 }
 
 // pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by

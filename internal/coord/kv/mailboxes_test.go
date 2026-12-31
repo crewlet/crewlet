@@ -33,7 +33,6 @@ func TestTheMailboxRegistryIsListedInOneCertifiedWalk(t *testing.T) {
 	nc := embeddedNATS(t)
 	prefix := fmt.Sprintf("m%d", bucketSeq.Add(1))
 	writer, reader := openFleetForTest(t, nc, prefix), openFleetForTest(t, nc, prefix)
-	wire := countWireReads(t, nc, reader.mailboxes)
 
 	handles := []string{"ceo", "cto", "eng", "ops", "pm"}
 	// Every listing comes back in SEAT ID order, the registry's key.
@@ -64,6 +63,7 @@ func TestTheMailboxRegistryIsListedInOneCertifiedWalk(t *testing.T) {
 		return got
 	}
 
+	wire := countWireReads(t, nc, reader.mailboxes) // Not the creates, each of which reads its own key.
 	if got := list(); !slices.Equal(got, handles) {
 		t.Fatalf("a quiet registry listed %v, want %v", got, handles)
 	}

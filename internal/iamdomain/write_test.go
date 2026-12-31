@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -765,7 +766,7 @@ var testKeyring = secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{
 }}
 
 // testCipher is a keyring as a node holds it.
-func testCipher(t *testing.T, ring secrets.Keyring) secrets.Cipher {
+func testCipher(t *testing.T, ring keyring.Source[secrets.Keyring]) secrets.Cipher {
 	t.Helper()
 	cipher, err := secrets.NewCipher(ring)
 	if err != nil {

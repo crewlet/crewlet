@@ -36,9 +36,10 @@ import (
 
 // routeBackstop is how long a router waits for a nudge before it reads the
 // held inbox again. The nudge rides a best-effort stream subscription, so a
-// missed one only delays a join by this much; each read costs one throwaway
-// consumer's proposal on JetStream, so the figure is that cost per busy seat:
-// two minutes keeps a seat's runs of an hour to thirty reads.
+// missed one only delays a join by this much; each read asks both lanes of the
+// inbox and fetches all that they hold over again, up to [routeReadLimit], so the
+// figure is that cost per busy seat: two minutes keeps a seat's runs of an hour
+// to thirty reads.
 const routeBackstop = 2 * time.Minute
 
 // routeMeetBackstop is [routeBackstop] while a listed run is in a meet: a
@@ -51,7 +52,9 @@ const routeMeetBackstop = 10 * time.Second
 // routeReadLimit is the most mail one read of a held inbox takes. A job holds at
 // most [sandbox.MaxJobWakes] wake items beside its meets', and a follow-up deeper
 // than 64 messages behind a run is on a seat so far behind that it waits its turn;
-// 64 keeps a read to one JetStream fetch page and its decode to a few MB.
+// 64 keeps its decode to a few MB, and a read, one question to the stream's
+// leader after the other, to some 30 ms between members close together
+// (measured); between distant ones it takes a round trip a message.
 const routeReadLimit = 64
 
 // routeOutcome is what a router decided for one wake and job, the

@@ -24,9 +24,9 @@ import (
 // memoryFolder is what of a folder its harness works in is not kept as the rest of it is.
 type memoryFolder struct {
 	// Own is what the harness keeps there for the box, the run or its sign-in, each with all
-	// under it: a path below the directory, a `*` its last character alone, or `**/` and a
-	// name, for that name at any depth. NEVER LISTED, so nothing of it is named, removed,
-	// restored or taken.
+	// under it: a path below the directory, a `*` its last character alone, with a class of
+	// one character (`[0-9]`) before it or none, or `**/` and a name, for that name at any
+	// depth. NEVER LISTED, so nothing of it is named, removed, restored or taken.
 	Own []string
 
 	// Trees are the names of directories, at any depth, of what a program fetched and can

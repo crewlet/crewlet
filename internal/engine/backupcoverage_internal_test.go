@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -154,6 +156,30 @@ func TestABackupOfLogsNobodyWroteRestoresWhole(t *testing.T) {
 		if stopped := running.runner.Stopped(); stopped != nil {
 			t.Errorf("the restored %s log's applier stopped: %v", domain.Name(), stopped)
 		}
+	}
+}
+
+// A BACKUP KNOWS WHICH STREAM HAS THE FLEET'S KEYS, and takes it last
+// ([backup.Options.KeysStream]).
+//
+// Mutation: name another one, or none.
+func TestABackupKnowsWhereTheFleetsKeysAre(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	opts, err := e.backupOptions()
+	if err != nil {
+		t.Fatalf("e.backupOptions(): %v", err)
+	}
+	held, err := e.backends.Fleet.FleetKeys(t.Context())
+	if err != nil || len(held) == 0 {
+		t.Fatalf("the fleet's keys = (%v, %v), want one", held, err)
+	}
+	bucket, err := jetStreamOf(t, e.backends).KeyValue(t.Context(), strings.TrimPrefix(opts.KeysStream, "KV_"))
+	if err != nil {
+		t.Fatalf("no bucket is in %q, which a backup takes last for the fleet's keys: %v", opts.KeysStream, err)
+	}
+	if _, err := bucket.Get(t.Context(), coord.FleetKeyKey(held[0].Name())); err != nil {
+		t.Errorf("%s hasn't %s: %v", opts.KeysStream, held[0].Name(), err)
 	}
 }
 

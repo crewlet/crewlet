@@ -38,6 +38,12 @@ import (
 // for a test outside the package whose subject is a chat's message.
 const Lounge = lounge
 
+// FleetKeysOn and KeyMaterialOf are [fleetKeysOn] and [keyMaterialOf] for a test outside the package.
+var (
+	FleetKeysOn   = fleetKeysOn
+	KeyMaterialOf = keyMaterialOf
+)
+
 func LoungePrompt() notify.Prompt { return loungePrompt() }
 
 // ItsWiki connects a company to the made-up wiki as its knowledge base, and SkillPage is the

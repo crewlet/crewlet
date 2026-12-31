@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -26,6 +27,9 @@ type FleetStore struct {
 	// configuration ([coordinationStoresOf], kv.OpenFleet), so a bucket this
 	// creates on a node that never booted is the one the engine adopts.
 	Fleet coord.Fleet
+	// Keys is the fleet's keys, which what it keeps is sealed under. A command on a fleet that no node ever ran on makes
+	// the first, as the first node would.
+	Keys *fleetkeys.Keys
 	// Where names the broker it was reached through, for the reader of a
 	// command's output: "this node's broker on <stream.store_dir>", or
 	// "the external broker at <host:port>".
@@ -71,6 +75,10 @@ func OpenFleetStore(ctx context.Context, b *config.Bootstrap) (*FleetStore, erro
 	if err != nil {
 		return nil, err
 	}
+	file, err := keysIn(b)
+	if err != nil {
+		return nil, err
+	}
 	cfg.LeafPort, cfg.LeafHost, cfg.LeafAdvertise = 0, "", ""
 	broker, err := jetstream.OpenCoordination(ctx, cfg)
 	if err != nil {
@@ -86,5 +94,14 @@ func OpenFleetStore(ctx context.Context, b *config.Bootstrap) (*FleetStore, erro
 		broker.Close()
 		return nil, fmt.Errorf("engine: open the fleet's store on %s: %w", broker.Where(), err)
 	}
-	return &FleetStore{Fleet: fleet, Where: broker.Where(), broker: broker}, nil
+	// WITHOUT THIS NODE'S OWN COPY, which is in its database: an engine that starts meanwhile finds that free.
+	keys, err := fleetkeys.Open(openCtx, fleetkeys.Config{Records: fleet, File: file, Node: cfg.ServerName,
+		New: func(ctx context.Context) error {
+			return newFleet(ctx, jsprovision.Clustered(clustered).Timing(), fleet, broker.JetStream())
+		}})
+	if err != nil {
+		broker.Close()
+		return nil, fmt.Errorf("engine: the fleet's keys on %s: %w", broker.Where(), err)
+	}
+	return &FleetStore{Fleet: fleet, Keys: keys, Where: broker.Where(), broker: broker}, nil
 }

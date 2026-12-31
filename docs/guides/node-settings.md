@@ -228,7 +228,7 @@ or goes on as before.
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
 | `coordination.type` | [What a fleet needs](fleet.md#what-a-fleet-needs) |
 | `coordination.lease_ttl_seconds`, except on a node with `coordination.type: local` | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
-| `secrets.keys`, `secrets.active_key_id` | [Rotating the keyring](../concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) |
+| `secrets.keys`, `secrets.active_key_id` | [Changing the key in the file](../concepts/secret-store.md#changing-the-key-in-the-file) |
 | `secrets.vault` | [Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault) |
 
 ## Moving a node's files

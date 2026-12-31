@@ -338,6 +338,10 @@ var alarmMeaning = map[Kind]string{
 		"It names the setting, how many of the streams have it, and what the next one waits for, and clears as soon " +
 		"as another stream has it. For where the company's files are to be, it is raised once no more of them have come " +
 		"there for as long.",
+	KindFleetKeyWaits: "The next of the fleet's own encryption keys was made and can't come into use, because a node " +
+		"that runs hasn't said that it has it, and hasn't for " + spoken(FleetKeyAlarmAfter) + ". The node that renews the " +
+		"keys raises it. It names that node, and the key that its file needs where it can't open the next one, and clears " +
+		"as the key comes into use.",
 	KindFleetSettingNotSet: "This node's settings file asks for something that the whole fleet has one value of, " +
 		"nobody has set it for the fleet, and the streams have another: fewer copies than `stream.replicas` gives, or " +
 		"another age than `stream.event_retention_hours`. So does a file whose `store.objects` names another store than " +

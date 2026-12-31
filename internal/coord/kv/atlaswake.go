@@ -80,7 +80,7 @@ func (f *FleetStore) DeleteAtlasWake(ctx context.Context, handle, entry string, 
 	if handle == "" || entry == "" || revision == 0 {
 		return false, errors.New("coord/kv: an atlas wake is deleted at the revision it was read at")
 	}
-	err := f.positions.Purge(ctx, coord.AtlasWakeKey(handle, entry), jetstream.LastRevision(revision))
+	err := f.positions.Purge(ctx, coord.AtlasWakeKey(handle, entry), lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

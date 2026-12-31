@@ -38,8 +38,8 @@ import "@crewlethq/tokens/css/base";
 import "@crewlethq/tokens/css/brand-scope";
 // THE COMPONENTS' SHEETS, WHOLE AND HERE — not one per component as each
 // module is reached, which a code-split build turns into a sheet per lazy
-// chunk appended after ours. `vite.config.ts`'s `designSystemSheet` says why
-// and is what answers this import.
+// chunk, linked ahead of the baseline above. `vite.config.ts`'s
+// `designSystemSheet` says why and is what answers this import.
 import "virtual:crewlet-design-system.css";
 
 import { StrictMode } from "react";

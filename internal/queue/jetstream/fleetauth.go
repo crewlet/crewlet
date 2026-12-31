@@ -65,7 +65,7 @@ var ErrNoFleetKeys = errors.New("jetstream: this broker opens or joins a fleet "
 	"secrets.keys — none was given")
 
 // FleetAuthFrom derives a node's fleet credentials from its keyring —
-// config.Secrets.TokenMaterial(), the one builder of a [runtoken.Material].
+// config.Secrets.BrokerMaterial().
 //
 // A Material with no keys is the zero FleetAuth. One whose active id names
 // none of its keys cannot present anything, and is refused wrapping

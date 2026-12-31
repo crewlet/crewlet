@@ -325,6 +325,7 @@
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
 | `mergepatch` | Applies a JSON merge patch (RFC 7396) to a decoded document, and the one form in which two equal decoded values are equal in Go. A leaf over the standard library. |
 | `yamledit` | Changes a YAML document in its own text by a JSON merge patch, every other byte left as it was written, or says why a person has to. |
+| `tomltext` | Reads and writes TOML, alone in linking the library that does: a text is measured first, and one too long, too deep or of too many keys is refused before it costs the process. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |
 | `kept` | What a record keeps of a payload too large to keep whole: `Len` weighs a value as the encoder escapes it, and `Record.Text` and `Record.Args` leave out the rest so that it reads as left out. |
 | `toolname` | Declares once the engine's own tool names that a package must spell but cannot import from the tool's owner; a leaf, with a suite walking the module's string literals for copies. |
@@ -368,6 +369,7 @@
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
 | `brokerleave/brokerleavetest` | TEST-ONLY: carries the members' questions and answers between them in one process, each to whom a test lets it reach. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
+| `shortcopy/lastwhole` | Keeps the blocks that a member's stream copies had when every copy was last whole, as second names for the server's own files. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
 | `logging`, `secrets`, `provision`, `envref`, `envfile`, `redact`, `workkey`, `backoff`, `cron`, `period` | The small shared grammars each package's doc describes, importing only the standard library, `words`, `plainjson` and one another, so any layer, `config` included, may use them. |

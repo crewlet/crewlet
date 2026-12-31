@@ -755,6 +755,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	for range coord.MaxObjectBackends {
 		unopened.Unopened = append(unopened.Unopened, coord.UnopenedStore{At: math.MaxInt64, Why: escaped(coord.MaxAwayUnopenedWhyBytes / 6)})
 	}
+	keys := &coord.KeysStatus{Newest: "0123456789ab", Shut: []string{"0123456789ab", "ba9876543210"}}
 	for i := range away.Nodes {
 		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
@@ -768,7 +769,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	waiting := coord.NodesAway{Nodes: slices.Clone(away.Nodes)}
 	for i := range coord.MaxNodesAway {
 		n := &waiting.Nodes[i]
-		n.State, n.Failed, n.Files = coord.AwayWaiting, nil, unopened
+		n.State, n.Failed, n.Files, n.Keys = coord.AwayWaiting, nil, unopened, keys
 		n.Waits = escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6)
 	}
 	for _, one := range []struct {
@@ -873,8 +874,9 @@ func WidestPositionsRecords() []PositionsWidest {
 	})
 
 	// A USE OF A KEY OF THE FLEET UNDER AS MANY OF THE FILES' AS IT MAY BE, each of the longest name.
-	key := coord.FleetKey{ID: strings.Repeat("f", 12), Rank: math.MaxInt, MadeAt: widestAt, By: plain(coord.MaxNodeIDBytes),
-		Use: math.MaxInt, UsedSince: widestAt, Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
+	at := fleettime.New(func() time.Time { return widestAt }, nil).Started()
+	key := coord.FleetKey{ID: strings.Repeat("f", 12), Rank: math.MaxInt, MadeAt: at, By: plain(coord.MaxNodeIDBytes),
+		Use: math.MaxInt, UsedSince: at, Store: strings.Repeat("f", 12), Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
 	add(PositionsWidest{Class: coord.FleetKeyClass, Key: coord.FleetKeyKey(key.Name()), Bound: coord.SmallValueBytes, Record: key,
 		Write: func(ctx context.Context, f coord.Fleet) error {
 			_, _, err := f.CreateFleetKey(ctx, key)

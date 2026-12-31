@@ -1,6 +1,8 @@
 package shortcopy
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,7 +96,7 @@ func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 
 // Wherever the member stopped, its next start sorts out what it finds: half a set-aside goes,
 // and so does one whose copy the server still uses, once nothing can let that copy go any
-// more. One whose copy is gone stays with the time it has. The files say nothing of it: the
+// more. One whose copy is gone stays. The files say nothing of it: the
 // server replaces the last block of a copy in use too. What the engine didn't put there is
 // left alone.
 func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
@@ -102,10 +104,6 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon)
 	if err != nil {
-		t.Fatal(err)
-	}
-	a.Whole, a.Seen = noon.Add(time.Hour), noon.Add(2*time.Hour)
-	if err := a.note(); err != nil {
 		t.Fatal(err)
 	}
 	half := filepath.Join(storeDir, AsideDir, "T", "20261223T130000.000Z"+unfinished)
@@ -119,8 +117,8 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 
 	mark, logMark := filepath.Join(streamDir(storeDir, "S"), markFile), filepath.Join(GroupDir(storeDir, "S-1"), markFile)
 	lowered := func(stream string) bool { return stream == "S" }
-	got, err := setAsideIn(storeDir, lowered, noon.Add(24*time.Hour))
-	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].used || !got[0].Whole.Equal(a.Whole) || !got[0].Seen.Equal(a.Seen) || got[0].Bytes != 6 {
+	got, err := setAsideIn(storeDir, nil, lowered, noon.Add(24*time.Hour))
+	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].used || got[0].Bytes != 6 {
 		t.Errorf("while S is lowered: %+v (%v), want what was noted of it, in use", got, err)
 	}
 	if there(half) || there(filepath.Dir(half)) || !there(other) {
@@ -131,10 +129,10 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 		os.WriteFile(filepath.Join(msgs, "3.blk"), []byte("three"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter-time.Second)); err != nil || len(got) != 1 || !got[0].used {
+	if got, err = setAsideIn(storeDir, nil, never, noon.Add(againAfter-time.Second)); err != nil || len(got) != 1 || !got[0].used {
 		t.Errorf("right after the try: %+v (%v), want it kept, in use", got, err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter)); err != nil || len(got) != 0 || there(a.dir) || there(mark) || there(logMark) || !there(other) {
+	if got, err = setAsideIn(storeDir, nil, never, noon.Add(againAfter)); err != nil || len(got) != 0 || there(a.dir) || there(mark) || there(logMark) || !there(other) {
 		t.Errorf("with its copy still in use: %+v (%v), directory there %t, marks there %t and %t; want them gone", got, err, there(a.dir), there(mark), there(logMark))
 	}
 
@@ -145,20 +143,20 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(msgs)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
+	if got, err = setAsideIn(storeDir, nil, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
 		t.Errorf("with its copy gone: %+v (%v), want it kept, not in use", got, err)
 	}
 	if err := errOf(os.MkdirAll(msgs, 0o700), os.WriteFile(filepath.Join(msgs, "2.blk"), []byte("two"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
+	if got, err = setAsideIn(storeDir, nil, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
 		t.Errorf("with a new copy in its place: %+v (%v), want it kept, not in use", got, err)
 	}
 	// Another try sets the new copy aside too.
 	if _, err = setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 2 || got[0].used || !got[1].used {
+	if got, err = setAsideIn(storeDir, nil, never, noon.Add(time.Hour)); err != nil || len(got) != 2 || got[0].used || !got[1].used {
 		t.Errorf("with a second one set aside: %+v (%v), want both, the second in use", got, err)
 	}
 }
@@ -179,7 +177,7 @@ func TestACopyWhoseMarkCannotBeReadIsNotGone(t *testing.T) {
 	if a.left(storeDir) {
 		t.Error("a mark that can't be read says the copy is gone")
 	}
-	if got, err := setAsideIn(storeDir, never, noon.Add(24*time.Hour)); err == nil || len(got) != 0 {
+	if got, err := setAsideIn(storeDir, nil, never, noon.Add(24*time.Hour)); err == nil || len(got) != 0 {
 		t.Errorf("set aside: %+v (%v), want an error", got, err)
 	}
 	if _, err := os.Stat(a.dir); err != nil {
@@ -223,6 +221,9 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 		"short on the old log":  {of(outcomeCut), ""},
 		"and then short":        {of(outcomeCut, outcomeShort), ""},
 		"and twice":             {of(outcomeShort, outcomeCut, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
+		"whole copies' blocks":  {of(outcomeUntold, outcomeUntold, outcomeUntold), ""},
+		"and one try":           {of(outcomeUntold, outcomeShort, outcomeUntold), ""},
+		"and two":               {of(outcomeUntold, outcomeShort, outcomeUntold, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
 		"whole":                 {of(outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},
@@ -273,6 +274,82 @@ func TestOldBlocksGoAfterThreeWholeDaysInARow(t *testing.T) {
 		}
 		if gone != c.want {
 			t.Errorf("%s: the blocks go after %s, want %s", name, gone, c.want)
+		}
+	}
+}
+
+// WHAT LOOKS FOUND OF ALL THAT IS SET ASIDE IS IN ONE FILE: a rolling restart leaves hundreds of directories, and to read or write
+// a note of each as often as the member looks costs more than all else that a look does. A restart of the member goes on by that
+// file, one that was away for longer than a rolling restart takes counts anew, and the file goes with the last directory.
+//
+// Mutation: write each directory's note as the looks go on; read all notes at each look; write the file at each look, or never; or
+// go on after any time.
+func TestWhatLooksFoundIsInOneFile(t *testing.T) {
+	t.Parallel()
+	const every, until = noteEvery / 2, 6 * time.Hour
+	for name, c := range map[string]struct{ away, want time.Duration }{
+		"a restart":       {away: 10 * time.Minute, want: keepFor},
+		"a night stopped": {away: 10 * time.Hour, want: until + 10*time.Hour + awayFor/2 + keepFor}, // From the second look, the first that can tell.
+	} {
+		storeDir := t.TempDir()
+		for _, stream := range []string{"S", "T"} {
+			asideAs(t, storeDir, stream, outcomeUntold, map[string]string{"1.blk": "one"})
+		}
+		notes, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*", noteFile))
+		is := func(at string) os.FileInfo {
+			info, err := os.Stat(at)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			return info
+		}
+		untouched := func(a, b os.FileInfo) bool { return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) }
+		before := []os.FileInfo{is(notes[0]), is(notes[1])}
+		looksAt := func(m *mender, now time.Time) int {
+			r, own := threeCopies(held("a", 266, 1, 266), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
+			for _, said := range r.said {
+				said.copies["T"] = said.copies["S"]
+			}
+			own["T"] = own["S"]
+			m.w.record.said = r.said
+			m.ends.next()
+			if _, err := m.keep(t.Context(), own, now); err != nil {
+				t.Fatal(err)
+			}
+			return len(m.untold["S"]) + len(m.untold["T"])
+		}
+		m, looks, body := menderOf(recordOf("a"), storeDir), filepath.Join(storeDir, looksFile), contentOf(t, notes[0])
+		writes, last, on := 0, is(looks), time.Duration(0)
+		for ; on < until; on += every {
+			if n := looksAt(m, noon.Add(on)); n != 2 {
+				t.Fatalf("%s: %d directories are kept %s on, want both", name, n, on)
+			}
+			if now := is(looks); last == nil || !untouched(now, last) {
+				writes, last = writes+1, now
+			}
+		}
+		if most := int(until/noteEvery) + 2; writes < most/2 || writes > most {
+			t.Errorf("%s: %s of looks write their file %d times, want one every %s", name, until, writes, noteEvery)
+		}
+		for i, note := range notes {
+			if !untouched(is(note), before[i]) {
+				t.Errorf("%s: %s of looks wrote %s anew", name, until, note)
+			}
+		}
+		if err := os.WriteFile(notes[0], []byte("not a note"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := looksAt(m, noon.Add(on)); n != 2 {
+			t.Errorf("%s: a look reads the notes again, and knows %d of 2 directories", name, n)
+		}
+		if err := os.WriteFile(notes[0], []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m = menderOf(recordOf("a"), storeDir)
+		for on += c.away; looksAt(m, noon.Add(on)) > 0 && on < 2*keepFor; on += awayFor / 2 {
+		}
+		if on.Truncate(awayFor/2) != c.want || is(looks) != nil {
+			t.Errorf("%s: they are kept for %s, want %s; the looks' file is left: %v", name, on, c.want, is(looks) != nil)
 		}
 	}
 }

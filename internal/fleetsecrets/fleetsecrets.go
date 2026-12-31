@@ -1,5 +1,5 @@
 // Package fleetsecrets is the company's credential store on the coordination
-// KV — the same rows every node reads, sealed with the Tier A keyring.
+// KV — the same rows every node reads, sealed under the fleet's own keys (internal/fleetkeys).
 //
 // # Why it is not internal/store's
 //
@@ -426,8 +426,8 @@ type Snapshot struct {
 //
 // It FAILS CLOSED on the first row it cannot open: a partial snapshot would
 // let missing names resolve silently from the environment, the stale-.env
-// shadowing this exists to prevent. Every node runs the same Tier A keyring,
-// so an unopenable row is a key dropped from it, a boot failure to read.
+// shadowing this exists to prevent. Every node goes by the same keys, so a row
+// that doesn't open is under one that this node hasn't, a boot failure to read.
 func (s *Store) All(ctx context.Context) (Snapshot, error) {
 	if s == nil || s.cipher == nil {
 		return Snapshot{}, secrets.ErrNoKeyring
@@ -524,6 +524,9 @@ func (e *WriteOnlyError) Unwrap() error { return secrets.ErrWriteOnly }
 type Inventory struct {
 	Records []secrets.Record
 	Engine  secrets.EngineKeys
+
+	// Active names the key that a row is sealed under from now on. Empty on a store without a keyring.
+	Active string
 }
 
 // Inventory reads the store's metadata once ([Inventory]). ONE PASS for a
@@ -544,6 +547,9 @@ func (s *Store) Inventory(ctx context.Context) (Inventory, error) {
 		return Inventory{}, fmt.Errorf("fleetsecrets: list the secrets: %w", err)
 	}
 	out := Inventory{Records: make([]secrets.Record, 0, len(rows))}
+	if s.cipher != nil {
+		out.Active = s.cipher.ActiveKeyID()
+	}
 	for _, row := range rows {
 		if secrets.Reserved(row.Name) {
 			if out.Engine.ByKey == nil {
@@ -658,6 +664,9 @@ func (s *Store) deleteWhile(ctx context.Context, still func(context.Context) err
 
 // Rekeyed is what one rekey moved.
 type Rekeyed struct {
+	// Under names the key that it moved them to.
+	Under string
+
 	// Moved names the OPERATOR's rows re-sealed onto the active key.
 	Moved []string
 
@@ -666,37 +675,37 @@ type Rekeyed struct {
 	EngineKeys int
 }
 
-// Rekey re-seals every row this node can open under the active key — the
-// operator's AND the engine's, because the keyring is one: an engine row left
-// under a retired key is the blind-index key unreadable once it is dropped,
-// and every sign-in by address with it. NOT THE WHOLE ROTATION: the keyring
-// also seals the identity estate's log-derived personal values, which the node
-// re-seals beside this pass (iamdomain's `Writer.Reseal`).
+// Rekey re-seals every row under the active key — the operator's AND the
+// engine's, because the keyring is one. NOT ALL THAT IT SEALS: the identity
+// estate's log-derived personal values the node re-seals beside this pass
+// (iamdomain's `Writer.Reseal`).
 //
-// A row already under the active key is left alone, so a second run costs one
-// read. THE PROVENANCE AND WRITE-ONLY MARK ARE KEPT: stamping the rekeyer
-// would make every credential read as set by whoever rotated, the loss
-// [secrets.Author] exists to prevent.
-func (s *Store) Rekey(ctx context.Context, activeKeyID string) (Rekeyed, error) {
-	var out Rekeyed
+// A row already under it is left alone. THE PROVENANCE AND WRITE-ONLY MARK ARE
+// KEPT: stamping the rekeyer would make every credential read as set by
+// whoever rotated, the loss [secrets.Author] exists to prevent.
+//
+// ONE THAT STAYS KEEPS NO OTHER FROM MOVING: a row under a key that was lost
+// never opens again. The error names each that stayed, beside what moved. A
+// store that doesn't answer ends the pass.
+func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if s == nil || s.cipher == nil {
-		return out, secrets.ErrNoKeyring
+		return Rekeyed{}, secrets.ErrNoKeyring
 	}
+	out := Rekeyed{Under: s.cipher.ActiveKeyID()}
 	rows, err := s.fleet.SecretValues(ctx)
 	if err != nil {
 		return out, fmt.Errorf("fleetsecrets: read the secrets: %w", err)
 	}
+	var errs []error
 	for _, row := range rows {
-		moved, err := s.rekeyRow(ctx, row, activeKeyID)
+		moved, stays, err := s.rekeyRow(ctx, row, out.Under)
 		if err != nil {
-			// The names moved so far come back WITH the error: a
-			// partial rekey is a fact an operator has to act on, and
-			// discarding the list would leave them re-running a pass
-			// with no idea which rows already moved.
-			slices.Sort(out.Moved)
-			return out, err
+			errs = append(errs, err)
+			break
 		}
 		switch {
+		case stays != nil:
+			errs = append(errs, stays)
 		case !moved:
 		case secrets.Reserved(row.Name):
 			out.EngineKeys++
@@ -705,7 +714,7 @@ func (s *Store) Rekey(ctx context.Context, activeKeyID string) (Rekeyed, error) 
 		}
 	}
 	slices.Sort(out.Moved)
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // movedRowAttempts bounds how many times a rekey re-reads a row a concurrent
@@ -719,7 +728,7 @@ func (s *Store) Rekey(ctx context.Context, activeKeyID string) (Rekeyed, error) 
 const movedRowAttempts = 3
 
 // rekeyRow re-seals one row under the active key, reporting whether it moved
-// it.
+// it, and why it stays where that is the row's own fault; err is the store's.
 //
 // AT THE VERSION IT READ, and judged again when that lost. The pass reads every
 // row first and writes each afterwards, and a plain put of the value it READ
@@ -728,49 +737,43 @@ const movedRowAttempts = 3
 // row that moved is read again and judged on what it holds now (a writer on the
 // active key already has nothing to move), and a row that went is left gone.
 func (s *Store) rekeyRow(ctx context.Context, row coord.SecretRecord,
-	activeKeyID string) (bool, error) {
+	activeKeyID string) (moved bool, stays, err error) {
 
 	for attempt := 1; ; attempt++ {
 		if row.KeyID == activeKeyID {
-			return false, nil
+			return false, nil, nil
 		}
-		value, err := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
-		if err != nil {
-			// ABORTS THE WHOLE PASS. A row
-			// this keyring cannot open is a key that was dropped from
-			// the config, and moving the others while leaving it would
-			// report a successful rekey over a secret that is now
-			// unreadable for ever — which is precisely the state the
-			// operator is about to retire the old key on the strength
-			// of. An engine row is NAMED by its owner rather than in
-			// full, for the listing's reason.
+		value, shut := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
+		if shut != nil {
+			// An engine row is NAMED by its owner rather than in full, for the
+			// listing's reason.
 			return false, fmt.Errorf("fleetsecrets: open %s for rekey: %w",
-				displayName(row.Name), err)
+				displayName(row.Name), shut), nil
 		}
 		resealed, err := s.seal(row, value)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		wrote, err := s.fleet.UpdateSecret(ctx, resealed, row.Version)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-seal %s: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-seal %s: %w",
 				displayName(row.Name), err)
 		}
 		if wrote {
-			return true, nil
+			return true, nil, nil
 		}
 		if attempt == movedRowAttempts {
 			return false, fmt.Errorf("fleetsecrets: %s was rewritten %d times "+
 				"while the rekey moved it; run the rekey again", displayName(row.Name),
-				movedRowAttempts)
+				movedRowAttempts), nil
 		}
 		current, found, err := s.fleet.Secret(ctx, row.Name)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
 				displayName(row.Name), err)
 		}
 		if !found {
-			return false, nil
+			return false, nil, nil
 		}
 		row = current
 	}

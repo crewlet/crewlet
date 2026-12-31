@@ -151,10 +151,11 @@ delivers that name on the host's loopback, and under Docker Engine or Podman on
 Linux the variable names the address the boxes' network reaches the host at
 ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
-**One keyring on every node.** Every node holds the same `secrets.keys`:
-records are signed under it, the company document is sealed under it, and an
-embedded fleet's broker admits a route or leaf link only on a key derived from
-it, so a node on another keyring is refused by every member it dials
+**One keyring on every node.** Every node holds the same `secrets.keys`: it
+opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
+which everything is signed and sealed under, and an embedded fleet's broker
+admits a route or leaf link only on a key derived from it, so a node on another
+keyring is refused by every member it dials
 ([The broker: members and leaves](#the-broker-members-and-leaves)).
 
 **And one `api.external_url` on every node that serves the API.** A browser
@@ -251,7 +252,7 @@ leaf listener admit only a route or leaf link presenting a key derived from
 A node on another keyring is refused, counted in
 `crewlet.broker.peer.refusals` and named by key in the members'
 `broker_peer_refused` lines; a leaf a member turns away fails its boot naming
-the key it presented. Keyring rotation moves the broker with no step of its
+the key it presented. Changing the key moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
@@ -410,7 +411,7 @@ node:
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the key renewal, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all fourteen (the
@@ -1184,8 +1185,8 @@ lease lapses or is released. A rolling deploy converges that way.
   [A build reads what it is asked whole](../concepts/scaling.md#a-build-reads-what-it-is-asked-whole-or-runs-none-of-it).
 - **A roll finishes within the hour, or its wakes are dead-lettered.** Every
   node pulls each domain's wake feed from one durable consumer, so a node on the
-  older build that meets a record the newer build wrote (or a node not yet
-  restarted onto a key a keyring rotation added) hands it back for a peer that
+  older build that meets a record the newer build wrote (or a node that can't
+  open the key it was signed under) hands it back for a peer that
   can read it, waiting two to thirty seconds between attempts, rather than
   acknowledge it for the whole fleet (`crewlet.tracker.feed.deferred` counts
   each). A record no node has read within an hour of being stored is kept whole,
@@ -1295,6 +1296,9 @@ nodes.
 - **`files_left_behind`**: the company's files were moved out of the fleet's own
   bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
   can't be deleted. The alarm names what keeps it.
+- **`fleet_key_waits`**: the next of [the fleet's own keys](../concepts/secret-store.md#renewing-the-fleets-own-keys)
+  can't come into use, because a node that runs hasn't said that it has it. The
+  alarm names the node, and the key that its `secrets.keys` lacks where it is that.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.
@@ -1312,7 +1316,7 @@ nodes.
   hours apart. What rests on the clocks is in
   [Every machine's clock](deployment.md#every-machines-clock).
 - **`offline_revision_not_published`**: at warn, from the node that logs it. A
-  `crewlet config import`, `activate` or `rekey` made there while it was
+  `crewlet config import` or `activate` made there while it was
   stopped was built on a revision the fleet has since moved on from. It is
   withheld rather than published over the fleet's newer company; the node starts
   on it, says so on every start while it stands, and moves to the fleet's

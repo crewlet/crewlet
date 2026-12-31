@@ -100,7 +100,7 @@ const memorySpans = " Your sessions and memory " + spanPeople
 const memoryKept = memorySave + memoryRead + memorySpans
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's is off, and Kimi Code, OpenCode and Pi keep none.
+// Kimi Code, OpenCode and Pi keep none.
 const memoryNone = "Nothing you save outlasts this run: your harness keeps no memory for this seat. " +
 	"Your sessions " + spanPeople
 
@@ -180,12 +180,13 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget: Claude Code's (how a note names its project),
-// Antigravity CLI's and GitHub Copilot CLI's (the scopes it may be offered and
+// slipping past the budget: Claude Code's (how a note names its project, and
+// what else of a run the seat keeps), Codex's and Antigravity CLI's (what of
+// a run it keeps) and GitHub Copilot CLI's (the scopes it may be offered and
 // where, who reads it and wrote its recall). A whole number of budgetStep, set
-// by its rule (budget_test.go). Only that test's room reads it: nothing caps or
-// reserves a note at run time.
-const MemoryNoteTokens = 500
+// by its rule (budget_test.go).
+// Only that test's room reads it: nothing caps or reserves a note at run time.
+const MemoryNoteTokens = 800
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -196,8 +197,8 @@ func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteT
 // TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
 // on fails internal/sandbox/executor's roll of them rather than passing the
 // budget unmeasured. Counted in runes, not tokens, so a short name fails too.
-// The six keepers' names fill it.
-const MemoryKeepersRunes = 79
+// The seven keepers' names fill it.
+const MemoryKeepersRunes = 86
 
 // MemoryKeepersFit reports whether keepers, listed, are within
 // [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which

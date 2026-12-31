@@ -218,6 +218,10 @@ var resources = []resource{
 		return "Give up the object store " + oneLineValue(s.query.Get("store")), "give up"
 	}, Goes: func(subject) wire.Phrase { return wire.Plain("This has the company's files go on without that store.") },
 		Says: func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "files")) }, Noted: gaveUpNote},
+	{Path: "/secrets/rekey", Action: "renew", Noun: "the company's encryption key", Singleton: true,
+		Summary: "The new one is used once every node has it. What is encrypted under an older one then moves to it by itself. Nothing " +
+			"restarts, and nobody has to sign in again.",
+		Note: "The older ones are kept, for what is still under them."},
 	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,13 +80,9 @@ func holdSignIn(config, file string, getenv func(string) string) error {
 	if err != nil || dir == "" {
 		return err
 	}
-	raw, err := readWhole(file, maxClaudeSettings)
+	settings, err := readRunSettings(file)
 	if err != nil {
 		return err
-	}
-	var settings map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &settings); err != nil {
-		return fmt.Errorf("the run's settings %s: %w", file, err)
 	}
 	env := map[string]json.RawMessage{}
 	if own, ok := settings["env"]; ok {
@@ -134,15 +129,7 @@ func holdSignIn(config, file string, getenv func(string) string) error {
 		if settings["env"], err = json.Marshal(env); err != nil {
 			return err
 		}
-		var next bytes.Buffer
-		enc := json.NewEncoder(&next)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		if err = enc.Encode(settings); err != nil {
-			return err
-		}
-		// OF THE RUN'S USER ALONE: a value of the environment's may be a key.
-		if err = writeBeside(file, ".si", next.Bytes()); err != nil {
+		if err = writeRunSettings(file, settings); err != nil {
 			return err
 		}
 	}

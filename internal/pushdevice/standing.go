@@ -105,7 +105,7 @@ func (d *Devices) Sweep(ctx context.Context) (int64, error) {
 // address never will, which it answers as why the device is over.
 func (d *Devices) reseal(ctx context.Context, rec coord.PushDevice) (string, error) {
 	id, ok := secrets.EnvelopeKeyID(rec.Sealed)
-	if rec.Removed || ok && (id == d.active || !d.o.Cipher.Holds(id)) {
+	if rec.Removed || ok && (id == d.o.Cipher.ActiveKeyID() || !d.o.Cipher.Holds(id)) {
 		return "", nil
 	}
 	raw, err := d.o.Cipher.Decrypt(rec.Sealed, sealedFor(rec.ID, rec.Person))

@@ -329,11 +329,10 @@ type Index struct {
 	// Newest is the subject of the stream's newest message, for a [Pass.Mark]: empty where it
 	// was not asked for ([Leader.IndexAndNewest]), did not come in time or was removed.
 	Newest string
-	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
-	// answers it leads no more. IT DOES NOT SAY THAT NOBODY ELSE ANSWERS AS THE LEADER: one
-	// taken OUT of the group while its disk hung is named no more, never hears of it, and goes
-	// on answering for as long as that lasts. What a copy holds only the copy shows ([Pass]).
-	Settled bool
+	// Made is which stream it is of, by its name's: one made anew counts from one again.
+	Made time.Time
+	// By is the leader that answered, empty for a server alone.
+	By string
 }
 
 // Index is [Leader.SubjectsSince] with what the leader said of itself.
@@ -366,7 +365,10 @@ func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			index, first = Index{Last: info.State.LastSeq, Settled: settled(info.Cluster)}, false
+			index, first = Index{Last: info.State.LastSeq, Made: madeAt(info)}, false
+			if info.Cluster != nil {
+				index.By = info.Cluster.Leader
+			}
 		}
 		return info.State.Subjects, info.Total, nil
 	}, visit)
@@ -452,12 +454,11 @@ func leads(cluster *server.ClusterInfo) bool {
 	return hears > (len(cluster.Replicas)+1)/2
 }
 
-// settled reports whether the leader that gave cluster had heard from every other member
-// of its group ([Index.Settled]).
-func settled(cluster *server.ClusterInfo) bool {
-	return cluster == nil || !slices.ContainsFunc(cluster.Replicas,
-		func(peer *server.PeerInfo) bool { return !heardFrom(peer) })
-}
+// madeAt is which of the streams that had one name info is of, by the instant the BROKER made it:
+// every copy of a stream says the same one, and no update moves it. Not the instant its creator
+// stamped (ADR-0083), which an update can add: a leader that was cut off before then names none,
+// so one stream would look like two.
+func madeAt(info *server.JSApiStreamInfoResponse) time.Time { return info.Created }
 
 // heardFrom reports whether the leader that gave peer had heard from it within [heardWithin]
 // and since its own election, at which it forgets what it heard before (nats-server

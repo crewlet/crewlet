@@ -3,7 +3,6 @@ package harnessprofile
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -11,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/envfile"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // FileRule is how one credential file travels between the shared login and a
@@ -409,8 +407,8 @@ func (r FileRule) decode(content []byte) (map[string]any, error) {
 	}
 	if r.toml() {
 		doc := map[string]any{}
-		if _, err := toml.Decode(string(content), &doc); err != nil {
-			return nil, fmt.Errorf("not TOML%s", TOMLFault(err))
+		if err := tomltext.Decode(string(content), &doc); err != nil {
+			return nil, fmt.Errorf("not TOML%s", tomltext.Fault(err))
 		}
 		return doc, nil
 	}
@@ -422,21 +420,6 @@ func (r FileRule) decode(content []byte) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	return jsonObject(body)
-}
-
-// TOMLFault is where err, a person's file refused as TOML, says the fault is:
-// ` (line 3, at the key "model")`, empty where it does not say. NEVER THE
-// PARSER'S OWN WORDS, which quote what it tripped on: a credential whose
-// quotes were forgotten.
-func TOMLFault(err error) string {
-	var at toml.ParseError
-	if !errors.As(err, &at) {
-		return ""
-	}
-	if at.LastKey == "" {
-		return fmt.Sprintf(" (line %d)", at.Position.Line)
-	}
-	return fmt.Sprintf(" (line %d, at the key %q)", at.Position.Line, at.LastKey)
 }
 
 // encode writes doc in the file's format and in like's layout, like being the
@@ -452,11 +435,10 @@ func (r FileRule) encode(doc map[string]any, like []byte) ([]byte, error) {
 			return nil, err
 		}
 	case r.toml():
-		var buf bytes.Buffer
-		if err := toml.NewEncoder(&buf).Encode(doc); err != nil {
+		var err error
+		if out, err = tomltext.Encode(doc); err != nil {
 			return nil, fmt.Errorf("writing %s: %w", r.Name, err)
 		}
-		out = buf.Bytes()
 	default:
 		var header []byte
 		if r.CommentLines {

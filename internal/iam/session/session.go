@@ -51,16 +51,15 @@
 // would be signed in on whichever node its request happened to reach. So [New]
 // REFUSES a keyring that cannot sign for the fleet, by name, rather than
 // minting cookies nobody else can read — as [runtoken.New] does for a per-run
-// token, which once took a per-process key and no longer does. Tier A refuses
-// a file without a usable keyring and the engine refuses to start without one,
-// so what reaches here unusable is a caller's mistake rather than a posture.
+// token, which once took a per-process key and no longer does. The engine
+// doesn't start without the fleet's keys, so what reaches here unusable is a
+// caller's mistake rather than a posture.
 //
 // What it does share with [runtoken] is the KEY TAG: a bearer names the key
 // that signed it, a verifier looks that tag up, and a tag it does not hold is
-// refused rather than retried against the active key. That is what makes a
-// keyring rotation zero-downtime — add a key, restart, flip active, restart,
-// drop the old one once the absolute session lifetime has passed — and
-// dropping a key early is what ends live sessions.
+// refused rather than retried against the active key. That is what lets the
+// fleet take a new key into use while people are signed in: what an older one
+// signed goes on for as long as the fleet has that one.
 package session
 
 import (
@@ -332,20 +331,17 @@ func deletions(externalURL string) []*http.Cookie {
 	return out
 }
 
-// ErrNoKeyring reports a deployment whose Tier A keyring cannot sign for the
-// fleet.
+// ErrNoKeyring reports a ring that cannot sign for the fleet.
 //
-// ITS OWN SENTINEL because the caller's move is specific and nothing else
-// produces it: an operator has to set `secrets.keys`, and until they do the
-// honest thing is to refuse rather than to mint cookies each node rejects on
-// the next request that lands somewhere else. A validated Tier A never
-// produces it, so a caller treats it as the fault it is.
+// ITS OWN SENTINEL: the honest thing is to refuse rather than to mint cookies
+// each node rejects on the next request that lands somewhere else. The fleet's
+// keys always have an active one, so a caller treats it as the fault it is.
 var ErrNoKeyring = errors.New("session: no fleet keyring")
 
 // Options configure [New].
 type Options struct {
-	// Material is the fleet's Tier A keyring. One that cannot sign for the
-	// fleet is REFUSED — see the package doc.
+	// Material is the fleet's keys. A ring that cannot sign for the fleet is
+	// REFUSED — see the package doc.
 	Material runtoken.Source
 
 	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
@@ -378,9 +374,7 @@ type Signer struct {
 func New(opts Options) (*Signer, error) {
 	keys, err := keyring.Derive(opts.Material, func(ring runtoken.Material) (runtoken.DomainKeys, error) {
 		if !ring.Usable() {
-			return runtoken.DomainKeys{}, fmt.Errorf("%w: `secrets.keys` has no usable key for "+
-				"session cookies. Add one and set "+
-				"`secrets.active_key_id` to it: %w",
+			return runtoken.DomainKeys{}, fmt.Errorf("%w: no usable key for session cookies: %w",
 				ErrNoKeyring, errNoActiveKey(ring))
 		}
 		return runtoken.KeysIn(SigningDomain, ring), nil
@@ -403,9 +397,8 @@ func New(opts Options) (*Signer, error) {
 	return s, nil
 }
 
-// errNoActiveKey says which half of the keyring is missing, because the two
-// need different edits: an empty keyring is a missing `secrets.keys` block,
-// and an active id naming nothing is a typo in one line of one that exists.
+// errNoActiveKey says which half of the ring is missing: every key, or the one
+// that its active id names.
 func errNoActiveKey(m runtoken.Material) error {
 	if len(m.Keys) == 0 {
 		return errors.New("the keyring is empty")
@@ -414,6 +407,6 @@ func errNoActiveKey(m runtoken.Material) error {
 	for _, key := range m.Keys {
 		held = append(held, key.ID)
 	}
-	return fmt.Errorf("`secrets.active_key_id` names %q and the keyring holds %s",
+	return fmt.Errorf("the active key is %q and the ring holds %s",
 		m.ActiveID, words.And(held))
 }
