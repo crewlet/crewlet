@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The lines a launch puts around its run's instructions in a text setting that may hold the person's
@@ -26,19 +27,25 @@ func Instructions(text string) string {
 
 // bridged is the address of a run's tool bridge, by its route and its token's beginning
 // (mcpbridge.PathPrefix, and runtoken's version), whichever node serves it.
-var bridged = regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.`)
+var bridged = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.`)
+})
 
 // ownPath is a path in the directory a box keeps the engine's own files in (sandbox.WorkDirName), at the
 // start of a text or of one of a command line's words.
-var ownPath = regexp.MustCompile(`(?:^|[\s'"=])/(?:[^\s'"]*/)?\.crewlet/`)
+var ownPath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s'"=])/(?:[^\s'"]*/)?\.crewlet/`)
+})
 
 // serverFile is a run's own file for one of its MCP servers (the executor's Paths.MCPServers), whichever box's.
-var serverFile = regexp.MustCompile(`^/(?:.*/)?\.crewlet/mcp-servers/mcp-[^/]+$`)
+var serverFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^/(?:.*/)?\.crewlet/mcp-servers/mcp-[^/]+$`)
+})
 
 // formed reports whether v, a server, has the address of a run's tool bridge, whatever its name, or is started from a run's own file.
 func formed(v any) bool {
 	for at, text := range texts(v) {
-		if field, _, _ := strings.Cut(at, "\x00"); bridged.MatchString(text) || field == "args" && serverFile.MatchString(text) {
+		if field, _, _ := strings.Cut(at, "\x00"); bridged().MatchString(text) || field == "args" && serverFile().MatchString(text) {
 			return true
 		}
 	}
@@ -47,7 +54,7 @@ func formed(v any) bool {
 
 // engines reports whether v, an entry of a list, names a file of the engine's.
 func engines(v any) bool {
-	return slices.ContainsFunc(slices.Collect(maps.Values(texts(v))), ownPath.MatchString)
+	return slices.ContainsFunc(slices.Collect(maps.Values(texts(v))), ownPath().MatchString)
 }
 
 // unmarked is text without the instructions between the two lines, the empty line before them with
