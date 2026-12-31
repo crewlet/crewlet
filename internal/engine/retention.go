@@ -320,6 +320,9 @@ type retention struct {
 	// retention) is never woken.
 	wake chan struct{}
 
+	// woke is when [retention.wakeOverDamage] last did, zero before. The heartbeat's alone.
+	woke time.Time
+
 	stop context.CancelFunc
 	done sync.WaitGroup
 }
@@ -782,7 +785,6 @@ func (r *retention) evaluate(ctx context.Context) {
 func (r *retention) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(statelog.AlarmInterval)
 	defer ticker.Stop()
-	var woke time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -790,22 +792,21 @@ func (r *retention) heartbeat(ctx context.Context) {
 		case <-ticker.C:
 		}
 		r.beat(ctx)
-		woke = r.wakeOverDamage(woke)
+		r.wakeOverDamage()
 	}
 }
 
-// wakeOverDamage wakes the trim where the latest beat found a damaged row, and answers when it last did, woke being the
-// time before. The trim writes the row anew, its log refuses until then, and the next tick can be a quarter hour off. AT
+// wakeOverDamage wakes the trim where the latest beat found a damaged row. The trim writes the row anew, its log refuses until then, and the next tick can be a quarter hour off. AT
 // MOST ONCE IN [statelog.FloorCacheStale]: a tick that couldn't write the row may not write it now either.
-func (r *retention) wakeOverDamage(woke time.Time) time.Time {
-	if !r.floors.damaged() || !woke.IsZero() && time.Since(woke) < statelog.FloorCacheStale {
-		return woke
+func (r *retention) wakeOverDamage() {
+	if !r.floors.damaged() || !r.woke.IsZero() && time.Since(r.woke) < statelog.FloorCacheStale {
+		return
 	}
 	select {
 	case r.wake <- struct{}{}:
 	default: // a tick is due already
 	}
-	return time.Now()
+	r.woke = time.Now()
 }
 
 // beat is one alarm evaluation: the trim floor observed, and the table

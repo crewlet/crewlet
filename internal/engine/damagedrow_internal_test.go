@@ -546,11 +546,10 @@ func TestADamagedRowWakesTheTrimOnceAMinuteAndSaysWhatMendsIt(t *testing.T) {
 		name := worklet.Domain{}.Name()
 		source := &scriptedFloors{err: fmt.Errorf("%w: bytes", coord.ErrFloorUnreadable)}
 		r := &retention{floors: newFloorWatch(source.read), wake: make(chan struct{}, 1)}
-		var woke time.Time
 		beats := func(n int) (wakes int) {
 			for range n {
 				r.floors.observe(t.Context(), time.Now(), []floorSubject{{domain: worklet.Domain{}, generation: 1}})
-				woke = r.wakeOverDamage(woke)
+				r.wakeOverDamage()
 				select {
 				case <-r.wake:
 					wakes++
