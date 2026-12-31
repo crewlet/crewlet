@@ -1,6 +1,7 @@
 package executordomain_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"slices"
@@ -892,12 +893,22 @@ func TestAHeldRemovalIsMadeByTheNextSave(t *testing.T) {
 }
 
 // A SAVE THAT CHANGES NOTHING ANSWERS WHAT STANDS NOW, its job's own last save among it,
-// though the node it is planned on has not applied that one yet: by older rows a removal
-// would meet the text its job has merged since, and its agent be asked to merge it again.
+// though the node it is planned on has not applied that one yet, or had, and a snapshot has
+// taken those rows' place: by older rows a removal would meet the text its job has merged
+// since, and its agent be asked to merge it again.
 //
-// Mutation, red: answer it from the rows it was planned on.
+// Mutations, red: answer it from the rows it was planned on; or by the last file's place.
 func TestASaveAnsweredByANodeBehindIsNoOlderThanItsJobsLast(t *testing.T) {
 	t.Parallel()
+	for name, replaced := range map[string]bool{"behind": false, "on a snapshot put in place": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			saveAnsweredBehind(t, replaced)
+		})
+	}
+}
+
+func saveAnsweredBehind(t *testing.T, replaced bool) {
 	const path = "memory/a.md"
 	log := openExecutorLog(t)
 	ahead, behind := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
@@ -917,6 +928,17 @@ func TestASaveAnsweredByANodeBehindIsNoOlderThanItsJobsLast(t *testing.T) {
 	merged := save(some("ours and theirs"))
 	merged.Job.Handed = map[string]executordomain.HandedText{path: {Digest: executorkeep.FileDigest("theirs"), Merged: true}}
 	applyTurn(t, w, merged)
+	if replaced {
+		behind.waiter.last = func() statelog.Position {
+			if err := behind.node.CloseReplicated(); err != nil {
+				t.Error(err)
+			}
+			if _, err := behind.node.OpenReplicated(context.WithoutCancel(t.Context()), 1); err != nil {
+				t.Error(err)
+			}
+			return ahead.waiter.Reached()
+		}
+	}
 	res := applyTurn(t, late, save(nil))
 	if f, there := fileIn(harnessSet(t, behind), path); there || len(res.Standing) != 0 {
 		t.Errorf("the set holds %q (%t) and the save answered %+v; want the job's own note gone", f.Content, there, res.Standing)
