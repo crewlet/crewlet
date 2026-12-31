@@ -58,6 +58,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a look for dead runs' plugins":    museLeasedPlugin(p).look(museUnplug(p)),
 		"a run's end with its extension":   copilotLeasedExtension(p).release(),
 		"a run's end with the copies":      releaseCopies("/home/user/s", "/home/user/r", "box"),
+		"a new Codex thread's wait":        codexJoinLoop(p),
 		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
 	point, err := copilotPointScript(t.Context(), p, sandbox.PointAsk{Model: "m"}, copilotPointWait)
 	if err != nil {
@@ -110,7 +111,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
 	read := map[string]bool{"antigravityover.go": true, "boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
-		"chattrim.go": true, "claudeauto.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
+		"chattrim.go": true, "claudeauto.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexhooks.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "hermeswait.go": true, "homehold.go": true, "homesettle.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
