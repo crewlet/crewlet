@@ -151,7 +151,7 @@ func TestANodeBackAfterItsEvictionHoldsEveryUsageDay(t *testing.T) {
 	waitUntil(t, 90*time.Second, "B to adopt a snapshot and follow the log", func() bool {
 		sb.publishPositions(t.Context())
 		_, last, err := onB.log.Bounds(t.Context())
-		return err == nil && sb.estateOpen() && onB.runner.Committed().Seq >= last
+		return err == nil && sb.estateOpen() && onB.runner.Committed().Seq >= last && joinIsOver(sb)
 	})
 	if got := usageDays(t, b, "node-a"); got != 9 {
 		t.Errorf("B holds %d of A's 9 days", got)

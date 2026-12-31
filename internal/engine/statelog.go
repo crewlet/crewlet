@@ -671,6 +671,7 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 // else can read the file it names one the migrations just made ([statelog.NameEstate]) and
 // has each of logs, whose loops are stopped, stand where the file does
 // ([statelog.TakePlaces]): it may be a snapshot's, with rows older than a log had reached.
+// THE PLACES LAST: nothing after them fails, so no log stands in a file that isn't opened.
 func openEstate(ctx context.Context, db *store.DB, logs []*runningLog) error {
 	_, err := db.OpenReplicated(ctx, estateLogs(), func(ctx context.Context, opened *store.DB) error {
 		if err := statelog.NameEstate(ctx, opened, time.Now()); err != nil {

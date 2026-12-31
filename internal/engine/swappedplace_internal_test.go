@@ -245,6 +245,10 @@ func TestAFileWithoutAReadablePlaceStaysClosed(t *testing.T) {
 	}
 	set(n.older, `'g' || generation`)
 	n.putsBack(t)
+	stood := map[string]statelog.Position{}
+	for _, running := range n.s.running() {
+		stood[running.spec.Name] = running.runner.Reached()
+	}
 	if err := n.s.restoreEstate(n.s.run); !errors.Is(err, statelog.ErrEstateNotRestored) ||
 		!strings.Contains(err.Error(), pages.spec.Name) || n.s.estateOpen() {
 		t.Fatalf("= %v with the file open: %v, want %v naming %s and it closed", err, n.s.estateOpen(),
@@ -252,6 +256,11 @@ func TestAFileWithoutAReadablePlaceStaysClosed(t *testing.T) {
 	}
 	if err := n.read(t); err == nil {
 		t.Fatal("a read was answered with no file open")
+	}
+	for _, running := range n.s.running() {
+		if at := running.runner.Reached(); at != stood[running.spec.Name] {
+			t.Errorf("%s went from %s to %s in a file that isn't open", running.spec.Name, stood[running.spec.Name], at)
+		}
 	}
 	set(back.Store.ReplicatedFile(), `CAST(substr(generation, 2) AS INTEGER)`)
 	if err := n.s.restoreEstate(n.s.run); err != nil {
