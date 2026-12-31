@@ -2644,7 +2644,8 @@ const (
 	joinDonorUnready joinOutcome = "donor_unready"
 
 	// joinUnfit: this node is behind, and the artefact it was offered did not
-	// survive the transfer or its inspection, or its donor knows that a log left it.
+	// survive the transfer or its inspection. Or no peer re-anchored past it and one
+	// holds a snapshot that a log left: no fleet without one ([statelog.NoOffer.Left]).
 	joinUnfit joinOutcome = "unfit"
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
@@ -2687,6 +2688,10 @@ func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 		return joinUnfit
 	case len(none.NotHeld) > 0:
 		return joinKeptOut
+	case none.Left && len(n.passed) == 0:
+		// NOT A FLEET WITHOUT A SNAPSHOT, by which the usage log goes on without what it lost.
+		// Past a reanchor nothing was offered, so no fault of this node's kept it out.
+		return joinUnfit
 	}
 	return joinNoDonor
 }

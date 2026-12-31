@@ -77,7 +77,8 @@ func TestThePositionsAreFoundAndNeverMade(t *testing.T) {
 		}
 	}
 
-	key := coord.FleetKey{ID: "0a1b2c3d4e5f", Rank: 1, MadeAt: time.Now().UTC(), By: "node-a", Sealed: []string{"sealed"}}
+	at := fleettime.New(nil, nil).Started()
+	key := coord.FleetKey{ID: "0a1b2c3d4e5f", Rank: 1, MadeAt: at, By: "node-a", Sealed: []string{"sealed"}}
 	made, ok, err := fleet.CreateFleetKey(ctx, key)
 	if err != nil || !ok {
 		t.Fatalf("CreateFleetKey by an engine = (%v, %v)", ok, err)
@@ -102,7 +103,7 @@ func TestThePositionsAreFoundAndNeverMade(t *testing.T) {
 	if u := <-updates; u.Key == nil || len(u.Key.Sealed) != 2 {
 		t.Errorf("beside no engine the watch goes on with %+v, want the key sealed again", u)
 	}
-	key.Use, key.UsedSince = 1, time.Now().UTC()
+	key.Use, key.UsedSince, key.Store = 1, at, "5107e5107e51"
 	if _, ok, err := alone.CreateFleetKey(ctx, key); err != nil || !ok {
 		t.Fatalf("CreateFleetKey beside no engine = (%v, %v)", ok, err)
 	}
