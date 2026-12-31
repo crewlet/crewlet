@@ -40,26 +40,30 @@ func TestAMemberKeepsTheLettersOfAMailboxItHasNotHeardOf(t *testing.T) {
 			return err == nil
 		})
 		for range letters {
-			letter := &events.Event{ID: uuid.New(), Type: "mail"} // Sent again under its id, it is one letter.
+			letter := &events.Event{ID: uuid.New(), Type: "mail"}
 			eventually(t, time.Minute, "the two that are there to take a letter", func() bool {
 				return sender.Publish(ctx, topics.AgentInbox(seat), letter) == nil
 			})
 		}
 	}
 	c.Heal(t, away)
+	// AS MANY AS THE LARGEST COPY HOLDS, at least all: a letter whose answer was lost is sent again and
+	// lies in its mailbox twice.
 	eventually(t, 2*time.Minute, "every member to hold every letter", func() bool {
 		stores, err := c.Servers[near].Stores(ctx)
 		if err != nil || len(stores) != len(c.Servers) {
 			return false
 		}
-		var size uint64
+		var last, size uint64
 		for _, member := range stores {
-			held, has := member.Copies[stream]
-			if !has || held.Last != mailboxes*letters || held.Bytes == 0 || size != 0 && held.Bytes != size {
+			held := member.Copies[stream]
+			last, size = max(last, held.Last), max(size, held.Bytes)
+		}
+		for _, member := range stores {
+			if held := member.Copies[stream]; held.Last != last || held.Bytes != size {
 				return false
 			}
-			size = held.Bytes
 		}
-		return true
+		return last >= mailboxes*letters && size > 0
 	})
 }
