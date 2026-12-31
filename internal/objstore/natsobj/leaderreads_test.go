@@ -110,29 +110,38 @@ func TestAStatWhoseLeaderReadAMemberDropsIsAskedAgain(t *testing.T) {
 // would name those, and a put over it be refused for good.
 //
 // Mutations: read the metadata from whoever takes itself for the leader; go by the word it gave
-// before the put was refused.
+// before the put was refused; or before a put of this node's own was stored.
 func TestANamesObjectIsReadPastAReplacedLeader(t *testing.T) {
 	t.Parallel()
-	for what, does := range map[string]func(t *testing.T, b *natsobj.Backend, name string){
-		"stat": func(t *testing.T, b *natsobj.Backend, name string) {
-			if info, err := b.Stat(deadline(t), name); err != nil || info.Size != int64(len("put over it")) {
-				t.Errorf("stat = %+v, %v; want the %d bytes put last", info, err, len("put over it"))
+	stats := func(size int) func(t *testing.T, b *natsobj.Backend, name string) {
+		return func(t *testing.T, b *natsobj.Backend, name string) {
+			if info, err := b.Stat(deadline(t), name); err != nil || info.Size != int64(size) {
+				t.Errorf("stat = %+v, %v; want the %d bytes put last", info, err, size)
 			}
-		},
-		"put": func(t *testing.T, b *natsobj.Backend, name string) {
-			if err := b.Put(deadline(t), name, strings.NewReader("put last"), objstore.PutMeta{}); err != nil {
-				t.Fatalf("a put over the last one: %v", err)
-			}
-			readBack(t, b, name, []byte("put last"))
-		},
+		}
+	}
+	put := func(t *testing.T, b *natsobj.Backend, name string) {
+		if err := b.Put(deadline(t), name, strings.NewReader("put last"), objstore.PutMeta{}); err != nil {
+			t.Fatalf("a put over the last one: %v", err)
+		}
+		readBack(t, b, name, []byte("put last"))
+	}
+	for what, tc := range map[string]struct {
+		before, after bool // whether the node has the leader's word from before that put, and from after it
+		// own is whether the put is the node's own, and of nothing: pieces would have moved the stream's
+		// end past the older metadata before the name was read.
+		own  bool
+		does func(t *testing.T, b *natsobj.Backend, name string)
+	}{
+		"stat":                          {does: stats(len("put over it"))},
+		"stat after a put of its own":   {before: true, own: true, does: stats(0)},
+		"put":                           {after: true, does: put},
+		"put over one it has not heard": {before: true, does: put},
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			srv, b, name := accountBucket(t)
 			old := jsapitest.CopyOf(t, srv, natsobj.Stream)
-			if err := b.Put(deadline(t), name, strings.NewReader("put over it"), objstore.PutMeta{}); err != nil {
-				t.Fatal(err)
-			}
 			nc, err := nats.Connect("", nats.InProcessServer(srv))
 			if err != nil {
 				t.Fatal(err)
@@ -143,13 +152,25 @@ func TestANamesObjectIsReadPastAReplacedLeader(t *testing.T) {
 				t.Fatal(err)
 			}
 			node := openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
-			if what == "put" {
-				if _, err := node.Stat(deadline(t), name); err != nil { // which gives it the leader's word
+			hears := func(does bool) {
+				if !does {
+					return
+				}
+				if _, err := node.Stat(deadline(t), name); err != nil {
 					t.Fatal(err)
 				}
 			}
+			by, over := b, "put over it"
+			if tc.own {
+				by, over = node, ""
+			}
+			hears(tc.before)
+			if err := by.Put(deadline(t), name, strings.NewReader(over), objstore.PutMeta{}); err != nil {
+				t.Fatal(err)
+			}
+			hears(tc.after)
 			old.Leads(t)
-			does(t, node, name)
+			tc.does(t, node, name)
 		})
 	}
 }

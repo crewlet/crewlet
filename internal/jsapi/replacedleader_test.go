@@ -79,16 +79,22 @@ func TestTheNewestByItsPlaceIsReadOffACopyThatReachesTheEnd(t *testing.T) {
 	t.Parallel()
 	how := jsapi.Pass{HeadersOnly: true, Term: time.Minute, Quiet: time.Minute}
 	past := states(func(info *server.StreamInfo) { info.State.LastSeq = 1000 })
-	for name, info := range map[string]answer{"at once": truly, "after a copy that was short": inTurn(truly, past)} {
+	for name, tc := range map[string]struct {
+		info  answer
+		infos int
+	}{"at once": {truly, 1}, "after a copy that was short": {inTurn(truly, past), 2}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := provenBy(t, info, theOld, truly, truly)
+			p := provenBy(t, tc.info, theOld, truly, truly)
 			got, err := p.leader.NewestOn(t.Context(), "log.a", how)
 			if err != nil || got.Sequence != 2 || len(got.Data) > 0 {
 				t.Errorf("log.a's newest = %d with %q, %v; want 2, and none of its data", got.Sequence, got.Data, err)
 			}
 			if n := p.get.Count(); n != 0 {
 				t.Errorf("%d messages were read whole, want none", n)
+			}
+			if n := p.info.Count(); n != tc.infos {
+				t.Errorf("the leader was asked %d times where the stream ends, want %d", n, tc.infos)
 			}
 		})
 	}

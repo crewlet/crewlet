@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,8 +158,11 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 	if log.runner.LostRead() != nil {
 		t.Fatalf("premise: %s asks %+v with nobody who could say what the log holds", log.spec.Name, log.runner.LostRead())
 	}
+	s.recovering.Lock() // As while a recovery may replace the rows, so that no beat judges what the node had read.
+	judges := sync.OnceFunc(s.recovering.Unlock)
+	defer judges()
 	func() {
-		s.publishing.Lock() // Between two beats: the next one judges the rows.
+		s.publishing.Lock() // Between two beats: the next one holds the rows against the log.
 		defer s.publishing.Unlock()
 		unled.Release()
 		_, ends, err := log.log.Bounds(t.Context())
@@ -174,6 +178,11 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 			t.Errorf("the log ended at %d before that write and ends at %d (%v), want nothing of it stored", ends, now, err)
 		}
 	}()
+	s.publishPositions(t.Context())
+	if err := readOfLog(t, log); err == nil || !log.unverified.Load() {
+		t.Errorf("a read of %s after a beat that couldn't judge what the node had read ends with %v, want it refused", stream, err)
+	}
+	judges()
 	waitUntil(t, 60*time.Second, "the node to ask about what it had read", func() bool {
 		if err := readOfLog(t, log); err == nil {
 			t.Fatalf("a read of %s was served before that", stream)
