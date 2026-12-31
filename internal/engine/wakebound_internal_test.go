@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -41,15 +40,6 @@ func wakeSays(t *testing.T, ev *events.Event) (string, []byte) {
 		t.Fatalf("encode the wake: %v", err)
 	}
 	return *n.SalientBody, wire
-}
-
-// uncut is ev as it would carry text whole.
-func uncut(t *testing.T, ev *events.Event, text string) *events.Event {
-	t.Helper()
-	n, _ := events.DataAs[*types.ExternalNotification](ev)
-	whole, b := *n, provenance.Boundary(n.FenceBoundary)
-	whole.Body, whole.SalientBody = provenance.Label{}.Fence(b, text), &text
-	return events.New(whole, events.NewTrace())
 }
 
 // wholeTurn runs the turn that wake starts to its end, in a box of cell whose job ends at
@@ -93,13 +83,13 @@ func wholeTurn(t *testing.T, wake *events.Event, cell config.Placement) (int, bo
 	return len(row.ExecuteState), true
 }
 
-// carriedWhole is a text of sign that a wake carries whole, and one at most a KiB
-// longer that it does not, both as JSON writes them, where sign takes takes bytes.
+// carriedWhole is the longest text of sign that a wake carries whole, and the next longer
+// one, which it does not. JSON writes sign in takes bytes.
 func carriedWhole(t *testing.T, sign string, takes int) (short, over string) {
 	t.Helper()
 	long := strings.Repeat(sign, 1<<20/takes)
 	short, over = "", long
-	for len(over)-len(short) > 1<<10/takes {
+	for len(over)-len(short) > 1 {
 		n := (len(short) + len(over)) / 2
 		if text, _ := wakeSays(t, wakeSaying(t, long[:n])); text == long[:n] {
 			short = long[:n]
@@ -110,72 +100,38 @@ func carriedWhole(t *testing.T, sign string, takes int) (short, over string) {
 	return short, over
 }
 
-// A TURN HOLDS EVERY TEXT ITS WAKE CARRIES, and every text it could hold is carried
-// whole. Its state takes the text three times in the share it has of its run's record, and
-// what the turn was asked once more, cut ([types.MaxTurnAsked]). So a text that no turn
-// could hold is cut, and to a size that leaves half a MiB for the rest of the turn's
-// context; and the longest one carried whole all but fills the share by itself, in
-// whatever box the turn's job runs.
+// A TURN HOLDS EVERY TEXT ITS WAKE CARRIES, in whatever box its job runs. Its state takes
+// the text three times in the share it has of its run's record, and what the turn was asked
+// once more, cut ([types.MaxTurnAsked]). The longest text carried whole leaves half a MiB
+// of that share for the rest of the turn, and so does the next longer one, which is cut: a
+// few KiB either way are the turn's own fields.
 //
-// Mutations: cut nothing, or cut to the bound, and the turn of the cut text is refused or
-// has no room; raise notify's bound, leave out what was asked, or keep the text once more on
-// the state, and the turn of a text carried whole is refused; lower the bound, or keep the
-// text once less, and a turn that is full has room to spare.
+// Mutations: cut nothing, and the turn of the cut text is refused or has less; raise
+// notify's bound, leave out what was asked, or keep the text once more on the state, and
+// both are or have; lower the bound, cut more than is over, or keep the text once less, and
+// one has more.
 func TestATurnHoldsEveryTextItsWakeCarries(t *testing.T) {
 	t.Parallel()
-	if notify.MaxWakeText != sandbox.ExecuteStateBytes {
-		t.Errorf("a wake's text may weigh %d in the turn it starts, whose state has %d", notify.MaxWakeText,
-			sandbox.ExecuteStateBytes)
-	}
 	for sign, takes := range map[string]int{"a": 1, "<": 6} {
 		t.Run(sign, func(t *testing.T) {
 			t.Parallel()
 			short, over := carriedWhole(t, sign, takes)
-			// 4 KiB less, for what else there is on the state of a turn that has no more.
-			longest, cut := wakeSaying(t, short[:len(short)-4<<10/takes]), wakeSaying(t, over)
-			for _, cell := range config.Placements {
-				full, held := wholeTurn(t, longest, cell)
-				if room := sandbox.ExecuteStateBytes - full; !held || room > 16<<10 {
-					t.Errorf("%s: the turn of the longest text carried whole parked %v with %d bytes to spare", cell,
-						held, room)
+			longest, cut := wakeSaying(t, short), wakeSaying(t, over)
+			for name, wake := range map[string]*events.Event{"the longest text carried whole": longest,
+				"the next longer one": cut} {
+				for _, cell := range config.Placements {
+					state, held := wholeTurn(t, wake, cell)
+					if room := sandbox.ExecuteStateBytes - state; !held || room < 508<<10 || room > 516<<10 {
+						t.Errorf("%s: the turn of %s parked %v with %d bytes to spare, want 512 KiB", cell, name,
+							held, room)
+					}
+					t.Logf("%s: the state takes %d bytes with %s", cell, state, name)
 				}
-				state, held := wholeTurn(t, cut, cell)
-				if room := sandbox.ExecuteStateBytes - state; !held || room < 1<<19-8<<10 {
-					t.Errorf("%s: the turn of a cut text parked %v with %d bytes to spare, want half a MiB", cell,
-						held, room)
+				if _, letter := wakeSays(t, wake); len(letter) >= notify.MaxWakeText {
+					t.Errorf("the letter of %s takes %d bytes, want under %d", name, len(letter), notify.MaxWakeText)
 				}
-				t.Logf("%s: the state takes %d bytes with the longest text carried whole, and %d with a cut one", cell,
-					full, state)
 			}
-			_, whole := wakeSays(t, wakeSaying(t, short))
-			_, less := wakeSays(t, cut)
-			if len(whole) >= notify.MaxWakeText || len(less) >= len(whole) {
-				t.Errorf("the letters take %d bytes whole and %d cut, want both under %d", len(whole), len(less),
-					notify.MaxWakeText)
-			}
-			t.Logf("whole up to %d characters, its letter %d bytes; cut, %d", len(short), len(whole), len(less))
-		})
-	}
-}
-
-// NO TURN EVER GOT TO ITS END ON A TEXT THAT IS CUT, in whatever box its job runs and
-// however soon that ends: every turn parks behind its job before anything collects it, so
-// the bound takes from no turn what it had. The same text, cut, is worked to the end.
-//
-// Mutation: lower notify's bound, and a turn gets to its end on a text that is cut.
-func TestNoTurnGotToItsEndOnATextThatIsCut(t *testing.T) {
-	t.Parallel()
-	_, over := carriedWhole(t, "a", 1)
-	cut := wakeSaying(t, over)
-	for _, cell := range config.Placements {
-		t.Run(string(cell), func(t *testing.T) {
-			t.Parallel()
-			if state, ended := wholeTurn(t, uncut(t, cut, over), cell); ended {
-				t.Errorf("the turn of all %d characters got to its end with a state of %d bytes", len(over), state)
-			}
-			if _, ended := wholeTurn(t, cut, cell); !ended {
-				t.Errorf("the turn of the text as it is cut did not get to its end")
-			}
+			t.Logf("whole up to %d characters", len(short))
 		})
 	}
 }

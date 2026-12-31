@@ -10,18 +10,15 @@ import (
 )
 
 // MaxWakeText is the most a wake's text may weigh in the turn it starts
-// ([wakeWeight]). TWO MIB, all that a parked turn's state may take on its run's
-// record (sandbox.ExecuteStateBytes, which an engine test holds this to): a turn
-// parks at its first run, so one that can't hold its text ends there with nothing
-// done, and no text within this is ever cut. The letter carries two of the copies
-// that are weighed, so it stays under two MiB as well, a quarter of what the broker
-// takes (queue.MaxPayloadBytes).
-const MaxWakeText = 2 << 20
-
-// cutWakeText is what a text past [MaxWakeText] is cut to weigh. THREE QUARTERS OF
-// IT, 450 to 500 KiB for the text, which leaves the turn's state 512 KiB for the rest of
-// its context: cut to the edge, the turn would end as it does on the whole text.
-const cutWakeText = MaxWakeText / 4 * 3
+// ([wakeWeight]), and one that weighs more is cut to it. THREE QUARTERS OF WHAT A PARKED
+// TURN'S STATE MAY TAKE on its run's record (sandbox.ExecuteStateBytes, which an engine
+// test holds this to). The last 512 KiB are for the rest of that state: what the turn
+// fetched at its start, how the conversation's earlier turns ended, and its own fields.
+// A turn parks at its first run, so one whose state doesn't fit ends there with nothing
+// done: a text that is cut is answered, and one that is too long by a byte is lost. The
+// letter carries two of the copies that are weighed, so the broker takes it as well
+// (queue.MaxPayloadBytes).
+const MaxWakeText = 3 << 19
 
 // wakeWeight is what a turn's state holds of the wake that started it, as JSON
 // writes it: its prompt once, the text by itself twice, as what the turn is about and
@@ -33,7 +30,7 @@ func wakeWeight(prompt, text string) int {
 }
 
 // boundText is n's text as its wake carries it, and the prompt that render makes of
-// n with it: n's own text where a turn can hold the two ([MaxWakeText]), and else its
+// n with it: n's own text where the two weigh no more than [MaxWakeText], and else its
 // start and its end, with a note between them that says so.
 func boundText(n Inbound, render func(Inbound) string) (text, prompt string) {
 	text, prompt = n.Body, render(n)
@@ -41,17 +38,18 @@ func boundText(n Inbound, render func(Inbound) string) (text, prompt string) {
 		return text, prompt
 	}
 	whole, note := n.Body, cutNote(n)
-	for budget := cutWakeText / 3; ; {
+	for budget := min(MaxWakeText/3, kept.Len(whole)-1); ; {
 		n.Body = middleOut(whole, budget, note)
 		text, prompt = n.Body, render(n)
-		over := wakeWeight(prompt, text) - cutWakeText
+		over := wakeWeight(prompt, text) - MaxWakeText
 		if over <= 0 || budget < 2*kept.Len(note) {
 			return text, prompt
 		}
-		// BY WHAT STANDS AROUND IT in the prompt, and by what its fence made longer
-		// ([provenance.Neutralise]); and by a word more, or the next cut may fall back to
-		// the space this one did, and a wake is rendered once for each byte of that word.
-		budget -= over/3 + longestWord
+		// SHORTER THAN THIS CUT CAME TO, by what stands around it in the prompt and what
+		// its fence made longer ([provenance.Neutralise]). Not than it was allowed: the
+		// next may fall back to the space this one did, and a wake be rendered once for
+		// each byte of that word.
+		budget = min(budget, kept.Len(text)) - over/3 - 1
 	}
 }
 

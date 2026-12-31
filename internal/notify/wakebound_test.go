@@ -25,10 +25,6 @@ import (
 // cutHere is how the note that stands for what was left out begins.
 const cutHere = "(The engine left out the middle of this text here."
 
-// cutWeight is what a cut text may weigh in its turn, whose state then has half a MiB
-// for all else.
-const cutWeight = notify.MaxWakeText - 1<<19
-
 // saysItsBody is an app whose delivery is the text itself.
 type saysItsBody struct{}
 
@@ -155,12 +151,13 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 
 // A TEXT IS WHOLE UP TO THE BOUND AND CUT ONE BYTE PAST IT, counted as JSON writes it
 // and with what a fence adds. What is cut keeps its start and its end, at whole words
-// where it has words, and leaves the turn the room it was cut for. It keeps nearly all
-// it may, since what is left out for nothing is read by nobody.
+// where it has words, and weighs no more than the bound. It loses only what is over, and
+// a word or two at the cut, since what is left out for nothing is read by nobody.
 //
 // Mutations: count the text's own bytes, or one copy of it, and a text past the bound is
-// whole; cut to the bound, and the turn has no room left; cut once and not again, and
-// what a fence makes longer is past it; cut at a byte, and a sign is broken in two.
+// whole; cut to three quarters of the bound, and much is left out for nothing; cut once and
+// not again, and what a fence makes longer is past it; cut at a byte, and a sign is broken
+// in two.
 func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	for name, part := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -188,11 +185,8 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 				}
 			}
 			weight := turnHolds(t, prompt, text)
-			if weight > cutWeight {
-				t.Errorf("the cut text weighs %d, want at most %d", weight, cutWeight)
-			}
-			if least := cutWeight / 10 * 9; weight < least {
-				t.Errorf("the cut text weighs %d, want at least %d", weight, least)
+			if least := notify.MaxWakeText - 4<<10; weight < least || weight > notify.MaxWakeText {
+				t.Errorf("the cut text weighs %d, want %d to %d", weight, least, notify.MaxWakeText)
 			}
 			if len(start) == 0 || len(end) < 2*len(start) {
 				t.Errorf("%d bytes of the start and %d of the end are kept, want most from the end", len(start), len(end))
@@ -246,7 +240,7 @@ func TestALineAsLongAsTheTextIsCutInside(t *testing.T) {
 	n := notify.Inbound{Source: "tracker",
 		Body: "What is wrong here?\n" + strings.Repeat(`{"id":1},`, 1<<17) + "\nThanks!"}
 	text, _ := notify.BoundText(n, func(n notify.Inbound) string { return n.Body })
-	if got, least := kept.Len(text), cutWeight/3/10*9; got < least {
+	if got, least := kept.Len(text), notify.MaxWakeText/3/10*9; got < least {
 		t.Errorf("%d bytes of the text are kept, want at least %d", got, least)
 	}
 	if !strings.HasPrefix(text, "What is wrong here?\n{") || !strings.HasSuffix(text, "},\nThanks!") {
