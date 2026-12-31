@@ -342,6 +342,15 @@ half it read, and each key is handed over once, at the newest revision the
 listing read. What a listing may do is **lag** — a key claimed or deleted while
 it ran can be seen late, which is a placement that converges one tick later.
 
+**A broker put back from an older copy of its store** holds other records than a
+node has heard of. Every watch reads through a consumer that the stream's leader
+keeps in memory, so it is gone once the broker has restarted or the bucket was
+put back. The node sees that within some ten seconds, begins another one from
+where it was, and compares the keys' headers with what it had heard. Where the
+bucket still holds all of that, as after any other restart, the watch goes on and
+no record is read again. Where it doesn't, the watch begins again with a whole
+listing, so the node holds what the store does, whatever was written since.
+
 The certification costs one index read — one API request for each hundred
 thousand keys of the class — and one leader read for each key the pass lost.
 The lost keys are zero

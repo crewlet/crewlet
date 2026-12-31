@@ -78,6 +78,8 @@ type Delivery struct {
 	Header   nats.Header
 	Data     []byte
 	Time     time.Time
+	// Pending is how many newer messages its consumer had to deliver then.
+	Pending uint64
 	// Garbled is headers that do not decode ([ErrHeaders]): the client hands the message on
 	// without a word of them.
 	Garbled bool
@@ -194,9 +196,24 @@ func word(ctx context.Context, quiet time.Duration, next func(context.Context) (
 	if err == nil || bounded.Err() != nil {
 		return msg, err
 	}
+	msg, err = unlessSpoken(bounded, next, ask)
+	if err != nil && !errors.Is(err, errSilent) && ctx.Err() == nil && bounded.Err() != nil {
+		return nil, fmt.Errorf("nothing arrived for %v: %w: %w", quiet, errNoWord, err)
+	}
+	return msg, err
+}
+
+// errSilent is a consumer of which nothing arrived although nothing is on its way ([unlessSpoken]).
+var errSilent = fmt.Errorf("nothing arrived in the %v after the leader's word that nothing is on its way", jsprovision.ReadTerm)
+
+// unlessSpoken is the next word of a consumer, waited for until a [jsprovision.ReadTerm] after ask had
+// the leader say one that comes behind all it sent before: [errSilent] then.
+func unlessSpoken(ctx context.Context, next func(context.Context) (*nats.Msg, error),
+	ask func(context.Context) error) (*nats.Msg, error) {
+
 	var asking sync.WaitGroup
 	defer asking.Wait()
-	waiting, heard := context.WithCancel(bounded)
+	waiting, heard := context.WithCancel(ctx)
 	defer heard()
 	asking.Go(func() {
 		if ask(waiting) != nil {
@@ -208,15 +225,11 @@ func word(ctx context.Context, quiet time.Duration, next func(context.Context) (
 			heard()
 		}
 	})
-	msg, err = next(waiting)
-	switch {
-	case err == nil, ctx.Err() != nil, waiting.Err() == nil:
+	msg, err := next(waiting)
+	if err == nil || ctx.Err() != nil || waiting.Err() == nil {
 		return msg, err
-	case bounded.Err() != nil:
-		return nil, fmt.Errorf("nothing arrived for %v: %w: %w", quiet, errNoWord, err)
 	}
-	// Nobody called it off, so the end of waiting is not said as one.
-	return nil, fmt.Errorf("nothing arrived in the %v after the leader's word that nothing is on its way", jsprovision.ReadTerm)
+	return nil, errSilent // Nobody called it off, so the end of waiting is not said as one.
 }
 
 // spoken returns once a word of the leader has arrived behind all that it had sent, or with why
@@ -227,17 +240,26 @@ func word(ctx context.Context, quiet time.Duration, next func(context.Context) (
 // (nats-server route.go). One word may be lost, which says nothing of the pass, so another is asked
 // for after [PassIdle], and then at doubling waits: one given up sooner than what is ahead of it has
 // crossed says nothing either. ONE AT A TIME: the leader drops the one given up ([passStays]). term is
-// the pass's own ([Pass.Term]): what makes that consumer in time makes this one.
+// the pass's own ([Pass.Term]): what makes that consumer in time makes this one. A leader that is away
+// makes none, and the waits begin anew: they grow by what is on its way, never by how long it was gone.
 func (l *Leader) spoken(ctx context.Context, term time.Duration) error {
 	return patiently(ctx, func(ctx context.Context) (*nats.Msg, error) { return l.firstWord(ctx, term) })
 }
 
-// patiently returns once first has a word, given longer each time ([Leader.spoken]), or with why ctx
-// ended.
+// patiently returns once first has a word, given longer after each that was waited for in vain
+// ([Leader.spoken]), or with why ctx ended. A server that makes no such consumer ([ErrOtherCopy]) has
+// answered, which is all the word there is of it.
 func patiently(ctx context.Context, first func(context.Context) (*nats.Msg, error)) error {
-	for patience := PassIdle; ; patience *= 2 {
-		if _, err := waited(ctx, patience, first); err == nil {
+	for patience := PassIdle; ; {
+		began := time.Now()
+		_, err := waited(ctx, patience, first)
+		switch {
+		case err == nil, errors.Is(err, ErrOtherCopy):
 			return nil
+		case time.Since(began) >= patience:
+			patience *= 2
+		default:
+			patience = PassIdle
 		}
 		if err := pause(ctx); err != nil {
 			return err
@@ -295,22 +317,31 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 			short = &end
 			continue
 		}
-		meta, err := msg.Metadata()
+		d, number, err := delivered(msg)
 		if err != nil {
 			return err
 		}
-		if number := meta.Sequence.Consumer; number != read+1 {
+		if number != read+1 {
 			return miscounted(number <= read, "delivery %d arrived where %d was next", number, read+1)
 		}
 		read++
-		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
-			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
-		reached = reached || meta.Sequence.Stream >= p.UpTo
-		if meta.NumPending == 0 && reached {
+		visit(d)
+		reached = reached || d.Sequence >= p.UpTo
+		if d.Pending == 0 && reached {
 			return nil
 		}
 	}
 	return nil
+}
+
+// delivered is msg as a consumer delivered it, and the number it gave it: one more than the last's.
+func delivered(msg *nats.Msg) (d Delivery, number uint64, err error) {
+	meta, err := msg.Metadata()
+	if err != nil {
+		return Delivery{}, 0, err
+	}
+	return Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header, Data: msg.Data,
+		Time: meta.Timestamp, Pending: meta.NumPending, Garbled: garbled(msg)}, meta.Sequence.Consumer, nil
 }
 
 // garbled reports whether msg came with headers and the client could not decode them: it counts
@@ -354,42 +385,53 @@ func waited[T any](ctx context.Context, bound time.Duration, wait func(context.C
 // (coord/kv) goes red where a server says so and reads another copy.
 func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPolicy, p Pass) (pending uint64, err error) {
 	name := l.api.OwnConsumer("pass", nuid.Next())
-	//metaterm:bound asked once within the pass's own term (Pass.Term)
-	subject, err := l.api.Subject(fmt.Sprintf(server.JSApiConsumerCreateT, l.stream) + "." + name)
-	if err != nil {
-		return 0, err
-	}
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
 		DeliverPolicy: policy, AckPolicy: server.AckNone, MaxDeliver: 1,
 		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
 		MemoryStorage: true, Replicas: 1}
-	if len(p.Filters) == 1 {
-		config.FilterSubject = p.Filters[0]
-	} else {
-		config.FilterSubjects = p.Filters
-	}
-	req, err := json.Marshal(server.CreateConsumerRequest{Stream: l.stream, Config: config, Action: server.ActionCreate})
-	if err != nil {
-		return 0, fmt.Errorf("jsapi: encode a pass over %s: %w", l.stream, err)
-	}
-	reply, err := waited(ctx, p.Term, func(ctx context.Context) (*nats.Msg, error) {
-		return l.nc().RequestWithContext(ctx, subject, req)
+	made, err := waited(ctx, p.Term, func(ctx context.Context) (*server.ConsumerInfo, error) {
+		return l.api.makeConsumer(ctx, l.nc(), l.stream, config, p.Filters)
 	})
-	if err != nil {
-		return 0, l.lost(ctx, fmt.Errorf("ask for its consumer: %w", err))
-	}
-	var made server.JSApiConsumerCreateResponse
-	if err := json.Unmarshal(reply.Data, &made); err != nil {
-		return 0, l.lost(ctx, fmt.Errorf("decode the answer for its consumer: %w", err))
-	}
 	switch {
-	case made.Error != nil:
-		return 0, l.lost(ctx, made.Error)
-	case made.ConsumerInfo == nil || made.Config == nil || !made.Config.Direct:
+	case err != nil:
+		return 0, l.lost(ctx, err)
+	case made == nil || made.Config == nil || !made.Config.Direct:
 		l.api.DiscardNamed(l.nc(), l.stream, name)
 		return 0, fmt.Errorf("%w: %s", ErrOtherCopy, l.stream)
 	}
 	return made.NumPending, nil
+}
+
+// makeConsumer asks once for a new consumer of stream over filters, all its subjects where there are none.
+func (a API) makeConsumer(ctx context.Context, nc *nats.Conn, stream string, config server.ConsumerConfig,
+	filters []string) (*server.ConsumerInfo, error) {
+
+	//metaterm:bound asked once within its caller's term: a pass's own (Pass.Term), a follower's (jsprovision.MakeOwn)
+	subject, err := a.Subject(fmt.Sprintf(server.JSApiConsumerCreateT, stream) + "." + config.Name)
+	if err != nil {
+		return nil, err
+	}
+	if len(filters) == 1 {
+		config.FilterSubject = filters[0]
+	} else {
+		config.FilterSubjects = filters
+	}
+	req, err := json.Marshal(server.CreateConsumerRequest{Stream: stream, Config: config, Action: server.ActionCreate})
+	if err != nil {
+		return nil, fmt.Errorf("encode its consumer: %w", err)
+	}
+	reply, err := nc.RequestWithContext(ctx, subject, req)
+	if err != nil {
+		return nil, fmt.Errorf("ask for its consumer: %w", err)
+	}
+	var made server.JSApiConsumerCreateResponse
+	if err := json.Unmarshal(reply.Data, &made); err != nil {
+		return nil, fmt.Errorf("decode the answer for its consumer: %w", err)
+	}
+	if made.Error != nil {
+		return nil, made.Error
+	}
+	return made.ConsumerInfo, nil
 }
 
 // beat reads a status the server sent in place of a message, after read of them, and answers

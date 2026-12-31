@@ -8,13 +8,14 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // gateView is the protocol gate's view of the seat lease bucket: a WATCH that
 // keeps the newest record of every key of a class [coord.ProtocolGateCounts]
 // counts, indexed by protocol, made exact by a BARRIER. Before a gate is
-// judged, [Store.streamPoint] reads the bucket's last sequence and clock from
+// judged, [Store.streamEnd] reads the bucket's last sequence and clock from
 // the stream leader and the gate waits until the view has consumed through it
 // with no revision skipped above what it had applied when the read began, so it
 // sees what a certified listing would, whatever member the watch reads.
@@ -51,8 +52,10 @@ type gateRun struct {
 	// protocols BELOW the claim's.
 	byProtocol map[int]map[string]struct{}
 	// applied is the highest stream sequence of the bucket this run has
-	// taken in, whatever class its message was.
-	applied uint64
+	// taken in, whatever class its message was, and appliedAt that message's
+	// instant.
+	applied   uint64
+	appliedAt time.Time
 	// skipped is the highest sequence the watch passed without delivering:
 	// a message removed before the walk reached it, which a later write of
 	// its key may have replaced past a barrier's target ([gateView.settle]).
@@ -180,21 +183,61 @@ func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
 		ctx, cancel = context.WithTimeout(ctx, v.s.view.Options().DefaultTimeout)
 		defer cancel()
 	}
-	for {
+	for behind := 1; ; {
 		v.mu.Lock()
-		seen := run.applied
+		seen, seenAt := run.applied, run.appliedAt
 		v.mu.Unlock()
-		target, at, err := v.s.streamPoint(ctx, v.s.leases)
+		end, err := v.s.streamEnd(ctx, v.s.leases)
 		if err != nil {
 			return nil, gateClock{}, err
 		}
-		exact, err := v.reach(ctx, run, target, seen)
+		if end.last != 0 && (end.last < seen || end.last == seen && !end.written.Equal(seenAt)) {
+			if err = v.askAgain(ctx, run, end.last, seen, behind); err != nil {
+				return nil, gateClock{}, err
+			}
+			behind++
+			continue
+		}
+		exact, err := v.reach(ctx, run, end.last, seen)
 		if err != nil {
 			return nil, gateClock{}, err
 		}
 		if exact {
-			return run, gateClock(at), nil
+			return run, gateClock(end.at), nil
 		}
+	}
+}
+
+// The rests before the leader is asked again whose word was below what the view had taken in: from
+// what it takes to apply a write that is committed, some milliseconds, up to the tenth of a second
+// that a read of the leader's rests between its tries (internal/jsapi's betweenTries).
+const (
+	askAgainFirst = 10 * time.Millisecond
+	askAgainMost  = 100 * time.Millisecond
+)
+
+// askAgain rests before the leader is asked once more, by whose word the bucket ends at target, below
+// seen, what run had taken in before, or there with another message: NOTHING IS JUDGED BY A WORD THAT
+// KNOWS LESS THAN THE VIEW. A leader that is yet to apply a write it committed, which the member that the
+// view hears has, says so for a moment, and one that leads no more for longer. A bucket that came back
+// from an older copy says so until others wrote past the view, and need not hold what that has: the
+// view's watch went with the broker ([jsapi.Leader.Follow]), and until it has ended no gate can be told.
+func (v *gateView) askAgain(ctx context.Context, run *gateRun, target, seen uint64, behind int) error {
+	v.mu.Lock()
+	failed := run.failed
+	v.mu.Unlock()
+	if failed != nil {
+		return unavailable("judge the protocol gate", failed)
+	}
+	rest := time.NewTimer(backoff.Doubling(behind, askAgainFirst, askAgainMost))
+	defer rest.Stop()
+	select {
+	case <-rest.C:
+		return nil
+	case <-ctx.Done():
+		return unavailable("judge the protocol gate", fmt.Errorf(
+			"%s ends at %d by its leader's word, and this node has seen other messages there, up to %d: %w",
+			v.s.leases.kv.Bucket(), target, seen, ctx.Err()))
 	}
 }
 
@@ -325,7 +368,7 @@ func (v *gateView) apply(ctx context.Context, run *gateRun, l *lane, kve jetstre
 		if r > run.applied+1 {
 			run.skipped = r - 1
 		}
-		run.applied = r
+		run.applied, run.appliedAt = r, kve.Created()
 		close(run.advanced)
 		run.advanced = make(chan struct{})
 	}
@@ -391,26 +434,33 @@ func (v *gateView) halt() {
 	v.run = nil
 }
 
-// streamPoint reads a lease bucket's last sequence and clock from its stream
+// streamEnd is where a lease bucket ends: its last message, zero for none, that
+// one's instant, and the clock of the leader that said so.
+type streamEnd struct {
+	last        uint64
+	written, at time.Time
+}
+
+// streamEnd reads a lease bucket's end and clock from its stream
 // LEADER, in one request: the barrier's target, and the store's own clock
 // every deadline is judged against ([Store.storeNow]). Never a member's own copy,
 // which [leaderInfo] asks past: a barrier short of the quorum's last write would
 // let a gate pass a record the quorum holds. An empty bucket has nothing to wait
 // for.
-func (s *Store) streamPoint(ctx context.Context, l *lane) (uint64, time.Time, error) {
+func (s *Store) streamEnd(ctx context.Context, l *lane) (streamEnd, error) {
 	info, err := leaderInfo(ctx, s.view, l.stream)
 	if err != nil {
-		return 0, time.Time{}, unavailable("read "+l.kv.Bucket()+"'s last write", err)
+		return streamEnd{}, unavailable("read "+l.kv.Bucket()+"'s last write", err)
 	}
 	if info.TimeStamp.IsZero() {
-		return 0, time.Time{}, fmt.Errorf("%w: the broker did not report %s's stream state",
+		return streamEnd{}, fmt.Errorf("%w: the broker did not report %s's stream state",
 			coord.ErrUnavailable, l.kv.Bucket())
 	}
-	last := info.State.LastSeq
-	if info.State.Msgs == 0 {
-		last = 0
+	end := streamEnd{at: info.TimeStamp.UTC()}
+	if info.State.Msgs > 0 {
+		end.last, end.written = info.State.LastSeq, info.State.LastTime
 	}
-	return last, info.TimeStamp.UTC(), nil
+	return end, nil
 }
 
 // Close stops what the store runs in the background — the gate's view of the

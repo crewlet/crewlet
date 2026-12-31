@@ -2,9 +2,11 @@ package kv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -20,16 +22,37 @@ import (
 type watching struct {
 	answer // the first answer, whose markers say which of the keys it knows
 	w      jetstream.KeyWatcher
-	// held is each key's newest revision, answered or delivered.
-	held map[string]uint64
+	// held is each key's newest message, answered or delivered, and seen the revision up to
+	// which that is all there was.
+	held map[string]heard
+	seen uint64
+
+	past func(ctx context.Context, revision uint64) (jetstream.KeyWatcher, error) // of the writes past revision
+	list func(ctx context.Context, headers bool) (answer, error)
+	what string
 }
+
+// heard is what a watch keeps of a key's newest message, by which it knows that one again.
+type heard struct {
+	revision uint64
+	created  time.Time
+	removed  bool
+}
+
+func heardOf(kve jetstream.KeyValueEntry) heard {
+	return heard{revision: kve.Revision(), created: kve.Created(), removed: removed(kve)}
+}
+
+// errWentBack is a watch whose bucket ends before what it had when the watch began.
+var errWentBack = errors.New("coord/kv: the bucket ends before where it did as the watch of it began")
 
 // watchUnder opens a watch. The caller owns the watcher and stops it; on a failure
 // there is none.
 //
-// THE LISTING, THEN THE WATCHER FROM THE REVISION THE LISTING ANSWERS FOR, so no write
-// falls between the two, whichever member's copy serves the watcher. What that delivers
-// again is told apart by its revision ([watching.news]).
+// THE WATCHER, THEN THE LISTING, from where the leader's stream ended before either: so no write
+// falls between the two, whichever member leads by then, and a broker that came back from an older
+// copy after the listing has taken the watcher with it ([watching.again]). What the two both have is
+// told once ([watching.news]).
 func watchUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
 	keys, what string) (*watching, error) {
 
@@ -42,34 +65,118 @@ func watchUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyVal
 		return nil, fmt.Errorf("coord/kv: watch %s: %s is not a bucket settled where it was opened, "+
 			"so nothing watches what follows its listing", what, kv.Bucket())
 	}
-	first, err := answerUnder(ctx, js, read, kv, []string{keys}, what, false)
-	if err != nil {
-		return nil, err
-	}
-	w, err := later.watchPast(ctx, keys, first.upTo)
+	on := &watching{what: what, held: map[string]heard{},
+		past: func(ctx context.Context, revision uint64) (jetstream.KeyWatcher, error) {
+			return later.watchPast(ctx, keys, revision)
+		},
+		list: func(ctx context.Context, headers bool) (answer, error) {
+			return answerUnder(ctx, js, read, kv, []string{keys}, what, headers)
+		}}
+	stream, err := read.leader.Info(ctx)
 	if err != nil {
 		return nil, unavailable("watch "+what, err)
 	}
-	held := make(map[string]uint64, len(first.latest))
-	for key, kve := range first.latest {
-		held[key] = kve.Revision()
+	if on.w, err = on.past(ctx, stream.State.LastSeq); err != nil {
+		return nil, unavailable("watch "+what, err)
 	}
-	return &watching{answer: first, w: w, held: held}, nil
+	if on.answer, err = on.list(ctx, false); err == nil && on.upTo < stream.State.LastSeq {
+		err = unavailable("watch "+what, errWentBack)
+	}
+	if err != nil {
+		_ = on.w.Stop()
+		return nil, err
+	}
+	on.seen = on.upTo
+	for key, kve := range on.latest {
+		on.held[key] = heardOf(kve)
+	}
+	return on, nil
 }
 
 // news reports whether kve, which the watcher delivered, says anything the watch did not
 // know, and counts it as known.
 //
-// NOT NEWS is a revision its key had already, or one from before the listing: the
-// watcher's consumer, made again after a leader moved, starts over, and a copy that is
-// behind holds keys that were gone by then. Sent on, either would undo what is newer
-// until the copy caught up. A nil entry is none either.
+// NOT NEWS is a write that the listing has as well, or something older than what it has of the
+// key, which it may have read later. Sent on, either would undo what is newer until the watcher
+// got there. A nil entry is none either.
 func (w *watching) news(kve jetstream.KeyValueEntry) bool {
-	if kve == nil || kve.Revision() <= max(w.upTo, w.held[kve.Key()]) {
+	if kve == nil {
 		return false
 	}
-	w.held[kve.Key()] = kve.Revision()
-	return true
+	is := kve.Revision() > w.known(kve.Key())
+	if w.seen = max(w.seen, kve.Revision()); is {
+		w.held[kve.Key()] = heardOf(kve)
+	}
+	return is
+}
+
+// known is the revision up to which nothing of key is news.
+func (w *watching) known(key string) uint64 { return max(w.seen, w.held[key].revision) }
+
+// next waits for the next entry that is news, and is false once the watch is over: by its caller, with
+// the connection, or because the bucket is no more the one it heard. That is "stopped hearing", so the
+// caller watches again and never reads it as a removal.
+func (w *watching) next(ctx context.Context) (jetstream.KeyValueEntry, bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case kve, ok := <-w.w.Updates():
+			switch {
+			case !ok && !w.again(ctx):
+				return nil, false
+			case ok && w.news(kve):
+				return kve, true
+			}
+		}
+	}
+}
+
+// again goes on after the watcher lost its consumer, and reports whether it does. A BROKER THAT
+// RESTARTS LOSES THEM ALL, and mostly nothing else: so a new watcher begins where the last one ended,
+// and the keys' headers show whether the bucket still holds what was heard ([watching.holds]).
+//
+// ONE THAT CAME BACK FROM AN OLDER COPY of its store does not, and there the watch is over, to be begun
+// anew with a whole answer: what was heard may be gone, and what was written since can lie below it.
+func (w *watching) again(ctx context.Context) bool {
+	if over, ok := w.w.(interface{ lost() bool }); !ok || !over.lost() {
+		return false
+	}
+	on, err := w.past(ctx, w.seen)
+	if err != nil {
+		log.InfoContext(ctx, "coord_kv_watch_not_resumed", "watch", w.what, "error", err)
+		return false
+	}
+	switch now, err := w.list(ctx, true); {
+	case err != nil:
+		log.InfoContext(ctx, "coord_kv_watch_not_resumed", "watch", w.what, "error", err)
+	case !w.holds(now):
+		log.WarnContext(ctx, "coord_kv_went_back", "watch", w.what, "heard_up_to", w.seen, "ends_at", now.upTo,
+			"detail", "the broker came back with other records than this node had heard of, as after its store was "+
+				"put back from an older copy; the watch begins anew, so what this node knows is what the store holds now")
+	default:
+		w.w = on
+		return true
+	}
+	_ = on.Stop()
+	return false
+}
+
+// holds reports whether the bucket that now is the answer of is still the one the watch heard: each key
+// is at the very message heard, or at one that is news. A removal's own message may be gone, swept since.
+func (w *watching) holds(now answer) bool {
+	for key, kve := range now.latest {
+		if was := w.held[key]; kve.Revision() <= w.known(key) &&
+			(was.revision != kve.Revision() || !was.created.Equal(kve.Created())) {
+			return false
+		}
+	}
+	for key, was := range w.held {
+		if _, there := now.latest[key]; !there && !was.removed {
+			return false
+		}
+	}
+	return now.upTo >= w.seen
 }
 
 // recordWatch is what one family hands [watchRecords].
@@ -101,8 +208,8 @@ type recordWatch[U any] struct {
 // count guess, or never once a consumer's pending messages are removed, leaving
 // nodes waiting. The call returns once that answer is in hand; failing to
 // certify it, or an unreadable record in it, is the call's error, not a closed
-// channel. Later changes come off a consumer any member's copy may serve: LATE but in
-// order per key, and none undoes a newer one ([watching.news]). Each family's doc says
+// channel. Later changes come off a consumer of the stream leader's: LATE but in
+// order, and none undoes a newer one ([watching.news]). Each family's doc says
 // why it can carry that lag.
 func watchRecords[U any](ctx context.Context, f *FleetStore, kv jetstream.KeyValue,
 	filter string, family recordWatch[U]) (<-chan U, error) {
@@ -146,30 +253,23 @@ func watchRecords[U any](ctx context.Context, f *FleetStore, kv jetstream.KeyVal
 			}
 		}
 		for {
-			select {
-			case <-ctx.Done():
+			kve, ok := on.next(ctx)
+			if !ok {
 				return
-			case kve, ok := <-on.w.Updates():
-				if !ok {
-					// The client ended the watch. Closing means "stopped
-					// hearing": the consumer watches again, never reads it
-					// as a removal.
-					return
-				}
-				if !on.news(kve) || !family.ours(kve.Key()) {
-					continue
-				}
-				u, err := family.update(kve)
-				if err != nil {
-					// An unreadable record ends the watch: skipped, it would
-					// be a change every node missed. Watched again, the
-					// answer raises the same failure.
-					family.undecodable(ctx, kve, err)
-					return
-				}
-				if !send(u) {
-					return
-				}
+			}
+			if !family.ours(kve.Key()) {
+				continue
+			}
+			u, err := family.update(kve)
+			if err != nil {
+				// An unreadable record ends the watch: skipped, it would
+				// be a change every node missed. Watched again, the
+				// answer raises the same failure.
+				family.undecodable(ctx, kve, err)
+				return
+			}
+			if !send(u) {
+				return
 			}
 		}
 	}()

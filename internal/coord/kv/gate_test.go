@@ -178,14 +178,14 @@ func TestALeaseReplacedWhileTheViewWalksTowardItIsInTheGate(t *testing.T) {
 		answered <- floorAnswer{floor, found, err}
 	}()
 	<-reads
-	target, _, err := s.streamPoint(ctx, s.leases)
+	end, err := s.streamEnd(ctx, s.leases)
 	if err != nil {
 		t.Fatalf("read the bucket's last write: %v", err)
 	}
 	if ok, err := s.Renew(ctx, older.Resource, older.Owner, older.Epoch, coordtest.LongTTL); err != nil || !ok {
 		t.Fatalf("renew the older build's lease: (%v, %v)", ok, err)
 	}
-	walk.upTo = target
+	walk.upTo = end.last
 	close(walk.begin)
 
 	var got floorAnswer

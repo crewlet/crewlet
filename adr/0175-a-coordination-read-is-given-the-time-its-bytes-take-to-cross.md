@@ -160,7 +160,7 @@ the node's link at the slowest pace allowed.** Three clauses:
    refused.
 2. Every way the class is read is given the crossing of that bound at the
    node's reach: a key's leader read, a listing's pass and its certifying
-   reads, a watch's consumer.
+   reads. A watch waits for a delivery as long as it takes.
 3. A reader with a reason of its own that cannot wait that long (a probe, a
    boot, a hot listing) reads a small record, and the large bytes are a class
    of their own, named on it by size and digest. Only the reader that needs
@@ -170,11 +170,12 @@ Clauses 1 and 2 are declared where each bucket opens (`internal/coord/kv`'s
 holdings): a class names its keys, its bound and how its reads wait. A run's
 value is read with its reply's crossing and no handling, since a writer waits
 on it; a body with its arrival; the pointer and every record of a few KiB at
-the term. A pass and a watch over a filter wait the raw crossing of the
-largest class under it, and a watch is the bucket's own consumer, whose
-heartbeat is that wait: the client's resets a delivery longer than two of its
-five-second beats and never lands it. The marker sweep's consumer carries
-headers alone and beats at five seconds. A pass reads its key index before its
+the term. A pass over a filter waits the raw crossing of the largest class
+under it. A watch is the bucket's own consumer, which takes no silence for a
+loss: once a beat is late it asks the leader for a word, which arrives behind
+all that is on its way (`internal/jsapi`'s `Following`). The client's resets a
+delivery longer than two of its five-second beats and never lands it. The
+marker sweep's consumer carries headers alone. A pass reads its key index before its
 consumer opens, since the index's answer would cross behind its deliveries.
 Every crossing is counted for one value on the link at a time, as a write's is.
 
@@ -323,9 +324,9 @@ minted for it, 36 bytes JSON writes as itself. So a flush naming any other id
 is refused, by the `mark_chat_read` tool naming its argument and by the merge
 both backends share, and both store the record through one encoding that
 refuses it past the bound. Its widest, every set at its cap, every position at
-19 digits and every instant to the nanosecond, is 137,953 bytes. A pass or the
-watch every node serving sockets keeps waits its raw crossing, 9.3 s at the
-floor. No boot, probe or tick reads the bucket, so no boot window moves.
+19 digits and every instant to the nanosecond, is 137,953 bytes. A pass waits
+its raw crossing, 9.3 s at the floor. No boot, probe or tick reads the bucket,
+so no boot window moves.
 
 **The harness pending bucket declares its class**, a capture of a seat's
 harness memory that waits for a node able to apply it. A drain a launch waits

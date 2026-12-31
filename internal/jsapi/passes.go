@@ -16,8 +16,8 @@ import (
 // each time.
 const PassesMost = 3
 
-// PassIdle is how long a pass or a watch may go without a word from its consumer before it is taken
-// for lost, where no message on its way takes longer to cross ([PassQuiet]).
+// PassIdle is how long a pass may go without a word from its consumer before it is taken for lost,
+// where no message on its way takes longer to cross ([PassQuiet]).
 //
 // Five seconds is the client's own idleness interval for an ordered consumer (nats.go js.go,
 // orderedHeartbeatsInterval), where the broker calls it idle. Shorter, a busy server's pause

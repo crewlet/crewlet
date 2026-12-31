@@ -300,29 +300,6 @@ func (c client) API() (API, error) { return c.api, nil }
 // around it.
 type speaker interface{ API() (API, error) }
 
-// Push is the client's legacy JetStream context over nc in this API, the one
-// a push consumer is subscribed through (the jetstream package has none), its
-// every request held to wait where its caller set no deadline: what the
-// client's own KV watch builds (nats.go jetstream/kv.go legacyJetStream), for
-// a caller that subscribes its own (internal/coord/kv's bucket watch). Its
-// requests are the consumer's create and the client's re-creates of it, so
-// wait is a metadata write's term ([jsprovision.AskTerm]), never
-// [RequestTerm]; a wait of zero or less, which the client would read as
-// none, is refused.
-func (a API) Push(nc *nats.Conn, wait time.Duration) (nats.JetStreamContext, error) {
-	switch {
-	case !a.named:
-		return nil, ErrUnnamed
-	case nc == nil:
-		return nil, errors.New("jsapi: a NATS connection is required")
-	case wait <= 0:
-		return nil, fmt.Errorf("jsapi: a push context's wait is %v; it needs the term of a metadata write", wait)
-	case a.domain == "":
-		return nc.JetStream(nats.MaxWait(wait))
-	}
-	return nc.JetStream(nats.Domain(a.domain), nats.MaxWait(wait))
-}
-
 // accountPrefix is the prefix of every subject the account's own JetStream
 // answers.
 const accountPrefix = "$JS.API."
