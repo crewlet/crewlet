@@ -255,8 +255,9 @@ func TestTheNumberOfInventedEmailsIsSaidAsItIs(t *testing.T) {
 	t.Parallel()
 	some := fmt.Sprintf("some %d", (len(mailcheck.SamplesIn())+len(mailcheck.SamplesOut()))/10*10)
 	for file, says := range map[string]string{
-		"docs/reference/cli.md": "the first about all of them, " + some + ",",
-		"docs/guides/email.md":  "Show them " + some + " invented emails.",
+		"docs/reference/cli.md":  "the first about all of them, " + some + ",",
+		"docs/guides/email.md":   "Show them " + some + " invented emails.",
+		"docs/concepts/email.md": "asks the first model about " + some + " invented emails",
 		"dashboard/src/routes/settings/integrations/email/Settings.tsx": "make of " + some + " invented emails",
 	} {
 		text, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(file)))
