@@ -44,14 +44,7 @@ func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 			t.Errorf("%s: its shortest text %q is %d bytes, and shortestMatch says %d", r.with, short, len(short),
 				shortestMatch(r.pattern))
 		}
-		switch {
-		case r.value == nil:
-			check(r.with, short)
-		case r.valueIn != nil:
-			check(r.with, short+strings.Repeat("aB3/", awsSecretMin/4))
-		default:
-			check(r.with, short+"x")
-		}
+		check(r.with, short+shortestValue(r))
 		for _, b := range escapedBreaks {
 			if !valueCrosses(r, b) {
 				continue
