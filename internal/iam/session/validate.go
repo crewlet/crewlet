@@ -450,7 +450,7 @@ func (s *Signer) ValidateOpen(ctx context.Context, directory Directory,
 func (s *Signer) validate(ctx context.Context, directory Directory,
 	cookie string, open bool) Validation {
 
-	keys := s.keys.Get()
+	keys := s.ring()
 	b, err := s.parse(cookie, keys)
 	switch {
 	case errors.Is(err, errKeyEnded):
@@ -491,7 +491,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// proof, so both must move the idle deadline: an arm that served
 	// without re-issuing would let a session in continuous use on a
 	// lagging node expire on the deadline it was minted with.
-	return s.served(v, identity, limits, keys)
+	return s.served(v, identity, limits, keys.counts)
 }
 
 // Standing is the row one read of the estate puts a bearer on — the half of

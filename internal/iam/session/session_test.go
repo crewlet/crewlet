@@ -431,6 +431,68 @@ func TestACookieIsRenewedUnderTheKeysThatLetItIn(t *testing.T) {
 	}
 }
 
+// changing is a ring with something that happens right after it was next read.
+type changing struct {
+	*rings.Live[runtoken.Material]
+	then *func()
+}
+
+func (c changing) Ring() (runtoken.Material, uint64) {
+	ring, version := c.Live.Ring()
+	then := *c.then
+	*c.then = func() {}
+	then()
+	return ring, version
+}
+
+// A KEY THAT REACHES THIS NODE AS IT READS THEM HAS NOT ENDED. It reads every key and then those that count, so
+// somebody who has just signed in at another node, under that key, isn't signed out here. One that this node doesn't
+// have at all it can tell nothing of, and one that counts no more has ended.
+//
+// Mutations: read those that count first; say of a key that this node doesn't have that it ended.
+func TestAKeyThatComesInAsTheKeysAreReadHasNotEnded(t *testing.T) {
+	t.Parallel()
+	rig := newSignedIn(t)
+	after := runtoken.OneKey("k3", "the-key-that-came-after")
+	elsewhere, err := session.New(session.Options{Material: after, Clock: fleettime.New(rig.clock.now, nil)})
+	if err != nil {
+		t.Fatalf("build another node's signer: %v", err)
+	}
+	cookie, err := elsewhere.Mint(session.Mint{
+		Lineage: rig.lineage, Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
+		SignedInAt:        fleettime.StoredStarted(rig.clock.now()),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
+	})
+	if err != nil {
+		t.Fatalf("mint there: %v", err)
+	}
+	then := func() {}
+	counts, known := changing{rings.NewLive(keyring()), &then}, changing{rings.NewLive(keyring()), &then}
+	signer, err := session.New(session.Options{Material: counts, Known: known, Clock: fleettime.New(rig.clock.now, nil)})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	says := func(id string, wantCounts, wantKnown bool) {
+		t.Helper()
+		if counts, known := signer.KeyCounts(runtoken.KeyTag(session.SigningDomain, id)); counts != wantCounts || known != wantKnown {
+			t.Errorf("%s counts: %v, known: %v; want %v, %v", id, counts, known, wantCounts, wantKnown)
+		}
+	}
+	says("k2", true, true)
+	says("k3", false, false)
+	then = func() {
+		every := keyring()
+		every.Keys = append(every.Keys, after.Keys...)
+		known.Replace(every)
+		counts.Replace(after)
+	}
+	if got := signer.Validate(t.Context(), rig.dir, cookie); got.Row != session.RowValid {
+		t.Errorf("somebody signed in under a key that has just come in lands on %q: %s", got.Row, got.Detail)
+	}
+	says("k3", true, true)
+	says("k2", false, true)
+}
+
 // --- minting ----------------------------------------------------------------- //
 
 // A MINT MISSING A FACT A NODE NEEDS IS REFUSED.

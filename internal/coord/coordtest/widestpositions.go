@@ -581,7 +581,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	// instants the register stamped; added, it is written with neither.
 	device := coord.PushDevice{ID: strings.Repeat("f", 64), Person: uuid.Max.String(),
 		Session: coord.PushSession{Lineage: uuid.Max.String(), Epoch: math.MaxUint64,
-			Generation: math.MaxUint64, Start: math.MaxUint64},
+			Generation: math.MaxUint64, Start: math.MaxUint64, KeyTag: plain(coord.MaxPushKeyTagBytes)},
 		Key: plain(87), Sealed: plain(coord.MaxPushDeviceSealedBytes)}
 	for i := range coord.MaxPushDeviceGroups {
 		device.Groups = append(device.Groups,

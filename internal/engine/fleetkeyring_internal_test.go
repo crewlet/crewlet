@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -129,11 +130,11 @@ func TestNoNodeTakesAnOlderKeyOnceEverybodyIsSignedOut(t *testing.T) {
 }
 
 // NOTHING THAT A NODE SIGNED FOR A PERSON OUTLASTS SIGNING EVERYBODY OUT, whatever it says of itself: no session, one of a number which the company
-// hasn't come to neither, no ticket to an artifact, no sign-in under way at a vendor, and no request on somebody's behalf. A run keeps its way in
-// from its box, and whoever signs in anew is in.
+// hasn't come to neither, no browser that was turned on for notifications in one, no ticket to an artifact, no sign-in under way at a vendor, and no
+// request on somebody's behalf. A run keeps its way in from its box, and whoever signs in anew is in.
 //
 // Mutations: sign any one of them by every key that the node has; sign what boxes hold by those that count for people; take a session from before
-// for a forged one.
+// for a forged one; have the browsers go by every key.
 func TestNothingSignedForAPersonOutlastsSigningEverybodyOut(t *testing.T) {
 	t.Parallel()
 	b := newDirectoryOfTwo(t).browserAt(false)
@@ -182,6 +183,15 @@ func TestNothingSignedForAPersonOutlastsSigningEverybodyOut(t *testing.T) {
 	must("sign a request on somebody's behalf", err)
 	boxed, err := e.boxTokens.Mint(host.BoxRunRef{TurnID: "a-turn", LaunchID: uuid.NewString()})
 	must("mint a box's token", err)
+	_, err = e.backends.Fleet.AddPushDevice(t.Context(), coord.PushDevice{ID: strings.Repeat("a", 64), Person: is.Person, Key: strings.Repeat("k", 87),
+		Sealed: "an address", Groups: []string{"messages"}, Session: coord.PushSession{Lineage: is.Lineage.String(), Epoch: is.Epoch,
+			Generation: is.Generation, Start: is.StartPosition, KeyTag: is.KeyTag}})
+	must("turn a browser on", err)
+	told := func() bool {
+		on, err := e.PushDevices().List(t.Context(), uuid.MustParse(is.Person))
+		must("list the browsers", err)
+		return len(on) == 1
+	}
 
 	counts := map[string]func() bool{
 		"a session":                      func() bool { return letsIn(own) },
@@ -189,6 +199,7 @@ func TestNothingSignedForAPersonOutlastsSigningEverybodyOut(t *testing.T) {
 		"a ticket to an artifact":        func() bool { _, verdict, _ := tickets.Open(shown); return verdict == ticket.Valid },
 		"a sign-in at a vendor":          func() bool { return vendors.Validate(under) != "" },
 		"a request on somebody's behalf": func() bool { return surfaces.Validate(behalf) != "" },
+		"a browser turned on in one":     told,
 	}
 	for what, does := range counts {
 		if !does() {

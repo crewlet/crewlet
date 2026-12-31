@@ -82,8 +82,9 @@ func newDeviceRigOver(t *testing.T, row session.Row, own session.Directory) *dev
 			o.OutOfService = func(context.Context) bool { return true }
 		}
 		devices, err := pushdevice.New(pushdevice.Options{Records: r.fleet, Identity: judged, Cipher: cipher,
-			Secret:   func(context.Context) (string, error) { return strings.Repeat("a-company-secret", 4), nil },
-			External: o.Bootstrap.API.ExternalBase(), Client: httpxtest.InProcess(t, r.service)})
+			KeyCounts: fixtureSigner(t).KeyCounts,
+			Secret:    func(context.Context) (string, error) { return strings.Repeat("a-company-secret", 4), nil },
+			External:  o.Bootstrap.API.ExternalBase(), Client: httpxtest.InProcess(t, r.service)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +216,7 @@ func TestAPersonTurnsNotificationsOnListsTheirBrowserAndRemovesIt(t *testing.T) 
 	}
 	id := fmt.Sprint(on["id"])
 	rec, found, err := r.fleet.PushDevice(t.Context(), id)
-	want := coord.PushSession{Lineage: r.lineage.String(), Epoch: 3, Generation: 2, Start: 1}
+	want := coord.PushSession{Lineage: r.lineage.String(), Epoch: 3, Generation: 2, Start: 1, KeyTag: strings.Split(r.cookie, ".")[1]}
 	if err != nil || !found || rec.Person != r.estate.person.ID || rec.Session != want {
 		t.Errorf("the device is filed as %+v (%v), want the session %+v", rec, err, want)
 	}

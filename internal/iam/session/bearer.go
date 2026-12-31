@@ -248,6 +248,34 @@ const fields = 11
 // issuer's proof.
 const attributes = 3
 
+// ring is the fleet's keys as one validation goes by them.
+type ring struct{ counts, known runtoken.DomainKeys }
+
+// ring reads them, EVERY KEY BEFORE THOSE THAT COUNT: the other way round, one that
+// came in between would be taken for one that ended.
+func (s *Signer) ring() ring {
+	known := s.known.Get()
+	return ring{counts: s.keys.Get(), known: known}
+}
+
+// key is the one with that tag, and whether it counts no more. Nil is one that this
+// node doesn't have.
+func (r ring) key(tag string) (key []byte, ended bool) {
+	if counting, counts := r.counts.ByTag[tag]; counts {
+		return counting, false
+	}
+	key, ended = r.known.ByTag[tag]
+	return key, ended
+}
+
+// KeyCounts reports whether the key with that tag, which a bearer was signed under
+// ([Bearer.KeyTag]), still lets people in, and whether this node has it at all. One
+// that it doesn't have may be newer than every one that it does.
+func (s *Signer) KeyCounts(tag string) (counts, known bool) {
+	key, ended := s.ring().key(tag)
+	return key != nil && !ended, key != nil
+}
+
 // parse reads a cookie's structure and verifies its signature under one of keys.
 //
 // THE SIGNATURE IS CHECKED BEFORE ANY FIELD IS BELIEVED, which is the ordinary
@@ -259,18 +287,14 @@ const attributes = 3
 // AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. ONE UNDER A
 // KEY THAT ENDED IS TOLD FROM A FORGERY ([Options.Known]), AND NOTHING OF IT IS
 // HANDED ON: a key ends for whoever got hold of it, who may have written this.
-func (s *Signer) parse(cookie string, keys runtoken.DomainKeys) (Bearer, error) {
+func (s *Signer) parse(cookie string, keys ring) (Bearer, error) {
 	parts := strings.Split(cookie, ".")
 	if len(parts) < fields || len(parts) > fields+attributes || parts[0] != Version {
 		return Bearer{}, fmt.Errorf("%w: %d fields at version %q",
 			ErrMalformed, len(parts), firstField(parts))
 	}
-	key, counts := keys.ByTag[parts[1]]
-	ended := false
-	if !counts {
-		key, ended = s.known.Get().ByTag[parts[1]]
-	}
-	if !counts && !ended {
+	key, ended := keys.key(parts[1])
+	if key == nil {
 		return Bearer{}, fmt.Errorf("%w: signed under a key this node does "+
 			"not hold", ErrMalformed)
 	}
