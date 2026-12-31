@@ -48,8 +48,8 @@ delegated_decisions:
 | `enabled` | Turns delegation on. Off sends every request to people and keeps the rules. |
 | `rules[].kinds` | Acts the rule delegates. A kind is in at most one rule. |
 | `rules[].delegates` | One agent seat, or two for a **panel**: both must allow, any disagreement goes to people. A panel's seats must run on different first `llm` entries. |
-| `rules[].escalate_to` | People an escalation goes to, beside administrators. At least one. They read the digest and spot-checks and may approve the rule's requests as approvers do. |
-| `rules[].sample_one_in` | One decision in this many is shown to `escalate_to` afterwards, as a spot-check. |
+| `rules[].escalate_to` | People an escalation goes to, beside administrators. At least one. They read the digest and spot-checks and may approve the rule's requests as approvers do. For `ssh_operate`, name an administrator among them: only administrators are shown the words of a command a delegate decided. |
+| `rules[].sample_one_in` | One decision in this many is shown to `escalate_to` afterwards, as a spot-check. One on a command shows the command to the administrators among them. |
 | `rules[].always_escalate_paths` | Path globs (`docs/**`, `services/*/billing/**`) beside the [built-in list](#paths-no-delegate-allows): a merge or deploy touching one goes to people. `pr_merge`/`deploy` rules only; at most 64. |
 | `rules[].required_checks` | Checks a branch at the company's code host requires before a delegate's merge or deploy stands, beside any its protection or rulesets require: each entry a `repo` (`owner/name`, with any groups between the two), a `branch` and its `checks` (1 to 32 names, as the code host shows them). See [Checks a rule requires](#checks-a-rule-requires). `pr_merge`/`deploy` rules only; at most 64 entries, one per repository and branch. |
 | `deadline_seconds` | How long a request waits on its delegates before going to people: 300 to 1800 seconds, default 900. |
@@ -158,7 +158,7 @@ nothing out; the request reaches people at its deadline.
 - **Decided under delegation**: every delegate answer is marked with its rule wherever shown: the run's page, the turn, the event and the live event log.
 - **The digest**: on Home, what delegates decided for you on the last whole company day.
 - **Today, so far**: **Settings › Delegated decisions** opens on the company day still running, every decision so far (refreshed every minute). Its pager goes back to earlier days, forward no further than today.
-- **Spot-checks**: one decision in `sample_one_in`, shown after the fact; nothing to answer unless it was wrong.
+- **Spot-checks**: one decision in `sample_one_in`, shown after the fact; nothing to answer unless it was wrong. One on a command for a server is checked by administrators: anybody else reads who decided it, what, how sure, on which server and when, and that an administrator reads the command.
 - **The audit**: `GET /setup/integrations/ssh/audit?kind=verdict` for every verdict on a command, and `GET /delegated-decisions` for the rules, the digest (`day=today` for the day still running) and the spot-checks.
 
 ## Asking to merge and to deploy
