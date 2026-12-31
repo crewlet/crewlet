@@ -726,12 +726,16 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 			evict, alone)
 	}
 	if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
+		adopt := fmt.Sprintf("Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any other does "+
+			"once you stop it, ", snapshot)
+		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
+			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". It does once you stop it, "
+		}
 		return refuseReanchor("%s already re-anchored %s, and this node's rows are "+
 			"from before that log was built again. A second reanchor would apply what the log holds "+
 			"now over rows it was never written for, with nothing left to reconcile the two from. "+
-			"Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any "+
-			"other does once you stop it, "+MoveAside+" and start it, which gives up what only its "+
-			"rows hold. "+AsksOnce+". %s", have, in.Stream, snapshot, in.pastRemedy())
+			"%s"+MoveAside+" and start it, which gives up what only its "+
+			"rows hold. "+AsksOnce+". %s", have, in.Stream, adopt, in.pastRemedy())
 	}
 	they := "it stands"
 	if len(in.ReanchoredPeers) > 1 {

@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -452,10 +453,15 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 		"a backup of before a trim, whose opener lost its database": {says: `so stop "b", re-run here with the force flag`,
 			loses: beforeATrim},
 	} {
-		for _, first := range []string{"a", "b"} {
-			t.Run(name+", asked on "+first, func(t *testing.T) {
+		for _, first := range []string{"a", "b", "a, and b readmitted at once"} {
+			first, _, hasty := strings.Cut(first, ", ")
+			if hasty && !strings.Contains(tc.says, "evict") {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, asked on %s, readmitted at once %v", name, first, hasty), func(t *testing.T) {
 				t.Parallel()
 				w := newFleetWorld(t, "a", "b")
+				w.hasty = hasty
 				a, b := w.nodes[0], w.nodes[1]
 				for room := range 5 {
 					a.opensRoom(room + 1)
@@ -480,6 +486,9 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 				asked := map[string]*fleetNode{"a": a, "b": b}[first]
 				if err := w.goOnTogether(asked); err != nil {
 					w.fails("no way on is named: %v", err)
+				}
+				if hasty != (w.tooEarly > 0) {
+					w.fails("%d readmissions came too early, with an operator who is hasty: %v", w.tooEarly, hasty)
 				}
 				for _, n := range w.nodes {
 					for _, room := range held {

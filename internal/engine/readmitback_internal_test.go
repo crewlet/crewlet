@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -77,6 +78,52 @@ func TestAnEvictedNodeAGenerationBackKeepsWhatItAloneHolds(t *testing.T) {
 				t.Errorf("the trim still waits once C went on and A took its snapshot: %s", term.Detail)
 			}
 		})
+	}
+}
+
+// A NODE THAT WAS READMITTED WITH ROWS OF A DELETED LOG KEEPS WHAT IT ALONE HOLDS, beside a snapshot of the one that re-anchored
+// the new log, AND ITS ANSWER SAYS SO: told that the snapshot holds all of it, and that it takes that by itself, whoever runs it waits
+// for what never comes.
+//
+// Mutations: judge only a record of the live log as this node's own tail; compare the two logs' generations by number.
+func TestANodeReadmittedWithRowsOfADeletedLogSaysWhatItKeeps(t *testing.T) {
+	t.Parallel()
+	g := openGenerationBack(t)
+	g.run(t, &g.left, func(e *Engine) {
+		waitUntil(t, 20*time.Second, "C to admit seats before the restore", hydrated(t, e))
+		g.opens(t, e, "t-only-c", onlyOnC)
+	})
+	g.run(t, &g.d.b, func(e *Engine) {
+		waitUntil(t, 20*time.Second, "B to admit seats on the restored log", hydrated(t, e))
+		g.evicts(t, e, g.c.Node.ID)
+	})
+	b, c := g.d.b, g.c
+	b.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "built-again")
+	c.Stream.StoreDir = b.Stream.StoreDir
+	g.run(t, &b, func(e *Engine) { reanchorWhatItIsAheadOn(t, e) })
+	g.run(t, &c, func(*Engine) {}) // the new broker's register learns where it stands
+	var offered func(*Backends)
+	g.run(t, &b, func(e *Engine) {
+		g.readmits(t, e, true)
+		offered = snapshotOf(t, e, b.Node.ID)
+	})
+	e, back := bootNodeWith(t, &c, g.d.cfg, offered)
+	defer stopNode(e, back)
+	s, tracker := e.core.Load().log, worklet.Domain{}.Name()
+	saysItIsKeptOut(t, s, statelog.StopUndecidedRebuilt, "C to say that it keeps its rows", func(kept string) bool {
+		return strings.Contains(kept, "records of "+worklet.Domain{}.Stream().Name+" up to ")
+	})
+	if own := titled(t, e, onlyOnC); own != 1 {
+		t.Errorf("C holds %d of what it alone held, want 1", own)
+	}
+	for _, force := range []bool{false, true} {
+		_, err := g.reanchors(t, e, s.Domain(tracker), force, false)
+		said := toldOrError(err)
+		t.Logf("C is told, force %v: %s", force, said)
+		if err == nil || !strings.Contains(said, "This node's rows hold ") || strings.Contains(said, "holds all of it") ||
+			strings.Contains(said, "This node takes a snapshot of") || strings.Contains(said, "this node does so by itself") {
+			t.Errorf("C keeps its rows, and answers (force %v) %v, want what they hold and that it takes no snapshot by itself", force, err)
+		}
 	}
 }
 

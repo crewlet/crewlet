@@ -1852,7 +1852,7 @@ func (n *fleetNode) putsBack(tail string, rooms ...int) {
 // NO NUMBER SHOWS THAT THE REPLACED DATABASE HOLDS WHAT THESE ROWS DO. b alone read rooms 9 and 10, which a restore took, then took a's
 // rows without them, and its older database is back since. The register has b further along: in the same generation, where a wrote
 // others in their place, or in the next one, where a is evicted since and no answer is about a's snapshot. Or the log was deleted and
-// built again after that: no number says then what b's rows alone hold of the one before.
+// built again after that: how many records b's rows alone hold of the one before isn't known then, and up to which one is.
 //
 // Mutations: say that the replaced database loses nothing where it had read further, or beside rows of a deleted log; name nothing
 // that it may lack.
@@ -1865,7 +1865,7 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 	}{
 		"in the same generation":                    {lacks: tail},
 		"in the next one, and the other is evicted": {evicted: true, lacks: tail},
-		"in the next one, on a log built again":     {evicted: true, rebuilt: true, lacks: "records that only the moved one holds"},
+		"in the next one, on a log built again":     {evicted: true, rebuilt: true, lacks: "what the log lost up to record 5 of generation 0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

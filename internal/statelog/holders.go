@@ -169,15 +169,18 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	return count.each(ctx, lost, lines.of[newest].rows, in.Kept)
 }
 
-// ownTail is the record that these rows end at where their log doesn't hold it, judged as any other that a log lost.
+// ownTail is the record that these rows end at where the log doesn't hold it, judged as any other that a log lost. A LOG THAT WAS
+// DELETED LOST ALL OF ITS OWN: the join keeps such rows too until somebody gives them up, so no answer may say otherwise.
 func ownTail(ctx context.Context, held HeldRecord, register []RegisterRow, lines openedLines,
 	onLog func(context.Context, HeldRecord) (bool, error)) (*LostRecord, error) {
 
-	if held.nothing() || !SameRecord(held.StreamCreatedAt, lines.live) {
+	if held.nothing() {
 		return nil, nil
 	}
-	if there, err := onLog(ctx, held); err != nil || there {
-		return nil, err
+	if SameRecord(held.StreamCreatedAt, lines.live) {
+		if there, err := onLog(ctx, held); err != nil || there {
+			return nil, err
+		}
 	}
 	of, err := lostRecords(ctx, []ReanchoredRows{{Held: held}}, register, lines, onLog)
 	if err != nil {

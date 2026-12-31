@@ -115,11 +115,13 @@ func TestTwoNodesThatLackDifferentRecordsNameTheSameOne(t *testing.T) {
 // Where they hold it, or both stand in one generation, the other one simply holds more.
 //
 // Mutations: say it whatever the other holds; say a loss where nobody can tell; say it within one generation; take what a trim
-// may have removed for lost.
+// may have removed for lost; compare a deleted log's numbers with where the live one begins.
 func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tail := HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 6, StoredAt: live.Add(time.Minute)}
+	gone := tail
+	gone.StreamCreatedAt = live.Add(-time.Hour)
 	by := func(proven bool) []LostHolder {
 		return []LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: proven}}
 	}
@@ -137,6 +139,7 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 		"nobody can tell":                             {&LostRecord{Held: tail, Holders: by(false)}, 2, 1, may},
 		"they lack it, or a trim took it":             {&LostRecord{Held: tail}, 2, 7, may},
 		"the other is further in the same generation": {&LostRecord{Held: tail, Holders: by(false)}, 1, 1, more},
+		"it is a deleted log's, wherever this begins": {&LostRecord{Held: gone}, 2, 7, sure},
 	} {
 		peer := GivenUp{Node: "node-b", Generation: tc.gen, Seq: 9, StoredAt: live.Add(time.Hour)}
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live,

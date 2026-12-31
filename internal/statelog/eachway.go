@@ -294,7 +294,7 @@ func (in ReanchorInputs) instead(others []string) string {
 		return gives
 	}
 	lacks := slices.DeleteFunc(slices.Clone(in.Kept), func(r LostRecord) bool { return !r.heldBy(in.Node) || r.heldBy(others[at]) })
-	if own := in.OwnTail; own != nil && own.Held.Seq >= in.FirstSeq && !own.heldBy(others[at]) &&
+	if own := in.OwnTail; own != nil && in.tailLost() && !own.heldBy(others[at]) &&
 		!slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
 		lacks = append(lacks, *own)
 	}

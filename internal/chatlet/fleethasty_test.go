@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -99,4 +100,92 @@ func (n *fleetNode) followsItsAnswers() (told string, err error) {
 		}
 	}
 	return told, fmt.Errorf("%s does as it is told and is told again: %s", n.id, told)
+}
+
+// WHO READMITS A NODE BEFORE IT TOOK THE SNAPSHOT, and from then on does only what the answers say, gets every node on, by either
+// way that the refusal names. What a node held before is held afterwards, or an answer named it before it was given up: by the
+// first way what only the readmitted node held, by the second what the others wrote since.
+//
+// Mutations: name one of the two ways alone; let the readmission through without the flag; go on from c's rows without asking.
+// Say of a's snapshot that it holds all of it, on a deleted log too.
+func TestWhoReadmitsBeforeTheSnapshotLosesNothingUnnamed(t *testing.T) {
+	t.Parallel()
+	// c is evicted while the log is whole, reads on, and holds room-2 alone once b is away.
+	behind := func(t *testing.T, loses func(w *fleetWorld, keep int)) (w *fleetWorld, a, c *fleetNode) {
+		w, a, b, c := fleetOf(t)
+		a.takes("c", false)
+		for _, m := range w.nodes {
+			m.sync()
+		}
+		keep := len(w.log.recs)
+		b.opensRoom(1)
+		a.sync()
+		b.opensRoom(2)
+		c.sync()
+		w.goesAway(b)
+		loses(w, keep)
+		for _, m := range w.nodes {
+			m.build()
+			m.sync()
+		}
+		w.onlyRuns("a", "c")
+		return w, a, c
+	}
+	restored := func(w *fleetWorld, keep int) { w.restored(keep) }
+	for name, tc := range map[string]struct {
+		loses func(w *fleetWorld, keep int)
+		since func(a *fleetNode)
+	}{
+		"a restored log":                             {loses: restored},
+		"a restored log, and a wrote since":          {loses: restored, since: func(a *fleetNode) { a.opensRoom(3) }},
+		"a restored log, and a re-anchored it twice": {loses: restored, since: func(a *fleetNode) { a.lostTo(3) }},
+		"a deleted log":                              {loses: func(w *fleetWorld, _ int) { w.deleted() }},
+		"a deleted log, and a wrote since": {loses: func(w *fleetWorld, _ int) { w.deleted() },
+			since: func(a *fleetNode) { a.opensRoom(3) }},
+	} {
+		for way, keep := range map[string]bool{"by the snapshot": false, "keeping its rows": true} {
+			t.Run(name+", "+way, func(t *testing.T) {
+				t.Parallel()
+				w, a, c := behind(t, tc.loses)
+				if said, err := a.followsItsAnswers(); err != nil {
+					w.fails("a doesn't go on: %v (%s)", err, said)
+				}
+				if tc.since != nil {
+					tc.since(a)
+					a.sync()
+				}
+				of := map[bool][]string{true: c.rooms(), false: a.rooms()}
+				told, err := w.readmitsAtOnce(a, c, keep)
+				if err != nil {
+					w.fails("%v\n%s", err, told)
+				}
+				if strings.Contains(told, "which holds all of it") {
+					w.fails("c alone holds room-2, and is told that a's snapshot holds all of it: %s", told)
+				}
+				for range 3 {
+					for _, m := range w.nodes {
+						m.beat(true, w.runs)
+					}
+				}
+				for _, m := range w.nodes {
+					if !m.up() {
+						w.fails("%s doesn't follow the log at the end: %+v", m.id, m.stands())
+					}
+					for _, room := range of[keep] {
+						if !slices.Contains(m.rooms(), room) {
+							w.fails("%s lacks %s, which nobody was told is given up", m.id, room)
+						}
+					}
+					for _, room := range of[!keep] {
+						if !slices.Contains(m.rooms(), room) && keep && !strings.Contains(told, "discard flag") &&
+							!strings.Contains(told, `"a" may still hold record`) {
+							w.fails("%s lacks %s, and nobody was asked: %s", m.id, room, told)
+						}
+					}
+				}
+				a.reads()
+				w.agrees()
+			})
+		}
+	}
 }
