@@ -1295,11 +1295,12 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 // gave while another email of his was let in there is about half of what he says, so the email has to be
 // brought once more, and is read with both.
 //
-// Mutation: hand Standing.Joins on to the check or to the book no more, or leave it out of what tells one
-// check under way from another.
+// Mutation: hand Standing.Joins on to the check or to the book no more, or its Emails alone, or leave it out of
+// what tells one check under way from another.
 func TestWhatComesTogetherIsReadTogether(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.standing(func(s *email.Standing) { s.Joins.More = len(s.Joins.Emails) == 2 })
 	d := w.door()
 	w.hears(brings(d, letterTo("maya")), Accepted)
 	first := w.taken()[0]
@@ -1327,7 +1328,7 @@ func TestWhatComesTogetherIsReadTogether(t *testing.T) {
 		t.Fatalf("the models were asked %d times", len(w.checked))
 	}
 	none, one, both := w.checked[0].Joins, w.checked[1].Joins, w.checked[2].Joins
-	if len(none.Emails) != 0 || len(one.Emails) != 1 || len(both.Emails) != 2 || one.Before == both.Before {
+	if len(none.Emails) != 0 || len(one.Emails) != 1 || len(both.Emails) != 2 || one.Before == both.Before || one.More || !both.More {
 		t.Errorf("the check was told that the emails join %+v, %+v and %+v", none, one, both)
 	}
 }

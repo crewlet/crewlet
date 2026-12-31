@@ -318,10 +318,14 @@ type Case struct {
 // Joined is what the writer of an email had written before in the conversations that it goes on with, and
 // zero where that is nothing.
 type Joined struct {
-	// Before is a digest of which emails those are. It is another one as soon as one more was let in.
+	// Before is a digest of which emails those are, and of whether there were More. It is another one as
+	// soon as one more was let in.
 	Before [sha256.Size]byte
 	// Emails are they, the newest first, at most [MaxBefore] of them.
 	Emails []Earlier
+	// More is whether he had written more there than those, which the check is told as well. It is not set
+	// where they are all, nor in the answer of a server whose build doesn't know of it.
+	More bool
 }
 
 // Earlier is an email of a conversation that came in before another one, and was let in.
@@ -409,7 +413,8 @@ func (a Arrival) Printed() Print {
 // its Copy and its Facts, and without those, what was written before it and the Original. So the
 // server that has an email can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Earlier, a.Joins.Emails, a.Facts, a.Original = a.Printed(), "", "", nil, nil, nil
+	a.Print, a.Copy, a.Earlier, a.Facts, a.Original = a.Printed(), "", "", nil, nil
+	a.Joins = Joined{Before: a.Joins.Before} // which is all that a word is held against
 	return a
 }
 
