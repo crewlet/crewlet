@@ -26,7 +26,7 @@ import (
 // unreadable keeper is undecidable: a readable `node` is answered. The error
 // names bucket and key: removing the record is the remedy, and it is logged.
 //
-// Mutation: a plain decode error in ClaimCustody, no errUndecodableHeaders
+// Mutation: a plain decode error in ClaimCustody, no jsapi.ErrHeaders
 // arms, decoding the whole custodyRecord, or no bucket in the error: each fails.
 func TestAKeeperRecordNothingCanReadIsUndecidable(t *testing.T) {
 	t.Parallel()

@@ -41,7 +41,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		ReplayWindow: r.cfg.MinAge(),
 	}
 	if r.brokerCopies != nil {
-		in.SetAside, in.Uncompared = r.brokerCopies()
+		in.Copies = r.brokerCopies()
 	}
 
 	// FLEET-WIDE, and every failure is reported as UNREADABLE rather than

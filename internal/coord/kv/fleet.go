@@ -598,7 +598,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		reportRetention(ctx, name, ttl, facts)
 		// EVERY CONDITIONAL WRITE TO IT IS DECIDED BY THE LEADER — see
 		// settle.go for the third answer a compare-and-set can get.
-		return settled(js, bucket, cfg.Reach, cfg.Clustered, h), facts, nil
+		return settled(js, bucket, cfg.Reach, cfg.Clustered, h).of(facts), facts, nil
 	}
 
 	store := &FleetStore{
@@ -758,7 +758,7 @@ func (f *FleetStore) each(ctx context.Context, kv jetstream.KeyValue,
 }
 
 // get reads one key as its stream LEADER holds it ([getLatest]); kv.go says
-// why never the bucket handle's direct get.
+// why never by the bucket handle's own Get.
 func (f *FleetStore) get(ctx context.Context, kv jetstream.KeyValue,
 	key string) (jetstream.KeyValueEntry, error) {
 
@@ -2003,7 +2003,7 @@ func (f *FleetStore) DeleteSecretAt(ctx context.Context, name string, version ui
 	if version == 0 {
 		return false, nil
 	}
-	switch err := f.secrets.Purge(ctx, encodeKey(name), jetstream.LastRevision(version)); {
+	switch err := f.secrets.Purge(ctx, encodeKey(name), lastRevision(version)); {
 	case err == nil:
 		return true, nil
 	case lostUpdateRace(err):
@@ -2207,7 +2207,7 @@ func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, e
 	}
 	var n int64
 	for _, c := range candidates {
-		if err := f.meets.Purge(ctx, c.key, jetstream.LastRevision(c.revision)); err != nil {
+		if err := f.meets.Purge(ctx, c.key, lastRevision(c.revision)); err != nil {
 			if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 				continue
 			}
@@ -2473,7 +2473,7 @@ func (f *FleetStore) ClaimCustody(ctx context.Context, batch, node string) (stri
 		case err == nil:
 			keeper = node
 			return true, nil
-		case errors.Is(err, errUndecodableHeaders):
+		case errors.Is(err, jsapi.ErrHeaders):
 			// The create reads the newest message back to tell a marker
 			// from a value, and its headers say neither.
 			return false, f.undecidable(batch, err)
@@ -2486,7 +2486,7 @@ func (f *FleetStore) ClaimCustody(ctx context.Context, batch, node string) (stri
 			// GONE between the refusal and the read (only the month-long
 			// age removes it): not settled, so the loop creates it again.
 			return false, nil
-		case errors.Is(read, errUndecodableHeaders):
+		case errors.Is(read, jsapi.ErrHeaders):
 			return false, f.undecidable(batch, read)
 		case read != nil:
 			return false, unavailable("read the keeper of batch "+batch, read)
@@ -2720,7 +2720,7 @@ func (f *FleetStore) RecordIntegrationPass(ctx context.Context, kind string, sta
 	if err != nil || wrote {
 		return wrote, err
 	}
-	err = f.integrations.Purge(ctx, key, jetstream.LastRevision(put))
+	err = f.integrations.Purge(ctx, key, lastRevision(put))
 	if err != nil && !lostUpdateRace(err) {
 		return false, unavailable("take the integration findings back", err)
 	}

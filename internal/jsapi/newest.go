@@ -68,6 +68,9 @@ type Delivery struct {
 	Header   nats.Header
 	Data     []byte
 	Time     time.Time
+	// Garbled is headers that do not decode ([ErrHeaders]): the client hands the message on
+	// without a word of them.
+	Garbled bool
 }
 
 // passBeat is how often a pass's consumer that stands still says so, and how far it is: what
@@ -200,13 +203,19 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 		}
 		read++
 		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
-			Data: msg.Data, Time: meta.Timestamp})
+			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
 		reached = reached || meta.Sequence.Stream >= p.UpTo
 		if meta.NumPending == 0 && reached {
 			return nil
 		}
 	}
 	return nil
+}
+
+// garbled reports whether msg came with headers and the client could not decode them: it counts
+// their bytes all the same.
+func garbled(msg *nats.Msg) bool {
+	return msg.Header == nil && msg.Size() > len(msg.Subject)+len(msg.Reply)+len(msg.Data)
 }
 
 // miscounted is a count that is not what arrived: back, a second server's ([ErrLedBefore]).

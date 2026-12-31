@@ -14,10 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -387,7 +386,7 @@ func codexHooksSwitchedOff(read codexConfigRead, requirements, home string) []st
 	var machine struct {
 		ManagedHooksOnly *bool `toml:"allow_managed_hooks_only"`
 	}
-	if _, err := toml.Decode(requirements, &machine); err == nil && machine.ManagedHooksOnly != nil && *machine.ManagedHooksOnly {
+	if err := tomltext.Decode(requirements, &machine); err == nil && machine.ManagedHooksOnly != nil && *machine.ManagedHooksOnly {
 		said = append(said, codexRequirementsFile+" sets allow_managed_hooks_only = true, which runs the "+
 			"machine's managed hooks alone")
 	}

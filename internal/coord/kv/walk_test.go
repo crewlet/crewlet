@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -209,6 +210,8 @@ type wireReads struct {
 	conn   *nats.Conn
 	leader *nats.Subscription
 	direct []*nats.Subscription
+	// values is how many of those counted so far asked for a value itself.
+	values int
 }
 
 // countWireReads starts counting on nc, which must be the connection the
@@ -259,8 +262,28 @@ func (w *wireReads) pending(t *testing.T, subs ...*nats.Subscription) int {
 // leaderReads is how many leader reads the stream was sent.
 func (w *wireReads) leaderReads(t *testing.T) int { t.Helper(); return w.pending(t, w.leader) }
 
-// directReads is how many direct gets the stream was sent.
-func (w *wireReads) directReads(t *testing.T) int { t.Helper(); return w.pending(t, w.direct...) }
+// directReads is how many direct gets the stream was sent whose answer a copy that is behind could
+// give. A question for what is NEWER than a message is none ([jsapi.Leader.Proven]): its answer says
+// how far the copy reaches.
+func (w *wireReads) directReads(t *testing.T) int {
+	t.Helper()
+	for left := w.pending(t, w.direct...); left > 0; left = w.pending(t, w.direct...) {
+		for _, s := range w.direct {
+			if n, _, _ := s.Pending(); n == 0 {
+				continue
+			}
+			msg, err := s.NextMsgWithContext(t.Context())
+			if err != nil {
+				t.Fatalf("count: %v", err)
+			}
+			var asked server.JSApiMsgGetRequest
+			if json.Unmarshal(msg.Data, &asked) != nil || len(asked.MultiLastFor) == 0 || asked.Seq == 0 {
+				w.values++
+			}
+		}
+	}
+	return w.values
+}
 
 // listScopes walks a budgets bucket and answers scope -> counter.
 func listScopes(ctx context.Context, f *FleetStore, kv jetstream.KeyValue) (map[string]int, error) {
@@ -370,7 +393,8 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 				t.Fatalf("listed %v, want %v: the leader holds only a marker for "+
 					"the lost key, and a marker is not a record", got, want)
 			}
-			if n := wire.leaderReads(t); n != 1 {
+			// ONE THAT LEFT NOTHING may be told gone by the index alone, before or after a leader was asked for it.
+			if n := wire.leaderReads(t); n != 1 && gone.remove != nil {
 				t.Fatalf("made %d certifying reads, want 1: this case proves "+
 					"nothing unless the removed key reached the read it is about", n)
 			}
@@ -413,59 +437,56 @@ func TestABucketWhoseKeysAgeAllTheTimeIsListed(t *testing.T) {
 	}
 }
 
-// A MISSED KEY IS GONE BY AN INDEX THAT REACHES ITS PASS, and by no other. A leader that was
+// A MISSED KEY IS GONE, OR AS IT IS, BY A COPY THAT REACHES ITS PASS, and by no other. A leader that was
 // replaced holds nothing on a key written since, or its old value, and says either as this one
 // would: the key would be missing from the listing, or old in it.
 //
-// Mutation: in [leaderReader.gone] leave out either half of the condition; in certify take what
-// holds nothing for gone without asking, or a value whatever its revision.
-func TestAMissedKeyIsGoneByAnIndexThatReachesItsPass(t *testing.T) {
+// Mutation: in [jsapi.Leader.Proven] take an index that ends before the pass did, or a message on a
+// copy that does.
+func TestAMissedKeyIsReadFromACopyThatReachesItsPass(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	nc := embeddedNATS(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	// The copy an older leader goes on with: it ends before this one's keys were written.
 	before := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	putBudget(ctx, t, before.budgets, "old", 1)
+	putBudget(t.Context(), t, before.budgets, "old", 1)
 	for _, scope := range []string{"other", "old", "new"} {
-		putBudget(ctx, t, f.budgets, scope, 2)
+		putBudget(t.Context(), t, f.budgets, scope, 2)
 	}
-	_, index, err := keysUnder(ctx, f.js, f.budgets, jetstream.AllKeys, false)
+	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	putBudget(ctx, t, f.budgets, "since", 3)
-	reader := func(kv jetstream.KeyValue) *leaderReader {
-		read, err := newLeaderReader(f.js, kv)
+	putBudget(t.Context(), t, f.budgets, "since", 3)
+	for _, tc := range []struct {
+		name, scope string
+		kv          jetstream.KeyValue
+		short       bool // its copy never reaches the pass, so the read ends with its caller
+		found       bool
+	}{
+		{"written since", "since", f.budgets, false, true},
+		{"gone", "nobody", f.budgets, false, false},
+		{"not written since", "new", f.budgets, false, true},
+		{"held by nobody as the older leader has it", "new", before.budgets, true, false},
+		{"an older leader's value", "old", before.budgets, true, false},
+	} {
+		read, err := newLeaderReader(f.js, tc.kv)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return read
-	}
-	for _, tc := range []struct {
-		name, scope string
-		read        *leaderReader
-		unproven    bool
-		found       bool
-	}{
-		{"written since", "since", reader(f.budgets), false, true},
-		{"gone", "nobody", reader(f.budgets), false, false},
-		{"not written since", "new", reader(f.budgets), true, false},
-		{"held by nobody as the older leader has it", "new", reader(before.budgets), true, false},
-		{"an older leader's value", "old", reader(before.budgets), true, false},
-	} {
+		ctx, cancel := t.Context(), func() {}
+		if tc.short {
+			ctx, cancel = context.WithTimeout(ctx, time.Second)
+		}
 		latest := map[string]jetstream.KeyValueEntry{}
-		err := certify(ctx, tc.read, "the budgets", latest, []string{encodeKey(tc.scope)}, index.Last)
-		if errors.Is(err, errUnproven) != tc.unproven || !tc.unproven && err != nil {
-			t.Errorf("%s: certifying it = %v, want it unproven %t", tc.name, err, tc.unproven)
+		err = certify(ctx, read, "the budgets", latest, []string{encodeKey(tc.scope)}, index.Last)
+		cancel()
+		if errors.Is(err, coord.ErrUnavailable) != tc.short || !tc.short && err != nil {
+			t.Errorf("%s: certifying it = %v, want it unavailable %t", tc.name, err, tc.short)
 		}
 		if _, found := latest[encodeKey(tc.scope)]; found != tc.found {
 			t.Errorf("%s: it is in the listing %t, want %t", tc.name, found, tc.found)
 		}
-	}
-	// ONE THAT IS HELD THOUGH THE READ OF IT FOUND NOTHING is not gone either.
-	if gone, err := reader(f.budgets).gone(ctx, []string{encodeKey("nobody"), encodeKey("since")}, index.Last); gone || err != nil {
-		t.Errorf("a key the leader holds, beside one it does not = gone %t, %v", gone, err)
 	}
 }
 

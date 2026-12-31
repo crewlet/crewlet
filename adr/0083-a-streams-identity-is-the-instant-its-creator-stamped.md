@@ -23,7 +23,7 @@ stream it creates, minted once per ensure so a retried create asks for the same
 stream.
 
 `statelog.StreamCreatedAt` is the ONE reading: every reader of a stream's
-identity goes through it, and no other non-test file but the one named below
+identity goes through it, and no other non-test file but the three named below
 selects the `Created`
 field of a stream's information — the client's `jetstream.StreamInfo` or
 `nats.StreamInfo`, the server's `StreamInfo`, `StreamDetail` or
@@ -33,7 +33,11 @@ the broker's own instant, which is what it always answered; a stamp that does
 not parse is an error, never the broker's instant instead, because unknown is
 not same.
 
-One function asks another question and reads the broker's instant for it:
+Three functions ask another question and read the broker's instant for it. Two are
+`internal/jsapi`'s `madeAt` and `ProofOf`: which of the streams that had one name a sequence is
+of, for a read that is held to where the stream ended a moment ago. The stamp is
+wrong there: an update can add one, and a leader that was cut off before then
+names none, so one stream would look like two. The third is
 `internal/shortcopy`'s `copiesIn`, whether a stream's COPIES are still the ones
 a member compared. The stamp is wrong there: a stream restored in place of
 itself keeps it, on new copies. That instant decides only together with the raft

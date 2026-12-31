@@ -154,7 +154,7 @@ func ceilingsFor(ctx context.Context, host domainHost, boot *config.Bootstrap) (
 		return nil, errors.New("engine: a state log's ceilings are sized from Tier A, and this node was given none")
 	}
 	volume := streamVolume(boot)
-	free, err := freeBesideBackups(ctx, boot, volume)
+	free, err := freeBesideWhatGivesWay(ctx, boot, volume)
 	if err != nil {
 		// LOGGED AND CARRIED with a zero, which every derivation clamps
 		// up to its floor: a node that cannot measure its disk still has
