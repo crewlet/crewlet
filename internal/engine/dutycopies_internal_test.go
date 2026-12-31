@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -135,6 +138,17 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 				d, records := (&removalFleet{}).duty()
 				d.claim, d.giveBack, d.declines = claim.claim, claim.giveBack, e.declinesRemovals
 				asksFor(t, records, nil, "node-c")
+				if _, err := d.look(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		"the renewal of the fleet's keys": {
+			decidesFrom: []string{iamdomain.Domain{}.Name(), accessdomain.Domain{}.Name()},
+			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
+				e.backends.Keys = fleetKeysOn(t, coordmem.NewFleet(), fileWith("k1"))
+				d := &keysRenewal{claimedDuty: claimedDuty{of: fleetKeysDecline, every: fleetKeysLook, claim: claim.claim,
+					giveBack: claim.giveBack, declines: e.declinesKeys}, waits: &e.keysWaits}
 				if _, err := d.look(t.Context()); err != nil {
 					t.Fatal(err)
 				}

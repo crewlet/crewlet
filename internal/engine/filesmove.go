@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/move"
 	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
-	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -484,13 +483,12 @@ func (e *Engine) filesUsers(ctx context.Context, record coord.ObjectBackends) ([
 	if err != nil {
 		return nil, err
 	}
-	user := func(node string, says *coord.FilesStatus, does placement.NodeProfile, known bool) filesUser {
-		return filesUser{Node: move.Node{Name: node, Says: e.filesSaidBy(says, record)}, mayMove: known && does.HoldsData() && does.RunsWorkers()}
+	user := func(node string, says *coord.FilesStatus, mayMove bool) filesUser {
+		return filesUser{Node: move.Node{Name: node, Says: e.filesSaidBy(says, record)}, mayMove: mayMove}
 	}
-	out := []filesUser{user(e.id, e.filesStatus(), e.profile, true)}
+	out := []filesUser{user(e.id, e.filesStatus(), e.profile.HoldsData() && e.profile.RunsWorkers())}
 	for _, at := range others {
-		does, known := at.profile(at.id)
-		out = append(out, user(at.id, at.says.Files, does, known))
+		out = append(out, user(at.id, at.says.Files, at.seesToData()))
 	}
 	slices.SortFunc(out, func(a, b filesUser) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil

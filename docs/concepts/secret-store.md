@@ -166,7 +166,7 @@ A person's own values (name, address, a password's digest, a second factor's see
 
 Each name's first segment is its owner's, reserved before the first key under it is written: the identity directory (`iam/`), push notifications (`push/`), the OAuth grants of MCP servers (`mcp/`) and of integrations, installed ones included (`integration/`), what [installed modules](../getting-started/configuration.md#connecting-an-installed-module) renew with a token that works once (`module/`), and [agents' email](email.md) (`email/`). A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
 
-The listing does not name them; it **counts** them per key of the fleet's as `engine_keys`. A [**rekey**](#more-than-one-key-of-the-fleets-own) moves them too, and reports them as a count (`engine_keys_moved`) beside the names of yours. Counts by surface:
+The listing does not name them; it **counts** them per key of the fleet's as `engine_keys`. A [**rekey**](#renewing-the-fleets-own-keys) moves them too, and reports them as a count (`engine_keys_moved`) beside the names of yours. Counts by surface:
 
 - **Through a running node**, the listing also counts per key:
   - the identity estate's sealed values (`identity_values`), which a rekey moves with a record per person;
@@ -240,11 +240,19 @@ Nothing has to be re-sealed or waited out: all that a key of the file has sealed
 
 **It takes nothing back from whoever had the old key** and a copy of the store, of a node's database or of a backup: those open the fleet's own keys, and changing the file's leaves these as they are.
 
-### More than one key of the fleet's own
+### Renewing the fleet's own keys
 
-A fleet has more than one where two histories met, such as a node that had made one before it joined. The one in use seals and signs whatever is written from then on. The others go on opening what is under them, and nothing takes one away.
+**The key in use is renewed every ninety days, and nobody has to do anything:**
 
-`crewlet secrets rekey`, once for the fleet and through a running node, moves to the one in use what can be moved: the secret store's rows, every person's sealed values (a record on the identity log per person) and the SSH commands the access log recorded. It is safe to run again; each row is re-sealed only at the version the pass read, so a value stored or deleted meanwhile is never undone. With this node's engine stopped it reaches the store's rows alone, and says so. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
+1. A node with [`data` and `workers`](../guides/fleet.md#node-roles) makes the next key. Nothing is under it yet.
+2. Each node that runs reads it and says that it has it. Once all have, within seconds, it comes into use: whatever is written from then on is sealed and signed under it.
+3. What can be moved from an older key moves to it.
+
+**No older key is ever taken away.** Whatever stayed behind, was written by a node that had been away, or comes back with a backup still opens.
+
+**A node that can't open the next key holds it up**, and so does one that runs without reaching the fleet's store. The company goes on under the key in use. After half an hour the alarm [`fleet_key_waits`](../reference/alarms.md#every-alarm) names the node, and what its file lacks. Give it that, or stop it.
+
+**What moves** is the secret store's rows, every person's sealed values (a record on the identity log per person) and the commands and verdicts that the access log has. Each row is re-sealed only at the version that was read, so a value stored or deleted meanwhile is never undone. `crewlet secrets rekey`, once for the fleet and through a running node, does the same at once. With this node's engine stopped it reaches the store's rows alone, and says so. The company document moves with its next change, or with `POST /config/reload`. The rest that the listing counts ([above](#the-engines-own-keys-share-the-bucket-and-never-the-namespace)) stays under its key until it goes by itself.
 
 The value is read from **stdin** by default rather than from `-value`, because an argv value is visible in `ps` output and lands in shell history. Exactly one trailing newline is stripped, so `echo "$TOKEN" | ...` works, and no more, because a secret may legitimately end in whitespace.
 

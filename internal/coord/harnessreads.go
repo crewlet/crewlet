@@ -15,9 +15,9 @@ type HarnessReads struct {
 }
 
 // MaxHarnessReadsKeyBytes bounds the ids a node's row says, together, as JSON
-// writes them: a ring of fifteen at the longest id a config admits
-// (internal/secrets' MaxStreamKeyIDBytes). A NODE PAST IT SAYS NOTHING rather
-// than less: a key left out would read as one it lacks.
+// writes them: 273 keys of the fleet's own, each named by twelve digits, which
+// are renewed every ninety days (internal/fleetkeys). A NODE PAST IT SAYS NOTHING
+// rather than less: a key left out would read as one it lacks.
 const MaxHarnessReadsKeyBytes = 4 << 10
 
 // MayOpen reports whether the node may open h: false only where it says that it

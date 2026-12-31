@@ -201,6 +201,12 @@ type runningNode struct {
 	says coord.NodeStatusRecord
 }
 
+// seesToData reports whether the node may hold a duty over the company's data: it has that, and runs its duties.
+func (n runningNode) seesToData() bool {
+	does, known := n.profile(n.id)
+	return known && does.HoldsData() && does.RunsWorkers()
+}
+
 // othersRunning is each of them but this one, in the order of their ids, with the rows of their status that read asks for. THIS NODE IS LEFT OUT
 // since it knows better: what the fleet has of it is older, and there is none before its presence is there.
 func (e *Engine) othersRunning(ctx context.Context, read coord.NodeStatusRead) ([]runningNode, error) {
