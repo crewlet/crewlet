@@ -108,9 +108,11 @@ type rig struct {
 	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
 	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
 	promptHooks string
-	// installs is how a run has its harness install plugins, nil for a harness whose plugins no
-	// seat keeps, and vendors the marketplace its harness fetches by itself, nil for none.
+	// installs is how a run has its harness install plugins and writes how it writes one itself, nil
+	// for a harness whose plugins no seat keeps, and vendors the marketplace its harness fetches by
+	// itself, nil for none.
 	installs *installing
+	writes   *writing
 	vendors  *vendorMarket
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
@@ -254,6 +256,13 @@ var rigs = map[string]rig{
 				`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
 			market: ".claude/settings.json extraKnownMarketplaces.", plugin: ".claude/settings.json enabledPlugins.",
 			absent: "did not load", costly: asAnother},
+		writes: &writing{
+			files: nearFiles(".claude/market/"+nearPlugin, ".claude-plugin", ".claude/market/.claude-plugin/marketplace.json",
+				`{"name":"`+nearMarket+`","owner":{"name":"check"},"plugins":[{"name":"`+nearPlugin+`","source":"./`+nearPlugin+`"}]}`),
+			command: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add "$HOME/.claude/market" && ` +
+				`claude plugin install ` + nearPlugin + `@` + nearMarket,
+			leaves: []string{".claude/settings.json extraKnownMarketplaces." + nearMarket,
+				".claude/settings.json enabledPlugins." + nearPlugin + ":" + nearMarket}},
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",
@@ -291,6 +300,13 @@ var rigs = map[string]rig{
 				`for plugin in {PLUGINS}; do codex plugin add "$plugin@` + farMarket + `" || exit; done`,
 			market: ".codex/config.toml marketplaces.", plugin: ".codex/config.toml plugins.",
 			absent: "was not there as the run began", costly: requiringAServer},
+		// The list Codex finds by itself, whose paths are below the home (0.180.0).
+		writes: &writing{
+			files: nearFiles(".codex/plugins/"+nearPlugin, ".codex-plugin", ".agents/plugins/marketplace.json",
+				`{"name":"`+nearMarket+`","plugins":[{"name":"`+nearPlugin+`","source":{"source":"local","path":"./.codex/plugins/`+nearPlugin+
+					`"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}`),
+			command: `CODEX_HOME="$HOME/.codex" codex plugin add ` + nearPlugin + `@` + nearMarket,
+			leaves:  []string{".codex/config.toml plugins." + nearPlugin + ":" + nearMarket}},
 		// A copy without .agents/plugins/marketplace.json is none to it (0.180.0).
 		vendors: &vendorMarket{from: "https://github.com/openai/plugins.git",
 			lists: map[string]string{".agents/plugins/marketplace.json": "openai-curated",

@@ -320,13 +320,13 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 
 // WHAT THE HOME'S SETTINGS NAME BESIDE THEM, CODEX FINDS WHERE IT IS ASKED ABOUT THEM, or it refuses
 // every run in the box over a file that is there: in their folder, in a directory of it, among its
-// skills, under a name with a dot, and beside the folder, a link to one too. Nothing they don't name
+// skills or plugins, under a name with a dot, and beside the folder, a link to one too. Nothing they don't name
 // is there, and whatever they name, nothing that Codex writes there itself, its sign-in above all.
 // The home stays as it was, and the directory is gone.
 //
 // Mutations, each red: move the settings alone; leave out what lies around the folder, or look for it
 // around the link; link what they don't name; link one of Codex's own, by the folder's list or by its
-// dot; link its skills' directory whole, or its own skills in it.
+// dot; link its skills' or its plugins' directory whole, or what is Codex's own in either.
 func TestCodexFindsWhatTheHomesSettingsNameWhereItIsAskedAboutThem(t *testing.T) {
 	t.Parallel()
 	codexs, persons := codexHomeNames(t)
@@ -338,35 +338,35 @@ func TestCodexFindsWhatTheHomesSettingsNameWhereItIsAskedAboutThem(t *testing.T)
 			at := filepath.Join(paths.Home, folder)
 			put(t, filepath.Dir(at), "my notes/n.md", "around ")
 			put(t, filepath.Dir(at), "unnamed/n.md", "")
-			named := []string{`"mine.md"`, `"sub/c.md"`, `".prompts/p.md"`, `"skills/house/voice.md"`, `"../my notes/n.md"`}
+			named := []string{`"mine.md"`, `"sub/c.md"`, `".prompts/p.md"`, `"skills/house/voice.md"`, `"plugins/near/voice.md"`,
+				`"../my notes/n.md"`}
 			for path, text := range map[string]string{"mine.md": "mine ", "sub/c.md": "below ", ".prompts/p.md": "dotted ",
-				"skills/house/voice.md": "house ", "unnamed.md": ""} {
+				"skills/house/voice.md": "house ", "plugins/near/voice.md": "near ", "plugins/unnamed/f": "", "unnamed.md": ""} {
 				put(t, at, path, text)
 			}
 			if at != paths.CodexHome() {
 				link(t, folder, paths.CodexHome())
 			}
-			own, there, skills := map[string]bool{}, []string{".prompts", "config.toml", "mine.md", "skills", "sub"}, []string{"house"}
-			for _, path := range codexs {
-				top, _, _ := strings.Cut(path, "/")
-				own[top] = true
-			}
+			// What its home holds, and what each directory of it that Codex writes in too does.
+			holds := map[string][]string{"there": {".prompts", "config.toml", "mine.md", "skills", "plugins", "sub"},
+				"skills": {"house"}, "plugins": {"near"}}
 			for _, path := range slices.Concat(codexs, persons) {
 				put(t, at, path, "")
 				named = append(named, `"`+path+`"`)
-				if top, below, _ := strings.Cut(path, "/"); top == "skills" {
-					skill, _, _ := strings.Cut(below, "/")
-					skills = append(skills, skill)
-				} else if !own[top] {
-					there = append(there, top)
-				}
 			}
-			skills = slices.DeleteFunc(skills, func(skill string) bool { return skill == ".system" })
+			for _, path := range persons {
+				in, name, _ := strings.Cut(path, "/")
+				if _, shared := holds[in]; !shared {
+					in, name = "there", path
+				}
+				name, _, _ = strings.Cut(name, "/")
+				holds[in] = append(holds[in], name)
+			}
 			writeHostProgram(t, paths.BinDir()+"/codex", []byte("#!/bin/sh\nrec="+shellword.Quote(record)+`
 cd "$CODEX_HOME" || exit 4
-pwd -P > "$rec/home"; ls -A > "$rec/there"; ls -A .. > "$rec/around"; ls -A skills > "$rec/skills"
-cat mine.md sub/c.md .prompts/p.md skills/house/voice.md "../my notes/n.md" > "$rec/read" 2>&1
-mkdir -p skills/.system; echo written | tee state_5.sqlite skills/.system/written > auth.json
+pwd -P > "$rec/home"; ls -A > "$rec/there"; ls -A .. > "$rec/around"; ls -A skills > "$rec/skills"; ls -A plugins > "$rec/plugins"
+cat mine.md sub/c.md .prompts/p.md skills/house/voice.md plugins/near/voice.md "../my notes/n.md" > "$rec/read" 2>&1
+mkdir -p skills/.system plugins/cache; echo written | tee state_5.sqlite skills/.system/written plugins/cache/written > auth.json
 i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
 echo '{"id":2,"result":{"config":{},"layers":[]}}'
 `), 0o700)
@@ -378,10 +378,10 @@ echo '{"id":2,"result":{"config":{},"layers":[]}}'
 			listed := func(file string) []string {
 				return slices.Sorted(strings.SplitSeq(strings.TrimSpace(readBoxFile(record, file)), "\n"))
 			}
-			if got := readBoxFile(record, "read"); got != "mine below dotted house around " {
+			if got := readBoxFile(record, "read"); got != "mine below dotted house near around " {
 				t.Errorf("from its home Codex reads %q", got)
 			}
-			for file, want := range map[string][]string{"there": there, "skills": skills} {
+			for file, want := range holds {
 				slices.Sort(want)
 				if got, want := listed(file), slices.Compact(want); !slices.Equal(got, want) {
 					t.Errorf("%s: its home holds\n%q, want\n%q", file, got, want)

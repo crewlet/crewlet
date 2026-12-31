@@ -76,12 +76,14 @@ type codexPluginsLine struct {
 }
 
 // missingPlugin is one of those: the file that switches it on, why it is not there, in Codex's
-// words, and its marketplace where it is that one that could not be fetched.
+// words, and its marketplace where it is that one that could not be fetched. Of one that is stale the
+// box has a copy still, which the run goes without.
 type missingPlugin struct {
 	Plugin string `json:"plugin"`
 	By     string `json:"by"`
 	Market string `json:"market,omitempty"`
 	Why    string `json:"why"`
+	stale  bool
 }
 
 // withoutServer is one of those servers: its plugin, the file that switches that on, and why the
@@ -147,12 +149,12 @@ func runCodexPlugins(ctx context.Context, f flags, _ io.Reader, stdout, stderr i
 		return exitError
 	}
 	line := s.bring(ctx, strings.TrimSpace(getenv(s.KeyEnv)) != "")
-	line.Without = s.unstarted(ctx)
+	line.Without = s.unstarted(ctx, line.Missing)
 	if err = s.end(ctx); err != nil {
 		fmt.Fprintf(stderr, "notehelper: ending what Codex left of fetching plugins: %v\n", err)
 	}
 	_ = os.RemoveAll(s.Dir) // links to what the box keeps, never that itself
-	said := []byte(switchedOff(line.Without) + "\n")
+	said := []byte(switchedOff(line.Missing, line.Without) + "\n")
 	if len(line.Fetched)+len(line.Missing)+len(line.Without) > 0 {
 		var event []byte
 		event, err = json.Marshal(line)
@@ -281,9 +283,12 @@ func (s *pluginStep) ownMarket(ctx context.Context, n int, m pluginMarket) (out 
 }
 
 // add has Codex install, from the copy of m, each of its plugins that is not there at version ("" for
-// any), in home; where fault says why there is no copy, none. A FOLDER'S EACH TIME: Codex goes by the
-// copy it made of one, whatever has changed in the folder since (measured, 0.180.0). It is those of
-// which there is then no version at all.
+// any), in home; where fault says why there is no copy, none. It is those of which there is then no
+// version at all.
+//
+// A FOLDER'S IS THE RUN'S AS IT STANDS THERE NOW, so it is installed each time, and one that Codex can't
+// install from there any more is stale: Codex goes by the copy it made of one, whatever has become of the
+// folder since (measured, 0.180.0), what a person deleted from the seat's files included.
 func (s *pluginStep) add(ctx context.Context, home string, m pluginMarket, version, fault string) (missing []missingPlugin) {
 	folder := !m.Git && m.Name != codexOwnMarket && !codexAccountMarkets[m.Name]
 	for _, p := range m.Plugins {
@@ -294,7 +299,8 @@ func (s *pluginStep) add(ctx context.Context, home string, m pluginMarket, versi
 		if fault == "" {
 			lost.Market, lost.Why = "", s.plugin(ctx, home, "", "add", "--json", "--", p.Plugin)
 		}
-		if lost.Why != "" && !s.there(p.Plugin, "") {
+		lost.stale = s.there(p.Plugin, "")
+		if lost.Why != "" && (!lost.stale || folder && fault == "" && ctx.Err() == nil) {
 			missing = append(missing, lost)
 		}
 	}
@@ -328,12 +334,15 @@ func (s *pluginStep) folder(id string) (string, bool) {
 // that switches it off (0.180.0, measured): a plugin that one run installed would end every later
 // run of its seat, and none could take it out. ONLY THOSE ARE TRIED, by a server in the box's home:
 // Codex goes on without any other. Once is enough: one that is off keeps its name from another
-// plugin's (measured).
-func (s *pluginStep) unstarted(ctx context.Context) []withoutServer {
+// plugin's (measured). The run has none of what is missing, a stale copy of it included.
+func (s *pluginStep) unstarted(ctx context.Context, missing []missingPlugin) []withoutServer {
 	var required []withoutServer
 	var longest time.Duration
 	for _, m := range s.Markets {
 		for _, p := range m.Plugins {
+			if slices.ContainsFunc(missing, func(lost missingPlugin) bool { return lost.Plugin == p.Plugin }) {
+				continue
+			}
 			limits := s.required(p.Plugin)
 			for _, name := range slices.Sorted(maps.Keys(limits)) {
 				wait := 2*limits[name] + time.Duration(s.Spare)*time.Second
@@ -347,7 +356,11 @@ func (s *pluginStep) unstarted(ctx context.Context) []withoutServer {
 	}
 	ctx, over := forAtMost(ctx, longest)
 	defer over()
-	server, err := startSpoken(ctx, s.serve, func(cmd *exec.Cmd) { cmd.Env = append(os.Environ(), s.mark) })
+	serve := s.serve
+	if off := switchedOff(missing, nil); off != "" {
+		serve = append(slices.Clone(serve), "-c", off)
+	}
+	server, err := startSpoken(ctx, serve, func(cmd *exec.Cmd) { cmd.Env = append(os.Environ(), s.mark) })
 	if err != nil {
 		return nil // nor does the run's own, which says why
 	}
@@ -445,18 +458,27 @@ func requiredIn(v any, found map[string]time.Duration) {
 	}
 }
 
-// switchedOff is the setting that switches servers off, "" for none.
-func switchedOff(servers []withoutServer) string {
-	byPlugin := map[string]string{}
+// switchedOff is the setting that has the run go without what its box has: the stale ones of missing,
+// and servers, no plugin of which is among those. "" where there is nothing of either.
+func switchedOff(missing []missingPlugin, servers []withoutServer) string {
+	off := map[string]string{}
 	for _, w := range servers {
-		byPlugin[w.Plugin] += "," + codexText(w.Server) + "={enabled=false}"
+		off[w.Plugin] += "," + codexText(w.Server) + "={enabled=false}"
 	}
-	if len(byPlugin) == 0 {
+	for id, of := range off {
+		off[id] = "mcp_servers={" + of[1:] + "}"
+	}
+	for _, p := range missing {
+		if p.stale {
+			off[p.Plugin] = "enabled=false"
+		}
+	}
+	if len(off) == 0 {
 		return ""
 	}
 	var plugins []string
-	for _, id := range slices.Sorted(maps.Keys(byPlugin)) {
-		plugins = append(plugins, codexText(id)+"={mcp_servers={"+byPlugin[id][1:]+"}}")
+	for _, id := range slices.Sorted(maps.Keys(off)) {
+		plugins = append(plugins, codexText(id)+"={"+off[id]+"}")
 	}
 	return "plugins={" + strings.Join(plugins, ",") + "}"
 }
@@ -604,13 +626,17 @@ func codexOwnFault(log string) string {
 }
 
 // codexFault is why a command of Codex's failed with err, by what it said: what it says of the
-// marketplace it was to bring up to date, else its error and what caused it, else all of it.
+// marketplace it was to bring up to date, else its error and what caused it, once where both are the
+// same words, else all of it.
 func codexFault(said, market string, err error) string {
 	why := said
 	if _, rest, ok := strings.Cut(said, "Failed to upgrade marketplace `"+market+"`: "); ok {
 		why, _, _ = strings.Cut(rest, "\nError: ")
 	} else if _, rest, ok := strings.Cut("\n"+said, "\nError: "); ok {
 		why = rest
+		if what, cause, _ := strings.Cut(rest, "\nCaused by:\n"); strings.TrimSpace(cause) == strings.TrimSpace(what) {
+			why = what
+		}
 	}
 	return cmp.Or(codexReason(why), err.Error())
 }
