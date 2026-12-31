@@ -262,13 +262,13 @@ func (m *Mover) does(ctx context.Context, step OwnStep, record coord.ObjectBacke
 // looksAgain has a second look under way, unless something is, or this node doesn't go by that record yet or doesn't reach the
 // store that the files are in.
 func (m *Mover) looksAgain(ctx context.Context, record coord.ObjectBackends) {
-	kept := m.cfg.Kept()
+	kept, since, ok := m.cfg.Kept(record)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.passes != nil || kept.Version != record.Version || kept.In.Shut != nil {
+	if m.passes != nil || !ok || since != m.since || kept.In.Shut != nil {
 		return
 	}
-	one := &passes{version: record.Version, second: true}
+	one := &passes{record: record, second: true}
 	m.goes(ctx, one, func(ctx context.Context) (keep func()) {
 		looked := m.looks(ctx, kept.In.Backend, func(ctx context.Context) error { return m.stands(ctx, one) })
 		looked.Version, looked.Ended = record.Version, m.cfg.Now()

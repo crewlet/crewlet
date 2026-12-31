@@ -40,8 +40,9 @@ type fleet struct {
 	ended  chan struct{}            // closed as a watch is to end
 	cut    error                    // why nobody answers
 	read   func()                   // runs once the record was read, before that is answered
-	asks   func()                   // runs once a watch was asked for and took what it says first, before that is answered
-	behind bool                     // it is read as it was first written
+	begins func()                   // runs once a watch was asked for, before it takes what it says first
+	asks   func()                   // runs once it took that, before it is answered
+	behind bool                     // the record is read as it was first written
 }
 
 // client is one way to reach a store.
@@ -152,11 +153,14 @@ func (f *fleet) ObjectBackendsStand(ctx context.Context, version uint64) (bool, 
 
 func (f *fleet) WatchObjectBackends(ctx context.Context) (<-chan coord.ObjectBackendsUpdate, error) {
 	f.mu.Lock()
-	broker, deaf, late, asks, ended, cut := f.broker, f.deaf, f.late, f.asks, f.ended, f.cut
-	f.asks = nil
+	broker, deaf, late, begins, asks, ended, cut := f.broker, f.deaf, f.late, f.begins, f.asks, f.ended, f.cut
+	f.begins, f.asks = nil, nil
 	f.mu.Unlock()
 	if cut != nil {
 		return nil, cut
+	}
+	if begins != nil {
+		begins()
 	}
 	ctx, stop := context.WithCancel(ctx)
 	updates, err := broker.WatchObjectBackends(ctx)
@@ -852,6 +856,61 @@ func TestAPutFindsTheRecordOfAStoreThatWentBack(t *testing.T) {
 		synctest.Wait()
 		if goesBy(w) != "a (1)" || lacks(w) != "" {
 			t.Errorf("the node goes by %s and lacks %q", goesBy(w), lacks(w))
+		}
+	})
+}
+
+// WHAT WAS FOUND WHERE THE FILES ARE COUNTS AS LONG AS THE NODE GOES BY THE SAME RECORD UNDER ONE WATCH. A store that went back ends the watch and may have
+// the record as it was, without what came into its own bucket since; and with none on, nothing would tell the node. Nor does it go by a record that it is
+// yet to hear of, or by another at the version of its own.
+//
+// Mutations: compare versions; count the records alone, or the watches that ended; say so with no watch on, or before that has said anything.
+func TestWhatWasFoundCountsUnderOneWatch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		first := f.says("a")
+		begins := make(chan struct{})
+		f.begins = func() { <-begins }
+		w := f.node(first)
+		synctest.Wait()
+		if _, _, ok := w.KeptBy(first); ok {
+			t.Error("with a watch that has said nothing yet, what is found counts")
+		}
+		close(begins)
+		synctest.Wait()
+		by := func(record coord.ObjectBackends, want bool) uint64 {
+			t.Helper()
+			kept, since, ok := w.KeptBy(record)
+			if ok != want || kept.In != w.Kept().In {
+				t.Errorf("the node goes by %s, and says of a record at %d that it goes by it: %v, with files in %s", goesBy(w), record.Version, ok, kept.In.Name)
+			}
+			return since
+		}
+		one := by(first, true)
+		if by(first, true) != one {
+			t.Error("with nothing heard since, what was found doesn't count")
+		}
+		second := f.says("a", "b")
+		by(second, false)
+		synctest.Wait()
+		by(first, false)
+		two := by(second, true)
+		f.ends()
+		synctest.Wait()
+		by(second, false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		three := by(second, true)
+		f.goesBack(1)
+		other := f.says("c")
+		by(other, false)
+		f.ends()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		by(second, false)
+		if four := by(other, true); one == two || two == three || three == four {
+			t.Errorf("what was found counts on: %d, with another record %d, with that watch ended %d, and with another at the same version %d", one, two, three, four)
 		}
 	})
 }

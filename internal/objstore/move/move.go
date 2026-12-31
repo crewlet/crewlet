@@ -42,9 +42,11 @@
 // THE RECORD SAYS HOW FAR A MOVE IS, and [Next] what comes next: from the record, the store that the files are to be in,
 // what the nodes say of themselves and the last pass, and from nothing else. So a [Mover] may end at any moment, and
 // whoever looks next goes on. Somebody who wants the files elsewhere on the way, or back, only says where: what comes next
-// leads there from wherever they are. The broker may be put back from an older copy of its store under a mover that runs on: the
-// record is as it was then, and so is what was copied into the broker's own bucket. The mover sees that by a lower version, and
-// forgets what its passes found.
+// leads there from wherever they are.
+//
+// THE BROKER MAY BE PUT BACK FROM AN OLDER COPY OF ITS STORE under a mover that runs on. What was copied into the broker's own bucket
+// since is gone then, and the record is as it was, at the same version too where nobody had written it since. But every watch of it
+// ends. So what a pass found counts only as long as the mover's node goes by the same record under the same watch.
 //
 // # What can't be read whole
 //

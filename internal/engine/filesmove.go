@@ -92,7 +92,7 @@ func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*files
 // filesMovedBy is how f moves them: what it reads and writes, and whom it asks.
 func (e *Engine) filesMovedBy(f *filesMoveDuty) move.Config {
 	cfg := move.Config{Records: askedStores{e.backends.Fleet}, Rows: f.rows,
-		Name: objectStoreNamed, Kept: e.backends.Objects.Kept, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
+		Name: objectStoreNamed, Kept: e.backends.Objects.KeptBy, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
 		Hinders: func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error) {
 			return e.filesHindered(ctx, f.rows, wish, anew)
 		},

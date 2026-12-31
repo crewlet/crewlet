@@ -54,6 +54,9 @@
 // What a watch says first is the record as the leader had it once the watch was asked for, and what it says after that came
 // later. WHAT WAS ONLY READ IS NOTHING TO GO BY: a member that is behind gives an older one, at a lower version too. The node
 // asks whether it stands first, which such a member can't say.
+//
+// WHAT SOMEBODY FOUND OUT WHERE THE FILES ARE COUNTS UNDER ONE WATCH ([Whereabouts.KeptBy]): once that ended the store may have
+// gone back with the record as it was, and without what the broker's own bucket got since.
 package whereabouts
 
 import (
@@ -134,6 +137,8 @@ type Whereabouts struct {
 
 	mu      sync.Mutex
 	at      view
+	words   uint64                // how often the node came to go by a record, and a watch of it ended
+	hears   bool                  // whether a watch is on that has said what it says first
 	opening []coord.ObjectBackend // the stores that somebody opens ([Whereabouts.opens])
 	puts    map[string]int        // those under way, by the store that each goes into
 	signed  map[string]time.Time  // until when a client may put into a store by itself
@@ -390,14 +395,16 @@ func (w *Whereabouts) watch(ctx context.Context) {
 		updates, err := w.cfg.Records.WatchObjectBackends(ctx)
 		if err == nil {
 			for u := range updates {
-				if u.Current {
-					tries = 1
-				}
 				if u.Backends != nil {
 					w.hear(ctx, *u.Backends, asked)
 					asked = u.Backends.Version // What it says next takes the place of this one.
 				}
+				if u.Current {
+					tries = 1
+					w.watched(true)
+				}
 			}
+			w.watched(false)
 		}
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "object_stores_watch_ended", "error", err, "detail", "this node goes by what it last heard, and watches again")
@@ -407,6 +414,15 @@ func (w *Whereabouts) watch(ctx context.Context) {
 			return
 		case <-time.After(backoff.Doubling(tries, againFirst, againMost)):
 		}
+	}
+}
+
+// watched is that a watch has said what it says first, or has ended.
+func (w *Whereabouts) watched(on bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.hears = on; !on {
+		w.words++
 	}
 }
 
@@ -439,6 +455,7 @@ func (w *Whereabouts) another() {
 
 // follows is what a node goes by once it hears of record, and went by v before.
 func (w *Whereabouts) follows(v view, record coord.ObjectBackends) view {
+	w.words++
 	next, had := view{record: record, over: make(chan struct{})}, slices.Concat(v.stores, v.left)
 	for _, entry := range record.Named() {
 		next.stores = append(next.stores, w.carried(had, entry))
@@ -523,6 +540,16 @@ func (w *Whereabouts) Kept() objstore.Kept {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.at.kept
+}
+
+// KeptBy is where they are by record, for whoever goes by what it finds there for longer, and false while the node goes by
+// another: one that it is yet to hear of, or that a store which went back has lost, at the same version too. So it is with no
+// watch on, since ONLY THE END OF ONE TELLS OF SUCH A STORE. since is another number, never one of before, with each record and
+// each watch.
+func (w *Whereabouts) KeptBy(record coord.ObjectBackends) (kept objstore.Kept, since uint64, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at.kept, w.words, w.hears && reflect.DeepEqual(record, w.at.record)
 }
 
 // Reached is the store called name as the node has it open, whatever the record says of what goes there, and false where it doesn't, or the

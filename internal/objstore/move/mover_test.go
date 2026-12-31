@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -105,8 +106,10 @@ type moving struct {
 	to      *gate
 	rows    nobodys
 	kept    objstore.Kept
-	nodes   error  // why nobody can say which nodes run
-	told    string // the record that they were last asked for
+	goes    coord.ObjectBackends // the record that this node goes by
+	since   uint64               // another number for each, and for each watch that ended
+	nodes   error                // why nobody can say which nodes run
+	told    string               // the record that they were last asked for
 	changed int
 	says    whereabouts.State
 }
@@ -132,7 +135,10 @@ func newMoving(t *testing.T, said string, files int) (*moving, *move.Mover) {
 }
 
 func (m *moving) config() move.Config {
-	return move.Config{Records: m.fleet, Rows: &m.rows, Name: nameOf, Now: time.Now, Kept: func() objstore.Kept { return m.kept },
+	return move.Config{Records: m.fleet, Rows: &m.rows, Name: nameOf, Now: time.Now,
+		Kept: func(record coord.ObjectBackends) (objstore.Kept, uint64, bool) {
+			return m.kept, m.since, reflect.DeepEqual(record, m.goes)
+		},
 		Changed: func() { m.changed++ }, Nodes: func(_ context.Context, record coord.ObjectBackends) ([]move.Node, error) {
 			m.told = saidOf(record)
 			return []move.Node{{Name: "node-a", Says: &m.says}}, m.nodes
@@ -152,13 +158,27 @@ func (m *moving) writes(said string) {
 	if err != nil || !ok {
 		m.t.Fatalf("SetObjectBackends = %v, %v", ok, err)
 	}
-	m.hears(is.Version)
+	m.hears(is)
 }
 
-// hears has this node go by the record at version.
-func (m *moving) hears(version uint64) {
-	m.kept = objstore.Kept{In: objstore.Place{Name: "b", Backend: m.to}, Also: []objstore.Place{{Name: "a", Backend: m.from}}, Version: version}
-	m.says.Version = version
+// hears has this node go by record from now on.
+func (m *moving) hears(record coord.ObjectBackends) {
+	m.kept = objstore.Kept{In: objstore.Place{Name: "b", Backend: m.to}, Also: []objstore.Place{{Name: "a", Backend: m.from}}}
+	m.goes, m.says.Version = record, record.Version
+	m.since++
+}
+
+// goesBack has the broker put back from a copy of its store that has the record as said, at the same version as the first one, and nothing in b. This node
+// doesn't notice yet.
+func (m *moving) goesBack(records *asked, said string) {
+	m.t.Helper()
+	m.fleet, m.to.Backend = coordmemory.NewFleet(), memobj.New()
+	records.Fleet = m.fleet
+	record := recordOf(said)
+	record.Version = 0
+	if _, ok, err := m.fleet.SetObjectBackends(m.t.Context(), record); err != nil || !ok {
+		m.t.Fatalf("SetObjectBackends = %v, %v", ok, err)
+	}
 }
 
 // is what the record says.
@@ -228,13 +248,14 @@ func TestAPassEndsWithTheRecordItBeganAt(t *testing.T) {
 		if at := look(); !at.Pass || m.to.waits.Load() != 1 {
 			t.Fatalf("the premise: %+v with %d copies under way", at, m.to.waits.Load())
 		}
-		was := m.kept.Version
+		was := m.goes
 		m.writes("b, a (closed)")
+		is := m.goes
 		m.hears(was)
 		if at := look(); !at.Pass || at.Report != nil || m.to.waits.Load() != 0 {
 			t.Errorf("with this node at the record before: %+v, and %d copies are under way", at, m.to.waits.Load())
 		}
-		m.hears(was + 1)
+		m.hears(is)
 		if at := look(); !at.Pass || m.to.waits.Load() != 1 {
 			t.Errorf("once it goes by that: %+v, and %d copies are under way", at, m.to.waits.Load())
 		}
@@ -323,7 +344,7 @@ func TestTheRowsAreAskedByTheLastPass(t *testing.T) {
 // store that somebody had the files go to since the pass began. So it says that a file is lost only as long as the record is the one that it goes by,
 // and ends where that is another, also under a look that read it before.
 //
-// Mutations: ask nobody; ask before the rows are read; go on where the record is another; take no answer for yes.
+// Mutations: ask nobody; ask before the rows are read; go on where the record is another; take no answer for yes; ask about the version alone.
 func TestAFileThatWentIntoANewerStoreIsNotLost(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -335,6 +356,9 @@ func TestAFileThatWentIntoANewerStoreIsNotLost(t *testing.T) {
 		"where somebody has them go elsewhere":    {meanwhile: func(m *moving, _ *asked, _ *newcomer) { m.writes("c, b, a") }},
 		"where somebody does as the rows are read": {meanwhile: func(m *moving, _ *asked, rows *newcomer) {
 			rows.asks = func() { m.writes("c, b, a") }
+		}},
+		"where the store went back, and another record came to that version": {meanwhile: func(m *moving, r *asked, _ *newcomer) {
+			m.goesBack(r, "c, b, a")
 		}},
 		"where nobody can say": {meanwhile: func(_ *moving, r *asked, _ *newcomer) { r.stands = errDenied }, waits: errDenied.Error()},
 	} {
@@ -381,13 +405,25 @@ func TestAFileThatWentIntoANewerStoreIsNotLost(t *testing.T) {
 	}
 }
 
-// WHAT A PASS FOUND SAYS NOTHING ONCE THE BROKER WAS PUT BACK FROM AN OLDER COPY OF ITS STORE: the record is at a version again at which a pass came to its
-// end, and what that copied into the broker's own bucket is gone. So the old store is let go only after a pass that began since.
+// WHAT A PASS FOUND SAYS NOTHING ONCE THE BROKER WAS PUT BACK FROM AN OLDER COPY OF ITS STORE: what it copied into the broker's own bucket is gone, though
+// the record be as it was. So the old store is let go only after a pass that began since. A NODE HEARS OF THAT BY A WRITE OF ITS OWN, which ends its watch, so
+// a look writes before it goes by anything that was found.
 //
-// Mutations: go by the last pass of that version; look only for a version lower than the one that was read, and not than the one that was written.
+// Mutations: go by the last pass of that version; go by it for as long as the node goes by the same record; ask nothing, or once that was held against what
+// the node goes by; go by what was found by the record before the one that was written; go on where nobody answers.
 func TestWhatAPassFoundIsForgottenWhereTheStoreWentBack(t *testing.T) {
 	t.Parallel()
-	for name, looks := range map[string]int{"right after the record was written": 0, "once that was read": 1} {
+	for name, tc := range map[string]struct {
+		writes bool // the look that lets the old store go comes first
+		since  func(*moving, *asked)
+	}{
+		"before the old one was let go": {since: func(m *moving, _ *asked) { m.since++ }},
+		"and only the answer to a write shows it": {since: func(m *moving, r *asked) {
+			r.asks = func() { m.since++ }
+		}},
+		"after it was": {writes: true, since: func(m *moving, _ *asked) { m.since++ }},
+		"after it was, which this node never knew": {writes: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -408,15 +444,24 @@ func TestWhatAPassFoundIsForgottenWhereTheStoreWentBack(t *testing.T) {
 					synctest.Wait()
 					return at
 				}
-				if first, second := look(), look(); !first.Pass || second.Write == nil || m.is() != "b" {
-					t.Fatalf("the premise: %+v and %+v, and the record says %s", first, second, m.is())
+				if at := look(); !at.Pass || m.changed != 1 {
+					t.Fatalf("the premise: %+v, and %d passes were over", at, m.changed)
 				}
-				for range looks {
+				if tc.writes {
 					look()
 				}
-				m.fleet, m.to.Backend = coordmemory.NewFleet(), memobj.New()
-				records.Fleet = m.fleet
-				m.writes("b, a (closed)")
+				records.stands = errDenied
+				if at, lookErr := mover.Look(t.Context(), toB); !errors.Is(lookErr, errDenied) || at.Write != nil {
+					t.Errorf("where nobody says whether the record stands: %+v, %v", at, lookErr)
+				}
+				records.stands = nil
+				if is := m.is(); is == "b" != tc.writes {
+					t.Fatalf("the premise: the record says %s", is)
+				}
+				m.goesBack(records, "b, a (closed)")
+				if tc.since != nil {
+					tc.since(m, records)
+				}
 				if at := look(); !at.Pass || at.Write != nil || at.Report != nil || m.is() != "b, a (closed)" {
 					t.Errorf("once the store went back: %+v, and the record says %s", at, m.is())
 				}
@@ -429,15 +474,94 @@ func TestWhatAPassFoundIsForgottenWhereTheStoreWentBack(t *testing.T) {
 	}
 }
 
-// asked is the fleet's record, of which stands is why nobody can say whether it does, nil where somebody can.
+// NOR DOES A PASS GO ON THAT IS UNDER WAY AS THE STORE GOES BACK: it would never look again for what it has found or copied by then. The next look has
+// another begin, which brings all that is missing.
+//
+// Mutation: end none whose record is as it was.
+func TestAPassEndsWhereTheStoreWentBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newMoving(t, "b, a (closed)", 1)
+		early := objstore.KeyAt(time.Now()).Name()
+		for _, b := range []objstore.Backend{m.from, m.to.Backend} {
+			if err := b.Put(t.Context(), early, strings.NewReader("x"), objstore.PutMeta{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		records, cfg := &asked{Fleet: m.fleet}, m.config()
+		cfg.Records = records
+		mover, err := move.NewMover(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		look := func(copies int32) move.Progress {
+			t.Helper()
+			at, lookErr := mover.Look(t.Context(), toB)
+			if synctest.Wait(); lookErr != nil || m.to.waits.Load() != copies {
+				t.Errorf("%+v, %v, with %d copies under way, want %d", at, lookErr, m.to.waits.Load(), copies)
+			}
+			return at
+		}
+		look(1)
+		m.goesBack(records, "b, a (closed)")
+		m.since++
+		look(2)
+		close(m.to.open)
+		synctest.Wait()
+		if at := look(0); m.is() != "b" || m.changed != 1 || at.Report == nil || at.Report.Copied.Objects != 2 {
+			t.Errorf("after the pass that began since: %+v, and the record says %s after %d", at.Report, m.is(), m.changed)
+		}
+	})
+}
+
+// A NODE BEGINS NOTHING BY A RECORD THAT IS GONE, though the one that stands has come to its version since the store went back: it would copy between the
+// stores that the other one named. Once it goes by the one that stands it does.
+//
+// Mutations: compare versions; begin all the same.
+func TestNoPassBeginsByARecordThatIsGone(t *testing.T) {
+	t.Parallel()
+	for name, had := range map[string]string{"which named fewer stores": "c", "which named as many": "c, d (closed)"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, mover := newMoving(t, "b, a (closed)", 1)
+				close(m.to.open)
+				is, gone := m.goes, recordOf(had)
+				gone.Version = is.Version
+				m.hears(gone)
+				m.kept.Also = m.kept.Also[:len(gone.Also)]
+				if at, err := mover.Look(t.Context(), toB); err != nil || at.Report != nil || at.Waits != "" {
+					t.Errorf("as the node goes by %s: %+v, %v", had, at, err)
+				}
+				if synctest.Wait(); m.changed != 0 {
+					t.Errorf("as the node goes by %s, %d passes were over", had, m.changed)
+				}
+				m.hears(is)
+				if at, err := mover.Look(t.Context(), toB); err != nil || !at.Pass {
+					t.Errorf("once it goes by the one that stands: %+v, %v", at, err)
+				}
+				if synctest.Wait(); m.changed != 1 {
+					t.Errorf("once it goes by the one that stands, %d passes were over", m.changed)
+				}
+			})
+		})
+	}
+}
+
+// asked is the fleet's record, of which stands is why nobody can say whether it does, nil where somebody can, and asks runs once, as somebody has asked.
 type asked struct {
 	*coordmemory.Fleet
 	stands error
+	asks   func()
 }
 
 func (a *asked) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
 	if a.stands != nil {
 		return false, a.stands
+	}
+	if asks := a.asks; asks != nil {
+		a.asks = nil
+		asks()
 	}
 	return a.Fleet.ObjectBackendsStand(ctx, version)
 }
@@ -464,7 +588,6 @@ func TestNoPassBeginsWithAStoreOutOfReach(t *testing.T) {
 			"that is being opened": {kept: objstore.Kept{In: reached.In, Also: []objstore.Place{untried}}, why: whereabouts.ErrNotYet},
 		} {
 			m.kept = tc.kept
-			m.kept.Version = reached.Version
 			is, err := mover.Look(t.Context(), toB)
 			synctest.Wait()
 			if err != nil || !strings.HasSuffix(is.Waits, "(it): "+tc.why.Error()) || is.Silent != tc.silent || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
