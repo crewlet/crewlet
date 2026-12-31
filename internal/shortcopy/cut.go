@@ -36,10 +36,11 @@ func (r *record) startedAnew(member peerID) {
 	})
 	delete(r.readers, member)
 	delete(r.counted, member)
+	delete(r.closerAsked, member) // Whoever was asked answers no more.
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.shorter, func(p pair, _ difference) bool { return p.member == member }) // It takes on what it missed.
-	r.doubts(member, r.runs[member].crashed)
+	r.doubts(member, r.runs[member].unproven)
 }
 
 // doubts takes member's whole copies for ones that may have been cut down while it wasn't heard: by a crash, or by the leader
@@ -49,12 +50,12 @@ func (r *record) startedAnew(member peerID) {
 // is by an earlier look as well, and where one of those was wrong, so is this.
 //
 // It may have come back short itself. So whatever started after it was last heard may have been cut down to that.
-func (r *record) doubts(member peerID, crashed bool) {
+func (r *record) doubts(member peerID, unproven func(stream string) bool) {
 	said, heard := r.said[member]
 	for stream, copies := range r.full {
-		p := pair{stream, member}
+		p, crashed := pair{stream, member}, unproven(stream)
 		clean := heard && !crashed
-		if clean && r.noneShort(stream, member, r.countsWhole) {
+		if clean && r.noneShort(stream, member, r.clear) {
 			continue
 		}
 		seem := clean && r.noneShort(stream, member, r.seemsWhole)

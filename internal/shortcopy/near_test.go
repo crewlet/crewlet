@@ -77,7 +77,7 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 		"and single ones just before that":      {closer: []looks{{short: 41}, {at: 4 * time.Minute, short: 41}}, single: at(195, 200, 205, 210, 215, 220, 225, 230, 235)},
 		"none of them, and single ones at last": {closer: []looks{{}}, single: at(15, 65)},
 	} {
-		r, began := startedRecord("a"), time.Now()
+		r, began := besideDoubt("a"), time.Now()
 		mine := copies(two("a", 990), false)
 		r.own, r.before, r.groups["S"] = mine, mine, ids("a", "b")
 		r.hears(b.member, "b1", copies(two("b", 990), false), began)

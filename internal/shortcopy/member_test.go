@@ -31,6 +31,15 @@ func startedRecord(self string) *record {
 	return r
 }
 
+// besideDoubt is startedRecord of a member that started beside one in doubt, so that the copies of its mailboxes have to meet.
+func besideDoubt(self string) *record {
+	r := startedRecord(self)
+	for _, stream := range []string{"S", "T", "NEW"} {
+		r.mustMeet[stream] = true
+	}
+	return r
+}
+
 // groupIs is a note of the group a, b and c, whose copies are as full as copies says.
 func groupIs(copies map[string]fullness) roster {
 	out := roster{}

@@ -36,6 +36,8 @@ const (
 	closerSaid = ".closer-"
 	// placeSaid, that number and a raft group's name end that of what a server says of the group's log for such a look.
 	placeSaid = ".place-"
+	// doneSaid and that number end that of the answer to whether the server is done with it ([Watch.checksLate]).
+	doneSaid = ".done-"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -189,7 +191,7 @@ func (w *Watch) recall() error {
 	kept, keptErr := setAsideIn(w.storeDir, nil, func(string) bool { return true }, time.Now())
 	w.noted = maps.Clone(short)
 	w.record.recall(short, kept)
-	return errors.Join(err, keptErr)
+	return errors.Join(err, keptErr, readState(w.storeDir, thenFile, &w.record.stopped))
 }
 
 // remember tells the next start of the copies known to be short, where that changed. What
@@ -507,6 +509,7 @@ const (
 	refillsKey = "refilled"
 	afterKey   = "after_run"
 	differKey  = "differed"
+	unmetKey   = "unmet"
 )
 
 // RunBy is the metadata of a member's server that process runs, which nats-server sends
@@ -525,6 +528,9 @@ type Ended struct {
 	Run string
 	// Differed is the streams, with a space between, whose copy here and another's differed as that one stopped ([record.parts]).
 	Differed string
+	// Unmet is the mailboxes, likewise, whose copy here may have been cut down by a leader in doubt and hadn't met the others since
+	// ([record.startsMet]). Whoever that was may be gone by now, so this one's word is all that tells of it.
+	Unmet string
 }
 
 // Begun adds to metadata that its server begins at now on storeDir, whose last run ended like that, and which copies there were made anew
@@ -534,7 +540,7 @@ func Begun(metadata map[string]string, storeDir string, last Ended, now time.Tim
 		metadata[refillsKey] = refills
 	}
 	metadata[beganKey], metadata[cleanKey] = now.UTC().Format(time.RFC3339Nano), strconv.FormatBool(last.Clean)
-	metadata[afterKey], metadata[differKey] = last.Run, last.Differed
+	metadata[afterKey], metadata[differKey], metadata[unmetKey] = last.Run, last.Differed, last.Unmet
 }
 
 // run is one start of a member's server, by its own word.
@@ -543,6 +549,8 @@ type run struct {
 	// server is its id, after that of the run before it, where it began after the clean stop of that one, and differs what that one said
 	// of its copies ([Ended]).
 	server, after, differs string
+	// unmet is the mailboxes whose copy it says hadn't met the others then.
+	unmet string
 	// crashed is whether the store's last run ended in any way but a clean stop. One that doesn't say
 	// counts as one that did.
 	crashed bool
@@ -557,10 +565,15 @@ func (r run) differed(stream string) bool {
 	return slices.Contains(strings.Fields(r.differs), stream)
 }
 
+// unproven is whether its copy of stream has to be proven: it may have come back short, by a crash or by what that run said of it.
+func (r run) unproven(stream string) bool {
+	return r.crashed || slices.Contains(strings.Fields(r.unmet), stream)
+}
+
 // runOf reads what a server told with an answer that came in at now. Its clock and this one's differ,
 // so it is by its own that it has been up for as long as it has.
 func runOf(server string, metadata map[string]string, told, now time.Time) run {
-	is := run{process: RunnerOf(metadata), server: server, after: metadata[afterKey], differs: metadata[differKey], crashed: metadata[cleanKey] != strconv.FormatBool(true)}
+	is := run{process: RunnerOf(metadata), server: server, after: metadata[afterKey], differs: metadata[differKey], unmet: metadata[unmetKey], crashed: metadata[cleanKey] != strconv.FormatBool(true)}
 	if began, err := time.Parse(time.RFC3339Nano, metadata[beganKey]); err == nil && !told.Before(began) {
 		is.began = now.Add(-told.Sub(began))
 	}

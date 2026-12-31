@@ -35,6 +35,8 @@ type led struct {
 	// silent is who is in doubt since then for nothing but their silence, and undo what that ended ([record.heardLate]).
 	silent []peerID
 	undo   *undone
+	// late is whether that lasts for so long that the copies meet again meanwhile ([record.awaitsWord]).
+	late bool
 	// short is whether this member's own copy was before this lead, and lacks that a count behind one entry showed it to.
 	short, lacks bool
 	// heard is when another member than but was last heard, and silence the longest that nobody was since open began.
@@ -50,6 +52,8 @@ type undone struct {
 	clear []peerID
 	but   peerID
 	met   bool
+	// mustMeet is whether they had to meet before it already.
+	mustMeet bool
 }
 
 // stood is how another member's copy stood when it was last heard before a lead. BY THAT IT IS JUDGED ONCE THE LEAD CHANGES, as the new
@@ -83,7 +87,7 @@ func (r *record) stands(stream string, l *led, mine streamCopy, now time.Time) {
 		if told := r.told(p); short || told == copyLacking || told == copyStopped || r.shorter[p].stands() {
 			is.whole, is.seems = false, false
 		} else if !l.open && said.at.Before(now) {
-			is.held, is.whole, is.seems = said.copies[stream], is.whole || r.countsWhole(p), is.seems || r.seemsWhole(p)
+			is.held, is.whole, is.seems = said.copies[stream], is.whole || r.clear(p), is.seems || r.seemsWhole(p) || r.clear(p)
 		}
 		l.then[m] = is
 	}
@@ -133,6 +137,7 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 		}
 		before := l.heard
 		r.filledSince(stream, l, mine, now)
+		l.late = l.undo != nil && now.Sub(l.undo.at) > 2*lookEvery
 		untold := mine.term == 0 && l.term != 0 // The log doesn't run, and whoever leads now can't be told.
 		if untold || mine.term != l.term || mine.ledBy != "" && l.leader != "" && mine.ledBy != l.leader {
 			if !l.open {
@@ -179,11 +184,12 @@ func (r *record) judgesLead(stream string, l *led, members []peerID, now time.Ti
 		case m == r.self:
 		case !answered && now.Sub(l.since) <= freshFor:
 			told = false
-		case answered && (l.then[m].whole || r.countsWhole(p)):
+		case answered && (l.then[m].whole || r.clear(p)):
 		default:
 			bad = append(bad, m)
 			is := l.then[m]
-			silent = silent && (!answered && is.whole || slices.Contains(l.silent, m))
+			_, heard := r.said[m] // One never heard yet is judged by its first answer ([record.heardLate]).
+			silent = silent && (!answered && (is.whole || !heard) || slices.Contains(l.silent, m))
 			seem = seem && answered && (is.seems || r.seemsWhole(p))
 			is.whole = false
 			l.then[m] = is
@@ -214,7 +220,7 @@ func (r *record) keepsUndone(stream string, l *led, was map[peerID]stood, bad []
 		return
 	}
 	if l.undo == nil {
-		l.undo = &undone{at: l.since, then: was, but: l.but, met: l.met}
+		l.undo = &undone{at: l.since, then: was, but: l.but, met: l.met, mustMeet: r.mustMeet[stream]}
 		for m := range was {
 			if _, cut := r.cut[pair{stream, m}]; !cut {
 				l.undo.clear = append(l.undo.clear, m)
@@ -232,6 +238,8 @@ func (r *record) keepsUndone(stream string, l *led, was map[peerID]stood, bad []
 // THAT, AND A SERVER THAT RUNS ON OR STOPPED CLEANLY LOSES NOTHING, so it had nobody drop anything: all is as if it had answered in time.
 // Else an ordinary restart that takes longer would have every copy meet the others again, and one that stands still meets none.
 //
+// ONE THAT THIS MEMBER NEVER HEARD BEFORE says so itself: how its last run ended, and whether its copy had met the others.
+//
 // NOT ONE THAT HELD FEWER AT TWO LOOKS IN A ROW BEFORE ITS SILENCE, nor one filled again since, for that was short. And nothing comes back
 // where something else spoke against a copy meanwhile: a crash, a loss, another leader, one copy fewer for a refill.
 func (r *record) heardLate(member peerID, server string) {
@@ -241,7 +249,7 @@ func (r *record) heardLate(member peerID, server string) {
 			continue
 		}
 		s := r.shorter[pair{stream, member}]
-		if !heard || was.server != server && r.runs[member].crashed || s.last.After(s.since) || !r.runs[member].refilledAt(stream).Before(l.undo.at) {
+		if (!heard || was.server != server) && r.runs[member].unproven(stream) || s.last.After(s.since) || !r.runs[member].refilledAt(stream).Before(l.undo.at) {
 			l.silent, l.undo = nil, nil
 			continue
 		}
@@ -255,6 +263,9 @@ func (r *record) heardLate(member peerID, server string) {
 		if l.undo.met {
 			r.met[stream], l.met = true, true
 		}
+		if r.mustMeet[stream] = l.undo.mustMeet; !l.undo.mustMeet {
+			delete(r.mustMeet, stream)
+		}
 		l.silent, l.undo = nil, nil
 	}
 }
@@ -262,11 +273,12 @@ func (r *record) heardLate(member peerID, server string) {
 // unmeets has this member's own copy of stream meet every other one anew.
 func (r *record) unmeets(stream string) {
 	delete(r.met, stream)
+	r.mustMeet[stream] = true
 	r.disproves(pair{stream, r.self})
 	if l := r.led[stream]; l != nil {
 		l.met = false
 		if l.undo != nil {
-			l.undo.met = false
+			l.undo.met, l.undo.mustMeet = false, true
 		}
 	}
 }
@@ -292,6 +304,7 @@ func (r *record) lacksLevel(p pair, member peerID) {
 // would have to stay up while mail comes.
 func (r *record) endsMet(stream string, l *led, members []peerID, seem bool) {
 	delete(r.met, stream)
+	r.mustMeet[stream] = true
 	r.disproves(pair{stream, r.self})
 	for _, m := range members {
 		if m == r.self {
@@ -354,6 +367,14 @@ func (r *record) mayBeCut(p pair) bool {
 func (r *record) leadOpen(stream string) bool {
 	l := r.led[stream]
 	return l != nil && l.open
+}
+
+// awaitsWord is whether the copies of stream have to meet for a leader's silence alone, and its answer may still end that. A SERVER UNDER LOAD
+// IS SILENT FOR LONGER THAN TEN SECONDS NOW AND THEN, and closer looks at all it led would be more load. One that stays away is waited for
+// no longer than a cut-off lasts: else nobody could call a copy whole without it.
+func (r *record) awaitsWord(stream string) bool {
+	l := r.led[stream]
+	return l != nil && l.undo != nil && !l.late
 }
 
 // needsNot is whether member's copy of stream needn't meet m's again: this member's own, beside [led.but]'s.

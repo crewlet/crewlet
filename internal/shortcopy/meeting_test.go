@@ -814,19 +814,19 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	mine := mail("a", 990)
 	r.own, r.groups["S"] = copies(mine, false), ids("a", "b", "c")
 	r.said[c] = report{at: now, copies: copies(mail("c", 990), false)}
-	if got := r.groupsOf(r.asksAbout(c, false, now)); len(got) != 0 {
+	if got := r.groupsOf(r.asksAbout(c, now)); len(got) != 0 {
 		t.Fatalf("with nothing in question c is asked about %v", got)
 	}
 	r.closer[versus{pair{"S", b}, c}] = closeLook{}
-	if got := r.groupsOf(r.asksAbout(c, false, now)); !slices.Equal(got, []string{mine.group}) {
+	if got := r.groupsOf(r.asksAbout(c, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
 	}
 	r.own = copies(with(mine, func(c *streamCopy) { c.dropsOnAcks = false }), false)
-	if got := r.groupsOf(r.asksAbout(c, false, now)); len(got) != 0 {
+	if got := r.groupsOf(r.asksAbout(c, now)); len(got) != 0 {
 		t.Errorf("of a log, which the counts alone tell of, c is asked about %v", got)
 	}
 	r.parts(pair{"S", c}, c, now)
-	if got := r.groupsOf(r.asksAbout(c, false, now)); !slices.Equal(got, []string{mine.group}) {
+	if got := r.groupsOf(r.asksAbout(c, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("once the counts differed c is asked about %v, want the group %q", got, mine.group)
 	}
 }
@@ -954,10 +954,9 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 		"it was cut off since":                  {crashed: "b", apart: true, third: 990},
 		"cut off since, the third away":         {crashed: "b", apart: true},
 		"cut off since, and all are alike":      {crashed: "b", apart: true, third: 890, whole: true},
-		"cut off from b alone, c away now":      {crashed: "b", apart: true, alone: true},
-		"the same, and who crashed is asked":    {crashed: "a", apart: true, alone: true},
+		"cut off from b alone, c away now":      {crashed: "b", apart: true, alone: true, whole: true},
 	} {
-		r, began := startedRecord("a"), time.Now()
+		r, began, server := besideDoubt("a"), time.Now(), "1"
 		if tc.met || tc.apart {
 			r = recordOf("a")
 		}
@@ -971,7 +970,7 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 			for _, of := range []versus{{pair{"S", idOf("a")}, idOf("b")}, {pair{"S", idOf("a")}, idOf("c")}, {pair{"S", idOf("b")}, idOf("c")}} {
 				r.notes(of, proof{since: before.Add(-staysFor), last: before})
 			}
-			if tc.alone {
+			if server = "2"; tc.alone {
 				staysHeard(r, idOf("c"), began)
 			}
 		}
@@ -984,7 +983,11 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 					continue
 				}
 				r.before = copies(mail("a", 890), false)
-				r.hears(theirs.member, "1", copies(theirs, false), began.Add(d))
+				of := "1"
+				if theirs.member == idOf(tc.crashed) {
+					of = server
+				}
+				r.hears(theirs.member, of, copies(theirs, false), began.Add(d))
 				r.look(copies(mail("a", 890), false), copies(theirs, false), began.Add(d))
 			}
 			if whole < 0 && r.proofs[of.pair][of.against].stands() {
@@ -999,30 +1002,35 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 	}
 }
 
-// A RESTART OF ANOTHER MEMBER IS NO GAP, however long it took: the server that comes back is another one, and this member heard the
-// rest meanwhile. Or each step of a rolling upgrade would wait until all copies had met anew.
+// THIS MEMBER WAS CUT OFF WHERE IT HEARD NOBODY, not where one member was silent, however long that took. And its copy was cut down
+// meanwhile only by a leader in doubt. Or each step of a rolling upgrade, and each pause of the network, would have all copies meet anew.
 //
-// Mutation: take any member that wasn't heard for a while for one that this one was cut off from.
+// Mutations: take any member that wasn't heard for a while for one that this one was cut off from; or don't ask whether that is in doubt.
 func TestARestartElsewhereLeavesWhatWasMet(t *testing.T) {
 	t.Parallel()
-	for server, anew := range map[string]bool{"1": true, "2": false} {
+	for _, tc := range []struct{ crashed, heardC, anew bool }{{crashed: true, anew: true}, {crashed: true, heardC: true}, {}, {heardC: true}} {
 		r, b, now := recordOf("a"), idOf("b"), time.Now()
 		r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
 		r.hears(b, "1", copies(mail("b", 990), false), now)
-		r.hears(b, server, copies(mail("b", 990), false), now.Add(3*lookEvery))
-		if meets := r.meetsAll("S"); meets != anew {
-			t.Errorf("b's server 1 is heard as %s three minutes later: its copies meet anew: %v, want %v", server, meets, anew)
+		r.hears(idOf("c"), "1", copies(mail("c", 990), false), now)
+		if tc.heardC {
+			staysHeard(r, idOf("c"), now.Add(3*lookEvery))
+		}
+		r.runs[b] = run{crashed: tc.crashed, began: now.Add(2 * lookEvery)}
+		r.hears(b, "2", copies(mail("b", 990), false), now.Add(3*lookEvery))
+		if meets := r.meetsAll("S"); meets != tc.anew {
+			t.Errorf("b starts, crashed %t, and is heard after three minutes, c meanwhile %t: the copies meet anew: %v, want %v", tc.crashed, tc.heardC, meets, tc.anew)
 		}
 	}
 }
 
-// A MEMBER THAT HAS JUST STARTED ASKS ABOUT ITS OWN COPY OF A MAILBOX until that met every other one, and vouches from that very
+// A MEMBER THAT HAS JUST STARTED BESIDE ONE IN DOUBT ASKS ABOUT ITS OWN COPY OF A MAILBOX until that met every other one, and vouches from that very
 // meeting on. Then it asks no more. A log's is judged by its count, so nobody is asked for it.
 //
 // Mutation: leave its own copy out of what it asks for; or have the meeting count from the next look at another one's on.
 func TestAMemberThatJustStartedMeetsTheOthers(t *testing.T) {
 	t.Parallel()
-	b, r, now := idOf("b"), startedRecord("a"), time.Now()
+	b, r, now := idOf("b"), besideDoubt("a"), time.Now()
 	r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b")
 	for _, after := range []time.Duration{0, staysFor} {
 		at := now.Add(after)

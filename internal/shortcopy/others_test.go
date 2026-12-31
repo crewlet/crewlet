@@ -439,6 +439,8 @@ func TestWhatAMailboxCopyLacksIsHeldElsewhereOnlyByAProvenOne(t *testing.T) {
 				w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(time.Duration) map[string]report {
 					return map[string]report{"b": {copies: copies(mail("b", 980), false)}, "c": {copies: copies(mail("c", 990), false)}}
 				})
+				delete(w.record.met, "S") // b's copy is short, so c's has to meet this one.
+				w.record.mustMeet["S"] = true
 				tc.before(w.record, pair{"S", idOf("c")})
 				got, err := w.OthersLack(t.Context())
 				if err != nil || !slices.Equal(got.Lacking["S"], []string{"b"}) || !slices.Equal(got.Elsewhere, tc.want) || len(got.Uncompared) > 0 {

@@ -124,6 +124,7 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 	for name, tc := range map[string]struct {
 		crashed string // whose server started after a crash
 		started bool   // this one's only just did, after a clean stop
+		fresh   bool   // It started, and nobody is in doubt.
 		says    []said
 		want    string
 		short   string
@@ -139,7 +140,8 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 		"it crashed, and looked twice":           {crashed: "a", says: append(slices.Clone(alike), said{all("a"), all("b"), staysFor}, said{all("a"), all("c"), staysFor}), want: "a b c"},
 		"another's server crashed":               {crashed: "c", says: alike, want: "a b"},
 		"it crashed, and was looked at twice":    {crashed: "c", says: append(slices.Clone(alike), said{all("a"), all("c"), staysFor}), want: "a b c"},
-		"a mailbox, just started":                {started: true, says: letters},
+		"a mailbox, just started":                {says: letters, fresh: true, want: "a b c"},
+		"a mailbox, just started beside a doubt": {started: true, says: letters},
 		"a mailbox, met twice since the start":   {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor}, said{mail("a", 990), mail("c", 990), staysFor}), want: "a b c"},
 		"a mailbox, met by one alone":            {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor})},
 		"its server names nobody else of three":  {says: []said{{alone(3), all("b"), 0}, {alone(3), all("c"), 0}}},
@@ -150,8 +152,11 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := recordOf("a")
-			if tc.started {
+			if tc.fresh {
 				r = startedRecord("a")
+			}
+			if tc.started {
+				r = besideDoubt("a")
 			}
 			if tc.crashed != "" {
 				r.runs[idOf(tc.crashed)] = run{crashed: true, began: noon}

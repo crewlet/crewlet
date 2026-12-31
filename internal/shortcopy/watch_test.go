@@ -219,7 +219,7 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	defer func() { stop(); <-ran }()
-	for n, end := range []string{writesSaid, countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, placeSaidTo(2) + mine.group} { // The first two are the regular look.
+	for n, end := range []string{writesSaid, countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, doneSaidTo(1)} { // The first two are the regular look, and nobody answers.
 		asked, err := questions.NextMsg(4 * relookEvery)
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)

@@ -24,6 +24,9 @@ const (
 	// listFile is what a clean stop leaves there: the block files of every stream the
 	// member holds one of several copies of ([Watch.LeaveList]).
 	listFile = "stream-blocks.json"
+
+	// thenFile is what a start makes of that list for the server that follows: who had a copy of each stream ([rosterThen]).
+	thenFile = "stream-members.json"
 )
 
 // known is a copy that was short when this member last ran, or that lost files after
@@ -64,6 +67,12 @@ type counts struct {
 	At       time.Time `json:"at"`
 }
 
+// rosterThen is the members that a stream's group had as this one last stopped.
+type rosterThen struct {
+	Group   string   `json:"group"`
+	Members []peerID `json:"members"`
+}
+
 // stopList is what a clean stop leaves for the start after it.
 type stopList struct {
 	// Run is the id of the server that stopped.
@@ -89,6 +98,8 @@ type stoppedCopy struct {
 	// Differs is whether it and another one differed at a look, for however short a time, and weren't found to be alike after all
 	// ([record.parts]).
 	Differs bool `json:"differs,omitempty"`
+	// Unmet is whether a leader in doubt may have cut it down, and it hadn't met the others since ([record.startsMet]).
+	Unmet bool `json:"unmet,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -122,13 +133,14 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	w.mu.Lock()
 	run := w.record.runs[w.record.self]
 	list.Run = run.server
+	w.record.startsMet(own) // One in doubt may have left the group since the last look.
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
 			_, strayed := w.record.strayed[stream]
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
-				Differs: strayed || w.record.looksOn(stream)}
+				Differs: strayed || w.record.looksOn(stream), Unmet: w.record.mustMeet[stream] && !w.record.met[stream]}
 		}
 	}
 	w.mu.Unlock()

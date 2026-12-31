@@ -114,7 +114,7 @@ func (r *record) doubtOf(stream string, member peerID) doubt {
 	switch {
 	case r.lacks(stream, member):
 		return doubtShort
-	case r.runs[member].crashed && !r.metEnough(stream, member):
+	case r.runs[member].unproven(stream) && !r.metEnough(stream, member):
 		return doubtCrashed
 	}
 	return doubtNone
@@ -174,8 +174,8 @@ func (r *record) vouches(of versus) bool {
 
 // unmet is whether member's copy of stream may have been cut down by its last start, a clean one too, or while it was cut off
 // ([record.apart]): beside a short leader a member drops what that one lacks ([record.doubts]), and the two are alike then. OF ITS
-// OWN COPY A MEMBER CAN'T KNOW BETTER until that met every other one since the start, nor of another's while its own hasn't. From
-// then on it saw who started beside what.
+// OWN COPY A MEMBER CAN'T KNOW BETTER until nobody proves to have been in doubt ([record.startsMet]) or that met every other one, nor of
+// another's while its own hasn't. From then on it saw who started beside what.
 func (r *record) unmet(stream string, member peerID) bool {
 	if _, cut := r.cut[pair{stream, member}]; r.met[stream] && !r.leadOpen(stream) && (member == r.self || !cut) {
 		return false
@@ -183,22 +183,109 @@ func (r *record) unmet(stream string, member peerID) bool {
 	return !r.metEnough(stream, member)
 }
 
-// apart has the copies of the mailboxes that this member shares with member meet anew, now that it hears that one again. WHICH OF
-// THE TWO WAS CUT OFF NOBODY CAN TELL, and whoever was may have been cut down to a short leader's copy since, without a start.
+// apart has the copies of the mailboxes that this member shares with member meet anew, now that it hears that one again after it heard
+// nobody, where that one is in doubt: THIS MEMBER WAS CUT OFF THEN, and may have been cut down to a short leader's copy since, without a
+// start.
 func (r *record) apart(member peerID) {
 	for stream, mine := range r.own {
-		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) {
+		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) && r.doubtOf(stream, member) != doubtNone {
 			r.unmeets(stream)
 			r.disproves(pair{stream, member})
 		}
 	}
 }
 
-// meetsAll is whether this member's own copy of stream is still to meet the others for that: a mailbox's, whose alikeness is all
+// meetsAll is whether this member's own copy of stream may still have to meet the others for that: a mailbox's, whose alikeness is all
 // that vouches. The only copy there is has none to meet.
 func (r *record) meetsAll(stream string) bool {
 	mine := r.own[stream]
 	return mine.dropsOnAcks && !r.met[stream] && !mine.alone()
+}
+
+// hasToMeet is whether it has to, and is asked about for it: a member was in doubt that it started beside, or that led since.
+func (r *record) hasToMeet(stream string) bool {
+	return r.mustMeet[stream] && r.meetsAll(stream) && !r.awaitsWord(stream)
+}
+
+// startsMet takes the copies of each mailbox among own for whole by one look, as any stream's are, once every member with a copy was heard
+// since this one started and none is in doubt. ONLY A LEADER THAT LACKS SOMETHING CUTS ANOTHER COPY DOWN, and none does but after a crash
+// or a loss that was found. So a fleet where neither was asks for no closer look, however many mailboxes it has. Where one is in doubt,
+// it may have cut this copy down as its server started: then they have to meet, even once that one is proven or gone.
+//
+// ONE THAT LEFT THE GROUP BEFORE IT WAS HEARD may have been that leader. Who had a copy as this member stopped is in its list.
+func (r *record) startsMet(own map[string]streamCopy) {
+	r.trustsNone()
+	for stream, mine := range own {
+		if !mine.dropsOnAcks || mine.unnamed() || mine.alone() || r.met[stream] || r.mustMeet[stream] {
+			continue
+		}
+		if r.awaited[stream] == nil {
+			r.awaited[stream] = map[peerID]bool{}
+			if was := r.stopped[stream]; was.Group == mine.group {
+				for _, m := range was.Members {
+					r.awaited[stream][m] = true
+				}
+			}
+		}
+		for _, m := range mine.members {
+			r.awaited[stream][m] = true
+		}
+		all := true
+		for m := range r.awaited[stream] {
+			_, heard := r.said[m]
+			switch {
+			case m == r.self || heard:
+				r.mustMeet[stream] = r.mustMeet[stream] || r.doubtOf(stream, m) != doubtNone
+			case slices.Contains(mine.members, m):
+				all = false
+			default:
+				r.mustMeet[stream] = true
+			}
+		}
+		if r.mustMeet[stream] || !all {
+			continue
+		}
+		delete(r.mustMeet, stream)
+		r.met[stream], r.trusted[stream] = true, true
+		maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return p.stream == stream }) // They were noted for whoever wasn't heard yet.
+	}
+}
+
+// trustsNone has the copies of a mailbox meet after all that were taken for whole by one look, once any of them is found short: a loss that
+// no crash told of shows after a minute at the soonest, and whoever started beside it may have been cut down to it before.
+func (r *record) trustsNone() {
+	for stream := range r.trusted {
+		if !slices.ContainsFunc(r.groups[stream], func(m peerID) bool { return r.lacks(stream, m) || r.shorter[pair{stream, m}].stands() }) {
+			continue
+		}
+		delete(r.trusted, stream)
+		delete(r.met, stream)
+		r.mustMeet[stream] = true
+		for _, m := range r.groups[stream] {
+			if p := (pair{stream, m}); m != r.self && r.countsWhole(p) && !r.metEnough(stream, m) {
+				r.cut[p] = cut{held: r.said[m].copies[stream], once: true}
+			}
+		}
+	}
+}
+
+// madeBesideDoubt is whether a copy of stream that is made now may lack something from the start: whoever is in doubt may be the one that
+// fills it.
+func (r *record) madeBesideDoubt(stream string) bool {
+	return slices.ContainsFunc(r.groups[stream], func(m peerID) bool { return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands() })
+}
+
+// clear is whether nothing speaks against the copy p names: it counts as whole, or nobody was in doubt since this member started and it
+// either wasn't looked at yet or is as good as one look says. A LOOK UNDER MAIL THAT DECIDES NOTHING, OR ONE ALONE THAT FINDS IT WHOLE, IS NO
+// DOUBT: else a member that just started would have every copy meet once the lead changes, and take that for a doubt along to its next start.
+func (r *record) clear(p pair) bool {
+	if r.countsWhole(p) {
+		return true
+	}
+	_, heard := r.said[p.member]
+	_, looked := r.full[p.stream][p.member]
+	oneLook := (!r.met[p.stream] || r.trusted[p.stream]) && (r.seemsWhole(p) || r.told(p) == copyUnseen)
+	return heard && !r.mustMeet[p.stream] && r.doubtOf(p.stream, p.member) == doubtNone && (!looked || oneLook)
 }
 
 // meets notes that the copy of names, which may have been cut down ([record.mayBeCut]), was found alike beside the other one. WHAT
@@ -222,6 +309,8 @@ func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) 
 func (r *record) vouched(stream string) {
 	if r.metEvery(stream, r.self) {
 		r.met[stream] = true
+		delete(r.mustMeet, stream)
+		delete(r.trusted, stream)
 		if l := r.led[stream]; l != nil {
 			l.but = ""
 		}
@@ -329,12 +418,12 @@ func (r *record) lacks(stream string, member peerID) bool {
 
 // asksAbout is the streams for which member's answer is one of the two that a closer look now compares: the mailboxes, and what a look
 // found to differ ([record.parts]).
-func (r *record) asksAbout(member peerID, underWay bool, now time.Time) (streams []string) {
+func (r *record) asksAbout(member peerID, now time.Time) (streams []string) {
 	for stream, members := range r.groups {
 		mine := r.own[stream]
 		if _, parted := r.parted[pair{stream, member}]; !slices.Contains(members, member) || !mine.dropsOnAcks && !parted || mine.group == "" {
 			continue
-		} else if theirs, own := r.opens(stream, member, underWay, now); theirs || own || r.lookedAgainst(stream, member) {
+		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) {
 			streams = append(streams, stream)
 		}
 	}
@@ -401,8 +490,8 @@ func places(copies map[string]streamCopy, from, to map[string]raftLog) {
 	}
 }
 
-// placed takes a member's word on where one of its logs stands, which it was asked for before its counts and after them.
-// The last one makes the answer whole.
+// placed takes a member's word on where one of its logs stands, which it was asked for before its counts and after them. The last one
+// makes the answer whole.
 func (w *Watch) placed(m *nats.Msg) {
 	_, to, _ := strings.Cut(m.Subject, placeSaid)
 	to, _, _ = strings.Cut(to, "-")

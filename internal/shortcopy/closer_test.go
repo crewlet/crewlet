@@ -476,10 +476,11 @@ func TestWhatAStopFindsShortIsShortBesideItsOwnCopy(t *testing.T) {
 }
 
 // ONE QUESTION AT A TIME IS ON ITS WAY TO A MEMBER, or an answer would be held against this member's copies as they were after
-// it was asked, which shows a whole copy short. One that is lost holds the next ones up for no longer than a look lasts
-// without an answer.
+// it was asked, which shows a whole copy short. After a while without a word its server is asked whether it is done with that one, AND ONLY
+// ONCE IT SAYS SO, or runs anew, or nobody hears it any more, is it asked again: what is put behind a question still waiting there waits too.
 //
-// Mutation: ask whatever is on its way; or never again where no answer came.
+// Mutation: ask whatever is on its way; or put the question again once no answer came for a while; never ask for that; or go on waiting for a
+// server that is gone.
 func TestTheNextQuestionWaitsForTheLastOnesAnswer(t *testing.T) {
 	t.Parallel()
 	mine, now, c := mail("a", 990), time.Now(), idOf("c")
@@ -487,24 +488,60 @@ func TestTheNextQuestionWaitsForTheLastOnesAnswer(t *testing.T) {
 	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
 	w.record.hears(c, "C1", nil, now)
 	w.record.closer[versus{pair{"S", c}, idOf("a")}] = closeLook{began: now, latest: now}
-	for i, want := range []int{1, 0, 1} {
-		if i == 2 {
-			q := w.record.closerAsked[c]
-			q.heard = q.heard.Add(-closeGap - time.Second)
-			w.record.closerAsked[c] = q
+	says := func(name, id string, number uint64) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"server": &server.ServerInfo{Name: name, ID: id}, "data": server.RaftzStatus{}})
+		if err != nil {
+			t.Fatal(err)
 		}
+		w.saidCloser(&nats.Msg{Subject: doneSaidTo(number), Data: body})
+	}
+	silent := func() {
+		q := w.record.closerAsked[c]
+		q.heard, q.checked = q.heard.Add(-closeGap-time.Second), q.checked.Add(-closeGap-time.Second)
+		w.record.closerAsked[c] = q
+	}
+	const counts, isDone = "JSZ ", "RAFTZ none"
+	for _, step := range []struct {
+		what string
+		then func()
+		want string
+	}{
+		{"at first", func() {}, counts},
+		{"while the answer may be coming", func() {}, ""},
+		{"once nothing came for a while", silent, isDone},
+		{"right after that", func() {}, ""},
+		{"once nothing came to that either", silent, isDone},
+		{"after another question's end", func() { says("c", "C1", 7) }, ""},
+		{"after its last run's word", func() { says("c", "C0", 1) }, ""},
+		{"once it is done with it", func() { says("c", "C1", 1) }, counts},
+		{"after it started anew", func() {
+			w.record.hears(c, "C2", nil, now)
+			w.record.closer[versus{pair{"S", c}, idOf("a")}] = closeLook{began: now, latest: now}
+		}, counts},
+		{"once nobody heard it for long", func() {
+			said := w.record.said[c]
+			said.at = now.Add(-3 * lookEvery)
+			w.record.said[c] = said
+		}, counts},
+	} {
+		step.then()
 		w.asksCloser((*record).looksAt)
-		if got := asked(); len(got) != want {
-			t.Errorf("the %dth time it asks %q, want %d questions", i+1, got, want)
+		got := ""
+		for _, q := range asked() {
+			got += q[strings.LastIndex(q, ".")+1:]
+		}
+		if got != step.want {
+			t.Errorf("%s it asks %q, want %q", step.what, got, step.want)
 		}
 	}
 }
 
-// AN ANSWER THAT IS STILL COMING IN IS WAITED FOR, however long it takes in all: a server goes on with a question that was given up, so
-// one that needs longer would be asked over and over, and none of its answers would ever be all there. WHAT COMES TO A QUESTION GIVEN UP
-// COUNTS FOR NO LATER ONE: this member's copies were read after it.
+// AN ANSWER THAT MAY STILL COME IS WAITED FOR, however long it takes: a server goes on with a question that was given up, so one that needs
+// longer would be asked over and over, and none of its answers would ever be all there. WHAT COMES TO A QUESTION GIVEN UP COUNTS FOR NO
+// LATER ONE: this member's copies were read after it.
 //
-// Mutation: give it up by when it was asked; begin the look anew meanwhile; or take any answer for the last question's.
+// Mutation: begin the look anew meanwhile; wait for the rest once its server is done; or take any answer for the last question's.
 func TestAnAnswerThatTakesLongIsWaitedFor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -515,7 +552,8 @@ func TestAnAnswerThatTakesLongIsWaitedFor(t *testing.T) {
 		r.closer[of] = closeLook{began: time.Now(), latest: time.Now(), asked: 3, level: 2}
 		groups := []string{"S-1", "S-2", "S-3", "S-4"}
 		puts := func(number uint64) {
-			r.closerAsked[c] = question{number: number, at: time.Now(), heard: time.Now(), own: copies(mine, false), groups: groups, from: map[string]raftLog{}, to: map[string]raftLog{}}
+			r.closerAsked[c] = question{number: number, at: time.Now(), heard: time.Now(), own: copies(mine, false), groups: groups, from: map[string]raftLog{}, to: map[string]raftLog{},
+				checked: time.Now().Add(time.Hour)} // Nobody is there to be asked.
 		}
 		answers := func(number uint64, group string) {
 			t.Helper()
@@ -527,20 +565,24 @@ func TestAnAnswerThatTakesLongIsWaitedFor(t *testing.T) {
 		}
 		puts(7)
 		for _, group := range groups {
-			time.Sleep(closeGap - time.Second)
+			time.Sleep(4 * closeGap)
+			w.checksLate(time.Now())
 			answers(7, group)
-			w.judgesLapsed(time.Now())
 			if _, asked := r.closerAsked[c]; !asked || !r.looking(time.Now()) {
-				t.Fatalf("%s came %v after the last one, and the question is given up, or the look at the copy is over", group, closeGap-time.Second)
+				t.Fatalf("%s came %v after the last one, and the question is given up, or the look at the copy is over", group, 4*closeGap)
 			}
 		}
 		if got := len(r.closerAsked[c].from); got != len(groups) {
 			t.Fatalf("%d of %d came to the question", got, len(groups))
 		}
 		time.Sleep(closeGap + time.Second)
-		w.judgesLapsed(time.Now())
+		ends, err := json.Marshal(map[string]any{"server": &server.ServerInfo{Name: "c", ID: "C1"}, "data": server.RaftzStatus{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.saidCloser(&nats.Msg{Subject: doneSaidTo(7), Data: ends})
 		if _, asked := r.closerAsked[c]; asked || r.looking(time.Now()) {
-			t.Error("nothing of the answer came for longer than that, and it is waited for")
+			t.Error("its server is done with the question, and the rest of the answer is waited for")
 		}
 		puts(8)
 		answers(7, "S-1")
@@ -594,7 +636,7 @@ func atRest(group string) *server.RaftzStatus {
 func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const many, silent, busy = 40, "S7", "S9"
+		const many, silent, busy = 16, "S7", "S9"
 		mine, c := mail("a", 990), idOf("c")
 		w := &Watch{ns: ownMailboxes{ownCopy{&mine}, many}, storeDir: t.TempDir(), stopped: writesAll, record: recordOf("a"), closer: make(chan struct{}, 1)}
 		r := w.record
@@ -616,7 +658,7 @@ func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
 		}
 		is, groups := readers{of: map[string]string{}}, []string{}
 		for stream, copied := range own {
-			is.of[stream] = "r"
+			is.of[stream], r.mustMeet[stream] = "r", true
 			groups = append(groups, copied.group)
 		}
 		slices.Sort(groups)
@@ -663,8 +705,7 @@ func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
 		if early := met(); len(early) > 0 {
 			t.Errorf("%d mailboxes are judged while the answer may still be coming", len(early))
 		}
-		time.Sleep(closeGap + time.Millisecond)
-		w.judgesLapsed(time.Now())
+		answers(doneSaidTo(1), map[string]any{"server": from, "data": server.RaftzStatus{}})
 		if got := met(); len(got) != many-2 || slices.Contains(got, silent) || slices.Contains(got, busy) {
 			t.Errorf("%d of %d mailboxes are compared; want all but the one nothing was said of and the one in use, which are: %t, %t", len(got), many, slices.Contains(got, silent), slices.Contains(got, busy))
 		}
@@ -680,7 +721,7 @@ func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
 }
 
 // NO REGULAR ANSWER HOLDS UP ONE TO A CLOSER LOOK: what the first finds is acted on in its row, which waits for other members, and the
-// second is only waited for so long. With 200 mailboxes in use the one row was busy all the time, and no closer look came to an end.
+// second is only waited for so long. Under heavy mail one row for both is taken up for seconds at a time.
 //
 // Mutation: take both in one row.
 func TestARegularAnswerHoldsUpNoCloserOne(t *testing.T) {
@@ -838,131 +879,6 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	}
 }
 
-// WHILE A MAILBOX IS NEW NO CLOSER LOOK BEGINS, at any of them, for with many made one after another some look would go on all the time. TWO
-// MINUTES AT MOST, though new ones keep coming, and NOT AFTER A CRASH, for whose copies the mail waits. A stream whose maker's clock is
-// further ahead holds nothing up.
-//
-// Mutations: look at once; leave alone the new one only; wait for as long as new ones come, or as a clock is ahead; wait after a crash
-// too; count another kind of stream; or count the two minutes from the first new one ever.
-func TestNoCloserLookBeginsWhileAMailboxIsNew(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		ages    []time.Duration // How old the newest mailbox was at each regular look, five seconds apart, the last one now.
-		log     bool            // It is no mailbox.
-		crashed string
-		looks   bool
-	}{
-		"made this moment":                   {ages: []time.Duration{0}},
-		"just before it is old enough":       {ages: []time.Duration{newFor - time.Millisecond}},
-		"old enough":                         {ages: []time.Duration{newFor}, looks: true},
-		"by a clock some seconds ahead":      {ages: []time.Duration{time.Second - newFor}},
-		"by a clock that is an hour ahead":   {ages: []time.Duration{-time.Hour}, looks: true},
-		"new ones for almost two minutes":    {ages: make([]time.Duration, 24)},
-		"new ones for two minutes":           {ages: make([]time.Duration, 25), looks: true},
-		"new ones again after a pause":       {ages: append(append(make([]time.Duration, 24), newFor), 0, 0)},
-		"the other member back from a crash": {ages: []time.Duration{0}, crashed: "b", looks: true},
-		"this member back from a crash":      {ages: []time.Duration{0}, crashed: "a", looks: true},
-		"a third member back from a crash":   {ages: []time.Duration{0}, crashed: "c"},
-		"a log was made and no mailbox":      {ages: []time.Duration{0}, log: true, looks: true},
-	} {
-		r, b := startedRecord("a"), idOf("b")
-		r.groups["S"], r.groups["NEW"] = ids("a", "b"), ids("a", "b")
-		for i, age := range tc.ages {
-			at := noon.Add(-time.Duration(len(tc.ages)-1-i) * relookEvery)
-			r.own = copies(mail("a", 990), false)
-			r.own["NEW"] = with(mail("a", 990), func(c *streamCopy) { c.created, c.dropsOnAcks = at.Add(-age), !tc.log })
-			r.notesNew(r.own, at)
-		}
-		if tc.crashed != "" {
-			r.said[b], r.said[idOf("c")] = report{at: noon, came: noon}, report{at: noon, came: noon}
-			r.runs[idOf(tc.crashed)] = run{crashed: true, began: noon.Add(-time.Second)}
-		}
-		_, asks := r.open("S", b, noon)
-		of := versus{pair{"S", r.self}, b}
-		_, _, over := r.looksCloser(of, verdict{compared: true, level: true, readers: "one"}, noon)
-		_, goesOn := r.closer[of]
-		if asks != tc.looks || (goesOn || over) != tc.looks {
-			t.Errorf("%s: it asks for a look at an old one: %t, and an answer is taken for one: %t; want both %t", name, asks, goesOn || over, tc.looks)
-		}
-	}
-}
-
-// LOOKS BEGIN TOGETHER, every few seconds. In between a member is asked for those under way alone, and none begins by what it answers:
-// else with many mailboxes to be met one is always due, and the asking never ends. After a crash the mail waits, so each begins at once.
-//
-// Mutations: begin one by any answer; ask for those that haven't begun; or hold them back after a crash too.
-func TestLooksBeginTogether(t *testing.T) {
-	t.Parallel()
-	b, elsewhere := idOf("b"), func(c *streamCopy) { c.place.index++ } // So the two never meet, and each look goes on.
-	for name, tc := range map[string]struct {
-		underWay, crashed bool
-		want              []string
-	}{
-		"when all may begin":        {want: []string{"S", "T"}},
-		"in between":                {underWay: true, want: []string{"S"}},
-		"in between, after a crash": {underWay: true, crashed: true, want: []string{"S", "T"}},
-	} {
-		w := &Watch{record: startedRecord("a"), closer: make(chan struct{}, 1), storeDir: t.TempDir()}
-		r, own, theirs := w.record, map[string]streamCopy{}, map[string]streamCopy{}
-		if tc.crashed {
-			r.runs[b] = run{crashed: true, began: noon.Add(-time.Second)}
-		}
-		for _, stream := range []string{"S", "T"} {
-			in := func(c *streamCopy) { c.group = "G-" + stream }
-			own[stream], theirs[stream], r.groups[stream] = with(mail("a", 990), in), with(with(mail("b", 990), in), elsewhere), ids("a", "b")
-		}
-		r.own = own
-		r.hears(b, "1", theirs, noon)
-		r.closer[versus{pair{"S", r.self}, b}] = closeLook{began: noon, latest: noon}
-		asked := r.asksAbout(b, tc.underWay, noon)
-		slices.Sort(asked)
-		r.closerAsked[b] = question{at: noon, own: own, underWay: tc.underWay}
-		w.answeredCloser(b, own, maps.Clone(theirs), noon.Add(closeEvery))
-		goOn := []string{}
-		for of := range r.closer {
-			if of.member == r.self {
-				goOn = append(goOn, of.stream)
-			}
-		}
-		slices.Sort(goOn)
-		if !slices.Equal(asked, tc.want) || !slices.Equal(goOn, tc.want) {
-			t.Errorf("%s: b is asked for %v, and looks go on at %v after its answer; want both %v", name, asked, goOn, tc.want)
-		}
-	}
-}
-
-// AN ASKING LETS LOOKS BEGIN where none is under way, and else once a few seconds have passed since the last one that did.
-//
-// Mutations: let each asking do so; or none while a look goes on.
-func TestAnAskingLetsLooksBeginEveryFewSeconds(t *testing.T) {
-	t.Parallel()
-	c := idOf("c")
-	for name, tc := range map[string]struct {
-		goesOn   bool
-		begun    time.Duration // How long ago looks could begin last.
-		underWay bool
-	}{
-		"none under way":                   {begun: time.Second},
-		"one under way, a moment after":    {goesOn: true, begun: time.Second, underWay: true},
-		"one under way, at the next round": {goesOn: true, begun: relookEvery},
-	} {
-		mine, now := mail("a", 990), time.Now()
-		asks, _ := systemOf(t)
-		w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
-		w.record.hears(c, "C1", nil, now)
-		if tc.goesOn {
-			w.record.closer[versus{pair{"S", c}, idOf("a")}] = closeLook{began: now, latest: now}
-		}
-		last := now.Add(-tc.begun)
-		w.record.begun[c] = last
-		w.asksCloser(func(*record, peerID, time.Time) bool { return true })
-		q, asked := w.record.closerAsked[c]
-		if round := !w.record.begun[c].Equal(last); !asked || q.underWay != tc.underWay || round == tc.underWay {
-			t.Errorf("%s: it is asked: %t, for the looks under way alone: %t, want %t; noted as a round: %t", name, asked, q.underWay, tc.underWay, round)
-		}
-	}
-}
-
 // A LOOK AT THE OWN COPY ENDS ONCE NOTHING IS IN DOUBT ANY MORE, though another look settled that: left under way it would have the
 // other member asked four times a second for as long as an answer is waited for.
 //
@@ -978,7 +894,7 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 		"back from a crash and not proven":    {met: true, crashed: true, goesOn: true},
 		"back from a crash and proven beside": {met: true, crashed: true, stands: true},
 	} {
-		r, mine := startedRecord("a"), mail("a", 990)
+		r, mine := besideDoubt("a"), mail("a", 990)
 		of := versus{pair{"S", r.self}, b}
 		r.own, r.groups["S"], r.met["S"] = copies(mine, false), ids("a", "b"), tc.met
 		r.closer[of] = closeLook{began: noon, latest: noon, asked: 1}
@@ -995,26 +911,11 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 	}
 }
 
-// EVERY REGULAR LOOK NOTES WHETHER A MAILBOX IS NEW, for by that the closer ones wait.
-//
-// Mutation: leave it out there.
-func TestARegularLookNotesTheNewestMailbox(t *testing.T) {
-	t.Parallel()
-	r := startedRecord("a")
-	r.look(copies(with(mail("a", 990), func(c *streamCopy) { c.created = noon }), false), copies(mail("b", 990), false), noon.Add(time.Second))
-	if !r.settingUp(noon.Add(time.Second)) {
-		t.Error("a mailbox was made a second before the look, and none counts as new")
-	}
-	if r.settingUp(noon.Add(newFor)) {
-		t.Error("it counts as new for longer than that, though no look saw another one")
-	}
-}
-
 // A LOOK THAT WAITS FOR TWO COPIES TO BE LEVEL COMES TO ITS END ALSO WHILE THIS MEMBER'S OWN IS IN DOUBT, after a clean start or once it was
-// cut off, and none may go on for that: the next one rests, or a mailbox is new. With nobody asking on it would be given up, and the
+// cut off, and none may go on for that: the next one rests. With nobody asking on it would be given up, and the
 // stream's set stay in doubt for nothing. The one that lacks something is known then as well.
 //
-// Mutation: ask on for a copy in no doubt alone; or have the rest or the new mailbox end it.
+// Mutation: ask on for a copy in no doubt alone; or have the rest end it.
 func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 	t.Parallel()
 	for doubt, begins := range map[string]func() *record{
@@ -1028,10 +929,7 @@ func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 	} {
 		for waits, wait := range map[string]func(r *record, of versus){
 			"the next look rests": func(r *record, of versus) { r.rest[of] = noon.Add(lookEvery) },
-			"a mailbox is new": func(r *record, _ versus) {
-				r.own["NEW"] = with(mail("a", 1), func(c *streamCopy) { c.group, c.created = "NEW-1", noon })
-			},
-			"nothing": func(*record, versus) {},
+			"nothing":             func(*record, versus) {},
 		} {
 			for _, lacks := range []uint64{0, 3} {
 				name := fmt.Sprintf("%s, what it waits for: %s, %d letters lost", doubt, waits, lacks)
@@ -1049,10 +947,10 @@ func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 				w := &Watch{record: r, closer: make(chan struct{}, 1)}
 				for i, theirs := range []streamCopy{atWork(mail("b", 988)), atWork(mail("b", 989)), mail("b", 990-lacks)} {
 					at := noon.Add(time.Duration(i+1) * closeEvery)
-					if !r.looksAt(b, at) || !slices.Equal(r.asksAbout(b, true, at), []string{"S"}) {
+					if !r.looksAt(b, at) || !slices.Equal(r.asksAbout(b, at), []string{"S"}) {
 						t.Errorf("%s: before answer %d nobody asks b on about the mailbox", name, i+1)
 					}
-					r.closerAsked[b] = question{own: own, underWay: true}
+					r.closerAsked[b] = question{own: own}
 					w.answeredCloser(b, own, copies(theirs, false), at)
 				}
 				_, waiting := r.parted[p]

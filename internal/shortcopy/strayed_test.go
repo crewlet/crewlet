@@ -525,7 +525,7 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 				r.hears(b, "b1", of("b", c.theirs), noon)
 				r.before = of("a", c.mine)
 				r.look(of("a", c.mine), of("b", c.theirs), noon)
-				if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksAbout(b, true, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
+				if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksAbout(b, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
 					t.Errorf("%s, %s, after a crash %t: the look goes on %t, and asks for the places %t, want %t", kind, name, crashed, got, asks, c.want)
 				}
 				r.look(of("a", c.mine), of("b", c.theirs), noon.Add(relookEvery)) // The next one finds the same, and begins none.
@@ -736,7 +736,7 @@ func TestASetWaitsForTheLookToBeOver(t *testing.T) {
 // and on a new store, it names none. AND WHICH OF ITS COPIES DIFFERED FROM ANOTHER'S AS THAT RUN STOPPED, for however short a time, since it
 // can lead a reader before anybody looks again.
 //
-// Mutation: name the run all the same; or go by what the last looks called short.
+// Mutation: name the run all the same; go by what the last looks called short; or list a copy without looking who left since the last look.
 func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 	t.Parallel()
 	nobody := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
@@ -762,6 +762,11 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 		}, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"one was found to lack something":     {is: func(r *record) { r.strays(b, true, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"nobody could tell what a look found": {is: func(r *record) { r.strays(b, false, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"it may be cut, and met nobody yet":   {is: func(r *record) { r.own = copies(mail("a", 990), false); r.unmeets("S") }, want: Ended{Clean: true, Run: "a1", Unmet: "S"}},
+		"one left the group unheard, and no look came since": {is: func(r *record) {
+			delete(r.met, "S")
+			r.stopped = map[string]rosterThen{"S": {Group: mail("a", 990).group, Members: ids("a", "b", "c", "d")}}
+		}, want: Ended{Clean: true, Run: "a1", Unmet: "S"}},
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())

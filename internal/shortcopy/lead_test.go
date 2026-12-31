@@ -120,7 +120,7 @@ func TestANewLeaderInDoubtEndsWhatWasMet(t *testing.T) {
 		}
 		if tc.cut != "" {
 			r.cut[pair{"S", idOf("c")}] = cut{}
-			r.doubts(idOf(tc.cut), false)
+			r.doubts(idOf(tc.cut), func(string) bool { return false })
 			delete(r.cut, pair{"S", idOf("c")})
 		}
 		mine := underLead(mail("a", 990), tc.term, tc.leader)
@@ -314,14 +314,15 @@ func TestACopyThatMayBeCutIsWholeAfterTwoMeetings(t *testing.T) {
 			r.notes(versus{c, r.self}, proof{since: noon.Add(-staysFor), last: noon})
 			r.said[b] = report{at: noon.Add(-lookEvery), copies: r.said[b].copies, server: "1"}
 			r.said[c.member] = report{at: noon, came: noon, copies: r.said[c.member].copies, before: r.said[c.member].copies, server: "1"}
-			r.doubts(b, true) // b crashed, and c started after it was last heard.
+			r.doubts(b, func(string) bool { return true }) // b crashed, and c started after it was last heard.
 		},
 		"it started beside one that was found whole at one look alone": func(r *record) {
 			r.notes(versus{c, r.self}, proof{since: noon.Add(-staysFor), last: noon})
 			r.cut[pair{"S", b}] = cut{once: true}
 			r.startedAnew(c.member)
 		},
-		"it is made for the first time": func(r *record) {
+		"it is made for the first time beside one in doubt": func(r *record) {
+			r.runs[b] = run{crashed: true, began: noon}
 			delete(r.full["S"], c.member)
 			r.said[c.member] = report{at: noon, came: noon.Add(-time.Hour), server: "1"}
 		},
@@ -340,6 +341,12 @@ func TestACopyThatMayBeCutIsWholeAfterTwoMeetings(t *testing.T) {
 				t.Errorf("%s: %s on, found alike at each look, c's copy counts as whole: %t, want %t", name, look.after, !look.whole, look.whole)
 			}
 		}
+	}
+	r := ledFleet()
+	delete(r.full["S"], c.member)
+	r.said[c.member] = report{at: noon, came: noon.Add(-time.Hour), server: "1"}
+	if hearsFrom(r, underLead(mail("a", 990), 1, "c"), "c", "1", noon.Add(relookEvery)); !r.countsWhole(c) {
+		t.Error("c's copy is made while nobody is in doubt, was found alike at one look, and doesn't count as whole")
 	}
 }
 
@@ -713,6 +720,9 @@ func TestALeaderHeardLateIsJudgedByItsAnswer(t *testing.T) {
 		}},
 		"its copy is filled again as it starts": {terms: []string{"b", "c"}, away: 30 * time.Second, then: func(r *record, _ *streamCopy, at time.Time) {
 			r.runs[idOf("b")] = run{began: at, refilled: map[string]time.Time{"S": at}}
+		}},
+		"its copy hadn't met the others as it stopped": {terms: []string{"b", "c"}, away: 30 * time.Second, then: func(r *record, _ *streamCopy, at time.Time) {
+			r.runs[idOf("b")] = run{began: at, unmet: "S"}
 		}},
 		"the group has one copy fewer for a while": {terms: []string{"b", "c"}, away: 30 * time.Second, meanwhile: func(_ *record, mine *streamCopy, _ time.Time) {
 			mine.lowered = !mine.lowered

@@ -46,7 +46,11 @@ func TestANewLeaderIsJudgedByHowItStoodBefore(t *testing.T) {
 			r.differs[pair{"S", b}] = difference{known: noon}
 			r.newLeads(r.own, noon.Add(2*relookEvery))
 			delete(r.differs, pair{"S", b})
-			r.full["S"] = map[peerID]fullness{} // Each is judged anew then ([record.weighAnew]).
+			for _, m := range r.groups["S"] { // Each is judged anew then ([record.weighAnew]).
+				if m != r.self {
+					r.weighed(pair{"S", m}, copyUnseen, lack{})
+				}
+			}
 		}},
 		"c's was made anew since": {since: func(r *record) {
 			r.newLeads(copies(with(r.own["S"], func(c *streamCopy) { c.members = ids("a", "b") }), false), noon.Add(2*relookEvery))
@@ -111,7 +115,7 @@ func TestANewLeaderIsJudgedByHowItStoodBefore(t *testing.T) {
 }
 
 // A STOP GOES BY THE ONE LOOK AFTER A NEW LEADER TOO that was found whole by one itself: any member that started a while ago under mail
-// that doesn't pause knows no more of the others. NOT AFTER ONE THAT IS IN DOUBT BY MORE: it was never heard, or came back from a crash,
+// that doesn't pause knows no more of the others. NOT AFTER ONE THAT CAME BACK FROM A CRASH,
 // though this member first saw it after that and found it alike once.
 //
 // Mutations: put the others in doubt whoever leads; never; judge the newest leader alone; or go by one look again once the next leads.
@@ -127,12 +131,12 @@ func TestAStoppedCopyIsLetGoAfterALeaderFoundWholeOnce(t *testing.T) {
 	}{
 		"the leader stays":                       {},
 		"c takes the lead":                       {leaders: []string{"c"}},
-		"c takes it and isn't heard":             {leaders: []string{"c"}, silent: c, waits: true},
+		"c takes it and isn't heard for a while": {leaders: []string{"c"}, silent: c},
 		"c came back from a crash":               {leaders: []string{"c"}, crashed: c, waits: true},
 		"c did, and b leads after it":            {leaders: []string{"c", "b"}, crashed: c, waits: true},
 		"c did, and leads after b":               {leaders: []string{"b", "c"}, crashed: c, waits: true},
 		"c did, and b leads once that is judged": {leaders: []string{"c", "b"}, crashed: c, judged: true, waits: true},
-		"c led before that and isn't heard":      {leaders: []string{"c", "b"}, silent: c, waits: true},
+		"c led before, and isn't heard either":   {leaders: []string{"c", "b"}, silent: c},
 		"b came back from a crash, and c leads":  {leaders: []string{"c"}, crashed: b},
 	} {
 		for _, answers := range [][]peerID{{b, c}, {c, b}} {
@@ -416,8 +420,8 @@ func TestOneLookSaysNothingOnceACrashedMemberMayHaveLed(t *testing.T) {
 	hearsFrom(r, mine, "b", "1", noon)
 	hearsFrom(r, mine, "c", "1", noon)
 	hearsFrom(r, mine, "c", "2", noon.Add(relookEvery))
-	if !r.seemsWhole(c) || r.countsWhole(c) {
-		t.Fatalf("c just started, and one look found its copy whole: that goes for a stop: %t, and as proven: %t", r.seemsWhole(c), r.countsWhole(c))
+	if !r.countsWhole(c) {
+		t.Fatal("c just started beside nobody in doubt, was found alike at one look, and doesn't count as whole")
 	}
 	r.runs[b] = run{crashed: true, began: noon.Add(2 * relookEvery)}
 	hearsFrom(r, mine, "b", "2", noon.Add(2*relookEvery))
