@@ -823,6 +823,45 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	}
 }
 
+// A READMISSION READS THE REGISTER BEFORE THE LOGS AND THEIR FLOORS, AND THAT IS NO MATTER OF TASTE: whoever goes into a later
+// generation after its row was read still shows on the log. The other way round the logs as read know nothing of it, its row alone
+// stops nothing, and the readmission is permitted over what it wrote. Here the trim of a later generation publishes its floor in
+// between, which leaves the readmission to a node that knows that generation.
+//
+// Mutation: read the logs and floors first.
+func TestAReadmissionReadsTheRegisterBeforeTheLogs(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	n.back.Fleet = readBetween{n.back.Fleet}
+	e := n.start(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	e.stopRetention() // whose own floor would replace this one
+	s := e.core.Load().log
+	const away = "node-away"
+	row := coord.NodePositions{NodeID: away, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+	for _, on := range identityLogs(t, s) {
+		at := on.runner.Committed()
+		row.Domains[on.domain.Name()] = coord.DomainPosition{Generation: at.Generation, Seq: at.Seq}
+	}
+	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Readmissible(t.Context(), away, false); err != nil {
+		t.Fatalf("a node that had read every log to its end isn't readmitted: %v", err)
+	}
+	on := s.Domain(worklet.Domain{}.Name())
+	_, err := s.Readmissible(onRead(t.Context(), func() {
+		if err := n.back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: on.domain.Name(), Generation: on.runner.Committed().Generation + 1,
+			TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer", RemovedFrom: on.runner.StreamCreatedAt()}); err != nil {
+			t.Error(err)
+		}
+	}), away, false)
+	var unjudged *ReadmissionUnjudged
+	if !errors.As(err, &unjudged) || !unjudged.Behind || !errors.Is(err, statelog.ErrFloorAhead) {
+		t.Fatalf("beside a floor that a later generation published once the register was read: %v, want it unjudged as behind", err)
+	}
+}
+
 // logNames is each running log's domain name, for a message.
 func logNames(logs []*runningLog) []string {
 	out := make([]string, 0, len(logs))

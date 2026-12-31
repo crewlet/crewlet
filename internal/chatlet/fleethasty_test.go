@@ -106,8 +106,8 @@ func (n *fleetNode) followsItsAnswers() (told string, err error) {
 // way that the refusal names. What a node held before is held afterwards, or an answer named it before it was given up: by the
 // first way what only the readmitted node held, by the second what the others wrote since.
 //
-// Mutations: name one of the two ways alone; let the readmission through without the flag; go on from c's rows without asking.
-// Say of a's snapshot that it holds all of it, on a deleted log too.
+// Mutations: name one of the two ways alone; let the readmission through without the flag; go on from c's rows without asking; say of
+// a's snapshot that it holds all of it.
 func TestWhoReadmitsBeforeTheSnapshotLosesNothingUnnamed(t *testing.T) {
 	t.Parallel()
 	// c is evicted while the log is whole, reads on, and holds room-2 alone once b is away.

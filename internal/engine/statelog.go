@@ -1847,7 +1847,7 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 // floors, every log), and each bound is read at the generation open on its log
 // ([stateLog.readmissionBound]), which can be past this node's rows.
 // Every identity-claiming domain (only they drop an evicted node's writes); each
-// input read once and judged together. Every failed read refuses
+// input read once, the register first, so that what a node does after it still shows on the logs, and judged together. Every failed read refuses
 // ([ReadmissionUnjudged]): an unlisted register is not one without the node.
 //
 // Force goes past what [statelog.PermitReadmission] says it does, and what it went past is answered.
