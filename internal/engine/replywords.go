@@ -108,9 +108,8 @@ func replyWriter(parties notify.Parties, evs []*events.Event) string {
 // replyWords is what a delivery offered to a parked run as its answer SAYS
 // ([sandbox.Reply.Text]): each event's words as [eventAsk] records them
 // unfenced, a chat message as typed, oldest first, a paragraph each. With more
-// than one writer, each event's words go under its writer's id, a seat's handle
-// or an account at the app (as a coalesced burst's already do), since the answer
-// is recorded as the newest writer's.
+// than one writer, each event's words go under its writer's id (as a coalesced
+// burst's already do), since the answer is recorded as the newest writer's.
 //
 // NEVER THE TRIGGER ([DescribeTrigger]), the seat's wake prompt with its
 // triage guidance and ids: the answer is sealed on the run's row, announced as
