@@ -131,6 +131,10 @@ type TrimFloor struct {
 	// duty that is not running, which no field inside the decision says.
 	At time.Time `json:"at"`
 	By string    `json:"by,omitempty"`
+
+	// Version is the store's version of the row as it was read, zero where there is
+	// none. Not on the wire.
+	Version uint64 `json:"-"`
 }
 
 // FloorRegister is the fleet's record of what its trim concluded.
@@ -143,16 +147,19 @@ type TrimFloor struct {
 // run-time retirement, and each tick replaces its domain's row wholesale, so
 // the register holds one row per domain a build has run.
 type FloorRegister interface {
-	// PutFloor writes one domain's floor, replacing it wholesale.
+	// PutFloor replaces one domain's floor wholesale, over the row read at f.Version
+	// alone, zero for none: false where it changed since.
 	//
-	// LAST WRITER WINS: the trim is a fleet singleton, so a compare-and-set
-	// would only make a lease handover fail on a value the new holder is
-	// about to recompute.
-	PutFloor(ctx context.Context, f TrimFloor) error
+	// NOT LAST WRITER WINS, though the trim is a fleet singleton: its lease can pass on
+	// while a tick runs, and while the next holder judges the terms anew, nobody can find
+	// out again what was removed ([TrimFloor.Removed]). That comes from the row before and
+	// from the log as the tick read it, so a row written late over one it never read would
+	// say of records that are gone that none was removed, and every later row would carry
+	// that on. A refused tick purges nothing, and the next reads the row that stands.
+	PutFloor(ctx context.Context, f TrimFloor) (written bool, err error)
 
-	// Floor reads ONE domain's row as the store's leader holds it: false where
-	// the trim never wrote one (an answer), an error where the store did not
-	// answer (unknown, never absent).
+	// Floor reads ONE domain's row as the store's leader holds it: false where the trim
+	// never wrote one, an error where the store did not answer (unknown, never absent).
 	//
 	// A KEY READ, AND THE REGISTER HAS NO OTHER: every reader names its
 	// domains, the write fence only AFTER its write's own read of its subject
@@ -161,7 +168,8 @@ type FloorRegister interface {
 	// past the API timeout and refused writes `floor_unknown`.
 	//
 	// A row that does not decode, or names another domain (comparing two logs'
-	// sequences), matches [ErrFloorUnreadable]; a silent store, [ErrUnavailable].
+	// sequences), matches [ErrFloorUnreadable], beside a row that holds its Version alone,
+	// for whoever writes it anew; a silent store, [ErrUnavailable].
 	Floor(ctx context.Context, domain string) (TrimFloor, bool, error)
 }
 

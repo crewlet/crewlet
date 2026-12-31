@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -135,6 +136,32 @@ func (v copyVerdict) carried(held copyVerdict, known bool) copyVerdict {
 		out.domains[name] = d
 	}
 	return out
+}
+
+// unplaced is v with every domain among running out of service whose rows can't say NOW where they
+// stand ([statelog.Runner.Lost]). A verdict is up to [servingRecheck] old, and such rows answer
+// nothing from the moment their file is in place. v itself, which others hold, is left alone.
+func (v copyVerdict) unplaced(running []*runningLog) copyVerdict {
+	if v.shut {
+		return v
+	}
+	copied := false
+	for _, on := range running {
+		if on.runner == nil || on.runner.Lost() == nil {
+			continue
+		}
+		if !copied {
+			copied, v.domains = true, maps.Clone(v.domains)
+			if v.domains == nil {
+				v.domains = map[string]domainVerdict{}
+			}
+		}
+		d := v.domains[on.domain.Name()]
+		d.gates, d.answers = on.domain.GatesSeatAdmission(), false
+		d.wrong, d.why = true, statelog.RefuseStoreUnreadable
+		v.domains[on.domain.Name()] = d
+	}
+	return v
 }
 
 // wentOut is one copy the log announces going out of service: the domain, and

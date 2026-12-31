@@ -21,6 +21,7 @@ import (
 // Mutation: in jsapi's settings take a leader's word alone.
 func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 	const prefix = "unled"
+	logStream := worklet.Domain{}.Stream().Name
 	c := StartCluster(t, 5, js.Config{SyncAlways: true, Replicas: 3})
 	// THE METADATA GROUP'S LEADER STAYS UP throughout, so that no step waits for an election of it.
 	left, others := metaLeader(t, c)
@@ -51,7 +52,7 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 	for _, i := range keepers {
 		c.StopMember(i)
 	}
-	opened := []string{"CREWLET_EVENTS", worklet.Domain{}.Stream().Name, "KV_" + prefix + "_leases",
+	opened := []string{"CREWLET_EVENTS", logStream, "KV_" + prefix + "_leases",
 		"KV_" + prefix + "_duties", "KV_" + prefix + "_claims", natsobj.Stream}
 	until(t, "nothing a start opens has a leader", func() bool {
 		_, unled, err := c.Servers[left].Held()
@@ -62,6 +63,14 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 		began := time.Now()
 		q := start(t, who, c.Servers[member], c.Configs[member], prefix)
 		t.Logf("%s started in %v", who, time.Since(began)) //fixedwait:measure what a start costs then
+		// WHERE A LOG STANDS. A node's reader of it has a leader of its own, which that takes too.
+		log, err := q.DomainLog(t.Context(), logStream)
+		if err != nil {
+			t.Fatalf("%s: open a state log: %v", who, err)
+		}
+		if at, err := log.AnyStats(t.Context()); err != nil || at.CreatedAt.IsZero() {
+			t.Errorf("%s: a state log stands at %+v, %v; want a member's word for it", who, at, err)
+		}
 		stop, err := q.SubscribeStream(t.Context(), topics.EventsPrefix+">",
 			func(context.Context, string, *events.Event) {})
 		if err != nil {

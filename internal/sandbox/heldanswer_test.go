@@ -317,6 +317,28 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 	}
 }
 
+// A HELD RUN'S ANSWER WHOSE RUN COULD NOT BE READ IS OFFERED AGAIN: whoever offers it
+// has just read a run that waits on it, though the seat counts none that is parked.
+// Called nobody's, it would reach the run as a message and leave the question open.
+//
+// Mutation: go by the seat's count of parked runs alone.
+func TestAHeldRunsAnswerThatFindsNoListingIsOfferedAgain(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	reply := chatReply(answerOnTheDM, "use main", nil)
+	rig.coordinator.pending = blindStore{PendingStore: rig.pending, err: errors.New("the store did not answer")}
+	if d, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe", reply); err == nil || d != AnswerDeferred {
+		t.Errorf("with the runs unread the reply = %q, %v; want it deferred, saying why", d, err)
+	}
+	rig.coordinator.pending = rig.pending
+	if d, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe", reply); err != nil || d != AnswerConsumed {
+		t.Errorf("offered again the reply = %q, %v; want it the question's answer", d, err)
+	}
+}
+
 // A QUESTION PUT WHILE HELD OUTLIVES EVERY ENDING BUT ONE THAT SPENDS THE TURN:
 // a box gone silent, a script past its harness, or an end no record explains
 // ends the job and the run parks on the question the person already has, as a

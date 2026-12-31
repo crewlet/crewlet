@@ -308,10 +308,11 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 // be read or is gone there is no word and no model is asked, since the email could be the second half of what
 // stood there. ONE THAT IS LOST FOR GOOD KEEPS NOBODY WAITING FOR LONGER THAN AN HOUR: then both are asked, and
 // shown that it stood there. Of long ones no more is read than the check shows, or the time of a check would go
-// by with their files.
+// by with their files. BOTH ARE TOLD WHERE THAT IS NOT ALL, and where the book knows of more than it names.
 //
 // Mutation: ask without them or without a name, pass over what can't be read or is gone, at once or without a
-// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all.
+// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all. Say
+// nothing of those behind the room or of those that the book doesn't name, or say it of each that fills the room.
 func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -347,6 +348,7 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		}
 	}
 	var goes context.CancelFunc // whoever asked last
+	var told int                // how many models heard then that more was written than they were shown
 	// asks has a server that has just started check an email, and once more each so long after the first time. It
 	// is what both models were shown of what came before it.
 	asks := func(a email.Arrival, again ...time.Duration) (before string, asked int, err error) {
@@ -362,7 +364,9 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 			r.e.clock = fixedClock(budgetNow.Add(after))
 			_, _, err = r.In(ctx, a.Case)
 		}
+		told = 0
 		for i, seen := range slices.Concat(big.Seen(), other.Seen()) {
+			told += strings.Count(seen.Messages[1].Content, "\n- They wrote more in the same conversation than is shown here.")
 			fences := provenance.Passages(seen.Messages[1].Content, provenance.SourceEmail)
 			shown := ""
 			if len(fences) > 1 {
@@ -385,9 +389,14 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	takes("Step two is that.", email.WordFine, email.StateAccepted)
 	last := comes("Now do both.")
 	const both = "⟦name⟧ Dana, email 2\nStep two is that.\n\n⟦name⟧ Dana, email 0\nStep one is this."
-	if before, asked, err := asks(last); strings.TrimSpace(before) != both || asked != 2 || err != nil {
-		t.Errorf("the last email is read behind %q by %d models: %v", before, asked, err)
+	if before, asked, err := asks(last); strings.TrimSpace(before) != both || asked != 2 || told != 0 || err != nil {
+		t.Errorf("the last email is read behind %q by %d models, of which %d hear that there was more: %v", before, asked, told, err)
 	}
+	last.Joins.More = true
+	if before, asked, err := asks(last); before != both+"\n\n"+mailcheck.More || asked != 2 || told != 2 || err != nil {
+		t.Errorf("behind more than the book names the last email is read behind %q by %d models, of which %d hear of it: %v", before, asked, told, err)
+	}
+	last.Joins.More = false
 
 	for what, c := range map[string]struct {
 		err  error
@@ -424,13 +433,30 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		t.Errorf("an hour after one of them was lost the last email is read behind %q by %d models: %v", before, asked, err)
 	}
 
-	reads := 0
-	b.reads = func(text string) (string, error) {
-		reads++
-		return text + strings.Repeat("a", mailcheck.MaxEarlier), nil
-	}
-	if before, _, err := asks(last); reads != 1 || len(before) != mailcheck.MaxEarlier || err != nil {
-		t.Errorf("behind a long email %d are read, and %d bytes are shown: %v", reads, len(before), err)
+	joins := last.Joins.Emails
+	for name, c := range map[string]struct {
+		joins []email.Earlier
+		over  int // how many bytes of the newest one stand behind the room
+		reads int // of its emails
+		told  int // of the two models
+	}{
+		"one that is longer than the room":       {joins, 9, 1, 2},
+		"such a one, and nothing else":           {joins[:1], 9, 1, 2},
+		"one that fills the room":                {joins, 0, 1, 2},
+		"one that fills it, and nothing else":    {joins[:1], 0, 1, 0},
+		"one that leaves a byte of it":           {joins, -1, 2, 2},
+		"one that leaves that, and nothing else": {joins[:1], -1, 1, 0},
+	} {
+		reads := 0
+		b.reads = func(text string) (string, error) {
+			reads++
+			return text + strings.Repeat("a", max(0, mailcheck.MaxEarlier+c.over-len(mailcheck.Before("Dana, email 2", text)))), nil
+		}
+		last.Joins.Emails = c.joins
+		if before, _, err := asks(last); reads != c.reads || told != c.told || len(before) > mailcheck.MaxEarlier || err != nil {
+			t.Errorf("behind %s %d are read, want %d, %d bytes are shown, and %d models hear that there was more, want %d: %v",
+				name, reads, c.reads, len(before), told, c.told, err)
+		}
 	}
 }
 

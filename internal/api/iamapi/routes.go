@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -575,6 +576,13 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 		said, _ := statelog.ConditionSentence(err)
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, auth.RetryIdentity(err),
 			withExtra(extra, httpjson.Detail{"detail": said, "op_id": opID}))
+		return
+	case operator.AnswerCondition(r.Context(), w, log, "api_iam_write_unavailable", err,
+		withExtra(extra, httpjson.Detail{"op_id": opID}), "op_id", opID):
+		// ANY OTHER CONDITION OF THIS NODE (a coordination store that didn't
+		// answer for the company's key, a store too busy, a request out of
+		// time), told as every surface tells it: asked again under this key,
+		// the write is the same one.
 		return
 	case err != nil:
 		// THE FAULT'S OWN WORDS GO TO THE LOG, which is where the

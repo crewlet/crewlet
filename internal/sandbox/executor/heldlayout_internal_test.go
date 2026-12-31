@@ -252,6 +252,7 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 		"kimiEvents.turnedAway":   "each prompt whose turn the driver refused, set, never deleted",
 		"kimiEvents.turnedJobs":   "each cron job whose fire was one such, set, never deleted",
 		"kimiEvents.refusedTurns": "each turn of one such, set, never deleted",
+		"codexEvents.upToDate":    "each marketplace the run's script brought up to date, set, never deleted",
 		"codexResponses.turns":    "each of the run's own turns, set, never deleted",
 		"codexResponses.under":    "each root turn's sub-agent responses, raised, never deleted",
 		"codexAsked.answered":     "each different reply the server's log states, counted, never deleted",

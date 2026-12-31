@@ -184,8 +184,13 @@ func linkFaults(text string, given []email.Source) (faults []string) {
 // one that is too many.
 func linksOf(text string) (links []*link) {
 	seen := map[string]bool{}
-	for _, found := range mailtext.Links(text) {
-		l := &link{as: text[found.From:found.To], key: found.Key, touched: touched(text, found)}
+	all := mailtext.Links(text)
+	for i, found := range all {
+		until := len(text)
+		if i+1 < len(all) && isInWords(text, found, all[i+1]) {
+			until = found.To
+		}
+		l := &link{as: text[found.From:found.To], key: found.Key, touched: touched(text[:until], found)}
 		l.read, l.whole = opensNothing(l.as), l.touched == ""
 		if l.read && l.whole || seen[l.key+" "+l.touched] {
 			continue
@@ -274,6 +279,17 @@ func isMail(as string) bool { return strings.Contains(as, "@") && !isWeb(as) }
 // on behind a link for longer touches it.
 const around = 998
 
+// isInWords is whether the words of a link in Markdown end in l, and its address is next, as in
+// [prices: https://example.com](https://example.com). That address is no part of l and is judged by itself,
+// unless it is one that no rule is needed for.
+func isInWords(text string, l, next mailtext.Link) bool {
+	if strings.TrimSuffix(text[l.To:next.From], "<") != "](" || opensNothing(text[next.From:next.To]) {
+		return false
+	}
+	open := strings.LastIndexAny(text[:l.From], "[]<>\"\n")
+	return open >= 0 && text[open] == '['
+}
+
 // touched is a link with what touches it, or nothing where every mail program sees the link
 // alone.
 func touched(text string, l mailtext.Link) string {
@@ -300,7 +316,7 @@ func touched(text string, l mailtext.Link) string {
 // the same word, also before an @, and Android with words and signs of any other script. The DNS
 // tells whoever has the end of a name what stood there.
 func touchesAhead(before string, mail bool) string {
-	word := endOf(before, func(r rune) bool { return !endsLink(r) && !strings.ContainsRune("',[(|\\", r) })
+	word := endOf(before, func(r rune) bool { return !endsLink(r) && !strings.ContainsRune("',[](|\\", r) })
 	if isWeb(word) {
 		return word
 	}
@@ -349,14 +365,13 @@ func touchesBehind(before, behind string) string {
 	return behind[:end]
 }
 
-// endsLink is whether a sign ends a link for every mail program. The square bracket does, since
-// the link it stands behind did not open it.
+// endsLink is whether a sign ends a link for every mail program.
 func endsLink(r rune) bool {
-	return r <= ' ' || strings.ContainsRune("\"<>`{]\u00a0\u3000", r)
+	return r <= ' ' || strings.ContainsRune("\"<>`{\u00a0\u3000", r)
 }
 
-// isClosing is whether a sign closes a sentence, a quote or a word in bold, and tells nobody
-// anything where it stands behind a link.
+// isClosing is whether a sign closes a sentence, a quote, a bracket or a word in bold, and tells
+// nobody anything where it stands behind a link.
 func isClosing(r rune) bool {
-	return strings.ContainsRune(".,:;!?*_~')}", r) || r >= utf8.RuneSelf && (unicode.IsPunct(r) || unicode.IsSpace(r))
+	return strings.ContainsRune(".,:;!?*_~')]}", r) || r >= utf8.RuneSelf && (unicode.IsPunct(r) || unicode.IsSpace(r))
 }

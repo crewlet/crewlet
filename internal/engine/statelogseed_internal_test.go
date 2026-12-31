@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -65,7 +66,7 @@ func TestANodeWithNoCheckpointTakesTheFleetsGeneration(t *testing.T) {
 
 	// THE FLEET HAS RE-ANCHORED: an operator moved it to generation 3, and
 	// the trim has published a floor there.
-	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{
 		Domain: name, Generation: 3, TrimTo: 0,
 		BlockedBy: "applied", At: time.Now().UTC(), By: "peer",
 		RemovedFrom: s.Domain(name).runner.StreamCreatedAt(),

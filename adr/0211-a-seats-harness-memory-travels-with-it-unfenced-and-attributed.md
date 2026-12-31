@@ -201,6 +201,12 @@
   - `internal/sandbox/executor.TestWhatAHookKeepsFromACodexRunsModelIsNamed`
   - `internal/sandbox/executor.TestCodexTrustsWhereARunStartsUnlessItCostsTheRun`
   - `internal/sandbox/executor.TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestAPluginIsOnWhereTheHighestSettingOfItSaysSo`
+  - `internal/sandbox/executor.TestACodexRunHasItsPluginsBeforeItsCodexStarts`
+  - `internal/notehelper.TestAToolServerAPluginRequiresIsTriedBeforeTheRun`
+  - `internal/notehelper.TestACodexPluginOfAFolderIsThereAsItStandsNow`
+  - `internal/engine.TestALaunchHandsItsBoxEachFilesExecutableBitAndAge`
+  - `internal/sandbox/executor.TestARestoredFileIsAsOldAsTheSeatsLastWriteOfIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -212,9 +218,11 @@ what was measured or read. A store that is on is restored into every box the
 seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
-two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off, and a background memory
-pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+two turns' memories merge and a person's delete during a turn sticks. A
+restored note is as old as the seat's last write of it, since Claude Code and
+Qwen Code tell their model a note's age by its file's time, and warn it of an
+old one. A store that rests on state the box does not carry stays off, and a
+background memory pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
 A switch Crewlet turns on sits below the person's own settings: it is set only
 where no file below it the box holds (its home's, its image's, a managed file
 an organization puts there) turns it either way, and at a layer every setting
@@ -811,6 +819,13 @@ machine both last, and a new box has neither. The settings say which plugins the
 and where each comes from, so each launch has the harness fetch what is missing before
 its first request, as its vendor's cloud has a person's plugins in every session. Of one
 that then did not load the run's transcript says so, since the harness goes on without it.
+Codex brings a plugin it has up to date beside the session, taking the old one's folder
+from under it, so there each launch has that done first as well. And no plugin ends a
+seat's every later run: Codex starts no session where a tool server that a plugin requires
+does not start, so the launch tries such a server and has the run go without one that fails.
+One a run wrote itself no marketplace elsewhere has. Its files are the seat's where they lie in
+a folder that is, and the run has the plugin as that folder holds it: Codex would go on by the
+copy it once made, in a kept box past a person's deleting the files.
 
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are

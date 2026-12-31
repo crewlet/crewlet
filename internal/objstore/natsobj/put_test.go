@@ -359,7 +359,7 @@ func TestAFailedPutsMetadataLandingAsItsCleanUpLooksLeavesNoDamagedObject(t *tes
 	asks.freezeDownAfter(natsobj.MetaSubject("looked-for"))
 	looked := make(chan struct{}, 1)
 	if _, err := directClient(t, ns).Subscribe("_INBOX.>", func(m *nats.Msg) {
-		if bytes.Contains(m.Data, []byte(`"err_code":10037`)) { // no message found
+		if bytes.Contains(m.Data, []byte(`.stream_info_response"`)) { // the names it holds, this one not among them
 			select {
 			case looked <- struct{}{}:
 			default:

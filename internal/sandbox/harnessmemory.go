@@ -59,6 +59,12 @@ type HarnessMemoryFile struct {
 	// Executable is whether the box is given it with its executable bit.
 	Executable bool
 
+	// WrittenAt is when the seat last wrote it, the time its file in the box is
+	// given: Claude Code and Qwen Code tell their model a note's age by that, and
+	// warn of an old one (measured). Zero is not known: the file is then as new
+	// as the launch.
+	WrittenAt time.Time
+
 	// Stored is the digest of the copy the set holds, where Content is that
 	// copy laid in another order for the run; "" where Content is the copy.
 	Stored string

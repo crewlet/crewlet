@@ -327,6 +327,19 @@ func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
 	}
 }
 
+// WHAT FOLLOWS ON A STREAM OF LARGE MESSAGES IS WAITED FOR AS A PASS OVER THEM IS: one of them can be crossing
+// ahead of the answer.
+//
+// Mutation: have a reader that carries them wait [PassIdle].
+func TestAReaderOfLargeMessagesGivesItsPassesTheirCrossing(t *testing.T) {
+	t.Parallel()
+	for pace, want := range map[time.Duration]time.Duration{0: 37 * time.Second, 30 * time.Second: 245 * time.Second} {
+		if got := new(Leader).Carrying(8<<20, pace).quiet.Round(time.Second); got != want {
+			t.Errorf("at %v a mebibyte a pass of messages of 8 MiB is lost after %v without a word, want %v", pace, got, want)
+		}
+	}
+}
+
 // THE LEADER'S WORD IS WAITED FOR LONGER EACH TIME: one given up sooner than what is ahead of it has
 // crossed never comes, however often it is asked for.
 //

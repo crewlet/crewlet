@@ -66,7 +66,7 @@ email:
 Do this on the server that will take the email, as the user the engine runs as: the checks run there, with that user's programs and sign-ins.
 
 1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best use an account that your agents don't: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
-2. **Show them some 120 invented emails.**
+2. **Show them some 130 invented emails.**
 
    ```bash
    crewlet email eval -paid -company company.yaml
@@ -115,6 +115,8 @@ In a turn that an email starts, the agent has [every tool it always has](../conc
 
 - **Always allow** for what the agent needs to answer an email, such as looking up an order or opening a task;
 - **Needs approval** for what must never happen because a stranger wrote, such as paying, deleting or publishing.
+
+**Whoever writes can also ask the agent to open a web address**, which no level holds back, since the agent has a shell. The shell's request leaves from the agent's container, and no check of emails sees it. What a container reaches is yours to say, and Crewlet itself shuts nothing there: `providers.sandbox.local.network` names the network it joins, and your server's firewall says [where that leads](../concepts/code-sandbox.md#security-model). On Kubernetes a network policy does. Shut first your cloud's metadata address (`169.254.169.254` at most clouds) and your company's own network, but for what the agents need there, such as the engine itself.
 
 ## 7. Turn it on
 
@@ -180,5 +182,6 @@ A [restore from a backup](backup.md#before-email-goes-on) stops email too, so th
 
 - **Two models can be wrong at once.** An email can trick both, and then the agent, who has every tool it always has. No person reads an email before it is answered. So give an agent with email only what you could bear to see misused.
 - **An answer can say too much.** The check of what leaves finds most of what shouldn't, and not all.
+- **The checks judge one email at a time.** They don't see what several could tell together, by their number, their timing or who gets them. A small [budget](#budgets) leaves less room for that.
 - **An email proves a mailbox, not a person.** Whoever has broken into a colleague's mailbox is that colleague to your agents.
 - **A good email can be turned away.** Its writer hears so at once, with your `contact` and a few signs, such as `Ref 7K2F-9XQ1`, by which `crewlet email list -ref` finds it.

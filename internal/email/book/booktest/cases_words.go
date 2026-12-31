@@ -321,38 +321,96 @@ func ofOneMomentEachIsReadWithTheOthers(w *world) {
 	}
 }
 
-// OF A LONG CONVERSATION THE LAST FIFTY COUNT, each of them, and the email itself is none of them where another
-// agent has it already.
+// OF A LONG CONVERSATION THE LAST FIFTY COUNT, each of them, AND THAT THERE WERE MORE IS SAID from the fifty-first on.
+// It is part of the question, so a word from where those were all is none where they are not. The email itself is
+// none of them, so each copy of it is the same question, also once an agent has it. One that two agents have is one.
+// Where the same words came again, they are read once, and it is said as well of what they push out.
+//
+// Mutation: say it of fifty, of one that two agents have or not of two conversations that have more together, leave
+// it out of the digest, don't look whether anything stands behind the rows that were read, or look at another
+// number of others once an agent has the email.
 func aWordIsAboutTheLastFifty(w *world) {
 	jane := person("jane")
-	talk := func(text string, oldest string) (email.Arrival, email.Message) {
-		first := w.accepted(w.take(fine(w.goesOn(jane, oldest))))
-		w.must(w.book.Close(w.Context(), first.ID, false), "close")
-		for i := range email.MaxBefore - 1 {
-			w.pass(time.Hour) // a day of his has room for so many
-			m := w.accepted(w.take(fine(w.goesOn(jane, fmt.Sprint("Detail ", i), first))))
-			w.must(w.book.Close(w.Context(), m.ID, false), "close")
+	writes := func(to []string, text string, before ...email.Message) email.Message {
+		w.Helper()
+		a := w.goesOn(jane, text, before...)
+		a.To = nil
+		for _, agent := range to {
+			a.To = append(a.To, email.Target{Agent: agent})
 		}
-		w.pass(time.Hour)
-		return w.goesOn(jane, text, first), first
+		m := w.accepted(w.take(fine(a)))
+		w.must(w.book.Close(w.Context(), m.ID, false), "close")
+		w.pass(time.Hour) // a day of hers has room for so many
+		return m
 	}
-	next, first := talk("Yes, please do.", "Shall I pay the bill?")
-	s := w.look(next)
-	if len(s.Joins.Emails) != email.MaxBefore || s.Joins.Emails[email.MaxBefore-1].ID != first.ID {
-		w.Fatalf("it is read behind %d emails, want %d down to the first", len(s.Joins.Emails), email.MaxBefore)
+	talk := func(oldest string, to ...string) email.Message {
+		first := writes(to, oldest)
+		for i := range email.MaxBefore - 1 {
+			writes(to, fmt.Sprint("Detail ", i), first)
+		}
+		return first
 	}
-	w.accepted(w.take(fine(next)))
-	copied := again(next)
-	if copied.To = []email.Target{{Agent: "ben"}}; w.look(copied).Word != email.WordFine {
-		w.Errorf("since the first agent has it, a copy of it is asked about once more: %s", words(w.look(copied)))
+	// reads wants an email to be read with the last fifty, down to the first one if there were no more, and to be told
+	// whether there were.
+	reads := func(what string, a email.Arrival, first email.Message, more bool) email.Standing {
+		w.Helper()
+		s := w.look(a)
+		if n := len(s.Joins.Emails); n != email.MaxBefore {
+			w.Fatalf("%s is read with %d emails", what, n)
+		}
+		// By its time, since one that two agents have is two rows.
+		down := w.message(s.Joins.Emails[email.MaxBefore-1].ID).At.Equal(first.At)
+		if down == more || s.Joins.More != more {
+			w.Errorf("%s is read down to the first one: %v, and more are said to be left out: %v, want %v", what, down, s.Joins.More, more)
+		}
+		return s
 	}
-	more := w.look(w.goesOn(jane, "One thing more.", first))
-	if len(more.Joins.Emails) != email.MaxBefore || slices.Contains(readWith(more), first.ID) {
-		w.Errorf("the one behind it is read with %d emails, the first among them: %v", len(more.Joins.Emails), slices.Contains(readWith(more), first.ID))
+
+	// copied has the first agent get an email, and wants a copy of it for another one to be the same question.
+	copied := func(what string, a email.Arrival) {
+		w.Helper()
+		w.accepted(w.take(fine(a)))
+		a = again(a)
+		a.To = []email.Target{{Agent: "ben"}}
+		if s := w.look(a); s.Word != email.WordFine {
+			w.Errorf("%s: since the first agent has it, a copy of it is asked about once more: %s", what, words(s))
+		}
 	}
-	if other, _ := talk("Yes, please do.", "Shall I send you the list of customers?"); w.look(other).Word != "" {
-		w.Errorf("behind another first email it has the word of that conversation: %s", words(w.look(other)))
+
+	older := writes([]string{"maya"}, "The lamps are here.")
+	first := talk("Shall I pay the bill?", "maya")
+	next := w.goesOn(jane, "Yes, please do.", first)
+	alone := reads("the fifty-first", next, first, false)
+	left := fine(next)
+	left.Gone = true
+	if s := w.take(left); s.State != email.StateChecked || s.Word != email.WordFine {
+		w.Fatalf("the premise: its sender has left, and it is %s", words(s))
 	}
+	wider := again(next)
+	wider.Refers = append(slices.Clone(next.Refers), older.MessageID)
+	if s := reads("it behind an older conversation as well", wider, older, true); s.Word != "" || s.Joins.Before == alone.Joins.Before {
+		w.Errorf("behind the same fifty and one more it is the question that it was behind those alone: %s", words(s))
+	}
+	if s := w.take(wider); s.State == email.StateAccepted {
+		w.Errorf("behind one more it is taken with the word that it got behind the fifty alone")
+	}
+	copied("behind fifty", next)
+	last := w.goesOn(jane, "One thing more.", first)
+	reads("the one behind it", last, first, true)
+	writes([]string{"maya"}, "Detail 3", first)
+	reads("one behind the same words once more", last, first, true)
+	copied("behind the same words once more", last)
+	writes([]string{"maya"}, "Detail 3", first)
+	copied("behind the same words twice more", w.goesOn(jane, "And one more.", first))
+
+	both := []string{"maya", "ben"}
+	first = talk("Shall I send you the list of customers?", both...)
+	next = w.goesOn(jane, "Yes, please do.", first)
+	if s := reads("one that goes on with what two agents have", next, first, false); s.Word != "" {
+		w.Errorf("behind another first email it has the word of that conversation: %s", words(s))
+	}
+	writes(both, "Detail 50", first)
+	reads("the one behind another", next, first, true)
 }
 
 // THAT ANOTHER EMAIL WAS LET IN MEANWHILE IS NOTHING THAT ANYBODY DID WITH AN EMAIL, so one that has to be asked

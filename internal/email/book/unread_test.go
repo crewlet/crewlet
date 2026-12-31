@@ -21,7 +21,7 @@ import (
 // check, other ones that its reader does not see do, and it takes the same room.
 //
 // Mutation: hash the Copy or the Facts themselves in Prints, count its letters in arriving.size,
-// or the Body's in writing.save.
+// or the Body's in writing.save, or leave more than the digest of what stood before in Unread.
 func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
@@ -42,6 +42,7 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	}
 	arrival := func(text string) email.Arrival {
 		return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: from}, Copy: text, Earlier: "Before",
+			Joins: email.Joined{Emails: []email.Earlier{{Name: "Tom"}}, More: true},
 			Facts: []email.Fact{{Name: "a link with another name", Value: "bank.example"}}},
 			With: "both", Kind: email.KindMail, MessageID: "1@customer.example", Date: now, To: []email.Target{{Agent: "maya"}},
 			Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine, Looks: []email.Look{{Word: email.WordFine}}}
@@ -84,8 +85,8 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	}
 	want := history(whole, func(a email.Arrival) email.Arrival { return a }, func(d email.Draft) email.Draft { return d })
 	got := history(without, func(a email.Arrival) email.Arrival {
-		if a = a.Unread().Unread(); a.Copy+a.Earlier != "" || a.Original != nil || len(a.Facts) > 0 {
-			t.Errorf("an arrival goes with %q, %q and %q", a.Copy, a.Earlier, a.Facts)
+		if a = a.Unread().Unread(); a.Copy+a.Earlier != "" || a.Original != nil || len(a.Facts)+len(a.Joins.Emails) > 0 || a.Joins.More {
+			t.Errorf("an arrival goes with %q, %q, %+v and %q", a.Copy, a.Earlier, a.Joins, a.Facts)
 		}
 		return a
 	}, func(d email.Draft) email.Draft {

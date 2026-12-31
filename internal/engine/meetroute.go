@@ -383,11 +383,13 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 // routeMeets decides every meet message of mail for seat handle, held at its
 // run cap ([Engine.routeSeat]), and answers the rest: no meet message is left
 // to routing. listed is the seat's WHOLE listing. A held seat has no room for
-// a turn, so what no run takes leaves the meet at capacity (rule 6).
+// a turn, so what no run takes leaves the meet at capacity (rule 6). answered is false
+// where the record of a meet, or of the run a message is for, did not answer: that
+// message is undecided, and the next read decides it.
 func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
-	mail []*events.Event) []*events.Event {
+	mail []*events.Event) (rest []*events.Event, answered bool) {
 
-	rest := mail[:0:0]
+	rest, answered = mail[:0:0], true
 	for _, ev := range mail {
 		msg, ok := meetWake(ev)
 		if !ok {
@@ -399,6 +401,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		}
 		m, err := e.meetOf(ctx, handle, ev, msg)
 		if err != nil {
+			answered = answered && errors.Is(err, meet.ErrNoMeet)
 			continue
 		}
 		key, ok := meetKeyFor(ctx, handle, msg, m)
@@ -408,12 +411,14 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		}
 		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
-		e.actOnMeet(ctx, s, ev, msg, m,
-			decideMeet(m, s, msg.From, func() meetVerdict {
-				return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
-			}))
+		v := decideMeet(m, s, msg.From, func() meetVerdict {
+			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
+		})
+		if e.actOnMeet(ctx, s, ev, msg, m, v) == meetSilent {
+			answered = false
+		}
 	}
-	return rest
+	return rest, answered
 }
 
 // dispatchMeet decides a delivery of one meet's message on the inbox as it

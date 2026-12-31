@@ -110,7 +110,7 @@ func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 	}
 	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("", 0, "a member's")} })
 	for name, tc := range map[string]struct {
-		read  reading
+		read  reading[Settings]
 		ended error // what the asking ended in once the member's time was over, nil for being called off
 		err   error
 	}{
@@ -123,7 +123,7 @@ func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 		"just made, and the client": {justMade, nats.ErrConnectionClosed, nats.ErrConnectionClosed},
 	} {
 		got, err := settings(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(time.Duration) time.Duration { return 0 },
-			reading{after: tc.read.after, ask: func(ctx context.Context, _ jsprovision.Timing, one settingsAsk) (Settings, error) {
+			reading[Settings]{after: tc.read.after, ask: func(ctx context.Context, _ jsprovision.Timing, one func(context.Context) (Settings, error)) (Settings, error) {
 				if _, err := one(ctx); !errors.Is(err, ErrLeaderless) {
 					t.Errorf("premise: the member answered %v, want that nobody leads", err)
 				}
@@ -250,8 +250,8 @@ func TestAChangeIsMadeOfWhatIsSetRightBeforeIt(t *testing.T) {
 			defer cancel()
 			var made []string
 			err = ChangeSettings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG",
-				func(_ context.Context, is jetstream.StreamConfig) error {
-					made = append(made, is.Metadata["by"])
+				func(_ context.Context, is *jetstream.StreamInfo) error {
+					made = append(made, is.Config.Metadata["by"])
 					if requested.Swap(true); len(made) < len(tc.made) {
 						return nats.ErrTimeout
 					}
@@ -261,6 +261,38 @@ func TestAChangeIsMadeOfWhatIsSetRightBeforeIt(t *testing.T) {
 				t.Errorf("the requests were made of %q, %v; want %q and that nobody leads %t", made, err, tc.made, tc.leaderless)
 			}
 		})
+	}
+}
+
+// A REFUSAL TO PLACE A COPY IS THE ANSWER TO WHOEVER TRIES BY ITSELF, and waited out for everybody else.
+//
+// Mutation: have [TryChangeSettings] ask as [ChangeSettings] does.
+func TestOnlyAChangeThatWaitsAsksAgainWhereNoCopyCanBePlaced(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("a", 500*time.Millisecond, "before")} })
+	refusal := &jetstream.APIError{Code: 400, ErrorCode: 10005, Description: "no suitable peers for placement"}
+	if !jsprovision.Unplaceable(refusal) {
+		t.Fatalf("premise: %v is a refusal to place a copy", refusal)
+	}
+	for name, tc := range map[string]struct {
+		change func(context.Context, jsprovision.Timing, jetstream.JetStream, string, func(context.Context, *jetstream.StreamInfo) error) error
+		asks   int
+	}{"tried": {TryChangeSettings, 1}, "waited for": {ChangeSettings, 2}} {
+		asked := 0
+		err := tc.change(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(context.Context, *jetstream.StreamInfo) error {
+			if asked++; asked == 1 {
+				return refusal
+			}
+			return nil
+		})
+		if asked != tc.asks || jsprovision.Unplaceable(err) != (tc.asks == 1) {
+			t.Errorf("a change that is %s was asked for %d times and ended with %v, want %d", name, asked, err, tc.asks)
+		}
 	}
 }
 
