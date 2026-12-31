@@ -134,9 +134,11 @@ func TestALetterStoredWhileTheLinkWasDownIsHeardOf(t *testing.T) {
 }
 
 // A HEARING ENDS WITH THE LAST WHO LISTENS, and with its client: until then it asks the
-// leader every few seconds, for nobody.
+// leader every few seconds, for nobody. None begins on a client that is stopping, whose
+// hearings may have been ended already.
 //
-// Mutation: leave it running, or end it with the first who stops.
+// Mutations: leave it running, end it with the first who stops, or begin one although
+// the client is stopping.
 func TestAHearingEndsWithTheLastWhoListens(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -171,6 +173,18 @@ func TestAHearingEndsWithTheLastWhoListens(t *testing.T) {
 	}
 	if err := errors.Join(two(ctx), two(ctx)); err != nil || running() != nil || !ended(s) {
 		t.Fatalf("nobody listens any more (%v), and the hearing goes on", err)
+	}
+	stopping := func(is bool) {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.closed = is
+	}
+	stopping(true)
+	_, err := q.Hear(ctx, topics.AgentInbox(uuid.New()), func() {})
+	begun := running()
+	stopping(false)
+	if !errors.Is(err, ErrClosed) || begun != nil {
+		t.Fatalf("Hear on a client that is stopping = %v, want %v, and it began the hearing %+v", err, ErrClosed, begun)
 	}
 	hear()
 	if s = running(); s == nil {
