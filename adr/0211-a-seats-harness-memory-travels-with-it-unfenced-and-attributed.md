@@ -185,6 +185,14 @@
   - `internal/sandbox/executor.TestAClaudeRunHasItsPluginsAndIsNoneOfTheirAgents`
   - `internal/sandbox/executor.TestAClaudeRunsTranscriptSaysWhatDidNotLoad`
   - `internal/sandbox/executor.TestASkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestWhatACodexRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesCodexKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatCodexReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestASkillLinkedBetweenCodexsFoldersIsTakenOnce`
+  - `internal/sandbox/executor.TestACodexSkillUnderALaunchedSkillsNameIsNotTheSeats`
+  - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
+  - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
+  - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -799,7 +807,13 @@ that then did not load the run's transcript says so, since the harness goes on w
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
-alone and in a home of their own.
+alone and in a home of their own. So it is with a file the harness drops others for:
+one rules file Codex can't read costs a run every command rule, its company's too.
+
+**Codex's `~/.codex` is the second such folder**, with the skills it reads in
+`~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
+what is the program's own there was read in its source, held to a real run and committed
+as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

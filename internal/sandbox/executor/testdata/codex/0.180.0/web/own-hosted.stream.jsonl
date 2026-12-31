@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"0b5e0000-0000-4000-8000-000000000001"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-test` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.","severity":"warning"}}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"web_search","call_id":"ws_12db8c19","query":"question","action":{"type":"search","query":"question","queries":["question"]}}}
+{"type":"item.completed","item":{"id":"item_1","type":"web_search","call_id":"ws_12db8c19","query":"question","action":{"type":"search","query":"question","queries":["question"]}}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"WEB-DONE"}}
+{"type":"turn.completed","usage":{"input_tokens":1234,"cached_input_tokens":1000,"cache_write_input_tokens":0,"output_tokens":56,"reasoning_output_tokens":7}}
