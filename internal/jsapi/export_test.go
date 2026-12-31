@@ -18,11 +18,3 @@ func (l *Leader) Patient(wait time.Duration) *Leader {
 	c.patience = wait
 	return &c
 }
-
-// KnownForGood has what p knows now held against a leader for all of a case, however long the box
-// takes for it.
-func (p *Proof) KnownForGood() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.seen = p.seen.Add(time.Hour)
-}

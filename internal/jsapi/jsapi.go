@@ -109,9 +109,9 @@
 // an answer can be. NOTHING FOUND IS ABSENT BY THE NAMES ALONE, asked for by that read: a
 // message can go by its age while an old leader still has it.
 //
-// THE PROCESS'S OWN WRITES are an end as well ([Proof.Wrote]). One that was heard is held for
-// [knownFor] against a leader that states less, and against no other stream of the name, told
-// by when the broker made it ([Index.Made]).
+// THE PROCESS'S OWN WRITES are an end as well ([Proof.Wrote]). One that was heard is held against
+// a leader that states less until it has done so for [lessFor], and against no other stream of the
+// name, told by when the broker made it ([Index.Made]).
 //
 // WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
 // successor alone, or whose machine was paused, is believed for about two seconds.

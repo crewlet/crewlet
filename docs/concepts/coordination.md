@@ -188,17 +188,18 @@ is taken for a key's newest only where a copy shows that it reaches the stream's
 for it once: a read is mostly two requests, one after the other. **An answer can be up to half a second
 old where a leader was replaced within it and doesn't know.** A key that isn't found is never absent by
 an end that was kept: the index is asked anew. What the node itself wrote is an end too, so nothing is
-read back from before its write. An end that was heard is held for three seconds against a leader that
-states a lower one, as long as one that was replaced can go on stating any. It is held against no other
-stream: a bucket that was made anew counts from one again. A compare-and-set that lost ends what is
+read back from before its write. A leader that states a lower end than was heard is taken only once it
+has gone on doing so for three seconds, which is longer than one that was replaced can: so a bucket that
+lost its last messages is read again after that. An end is held against no other stream: a bucket that
+was made anew counts from one again. A compare-and-set that lost ends what is
 kept, as does a write whose answer was lost, so the next read asks anew.
 
 **A member that says nothing**, because its disk hangs or it was just cut off, is waited for a round
 trip and 30 ms. Then others are asked beside it, one every 30 ms and four in all, and a pass over the
-leader's copy begins, as a listing makes one, for an account in which no member answers. A bucket of
-an external cluster that allows neither has its keys read from whoever answers as the leader, so a
-node may miss its own last write there too, and the log says so once a bucket
-(`coordination_key_read_unproven`).
+leader's copy begins, as a listing makes one, for an account in which no member answers. Where an
+external cluster refuses the first and its servers make no such pass (they make an ordinary consumer in
+its place), a key is read from whoever answers as the leader, so a node may miss its own last write there
+too, and the log says so once a bucket (`coordination_key_read_unproven`).
 
 The moment that is left for a listing (above) is left here too.
 
@@ -414,7 +415,7 @@ guarantee is *read-your-writes across the fleet*: a read reflects every write
 acknowledged anywhere before the read began, but for
 [a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
 may miss what other nodes wrote and never what its own did, unless an external cluster
-[allows nothing that would show it](#the-three-valued-answer).
+[has no way to show it](#the-three-valued-answer).
 
 The client's own reads do not give that. Measured on a three-member cluster
 under load:

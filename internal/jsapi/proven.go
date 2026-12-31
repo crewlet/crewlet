@@ -23,7 +23,7 @@ type Proof struct {
 	mu    sync.Mutex
 	made  time.Time     // which stream this is of ([Index.Made])
 	end   uint64        // the stream's last sequence, as far as is known
-	seen  time.Time     // when that was last heard
+	less  time.Time     // since when its leader states a lower one ([lessFor])
 	asked time.Time     // when the question was sent, or the write, that end answers
 	over  time.Time     // what was asked before is not gone by
 	trip  time.Duration // about how long a small answer takes to come ([Proof.took])
@@ -38,11 +38,12 @@ func ProofOf(set Settings) *Proof { return &Proof{made: set.Created} }
 // whatever is kept. Half a second has reads that follow one another cost one question.
 const provenFor = 500 * time.Millisecond
 
-// knownFor is how long the end of a stream is held against a leader that states a lower one: as long
-// as one that was replaced goes on stating any. It last heard from a majority before anything was
-// stored without it, and the word of one that hasn't for [heardWithin] is not taken. NO LONGER, or a
-// stream that lost its last messages for good would be read no more.
-const knownFor = heardWithin
+// lessFor is how long a leader has to go on stating a lower end than is known until it is taken: as
+// long as one that was replaced can go on stating any. It last heard from a majority before anything
+// was stored without it, and the word of one that hasn't for [heardWithin] is not taken. So an end
+// that was heard is held FOR GOOD against a leader of before, and a stream that lost its last
+// messages is read again after this.
+const lessFor = heardWithin
 
 // Wrote takes that a write sent at sent is stored at sequence: no read by p answers from a copy that
 // lacks it. It is a word of the stream's end as well, as of when it was sent: what was stored by
@@ -50,22 +51,14 @@ const knownFor = heardWithin
 func (p *Proof) Wrote(sequence uint64, sent time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := time.Now()
-	p.heard(sequence, now)
+	if sequence >= p.end { // Else it says nothing of the end: two writes that cross, or [Proof.keep]'s to tell.
+		p.end, p.less = sequence, time.Time{}
+	}
 	if sent.After(p.asked) && !sent.Before(p.over) {
 		p.asked = sent
 	}
 	if p.trip == 0 { // The leader wasn't asked yet, and this went the same way.
-		p.took(now.Sub(sent))
-	}
-}
-
-// heard takes that the stream was at end at now. A LOWER ONE THAN IS KNOWN RENEWS NOTHING, a write's
-// neither: a node that goes on writing to a stream that lost its last messages would hold the end it
-// lost for as long as it does. So the one that is known is let go of after [knownFor], and this taken.
-func (p *Proof) heard(end uint64, now time.Time) {
-	if end >= p.end || now.Sub(p.seen) >= knownFor {
-		p.end, p.seen = end, now
+		p.took(time.Since(sent))
 	}
 }
 
@@ -107,7 +100,7 @@ func (p *Proof) kept() (reach, bool) {
 	return reach{upTo: p.end, trip: p.trip}, !p.asked.IsZero() && time.Since(p.asked) < provenFor
 }
 
-// known is what is held against a leader's word: which stream, and an end of it that was lately heard.
+// known is what is held against a leader's word: which stream, and an end of it that was heard.
 type known struct {
 	made time.Time
 	end  uint64
@@ -118,11 +111,7 @@ type known struct {
 func (p *Proof) known() known {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	k := known{made: p.made}
-	if time.Since(p.seen) < knownFor {
-		k.end = p.end
-	}
-	return k
+	return known{made: p.made, end: p.end}
 }
 
 // keep takes the leader's word, asked for at asked, or answers [errBehind]: it is that of one that was
@@ -133,26 +122,33 @@ func (p *Proof) known() known {
 func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	lower := false
 	switch {
 	case index.Made.Before(p.made):
 		return fmt.Errorf("%w: the leader's is of the stream made %v, and there is one made %v", errBehind, index.Made, p.made)
 	case index.Made.Equal(before.made) || before.made.IsZero():
-		if index.Last < before.end {
-			return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, before.end)
+		end := min(before.end, p.end) // One that was let go of since is held against nobody.
+		if lower = index.Last < end; lower && p.less.IsZero() {
+			p.less = time.Now()
+		}
+		if lower && asked.Sub(p.less) < lessFor {
+			return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, end)
 		}
 	}
 	if index.Made.After(p.made) {
 		if !p.made.IsZero() {
-			p.end, p.seen, p.asked = 0, time.Time{}, time.Time{}
+			p.end, p.asked = 0, time.Time{}
 		}
 		p.made = index.Made
 	}
-	now := time.Now()
-	p.heard(index.Last, now)
+	if lower || index.Last > p.end { // Else a write showed more while the leader was asked.
+		p.end = index.Last
+	}
+	p.less = time.Time{}
 	if asked.After(p.asked) && !asked.Before(p.over) {
 		p.asked = asked
 	}
-	p.took(now.Sub(asked))
+	p.took(time.Since(asked))
 	return nil
 }
 

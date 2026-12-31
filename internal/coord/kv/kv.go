@@ -266,8 +266,8 @@
 // so an answer can be that old and no older. What THIS NODE wrote is never read back from before
 // the write, whichever of its handles wrote and reads ([settledBucket.settle]). Another node's may
 // be missed for about two seconds, where a leader is cut off from its successor alone. A lost
-// comparison ends the end kept. Only a cluster of somebody else's that allows neither a direct get
-// nor a pass has its leader taken at its word (`coordination_key_read_unproven`). A barrier append
+// comparison ends the end kept. Only a cluster of somebody else's that refuses direct gets and
+// makes no such pass has its leader taken at its word (`coordination_key_read_unproven`). A barrier append
 // per read would close the half second, and make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key

@@ -415,7 +415,6 @@ func TestAReadAfterAWriteTakesNothingFromBeforeIt(t *testing.T) {
 		})), theOld, truly, truly)
 		word := new(jsapi.Proof)
 		word.Wrote(2, time.Now())
-		word.KnownForGood()
 		got, err := p.read(t, jsapi.Reading{Proof: word, Anew: true})
 		isNew(t, what, got, err)
 		if infos := p.info.Count(); infos != 2 {
@@ -438,7 +437,6 @@ func TestAStreamMadeAnewIsReadAtOnce(t *testing.T) {
 	word := new(jsapi.Proof)
 	got, err := p.read(t, jsapi.Reading{Proof: word})
 	isNew(t, "the stream before", got, err)
-	word.KnownForGood()
 	got, err = p.read(t, jsapi.Reading{Proof: word})
 	isNew(t, "the new stream", got, err)
 	if infos := p.info.Count(); infos != 2 {
@@ -574,7 +572,6 @@ func TestAReadWaitsBeforeItAsksAnOldLeaderAgain(t *testing.T) {
 	p := provenBy(t, states(func(info *server.StreamInfo) { info.State.LastSeq = 1 }), theOld, truly, truly)
 	word := new(jsapi.Proof)
 	word.Wrote(2, time.Now())
-	word.KnownForGood()
 	const pauses = 10
 	ctx, cancel := context.WithTimeout(t.Context(), pauses*jsapi.BetweenTries)
 	defer cancel()

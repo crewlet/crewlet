@@ -64,13 +64,16 @@ func TestTheEndOfAStreamIsGoneByForAMoment(t *testing.T) {
 }
 
 // WHAT IS KNOWN OF A STREAM'S END IS HELD AGAINST A LEADER THAT STATES LESS, the process's own last write
-// above all, for as long as one that was replaced states anything; and no longer, so that a stream that
-// lost its last messages is read again. Questions that cross are not held against each other, and nothing
-// known of one stream is held against another of its name, but the word of the one before it is not taken.
+// above all, however long ago that was: the machine of one that was replaced may have been paused. Only
+// one that goes on stating less for longer than such a leader can is taken, so that a stream that lost
+// its last messages is read again, by a node that writes to it too. Questions that cross are not held
+// against each other, and nothing known of one stream is held against another of its name, but the word of
+// the one before it is not taken.
 //
-// Mutations: hold a write for [provenFor] only, or for good; have each write renew the end; keep whatever
-// write is told last; hold a word to what was known as it came; let what is known of a stream before
-// stand; take an older stream's word; have [Proof.End] drop what is known.
+// Mutations: let what is known go after a while; never take less; count from the first word of less though
+// more was stated since; have a write below the end count for the end, or begin that count anew; keep
+// whatever write is told last; hold a word to what was known as it came; let what is known of a stream
+// before stand; take an older stream's word; have [Proof.End] drop what is known.
 func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -81,6 +84,12 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 			before, asked := p.known(), time.Now()
 			if err := p.keep(index, asked, before); errors.Is(err, errBehind) == taken || (err == nil) != taken {
 				t.Errorf("%s: a word of %d = %v, want it taken %v", what, index.Last, err, taken)
+			}
+		}
+		upTo := func(what string, want uint64) {
+			t.Helper()
+			if to, good := p.kept(); !good || to.upTo != want {
+				t.Errorf("%s: gone by %v up to %d, want %d", what, good, to.upTo, want)
 			}
 		}
 		says("with nothing known", Index{Last: 5, Made: first}, true)
@@ -96,30 +105,35 @@ func TestALeaderThatStatesLessThanIsKnownIsNotTaken(t *testing.T) {
 		if err := p.keep(Index{Last: 9, Made: first}, asked, before); err != nil {
 			t.Errorf("a word asked for before a write that was stored meanwhile = %v, want it taken", err)
 		}
-		if to, good := p.kept(); !good || to.upTo != 12 {
-			t.Errorf("then gone by %v up to %d, want the write's 12", good, to.upTo)
-		}
-		time.Sleep(knownFor - time.Millisecond)
-		says("while an old leader still answers", Index{Last: 11, Made: first}, false)
-		time.Sleep(time.Millisecond)
-		says("once none does", Index{Last: 11, Made: first}, true)
-		if to, good := p.kept(); !good || to.upTo != 11 {
-			t.Errorf("then gone by %v up to %d, want the 11 the leader has left", good, to.upTo)
-		}
+		upTo("with the write's own", 12)
 
-		// OWN WRITES BELOW WHAT WAS LOST don't hold it, however long they go on.
-		p.Wrote(100, time.Now())
+		time.Sleep(time.Hour)
+		says("an hour after the write", Index{Last: 11, Made: first}, false)
+		time.Sleep(lessFor - time.Millisecond)
+		says("while an old leader may state it", Index{Last: 11, Made: first}, false)
+		says("the leader's", Index{Last: 12, Made: first}, true)
+		time.Sleep(time.Millisecond)
+		says("less again, after more was stated", Index{Last: 11, Made: first}, false)
+
+		// OF A STREAM THAT LOST ITS LAST MESSAGES, which this process goes on writing to.
 		for i := range uint64(4) {
-			says("while it may be an old leader's", Index{Last: 95, Made: first}, false)
-			p.Wrote(92+i, time.Now())
-			time.Sleep(knownFor / 4)
+			p.Wrote(8+i, time.Now())
+			says("while it may be an old leader's", Index{Last: 11, Made: first}, false)
+			time.Sleep(lessFor / 4)
 		}
-		says("of a stream that lost its last messages and is written to", Index{Last: 95, Made: first}, true)
+		older, asked := p.known(), time.Now()
+		says("once no old leader states it", Index{Last: 11, Made: first}, true)
+		upTo("then", 11)
+		if err := p.keep(Index{Last: 11, Made: first}, asked, older); err != nil {
+			t.Errorf("another question's, that crossed that one = %v, want it taken", err)
+		}
 
 		second := first.Add(time.Second)
+		before = p.known()
 		says("of a stream made anew", Index{Last: 1, Made: second}, true)
-		if to, good := p.kept(); !good || to.upTo != 1 {
-			t.Errorf("then gone by %v up to %d, want the new stream's 1", good, to.upTo)
+		upTo("then", 1)
+		if err := p.keep(Index{Last: 1, Made: second}, time.Now(), before); err != nil {
+			t.Errorf("another question's, that crossed that one = %v, want it taken", err)
 		}
 		says("of the one before it", Index{Last: 99, Made: first}, false)
 		says("of the new one again", Index{Last: 2, Made: second}, true)
