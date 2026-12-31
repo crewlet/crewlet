@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -326,7 +327,7 @@ func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
 	for unread, next := range map[error]string{coord.ErrUnavailable: "write an eviction there. Ask again in a minute.",
 		coord.ErrFloorUnreadable: "retention evict"} {
 		w.floorUnread = unread
-		blind := unread == coord.ErrUnavailable
+		blind := errors.Is(unread, coord.ErrUnavailable)
 		for _, force := range []bool{false, true} {
 			err := a.reanchors(force)
 			if err == nil || !strings.Contains(err.Error(), next) || strings.Contains(err.Error(), "retention evict") == blind ||
