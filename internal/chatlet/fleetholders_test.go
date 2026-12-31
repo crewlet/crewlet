@@ -1215,6 +1215,98 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 	}
 }
 
+// AN EVICTED NODE IS SENT TO NO OTHER EVICTED ONE, whose readmission every node drops. a evicted b and e. Where both read on and the log
+// was deleted, e counts and reaches further than b. Where the log lost what b read and went on, e doesn't count, though it follows it.
+// It does again once a, which lost records as well, opened a generation and e took its rows.
+//
+// Mutation: take an evicted node's gate for one that counts.
+func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
+	t.Parallel()
+	const deleted, wentOn, later = "the log was deleted", "it was restored and went on", "it went on in a generation"
+	for _, name := range []string{deleted, wentOn, later} {
+		for _, away := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, and who counts is away: %v", name, away), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b", "c", "e")
+				a, b, c, e := w.nodes[0], w.nodes[1], w.nodes[2], w.nodes[3]
+				every := func(nodes ...*fleetNode) {
+					for _, n := range nodes {
+						n.build()
+						n.sync()
+					}
+				}
+				a.opensRoom(1)
+				every(a, b, c, e)
+				a.takes("b", false)
+				a.sync()
+				a.takes("e", false)
+				every(a, b, c, e)
+				keep := len(w.log.recs)
+				w.quiet["c"] = true // so that no row of c's shows what it wrote
+				c.opensRoom(9)
+				b.sync()
+				if name == deleted {
+					c.opensRoom(10)
+					e.sync()
+				}
+				w.goesAway(c)
+				if name == deleted {
+					w.deleted()
+					every(a, b, e)
+				} else {
+					w.restored(keep)
+					w.onlyRuns("a")
+					every(a)
+					a.opensRoom(8)
+					every(a, e, b)
+				}
+				if name == later {
+					a.opensRoom(20)
+					a.sync()
+					w.restored(len(w.log.recs) - 1)
+					every(a, b, e)
+					if _, _, done := a.goesOnAnyhow(); !done {
+						w.fails("a lost what it read, and opened no generation over that")
+					}
+					a.sync()
+					every(e)
+					if e.stands().gen == 0 {
+						e.adoptsFrom("a")
+					}
+					a.opensRoom(21)
+					every(a, e, b)
+				}
+				who := []string{"b", "e"}
+				if !away {
+					who = append(who, "a")
+				}
+				w.onlyRuns(who...)
+				said, _, _ := strings.Cut(b.asksUnflagged(), ", and ask here again")
+				if want := map[bool]string{false: `readmit it FIRST on "a" (`, true: `start "a"`}[away]; !strings.Contains(said, want) || strings.Contains(said, `"e"`) {
+					w.fails("b, evicted, is told %q, want %q and nothing of e, which is evicted too", said, want)
+				}
+				in, err := b.inputs(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				at := slices.IndexFunc(in.Peers, func(p statelog.PeerStanding) bool { return p.Node == "e" })
+				if counts := at >= 0; counts != (name != wentOn) || counts && (!in.Peers[at].Evicted || in.Peers[at].Serves != (name == later)) {
+					w.fails("b weighs %+v, want e among them as evicted: %v, and following the log: %v", in.Peers, name != wentOn, name == later)
+				}
+				if res, err := e.gates("b", true, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
+					w.fails("e, evicted, readmitted b, so nobody has to be spared from asking it")
+				}
+				w.onlyRuns("a", "b", "e")
+				a.takes("b", true)
+				every(a, b, e)
+				if said := b.asksUnflagged(); strings.Contains(said, "This node is evicted") {
+					w.fails("b was readmitted, and is told %q", said)
+				}
+			})
+		}
+	}
+}
+
 // NOR DOES A LATER GENERATION HIDE IT. b, evicted, read c's room-9, which the log lost, and a re-anchored while the register had b's older
 // row alone, so nobody gave that up. Once the log is restored again and b's row shows it, a asks, and both ways lead on. A record that
 // a's rows went through isn't asked about.

@@ -875,12 +875,12 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 }
 
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
-func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, own bool, err error) {
+func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 	w := n.w
 	nodes := slices.Sorted(maps.Keys(register))
-	evicted, err := n.evictedOn(ctx, slices.Concat(w.damaged, nodes, []string{n.id})...)
+	evicted, err = n.evictedOn(ctx, slices.Concat(w.damaged, nodes, []string{n.id})...)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
@@ -893,7 +893,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 			out = append(out, statelog.RegisterRow{Node: id, Unread: true, Evicted: evicted[id]})
 		}
 	}
-	return out, evicted[n.id], nil
+	return out, evicted, nil
 }
 
 // goneOn is internal/engine's stateLog.goneOn.
@@ -1368,20 +1368,20 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
 	}
+	said, stands, err := n.registerRows(ctx, register)
+	if err != nil {
+		return in, err
+	}
+	in.OwnEvicted = stands[n.id]
 	var peers []statelog.PeerStanding
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent,
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Evicted: stands[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
-		return in, err
-	}
-	said, own, err := n.registerRows(ctx, register)
-	in.OwnEvicted = own
-	if err != nil {
 		return in, err
 	}
 	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),

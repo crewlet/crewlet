@@ -230,9 +230,9 @@ func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
 }
 
 // A NODE KNOWS THAT IT IS EVICTED, by the log and, once that was built again and holds no word of it, by its own rows. Its status says so
-// where a reanchor is due, and not of a log that it follows.
+// where a reanchor is due, and not of a log that it follows. So it knows of another that counts all the same.
 //
-// Mutations: read the others' evictions alone; go by the log alone; say it whatever is due.
+// Mutations: read the others' evictions alone; go by the log alone; say it whatever is due; take one that counts for one that isn't evicted.
 func TestAReanchorKnowsThatItsOwnNodeIsEvicted(t *testing.T) {
 	t.Parallel()
 	e, js := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(*Backends) {})
@@ -253,12 +253,22 @@ func TestAReanchorKnowsThatItsOwnNodeIsEvicted(t *testing.T) {
 	if in, view := reads(); in.OwnEvicted || view.Evicted != "" {
 		t.Errorf("a node that counts is said to be evicted: %v, %q", in.OwnEvicted, view.Evicted)
 	}
+	evictedAt(t, e, "node-b", "out-b", tracker.domain)
 	evictedAt(t, e, self, "out", tracker.domain)
+	before, _ := reads()
 	if in, view := reads(); !in.OwnEvicted || view.Evicted != "" {
 		t.Errorf("a node that follows the log and was evicted on it: evicted %v, and it says %q, want nothing", in.OwnEvicted, view.Evicted)
 	}
 	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, self)) == 0 })
+	if err := e.Backends().Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {StreamCreatedAt: before.StreamCreatedAt,
+			Generation: before.Generation, Seq: before.LastSeq + 5, CheckpointStoredAt: time.Now().UTC()}}}); err != nil {
+		t.Fatalf("publish the row of a node that read on after its eviction: %v", err)
+	}
 	rebuildLog(t, js, tracker.spec)
+	if in, _ := reads(); len(in.Peers) != 1 || in.Peers[0].Node != "node-b" || !in.Peers[0].Evicted || in.Peers[0].Evicts {
+		t.Errorf("beside one that read on after its eviction the peers that count are %+v, want it, and that it is evicted", in.Peers)
+	}
 	if in, view := reads(); !in.OwnEvicted || view.Case != statelog.ReanchorRecreated ||
 		!strings.HasPrefix(view.Evicted, "This node is evicted, so no node applies what it writes") {
 		t.Errorf("over a log built again: evicted %v, case %q, and it says %q", in.OwnEvicted, view.Case, view.Evicted)

@@ -294,7 +294,7 @@ type ReanchorInputs struct {
 	// such a one loses nothing but where a trim took what it read and these didn't.
 	OnLog []GivenUp
 
-	// Peers is where the register has every peer that counts ([ReanchorInputs.Weigh]).
+	// Peers is where the register has every peer that counts ([ReanchorInputs.Weigh]), an evicted one that read on among them.
 	Peers []PeerStanding
 
 	// waitsOn is those of Peers whose rows hold a record that the log lost, by what each node refuses its writes for
@@ -1692,6 +1692,10 @@ func (in ReanchorInputs) surpassedBy() error {
 // that stand past these rows, and own what the others hold.
 func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) error {
 	serves, waits, serve, them := in.servedBy(), "", "serves", "it"
+	on := "a node that isn't evicted and follows the log"
+	if at := slices.IndexFunc(serves, func(node string) bool { return !in.standing(node).Evicted }); at >= 0 {
+		on = serves[at]
+	}
 	if len(serves) > 1 {
 		serve, them = "serve", "them"
 	}
@@ -1702,7 +1706,7 @@ func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) e
 	return refuseReanchor("%s. %s %s %s without that%s. To go on beside %s, evict %s on %s (`crewlet retention evict "+
 		"<node> -confirm <node>`), or stop it, "+MoveAside+" and start it again, and re-run. Either gives up what only "+
 		"that peer's rows hold", strings.Join(held(ahead, own), ". Besides, "), words.And(serves), serve, in.Stream, waits, them,
-		words.And(nodes), serves[0])
+		words.And(nodes), on)
 }
 
 // held is what the rows of ahead, and own of the others past these rows, hold that the log lost.
@@ -1787,8 +1791,8 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 		}
 	}
 	var runs, away []string
-	for _, peer := range in.Peers { // none of them is evicted
-		if peer.Serves || peer.Evicts {
+	for _, peer := range in.Peers {
+		if !peer.Evicted && (peer.Serves || peer.Evicts) {
 			if peer.Runs {
 				runs = append(runs, peer.Node)
 			} else {

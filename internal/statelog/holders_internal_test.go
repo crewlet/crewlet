@@ -241,7 +241,8 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 // first has two that are. Nothing is said where its rows needn't be readmitted, or where the rest says how.
 //
 // Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
-// followed; of one that only gives up what its own database asks about; send to an empty node that can't read on.
+// followed; of one that only gives up what its own database asks about; send to an empty node that
+// can't read on; to one that is evicted as well.
 func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -249,6 +250,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 	peer := func(node string, serves, evicts, runs bool) PeerStanding {
 		return PeerStanding{GivenUp: GivenUp{Node: node}, Serves: serves, Evicts: evicts, Runs: runs}
 	}
+	out := func(p PeerStanding) PeerStanding { p.Evicted = true; return p }
 	for name, tc := range map[string]struct {
 		alters func(*ReanchorInputs)
 		says   string // "" where nothing is said
@@ -266,6 +268,12 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		"nor does the flag": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.Elsewhere = 4, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
 		}, "The register shows no such node. Its rows can't go on otherwise, so keep a copy of its database"},
+		"one that is evicted too can't": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false)), peer("node-d", false, true, false)}
+		}, `start "node-d" and readmit it there FIRST (`},
+		"all that serve it are": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false))}
+		}, "The register shows no such node. If there's none, start a data node under another id"},
 		"it isn't evicted":                      {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
 		"it follows the log":                    {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
 		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
@@ -287,6 +295,44 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		}
 		if told := in.OutFirst("Readmit it first (" + readmits + ")"); told != "" {
 			t.Errorf("where %s it says %q beside an answer that says how", name, told)
+		}
+	}
+}
+
+// NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
+//
+// Mutations: take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
+func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	peer := func(node string, of time.Time, evicted bool) PeerStanding {
+		return PeerStanding{GivenUp: GivenUp{Node: node, Seq: 5, StoredAt: live}, Live: of.Equal(live), Created: live, Evicted: evicted,
+			Runs: true, AsksNothing: true}
+	}
+	for name, of := range map[string]time.Time{"the live log": live, "a deleted one": live.Add(-time.Hour)} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5}
+		peers := []PeerStanding{peer("node-b", of, true), peer("node-c", of, false)}
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if in.Peers[0].Evicts || !in.Peers[1].Evicts || in.Peers[0].Serves != in.Peers[1].Serves {
+			t.Errorf("with rows of %s an evicted node is weighed as %+v beside %+v, want no gate of it to count, and all else alike", name,
+				in.Peers[0], in.Peers[1])
+		}
+	}
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5, Position: 5}
+	for _, tc := range []struct {
+		peers []PeerStanding
+		on    string
+	}{
+		{[]PeerStanding{peer("node-b", live, true), peer("node-c", live, false)}, `on node-c (`},
+		{[]PeerStanding{peer("node-b", live, true)}, "on a node that isn't evicted and follows the log ("},
+	} {
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, tc.peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if said, _ := Tell(in.beside([]string{"node-d"}, nil, "node-d holds more")); !strings.Contains(said, `evict "node-d" `+tc.on) {
+			t.Errorf("beside %+v it says %q, want node-d evicted %q", tc.peers, said, tc.on)
 		}
 	}
 }

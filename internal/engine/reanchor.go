@@ -707,20 +707,20 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which of the other nodes run couldn't be read, and where one "+
 			"serves %s no generation is opened", stream)
 	}
+	others, out, err := c.log.othersOn(ctx, running, register, self, runs)
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
+			"read, and a reanchor would give it up without naming them", stream)
+	}
+	in.OwnEvicted = out[self]
 	// WHO SERVES IT NOW no row says that can't be read now.
-	if err = in.Weigh(ctx, running.log, standingPeers(register.read, domain, self, in.StreamCreatedAt, runs, evicted), openers,
+	if err = in.Weigh(ctx, running.log, standingPeers(register.read, domain, self, in.StreamCreatedAt, runs, evicted, out), openers,
 		evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
 	}
-	others, out, err := c.log.othersOn(ctx, running, register, self, runs)
-	in.OwnEvicted = out
-	if err == nil {
-		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
-			statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others,
-			facts.Gone)
-	}
-	if err != nil {
+	if err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
+		statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others, facts.Gone); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
 	}
@@ -746,28 +746,29 @@ func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.Node
 	return coord.NodePositions{}, nil
 }
 
-// standingPeers is where the register has every peer of self's in domain that counts, and which of them run ([stateLog.runNow]).
+// standingPeers is where the register has every peer of self's in domain that counts, which of them run ([stateLog.runNow]), and which
+// stand evicted: NOT EVERY SUCH ONE IS gone, since one that read on after its eviction counts.
 func standingPeers(rows []coord.NodePositions, domain, self string, created time.Time,
-	runs func(coord.NodePositions) bool, evicted map[string]bool) (peers []statelog.PeerStanding) {
+	runs func(coord.NodePositions) bool, gone, evicted map[string]bool) (peers []statelog.PeerStanding) {
 
 	for _, row := range rows {
 		at, holds := row.Domains[domain]
-		if !holds || row.NodeID == self || evicted[row.NodeID] {
+		if !holds || row.NodeID == self || gone[row.NodeID] {
 			continue
 		}
 		at = at.Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
 			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
-			Diverged: at.LogDiverged, Stood: at.Stood,
+			Diverged: at.LogDiverged, Stood: at.Stood, Evicted: evicted[row.NodeID],
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
 }
 
-// othersOn is the row of every node but self on running's log, one that stands evicted included, and whether self does. ONE THAT CAN'T BE
+// othersOn is the row of every node but self on running's log, and which of them and self stand evicted. ONE THAT CAN'T BE
 // READ IS THERE BY ITS NAME ALONE, though its node last said where it stood: it may have read more since, and nobody can tell what.
 func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register registerRows, self string,
-	runs func(coord.NodePositions) bool) (out []statelog.RegisterRow, own bool, err error) {
+	runs func(coord.NodePositions) bool) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 
 	unread := register.hidden(self)
 	nodes := append(slices.Clone(unread), self)
@@ -785,15 +786,15 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	for _, node := range unread {
 		out = append(out, statelog.RegisterRow{Node: node, Unread: true})
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
+	evicted, err = s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	for i := range out {
 		out[i].Evicted = evicted[out[i].Node]
 	}
 	slices.SortFunc(out, func(a, b statelog.RegisterRow) int { return strings.Compare(a.Node, b.Node) })
-	return out, evicted[self], nil
+	return out, evicted, nil
 }
 
 // runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).
