@@ -813,6 +813,10 @@ const (
 	// holds every record the store copy needs. 503 with a Retry-After: the next take
 	// stands past them.
 	CodeLogGap Code = "log_gap"
+	// CodeLogGapUnknown is a backup refused because nobody can tell whether the usage
+	// log lost a record the store copy needs or only holds newer ones: the trim's row on
+	// it is missing or damaged. 503 with a Retry-After, as [CodeLogGap].
+	CodeLogGapUnknown Code = "log_gap_unknown"
 	// CodePositionRequired is a backup acknowledgement naming no stream or
 	// sequence: it moves the floor the trim deletes against, so no default.
 	CodePositionRequired Code = "position_required"
@@ -1597,6 +1601,9 @@ var codes = map[Code]string{
 	CodeLogGap: "The backup did not finish because a log no longer holds " +
 		"every record its copy needs, so nothing in that directory counts as " +
 		"a backup. Take it again: the next copy stands past them.",
+	CodeLogGapUnknown: "The backup did not finish because nothing says whether " +
+		"the usage log lost records its copy needs or only holds newer ones, so " +
+		"nothing in that directory counts as a backup. Take it again.",
 	CodePositionRequired: "Name the stream and the sequence your copy reaches. " +
 		"An acknowledgement moves what the trim may delete, so neither has a " +
 		"default.",

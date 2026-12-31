@@ -1455,8 +1455,8 @@ caused by the fleet's state print the node's hint:
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
 - `409 record_unverified`: a record signed under one of the fleet's keys that this node can't open. Take the backup from another node; this one's warning `fleet_key_shut` names the key that its `secrets.keys` needs.
 - `409 log_recreated`: this node's copy is keyed to a log since recreated; take it once the node has re-keyed, or from one that has.
-- `503 log_gap`, `503 objects_moved` or `503 objects_unreachable`: take it again.
-  The node's `Retry-After` is one second for `log_gap`, since the next copy
+- `503 log_gap`, `503 log_gap_unknown`, `503 objects_moved` or `503 objects_unreachable`:
+  take it again. The node's `Retry-After` is one second for the first two, since the next copy
   stands past the gap at once, and for `objects_moved`, since the next one copies
   each file by itself; it is four for `objects_unreachable`, the broker's own
   election timeout.

@@ -98,6 +98,18 @@ func trimSays(t *testing.T, fleet coord.Fleet, domain string, created time.Time,
 // heartbeat asks a snapshot with.
 func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Context) error {
 	t.Helper()
+	rejoin := f.staysBehind(t, meanwhile)
+	stands := f.onB.runner.Committed().Seq
+	first, _, err := f.onA.log.Bounds(t.Context())
+	if err != nil || statelog.Replayable(stands, first) {
+		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
+	}
+	return rejoin
+}
+
+// staysBehind is [usageFleet.stagesShort] wherever meanwhile leaves the log.
+func (f *usageFleet) staysBehind(t *testing.T, meanwhile func()) func(context.Context) error {
+	t.Helper()
 	f.publish(t, 9, 8, 7)
 	waitApplied(t, f.onB)
 	s := f.b.core.Load().log
@@ -107,11 +119,6 @@ func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Co
 	s.rejoinMu.Unlock()
 	s.haltApplier(f.onB.domain.Name())
 	meanwhile()
-	stands := f.onB.runner.Committed().Seq
-	first, _, err := f.onA.log.Bounds(t.Context())
-	if err != nil || statelog.Replayable(stands, first) {
-		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
-	}
 	return rejoin
 }
 
@@ -162,6 +169,9 @@ func TestANodeBackAfterItsEvictionHoldsEveryUsageDay(t *testing.T) {
 // counts turns on one day, so every record a node has still to read may be replaced by the
 // time it looks: the log starts past its next one, and holds the newer ones. It reads on.
 // Once a trim does remove records there, the same node asks.
+//
+// THE TRIM'S ROW IS THERE, and says that none was removed. Without one the node can't tell, and
+// asks ([TestANodeAloneBehindALogNoRowSpeaksForGoesOn]).
 //
 // Mutation: judge the usage log by where it starts, at the heartbeat, the join or a read.
 func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {

@@ -1655,18 +1655,18 @@ func (p publishedFloors) floor(domain statelog.Domain, generation uint32, create
 // removed is what the trim removed of domain's stream created at created and ending at
 // last ([coord.TrimFloor.Removed]).
 //
-// NOTHING where there is no row, or it is about a deleted stream: every tick names the
-// stream, and what it is about to remove, before it purges any. UNSTATED where a row names
-// no stream, or its number stands past the log's end, which came back shorter since
-// ([nextRemoved]).
+// NOTHING where the row is about a deleted stream: every tick names the stream, and what it
+// is about to remove, before it purges any. UNSTATED where there is no row, since one that
+// somebody removed looks the same as one never written; where it names no stream; and where
+// its number stands past the log's end, which came back shorter since ([nextRemoved]).
 func (p publishedFloors) removed(domain string, created time.Time, last uint64) (statelog.Removed, error) {
 	row, found, err := p.row(domain)
 	switch {
 	case err != nil:
 		return statelog.Removed{Unstated: true}, err
-	case !found, ofAnotherStream(row, created):
+	case found && ofAnotherStream(row, created):
 		return statelog.Removed{}, nil
-	case row.RemovedFrom.IsZero(), row.Removed > last+1:
+	case !found, row.RemovedFrom.IsZero(), row.Removed > last+1:
 		return statelog.Removed{Unstated: true}, nil
 	}
 	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt, LeftAt: row.LeftAt}, nil
@@ -1680,8 +1680,8 @@ func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
 // removedOf reads it. On a log that claims an identity the row's instant is the last removed
 // record's, not the newest one's ([edgeAt]).
 //
-// A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
-// somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
+// A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: it stays until
+// a trim writes it anew ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
 func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
 	name := domain.Name()
 	return func(ctx context.Context, created time.Time, last uint64) (statelog.Removed, error) {
@@ -1722,6 +1722,19 @@ func (p publishedFloors) unread() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// unsaid is this read with each damaged row ([coord.ErrFloorUnreadable]) as one that is there and says nothing: no floor,
+// and what was removed [statelog.Removed.Unstated], never nothing. damaged is what is wrong with each. For whoever goes on
+// beside such a row: a start, a snapshot to take or to go back to, a backup, and the trim that writes it anew. A row nobody could ask for stays an error.
+func (p publishedFloors) unsaid() (said publishedFloors, damaged map[string]error) {
+	said, damaged = publishedFloors{domains: maps.Clone(p.domains), at: p.at}, map[string]error{}
+	for domain, got := range p.domains {
+		if errors.Is(got.err, coord.ErrFloorUnreadable) {
+			said.domains[domain], damaged[domain] = domainFloor{row: coord.TrimFloor{Domain: domain}, found: true}, got.err
+		}
+	}
+	return said, damaged
 }
 
 // only is this read narrowed to one domain, as its read memo holds it.
@@ -2512,7 +2525,8 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		log.WarnContext(ctx, "statelog_below_the_floor",
 			"node", s.nodeID, "domains", behind,
 			"detail", "these logs no longer hold every record this node is "+
-				"missing, so it cannot replay them and needs a peer's snapshot")
+				"missing, or nothing says any more whether they do, so it cannot replay them and needs a peer's "+
+				"snapshot. Where no node has one, crewlet retention reanchor with -force goes on without them")
 	}
 	if len(passed) > 0 {
 		generations := make(map[string]uint32, len(passed))
@@ -3253,14 +3267,20 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
 	held := map[string]jetstream.LogStats{}
-	floors := s.readFloors(ctx)
-	fleet := s.fleetGenerations(ctx, rows, floors, logs, statsAsked(logs), above)
+	read := s.readFloors(ctx)
+	fleet := s.fleetGenerations(ctx, rows, read, logs, statsAsked(logs), above)
 	// Every domain: an artefact covers them all, so a join with any domain
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
 		if err := fleet[name].err; err != nil {
 			return joinNeed{}, err
 		}
+	}
+	floors, damaged := read.unsaid()
+	for _, name := range slices.Sorted(maps.Keys(damaged)) {
+		log.WarnContext(ctx, "statelog_trim_row_damaged", "domain", name, "key", coord.FloorKey(name), "error", damaged[name].Error(),
+			"detail", "what the trim removed of this log can't be told, so everything below its first record counts as gone; "+
+				"the next trim writes the row anew")
 	}
 	for _, domain := range registeredDomains() {
 		name := domain.Name()
@@ -3416,14 +3436,14 @@ type restoredStart struct {
 	// start is the first sequence to read ([statelog.StartAfter]).
 	start uint64
 
-	// lacks is whether records written since the restore may be gone from below it, and
-	// removedAt the newest instant of those the trim removed.
+	// lacks is whether records written since the restore may be gone from below it, also where
+	// nothing says so any more ([statelog.ErrRemovedUnstated]), and removedAt the newest instant of those the trim removed.
 	lacks     bool
 	removedAt time.Time
 }
 
 // restoredFrom finds it for rows at cp. An error with a start is one about what the trim
-// removed alone.
+// removed alone, and [statelog.ErrRemovedUnstated] where no row says it: such rows count as lacking.
 //
 // THE RULE OF [statelog.PlaceCopy], but for a log that lost its older records only to
 // newer ones of their subjects: refusing a copy costs an offer, and refusing these rows
@@ -3445,20 +3465,23 @@ func (s *stateLog) restoredFrom(ctx context.Context, running *runningLog, cp sta
 	if first <= 1 || start > first {
 		return from, nil
 	}
-	name := running.domain.Name()
-	gone, err := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, created, last)
+	gone, err := s.removedOf(running.domain)(ctx, created, last)
 	if err != nil {
 		return from, err
 	}
 	kept := running.domain.Stream().MaxAge
 	from.removedAt = gone.NewestAt
 	from.lacks = gone.Newer(cp.NewestAt) || kept > 0 && time.Since(cp.NewestAt) > kept
+	if !from.lacks && !gone.Told() {
+		from.lacks = true
+		return from, statelog.ErrRemovedUnstated
+	}
 	return from, nil
 }
 
 // observeLacking keeps [runningLog.lacksSince]: whether this node's rows, on a log that
 // came back from an older copy, lack records the trim removed since. Asked only while the
-// log is another history than the rows, and unread it stays as it was. at is the checkpoint
+// log is another history than the rows, and it stays as it was where the store didn't answer. at is the checkpoint
 // as it was read before stats, or a busy log's next record makes it look past the end.
 func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at statelog.Position,
 	stats jetstream.LogStats) bool {
@@ -3471,7 +3494,7 @@ func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at s
 		if err == nil && statelog.IdentityOf(cp.KeyedTo, stats.CreatedAt, true) == statelog.StreamSame {
 			from, err = s.restoredFrom(ctx, running, cp, stats.CreatedAt)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, statelog.ErrRemovedUnstated) {
 			return running.lacksSince.Load()
 		}
 		lacks = from.lacks
@@ -3536,7 +3559,13 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 			return nil, fmt.Errorf("the artefact names no position for %s", domain.Name()), nil
 		}
 	}
-	floors := sync.OnceValue(func() publishedFloors { return s.readFloors(ctx) })
+	// A DAMAGED ROW DOESN'T SAY, and refuses no copy: only a node on the live rows writes it anew, so where the fleet's one
+	// trim is this node's to run, it would wait for the row and the row for it. A generation that such a row named is seen
+	// at the next beat, which asks for another copy.
+	floors := sync.OnceValue(func() publishedFloors {
+		said, _ := s.readFloors(ctx).unsaid()
+		return said
+	})
 	found := make([]logWeighed, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {

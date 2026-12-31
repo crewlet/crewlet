@@ -5209,7 +5209,8 @@ directory (occupied, or one its host cannot create or write) is said on the fiel
   on a log the backup replays (`409 record_unreadable`), a record signed under a
   key the node does not hold (`409 record_unverified`), a copy keyed to a
   recreated log (`409
-  log_recreated`) or a log missing records the copy needs (`503 log_gap`).
+  log_recreated`), a log missing records the copy needs (`503 log_gap`) or a usage
+  log of which nobody can tell (`503 log_gap_unknown`).
 
 The request waits up to 12 hours, the CLI's own wait; closing the dialog does
 not stop the copy, and the outcome arrives as a notice either way. Figures:

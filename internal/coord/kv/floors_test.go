@@ -109,16 +109,14 @@ func TestAFloorRowTheKeyCannotVouchForIsRaised(t *testing.T) {
 	}
 	rowFault(t, "another domain's row under the key", err)
 	if !strings.Contains(err.Error(), coord.FloorKey("pages")) {
-		t.Fatalf("the refusal %q does not name the key to remove", err)
+		t.Fatalf("the refusal %q does not name the damaged key", err)
 	}
-	// AND IT NAMES THE REMEDY THAT WORKS: nothing rewrites a floor it cannot
-	// read (the trim carries each floor forward from its row), so the refusal
-	// names purging the key in its bucket and promises no rewrite.
-	remove := fmt.Sprintf("nats kv purge %s %s", fleet.positions.Bucket(), coord.FloorKey("pages"))
-	if !strings.Contains(err.Error(), remove) ||
-		strings.Contains(err.Error(), "rewrites it at its next tick") {
-		t.Fatalf("the refusal %q does not name the remedy %q, or promises a rewrite "+
-			"nothing makes", err, remove)
+	// AND IT NAMES WHAT ENDS IT, which is the trim and nobody's hand: a removed key
+	// clears every write fence, and nothing wakes the trim for it.
+	if !strings.Contains(err.Error(), "until the next trim writes the row anew") ||
+		strings.Contains(err.Error(), "purge") {
+		t.Fatalf("the refusal %q does not say that the next trim ends it, or sends "+
+			"its reader to remove the key", err)
 	}
 
 	// AND A STORE THAT DOES NOT ANSWER IS THE OTHER CLASS: nothing is wrong
@@ -128,7 +126,7 @@ func TestAFloorRowTheKeyCannotVouchForIsRaised(t *testing.T) {
 		errors.Is(err, coord.ErrFloorUnreadable) {
 		t.Fatalf("a floor read over a closed connection = %v, want coord.ErrUnavailable "+
 			"and not coord.ErrFloorUnreadable — a store that did not answer is no "+
-			"row to remove", err)
+			"damaged row", err)
 	}
 }
 
@@ -140,7 +138,7 @@ func rowFault(t *testing.T, what string, err error) {
 	t.Helper()
 	if !errors.Is(err, coord.ErrFloorUnreadable) || errors.Is(err, coord.ErrUnavailable) {
 		t.Fatalf("%s is refused %v, want coord.ErrFloorUnreadable and not "+
-			"coord.ErrUnavailable — the store answered, and the row is what has to go",
+			"coord.ErrUnavailable — the store answered, and the row is what is wrong",
 			what, err)
 	}
 }

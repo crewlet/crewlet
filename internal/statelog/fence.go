@@ -27,10 +27,10 @@ type LogEnds struct {
 //
 // It refuses `evicted` ([evictionRefusal]); `floor_unknown` when the floor or the ends are
 // unread, since failing open is a lost update nothing recovers, and, after all the others, over
-// [ErrFloorAhead]; `wrong_stream` when the node is past the log's end ([ErrAheadOfLog]), asked
-// before the floor; and, when [Replayable] fails, `below_floor` (adopt a snapshot) if the log no
-// longer holds what the node lacks, else `behind`, which clears on its own (package doc, "THE
-// FLOOR THEOREM").
+// [ErrFloorAhead] and a damaged row; `wrong_stream` when the node is past the log's end
+// ([ErrAheadOfLog]), asked before the floor; and, when [Replayable] fails, `below_floor` (adopt a
+// snapshot) if the log no longer holds what the node lacks, else `behind`, which clears on its
+// own (package doc, "THE FLOOR THEOREM").
 type ZeroFence struct {
 	// Evicted is this node's own eviction, read from its own applied rows —
 	// the domain's [Fence.Evicted].
@@ -102,8 +102,10 @@ func (z ZeroFence) ClearForZero(ctx context.Context, cursor Position) error {
 	<-read
 	// The floor's refusal first: either unread leaves the bound unknown,
 	// and one refusal names one of them. A floor AHEAD is asked last, so that a
-	// refusal over it says the log alone refuses nothing ([Publisher.clearForZero]).
-	ahead := errors.Is(floorErr, ErrFloorAhead)
+	// refusal over it says the log alone refuses nothing ([Publisher.clearForZero]). So is a
+	// DAMAGED one, which an eviction goes past as well: the trim may be waiting for that
+	// eviction to write the row anew.
+	ahead := errors.Is(floorErr, ErrFloorAhead) || errors.Is(floorErr, coord.ErrFloorUnreadable)
 	if floorErr != nil && !ahead {
 		return floorUnknown(ctx, cursor.Stream, floorErr)
 	}
@@ -200,15 +202,14 @@ func floorUnknown(ctx context.Context, stream string, err error) error {
 // floorClears is the clause a refusal over an unread floor ends with, by what
 // kept it from being read: the two causes clear in opposite ways
 // ([coord.ErrFloorUnreadable]). A store that does not answer clears when it
-// answers; a row that does not read as its domain's floor stays until somebody
-// removes it, so naming coordination there gives the wrong remedy. Any other
+// answers; a row that does not read as its domain's floor stays until the trim
+// writes it anew, so naming coordination there gives the wrong remedy. Any other
 // cause states itself and gets no remedy here.
 func floorClears(err error) string {
 	switch {
 	case errors.Is(err, coord.ErrFloorUnreadable):
-		return "; it clears once that row is removed, as the error above says, " +
-			"and the next trim publishes the floor afresh — not when coordination " +
-			"answers, which it already does"
+		return "; it clears once the next trim has written that row anew, not when " +
+			"coordination answers, which it already does"
 	case errors.Is(err, coord.ErrUnavailable):
 		return "; it clears when coordination answers"
 	default:

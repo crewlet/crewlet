@@ -1736,9 +1736,9 @@ var table = []rule{
 		},
 		remedy: "Read the cause. An unreachable coordination store clears when " +
 			"coordination does, and every log on this node says so at once. A " +
-			"log's row in the register that does not read as its floor is named " +
-			"by the trim's `retention_trim_failed` line and by every write it " +
-			"refuses, with the key to remove. A floor published at a later " +
+			"damaged row is written anew by the next run of the trim, which a " +
+			"data node with the `workers` role takes: if it stays, look at that " +
+			"node's `retention_trim_failed` line. A floor published at a later " +
 			"generation than this node's means that log was re-anchored and this " +
 			"node was not (see re-anchoring in docs/guides/retention.md). Every " +
 			"read of a named log on this node, and its every write at an " +
