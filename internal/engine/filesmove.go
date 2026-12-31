@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/move"
 	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
-	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -62,15 +61,7 @@ type filesMoveRecords interface {
 
 // filesMoveDuty is this node's part in it: the duty while it holds it.
 type filesMoveDuty struct {
-	claim   schedule.DutyFunc // nil on a node with no fleet, which always holds it
-	held    bool              // by the last answer
-	claimed time.Time         // when it last asked, by this machine's clock
-
-	// declines is why this node leaves the duty to another now ([Engine.declinesFiles]), nil where nothing is ever in the way, and giveBack
-	// gives up the claim it may hold then ([Engine.workerGiveBack]).
-	declines func(context.Context) declineReason
-	declined dutyDecline
-	giveBack func(context.Context) (bool, error)
+	claimedDuty // left to another where [Engine.declinesFiles] says why
 
 	records filesMoveRecords
 	rows    filesRows
@@ -87,9 +78,10 @@ type filesMoveDuty struct {
 // filesMoveOver is this node's part in it, over refs, all that names the company's files, of which copies are those that go by
 // this node's copy of a log.
 func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*filesMoveDuty, error) {
-	f := &filesMoveDuty{claim: e.workerDuty(filesMoveDutyName, filesMoveDutyTTL), giveBack: e.workerGiveBack(filesMoveDutyName),
-		declines: func(ctx context.Context) declineReason { return e.declinesFiles(ctx, copies) },
-		records:  e.backends.Fleet, rows: filesRows{refs, e.unseen}, node: e.id,
+	f := &filesMoveDuty{claimedDuty: claimedDuty{of: filesMoveDecline, every: filesMoveLook,
+		claim: e.workerDuty(filesMoveDutyName, filesMoveDutyTTL), giveBack: e.workerGiveBack(filesMoveDutyName),
+		declines: func(ctx context.Context) declineReason { return e.declinesFiles(ctx, copies) }},
+		records: e.backends.Fleet, rows: filesRows{refs, e.unseen}, node: e.id,
 		now: func() time.Time { return coord.CutAt(e.FleetTime()) }, raises: &e.fleetSettingsRaised, loop: newWakeful()}
 	var err error
 	if f.mover, err = move.NewMover(e.filesMovedBy(f)); err != nil {
@@ -185,7 +177,9 @@ func (f *filesMoveDuty) stop() {
 
 // look takes one look, and answers when the next is due.
 func (f *filesMoveDuty) look(ctx context.Context) (time.Duration, error) {
-	held, err := f.holds(ctx)
+	asking, asked := context.WithTimeout(ctx, filesMoveAsk)
+	held, err := f.holds(asking)
+	asked()
 	switch {
 	case err != nil:
 		return filesMoveLook, err // WHOSE IT IS ISN'T KNOWN, so what is being copied goes on.
@@ -228,24 +222,6 @@ func (f *filesMoveDuty) look(ctx context.Context) (time.Duration, error) {
 		return filesMoveLook, unread
 	}
 	return f.next(is, at), nil
-}
-
-// holds reports whether the duty is this node's, by a claim of now or of the last [filesMoveLook].
-func (f *filesMoveDuty) holds(ctx context.Context) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
-	defer cancel()
-	switch {
-	case f.declines != nil && f.declined.record(ctx, filesMoveDecline, f.declines(ctx)):
-		f.declined.giveBack(ctx, filesMoveDecline, f.giveBack)
-		f.held = false
-		return false, nil
-	case f.claim == nil || f.held && time.Since(f.claimed) < filesMoveLook:
-		return true, nil
-	}
-	f.claimed = time.Now()
-	held, err := f.claim(ctx)
-	f.held = held && err == nil
-	return held, err
 }
 
 // filesWished is the store that set has the whole fleet keep the company's files in ([filesToldBy]).
