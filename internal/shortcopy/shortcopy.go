@@ -510,6 +510,9 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 // while it makes c anew. THAT TELLS NOTHING OF THE GROUP, nor who leads it: it names itself for that too.
 func (c streamCopy) unnamed() bool { return len(c.members) < 2 && c.copies > 1 }
 
+// alone is whether c is the only copy its stream keeps. One of two is not while the other is refilled, though it is counted alone.
+func (c streamCopy) alone() bool { return len(c.members) < 2 && c.copies == 1 && !c.lowered }
+
 // verdict is what two copies' counts say about the first of them.
 type verdict struct {
 	// compared is false where the two are not copies of one stream, or the

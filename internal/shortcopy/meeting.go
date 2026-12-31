@@ -195,8 +195,11 @@ func (r *record) apart(member peerID) {
 }
 
 // meetsAll is whether this member's own copy of stream is still to meet the others for that: a mailbox's, whose alikeness is all
-// that vouches.
-func (r *record) meetsAll(stream string) bool { return r.own[stream].dropsOnAcks && !r.met[stream] }
+// that vouches. The only copy there is has none to meet.
+func (r *record) meetsAll(stream string) bool {
+	mine := r.own[stream]
+	return mine.dropsOnAcks && !r.met[stream] && !mine.alone()
+}
 
 // meets notes that the copy of names, which may have been cut down ([record.mayBeCut]), was found alike beside the other one. WHAT
 // THE LOOKS SAY OF IT STAYS AS IT IS, for a stop goes by that: this alone lets it vouch again.
