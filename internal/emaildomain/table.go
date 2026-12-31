@@ -26,7 +26,7 @@ func (s *Step) moving() []column {
 		{"asked_at", &s.AskedAt}, {"silent", &s.Silent}, {"due_at", &s.DueAt}, {"answer_by", &s.AnswerBy},
 		{"tries", &s.Tries}, {"rewrites", &s.Rewrites}, {"counted_at", &s.CountedAt}, {"sent_at", &s.SentAt},
 		{"shuts", &s.Shuts}, {"handed_at", &s.HandedAt}, {"told", &s.Told}, {"claimed_by", &s.ClaimedBy},
-		{"claims", &s.Claims}, {"copies", &s.Copies}, {"leaving", &s.Leaving},
+		{"claims", &s.Claims}, {"copies", &s.Copies}, {"leaving", &s.Leaving}, {"encryption", &s.Encryption},
 	}
 }
 

@@ -58,6 +58,8 @@ type Step struct {
 	Claims    int       `json:"claims,omitempty"`
 	Copies    int       `json:"copies,omitempty"`
 	Leaving   bool      `json:"leaving,omitempty"`
+	// Encryption is how the try went that delivered it ([email.Message.Encryption]).
+	Encryption email.Encryption `json:"encryption,omitempty"`
 }
 
 // Row is one email whole, as the log and the table hold it.
@@ -211,7 +213,7 @@ func split(r book.Row) (Row, private) {
 			AskedAt: micros(r.Asked), Silent: r.Silent, DueAt: micros(r.Due), AnswerBy: micros(r.AnswerBy),
 			Tries: r.Tries, Rewrites: r.Rewrites, CountedAt: micros(r.Counted), SentAt: micros(r.Sent),
 			Shuts: r.Shuts, HandedAt: micros(r.Handed), Told: r.Told, ClaimedBy: r.By, Claims: r.Claims,
-			Copies: r.Copies, Leaving: r.Leaving,
+			Copies: r.Copies, Leaving: r.Leaving, Encryption: r.Encryption,
 		},
 		Thread: idText(r.Thread), Answers: idText(r.Answers), Also: idsText(r.Also), Agent: r.Agent, Out: r.Out, Kind: r.Kind,
 		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
@@ -234,7 +236,7 @@ func joined(r Row, p private) (book.Row, error) {
 			SPF:    r.SPF,
 			Stray:  r.Stray,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
-			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size, ForAccount: r.WorkingForAccount,
+			Tries: r.Tries, Rewrites: r.Rewrites, Encryption: r.Encryption, Size: r.Size, ForAccount: r.WorkingForAccount,
 			At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),
 		},
 		Keys: book.Keys{Agent: r.AgentKey, Same: r.SameKey, Word: r.WordKey, Message: r.MessageKey,

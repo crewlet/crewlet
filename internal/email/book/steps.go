@@ -930,7 +930,9 @@ func (l Limits) forward(due, sooner time.Time) time.Time {
 
 func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 	arrived := o.State == email.StateDelivered && r.Tries > 0
-	if !arrived {
+	if arrived {
+		r.Encryption = o.Encryption
+	} else {
 		if by == "" || r.By != by {
 			return email.ErrLost
 		}
