@@ -70,11 +70,15 @@ type emailWayOut struct {
 	straight emailRoad
 }
 
-func (w emailWayOut) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error) {
-	if a, relayed := w.engine.relayAccount(w.engine.Company()); relayed {
-		return w.engine.emailRelay().Try(ctx, a, d, message, ahead)
+// Try is as [emailRoad]'s, and relayed whether it was the relay that the email went to.
+func (w emailWayOut) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (said smtptalk.Result, relayed bool, err error) {
+	a, relayed := w.engine.relayAccount(w.engine.Company())
+	if relayed {
+		said, err = w.engine.emailRelay().Try(ctx, a, d, message, ahead)
+	} else {
+		said, err = w.straight.Try(ctx, d, message, ahead)
 	}
-	return w.straight.Try(ctx, d, message, ahead)
+	return said, relayed, err
 }
 
 // emailRelayShut is why nothing can be sent through the company's relay now, for people to read,

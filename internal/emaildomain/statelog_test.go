@@ -233,6 +233,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		change.Rows[0].WorkingForAccount = "0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63"
 	case "Row.Stray":
 		change.Rows[0].Stray = true
+	case "Row.Encryption":
+		change.Rows[0].Encryption = email.EncryptionToServer
+	case "Step.Encryption":
+		change.Steps[0].Encryption = email.EncryptionToServer
 	default:
 		return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 	}

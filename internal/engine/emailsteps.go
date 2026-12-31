@@ -106,7 +106,7 @@ func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since t
 }
 
 // deliverEmail tries once to deliver m. since is as in [Engine.checkEmail].
-func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road emailRoad, since time.Time, m email.Message) error {
+func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road emailWayOut, since time.Time, m email.Message) error {
 	var message []byte
 	return e.takeEmail(ctx, work, emails, since, m, func(ctx context.Context) (err error) {
 		if message, err = e.signedEmail(ctx, emails, m); err != nil {
@@ -373,14 +373,13 @@ func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *earlie
 	return awaited
 }
 
-// emailRoad takes an email out of here once: to the receiver's own mail server ([mailout.Road]), or
-// to the company's relay ([emailWayOut]).
+// emailRoad takes an email to the receiver's own mail server once ([mailout.Road]).
 type emailRoad interface {
 	Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error)
 }
 
 // emailRoad is the way that this node's emails leave by.
-func (e *Engine) emailRoad() emailRoad {
+func (e *Engine) emailRoad() emailWayOut {
 	straight := e.email.road
 	if straight == nil {
 		outside := e.emailOutside()
@@ -496,7 +495,7 @@ var errEmailCut = errors.New("the try was over before the last bytes left")
 // UNTIL ITS LAST BYTES MAY LEAVE A TRY ENDS WITH CTX, that is with email itself. From then on
 // the other server may have the email, and only its answer says so. So the try goes on until
 // work is over.
-func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emailRoad, m email.Message, message []byte, by string) (email.Outcome, error) {
+func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emailWayOut, m email.Message, message []byte, by string) (email.Outcome, error) {
 	try, cut := context.WithTimeout(work, emailTryTime)
 	defer cut()
 	stays := context.AfterFunc(ctx, cut)
@@ -514,7 +513,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	early := time.AfterFunc(soon, cut)
 	defer early.Stop()
 	leaves := false // Whether the other server may have the whole email.
-	said, err := road.Try(try, mailout.Envelope(c.Config.Email.SendsAs(), m), message, func(ctx context.Context) error {
+	said, relayed, err := road.Try(try, mailout.Envelope(c.Config.Email.SendsAs(), m), message, func(ctx context.Context) error {
 		if lost := emails.Ahead(ctx, m.ID, by); lost != nil {
 			return lost
 		}
@@ -526,7 +525,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 		leaves = no == nil
 		return no
 	})
-	o, came := triedEmail(said, err)
+	o, came := triedEmail(said, relayed, err)
 	noLogin, _ := errors.AsType[*smtptalk.NoLogin](err)
 	switch {
 	case leaves, o.State != "", errors.Is(err, email.ErrLost): // What was said is what counts.
@@ -582,8 +581,9 @@ func emailHouse(c *Company) mailout.House {
 		}}
 }
 
-// triedEmail is what one try came to: for the book, and in a word for the count of tries.
-func triedEmail(said smtptalk.Result, err error) (o email.Outcome, came string) {
+// triedEmail is what one try came to, to the company's relay or straight: for the book, and in a word for
+// the count of tries.
+func triedEmail(said smtptalk.Result, relayed bool, err error) (o email.Outcome, came string) {
 	switch {
 	case errors.Is(err, smtptalk.ErrUnfit):
 		return email.Outcome{State: email.StateUndelivered, Reason: book.ReasonUnfit}, "unfit"
@@ -593,13 +593,25 @@ func triedEmail(said smtptalk.Result, err error) (o email.Outcome, came string) 
 	o.Reason = serverAnswer(said)
 	switch said.Outcome {
 	case smtptalk.Delivered:
-		o.State = email.StateDelivered
+		o.State, o.Encryption = email.StateDelivered, emailEncryption(said, relayed)
 	case smtptalk.Refused:
 		o.State, o.Dead = email.StateUndelivered, said.NoSuchAddress()
 	case smtptalk.Unsure:
 		o.Unsure = true
 	}
 	return o, string(said.Outcome)
+}
+
+// emailEncryption is how an email went to the server that took it. A RELAY GETS NONE IN THE CLEAR, since
+// nobody logs in there without encryption ([smtptalk.LogIn]).
+func emailEncryption(said smtptalk.Result, relayed bool) email.Encryption {
+	switch {
+	case relayed:
+		return email.EncryptionToRelay
+	case said.Encrypted:
+		return email.EncryptionToServer
+	}
+	return email.EncryptionNone
 }
 
 // serverAnswer is the other server's answer as the book keeps it, for the company's people.
