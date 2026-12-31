@@ -244,6 +244,8 @@ func (q *Queue) placesOf(ctx context.Context, stream, subject string, from, to u
 		switch {
 		case errors.Is(readErr, jsapi.ErrNoMessage), readErr == nil && msg.Sequence > to:
 			return places, true, nil
+		case readErr != nil && len(places) > 0:
+			return places, false, nil // What was found counts; the next look goes on behind it.
 		case readErr != nil:
 			return nil, false, readErr
 		}

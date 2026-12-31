@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -494,6 +495,35 @@ func TestALookEndsAtWhatWasGivenOut(t *testing.T) {
 	mail.publish(t, q, 3)
 	if got := look.places(); len(got) != 0 {
 		t.Errorf("a look lists %v, want nothing: the letters given out are gone, and the last one was given to nobody", got)
+	}
+}
+
+// WHAT A LOOK FOUND BEFORE A READ FAILED COUNTS, or over a link that keeps failing every look
+// starts at the same letters again.
+//
+// Mutation: answer with the failure alone, and the letters read before it are lost to the look.
+func TestALookKeepsWhatItFoundBeforeAReadFailed(t *testing.T) {
+	t.Parallel()
+	q := newQueue(t)
+	mail := seatMailOn(t, q)
+	for n := range lookedFor + 1 {
+		mail.publish(t, q, n)
+	}
+	reading, fail := context.WithCancel(t.Context())
+	defer fail()
+	// AT THE THIRD READ, so two were answered: one more may be before it is cut off.
+	var asked atomic.Int64
+	if _, err := q.nc.Subscribe("$JS.API.STREAM.MSG.GET."+mail.stream, func(*nats.Msg) {
+		if asked.Add(1) == 3 {
+			fail()
+		}
+	}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	places, whole, err := q.placesOf(reading, mail.stream, mail.topic, 1, lookedFor+1)
+	if err != nil || whole || len(places) < 2 {
+		t.Errorf("a look cut off at its third read answers %v, whole %v, %v; want the letters it read before, "+
+			"and that they aren't all", places, whole, err)
 	}
 }
 
