@@ -2348,16 +2348,19 @@ func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
 // two boxes' config.toml lead to one file another box's run holds and wrote
 // its own into (its servers, its bridge token among them); the launch reads
 // the person's, and one it refuses after holding (a configuration that does
-// not read as TOML) gives its hold up at once, leaving the file as it was.
+// not read as TOML, or that a run nested without end) gives its hold up at
+// once, leaving the file as it was.
 // Mutations, each red: read the file as it stands; keep a refused run's hold;
-// say the value the file does not read for.
+// say the value the file does not read for; read the nested one, which ends the test's process.
 func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testing.T) {
 	const person = "model = \"gpt-5.2\"\n"
 	const written = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:1/mcp\"\n"
 	for _, tc := range []struct {
-		name, person string
-		refused      bool
-	}{{"read", person, false}, {"refused", "model = placeholdervalue\n", true}} {
+		name, person, refused string
+	}{
+		{"read", person, ""}, {"refused", "model = placeholdervalue\n", `(line 1, at the key "model")`},
+		{"nested", person + "notify = " + strings.Repeat("[", 2_000_000), "(line 2: nested more than"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "config.toml")
 			if err := os.WriteFile(target, []byte(tc.person), 0o600); err != nil {
@@ -2393,9 +2396,9 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 			if err := os.WriteFile(target, []byte(written), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if tc.refused {
+			if tc.refused != "" {
 				_, err := NewCodex().Start(t.Context(), boxes[0], sandbox.RunRequest{Brief: "x"})
-				if err == nil || !strings.Contains(err.Error(), "does not read as TOML (line 1, at the key \"model\")") ||
+				if err == nil || !strings.Contains(err.Error(), "does not read as TOML "+tc.refused) ||
 					strings.Contains(err.Error(), "placeholdervalue") {
 					t.Fatalf("a launch on a configuration that does not read was not refused for it: %v", err)
 				}
@@ -2415,7 +2418,7 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 				t.Fatal(err)
 			}
 			if raw, err := os.ReadFile(target); err != nil || string(raw) != tc.person {
-				t.Errorf("once both runs ended the file holds %q (%v), want the person's own %q", raw, err, tc.person)
+				t.Errorf("once both runs ended the file holds %.200q (%v), want the person's own %.200q", raw, err, tc.person)
 			}
 			if left := sharedLeft(t, target); len(left) != 0 {
 				t.Errorf("left beside the file: %q", left)

@@ -9,24 +9,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 func tomlValues(text []byte) (map[string]any, error) {
 	values := map[string]any{}
-	if _, err := toml.Decode(string(text), &values); err != nil {
+	if err := tomltext.Decode(string(text), &values); err != nil {
 		return nil, err
 	}
 	return values, nil
 }
 
-func encodeTOML(values map[string]any) ([]byte, error) {
-	var b bytes.Buffer
-	if err := toml.NewEncoder(&b).Encode(values); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
-}
+func encodeTOML(values map[string]any) ([]byte, error) { return tomltext.Encode(values) }
 
 // tomlStatement is one header or one key of a TOML text and where it lies in it:
 // from the start of its line to the end of its last.

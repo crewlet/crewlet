@@ -71,7 +71,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true, "stoppedwrites": true,
 		"steersourcetest": true, "store": true, "storegate": true, "storetest": true, "stream": true, "structured": true,
 		"svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,
-		"toolloop": true, "toolname": true, "toolnametest": true, "tools": true,
+		"tomltext": true, "toolloop": true, "toolname": true, "toolnametest": true, "tools": true,
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true, "treegate": true, "trips": true, "try": true,
