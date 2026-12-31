@@ -71,14 +71,13 @@ func newMailboxes() *mailboxes {
 // EnsureMailboxes converges the durable subscription behind every agent seat
 // in the company — not just the ones this node claims.
 //
-// A DURABLE SUBSCRIPTION IS A SEAT'S MAILBOX: it retains what is published
-// while nothing is attached, and publishing to a topic no subscription covers
-// DROPS THE EVENT SILENTLY: during boot, a rollout, and permanently for a seat
-// no live node's placement matches. EVERY seat, not this node's share.
+// A DURABLE SUBSCRIPTION IS A SEAT'S MAILBOX, there while nothing is attached:
+// during boot, a rollout, and for as long as no live node's placement matches
+// the seat. EVERY seat, not this node's share.
 //
 // Exported because the node's start, the config apply (a revision that ADDS a
-// role adds a seat whose mail is dropped until it has a mailbox), the
-// convergence loop and a wake to an unconfirmed seat ([Node.Wakes]) run it.
+// role adds a seat with no mailbox yet), the convergence loop and a wake to an
+// unconfirmed seat ([Node.Wakes]) run it.
 func (n *Node) EnsureMailboxes(ctx context.Context) {
 	n.ensureMailboxes(ctx, n.cfg.Seats())
 }
@@ -90,10 +89,9 @@ func (n *Node) EnsureMailboxes(ctx context.Context) {
 // IT EXISTS FOR THE ORDER AN APPLY RUNS IN. A revision's parties are indexed
 // before it is published, so that a delivery naming a seat it adds resolves
 // from that moment, and a seat that resolves is a seat a wake is published
-// to. Its mailbox has to exist first: the company the
-// node serves does not have that seat yet, so neither [Node.EnsureMailboxes]
-// nor [Node.Wakes] would make it, and the stream drops what is published to a
-// subject with no consumer. The same pass, the same set and the same
+// to. Its mailbox is made first: the company the node
+// serves does not have that seat yet, so neither [Node.EnsureMailboxes] nor
+// [Node.Wakes] would make it. The same pass, the same set and the same
 // registration as every other caller; only the seat list differs.
 func (n *Node) EnsureMailboxesFor(ctx context.Context, seats []placement.Seat) {
 	n.ensureMailboxes(ctx, seats)
@@ -315,7 +313,7 @@ func (n *Node) reportInterrupted(ctx context.Context) {
 // ONE LEASE TTL, and the threshold is not this alarm's own (ADR-0015): a failed
 // create is retried every tick, so alarming on the first would fire for a
 // condition that clears itself. A seat without a mailbox for as long as the
-// fleet tolerates an unserved seat is dropping mail nothing else will report.
+// fleet tolerates an unserved seat has mail no node takes, unreported elsewhere.
 //
 // READ FROM THE HOST rather than copied from [seat.SeatLeaseTTL] (the ADR's
 // second clause): a deployment that shortens its lease shortens this with it.
@@ -338,7 +336,7 @@ func (n *Node) alarmMissingMailbox(seat placement.Seat, cause error) {
 		"outstanding", outstanding, "grace", ttl,
 		"detail", "this seat has had no mailbox for longer than a seat lease, so every "+
 			"event published to it — every webhook, notification and scheduled trigger — "+
-			"is being dropped rather than retained. The next tick retries it")
+			"waits and no turn takes it. The next tick retries it")
 }
 
 // enter takes the pass slot, reporting false where ctx ended first.

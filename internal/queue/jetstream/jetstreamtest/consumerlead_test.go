@@ -14,7 +14,7 @@ import (
 )
 
 // A MAILBOX'S CONSUMER IS NOT LEFT TO A SHORT COPY. Its leader hands out from its own copy
-// and steps over what that lacks, and a letter every consumer was past is deleted from the
+// and steps over what that lacks, and a letter its consumer was past is deleted from the
 // whole copies too. Here the member that lost a block of letters is given each consumer on
 // purpose, twice, with nobody asking for letters: it gives them up by itself each time, and
 // every letter is handed out once. A consumer that never handed any out is no case here: the
@@ -77,7 +77,7 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 		}
 	}
 	for _, reader := range readers {
-		lettersFor(t, api, mail, reader, had[reader], letters)
+		lettersFor(t, api, mail, reader, had[reader], letters/len(readers))
 	}
 }
 
@@ -85,23 +85,23 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 // a second or two on a busy machine.
 const ackWait = time.Minute
 
-// mailboxOf is a stream of three copies that drops a letter once every reader has
-// acknowledged it, with letters of 64 KiB: a few blocks of 8 MiB, the first read last.
+// mailboxOf is a stream of three copies that drops a letter once its reader has
+// acknowledged it, with letters of 64 KiB, the readers' in turn: a few blocks of 8 MiB.
 func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []string, letters int) {
 	t.Helper()
 	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 3,
-		Retention: jetstream.InterestPolicy}); err != nil {
+		Retention: jetstream.WorkQueuePolicy}); err != nil {
 		t.Fatalf("make the mailbox: %v", err)
 	}
 	for _, reader := range readers {
-		if _, err := api.CreateConsumer(t.Context(), name, jetstream.ConsumerConfig{Durable: reader,
+		if _, err := api.CreateConsumer(t.Context(), name, jetstream.ConsumerConfig{Durable: reader, FilterSubject: name + "." + reader,
 			AckPolicy: jetstream.AckExplicitPolicy, AckWait: ackWait, MaxAckPending: 10000}); err != nil {
 			t.Fatalf("make reader %s: %v", reader, err)
 		}
 	}
 	letter := make([]byte, 64<<10)
 	for i := range letters {
-		if _, err := api.Publish(t.Context(), name+".letter", letter); err != nil {
+		if _, err := api.Publish(t.Context(), name+"."+readers[i%len(readers)], letter); err != nil {
 			t.Fatalf("letter %d: %v", i, err)
 		}
 	}

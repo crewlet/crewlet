@@ -51,12 +51,14 @@ func (s *suite) runCore(t *testing.T) {
 
 	t.Run("multiple_groups_receive_same_event", func(t *testing.T) {
 		t.Parallel()
+		// A LOG'S TOPIC: a mailbox has one group.
+		const topic = "crewlet.events.y"
 		q := s.start(ctx, t)
 		g1, g2 := newJournal(), newJournal()
-		subscribe(ctx, t, q, "topic.y", "g1", recordingHandler(g1))
-		subscribe(ctx, t, q, "topic.y", "g2", recordingHandler(g2))
+		subscribe(ctx, t, q, topic, "g1", recordingHandler(g1))
+		subscribe(ctx, t, q, topic, "g2", recordingHandler(g2))
 
-		publish(ctx, t, q, "topic.y", newEvent("t"))
+		publish(ctx, t, q, topic, newEvent("t"))
 
 		// A copy each: competition happens BETWEEN the members of one
 		// group, never across groups.
@@ -97,13 +99,13 @@ func (s *suite) runCore(t *testing.T) {
 		// Group side: one topic, two groups differing only by . vs _. Distinct
 		// groups each get a copy; aliased ones would COMPETE for one.
 		gd, gu := newJournal(), newJournal()
-		if err := q.Subscribe(ctx, "coll.shared", "h.i", recordingHandler(gd)); err != nil {
+		if err := q.Subscribe(ctx, "crewlet.events.coll.shared", "h.i", recordingHandler(gd)); err != nil {
 			t.Skipf("backend refuses the group name h.i: %v", err)
 		}
-		if err := q.Subscribe(ctx, "coll.shared", "h_i", recordingHandler(gu)); err != nil {
+		if err := q.Subscribe(ctx, "crewlet.events.coll.shared", "h_i", recordingHandler(gu)); err != nil {
 			t.Skipf("backend refuses the group name h_i: %v", err)
 		}
-		publish(ctx, t, q, "coll.shared", newEvent("fanout"))
+		publish(ctx, t, q, "crewlet.events.coll.shared", newEvent("fanout"))
 
 		gd.awaitLabels(t, "the dotted group's copy", "fanout")
 		gu.awaitLabels(t, "the underscored group's copy", "fanout")
@@ -215,17 +217,6 @@ func (s *suite) runCore(t *testing.T) {
 		j.awaitLabels(t, "the retained mail to replay in order", "e0", "e1", "e2")
 	})
 
-	t.Run("publishing_to_no_subscription_retains_nothing", func(t *testing.T) {
-		t.Parallel()
-		// Which is exactly why EnsureSubscription exists.
-		backlog := s.backlog(ctx, t)
-		q := s.start(ctx, t)
-		publish(ctx, t, q, "nobody.listening", newEvent("lost"))
-		if got := backlog(q, "nobody.listening", "grp"); len(got) != 0 {
-			t.Fatalf("a topic with no subscription retained %v", labelsOf(got))
-		}
-	})
-
 	t.Run("ensure_subscription_reports_creation", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
@@ -265,10 +256,6 @@ func (s *suite) runCore(t *testing.T) {
 			t.Fatalf("deleting the subscription left %v behind", labelsOf(got))
 		}
 
-		publish(ctx, t, q, "topic.gone", newEvent("e2"))
-		if got := backlog(q, "topic.gone", "grp"); len(got) != 0 {
-			t.Fatalf("publishing into a deleted subscription retained %v", labelsOf(got))
-		}
 		// Already gone is the desired end state, not an error.
 		deleted, err = q.DeleteSubscription(ctx, "topic.gone", "grp")
 		if err != nil || deleted {
@@ -1065,7 +1052,7 @@ func (s *suite) runCore(t *testing.T) {
 	// The two points get different rules, and the asymmetry is deliberate;
 	// see queue.EventQueue's Start and Stop.
 
-	// BEFORE START a backend picks its answer and applies it to all twenty-three.
+	// BEFORE START a backend picks its answer and applies it to all twenty-five.
 	t.Run("an_unstarted_queue_answers_the_same_way_for_every_verb", func(t *testing.T) {
 		t.Parallel()
 		q := s.newQueue(t)
@@ -1092,7 +1079,7 @@ func (s *suite) runCore(t *testing.T) {
 	// seat is silently deaf while reporting itself running: the incident
 	// Stop's own doc exists to prevent. A restart-only case would be gated
 	// per backend and could run nowhere; this one is ungated and requires
-	// all twenty-three verbs to refuse with queue.ErrNotLive: a hold that
+	// all twenty-five verbs to refuse with queue.ErrNotLive: a hold that
 	// cannot be TAKEN cannot survive anything.
 	t.Run("a_stopped_queue_refuses_every_verb", func(t *testing.T) {
 		t.Parallel()
@@ -1226,6 +1213,9 @@ func countErr(_ int, err error) error { return err }
 // listErr is second for the listing's shape.
 func listErr(_ []queue.Subscription, err error) error { return err }
 
+// topicsErr is second for the listing of the mail.
+func topicsErr(_ []string, err error) error { return err }
+
 // mailErr is second for a read of a mailbox.
 func mailErr(_ []*events.Event, err error) error { return err }
 
@@ -1244,11 +1234,15 @@ func waitingErr(_ queue.Waiting, err error) error { return err }
 // and must. Backend and AddPublishListener return no error to refuse with.
 func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResult {
 	topic := ns + ".t"
-	unsub, streamErr := q.SubscribeStream(ctx, ns+".>", func(context.Context, string, *events.Event) {})
+	unsub, streamErr := q.SubscribeStream(ctx, topics.EventsPrefix+ns+".>", func(context.Context, string, *events.Event) {})
 	if unsub != nil {
 		// Released immediately: a subscription this probe left behind would
 		// deliver into a handler the case has already returned from.
 		_ = unsub(ctx)
+	}
+	stopHearing, hearErr := q.Hear(ctx, topic, func() {})
+	if stopHearing != nil {
+		_ = stopHearing(ctx)
 	}
 	stopServing, serveErr := q.Serve(ctx, topic, queue.ConcurrentAnswers, func(context.Context, []byte) ([]byte, error) {
 		return nil, nil
@@ -1292,9 +1286,11 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"EnsureSubscription", second(q.EnsureSubscription(ctx, topic, "g"))},
 		{"DeleteSubscription", second(q.DeleteSubscription(ctx, topic, "g"))},
 		{"ListSubscriptions", listErr(q.ListSubscriptions(ctx, ns+".>"))},
+		{"ListMail", topicsErr(q.ListMail(ctx, ns+".>"))},
 		{"Backlog", mailErr(q.Backlog(ctx, topic, "g", backlogRead))},
 		{"Waiting", waitingErr(q.Waiting(ctx, topic, "g"))},
 		{"SubscribeStream", streamErr},
+		{"Hear", hearErr},
 		{"Attachment", atErr},
 		{"PauseTopic", pauseErr},
 		{"ResumeTopic", resumeErr},

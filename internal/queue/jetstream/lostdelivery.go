@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // MAIL LOST ON ITS FIRST WAY HERE IS FOUND BY THE BROKER'S OWN COUNT. The broker counts a
@@ -33,9 +35,9 @@ const (
 	// lookedFor is the most messages one look finds, several reads' worth; the next one
 	// goes on behind them.
 	lookedFor = 64
-	// emptyLooks is how many looks may find nothing while something is missing: the copy
-	// one reads may be behind the leader's after the same break. What is missing still is
-	// a redelivery, which no look finds.
+	// emptyLooks is how many looks may find nothing while something is missing: it is a
+	// redelivery, which no look finds, and may only be late, since the broker's count comes
+	// over another of its connections than the mail does.
 	emptyLooks = 3
 )
 
@@ -51,11 +53,13 @@ type tally struct {
 	missing uint64
 	// doubt is when the newest sign of a loss showed, zero for none; from is top as
 	// the first one did, known the messages behind it that arrived since or a look
-	// found, listed how many those are, and looks how many looks found nothing.
+	// found, listed how many those are, looked the place up to which looks have read the
+	// mailbox, and looks how many of them read to its end and found nothing.
 	doubt  time.Time
 	from   uint64
 	known  map[uint64]struct{}
 	listed uint64
+	looked uint64
 	looks  int
 }
 
@@ -162,7 +166,7 @@ func (b standingMailbox) neverArrived(ctx context.Context, owed uint64) ([]retur
 
 // look asks once, and lists only where the leader's count says something is missing. The
 // question holds up the seat's reads, so it is given no longer than an answer is; the
-// list, which mail is owed on, a request's whole term.
+// list, which mail is owed on, a request's whole term ([Queue.placesOf]).
 func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail, error) {
 	p := b.p
 	asking, asked := context.WithTimeout(ctx, answersTerm)
@@ -172,8 +176,7 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 		return nil, err
 	}
 	p.mu.Lock()
-	from, lost := p.tally.from, p.tally.lost(info.Delivered.Consumer)
-	limit := lookedFor + len(p.tally.known)
+	from, lost := max(p.tally.from, p.tally.looked), p.tally.lost(info.Delivered.Consumer)
 	if lost == 0 {
 		p.tally.settle(info)
 	}
@@ -181,9 +184,7 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 	if lost == 0 {
 		return nil, nil
 	}
-	listing, listed := context.WithTimeout(ctx, jsapi.RequestTerm)
-	defer listed()
-	places, err := b.q.placesOf(listing, p.key.stream, info.Config.FilterSubject, from+1, limit)
+	places, whole, err := b.q.placesOf(ctx, p.key.stream, info.Config.FilterSubject, from+1, info.Delivered.Stream)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +193,8 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 	defer p.mu.Unlock()
 	var found []returnedMail
 	for _, seq := range places {
-		if _, known := p.tally.known[seq]; known || seq > info.Delivered.Stream {
+		p.tally.looked = max(p.tally.looked, seq)
+		if _, known := p.tally.known[seq]; known {
 			continue
 		}
 		p.tally.list(seq)
@@ -206,7 +208,7 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 	}
 	left := lost - min(lost, uint64(len(found)))
 	switch {
-	case left > 0 && len(found) > 0:
+	case left > 0 && (len(found) > 0 || !whole):
 		p.tally.doubt = now
 	case left > 0 && p.tally.looks+1 < emptyLooks:
 		p.tally.doubt = now
@@ -222,34 +224,34 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 	return found, nil
 }
 
-// placesOf is where the messages of subject lie in stream from from on, limit of them at
-// most: their headers alone, so none is too large for the link it is read over.
-func (q *Queue) placesOf(ctx context.Context, stream, subject string, from uint64, limit int) ([]uint64, error) {
-	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
-		FilterSubjects: []string{subject},
-		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:    from,
-		HeadersOnly:    true,
-	})
+// placesOf is where the letters of a mailbox's subject lie in stream between from and to,
+// both included, and whether these are all of them: [lookedFor] at most, and what a
+// request's term has room for. Read one after the other from the leader, as the mail is
+// ([Queue.mailFrom]). NO READ IS CUT SHORT for the term, or a letter that takes longer
+// than it to cross would hide every one behind it.
+func (q *Queue) placesOf(ctx context.Context, stream, subject string, from, to uint64) (
+	places []uint64, whole bool, err error) {
+
+	leader, err := q.mailLeader(stream, queue.LargestMessage(subject))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	defer drop()
-	pending := cons.CachedInfo().NumPending
-	if pending == 0 {
-		return nil, nil
+	for began := time.Now(); len(places) < lookedFor && time.Since(began) < jsapi.RequestTerm; {
+		if from > to {
+			return places, true, nil
+		}
+		msg, readErr := leader.Next(ctx, subject, from)
+		switch {
+		case errors.Is(readErr, jsapi.ErrNoMessage), readErr == nil && msg.Sequence > to:
+			return places, true, nil
+		case readErr != nil && len(places) > 0:
+			return places, false, nil // What was found counts; the next look goes on behind it.
+		case readErr != nil:
+			return nil, false, readErr
+		}
+		places, from = append(places, msg.Sequence), msg.Sequence+1
 	}
-	p, err := q.pulls(stream, cons)
-	if err != nil {
-		return nil, err
-	}
-	defer p.Stop()
-	var out []uint64
-	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
-		out = append(out, d.Meta.Sequence.Stream)
-		return nil
-	})
-	return out, err
+	return places, from > to, nil
 }
 
 // overdue is how many messages a handed back to box and misses: each may be a delivery

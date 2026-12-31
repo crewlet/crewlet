@@ -15,8 +15,8 @@ import (
 // fetched at its start, how the conversation's earlier turns ended, and its own fields.
 // A turn parks at its first run, so one whose state doesn't fit ends there with nothing
 // done: a text that is cut is answered, and one that is too long by a byte is lost. The
-// letter carries two of the copies that are weighed, so the broker takes it as well
-// (queue.MaxPayloadBytes).
+// letter carries two of the copies that are weighed, so its mailbox takes it as well
+// (queue.MaxWakeBytes).
 const MaxWakeText = 3 << 19
 
 // wakeWeight is what a turn's state holds of the wake that started it, as JSON

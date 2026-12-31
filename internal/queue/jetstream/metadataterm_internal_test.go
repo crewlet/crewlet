@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // A METADATA REQUEST THE QUEUE ASKS OUTLASTS THE CLIENT'S REQUEST TERM (#2482).
@@ -48,6 +49,7 @@ func TestAMetadataRequestOutlastsTheRequestTerm(t *testing.T) {
 			}
 		}},
 		{"a reader's throwaway consumer", func(t *testing.T, q *Queue) func(context.Context) error {
+			topic := topics.Event("metadata_term") // Of a log: a mailbox's stream refuses such a consumer.
 			stream := subscribed(t, q, topic, group)
 			return func(ctx context.Context) error {
 				_, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{FilterSubject: topic})

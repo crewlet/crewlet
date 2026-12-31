@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -40,19 +39,18 @@ func newEditedThread(t *testing.T) *editedThread {
 	th := &editedThread{e: e, room: "9e1f0c3a-0000-4000-8000-0000000000e1",
 		root: "01a2b3c4-0000-7000-8000-0000000000e1", reply: "01a2b3c4-0000-7000-8000-0000000000e2",
 		trigger: "01a2b3c4-0000-7000-8000-0000000000e3"}
-	// A GROUP OF ITS OWN on the inbound topic, so it is handed a copy of
-	// every wake the feed relays, beside the notification service's.
-	if err := back.Queue.Subscribe(t.Context(), topics.NotificationsInbound, "test.edit-relay",
-		func(_ context.Context, ev *events.Event) queue.Result {
-			if w, ok := events.DataAs[*types.RawWebhook](ev); ok && w != nil {
-				th.mu.Lock()
-				th.relayed = append(th.relayed, *w)
-				th.mu.Unlock()
-			}
-			return queue.Ack()
-		}); err != nil {
-		t.Fatalf("subscribe to the relayed wakes: %v", err)
-	}
+	// AS THEY ARE PUBLISHED: the inbound topic is a mailbox, whose letters go to the
+	// notification service's group alone.
+	back.Queue.AddPublishListener(func(_ context.Context, topic string, ev *events.Event) {
+		if topic != topics.NotificationsInbound {
+			return
+		}
+		if w, ok := events.DataAs[*types.RawWebhook](ev); ok && w != nil {
+			th.mu.Lock()
+			th.relayed = append(th.relayed, *w)
+			th.mu.Unlock()
+		}
+	})
 
 	raw := rawChat{t: t, running: running}
 	raw.applied(raw.peer(chatlet.ChannelSubject(th.room), chatlet.OpCreate, "op-create-ops",

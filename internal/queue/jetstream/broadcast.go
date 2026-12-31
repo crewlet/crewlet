@@ -123,12 +123,15 @@ func (q *Queue) Listen(ctx context.Context, pattern string, h queue.ListenFunc) 
 // one bad listener must not stop the subscription's delivery goroutine, which
 // every later message on the pattern arrives through.
 func listen(q *Queue, pattern string, h queue.ListenFunc, subject string, payload []byte) {
-	defer func() {
-		if r := recover(); r != nil {
-			panics.Recovered(panics.ScopeQueue, r)
-			q.log.Error("broadcast_listener_panicked", "pattern", pattern,
-				"subject", subject, "panic", fmt.Sprint(r))
-		}
-	}()
+	defer q.listenerPanicked(pattern, subject)
 	h(subject, payload)
+}
+
+// listenerPanicked is deferred around a listener's call, and takes its panic.
+func (q *Queue) listenerPanicked(pattern, subject string) {
+	if r := recover(); r != nil {
+		panics.Recovered(panics.ScopeQueue, r)
+		q.log.Error("broadcast_listener_panicked", "pattern", pattern,
+			"subject", subject, "panic", fmt.Sprint(r))
+	}
 }

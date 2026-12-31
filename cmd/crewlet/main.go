@@ -1363,8 +1363,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// starts, because seat claiming waits for per-role MCP children (21 on
 	// the Nimbus example) and the inbound edge would go unserved meanwhile.
 	// Nothing here needs a started engine: /health reports no seats yet and a
-	// webhook in the window is retained (mailboxes exist before claiming; see
-	// Node.Start).
+	// webhook in the window waits in the inbound mailbox, whether anything
+	// reads there yet or not.
 	surface, err := serveAPI(ctx, boot, e, reconciler, cipher, configSurface,
 		chatLive.Hub(), dev, listeners, log)
 	if err != nil {
