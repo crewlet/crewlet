@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/words"
@@ -84,10 +85,34 @@ func newFleet(ctx context.Context, at jsprovision.Timing, fleet coord.Fleet, js 
 		"its own database, or restore a backup", ErrKeysLost, words.And(has))
 }
 
-// followKeys has this node go by each change of them from now on, until [Engine.stopFollowingKeys].
+// followKeys has this node go by each change of them from now on, until [Engine.stopFollowingKeys], say which of them it has as soon as it has
+// read them, and look then whether a renewal goes on, where it sees to that ([keysRenewal]).
+//
+// WHOEVER IS IN IS DECIDED AGAIN THEN: a page that is open was let in once, as it opened, and by a key that may have ended since.
 func (e *Engine) followKeys(ctx context.Context) {
-	keys, fleet := e.backends.Keys, e.backends.Fleet
-	e.keysFollowed = startRunning(ctx, func(ctx context.Context) { keys.Follow(ctx, fleet.WatchFleetKeys) })
+	keys, fleet, moved := e.backends.Keys, e.backends.Fleet, newWakeful()
+	e.keysMoved = moved
+	e.keysFollowed = startRunning(ctx, func(ctx context.Context) {
+		keys.Follow(ctx, fleet.WatchFleetKeys, func() {
+			e.identityMoved(iamdomain.Moved{Recheck: true})
+			e.statusRowsMoved()
+			// While it takes no work, its entry among the nodes away says so. ONCE THE START IS OVER, which sets that beside this: until then
+			// the entry has it at the next beat.
+			if !e.starting() && e.away != nil {
+				e.away.wake()
+			}
+			moved.wake()
+		})
+	})
+}
+
+// keysStatus is which of them this node has, nil where nothing gave it any.
+func (e *Engine) keysStatus() *coord.KeysStatus {
+	if e.backends == nil || e.backends.Keys == nil {
+		return nil
+	}
+	is := e.backends.Keys.Says()
+	return &coord.KeysStatus{Newest: is.Newest, Store: is.Store, Use: is.Use, Shut: is.Shut}
 }
 
 // stopFollowingKeys has it go by those that it has from now on. Nil-safe.

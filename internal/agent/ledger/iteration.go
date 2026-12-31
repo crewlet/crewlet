@@ -1,11 +1,13 @@
 package ledger
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/kept"
 )
 
 // Call is one tool invocation, as the ledger needs it.
@@ -238,8 +240,9 @@ func ShownCallGroups(groups [][]Call, opts FormatOptions) [][]Call {
 // Each line is `- name(args) → success | error: text`, with a trailing
 // "(read)" when the tool is annotated read-only, and last the call's
 // [FormatOptions.Notes]. Unknown arguments say why in their place, never
-// `name()`, which reads as none: [Call.Withheld], [Call.ArgsUnread] or
-// [Call.Unfinished]. No surviving calls render "(none)", not an empty string,
+// `name()`, which reads as none: [Call.Withheld], [Call.ArgsUnread],
+// [Call.Unfinished], or a command for a server, which no record of a turn
+// keeps. No surviving calls render "(none)", not an empty string,
 // which reads as a section the engine forgot to fill in. It is
 // [FormatCallGroups]' render of one group, so the two never part.
 func FormatCalls(calls []Call, opts FormatOptions) string {
@@ -346,8 +349,25 @@ func CallLine(call Call, opts FormatOptions) (called, outcome string) {
 		// so no record says what it was called with. One that carries
 		// arguments is drawn with them.
 		args = unkeptArgs
+	default:
+		// SAID, never drawn as one marker for every command: two of them on
+		// one server would read as one call made twice.
+		if recorded := recordedArgs(call); len(recorded) < len(call.Args) {
+			args = strings.TrimPrefix(renderArgs(recorded, opts)+"; "+unrecordedArgs, "; ")
+		}
 	}
 	return oneLine(call.Name, opts) + "(" + args + ")", outcome
+}
+
+// recordedArgs is call's arguments but for those no record of a call to its tool
+// keeps ([kept.Arguments]).
+func recordedArgs(call Call) map[string]any {
+	if !kept.LeavesOut(call.Name) {
+		return call.Args
+	}
+	recorded := maps.Clone(call.Args)
+	maps.DeleteFunc(recorded, func(_ string, value any) bool { return value == kept.Unrecorded })
+	return recorded
 }
 
 // answers reports whether call's line under opts ends with what it returned
@@ -392,6 +412,12 @@ const unreadArgs = "arguments in text that could not be read"
 // entry kept its identity alone, so no record holds what it was called with,
 // and `tool()` would read as the tool called with none, a different call.
 const unkeptArgs = "arguments kept on no record"
+
+// unrecordedArgs is what [FormatCalls] renders, after the arguments a record keeps,
+// of a call given a command for a server, which is on the servers' audit alone
+// ([kept.Arguments]).
+const unrecordedArgs = "its command is kept on the servers' audit alone, so another such call may be " +
+	"another command"
 
 // noCalls is what [FormatCalls] renders for a run of calls that shows none.
 const noCalls = "(none)"

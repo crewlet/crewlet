@@ -10,7 +10,7 @@ The engine transcribes speech for the dashboard's composers itself. There is not
 
 The recognizer is k2-fsa's [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming Zipformer model trained on LibriSpeech and GigaSpeech, plus an English punctuation and casing model. It recognises English.
 
-- **It runs in a child process**, `crewlet speech-worker`, which the engine starts from its own binary. A crash in the recognizer's native code ends the dictations it was serving, which are told so, and the next dictation starts a new worker. The engine itself is unaffected, and the exit is logged as `speech_worker_exited`.
+- **It runs in a child process**, `crewlet speech-worker`, which the engine starts from its own binary and hands nothing of its own environment. A crash in the recognizer's native code ends the dictations it was serving, which are told so, and the next dictation starts a new worker. The engine itself is unaffected, and the exit is logged as `speech_worker_exited`.
 - **It loads on the first dictation** (about two seconds once the model is on disk) and exits after ten minutes with no dictation, handing its memory back.
 - **One worker serves every dictation on the node**, sharing one loaded model.
 

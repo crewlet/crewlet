@@ -182,6 +182,10 @@ func TestANodesStatusRowsLeaveItsPresenceLease(t *testing.T) {
 	if is := back.Objects.Record(); record.Files == nil || record.Files.Version != is.Version {
 		t.Errorf("the record says of the company's files %+v, want that the node goes by version %d", record.Files, is.Version)
 	}
+	if is := back.Keys.Says(); record.Keys == nil || record.Keys.Newest != is.Newest || record.Keys.Store != is.Store || record.Keys.Use != is.Use ||
+		record.Keys.Shut != nil {
+		t.Errorf("the record says of the fleet's keys %+v, want that the node has %s", record.Keys, is.Newest)
+	}
 
 	// A CLEAN STOP REMOVES IT, rather than leaving it for the age.
 	stopped = true

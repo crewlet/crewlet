@@ -162,7 +162,6 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	threadNext := q(paths.CodexThread() + ".next")
 	runStart, runStartNext := q(paths.CodexRunStart()), q(paths.CodexRunStart()+".next")
 	serverLog := q(paths.CodexServerLog())
-	helped := codexHelped(req)
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -202,8 +201,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// whether it is a retry's: it is not said, only that it was there. `said all`
 	// is a server's that never listened: it had made no request to retry, and
 	// says why it ended in plain words.
-	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
-		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
+	b.WriteString(saidShell)
+	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | %[4]s; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | %[4]s; fi; }`,
+		serverLog, q(codexRecordOpens), q(codexRetryRecord), saidEnd(codexServerLogShown), q(codexLogUnformed))
 	// The server's log goes too from here on: armed before anything below can end
 	// the script.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
@@ -235,17 +235,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`rm -f %s %s %s %s %s`, sock, thread, threadNext, runStart, q(paths.CodexHelperJoined()))
 	// THE REPOSITORIES' INSTRUCTIONS AND SKILLS, none of their configuration
 	// ([Codex.checkoutHome]), and the nested hook that hands a later checkout's
-	// where the box holds the helper it runs ([codexNestedHookFlags]).
+	// where the box holds the helper it runs ([codexNestedHook]).
 	line(`[ ! -s %[1]s ] || cat %[1]s >&2`, q(paths.CodexGuardSaid()))
 	h := Codex{}.checkoutHome(paths)
 	b.WriteString(h.gate())
-	// A BOX THAT SWITCHES HOOKS OFF starts Codex without the nested hook, the
+	// A BOX THAT SWITCHES THE NESTED HOOK OFF starts Codex without it, the
 	// skip log saying so once Codex has stopped ([Paths.CodexHooksOffBy]).
 	line(`if [ -n "$hk" ] && [ -s %[1]s ]; then hk=; printf 'crewlet: checkouts cloned during the run are not `+
-		`handed their instructions and skills: %%s, so Codex runs no hook of this run\n' "$(cat %[1]s)" >> %[2]s; fi`,
+		`handed their instructions and skills: %%s, so Codex does not run the hook that hands them\n' "$(cat %[1]s)" >> %[2]s; fi`,
 		q(paths.CodexHooksOffBy()), q(h.skipped()))
-	hook, state := codexNestedHookFlags(paths)
-	line(`hp=%s; hs=%s`, q(hook), q(state))
+	line(`hp=%s; hj=%s`, q(codexNestedHook(paths)), q(codexJoinHook(paths)))
 	// THE RUN'S FILE IN THE START DIRECTORY NAMED, where the gate wrote it
 	// ([codexStartDocs]). A bound of more digits than a sum holds ([countHeld]) is past
 	// any file as it is.
@@ -262,10 +261,12 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// where the person's own policy lets it through ([codexLogHandedBack]).
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
+	line(`mt=$(cat %s); tv=$(cat %s)`, q(paths.CodexMemoryPin()), q(paths.CodexStartTrusted()))
 	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
-	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	line(`set -- %s ${mt:+-c "$mt"} ${tv:+-c "$tv"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"}`, strings.Join(codexPosture(req), " "))
+	b.WriteString(codexHooksAsk(h.skipped(), times.listen))
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s "$@" ${hk:+-c "$hp"} ${hj:+-c "$hj"} ${hs:+-c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -282,8 +283,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
+	b.WriteString(codexThreadStarts(paths))
 	if session.Continues {
-		b.WriteString(codexResume(paths, session.ID))
+		b.WriteString(codexResume(paths, session.ID, req.MCPServers))
 	}
 
 	// AND ONCE THE THREAD IS KNOWN, ITS ROLLOUT, named for the live count
@@ -292,9 +294,13 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexSpawnedPointer(paths))
 	b.WriteString(watch)
 
-	if helped {
-		b.WriteString(codexStartHelper(req, session, paths))
+	// BESIDE EVERY RUN IT DOES SOMETHING FOR, one whose model a hook can keep something
+	// from among them ([codexHooksAsk]'s hr).
+	helper := codexStartHelper(req, session, paths)
+	if !codexHelped(req) {
+		helper = "if [ -n \"$hr\" ]; then\n" + helper + "fi\n"
 	}
+	b.WriteString(helper)
 
 	if session.Continues {
 		line(`set --; [ "$k" != yes ] || set -- resume "$sid"`)
@@ -307,12 +313,10 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != "", times.memory))
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
-	if helped {
-		// The guard first, so a helper stopped below is never taken for lost.
-		line(`end "$gpid"; gpid=`)
-		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
-			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
-	}
+	// The guard first, so a helper stopped below is never taken for lost.
+	line(`end "$gpid"; gpid=`)
+	line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
+		q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	// The watcher over before the last read ([watcher]), so no two writers race
 	// on a staging file; the rollout read too, for the count of a run whose
 	// first turn failed and never reached the loop that reads it.
@@ -328,6 +332,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	b.WriteString(codexAskOwnThread(paths))
 	b.WriteString(codexMemoryCounted(paths, times.memory))
+	b.WriteString(codexServersMissing(paths, req.MCPServers))
 	b.WriteString(serversSaid(paths, req.MCPServers))
 	line(`stop`)
 	line(`finish`)
@@ -431,14 +436,16 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 		flags += fmt.Sprintf(" -step-cap %d -cap-marker %s", limit, q(paths.CodexCapFired()))
 	}
 	named, joined := "", ""
+	// THE JOIN SAID, which a new thread waits for where a hook can keep something
+	// from the model ([codexJoinHook]), and what hooks kept ([codexHooksKept]).
+	mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
+	flags += " -joined " + mark + " ${hr:+-hooks-kept " + codexHooksKeptFile + "}"
 	if session.Continues {
 		// THE THREAD NAMED FIRST, AND THE HELPER JOINED BEFORE ITS TURN, or
 		// ended, which the guard judges: Codex can leave a continued thread's
 		// running turn out of its list (internal/notehelper's listed), so a
 		// helper that joined later would hand it no note and count none of its
 		// rounds. The helper bounds its join, so the wait needs no bound.
-		mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
-		flags += " -joined " + mark
 		named = fmt.Sprintf(`[ "$k" != yes ] || { printf '%%s\n' "$sid" > %[1]s && mv -f %[1]s %[2]s; } || { printf 'crewlet: the Codex session this run continues could not be written to %%s, which its note helper reads\n' %[2]s >&2; exit 1; }
 `, next, thread)
 		joined = fmt.Sprintf(`while [ "$k" = yes ] && [ ! -e %s ] && ! gone "$hpid"; do [ -z "$endasked" ] || endbefore; sleep 0.1; done
@@ -475,7 +482,8 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		bridges = append(bridges, b)
 	}
 	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges, "missing": paths.mcpMissing()},
+		"wait_seconds": waitSeconds(codexAskWait), "servers_wait_seconds": waitSeconds(codexServersWait(req.MCPServers)),
+		"bridges": bridges},
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
@@ -510,10 +518,11 @@ func codexSignIn(paths Paths) string {
 // resumes a thread on the ones its last turn recorded, so an entry the operator
 // moved to another model, or the next entry of a chain, would run on the
 // earlier one. A run that cannot is not started, never run on the earlier one.
-func codexResume(paths Paths, thread string) string {
+func codexResume(paths Paths, thread string, servers map[string]sandbox.MCPServer) string {
 	return `if [ "$k" = yes ]; then
-` + askSession(paths) + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
-		"thread": thread}, "Codex would not resume the session on this launch's model") + `fi
+` + askSession(paths) + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(),
+		"wait_seconds": waitSeconds(codexServersWait(servers)),
+		"thread":       thread}, "Codex would not resume the session on this launch's model") + `fi
 `
 }
 
@@ -526,17 +535,68 @@ func codexAsk(adapter string, config map[string]any, why string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
 "$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
-cpid=$!
-while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
-wait "$cpid" || { echo %[3]s >&2; exit 1; }
-`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"))
+%[4]swait "$cpid" || { echo %[3]s >&2; exit 1; }
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"), codexAwaited)
 }
 
-// codexAskWait bounds each answer [codexAsk] waits for: a tool listing, or a
-// thread's load, starts every MCP server, the bridge under its own startup
-// bound ([codexMCPStartupWait]), past which the run would fail anyway, so that
-// and the helper's own thirty-second bound on an answer.
+// codexAskWait bounds each answer [codexAsk] waits for: a tool listing starts
+// the bridge under its own startup bound ([codexMCPStartupWait]), past which the
+// run would fail anyway, so that and the helper's own thirty-second bound on an
+// answer.
 const codexAskWait = codexMCPStartupWait + 30*time.Second
+
+// codexServersWait bounds an answer that starts the run's servers: a thread's
+// load, and the bridge check's listing of others. FOUR LIMITS: Codex holds each
+// of a server's setting up, its handshake, that of a command it starts again and
+// its listing to the whole limit (read, 0.180.0's rmcp_client.rs), and past this
+// wait the run would not start.
+func codexServersWait(servers map[string]sandbox.MCPServer) time.Duration {
+	return max(codexAskWait, limitsWait(servers, 4)+30*time.Second)
+}
+
+// codexServerLog is the server's log filter that writes each MCP server a thread
+// could not start, codexServerFailed how each such line opens its fields: a
+// command's or a relayed address's by its name, and a plain address's by its name
+// in quotes of its own (measured on 0.180.0). codexServerTargets matches the
+// target of every record of Codex's MCP client and its library: the run names a
+// server it went without in its own words ([serversSaid]), so they add nothing
+// and none is said ([codexRetryRecord]).
+const (
+	codexServerLog     = "codex_mcp::rmcp_client=warn,codex_mcp_startup=warn"
+	codexServerFailed  = `"message":"MCP server \(startup failed\|unavailable\)"`
+	codexServerTargets = `codex_mcp[^"]*\|codex_rmcp_client[^"]*\|rmcp[^"]*`
+	// codexServerRequired is in every record on a server the thread needs, whatever
+	// its target: the core's of a session not created is one.
+	codexServerRequired = `required MCP servers failed to initialize\|handshaking with MCP server`
+)
+
+// codexThreadStarts keeps when the run's thread starts (mf) and how many lines
+// the server's log has by then (ml): its servers start from here on.
+func codexThreadStarts(paths Paths) string {
+	return "mf=$(date -u '+%H %M %S'); ml=$(wc -l < " + shellword.Quote(paths.CodexServerLog()) + " | tr -d ' ')\n"
+}
+
+// codexServersMissing is the part of a run's script that keeps the servers the
+// run's thread started without, each with the seconds from the thread's start
+// until Codex gave it up ([Paths.mcpMissing]). FROM THAT START ON
+// ([codexThreadStarts]), since the bridge check may have started them before it,
+// and BEFORE THE FIRST REQUEST alone, which waits for every server: a sub-agent's
+// thread starts them again, and one the run had is not missing.
+func codexServersMissing(paths Paths, servers map[string]sandbox.MCPServer) string {
+	if len(companyServers(servers)) == 0 {
+		return ""
+	}
+	q := shellword.Quote
+	return linesPast("ml", q(paths.CodexServerLog())) + ` 2> /dev/null | sed -e ` + q("/"+codexStepOpens+"/q") + ` | grep -a -e ` + q(codexServerFailed) +
+		` | sed -n -e ` + q(`s/^{"timestamp":"[^"T]*T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)[^"]*".*"server_name":"\(\\"\)*\([^"\]*\).*/\1 \2 \3 \5/p`) +
+		` | awk -v from="$mf" ` + q(codexGivenUpAwk) + ` > ` + q(paths.mcpMissing()) + "\n"
+}
+
+// codexGivenUpAwk is [codexServersMissing]'s sum, over midnight too: each line's
+// name, whole, since one a person's own configuration names may hold a space, and
+// the seconds from the time of day in from to its own.
+const codexGivenUpAwk = `{ split(from, f, " "); d = ($1 - f[1]) * 3600 + ($2 - f[2]) * 60 + $3 - f[3]
+if (d < 0) d += 86400; n = $0; sub(/^[^ ]* [^ ]* [^ ]* /, "", n); printf "%s\t%d\n", n, d }`
 
 // sha256Hex is the SHA-256 of s in hex.
 func sha256Hex(s string) string {
@@ -635,16 +695,16 @@ const codexFrameLog = "tungstenite=error"
 // request's headers or body (its source).
 //
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
-// opens a record; codexRetryRecord matches any above, which never leave the box;
-// codexLostLine one lost, the client's only where it had connected; and
-// codexRefusedLine the core's of one refused, which bills nothing ([codexCoreRetry]).
+// opens a record; codexRetryRecord matches any above and any of a tool server's
+// ([codexServerTargets]), which never leave the box; codexLostLine one lost, the client's only
+// where it had connected; codexRefusedLine the core's of one refused, unbilled ([codexCoreRetry]).
 const (
 	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug," +
-		"codex_core::post_sampling_token_estimate=trace," + codexRequestLog
+		"codex_core::post_sampling_token_estimate=trace," + codexServerLog + "," + codexRequestLog
 	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
 	codexLogUnformed = "the server's log was not in the expected form"
-	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\)"\|` +
-		codexStepOpens
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\|` +
+		codexServerTargets + `\)"\|` + codexServerRequired + `\|` + codexStepOpens
 	codexStepOpens = `"message":"post sampling token estimate"`
 	codexLostLine  = `"message":"\(` + codexResentWords + `\).*` + codexCoreRetry +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
@@ -907,8 +967,8 @@ func (Codex) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
-		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
-		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
+		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexStartTrusted(), p.CodexLogHandedBack(),
+		p.CodexServerLog(), p.CodexGuardConfig(), p.codexAskedConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never

@@ -290,18 +290,18 @@ func (s *Service) opener(elsewhere bool, person iam.Principal) Opener {
 }
 
 // account is what person's own account is changed through: another node, or this
-// node's own writer.
+// one.
 func (s *Service) account(elsewhere bool, person iam.Principal) AccountWriter {
 	if elsewhere {
 		return s.accountElsewhere(person)
 	}
-	return s.behalf(person)
+	return s.ownAccount(person)
 }
 
-// refusedThere answers a change to one's own account that another node refused on
-// its own rows ([authz.Refused]), as this one's routes would have on them, and
-// reports whether err was one. Newer rows are no answer yet: asked again, the
-// change is judged here on rows that hold as much.
+// refusedThere answers a change to one's own account that was refused on the rows it
+// was to be made on ([authz.Refused]), another node's or this one's, as this one's
+// routes would have on them, and reports whether err was one. Newer rows are no
+// answer yet: asked again, the change is judged here on rows that hold as much.
 func (s *Service) refusedThere(w http.ResponseWriter, r *http.Request, event, opID string, err error) bool {
 	var there *authz.Refused
 	if !errors.As(err, &there) {

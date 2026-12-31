@@ -270,7 +270,7 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 		err    error
 		status int
 		code   string
-		names  string // a log line the hint must send the operator to
+		names  string // what the hint must name: a log line, or when the state ends
 	}{
 		{fmt.Errorf("backup: the record at CREWLET_TRACKER_LOG sequence 9: %w: version 2",
 			objstore.ErrRecordUnreadable), http.StatusConflict, "record_unreadable", ""},
@@ -281,6 +281,8 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 		{fmt.Errorf("%w (at version 7)", backup.ErrObjectsMoved), http.StatusServiceUnavailable, "objects_moved", ""},
 		{fmt.Errorf("%w: CREWLET_TRACKER_LOG holds no record 5", backup.ErrLogGap),
 			http.StatusServiceUnavailable, "log_gap", statelog.HoldNotRenewedEvent},
+		{fmt.Errorf("backup: tell whether the usage log lost a record: %w", statelog.ErrRemovedUnstated),
+			http.StatusServiceUnavailable, "log_gap_unknown", "every 15 minutes"},
 	} {
 		t.Run(c.code, func(t *testing.T) {
 			t.Parallel()
@@ -297,7 +299,7 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 				t.Error("the caller was not told what to do about it")
 			}
 			if !strings.Contains(hint, c.names) {
-				t.Errorf("hint %q does not name %s, the line that says why", hint, c.names)
+				t.Errorf("hint %q does not name %q", hint, c.names)
 			}
 			if body["detail"] != nil {
 				t.Errorf("the error's own text reached the caller: %v", body["detail"])

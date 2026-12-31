@@ -167,8 +167,8 @@ func (wholeFile) Join(entries []Entry) string {
 func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
 		ClaudeServers.Name(): ClaudeServers, ClaudeSettings.Name(): ClaudeSettings,
-		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
-		MuseMemoryIndex.Name(): MuseMemoryIndex,
+		CodexConfig.Name(): CodexConfig, HermesMemoryEntries.Name(): HermesMemoryEntries,
+		HermesSkillUsage.Name(): HermesSkillUsage, MuseMemoryIndex.Name(): MuseMemoryIndex,
 		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta}
 }
 

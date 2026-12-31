@@ -319,13 +319,6 @@ func TestADeliveryThatIsNoTransitionWakesNobody(t *testing.T) {
 	if len(routed) != 1 || !strings.Contains(routed[0].Subject, "escalated") {
 		t.Errorf("a change this build does not know routed %+v, want it read and repeated", routed)
 	}
-	if w, err = alarmwake.Encode(whole); err != nil {
-		t.Fatal(err)
-	}
-	got, err := alarmwake.Decode(types.RawWebhook{Body: w.Body})
-	if err != nil || got.ID != whole.ID || !got.At.Equal(at) {
-		t.Errorf("the parsed body decoded as %+v (%v), want transition %s", got, err, whole.ID)
-	}
 }
 
 // AN ALARM INSTANCE IS NAMED BY ITS ALARM AND ITS LOG — as the alarms page

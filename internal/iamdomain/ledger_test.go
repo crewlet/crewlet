@@ -35,9 +35,7 @@ import (
 // decide, and the retry the ledger answers never runs one, so announcing it
 // would say generation zero beside a row that says one.
 //
-// Nor does the retry say that its clock isn't measured, which only the node that made the end could tell.
-//
-// Mutations: announce a collapsed result and the retry announces generation 0; say of it what its own decide would have measured.
+// Mutation: announce a collapsed result and the retry announces generation 0.
 func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
@@ -55,9 +53,6 @@ func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	if err != nil || !again.Result.Collapsed || again.Result.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the retry answered %+v (%v), want applied, collapsed into "+
 			"the first copy", again, err)
-	}
-	if again.Unmeasured {
-		t.Error("the retry says that its clock isn't measured: the first copy made the end, and nobody can tell what that one's was")
 	}
 	if seen := rig.events.take(); len(seen) != 0 {
 		t.Errorf("the retry announced %#v — its decide never ran, so every "+

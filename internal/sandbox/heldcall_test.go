@@ -1,12 +1,14 @@
 package sandbox
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -386,6 +388,52 @@ func TestAHeldCallsArgumentsOpenRedactedUnlessAskedRaw(t *testing.T) {
 	}
 	if shown["path"] != "internal/a.go" || !strings.Contains(shown["command"].(string), redact.Marker) {
 		t.Errorf("the arguments shown are %v, want the secrets as markers and the rest as it was", shown)
+	}
+}
+
+// A HELD COMMAND FOR A SERVER OPENS IN WORDS ONLY FOR WHO MAY ANSWER IT WHILE IT
+// WAITS: any other reader, and every reader once it is answered, is shown the
+// server, the reason and that the rest is not kept there.
+//
+// Mutation: open the arguments without [kept.Arguments], and the command is
+// read by each of them.
+func TestAHeldCommandForAServerOpensInWordsOnlyForWhoMayAnswerIt(t *testing.T) {
+	t.Parallel()
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := NewCallSeal(cipher)
+	held := HeldCall{ID: "0190f3a8-0000-7000-8000-00000000000b", LaunchID: "l1", Server: "crewlet",
+		Tool: "ssh_operate", Raw: "ssh_operate", Digest: "sha256:d1"}
+	sent := map[string]any{"host": "db-1", "command": "mysql -popen-sesame-7", "stdin": "open-sesame-8",
+		"reason": "rotate the login"}
+	if held.Arguments, err = seal.SealArguments("t1", held, sent); err != nil {
+		t.Fatal(err)
+	}
+	waiting := PendingRun{TurnID: "t1", LaunchID: "l1", Status: StatusAwaiting, HeldCall: &held,
+		Question: "May sre run a command on db-1?"}
+	answered := waiting
+	answered.Status, answered.Answer = StatusResumed, &RecordedAnswer{RecordedAt: time.Now().UTC()}
+	withheld := map[string]any{"host": "db-1", "command": kept.Unrecorded, "stdin": kept.Unrecorded,
+		"reason": "rotate the login"}
+	for _, c := range []struct {
+		name      string
+		run       PendingRun
+		mayAnswer bool
+		want      map[string]any
+	}{
+		{"who may answer it, while it waits", waiting, true, sent},
+		{"who may not answer it, while it waits", waiting, false, withheld},
+		{"who may answer it, once answered", answered, true, withheld},
+	} {
+		got, _, err := seal.OpenArgumentsFor(c.run, c.mayAnswer)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s reads %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

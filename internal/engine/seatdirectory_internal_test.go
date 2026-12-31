@@ -53,7 +53,7 @@ func newSeatRig(t *testing.T) *seatRig {
 	rig := &seatRig{t: t, served: &directoryCopy{}}
 	rig.engine = statelessWithDirectory(t, rig.served)
 	rig.dir = &seatDirectory{alone: func(context.Context) (bool, error) { return rig.alone, rig.unknown },
-		rows: PeopleRows{peers: rig.engine.router, shown: &rig.engine.peopleShown,
+		rows: PeopleRows{file: &reopened{}, peers: rig.engine.router, shown: &rig.engine.peopleShown,
 			out: func(context.Context) bool { return rig.out }}}
 	rig.dir.rows.written = func() iamdomain.Through { return rig.dir.rows.own.Through() }
 	rig.at = func() statelog.Position { return rig.dir.rows.ownAt() }

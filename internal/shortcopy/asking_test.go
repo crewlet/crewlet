@@ -1,0 +1,305 @@
+package shortcopy
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+)
+
+// box is member's copy of a mailbox: msgs letters from first to last, all that its log holds up to least, and nothing past most.
+func box(member string, msgs, first, last, least, most uint64) streamCopy {
+	return with(held(member, msgs, first, last), func(c *streamCopy) { c.dropsOnAcks, c.dropsFirst, c.least, c.most = true, true, least, most })
+}
+
+// A COPY LACKS ONLY WHAT IT LACKED BEFORE THE QUESTION, AND A MAILBOX'S ONLY BESIDE ONE THAT HAD APPLIED AS MUCH OF THE LOG. Whatever a seat
+// has read since is gone from the later reading and still in the answer, so whole copies gave up readers by the thousand. One look that
+// shows a real lack is enough, at any rate of mail.
+//
+// Mutation: go by the later reading; leave out the log, or hold it against what this one had applied before its counts; count the letters
+// that came since as lacking; or wait for a second look.
+func TestAReaderGoesOnlyForWhatWasLackingBeforeTheQuestion(t *testing.T) {
+	t.Parallel()
+	bucket := func(member string, msgs, last uint64) streamCopy { return held(member, msgs, 1, last) }
+	for name, c := range map[string]struct {
+		before, own, other streamCopy
+		lacks              uint64
+		undecided          bool
+	}{
+		"six read since the answer":                 {box("a", 10, 1, 100, 0, 500), box("a", 4, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0), 0, true},
+		"six read, and four came first":             {box("a", 10, 1, 100, 0, 500), box("a", 4, 1, 104, 0, 0), box("b", 14, 1, 104, 520, 0), 0, true},
+		"one lacks, and none was read":              {box("a", 9, 1, 100, 0, 500), box("a", 9, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0), 1, false},
+		"a block lacks, five came, four were read":  {box("a", 40, 1, 100, 0, 500), box("a", 41, 1, 105, 0, 0), box("b", 101, 1, 105, 509, 0), 56, false},
+		"one lacks, and one was read in between":    {box("a", 9, 1, 100, 0, 500), box("a", 8, 1, 100, 0, 0), box("b", 9, 1, 100, 501, 0), 0, true},
+		"the other has six still to drop":           {box("a", 10, 1, 100, 0, 500), box("a", 10, 1, 100, 0, 0), box("b", 16, 1, 100, 499, 0), 0, true},
+		"the other says nothing of its log":         {box("a", 10, 1, 100, 0, 500), box("a", 10, 1, 100, 0, 0), box("b", 16, 1, 100, 0, 0), 0, true},
+		"this one's log isn't open":                 {box("a", 10, 1, 100, 0, 0), box("a", 10, 1, 100, 0, 0), box("b", 16, 1, 100, 500, 0), 0, true},
+		"nothing was read before the question":      {streamCopy{}, box("a", 4, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0), 0, true},
+		"its group was made anew since":             {with(box("a", 4, 1, 100, 0, 9), func(c *streamCopy) { c.group = "S-0" }), box("a", 4, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0), 0, true},
+		"a bucket lost one, and one was written":    {bucket("a", 99, 100), bucket("a", 100, 101), bucket("b", 100, 100), 1, false},
+		"a bucket was purged of ten since":          {bucket("a", 100, 100), bucket("a", 91, 101), bucket("b", 100, 100), 0, true},
+		"a bucket that nothing was read of, lacks":  {streamCopy{}, bucket("a", 90, 100), bucket("b", 100, 100), 10, false},
+		"a bucket lost ten, the other is behind it": {bucket("a", 90, 101), bucket("a", 90, 101), bucket("b", 100, 100), 9, false},
+	} {
+		r, p := recordOf("a"), pair{"S", idOf("b")}
+		r.before = copies(c.before, false)
+		hand, again := r.look(copies(c.own, true), copies(c.other, false), noon)
+		d, found := r.differs[p]
+		if found != (c.lacks > 0) || d.missing != c.lacks {
+			t.Errorf("%s: found short %t, by %d, want by %d", name, found, d.missing, c.lacks)
+		}
+		if got := r.giveUp(noon); len(got) > 0 != (c.lacks > 0) {
+			t.Errorf("%s: it gives up the readers of %q", name, got)
+		}
+		if _, undecided := r.undecided[p]; undecided != c.undecided || undecided && (again || len(hand) > 0) {
+			t.Errorf("%s: undecided %t, want %t; it hands over %+v, and asks again at once %t", name, undecided, c.undecided, hand, again)
+		}
+	}
+}
+
+// THE FIRST LETTERS OF A MAILBOX MAY HAVE BEEN DROPPED BY THIS MEMBER ALONE, once they were read, so a copy that begins later lacks them only if
+// the other still holds one a minute later. What it lacks beyond those counts at once, as everything does where no member drops alone.
+//
+// Mutation: count them at once, or never; or go on counting from the first time where the other has dropped its own since.
+func TestTheFirstLettersCountOnceTheyStay(t *testing.T) {
+	t.Parallel()
+	type look struct {
+		after      time.Duration
+		own, other streamCopy
+		lacks      uint64
+	}
+	alone := func(c streamCopy) streamCopy { c.dropsFirst = false; return c }
+	for name, looks := range map[string][]look{
+		"read, and dropped there too": {
+			{0, box("a", 97, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 0},
+			{lookEvery, box("a", 90, 21, 110, 0, 600), box("b", 95, 16, 110, 600, 0), 0},
+			{2*lookEvery - time.Second, box("a", 90, 31, 120, 0, 700), box("b", 95, 26, 120, 700, 0), 0},
+		},
+		"lost": {
+			{0, box("a", 97, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 0},
+			{lookEvery - time.Second, box("a", 107, 4, 110, 0, 600), box("b", 110, 1, 110, 600, 0), 0},
+			{lookEvery, box("a", 107, 4, 110, 0, 600), box("b", 110, 1, 110, 600, 0), 3},
+		},
+		"some of them, and more behind":        {{0, box("a", 90, 4, 100, 0, 500), box("b", 100, 1, 100, 500, 0), 7}},
+		"where only the log drops the letters": {{0, alone(box("a", 97, 4, 100, 0, 500)), alone(box("b", 100, 1, 100, 500, 0)), 3}},
+	} {
+		r := recordOf("a")
+		for _, l := range looks {
+			r.before = copies(l.own, false)
+			r.look(copies(l.own, false), copies(l.other, false), noon.Add(l.after))
+			if d := r.differs[pair{"S", idOf("b")}]; d.missing != l.lacks {
+				t.Errorf("%s: after %s it lacks %d, want %d", name, l.after, d.missing, l.lacks)
+			}
+		}
+	}
+}
+
+// A LOOK THAT DECIDES NOTHING TAKES NOTHING BACK. A lack that is noted neither lapses while the counts tell nothing, nor stands sooner for
+// it. The next look comes at the next tick, so a letter that slow answers hid is found within one of them once they are quick again. A closer
+// look begins for it too, but no more than once a minute: whole copies in use look like this now and then.
+//
+// Mutation: let the time without a decision count as none; count it as found; wait a minute for the next look; or begin a closer one each time.
+func TestALookThatDecidesNothingTakesNothingBack(t *testing.T) {
+	t.Parallel()
+	r, p := recordOf("a"), pair{"S", idOf("b")}
+	at := func(after time.Duration, own, other streamCopy) {
+		r.before = copies(box("a", 9, 1, 100, 0, 500), false)
+		r.look(copies(own, false), copies(other, false), noon.Add(after))
+	}
+	short, whole := box("a", 9, 1, 100, 0, 0), box("b", 10, 1, 100, 500, 0)
+	readSince, slow := box("a", 3, 1, 100, 0, 0), box("b", 6, 1, 100, 520, 0) // Four letters were read before it counted.
+	at(0, short, whole)
+	closer := 0
+	for after := relookEvery; after < 3*lookEvery; after += relookEvery {
+		at(after, readSince, slow)
+		if d, found := r.differs[p]; !found || !d.since.Equal(noon) || d.stands() {
+			t.Fatalf("after %s without a decision the lack is %+v (noted: %t), want it as it was found", after, d, found)
+		}
+		if !r.unsettled(noon.Add(after + relookEvery)) {
+			t.Fatalf("after %s without a decision the next look waits for a minute", after)
+		}
+		if _, begun := r.parted[p]; begun {
+			closer++
+			delete(r.parted, p) // It is over: they were counted behind one entry, and alike.
+		}
+	}
+	if closer != 3 {
+		t.Errorf("%d closer looks began in three minutes, want one a minute", closer)
+	}
+	at(3*lookEvery, short, whole)
+	if d := r.differs[p]; !d.since.Equal(noon) || !d.stands() {
+		t.Errorf("found again it is %+v, want it to stand since it was found first", d)
+	}
+
+	r = recordOf("a")
+	at(0, readSince, slow)
+	if len(r.differs) > 0 || !r.unsettled(noon.Add(relookEvery)) {
+		t.Fatalf("slow answers hide the letter: found %+v, looks again at the next tick %t", r.differs, r.unsettled(noon.Add(relookEvery)))
+	}
+	at(relookEvery, short, whole)
+	if got := r.giveUp(noon.Add(relookEvery)); !slices.Equal(got, []string{"S"}) || len(r.undecided) > 0 {
+		t.Errorf("once they are quick again it gives up the readers of %q, and is undecided about %d", got, len(r.undecided))
+	}
+}
+
+// ONE REGULAR QUESTION AT A TIME IS ON ITS WAY TO A MEMBER, however many leads are won meanwhile: they come to one more, once it has
+// answered. A MEMBER THAT NEVER ANSWERS HOLDS UP NOBODY ELSE, and itself only until its wait is over. One whose server started anew
+// is asked at once, and everybody where somebody isn't known.
+//
+// Mutation: ask whoever is asked already; ask nobody while one doesn't answer; forget what came up meanwhile, or ask as often as it did;
+// take an answer to another question for the one that is waited for; or go on waiting for a server that is gone.
+func TestOneRegularQuestionAtATimeToAMember(t *testing.T) {
+	t.Parallel()
+	r, b, c := recordOf("a"), idOf("b"), idOf("c")
+	r.groups["S"] = ids("a", "b", "c")
+	ask := func(what string, after time.Duration, want ...string) uint64 {
+		t.Helper()
+		whom := r.mayBeAsked(noon.Add(after))
+		if !slices.Equal(whom, want) {
+			t.Fatalf("%s: it asks %q, want %q", what, whom, want)
+		}
+		if len(whom) == 0 {
+			return 0
+		}
+		return r.asksNow(whom, nil, noon.Add(after))
+	}
+	ask("nobody is known yet", 0, everyServer)
+	r.isThere(b, "B1", noon)
+	ask("one isn't known, and all were just asked", time.Millisecond, "B1")
+	r.isThere(c, "C1", noon)
+	r.isThere(r.self, "A1", noon)
+	first := ask("the other one says it is there", 2*time.Millisecond, "C1")
+	for range 5 {
+		ask("both are asked already", 3*time.Millisecond)
+	}
+	if r.isDone(c, first-1) {
+		t.Error("an answer to another question ends the wait")
+	}
+	if !r.isDone(c, first) || r.isDone(c, first) {
+		t.Error("what came up meanwhile isn't one more question")
+	}
+	second := ask("one never answers", 4*time.Millisecond, "C1")
+	if r.isDone(c, second) {
+		t.Error("nothing came up meanwhile, and it is asked again")
+	}
+	if !r.overdue(noon.Add(time.Millisecond+answersIn)) || r.overdue(noon.Add(time.Second)) {
+		t.Error("the one that never answers isn't asked at the tick after its wait, or before")
+	}
+	ask("its wait is over", time.Millisecond+answersIn, "B1", "C1")
+	r.isThere(b, "B2", noon.Add(answersIn))
+	ask("its server started anew", 2*time.Millisecond+answersIn, "B2")
+	r.isThere(b, "B2", noon.Add(3*lookEvery))
+	ask("one wasn't heard of for minutes", 3*lookEvery, everyServer)
+}
+
+// AN ANSWER IS HELD AGAINST WHAT THIS MEMBER HELD BEFORE ITS OWN QUESTION, whatever was asked since, and against no other reading once
+// that is forgotten. The server tells how far it had applied the mailbox's log before it counted, by its question's number too.
+//
+// Mutation: keep one reading for all questions; take the log's word for another question's, or another server's; or read this member's log
+// before its counts.
+func TestALateAnswerIsHeldAgainstItsOwnQuestion(t *testing.T) {
+	t.Parallel()
+	mine := box("a", 10, 1, 100, 400, 500)
+	asks, asked := systemOf(t)
+	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
+	w.record.groups["S"] = ids("a", "b")
+	w.record.isThere(idOf("b"), "B1", time.Now())
+	from := &server.ServerInfo{Name: "b", ID: "B1", Time: time.Now()}
+	says := func(end string, v any) {
+		t.Helper()
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.said(&nats.Msg{Subject: w.answers + end, Data: body})
+	}
+	stands := func(number int, id string, applied uint64) {
+		t.Helper()
+		says(fmt.Sprintf(".%d%sS-1", number, standsSaid), map[string]any{"server": &server.ServerInfo{Name: "b", ID: id},
+			"data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {"S-1": server.RaftzGroup{State: server.Follower.String(), Applied: applied}}}})
+	}
+	counts := func(number int, theirs streamCopy) (lacks uint64, undecided bool) {
+		t.Helper()
+		theirs.leader = idOf("b")
+		info, err := ownCopy{&theirs}.Jsz(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.ID = "B1"
+		s := &info.AccountDetails[0].Streams[0]
+		s.Cluster.Replicas = []*server.PeerInfo{{Name: "a", Peer: string(idOf("a"))}, {Name: "c", Peer: string(idOf("c"))}}
+		says(fmt.Sprintf(".%d%s", number, countsSaid), server.ServerAPIJszResponse{Server: from, Data: info})
+		p := pair{"S", idOf("b")}
+		_, undecided = w.record.undecided[p]
+		lacks = w.record.differs[p].missing
+		delete(w.record.differs, p)
+		delete(w.record.undecided, p)
+		return lacks, undecided
+	}
+	says(".1"+writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: &server.HealthStatus{StatusCode: 200, Status: "ok"}})
+
+	w.ask("B1")
+	if got, want := asked(), []string{"$SYS.REQ.SERVER.B1.RAFTZ S-1", "$SYS.REQ.SERVER.B1.HEALTHZ ", "$SYS.REQ.SERVER.B1.JSZ "}; !slices.Equal(got, want) {
+		t.Fatalf("it asks %q, want %q", got, want)
+	}
+	if got := w.record.question(1).own["S"]; got.most != 500 {
+		t.Fatalf("its own copy goes as far as %d in the log, want 500, which was confirmed after it was counted", got.most)
+	}
+	mine = box("a", 4, 1, 100, 500, 506) // Six were read since.
+	w.ask("B1")
+	if lacks, undecided := counts(1, box("b", 10, 1, 100, 0, 0)); lacks != 0 || !undecided {
+		t.Errorf("an answer that says nothing of the log: it lacks %d, undecided %t", lacks, undecided)
+	}
+	stands(1, "B0", 900)
+	stands(2, "B1", 505)
+	if lacks, undecided := counts(1, box("b", 16, 1, 100, 0, 0)); lacks != 0 || !undecided {
+		t.Errorf("the log's word for another question, and from another server: it lacks %d, undecided %t", lacks, undecided)
+	}
+	stands(1, "B1", 500)
+	if lacks, undecided := counts(1, box("b", 10, 1, 100, 0, 0)); lacks != 0 || !undecided {
+		t.Errorf("a late answer to the first question: it lacks %d, undecided %t, want nothing decided", lacks, undecided)
+	}
+	if lacks, _ := counts(1, box("b", 12, 1, 100, 0, 0)); lacks != 2 {
+		t.Errorf("a late answer that shows a loss from before the first question: it lacks %d, want 2", lacks)
+	}
+	if lacks, undecided := counts(2, box("b", 10, 1, 100, 0, 0)); lacks != 0 || !undecided {
+		t.Errorf("the other had applied less than was in this copy: it lacks %d, undecided %t", lacks, undecided)
+	}
+	for range questionsKept {
+		w.ask("B1")
+	}
+	if lacks, undecided := counts(1, box("b", 12, 1, 100, 0, 0)); lacks != 0 || !undecided {
+		t.Errorf("an answer to a question that is forgotten: it lacks %d, undecided %t", lacks, undecided)
+	}
+}
+
+// A CLOSER LOOK GIVES THE READERS UP TOO, since it finds a single letter where the regular one can't tell. Whole copies that it finds to
+// differ by what was read meanwhile give up none.
+//
+// Mutation: leave it to the regular look; or go by the later reading here.
+func TestACloserLookGivesTheReadersUp(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		before, own, other streamCopy
+		want               []string
+	}{
+		"one lacks":                 {box("a", 9, 1, 100, 0, 500), box("a", 9, 1, 100, 0, 500), box("b", 10, 1, 100, 500, 500), []string{"S"}},
+		"one lacks, and two came":   {box("a", 9, 1, 100, 0, 500), box("a", 11, 1, 102, 0, 502), box("b", 12, 1, 102, 501, 502), []string{"S"}},
+		"two read since":            {box("a", 10, 1, 100, 0, 500), box("a", 8, 1, 100, 0, 502), box("b", 10, 1, 100, 500, 500), nil},
+		"the other has one to drop": {box("a", 9, 1, 100, 0, 500), box("a", 9, 1, 100, 0, 500), box("b", 10, 1, 100, 499, 499), nil},
+	} {
+		w := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}
+		r, b := w.record, idOf("b")
+		r.groups["S"], r.own = ids("a", "b", "c"), copies(c.own, false)
+		r.hears(b, "B1", copies(c.other, false), noon)
+		r.closerAsked[b] = question{at: noon, own: copies(c.before, false)}
+		got := w.answeredCloser(b, copies(c.own, false), copies(c.other, false), noon)
+		if !slices.Equal(got, c.want) || len(r.differs) != len(c.want) {
+			t.Errorf("%s: it gives up the readers of %q, and found %+v; want %q", name, got, r.differs, c.want)
+		}
+	}
+}

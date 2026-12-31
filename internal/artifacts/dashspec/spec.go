@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/jsonform"
 )
@@ -221,7 +222,7 @@ func Parse(raw []byte) (*Spec, error) { return parse(raw, jsonform.Decode) }
 
 func parse(raw []byte, decode jsonform.Reader) (*Spec, error) {
 	s := &Spec{}
-	d := decode(raw, Form, jsonform.Subject{File: EntryPath, Format: "the dashboard format"}, s)
+	d := decode(raw, Form(), jsonform.Subject{File: EntryPath, Format: "the dashboard format"}, s)
 	if len(d.Faults) == 0 {
 		return s, nil
 	}
@@ -234,7 +235,7 @@ func parse(raw []byte, decode jsonform.Reader) (*Spec, error) {
 
 // Form is every key `dashboard.json` may carry and the type of each, derived
 // from [Spec] ([jsonform.Of]): what [Parse] admits and [Reference] lists.
-var Form = jsonform.Of[Spec]()
+var Form = sync.OnceValue(jsonform.Of[Spec])
 
 // Dataset is s's dataset named id.
 func (s *Spec) Dataset(id string) (Dataset, bool) {

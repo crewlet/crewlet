@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
-	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -210,11 +209,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
 	policy := signInPolicyOf(boot, engineCompany(e))
-	signer, err := session.New(session.Options{
-		Material: e.TokenKeys(),
-		Clock:    e.FleetTime(),
-		Limits:   sessionLimits(policy),
-	})
+	signer, err := e.SessionSigner(sessionLimits(policy))
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
 	}
@@ -244,7 +239,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 	guard := auth.New(boot, e.FleetTime()).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
-		Keys:      e.TokenKeys(),
+		Keys:      e.SignInKeys(),
 		SignIn:    policy,
 		// THE READER, with a named session's standing asked of the ENGINE,
 		// which reads the identity log's end first so a lineage this
@@ -273,8 +268,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingPar
 		Elsewhere: func(person iam.Principal) authapi.Opener {
 			return e.SignInElsewhere(writer.For(person).Author())
 		},
-		// AND THEIR OWN ACCOUNT IS CHANGED THROUGH ONE while this node's own copy
-		// is out of service.
+		// THEIR OWN ACCOUNT IS CHANGED WHILE THEY ARE SIGNED IN, and through
+		// another node while this one's own copy is out of service.
+		Account: func(person iam.Principal) authapi.AccountWriter {
+			return e.OwnAccount(writer, person, guard.LineageSettings)
+		},
 		OutOfService: e.PeopleChangedElsewhere,
 		AccountElsewhere: func(person iam.Principal) authapi.AccountWriter {
 			return e.OwnAccountElsewhere(writer, person, guard.LineageSettings)
@@ -451,8 +449,8 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	// nil: an interface holding a nil pointer is not nil, so the surface's
 	// own refusal would never see it and the first name it opened would
 	// panic.
-	sealer := e.PersonSealer()
-	if sealer == nil {
+	sealer, keys := e.PersonSealer(), e.FleetKeyring()
+	if sealer == nil || keys == nil {
 		return nil, errors.New("api: the people directory needs the fleet's keys")
 	}
 	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
@@ -478,6 +476,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		},
 		Elsewhere:    e.PeopleChangedElsewhere,
 		Opener:       sealer,
+		Keys:         keys,
 		ExternalBase: boot.API.ExternalBase(),
 		// THIS NODE'S OWN ADMIN POSTURE, which the report reads to say
 		// whose admin this node clamps away: it is applied at decision

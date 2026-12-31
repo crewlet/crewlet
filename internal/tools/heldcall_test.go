@@ -192,3 +192,41 @@ func TestACallIsHeldNowOnlyWhileAPersonIsOwed(t *testing.T) {
 		t.Error("a tool whose definition changed is not held")
 	}
 }
+
+// madeHolder is a [tools.Holder] of a call it makes at once, through an approval it
+// already had.
+type madeHolder struct{}
+
+func (madeHolder) Hold(context.Context, *turnctx.Turn, tools.HeldCall) (tools.Result, bool) {
+	return tools.Result{Output: "closed"}, false
+}
+
+// A CALL ITS HOLDER MADE AT ONCE IS A CALL LIKE ANY OTHER: it had its approval
+// already, so nobody is asked, and it is told and recorded as what it was, its
+// output kept where the tool's is, never as a call that was refused.
+//
+// Mutation: record it as every call its holder answers is, and it is told failed
+// and forbidden after it ran.
+func TestACallItsHolderMadeAtOnceIsACallLikeAnyOther(t *testing.T) {
+	t.Parallel()
+	for output, opts := range map[string][]tools.Option{"kept": nil, "unkept": {tools.KeepsNoOutput}} {
+		reg := tools.NewRegistry()
+		if err := reg.RegisterWith(tool("close_issue"), tools.Origin("tracker"), tools.Annotations{},
+			append(opts, func(e *tools.Entry) { e.NeedsApproval = true })...); err != nil {
+			t.Fatal(err)
+		}
+		exec := tools.NewSurface("execute", reg.Snapshot(), []string{"close_issue"}).WithHolder(madeHolder{})
+		res, err := exec.Execute(t.Context(), llm.ToolCall{Name: "close_issue", Arguments: map[string]any{"id": "7"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Failed || res.Held || res.Cause != nil || res.Output != "closed" || res.Unkept != (output == "unkept") {
+			t.Errorf("%s: the call was told %+v, want the result it had", output, res)
+		}
+		recorded := exec.Calls()
+		if len(recorded) != 1 || recorded[0].Failed || recorded[0].Args["id"] != "7" ||
+			(recorded[0].Output == "closed") != (output == "kept") {
+			t.Errorf("%s: the call is recorded as %+v, want what it was", output, recorded)
+		}
+	}
+}

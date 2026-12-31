@@ -38,6 +38,8 @@ const (
 	placeSaid = ".place-"
 	// doneSaid and that number end that of the answer to whether the server is done with it ([Watch.checksLate]).
 	doneSaid = ".done-"
+	// standsSaid and a raft group's name end that of what it says of a mailbox's log before the counts of a regular answer.
+	standsSaid = ".stands-"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -90,8 +92,8 @@ type Watch struct {
 	// storeDir is where the member keeps its streams, and beside them the blocks
 	// set aside.
 	storeDir string
-	// wake asks everyone at once, ahead of the next tick, and closer has [Watch.keepsLooking] go on.
-	wake, closer chan struct{}
+	// wake asks everyone at once, ahead of the next tick, closer has [Watch.keepsLooking] go on, and found [Watch.givesFound].
+	wake, closer, found chan struct{}
 
 	mu     sync.Mutex
 	record *record
@@ -124,7 +126,7 @@ type Watch struct {
 // of which it closes: at [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func() ([]stoppedwrites.Stop, error), system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(), closerAnswers: system.NewInbox(),
-		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), record: newRecord(ns.Name())}
+		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), found: make(chan struct{}, 1), record: newRecord(ns.Name())}
 	if self, err := ns.Varz(nil); err == nil {
 		w.record.runs[w.record.self] = runOf(self.ID, self.Metadata, self.Now, time.Now())
 	}
@@ -144,6 +146,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	w.stop = stop
 	w.looking.Go(func() { w.run(running) })
 	w.looking.Go(func() { w.keepsLooking(running) })
+	w.looking.Go(func() { w.givesFound(running) })
 	w.looking.Go(func() { w.tidy(running) })
 	w.mends(ctx, false)
 	return w, nil
@@ -304,7 +307,7 @@ func (w *Watch) due(asked time.Time) bool {
 			return true
 		}
 	}
-	return w.record.unheard("", now) || w.record.unsettled(now) || now.Sub(asked) > lookEvery-relookEvery/2
+	return w.record.overdue(now) || w.record.unheard("", now) || w.record.unsettled(now) || now.Sub(asked) > lookEvery-relookEvery/2
 }
 
 func (w *Watch) askEveryone() {
@@ -314,24 +317,12 @@ func (w *Watch) askEveryone() {
 	}
 }
 
-// askAll asks every member, once this one's own copies were read ([compare], [record.madeUp]).
+// askAll asks the members, once this one's own copies were read ([compare], [record.madeUp]).
 func (w *Watch) askAll() {
-	if before, err := w.ownCopies(); err == nil {
-		w.mu.Lock()
-		w.record.before = before
-		clear(w.record.lagged)
-		w.mu.Unlock()
-	}
-	w.ask(everyServer)
-}
-
-// ask asks whom, one server's id or [everyServer].
-func (w *Watch) ask(whom string) {
-	err := askWrites(w.system, whom, w.answers)
-	if err == nil {
-		err = askCounts(w.system, whom, w.answers+countsSaid)
-	}
-	w.unasked(err)
+	w.mu.Lock()
+	whom := w.record.mayBeAsked(time.Now())
+	w.mu.Unlock()
+	w.ask(whom...)
 }
 
 // unasked says where a question couldn't be put.
@@ -343,16 +334,16 @@ func (w *Watch) unasked(err error) {
 }
 
 // askLogs asks the server start whether it runs each of groups, and then for its counts once more,
-// which are read by that ([record.unsaid]).
-func (w *Watch) askLogs(start string, groups []string) {
+// which are read by that ([record.unsaid]). The answer is one to the question that inbox is for.
+func (w *Watch) askLogs(start, inbox string, groups []string) {
 	var err error
 	for _, group := range groups {
 		if err == nil {
-			err = askLog(w.system, start, w.answers, logSaid, group)
+			err = askLog(w.system, start, inbox, logSaid, group)
 		}
 	}
 	if err == nil {
-		err = askCounts(w.system, start, w.answers+judgedSaid)
+		err = askCounts(w.system, start, inbox+judgedSaid)
 	}
 	w.unasked(err)
 }
@@ -378,7 +369,7 @@ func askServer(system *nats.Conn, subject, whom, inbox string, question any) err
 
 // listens takes what the members answer and announce, each kind in a row of its own: one that waits holds up no other.
 func (w *Watch) listens() error {
-	for subject, handle := range map[string]nats.MsgHandler{w.answers + ".*": w.said, w.closerAnswers + ".*": w.saidCloser, announcements: w.announced,
+	for subject, handle := range map[string]nats.MsgHandler{w.answers + ".>": w.said, w.closerAnswers + ".*": w.saidCloser, announcements: w.announced,
 		server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
 		server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
 		if _, err := w.system.Subscribe(subject, handle); err != nil {
@@ -395,6 +386,8 @@ func (w *Watch) said(m *nats.Msg) {
 		w.writes(m)
 	case strings.Contains(m.Subject, logSaid):
 		w.logged(m)
+	case strings.Contains(m.Subject, standsSaid):
+		w.stood(m)
 	default:
 		w.answered(m)
 	}
@@ -490,6 +483,7 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 	member := idOf(msg.Server.Name)
 	w.mu.Lock()
+	w.record.isThere(member, msg.Server.ID, time.Now())
 	said, heard := w.record.said[member]
 	anew := heard && said.server != msg.Server.ID
 	unheard := w.record.unheard(member, time.Now())
@@ -607,15 +601,26 @@ func (w *Watch) answered(m *nats.Msg) {
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
+	w.record.isThere(member, resp.Server.ID, now)
 	w.record.runs[member] = runOf(resp.Server.ID, resp.Server.Metadata, resp.Server.Time, now)
 	w.record.stores[member] = storeOf(resp.Data)
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
 		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {
 			w.mu.Unlock()
-			w.askLogs(resp.Server.ID, groups)
+			w.askLogs(resp.Server.ID, strings.TrimSuffix(m.Subject, countsSaid), groups)
 			return
 		}
 	}
+	number := w.numberIn(m.Subject)
+	again := w.record.isDone(member, number)
+	defer func() {
+		if again {
+			w.ask(resp.Server.ID)
+		}
+	}()
+	q := w.record.question(number)
+	w.record.before = q.own
+	q.fills(resp.Server.ID, theirs)
 	word := w.record.healths[member]
 	word.mark(theirs)
 	w.record.healths[member] = word
@@ -633,7 +638,8 @@ func (w *Watch) answered(m *nats.Msg) {
 		w.mu.Unlock()
 		return
 	}
-	hand, again := w.record.look(own, theirs, now)
+	hand, open := w.record.look(own, theirs, now)
+	again = again || open
 	w.closely(now)
 	giveUp, leave := w.record.giveUp(now), w.record.leaves(member, own, theirs, unlisted, now)
 	w.mu.Unlock()
@@ -643,9 +649,6 @@ func (w *Watch) answered(m *nats.Msg) {
 	}
 	if len(giveUp)+len(leave) > 0 {
 		w.handOverConsumers(giveUp, leave, resp.Server.Name, unlisted, now)
-	}
-	if again {
-		w.ask(resp.Server.ID)
 	}
 }
 

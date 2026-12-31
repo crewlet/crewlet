@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -461,9 +462,11 @@ func TestOperateMembersNameNobody(t *testing.T) {
 func TestOperateMembersOnANodeWithoutTheDirectoryIsUnavailable(t *testing.T) {
 	t.Parallel()
 	w := newOperateWorld(t, api.Options{})
-	w.people.err = fmt.Errorf("engine: no directory here: %w", store.ErrNoEstate)
-	if got := do(t, w.app, http.MethodGet, "/operate/v1/members", operateCredential); got.status != http.StatusServiceUnavailable {
-		t.Errorf("members on a node without the directory answered %d, want 503: %s", got.status, got.body)
+	for _, why := range []error{store.ErrNoEstate, statelog.ErrStoreUnreadable} {
+		w.people.err = fmt.Errorf("engine: no directory here: %w", why)
+		if got := do(t, w.app, http.MethodGet, "/operate/v1/members", operateCredential); got.status != http.StatusServiceUnavailable {
+			t.Errorf("members on a node without the directory (%v) answered %d, want 503: %s", why, got.status, got.body)
+		}
 	}
 }
 

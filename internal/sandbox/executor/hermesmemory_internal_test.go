@@ -648,7 +648,12 @@ func treeOf(t *testing.T, dir string) map[string]string {
 func launchMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.HarnessMemory,
 	src sandbox.MemorySetup) string {
 	t.Helper()
-	req := sandbox.RunRequest{Memory: mem, MemorySetup: src}
+	return launchBy(t, r, box, sandbox.RunRequest{Memory: mem, MemorySetup: src})
+}
+
+// launchBy is that for a launch by req.
+func launchBy(t *testing.T, r *Runner, box sandbox.Sandbox, req sandbox.RunRequest) string {
+	t.Helper()
 	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
 	if err != nil {
 		t.Fatal(err)

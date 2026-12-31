@@ -486,6 +486,9 @@ func (w *Watch) ownPlaced(groups []string, anew bool) (map[string]streamCopy, er
 func places(copies map[string]streamCopy, from, to map[string]raftLog) {
 	for stream, c := range copies {
 		c.place = between(from[c.group], to[c.group])
+		if from, to := from[c.group], to[c.group]; from.runs() && to.runs() {
+			c.least, c.most = from.Applied, to.Committed
+		}
 		copies[stream] = c
 	}
 }

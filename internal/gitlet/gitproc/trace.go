@@ -245,7 +245,7 @@ func (s *traceSink) classify(format, message string) {
 		s.seen[c] = true
 		s.t.Formats = append(s.t.Formats, c)
 	}
-	if r, ok := formats[c]; ok {
+	if r, ok := formats()[c]; ok {
 		rank := rankOf(r.kind)
 		s.t.Kinds |= kindBit(rank)
 		s.parts[rank] |= r.part

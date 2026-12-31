@@ -37,6 +37,7 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
   turn_ending: "how an agent's earlier turn ended",
   server_output: "a server's output",
   delegated_request: "an agent's delegated request",
+  server_command: "an agent's command for a server",
   delegated_answer: "a delegate's reason",
   atlas: "the Atlas",
   web_page: "a web page",

@@ -2281,9 +2281,8 @@ func (e *Engine) noteRunEnded(ctx context.Context, c *Company, run sandbox.Pendi
 				"recorded on none the entry signs in with now")
 		return false
 	}
-	if !agent.RunEnded(ctx, harness.RunEnd{Answer: ended.Text, Error: ended.Error,
-		Failed: !ended.Success, Event: ended.Event, Limits: ended.Limits, NoLimit: ended.NoLimitExit,
-		At: ended.At}) {
+	if !agent.RunEnded(ctx, harness.RunEnd{Error: ended.Error, Failed: !ended.Success, Event: ended.Event,
+		Limits: ended.Limits, NoLimit: ended.NoLimitExit, At: ended.At}) {
 		return false
 	}
 	log.InfoContext(ctx, "executor_run_spent_its_entry",
@@ -2825,6 +2824,8 @@ func sandboxMCP(
 			// The company's cap on one call, held by the harness here as the
 			// engine's own child of the server holds it.
 			CallTimeout: cmp.Or(mcpTimeout(server.RequestTimeoutSeconds), mcp.DefaultRequestTimeout),
+			// And its cap on the server's start.
+			StartTimeout: cmp.Or(mcpTimeout(server.StartupTimeoutSeconds), mcp.DefaultStartupTimeout),
 		}
 		if server.Kind() == config.TransportHTTP {
 			box.Headers = values.values
@@ -4895,7 +4896,7 @@ func (e *Engine) endingKnown(_ context.Context, run sandbox.PendingRun, ended sa
 	if !isHarness {
 		return false
 	}
-	_, classified := agent.EndedKind(harness.RunEnd{Answer: ended.Text, Error: ended.Error, Failed: !ended.Success,
+	_, classified := agent.EndedKind(harness.RunEnd{Error: ended.Error, Failed: !ended.Success,
 		Event: ended.Event, Limits: ended.Limits, NoLimit: ended.NoLimitExit, At: ended.At})
 	return classified
 }
@@ -4924,7 +4925,7 @@ func (e *Engine) signInReplaced(ctx context.Context, c *Company, in resumeInput)
 	if !isHarness {
 		return nil
 	}
-	kind, classified := agent.EndedKind(harness.RunEnd{Answer: in.Ended.Text, Error: in.Ended.Error,
+	kind, classified := agent.EndedKind(harness.RunEnd{Error: in.Ended.Error,
 		Failed: !in.Ended.Success, Event: in.Ended.Event, At: in.Ended.At})
 	if !classified || kind != llm.KindAuth {
 		return nil

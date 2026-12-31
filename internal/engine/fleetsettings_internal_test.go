@@ -326,8 +326,9 @@ func (w *fleetOfStreams) wants(settings string) {
 
 // holder is a node over the fleet.
 func (w *fleetOfStreams) holder(node string) *fleetSettingsDuty {
-	return &fleetSettingsDuty{claim: func(context.Context) (bool, error) { return w.held, nil }, records: w.records, streams: w,
-		ask: w.members, rests: func(_ context.Context, copies int) (*CopiesRestedOn, []string, error) {
+	return &fleetSettingsDuty{claimedDuty: claimedDuty{every: fleetSettingsLook, claim: func(context.Context) (bool, error) { return w.held, nil }},
+		records: w.records, streams: w, ask: w.members,
+		rests: func(_ context.Context, copies int) (*CopiesRestedOn, []string, error) {
 			who, unsaid := w.needs.over(copies, nil)
 			return who, unsaid, w.needless
 		},

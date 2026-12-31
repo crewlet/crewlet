@@ -3,7 +3,6 @@ package shortcopy
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -47,10 +46,20 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 
 // Raftz has the copy's raft group run for as long as it is written, and says who leads it.
 func (c ownCopy) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
-	if c.streamCopy == nil || opts.GroupFilter != c.group || c.writes == writingStopped {
+	said := groupsSaid(opts.GroupFilter, c.streamCopy != nil && opts.GroupFilter == c.group && c.writes != writingStopped)
+	if log, runs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT][opts.GroupFilter]; runs {
+		log.Applied, log.Committed, log.Term, log.Leader = c.least, c.most, c.term, string(c.ledBy)
+		(*said)[server.DEFAULT_GLOBAL_ACCOUNT][opts.GroupFilter] = log
+	}
+	return said
+}
+
+// groupsSaid is a server's answer about group, which it runs or doesn't.
+func groupsSaid(group string, runs bool) *server.RaftzStatus {
+	if !runs {
 		return &server.RaftzStatus{}
 	}
-	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {c.group: {State: server.Follower.String(), Term: c.term, Leader: string(c.ledBy)}}}
+	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {State: server.Follower.String()}}}
 }
 
 // Only another member's answer is taken, never this one's own. A member whose server switched
@@ -152,18 +161,19 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 	}
 }
 
-// THIS MEMBER'S COPIES ARE READ BEFORE THE OTHERS ARE ASKED, each time everyone is: what one of them
-// answers then is held against a look that is older than its own ([compare], [record.madeUp]). Who lagged
-// behind at the last question doesn't count at the next.
+// THIS MEMBER'S COPIES ARE READ BEFORE A MEMBER IS ASKED, each time one is: what it answers then is held against a look that is older
+// than its own ([compare], [record.madeUp]). Who lagged behind at the last question doesn't count at the next.
+//
+// Mutation: ask first; or keep the reading of the question before.
 func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 	t.Parallel()
 	w := (&groupOfThree{}).watch(t)
 	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
-	questions, err := w.engine.SubscribeSync(fmt.Sprintf("$SYS.REQ.SERVER.%s.*", everyServer)) // Two at each look.
+	questions, err := w.engine.SubscribeSync("$SYS.REQ.SERVER.*.*") // Two at each look.
 	if err != nil {
 		t.Fatal(err)
 	}
-	type look struct{ asked, before, lagged int }
+	type look struct{ asked, kept, lagged int }
 	reads, looks := 0, make(chan look, 3)
 	w.ns = ownCopyNow(func() *streamCopy {
 		reads++
@@ -176,28 +186,21 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		looks <- look{asked, int(w.record.before["S"].msgs), len(w.record.lagged)}
+		looks <- look{asked, int(w.record.question(w.record.numbered).own["S"].msgs), len(w.record.lagged)}
 		w.record.lagged["S"] = true
 		return new(held("a", uint64(reads), 1, uint64(reads)))
 	})
-	ctx, stop := context.WithCancel(t.Context())
-	ran := make(chan struct{})
-	go func() { defer close(ran); w.run(ctx) }()
 	for n := range 3 {
+		w.ask("B1")
 		if got := <-looks; got != (look{2 * n, n, 0}) {
 			t.Errorf("read %d of this member's copies comes after %d questions and finds read %d kept and %d streams that lagged, want %d, %d and none",
-				n+1, got.asked, got.before, got.lagged, 2*n, n)
-		}
-		if n < 2 {
-			w.askEveryone()
+				n+1, got.asked, got.kept, got.lagged, 2*n, n)
 		}
 	}
-	stop()
-	<-ran
 }
 
-// WHILE A COPY IS IN QUESTION ITS MEMBER IS ASKED AT EACH TICK, FOR THAT ALONE: a regular look gives the leads of consumers
-// away by copies of its own that seem short for a moment, and comes no sooner for another's.
+// WHILE A COPY IS IN QUESTION ITS MEMBER IS ASKED AT EACH TICK, FOR THAT ALONE: the regular look, which asks for
+// every stream's settings too, comes no sooner for another's.
 //
 // Mutation: have the regular look come at that tick, or none at all; ask everyone, or for the streams' settings too.
 func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
@@ -219,20 +222,20 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	defer func() { stop(); <-ran }()
-	for n, end := range []string{writesSaid, countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, doneSaidTo(1)} { // The first two are the regular look, and nobody answers.
+	for n, end := range []string{".1" + standsSaid + mine.group, ".1" + writesSaid, ".1" + countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, doneSaidTo(1)} { // The first three are the regular look, and nobody answers.
 		asked, err := questions.NextMsg(4 * relookEvery)
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)
 		}
-		whom, settings := everyServer, n == 1 || n == 3 // The other time for who reads the streams, which is told with them.
-		if n > 1 {
+		whom, settings := everyServer, n == 2 || n == 4 // The other time for who reads the streams, which is told with them.
+		if n > 2 {
 			whom = "C1"
 		}
 		var of server.JSzOptions
 		if err := json.Unmarshal(asked.Data, &of); err != nil {
 			t.Fatal(err)
 		}
-		if n > 1 {
+		if n > 2 {
 			end = w.closerAnswers + end
 		} else {
 			end = w.answers + end

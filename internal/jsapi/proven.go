@@ -12,8 +12,6 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-
-	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // Proof is where a stream ended at a moment not long ago, which an answer of [Leader.Proven] is
@@ -221,11 +219,7 @@ var ErrHeaders = errors.New("jsapi: the message's headers do not decode")
 //
 // ONE BOUND FOR ALL IT ASKS: the read's own.
 func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Delivery, error) {
-	bound := l.timeout
-	if _, set := ctx.Deadline(); set || bound <= 0 {
-		bound = jsprovision.LookupBudget
-	}
-	ctx, cancel := context.WithTimeout(ctx, bound+l.arrival())
+	ctx, cancel := context.WithTimeout(ctx, l.asked(ctx)+l.arrival())
 	defer cancel()
 	var before error // why the try before gave no answer
 	for anew, unread := r.Anew, false; ; anew = true {

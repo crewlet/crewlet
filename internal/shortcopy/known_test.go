@@ -210,7 +210,8 @@ func TestAKnownMailboxIsActedOnOnlyOnceItsDifferenceStands(t *testing.T) {
 			if c.wholeAt > 0 && at == c.wholeAt {
 				mine = whole
 			}
-			hand, _ := r.look(copies(mine, true), copies(full, false), noon.Add(at))
+			r.before = copies(mine, true)
+			hand, _ := r.look(r.before, copies(full, false), noon.Add(at))
 			if got := r.short(noon); len(got) != 1 || !got[0].Since.Equal(noon.Add(-time.Hour)) {
 				t.Fatalf("%s: after %s %+v is reported, want S since an hour ago", name, at, got)
 			}
@@ -268,7 +269,8 @@ func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 			mine streamCopy
 			want int
 		}{{0, atWork(whole), 1}, {time.Second, short, 1}, {2 * time.Second, whole, 1}, {lookEvery, whole, 1}, {lookEvery + 2*time.Second, whole, 0}} {
-			r.look(copies(look.mine, false), copies(full, true), noon.Add(look.at))
+			r.before = copies(look.mine, false)
+			r.look(r.before, copies(full, true), noon.Add(look.at))
 			got := r.short(noon)
 			if len(got) != look.want || look.want > 0 && !got[0].Since.Equal(noon.Add(-time.Hour)) {
 				t.Errorf("%s, %s in: %+v, want %d since an hour ago", name, look.at, got, look.want)

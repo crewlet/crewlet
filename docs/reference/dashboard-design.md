@@ -3059,11 +3059,11 @@ holds. A phase card's footer prints it the same way, saying which on its title.
 
 **A chip must not repeat the sentence beside it.** The trigger's summary is
 built by the vendor's own summariser and already opens with who wrote it
-("Message from Ana: …", the sender by the name the company knows them by where
-the notification service resolved one, else the id it arrived with), so a sender
-chip was the same fact twice, and two chips plus a link after one line of prose
-is a hedge, not a header. Only the integration stays: the one thing the sentence
-does not reliably carry.
+("Message from Ana: …", by the name the company knows them by, and somebody it
+doesn't know [by their account](../concepts/event-system.md#a-modules-event-wakes-agents)
+or their email address), so a sender chip was the same fact twice, and two chips
+plus a link after one line of prose is a hedge, not a header. Only the
+integration stays: the one thing the sentence does not reliably carry.
 
 ### A link is a colour, and its hover is a step within the text rungs
 
@@ -4823,7 +4823,7 @@ The header's one action is exactly one of four, decided by `actionFor` from the 
 | **Replace key** | a `credential_expiring` or `credential_rejected` finding on a configured surface about a key that was pasted | opens the same form, headed *Replace the {tool} key*, with the engine's reason first |
 | *(none)* | anything else, including a tool this build answers no form for | the page is the tool's management, or links its docs |
 
-It sits beside **Settings** and **Disconnect** on a connected tool. **Disconnect goes while a disconnect runs**, and comes back once something holds it: as *Disconnect anyway* where the app does, as *Disconnect again* where the company's settings do. **Disconnect's question says what stays**: what agents wrote, and the key that was entered, which stays under [Secrets](../concepts/secret-store.md) until a person removes it there. **What becomes of the agents' accounts is the module's to say** where its program made them: the engine plans every agent turned off, as the review of an access change does, and the question has those steps, once for all the agents they are the same for. *Also remove the accounts Crewlet created* is offered wherever one of them is there. **Disconnect waits until that is known**, a line saying what is being looked at, since whoever pressed before was never asked and nothing in Crewlet removes the accounts later; where it can't be read, or takes longer than ten seconds, the removal is offered all the same and the question says in general what becomes of them. **A disconnect that failed asks another question in its place**, whether it was the app that held it or the request that was refused: *Disconnect Acme anyway*. Nothing is taken away at the app any more, so it says only what stays there and what a person does with it: each account Crewlet made, by its agent and by what the app calls it, to be deleted there; what was entered or given to an agent to sign in with, to be revoked there; Crewlet's address, where the app sends events. Its one yes is **Disconnect anyway**; **Try again**, quiet beside it, asks the first way once more, with the accounts to go where that was chosen. Where forcing would be refused too (the company's settings, a job to move first), the first question stays. After the yes the dialog names each such key as a link to it, in the order that works: wait until the app no longer shows *Disconnecting*, revoke the key at the app, remove it. An app that is the company's chat, work tracker or knowledge base has no question, since the engine refuses to disconnect it: the dialog says which job to move first and leads to the setting. **The settings form opens in the pane** in place of the tabs, directory still beside it; connecting, finishing setup and replacing a key never leave the page. A tool not yet connected shows, in place of the tabs, what connecting gives the agents, how each gets in, and what to have ready.
+It sits beside **Settings** and **Disconnect** on a connected tool. **Disconnect goes while a disconnect runs**, and comes back once something holds it: as *Disconnect anyway* where the app does, as *Disconnect again* where the company's settings do. **Disconnect's question says what stays**: what agents wrote, and the key that was entered, which stays under [Secrets](../concepts/secret-store.md) until a person removes it there. **What becomes of the agents' accounts is the module's to say** where its program made them: the engine plans every agent turned off, as the review of an access change does, and the question has those steps, once for all the agents they are the same for. *Also remove the accounts Crewlet created* is offered wherever one of them is there. **Disconnect waits until that is known**, a line saying what is being looked at, since whoever pressed before was never asked and nothing in Crewlet removes the accounts later; where it can't be read, or takes longer than ten seconds, the removal is offered all the same and the question says in general what becomes of them. **A disconnect that failed asks another question in its place**, whether it was the app that held it or the request that was refused: *Disconnect Acme anyway*. Nothing is taken away at the app any more, so it says only what stays there and what a person does with it: each account Crewlet made, by its agent and by what the app calls it, to be deleted there, or, where [another app uses it too](api-endpoints.md#each-agents-access-to-an-integration), to be kept and only taken out of this one; what was entered or given to an agent to sign in with, to be revoked there; Crewlet's address, where the app sends events. Its one yes is **Disconnect anyway**; **Try again**, quiet beside it, asks the first way once more, with the accounts to go where that was chosen. Where forcing would be refused too (the company's settings, a job to move first), the first question stays. After the yes the dialog names each such key as a link to it, in the order that works: wait until the app no longer shows *Disconnecting*, revoke the key at the app, remove it. An app that is the company's chat, work tracker or knowledge base has no question, since the engine refuses to disconnect it: the dialog says which job to move first and leads to the setting. **The settings form opens in the pane** in place of the tabs, directory still beside it; connecting, finishing setup and replacing a key never leave the page. A tool not yet connected shows, in place of the tabs, what connecting gives the agents, how each gets in, and what to have ready.
 
 **While it is being disconnected, no agent's access there can be changed**: the Agents tab says "Crewlet is disconnecting Jira." and holds each switch, choice and agent's form with that reason, a row that was on reads **Turning off**, and a draft can be discarded but not reviewed. An account of an agent that is off can still be removed. An open tab holds from the moment the disconnect is asked for, and until the integration's own status says it is over.
 
@@ -4976,11 +4976,14 @@ the row, in that path's own word, never one a request chose. Drawn as: `api`
 the node's engine stopped. The credential's peek says what the word means. These
 five are all the listing can carry; any other is said as one this build does
 not know, never guessed.
-Three tiles count the credentials, the names **read by nothing** (no field in
+Two tiles count the credentials and the names **read by nothing** (no field in
 the active configuration points at them: a forgotten `${VAR}` or an unneeded
 credential; every name, on a node with no company configured yet; not known,
 never 0, when the reference check did not answer; and Settings' Secrets widget
-on Home counts them alike) and the distinct key ids. The peek says each
+on Home counts them alike). The third says how old the **encryption key** is and
+when it renews itself, with **Renew**, whose dialog says what a new key doesn't
+do (it shuts nobody out) and links what does. A new key that waits for a node
+leads the page, naming each such node and what it needs. The peek says each
 property once: its header carries the name,
 **Where it came from** carries Source, Key id, Set by and Updated.
 **It never asks for a value**: no reveal, and a rotation asks for the new
@@ -5206,7 +5209,8 @@ directory (occupied, or one its host cannot create or write) is said on the fiel
   on a log the backup replays (`409 record_unreadable`), a record signed under a
   key the node does not hold (`409 record_unverified`), a copy keyed to a
   recreated log (`409
-  log_recreated`) or a log missing records the copy needs (`503 log_gap`).
+  log_recreated`), a log missing records the copy needs (`503 log_gap`) or a usage
+  log of which nobody can tell (`503 log_gap_unknown`).
 
 The request waits up to 12 hours, the CLI's own wait; closing the dialog does
 not stop the copy, and the outcome arrives as a notice either way. Figures:

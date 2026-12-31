@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -88,13 +87,13 @@ func (c *secretsClient) List(ctx context.Context) ([]secrets.Record, error) {
 	return held.Rows, err
 }
 
-// Inventory reads GET /secrets once: every stored name, the key in use, and the
-// counts of what else a rekey moves (the engine's own keys, the identity
-// estate's values and the access log's commands, per key, none of them named),
-// which the node answers from one pass of the bucket.
+// Inventory reads GET /secrets once: every stored name, how the fleet's keys
+// stand, and the counts of what else they seal (the engine's own keys, the
+// identity estate's values and the access log's commands, per key, none of them
+// named), which the node answers from one pass of the bucket.
 func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 	var body struct {
-		Active     string                    `json:"active_key_id"`
+		Renewal    secretsapi.Renewal        `json:"renewal"`
 		EngineKeys secrets.EngineKeys        `json:"engine_keys"`
 		Identity   *iamdomain.SealedCount    `json:"identity_values"`
 		Access     *accessdomain.SealedCount `json:"access_values"`
@@ -125,7 +124,7 @@ func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 			OperatorID: row.OperatorID, Source: row.Source, WriteOnly: row.WriteOnly,
 		})
 	}
-	return heldSecrets{Rows: out, Active: body.Active,
+	return heldSecrets{Rows: out, Active: body.Renewal.KeyID, Renewal: &body.Renewal,
 		Held: engineHeld{Keys: body.EngineKeys, Identity: body.Identity, Access: body.Access}}, nil
 }
 
@@ -270,32 +269,14 @@ func (c *secretsClient) Unset(ctx context.Context, name string) (removedSecret, 
 	return removedSecret{Removed: body.Removed, ReadBy: body.ReadBy, Reload: body.Reload}, nil
 }
 
-// Rekey has the node re-seal every row that is under another key than the
-// fleet's in use.
-//
-// READ TO THE LISTING'S BOUND ([maxListingBytes]), not one row's: the answer
-// names every row the rekey moved, so it grows with the company as the listing
-// does. Held to the bound every one-value answer shared (68 KiB), a rotation
-// the node had finished was reported as a failure once its names passed it — a
-// few thousand of them.
-func (c *secretsClient) Rekey(ctx context.Context) (rotation, error) {
-	var body struct {
-		Under      string                       `json:"key_id"`
-		Moved      []string                     `json:"moved"`
-		EngineKeys int                          `json:"engine_keys_moved"`
-		Identity   *secretsapi.IdentityResealed `json:"identity"`
-		Access     *secretsapi.AccessResealed   `json:"access"`
-	}
-	err := c.callWithin(ctx, http.MethodPost,
-		"/secrets/rekey", "", nil, &body, maxListingBytes,
-		"a rekey this long names more secrets than this build reads at once")
-	if err != nil {
-		return rotation{}, err
-	}
-	return rotation{
-		Rekeyed:  fleetsecrets.Rekeyed{Under: body.Under, Moved: body.Moved, EngineKeys: body.EngineKeys},
-		Identity: body.Identity, Access: body.Access,
-	}, nil
+// Rekey has the node bring another key into use for the fleet, and answers how
+// that stands. READ TO THE LISTING'S BOUND ([maxListingBytes]), since it names
+// every node that the new key waits for.
+func (c *secretsClient) Rekey(ctx context.Context) (secretsapi.Renewal, error) {
+	var is secretsapi.Renewal
+	err := c.callWithin(ctx, http.MethodPost, "/secrets/rekey", "", nil, &is, maxListingBytes,
+		"an answer this long names more nodes than this build reads at once")
+	return is, err
 }
 
 // call performs one request whose body, where it has one, is a credential, and
@@ -398,8 +379,8 @@ func (c *secretsClient) callWith(ctx context.Context, method, path, contentType 
 // to its own ([secretsapi.RevealAnswerBytes]).
 const maxRowAnswerBytes = 64 << 10
 
-// maxListingBytes bounds an answer naming every row: GET /secrets, and the
-// names POST /secrets/rekey moved.
+// maxListingBytes bounds an answer naming every row, or every node: GET
+// /secrets, and whom POST /secrets/rekey waits for.
 //
 // NOT a credential's bound, which the listing used to share: a row is
 // some 224 bytes and a name, so a fleet of about 300 stored values passed it,

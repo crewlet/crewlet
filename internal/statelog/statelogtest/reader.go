@@ -32,7 +32,7 @@ func LocalReaderBehind(domain statelog.Domain, db DB, at statelog.Position,
 	return statelog.NewReader(statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   domain.Stream(),
-		DB:     db,
+		DB:     oneFile{db},
 		Waiter: localWaiter{at: at},
 		Health: func() (statelog.Health, error) {
 			behind, first, floor := lag, uint64(1), uint64(0)
@@ -50,11 +50,15 @@ func LocalReaderBehind(domain statelog.Domain, db DB, at statelog.Position,
 	})
 }
 
-// DB is the read seam [statelog.Reader] takes, restated here so a caller need
-// not spell the anonymous interface out.
+// DB is a store a reader's rows are read from, which nothing replaces under it.
 type DB interface {
 	Read(context.Context, func(*sql.Tx) error) error
 }
+
+// oneFile is a [DB] as [statelog.Reader] takes it.
+type oneFile struct{ DB }
+
+func (oneFile) Opening() uint64 { return 0 }
 
 // localWaiter is already at the position and never blocks.
 type localWaiter struct{ at statelog.Position }
@@ -77,7 +81,7 @@ func LocalReaderOver(domain statelog.Domain, db DB, waiter statelog.Waiter) (*st
 	return statelog.NewReader(statelog.ReaderDeps{
 		Domain: domain,
 		Spec:   domain.Stream(),
-		DB:     db,
+		DB:     oneFile{db},
 		Waiter: waiter,
 		Health: func() (statelog.Health, error) {
 			at := waiter.Reached()

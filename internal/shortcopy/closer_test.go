@@ -773,7 +773,7 @@ func TestARegularAnswerHoldsUpNoCloserOne(t *testing.T) {
 
 // SUCH A LOOK GOES ON BY ITSELF where nobody asks: the member puts the question again until it is over, to the one member
 // that it is for, and only once the last one is answered. It takes the answers for that alone: they are no answers to
-// whoever asks just then, and move no lead and no alarm.
+// whoever asks just then, and move no stream's lead and no alarm.
 //
 // Mutation: put it once, to everyone, or before the last one is answered; go by an answer alone for what it doesn't tell,
 // the stream's settings and whether the copy is written; count what its next start answers; or judge by them as by the
@@ -824,15 +824,15 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 		place()
 	}
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
-	w.record.before = copies(mine, false)
+	w.record.asksNow([]string{"C1"}, copies(mine, false), time.Now())
 	found := func() (l closeLook, heard time.Time) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		return w.record.closer[of], w.record.said[idOf("c")].at
 	}
 
-	hears(writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: &server.HealthStatus{StatusCode: 200, Status: "ok"}})
-	answers(countsSaid)
+	hears(".1"+writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: &server.HealthStatus{StatusCode: 200, Status: "ok"}})
+	answers(".1" + countsSaid)
 	first, heard := found()
 	if first.level != 1 {
 		t.Fatalf("the regular answer of a mailbox that came back from a crash began %+v, want a look with one whole", first)

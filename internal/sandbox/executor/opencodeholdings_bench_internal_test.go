@@ -69,7 +69,7 @@ func BenchmarkAnOpenCodeReadingAtItsBounds(b *testing.B) {
 				}
 				if bc.person {
 					wg.Go(func() {
-						if _, err := ReadTranscriptAs(b.Context(), ReadByPerson, TranscriptFilter{}, OpenCodeName,
+						if _, err := ReadTranscriptAs(b.Context(), ReadByPerson, TranscriptFilter{}, "", OpenCodeName,
 							openCodeArchiveFormat, open, 0); err != nil {
 							b.Errorf("the person's read: %v", err)
 						}

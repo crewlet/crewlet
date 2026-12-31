@@ -371,7 +371,7 @@ func TestACopyThatMayBeCutIsOnlyMetByTheCloserLooks(t *testing.T) {
 	for ; at < 2*closeFor; at += closeEvery {
 		asks(atWork(mail("a", 990)), atWork(mail("c", 985)), at)
 	}
-	if r.told(c) != copyWhole || r.finds("S", c.member) {
+	if r.told(c) != copyWhole || r.isShort("S", c.member) {
 		t.Fatalf("under mail c's copy counts as %q, or is found short; want it as it was", r.told(c))
 	}
 	at += lookEvery

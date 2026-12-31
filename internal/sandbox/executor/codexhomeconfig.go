@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/BurntSushi/toml"
-
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // CodexHomeConfig is the home's own `config.toml`, held in the run's work
@@ -51,7 +49,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 
 // codexConfigOver is the configuration a run installs: the home's own with
 // the run's over it ([codexConfigTOML]), as a person's session loads the home's
-// MCP servers, profiles and hook trust. The run's servers replace any of the
+// MCP servers, hooks and other settings. The run's servers replace any of the
 // home's by the same name; the run's standing instructions follow the home's
 // own, both kept; its shell policy goes into the home's, with handed set
 // ([codexShellPolicyOver]); and what Crewlet only prefers fills in below what
@@ -59,11 +57,11 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 // written, with those two after it.
 func codexConfigOver(home, run string, layers codexLayers, handed map[string]string) (string, error) {
 	base, own := map[string]any{}, map[string]any{}
-	if _, err := toml.Decode(home, &base); err != nil {
+	if err := tomltext.Decode(home, &base); err != nil {
 		return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml does not read as TOML%s, so the "+
-			"run's configuration cannot be added to it; Codex itself would refuse it", harnessprofile.TOMLFault(err))
+			"run's configuration cannot be added to it; fix or remove that file", tomltext.Fault(err))
 	}
-	if _, err := toml.Decode(run, &own); err != nil {
+	if err := tomltext.Decode(run, &own); err != nil {
 		return "", fmt.Errorf("executor: reading back the run's Codex configuration: %w", err)
 	}
 	policy, ok := base[codexShellPolicyKey].(map[string]any)
@@ -95,7 +93,7 @@ func codexConfigOver(home, run string, layers codexLayers, handed map[string]str
 				servers[name] = s
 			}
 			base[key] = servers
-		case "developer_instructions":
+		case codexInstructionsKey:
 			mine, ok := base[key].(string)
 			if !ok && base[key] != nil {
 				return "", codexHomeHolds(key, base[key], "text", "the run's instructions")
@@ -170,11 +168,11 @@ func codexDefault(base map[string]any, key string, value any, below map[string]a
 }
 
 func codexEncoded(config map[string]any) (string, error) {
-	var b strings.Builder
-	if err := toml.NewEncoder(&b).Encode(config); err != nil {
+	text, err := tomltext.Encode(config)
+	if err != nil {
 		return "", fmt.Errorf("executor: rendering the run's Codex configuration over the home's: %w", err)
 	}
-	return b.String(), nil
+	return string(text), nil
 }
 
 var _ homeKeeper = Codex{}

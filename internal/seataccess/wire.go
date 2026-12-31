@@ -57,6 +57,18 @@ type LaneAnswer struct {
 	// ([IdentityOf]); nil on a lane where each seat holds an account of its
 	// own and nothing is shared.
 	Identity *IdentityAnswer `json:"identity,omitempty"`
+
+	// AlsoAt is where else the seat has this same account ([AlsoAt]), so that nobody
+	// deletes it for this integration alone; empty where it has it here only.
+	AlsoAt []OtherUse `json:"also_at,omitempty"`
+}
+
+// OtherUse is another integration that a seat's account is also for: known to be, or, where
+// Unread, possibly, since what the seat has there could not be read.
+type OtherUse struct {
+	Kind   integration.Kind `json:"kind"`
+	Name   string           `json:"name"`
+	Unread bool             `json:"unread"`
 }
 
 // Box is a seat's executor box as one lane needs it.

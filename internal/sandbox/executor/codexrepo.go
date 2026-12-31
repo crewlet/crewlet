@@ -1,11 +1,7 @@
 package executor
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -59,12 +55,11 @@ func codexStartDocs(name string, names []string, limit int) []byte {
 }
 
 // writeCodexStart readies the run's file in its start directory: the
-// directory asked ([startRules.look]), but where the seat's own instructions
-// come there (given, [codexStartInstructions]); a name taken for the file
-// ([leased.claim]) and what Codex is started with written ([codexStartDocs]).
-// It returns what the standing instructions say in the file's place, "" where
-// the script writes it.
-func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded, given bool) (string, error) {
+// directory asked ([startRules.look]), the seat's own instructions there by
+// now ([memoryStore.Composes]); a name taken for the file ([leased.claim]) and
+// what Codex is started with written ([codexStartDocs]). It returns what the
+// standing instructions say in the file's place, "" where the script writes it.
+func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded) (string, error) {
 	h := Codex{}.checkoutHome(paths)
 	name, err := startRulesName()
 	if err != nil {
@@ -73,7 +68,7 @@ func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guar
 	if err = h.start.lease.lookOver(ctx, box); err != nil {
 		return "", err
 	}
-	taken, err := h.start.look(ctx, box, guarded.docNames, guarded.docNamesUnread || given)
+	taken, err := h.start.look(ctx, box, guarded.docNames, guarded.docNamesUnread)
 	if err != nil {
 		return "", err
 	}
@@ -104,7 +99,7 @@ const codexNestedTimeout = 10
 // as Codex spills any hook's: set past its 2,500 default to the default
 // [codexProjectDocMaxBytes], in tokens, which one checkout's instructions under
 // the default limit never pass. A limit the configuration raises, or several
-// checkouts cloned at once, can pass it; the trust hash holds this value.
+// checkouts cloned at once, can pass it.
 const codexNestedContextLimit = codexProjectDocMaxBytes
 
 // codexNestedHookKey is the trust key Codex 0.171.0 gives the first
@@ -120,33 +115,9 @@ func codexNestedCommand(paths Paths) string {
 	return q(paths.CodexNoteHelper()) + " -adapter codex-nested -config " + q(paths.CodexRepo()+"/nested.json")
 }
 
-// codexHookHash is the trust hash Codex 0.171.0 computes for a PostToolUse
-// hook matching every tool with command (codex-rs/hooks discovery.rs
-// hook_hash): "sha256:" and the SHA-256 of the hook's identity as JSON, every
-// object's keys sorted, no space, no HTML escaping. A hook runs only under
-// its hash ([codexNestedHookFlags]).
-func codexHookHash(command string, timeout, contextLimit int) string {
-	handler := map[string]any{"type": "command", "command": command, "timeout": timeout, "async": false}
-	if contextLimit != 2500 {
-		handler["additionalContextLimit"] = contextLimit
-	}
-	identity := map[string]any{"event_name": "post_tool_use", "matcher": ".*", "hooks": []any{handler}}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(identity) // maps encode with sorted keys and cannot fail here
-	sum := sha256.Sum256(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-// codexNestedHookFlags is the app-server's `-c` overrides that declare the
-// nested hook and trust it by its hash, as session flags, the one layer the
-// run alone writes, so no other layer's trust changes for it.
-func codexNestedHookFlags(paths Paths) (hook, state string) {
-	command := codexNestedCommand(paths)
-	hook = fmt.Sprintf(`hooks.PostToolUse=[{matcher=".*",hooks=[{type="command",command=%s,timeout=%d,additionalContextLimit=%d}]}]`,
-		tomlString(command), codexNestedTimeout, codexNestedContextLimit)
-	state = fmt.Sprintf(`hooks.state={%s={trusted_hash=%s}}`, tomlString(codexNestedHookKey),
-		tomlString(codexHookHash(command, codexNestedTimeout, codexNestedContextLimit)))
-	return hook, state
+// codexNestedHook is the app-server's `-c` override that declares the nested hook, as a session
+// flag, the one layer the run alone writes. [codexHooksAsk] has it trusted.
+func codexNestedHook(paths Paths) string {
+	return fmt.Sprintf(`hooks.PostToolUse=[{matcher=".*",hooks=[{type="command",command=%s,timeout=%d,additionalContextLimit=%d}]}]`,
+		tomlString(codexNestedCommand(paths)), codexNestedTimeout, codexNestedContextLimit)
 }

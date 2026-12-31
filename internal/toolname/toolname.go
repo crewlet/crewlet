@@ -201,6 +201,16 @@ const ReviewDelegated = "review_delegated"
 // prefix and names it.
 const AskToOperate = "ask_to_operate"
 
+// The two tools that run a command on one of an agent's servers. The authority
+// table names a row for each, and they are here because internal/kept, below
+// everything that records a call, says what a record keeps of one.
+const (
+	// SSHRead runs a read command its server's allowlist names.
+	SSHRead = "ssh_read"
+	// SSHOperate asks to run any command, which a person approves.
+	SSHOperate = "ssh_operate"
+)
+
 // AskToMerge asks for approval to merge one change at exactly the head it
 // names; the company document's delegated-decisions kinds name it.
 const AskToMerge = "ask_to_merge"

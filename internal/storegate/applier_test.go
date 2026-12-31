@@ -756,10 +756,11 @@ func allowanceFor(file string, allowed []allowance) (allowance, bool) {
 // The test holds this list against the handle's own method set, so a method
 // added there is a decision made here.
 var readOnlyOfHandle = map[string]bool{
-	"Reader": true,
-	"Read":   true,
-	"IsZero": true,
-	"Caps":   true,
+	"Reader":  true,
+	"Read":    true,
+	"IsZero":  true,
+	"Caps":    true,
+	"Opening": true, // how often the node has opened the file
 }
 
 // replicatedWriteAt reports whether one node, whose parent in the tree is

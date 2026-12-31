@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -22,14 +23,15 @@ import (
 // WHAT THIS NODE SEALS AND SIGNS WITH is built here, once, as it starts, and reads the keys at every use ([keyring.Source]): one
 // that is renewed reaches all of it while the node runs. Whatever is added goes by the same keys, never by a copy of them.
 
-// fleetKeys is the keys that the whole fleet seals and signs under, as this node goes by them ([fleetkeys.Keys]): the same ones, in
-// the three shapes that they are read in.
+// fleetKeys is the keys that the whole fleet seals and signs under, as this node goes by them ([fleetkeys.Keys]).
 type fleetKeys interface {
 	// Sealing is what is encrypted: the company's secrets, its documents, what people type.
 	Sealing() keyring.Source[secrets.Keyring]
 	// Signing is what the logs' records are signed under, and what nodes ask each other.
 	Signing() recordseal.Source
-	// Tokens is what every other token and request is signed under.
+	// SignIns is what lets a person in is signed under. SIGNING EVERYBODY OUT ENDS WHAT IT SIGNED BEFORE, and nothing under the others.
+	SignIns() runtoken.Source
+	// Tokens is what every other token is signed under: what a run in a box, or a check, shows.
 	Tokens() runtoken.Source
 	// Look has this node read the keys now, instead of once it hears of a change.
 	Look(context.Context) error
@@ -125,4 +127,10 @@ func (e *Engine) buildSigners(keys fleetKeys, opts Options, boxes BoxURLs, clock
 		return fmt.Errorf("engine: check tokens: %w", err)
 	}
 	return nil
+}
+
+// SessionSigner signs people's sessions and judges them, by the fleet's keys that count for a person. Every key that this node has tells it a
+// session from before everybody was signed out from a forged one ([session.Options.Known]).
+func (e *Engine) SessionSigner(limits func() session.Limits) (*session.Signer, error) {
+	return session.New(session.Options{Material: e.keys.SignIns(), Known: e.keys.Tokens(), Clock: e.FleetTime(), Limits: limits})
 }

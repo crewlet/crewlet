@@ -13,7 +13,7 @@ import (
 const maxHookInput = 1 << 20
 
 // runCodexNested is one firing of a Codex run's PostToolUse hook
-// (internal/sandbox/executor's codexNestedHookFlags): it hands each checkout
+// (internal/sandbox/executor's codexNestedHook): it hands each checkout
 // cloned since the last firing, once ([handNested]), as the hook's
 // additional context ([codexNestedContext]), with what it left out. Exit 0 whatever happened, since
 // a hook that fails changes nothing the run needs, its trouble on stderr.

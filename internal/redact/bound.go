@@ -80,7 +80,8 @@ var claimsCap = sync.OnceValue(claimsMost)
 // it, as TestEveryWordsEntriesFitItsSpan holds every combination of them
 // ([claimWord]), the densest being a word holding its seams and a second
 // range in seven bytes. A token's or a key's run's take less, and no byte is
-// two words' own (TestNoWordsKeysOverlap).
+// two words' own (TestNoWordsKeysOverlap) but where one of them is an
+// address's, and both fit there (TestAnAddressesWordSharesItsBytes).
 const claimsPerByte = 4
 
 // claimsBound is the most bytes of claims the keys' stage holds, and what its

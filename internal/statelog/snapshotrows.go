@@ -54,6 +54,9 @@ func NewRows(db store.ReplicatedReader, d Domain, spec StreamSpec, guards Guards
 	return &SnapshotRows{db: db, tables: t, guards: guards}, nil
 }
 
+// Opening implements [Rows].
+func (r *SnapshotRows) Opening() uint64 { return r.db.Opening() }
+
 // Snapshot opens ONE read transaction, lets the domain decide inside it, and
 // returns the framework's own inputs read in that same transaction.
 //

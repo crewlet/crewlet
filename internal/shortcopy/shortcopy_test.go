@@ -14,10 +14,10 @@ import (
 
 var noon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
-// held is member's copy of a stream of three, msgs messages up to last, which its server writes.
+// held is member's copy of a stream of three, msgs messages up to last, which its server writes. Its log has an entry for each.
 func held(member string, msgs, first, last uint64) streamCopy {
 	return streamCopy{member: idOf(member), group: "S-1", members: ids("a", "b", "c"),
-		msgs: msgs, first: first, last: last, firstAt: noon.Add(-time.Hour), at: noon, writes: writingOn}
+		msgs: msgs, first: first, last: last, least: last, most: last, firstAt: noon.Add(-time.Hour), at: noon, writes: writingOn}
 }
 
 // stopped is c as one that its server no longer writes, and untold one of which it didn't say.
@@ -241,7 +241,8 @@ func TestAMailboxesLeadMovesOnceTheDifferenceStands(t *testing.T) {
 	} {
 		r, hands := recordOf("a"), 0
 		look := func(own streamCopy, at time.Duration) {
-			hand, _ := r.look(copies(own, true), copies(mailbox("b", 12, 266), false), noon.Add(at))
+			r.before = copies(own, true)
+			hand, _ := r.look(r.before, copies(mailbox("b", 12, 266), false), noon.Add(at))
 			hands += len(hand)
 		}
 		look(short, 0)

@@ -70,6 +70,11 @@ type codexEvent struct {
 	Tokens *codexTokens `json:"tokens"`
 	// Incomplete is one whose reply ended incomplete, its tokens not stated.
 	Incomplete bool `json:"incomplete"`
+	// Kept, Cut and By are a [codexHookKeptEvent]'s: what was kept from the model, whether
+	// that ended the turn before its agent was done, and the hooks that kept it.
+	Kept string          `json:"kept"`
+	Cut  bool            `json:"cut"`
+	By   []codexHookSaid `json:"by"`
 }
 
 // codexError is a turn.failed event's error.
@@ -120,6 +125,10 @@ type codexEvents struct {
 	lastError     string
 	sawLine       bool
 	following     bool
+	// cut is the hook whose refusal of a person's note ended a turn before its agent was done,
+	// "" once a later turn's agent answered; stopped is what left the run's turn without its model,
+	// or stopped it, and stoppedBy the hook that did ([codexEvents.hookKept]).
+	cut, stopped, stoppedBy string
 	// capped is the round cap the helper marked a turn interrupted at, 0
 	// where none ([codexCappedEvent]); interrupted says the run's rollout lines
 	// record a turn aborted as interrupted; helperLost, that the helper ended
@@ -141,6 +150,10 @@ type codexEvents struct {
 	furtherFailed bool
 	noteFailed    bool
 	holdLost      bool
+	// notesKept is each person's note a hook kept from the model ([codexEvents.hookKept]), and
+	// failedBy the hook that stopped the further or note turn that failed, "" for another cause.
+	notesKept []string
+	failedBy  string
 	// noteOwed is the number of the note whose turn the script started and
 	// Codex has not yet taken, and holdSaid the newest one whose turn it took
 	// (turn.started): the note then in front of the agent ([sandbox.Result.HoldSaid]).
@@ -262,11 +275,15 @@ func (d *codexEvents) Line(line []byte) {
 	case noteTurnEvent:
 		d.beforeFurther, d.noteOwed, d.saidBefore = d.ending(), max(ev.Said, 0), d.holdSaid
 	case codexFurtherFailedEvent:
+		d.failedBy = d.stoppedBy
 		d.restore(d.beforeFurther)
 		d.furtherFailed = true
 	case noteTurnFailedEvent:
+		d.failedBy = d.stoppedBy
 		d.restore(d.beforeFurther)
 		d.noteFailed, d.holdSaid, d.noteOwed = true, d.saidBefore, 0
+	case codexHookKeptEvent:
+		d.hookKept(ev)
 	case codexServerUnknownEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexServerUnknownWords+ev.Message))
 	case holdLostEvent:
@@ -314,6 +331,7 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 		if !d.following {
 			d.keepAnswer(text)
 		}
+		d.cut = "" // said of a turn that is over, so this one carried its work on
 		d.transcript.said(text)
 	case item.Type == "error":
 		// A WARNING, never a failure (measured: a model's fallback metadata,
@@ -525,7 +543,8 @@ func (d *codexEvents) runSpend() (runSpend, bool) {
 }
 
 // spendGap implements [spendGapper]: unknown where the rollout lines did not
-// read, or a turn completed with none appended; where lines that may state a
+// read, or a turn completed with none appended, but one a hook stopped before its
+// first request ([codexEvents.unasked]); where lines that may state a
 // response's usage were not kept, or came torn, cut, or unknown with no turn
 // read at all; and cut where a request of its memory's may be uncounted.
 func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
@@ -533,7 +552,7 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.rollout.Len() > 0 && !ok:
 		return types.SpendUnknown, types.SpendWhyRolloutUnread
-	case d.completed && d.Requests() == 0:
+	case d.completed && d.Requests() == 0 && !d.unasked():
 		return types.SpendUnknown, types.SpendWhyNoResponse
 	case d.lostResponses() > 0 && len(read.Turns()) == 0:
 		return types.SpendUnknown, types.SpendWhyResponsesUnread
@@ -543,11 +562,12 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyRolloutLineTorn
 	case d.tornUsage > 0:
 		return types.SpendCut, types.SpendWhyRolloutLineTorn
-	case d.furtherFailed:
+	case d.furtherFailed && d.failedBy == "":
 		// A FAILED TURN'S LAST REQUEST, a stream that broke, writes no
-		// token_usage_record (0.171.0 writes one per response it completes).
+		// token_usage_record (0.171.0 writes one per response it completes). A turn
+		// a hook stopped broke none.
 		return types.SpendCut, types.SpendWhyDeliveryFailed
-	case d.noteFailed:
+	case d.noteFailed && d.failedBy == "":
 		return types.SpendCut, types.SpendWhyNoteTurnFailed
 	case d.memoryUncounted, d.asked.uncounted(d.threadID, read.Model(), d.memory):
 		return types.SpendCut, types.SpendWhyMemoryUncounted
@@ -555,27 +575,33 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return "", ""
 }
 
+// unasked reports that a hook stopped the run before its model was asked anything: nothing of
+// the model's is on the stream.
+func (d *codexEvents) unasked() bool { return d.stopped != "" && d.answer == "" && d.seq == 0 }
+
 // subagentWorked implements [subagentWorker], by the script's count.
 func (d *codexEvents) subagentWorked() bool { return d.subagentsWorking > 0 }
 
 // codexEnding is what of a run's stream its answer and status are read off.
 type codexEnding struct {
-	answer             string
-	answerDropped      int
-	completed          bool
-	failure, lastError string
+	answer                  string
+	answerDropped           int
+	completed               bool
+	failure, lastError      string
+	cut, stopped, stoppedBy string
 }
 
 // ending is how the run stands now.
 func (d *codexEvents) ending() codexEnding {
 	return codexEnding{answer: d.answer, answerDropped: d.answerDropped, completed: d.completed,
-		failure: d.failure, lastError: d.lastError}
+		failure: d.failure, lastError: d.lastError, cut: d.cut, stopped: d.stopped, stoppedBy: d.stoppedBy}
 }
 
 // restore puts the run back as e stood.
 func (d *codexEvents) restore(e codexEnding) {
 	d.answer, d.answerDropped, d.completed, d.failure, d.lastError = e.answer, e.answerDropped, e.completed,
 		e.failure, e.lastError
+	d.cut, d.stopped, d.stoppedBy = e.cut, e.stopped, e.stoppedBy
 }
 
 // codexDeliveryFailedWords is what a run whose further turn failed adds to its
@@ -850,18 +876,19 @@ func (d *codexEvents) Result() sandbox.Result {
 	}
 	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
 		SubagentGap: d.subagentGap(), HoldSaid: d.holdSaid}
-	res = d.shells.on(res)
+	res = d.notesKeptOn(d.shells.on(res))
 	if d.furtherFailed {
-		res.Text = withNote(res.Text, codexDeliveryFailedWords)
+		res.Text = withNote(res.Text, turnFailedWords(codexDeliveryFailedWords, d.failedBy))
 	}
 	if d.noteFailed {
-		res.Text = withNote(res.Text, noteTurnFailedWords)
+		res.Text = withNote(res.Text, turnFailedWords(noteTurnFailedWords, d.failedBy))
 	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
-	res.Success = d.completed && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.helperLost && !d.holdLost
+	res.Success = d.completed && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.helperLost && !d.holdLost &&
+		d.stopped == "" && d.cut == ""
 	d.transcript.hand(&res)
 	if !res.Success {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
@@ -875,6 +902,10 @@ func (d *codexEvents) Result() sandbox.Result {
 			res.Error = codexHoldLostWords
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
+		case d.stopped != "":
+			res.Error, res.NoLimitExit = d.stopped, true
+		case d.cut != "" && d.failure == "":
+			res.Error, res.NoLimitExit = codexNoteCutWords+d.cut, true
 		default:
 			// By the kind the rollout records, never by the words, which open
 			// otherwise where it was the summary that was refused.

@@ -110,10 +110,9 @@ type answer struct {
 // deliver. The index first, and never beside the pass: a key it names has a message as the
 // listing begins, and its reply would wait behind whatever the pass delivers.
 //
-// A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its
-// own, which waits an election out. After [passesMost], and at once where the server makes no
-// such pass ([jsapi.ErrOtherCopy]), every key is read by itself, said once in the log: slower,
-// and as sure as a read by key ([certify]).
+// Passes are made until one comes to its end ([jsapi.Leader.Passes]). Where none does, and where
+// the server makes no such pass, every key is read by itself, said once in the log: slower, and as
+// sure as a read by key ([certify]).
 func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
 	keys []string, what string, headers bool) (answer, error) {
 
@@ -125,35 +124,32 @@ func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader
 		return answer{}, fmt.Errorf("coord/kv: read %s: %s is not a bucket settled where it was opened, "+
 			"so nothing passes over its leader's copy", what, kv.Bucket())
 	}
-	for made := 1; ; made++ {
-		names, index, err := indexUnder(ctx, js, kv, keys, what)
-		if err != nil {
-			return answer{}, err
+	var (
+		names  []string
+		index  jsapi.Index
+		latest map[string]jetstream.KeyValueEntry
+	)
+	if err := read.leader.Passes(ctx, func() (err error) {
+		if names, index, err = indexUnder(ctx, js, kv, keys); err != nil {
+			return err
 		}
-		latest, err := p.passUnder(ctx, keys, headers, index)
-		switch lost := errors.Is(err, jsapi.ErrPassLost); {
-		case lost && made < passesMost:
-			continue
-		case lost, errors.Is(err, jsapi.ErrOtherCopy):
-			read.of.said.wholly.Do(func() {
-				slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
-					"passes", made, "error", err)
-			})
-			latest = map[string]jetstream.KeyValueEntry{}
-		case err != nil:
-			return answer{}, unavailable("read "+what, err)
-		}
-		if err = certify(ctx, read, what, latest, names, index.Last); err != nil {
-			return answer{}, err
-		}
-		return answer{latest: latest, upTo: index.Last}, nil
+		latest, err = p.passUnder(ctx, keys, headers, index)
+		return err
+	}, func(made int, last error) error {
+		read.of.said.wholly.Do(func() {
+			slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
+				"passes", made, "error", last)
+		})
+		latest = map[string]jetstream.KeyValueEntry{}
+		return nil
+	}); err != nil {
+		return answer{}, unavailable("read "+what, err)
 	}
+	if err := certify(ctx, read, what, latest, names, index.Last); err != nil {
+		return answer{}, err
+	}
+	return answer{latest: latest, upTo: index.Last}, nil
 }
-
-// passesMost is how many passes a listing makes before it reads every key from the
-// leader by itself. Three: a pass is lost to a leader that moves or a connection that
-// drops, once each time, and a third one lost says that passes do not get through here.
-const passesMost = 3
 
 // watchWalk is a pass NOTHING certifies — the marker sweep's — over a watcher
 // it opens and stops on every return, so no early return leaks one.
@@ -168,12 +164,12 @@ func watchWalk(ctx context.Context, kv jetstream.KeyValue, keys, what string) (m
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
 	// Markers included: the sweep is after them.
-	w, err := h.watchHeaders(ctx, []string{keys}, passIdle)
+	w, err := h.watchHeaders(ctx, []string{keys}, jsapi.PassIdle)
 	if err != nil {
 		return nil, unavailable("read "+what, err)
 	}
 	defer func() { _ = w.Stop() }()
-	return passOver(ctx, w, what, passIdle)
+	return passOver(ctx, w, what, jsapi.PassIdle)
 }
 
 // passOver is one walk over an ordered ephemeral consumer, which any member's copy may
@@ -212,16 +208,6 @@ func passOver(ctx context.Context, w jetstream.KeyWatcher, what string,
 	}
 }
 
-// passIdle is how long a pass may go without a word from its consumer in process before
-// it is ended; across a link it grows by the crossing of the largest value the pass may
-// deliver ([settledBucket.quiet]).
-//
-// Five seconds is the client's own idleness interval for an ordered consumer
-// (nats.go js.go orderedHeartbeatsInterval), where the broker calls it idle. Shorter, a
-// busy server's pause throws a listing's pass away; longer, a lost one holds its caller
-// longer. A cost bound, never a correctness one.
-const passIdle = 5 * time.Second
-
 // keep records kve unless the listing already holds a newer revision of its
 // key. A pass delivers in stream order, so its later delivery IS the newer one;
 // the comparison keeps the rule from depending on that.
@@ -237,7 +223,7 @@ func keep(latest map[string]jetstream.KeyValueEntry, kve jetstream.KeyValueEntry
 // matches. The index carries names, never values, so the wider read costs the other
 // classes' names alone, where a read per filter would cost a request each.
 func indexUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
-	keys []string, what string) (names []string, index jsapi.Index, err error) {
+	keys []string) (names []string, index jsapi.Index, err error) {
 
 	under := jetstream.AllKeys
 	if len(keys) == 1 {
@@ -245,7 +231,7 @@ func indexUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyVal
 	}
 	names, index, err = keysUnder(ctx, js, kv, under, !slices.Contains(keys, jetstream.AllKeys))
 	if err != nil {
-		return nil, jsapi.Index{}, unavailable("read "+what, fmt.Errorf("read its key index to certify the pass: %w", err))
+		return nil, jsapi.Index{}, fmt.Errorf("read its key index to certify the pass: %w", err)
 	}
 	if len(keys) > 1 {
 		names = slices.DeleteFunc(names, func(name string) bool {
@@ -476,7 +462,7 @@ func (r *leaderReader) anew(ctx context.Context, key string) (jetstream.KeyValue
 }
 
 func (r *leaderReader) proven(ctx context.Context, key string, how jsapi.Reading) (jetstream.KeyValueEntry, error) {
-	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.quiet(key)
+	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.passQuiet([]string{key})
 	how.Unproven = func(err error) {
 		r.of.said.unproven.Do(func() {
 			slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)

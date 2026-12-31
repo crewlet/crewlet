@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // SIGNING IN ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE goes through a data
@@ -54,7 +55,14 @@ func (e *Engine) SignIn(ctx context.Context, login, emailBlind string) (iamdomai
 func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emailBlind string) (
 	iamdomain.SignIn, error) {
 	if rows.peers == nil {
-		return rows.own.SignIn(ctx, login, emailBlind)
+		found, err := rows.own.SignIn(ctx, login, emailBlind)
+		// THE FILE'S OWN, which every login meets. Any other may be about one row, so it is
+		// answered as a wrong password is.
+		if errors.Is(err, statelog.ErrStoreUnreadable) || errors.Is(err, store.ErrNoEstate) ||
+			errors.Is(err, statelog.ErrFileReplaced) {
+			err = fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+		}
+		return found, err
 	}
 	if !iam.NamesLogin(login) {
 		login = ""
@@ -117,7 +125,15 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		if err = holdsFrom(ctx, rows.own, from); err != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 		}
-		mine, failed := rows.own.SignInByIssuer(ctx, blind, end)
+		look := func() (iamdomain.IssuerSignIn, error) {
+			found, failed := rows.own.SignInByIssuer(ctx, blind, end)
+			if failed == nil && from.Known() && !found.Through.Covers(from) {
+				// A SNAPSHOT TOOK THE ROWS' PLACE since they were found to hold it.
+				return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, statelog.ErrFileReplaced)
+			}
+			return found, failed
+		}
+		mine, failed := look()
 		if !errors.Is(failed, iamdomain.ErrNotCurrent) {
 			return mine, failed
 		}
@@ -129,7 +145,7 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		if short := holdsFrom(ctx, rows.own, through); short != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, short)
 		}
-		return rows.own.SignInByIssuer(ctx, blind, end)
+		return look()
 	}
 	leave, err := e.lookUpASignIn()
 	if err != nil {

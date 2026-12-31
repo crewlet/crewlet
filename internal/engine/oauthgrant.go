@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -214,7 +215,7 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: e.keys.Tokens(), Clock: e.FleetTime()})
+			Domain: oauthDomain, Material: e.keys.SignIns(), Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }
@@ -285,7 +286,7 @@ func (e *Engine) startSignIn(ctx context.Context, st signInStart, by iam.Actor) 
 	record := coord.OAuthSignIn{
 		ID: uuid.New(), Name: st.name, Status: coord.OAuthSignInPending,
 		StartedAt: started, ExpiresAt: started.Deadline(SignInTTL),
-		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
+		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID, Credential: auth.BegunThrough(ctx, by),
 	}
 	sealed, err := json.Marshal(signInSealed{Verifier: key.Verifier, Client: st.client,
 		Endpoints: *st.ep, Scopes: st.scopes, Redirect: st.redirect})
@@ -557,6 +558,10 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if fixed {
 		grant.Access, grant.AccessEnds, ends = tokens.Access, tokens.Expiry, tokens.Expiry
 	}
+	// ASKED AGAIN NOW THAT THERE IS SOMETHING TO KEEP: the vendor answered in its own time.
+	if err := e.starterStands(ctx, session.Credential); err != nil {
+		return fail(err.Error()+e.dropFresh(ctx, kind, name, client, grant), again)
+	}
 	by := iam.Actor{Name: session.By, Kind: session.ByKind, OperatorID: session.OperatorID}
 	if err := e.sealGrant(ctx, estate, kind, name, grant, by); err != nil {
 		// NOT KEPT: nobody could end it otherwise.
@@ -613,6 +618,10 @@ func openState(signer *runtoken.Signer, state string) (grantKind, string, uuid.U
 
 // spendSignIn moves the pending sign-in id on to completing at the version it
 // read: the one way a state is spent, on any node.
+//
+// ONLY WHILE THE SESSION IT WAS STARTED IN STANDS, which nobody shows here: the page is
+// public, and the state is all that a browser brings. Asked before the state is spent, so
+// that one which this node can't tell now is approved again.
 func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name string, id uuid.UUID) (coord.OAuthSignIn, error) {
 	held, found, err := e.backends.Fleet.OAuthSignIn(ctx, fam, name)
 	switch {
@@ -623,6 +632,16 @@ func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name st
 	case !found || held.ID != id || held.Status != coord.OAuthSignInPending ||
 		held.ExpiresAt.Passed(e.FleetTime()):
 		return coord.OAuthSignIn{}, refusedState
+	}
+	switch err = e.starterStands(ctx, held.Credential); {
+	case errors.Is(err, errStarterUnknown):
+		log.WarnContext(ctx, fam.Owner+"_sign_in_starter_unknown", "grant", name, "sign_in", id.String(), "error", err)
+		return coord.OAuthSignIn{}, &SignInRefusal{Status: http.StatusServiceUnavailable,
+			Reason: errStarterUnknown.Error(), Remedy: "Go back and approve it again in a moment"}
+	case err != nil:
+		over := &SignInRefusal{Status: http.StatusForbidden, Reason: err.Error(), Remedy: "Start it again in Crewlet"}
+		e.endSignIn(ctx, fam, held, coord.OAuthSignInFailed, over.Reason)
+		return coord.OAuthSignIn{}, over
 	}
 	held.Status = coord.OAuthSignInCompleting
 	spent, ok, err := e.backends.Fleet.UpdateOAuthSignIn(ctx, fam, held)

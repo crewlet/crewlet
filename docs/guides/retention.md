@@ -387,7 +387,7 @@ the backup term's remedy, and the retention answer carries it, which
 it may already be deleted from the log, so a node that has applied every record
 up to the one just before it holds everything that may be missing. A node
 further behind replays what the log still holds, and adopts a snapshot only when
-what it lacks is gone from the log. Two properties make the floor reliable:
+what it lacks is gone from the log. Three properties make the floor reliable:
 
 - **It is published before the purge it licenses.** The trim writes its
   conclusion to the fleet first and deletes second. A tick whose floor could not
@@ -397,6 +397,9 @@ what it lacks is gone from the log. Two properties make the floor reliable:
   lower). That is the safe direction: the records between the log's first and
   the floor are still there, so a node below the floor and above the log reports
   `behind` while it replays them and needs no snapshot.
+- **It is read again right before the delete.** A tick deletes only while the row
+  is still the one it wrote. Where the row was damaged, removed or written by
+  another node in between, it deletes nothing, and a later tick publishes again.
 - **It never moves down within a generation.** A tick that is blocked, or whose
   lowest counted node is lower than last time (a readmitted node, one restored
   from an old backup, one that came up on its own history because no peer could
@@ -414,9 +417,8 @@ rises where a log keeps one record a subject and a newer one replaced its first.
 usage log a node reads it to tell whether it lacks anything: one back on
 [a rebuilt log](#a-node-a-peer-re-anchored-past), and one whose next record is no longer
 there. Only records the trim removed, or that may have aged out, are missing. A replaced
-one is not, since its newer one is still to be read. With no row nothing was removed,
-since the trim writes it first. A row that says neither, or can't be read, leaves the
-node to take the log's start as what is gone.
+one is not, since its newer one is still to be read. A row that says neither, can't be
+read or isn't there leaves the node to take the log's start as what is gone.
 
 **A floor belongs to one log and one generation of it.** One published for a log that
 was deleted since counts for nothing on the new one, whatever its generation. Right after a
@@ -463,7 +465,7 @@ for the slower of the two. The refusal names its reason, as reads do:
   unknown bound refuses rather than guessing, and only for the domain whose
   bound it is. A floor that a peer published after it re-anchored the log past
   this node refuses too, for everything but an eviction: it can't be compared
-  with this node's rows. A readmission is judged there by the generation that is
+  with this node's rows. So does [a damaged row](#an-unreadable-trim-floor). A readmission is judged there by the generation that is
   open on the log, which this node can read.
 - `evicted` for a node the fleet has removed.
 - `wrong_stream` when the node's own checkpoint is past the log's end (judged on
@@ -490,7 +492,7 @@ Each domain's floor is a key of its own, `floor.<domain>` in the
 floor that cannot be read stops **that domain** only: its reads refuse
 `floor_unknown` once the floor has gone unread for four heartbeats (a minute),
 its writes at an expectation of zero refuse at once, its trim neither publishes
-nor purges, and the retention answer shows its floor `unreadable`; every other
+nor purges while the store does not answer, and the retention answer shows its floor `unreadable`; every other
 domain reads, writes and trims as before. The `floor_unknown` alarm names each
 domain whose reads it refuses (floor unread past the four heartbeats) with how
 long it has gone unread; a domain that began failing more recently is not named
@@ -509,21 +511,43 @@ There are two ways a floor cannot be read:
   because every key is in the one bucket. Nothing is wrong with the rows; the
   refusals clear when the store answers again. Check the node's connection to
   the broker, and that the bucket's stream has a leader.
-- **The row does not read as its floor.** Its bytes do not decode, or it is
-  filed under one domain's key and names another. Only that domain refuses, and
-  the refusal (on the trim's `retention_trim_failed` line and on every write it
-  refuses) names the key and the bucket, and says it clears once the key is
-  removed, not when coordination answers. `crewlet retention reanchor` sends you
-  here too, where it can't say which node can still be evicted. The remedy is to remove the key; the next
-  trim tick publishes the floor afresh from what every node has applied. On an
-  external NATS cluster (`stream.type: nats`) that is
-  `nats kv purge crewlet_statelog_positions floor.<domain>`, and so it is on an
-  embedded fleet, through a clustered member's loopback client listener with the
-  [operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool).
-  A broker that opens no client listener (a solo member's, or one serving only
-  leaves) has no socket an outside tool can reach, and no `crewlet` command
-  removes the key. The engine writes neither shape, so something else wrote the
-  row, and it stays until a client of the bucket removes it.
+- **The row is damaged.** Its bytes do not decode, or it is filed under one
+  domain's key and names another. The engine writes neither, so something else
+  did. **The trim's next run writes the row anew**, from the log's first record:
+  everything a trim ever purged lies below that. It logs `retention_trim_row_replaced`
+  with the key and what was wrong. The alarm's heartbeat wakes the trim for it, at
+  most once a minute, so there is nothing to do.
+
+A node starts beside a damaged row, and logs `statelog_trim_row_damaged`. It also takes
+a peer's snapshot, goes back to its own and backs up. It takes everything below the log's
+first record for gone, so on the usage log it may ask a peer for a snapshot it could have
+done without.
+
+Don't remove the key. A missing row is written anew the same way, only later, since nothing
+wakes the trim for it. And a reanchor beside a damaged row warns you that it can't tell whether
+its generation is free, but not where the row is gone.
+
+**Without a row, or beside a damaged one, a usage log that starts past its first record is
+ambiguous**: a trim may have removed what stood there, or newer records replaced it. A node
+that never applied those records waits for a peer's snapshot. Where nobody has one, as on a
+single node, its usage figures stand still for about a minute after the start, and
+`statelog_records_given_up` says that something *may* be missing. Its seats don't wait.
+A trim's first run writes the row, moments after a company's first node starts. Where no node
+has the `workers` role, no trim runs, so there is never a row.
+
+Three things keep the trim from writing the row, and then the alarm stays:
+
+- **No node can run the trim.** It takes a data node with the `workers` role whose
+  own copies are in service. That node's `retention_trim_failed` line says what else is wrong.
+- **No node's rows are on the log any more**, as after it was deleted and built again. The trim
+  waits for a [reanchor](#re-anchoring-a-recreated-or-restored-log) there, so don't wait for the
+  trim: re-anchor the most caught-up node with `-force`, unless a node that re-anchored the log
+  could still come back. The next trim then writes the row.
+- **A node that re-anchored the log stands in a later generation.** The row may have
+  been its trim's, so only a node in that generation writes it: that one, or another
+  once it has adopted a snapshot of it, which it does by itself. If the node is gone
+  for good before any other has its rows, evict it
+  (`crewlet retention evict <node> -confirm <node>`), which works beside a damaged row.
 
 ### A node whose row can't be read
 
@@ -680,7 +704,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
 | `recent` | the newest artefact is younger than `snapshot_interval`, **names every domain this node runs, at the generation this node is on, and every log still goes on from it**; any other is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
-| `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory |
+| `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory. Two nodes with one `store.snapshot_dir` are another: each needs its own |
 
 `recent` is the one reason a healthy node reaches, so it is **not** published: a node whose newest artefact is inside the interval can donate, so its row carries the artefact and an empty reason. The column answers "why can this node not donate", and a skip answers that only when no current artefact stands behind it.
 
@@ -711,6 +735,7 @@ A node that reports `below_floor` has lost its next record from the log. (One be
    - **Only a copy that loses nothing.** Where another log has lost a record this node's rows applied, a snapshot that stops before it is refused ([Adopting a peer's copy](replication.md#adopting-a-peers-copy)). With no other on offer the node logs `statelog_adoption_undecided`, naming the records and how to choose whose rows go on.
    - **Stopped mid-join** (a signal during boot, or a shutdown while asking or fetching): the join is given up at once rather than waiting out the offer window, and never reported as a fleet with nothing to donate; the next start decides afresh.
    - **Losing the node's own database.** A join that loses it is not reported that way either: an install that failed and whose live file could not be reopened, or an artefact installed and then not opened. (A failed install deletes the artefact it fetched before reopening the live file, so the reopen never competes with it for room.) At boot the node stops, naming both failures. While running it logs `statelog_estate_lost` at error level, naming the file, and `log_stopped` stands on every log with the error until the file opens: the node answers no tracker, page, usage or search read from its own copy until the file opens; its seats stay, and read the estate from the other data nodes. It reopens the file on its next heartbeat, since reopening asks nobody, but asks the fleet again only on the doubling interval; a join that fetched an artefact before losing the file doubles it like any failed ask, so a failure the transfer itself causes, such as a full disk, never becomes a transfer every heartbeat. If the line repeats, its error names what to fix (the disk, the file's permissions) and the node reopens on the next heartbeat after that. The file it reopens may be the artefact the failed join installed, so the reopen re-keys every domain's applier to it and wakes the snapshot loop, as a completed adoption does. An applier whose log could not be read at that moment judges the file again when it resumes; if it still refuses rows keyed to the stream the broker serves, the next heartbeat notices and a join re-keys it (`statelog_runner_not_rekeyed` says it happened).
+   - **A database that can't say how far it has one log** (a damaged row) is opened for the others. That log's copy answers nothing, takes no write (`store_unreadable`) and is out of service. `statelog_place_unread` names it with the error, and the node goes on trying to read the row; `log_stopped` stands once that has failed again. Its row in the positions register names the log's beginning, which holds the trim there, and by that place the node judges nothing: it trims no log, takes no snapshot, and refuses to re-anchor another log or to readmit a node. **Don't just restart it**, since a node doesn't start over such a row. With another data node, or where the logs still begin at their first record: stop it, put `store.replicated_path` aside with its `-wal` and start it, and it adopts a peer's snapshot or reads the logs again. A node alone with trimmed logs is [restored from its backup](backup.md) instead. Keep the database that was put aside until the node serves again. A database that can say it of no log stays closed, as one that is lost.
    - **A fault of the node's own before the install** (its disk refusing the copy, its store refusing a write, the coordination store refusing the hold) ends the join at that offer rather than fetching every other one to meet it again, and is never logged against a donor. The node logs `statelog_join_unable` at error naming the fault, comes up (or stays up) on the rows it has, and asks again on the doubling interval. Fix what the line names; the next ask then adopts.
    - **After the install** the join is an adoption whatever fails next: a node whose own `statelog_adoption` row could not be advanced logs `statelog_adoption_unrecorded` at error level beside `statelog_adopted`, and serves on the artefact like any adoption.
 3. If none does, the skip reason says why. Fix that first: a fleet where every node is `lagging` has an applier problem, not a snapshot problem.
@@ -752,7 +777,7 @@ A node on another branch that was not further along is in neither, so nobody dec
 
 **What it does not see.** On the usage days no node asks, since a node that adopts first keeps the days the snapshot lacks and [puts them back on the log](replication.md#the-compacted-domain-each-data-nodes-day). Two kinds of days it doesn't count as lost, so another node has to put them back: those the snapshot holds but the log lost, where the donor copied its rows after its own reanchor, and those a node's rows already held from an earlier generation when it first ran a build that keeps such days. If the donor is gone for good before it has put its own back, they stay in the rows that hold them and don't reach the log. After three restores, where the copy brought back was itself taken on another branch than the one a node followed, that node skips the older records of the copy's branch without a word, until the node that counted those days publishes them again.
 
-The usage days are exempt, as a log that claims no identity is: each data node re-anchors its own copy, so a peer ahead there is a recovery in progress, not a history this node has lost. What this node's rows hold of them that the log lost keeps no adoption waiting either. A node whose rows are on a deleted usage log, while the trim has removed records of the rebuilt one, or some may have aged out of it, adopts a peer's snapshot: re-anchoring it would follow the log from its first record and leave out what was removed before. The same holds for rows from before a restore of that log, once a trim has removed records written to it since. A node that was away since before the restore notices it too where a trim has removed every record that would show it: the trim states when the newest record it removed was stored, and rows past it that never held one so new are from before the restore. One case it cannot see, and what to do about it, is under [after a restore](#a-node-that-was-away-since-before-a-restore). Where no peer has a snapshot to give, the node comes up on its own rows. Where `crewlet retention status` there says `wrong_stream` for the log, `crewlet retention reanchor -stream NAME -confirm <created_at> -force` goes on without those records. Otherwise there is nothing to re-anchor, and the node goes on without them by itself. Where nothing was removed it re-anchors and keeps its rows, which may be the only copy of a day. An adoption makes the node publish every usage day its event log holds again. A day of a node that is gone, or older than that event log, comes back only if the adopted rows hold it. And a snapshot is adopted whatever generation it holds of that log; one from before a restore is followed from the first record written since.
+The usage days are exempt, as a log that claims no identity is: each data node re-anchors its own copy, so a peer ahead there is a recovery in progress, not a history this node has lost. What this node's rows hold of them that the log lost keeps no adoption waiting either. A node whose rows are on a deleted usage log, while the trim has removed records of the rebuilt one, some may have aged out of it, or nobody can tell (the trim's row is missing, damaged or written anew), adopts a peer's snapshot: re-anchoring it would follow the log from its first record and leave out what was removed before. The same holds for rows from before a restore of that log, once a trim has removed records written to it since. A node that was away since before the restore notices it too where a trim has removed every record that would show it: the trim states when the newest record it removed was stored, and rows past it that never held one so new are from before the restore. One case it cannot see, and what to do about it, is under [after a restore](#a-node-that-was-away-since-before-a-restore). Where no peer has a snapshot to give, the node comes up on its own rows. Where `crewlet retention status` there says `wrong_stream` for the log, `crewlet retention reanchor -stream NAME -confirm <created_at> -force` goes on without those records. Otherwise there is nothing to re-anchor, and the node goes on without them by itself. Where nothing was removed it re-anchors and keeps its rows, which may be the only copy of a day. An adoption makes the node publish every usage day its event log holds again. Any other day that the snapshot lacks and this node's rows hold, as one of a node that is gone, is kept first and [put back on the log](replication.md#the-compacted-domain-each-data-nodes-day). And a snapshot is adopted whatever generation it holds of that log; one from before a restore is followed from the first record written since.
 
 **If the node that re-anchored is gone for good** (decommissioned, or its disk lost, before any peer adopted from it), nothing can donate the new generation: its history was on that one machine. Every other node keeps refusing the domain and asking for a donor, raises the `log_stopped` [alarm](../reference/alarms.md) once nothing answers, and a reanchor on any of them refuses, naming the peer that "has already re-anchored"; force does not override that, because while the peer might come back its rows are the fleet's history. The three exceptions are logs that take no eviction from the node left behind: [one that was built again and lost its first records](#evicting-a-peer-from-a-log-that-was-built-again), one that begins past the next record that node's rows would read (an empty database's on any trimmed log), and [one that a restore left behind that node's rows](#a-restored-log-that-ends-before-the-last-nodes-rows). The remedy is to say it will not come back:
 
@@ -1161,6 +1186,10 @@ The verb below treats it as the *restored* case and follows the log from its end
 **A loss of the agents' email log stops their email first**, whichever way you go on: a reanchor, the eviction of the node whose rows hold more, or another node's rows in their place. The node that finds the loss logs `email_log_lost_records`. [Stopping it at once](../concepts/email.md#stopping-it-at-once) says what the stop is for, how long emails wait for it and what nobody notices, and [Before email goes on](backup.md#before-email-goes-on) what an administrator looks at before lifting it.
 
 **The usage log is followed from the first record written since the restore**, not from the end: each data node keeps its own rows of it and adds what the others wrote. A snapshot taken before the restore is placed the same way when a node adopts it (`statelog_copy_placed`). The place is found by the broker's own timestamps, so set the broker host's clock right before you start the restored broker: a clock that runs behind the last record these rows applied stamps new records as older ones, and they are skipped until it passes that record's time. A clock that had once run ahead has the same effect for as long as it was ahead. A node still finds the usage days of its own that the log lost, which it does not look for by time.
+
+Where the log also starts past the records it held before, what a trim removed since the restore decides whether this node lacks any. **Without the trim's row, beside a damaged one, or once a trim wrote it anew, nothing says that any more**, and the node counts as lacking some: it asks a peer for a snapshot, and a reanchor needs `-force`. No later trim answers it. A node with no peer goes on with everything but this log: its usage figures wait, as after any restore, until you re-anchor it with `-force`, and what the removed records held is then missing for good.
+
+**A [token budget](../getting-started/configuration.md#token-budgets) doesn't go by the usage log**, so it keeps counting and refusing while that log waits, and figures missing from it free no room. Its counter is in the coordination store: restored from the same older copy, it lacks what was spent since that copy, and allows that much more until the window turns over.
 
 **Only a data node that had read the records a restore took notices it.** Once the last one is gone, nothing shows that those records existed, unless one of them had re-anchored the log after the restore: its generation record says how far its rows had read.
 
@@ -1602,12 +1631,12 @@ The read barriers add about **780 MB a year** to the log's throughput — 12 500
 
 - The tracker's, the knowledge base's, the artifacts log's, the artifact datastore's and Gitlet's logs each declare **125**: a seat's tools read all five at `linearizable`, and the census says how many reads a company makes, not how they split, so each declares all of them.
 - Chat's declares **120**: the four chat reads each of a seat's thirty turns a day is declared to make, at the seat's own level. Its ceiling, `stream.chat_log_max_bytes`, carries a barrier term of 120 × 100 × 365 × 170 B, about 745 MB a year at the reference company.
-- The identity estate's declares **none**: no read of it takes a barrier, because every identity answer is a node's own rows with their lag beside them, and a session a node has not applied yet is waited for at the position its bearer states. Its ceiling, `stream.iam_log_max_bytes`, has no barrier term: its 512 MiB default is sized from sessions (0 × 100 × 365 × 170 B of barriers). The checks a lagging data node makes for the log's end are the engine's own reads, below.
+- The identity estate's declares **none**: no read of it takes a barrier, because every identity answer is a node's own rows with their lag beside them, and a session a node has not applied yet is waited for at the position its bearer states. Its ceiling, `stream.iam_log_max_bytes`, has no barrier term: its 512 MiB default is sized from sessions (0 × 100 × 365 × 170 B of barriers). The barriers by which a data node learns where the log ends are the engine's own reads, below.
 - Ask Crewlet's declares **none**: no seat reads it, and a person reads their own conversation through the node their writes waited on, so its one barrier is the collector's pin below, counted as the engine's own.
 - The executor log declares **150**, five reads a turn over the census's thirty turns a seat a day: a turn's dispatch reads it at the seat's level once, for the head of the conversation it continues; its first launch reads that session's row once more, to take it up only while it still names what the read froze; each relaunch (a send-back, an answered question, a lost job carried on) reads the turn's own row twice (as its runner asks which session it continues and as its launch takes it up), at a mean of one relaunch a turn; and the seat's executor reads its sessions through `list_sessions` and `read_session`, each call one read, at a mean of one call a turn. A node's watch over the [boxes it keeps](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left) looks at a copy of the log, which adds no barrier, and reads the log itself only before a box goes. Its ceiling, `stream.executor_log_max_bytes`, carries a barrier term of 150 × 100 × 365 × 140 B, about 767 MB a year at the reference company, beside the about 32 MB a day its begins, captures and endings write.
 - The email log's declares **100**. An email costs a barrier where a call finds nothing to change: a second mail server ends the wake that the first one ended, or an agent closes an email that is closed. That is one for an email as a rule, and a company that sets no budget receives 200 a day. The alarm below speaks at twice the census, so a company whose one agent gets all of them stays under it.
 
-The [`census_drift`](../reference/alarms.md) alarm holds every log to its own census: its domain's rate per agent seat (a company with none is counted as one), plus what the engine reads on its own: the object store's collector, one in the fleet, pins the log of every domain whose rows name a file 25 times a day (24 collections and one audit), and a data node that lags the identity log checks where it ends once a minute at most, counted for one node behind all day (1 440). The alarm names every log past twice its census, and a log nothing is counted for on its first barrier, each with the Tier A field that sets that log's ceiling: `stream.tracker_log_max_bytes` on the mutation log, `stream.chat_log_max_bytes` on chat's, `stream.executor_log_max_bytes` on the executor log's, `stream.iam_log_max_bytes` on the identity estate's. Every read past the census is a barrier record on that log, so it is that field's sizing the extra reads have outgrown, whatever else the field is sized from.
+The [`census_drift`](../reference/alarms.md) alarm holds every log to its own census: its domain's rate per agent seat (a company with none is counted as one), plus what the engine reads on its own: the object store's collector, one in the fleet, pins the log of every domain whose rows name a file 25 times a day (24 collections and one audit), and a data node that lags the identity log checks where it ends once a minute at most, counted for one node behind all day (1 440). That leaves room for what people do by hand: a change to somebody's account appends one there, and so does finishing what was begun in a session. The alarm names every log past twice its census, and a log nothing is counted for on its first barrier, each with the Tier A field that sets that log's ceiling: `stream.tracker_log_max_bytes` on the mutation log, `stream.chat_log_max_bytes` on chat's, `stream.executor_log_max_bytes` on the executor log's, `stream.iam_log_max_bytes` on the identity estate's. Every read past the census is a barrier record on that log, so it is that field's sizing the extra reads have outgrown, whatever else the field is sized from.
 
 The code log's census also counts its git clients — people and their CI, who read no seat's tools — as the barriers that fill a tenth of the ceiling its stream holds over the whole of `min_age`, at 170 bytes a barrier in its signed frame (about 90 000 a day at the 1 GiB floor and the default seven days).
 

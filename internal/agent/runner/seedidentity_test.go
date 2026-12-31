@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -198,6 +199,22 @@ func TestACallWhoseArgumentsAreWithheldIsSeededAsOneNoLaterCallRepeats(t *testin
 	log := reopenedLog(t, withheld, nil, nil)
 	if got := log.Ordinal("set_status", map[string]any{}); got != 2 {
 		t.Errorf("a held call and its approval count %d against a later call with no arguments, want 2", got)
+	}
+}
+
+// A CALL A RECORD LEFT WORDS OUT OF IS SEEDED AS ONE NO LATER CALL REPEATS: two
+// such records read alike whatever their calls asked for, so counted by what they
+// hold, a second command would take the first one's place.
+//
+// Mutation: seed such a call by its record's arguments, and a later call with the
+// record's own words counts it as the same call.
+func TestACallARecordLeftWordsOutOfIsSeededAsOneNoLaterCallRepeats(t *testing.T) {
+	t.Parallel()
+	recorded := kept.Arguments(toolname.SSHRead, map[string]any{"host": "api-1", "command": "uptime"})
+	log := reopenedLog(t, []runner.BridgedCall{{Call: ledger.Call{Name: toolname.SSHRead, Args: recorded,
+		Result: "ran"}, Seq: 1}}, nil, nil)
+	if got := log.Ordinal(toolname.SSHRead, recorded); got != 1 {
+		t.Errorf("a call whose command no record keeps counts %d against a later call, want 1", got)
 	}
 }
 

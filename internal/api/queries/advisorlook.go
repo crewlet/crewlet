@@ -25,7 +25,7 @@ import (
 // lookReads is every question a look may ask, in the order it lists them.
 var lookReads = slices.Concat([]modelpass.Question{
 	{Name: "engine_errors", Params: "{}", About: "each error the servers logged in the last hour, by name: how often, since when, on which servers, what each said last, and the alarm that explains it", Words: "the engine's errors"},
-	{Name: "changes", Params: "{since, until: RFC 3339}", About: "what changed in the window, newest first: the company's configuration, what all servers share one setting of, a server's own file, its release or a harness's, and each start of a server", Words: "what changed"},
+	{Name: "changes", Params: "{since, until: RFC 3339}", About: "what changed in the window, newest first: the company's configuration, what all servers share one setting of, the key they encrypt under, a server's own file, its release or a harness's, and each start of a server", Words: "what changed"},
 	{Name: "fleet", Params: "{}", About: "every server as it says it is: its release, its parts, what it does, and each alarm it has with its reading", Words: "the servers"},
 	{Name: "fleet_broker", Params: "{}", About: "what each server says of the message broker it is part of, and where they disagree", Words: "the message broker"},
 	{Name: "mcp_servers_status", Params: "{}", About: "every tool server the agents use: how many of its instances serve, are down or wait on each server of the fleet, since when, what each said last, how it is signed in, and each alarm it has", Words: "the tool servers"},

@@ -307,10 +307,6 @@ func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (state
 // ([Engine.ReanchorStatusWithin]).
 var errTimeUp = errors.New("engine: the time was up before the log was read")
 
-// errRemovedUnstated is a trim's row that can be read and doesn't say what the trim removed of the live log
-// ([statelog.Removed.Unstated]). The next trim writes one that does.
-var errRemovedUnstated = errors.New("engine: the trim's row doesn't say what it removed of this log")
-
 // walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
 // takes: [errTimeUp] where that was too short.
 func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
@@ -400,10 +396,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		which, _, _ := in.Case()
 		switch {
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
-			name := running.domain.Name()
-			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			if floorErr == nil && gone.Unstated {
-				floorErr = errRemovedUnstated
+			gone, floorErr := s.removedOf(running.domain)(ctx, stats.CreatedAt, stats.LastSeq)
+			if floorErr == nil && !gone.Told() {
+				floorErr = statelog.ErrRemovedUnstated
 			}
 			if stats.FirstSeq > 1 {
 				in.LacksUnread = floorErr
@@ -420,7 +415,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"from there", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr, from.removedAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks && fromErr == nil, fromErr, from.removedAt
 		}
 		return in, nil
 	}

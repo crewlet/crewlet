@@ -31,9 +31,9 @@ import (
 // writer's as they are, and says so; one under the run's pin is the requester's, and
 // its header says its writer wrote it for them, never that they are them.
 //
-// Mutation: compare the display name with the requester, ask the chart for a
-// credential, keep another pin's carrier, decide outside by the words' label or the
-// seat's own run after the requester, or render the carried write as the requester.
+// Mutation: compare the display name with the requester, ask the chart for a credential,
+// keep another pin's carrier, decide outside by the words' label or without the seat a meet's
+// message names, or the seat's own run after the requester, or render a carried write as theirs.
 func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
@@ -99,6 +99,8 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 		{"a lead writing for an outsider the run does not work for", run, wakeOrigin{requester: "boss",
 			sender: types.CanonicalIdentity{Handle: "boss"}, workingFor: bob}, colleague, steer.RelationColleague,
 			false},
+		{"a lead in a meet for a stranger, whose message names its seat alone", run, wakeOrigin{requester: "boss",
+			workingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}, colleague, steer.RelationColleague, false},
 		{"a write for the requester under the run's pin", pinned,
 			wakeOrigin{requester: "ceo", workingFor: chiefUnder(iam.GrantWorklet)}, colleague,
 			steer.RelationRequester, false},
@@ -140,7 +142,7 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	o := firstPartyChart(t)
 	reg := partyRegistry(o)
 	routed := loungeRouted(loungeMessage("1700000000.000200", "u-stranger", "ship it to everyone now"))
-	routed.Sender = "ada"
+	routed.Metadata[notify.ActorNameField] = "ada"
 	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
 		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}
@@ -267,7 +269,7 @@ func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
 	reg := partyRegistry(o)
 	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "u-"+strings.Repeat("9", 3*steer.MaxNameRunes)
 	routed := loungeRouted(loungeMessage("1700000000.000300", account, "ship it to everyone now"))
-	routed.Sender = long
+	routed.Metadata[notify.ActorNameField] = long
 	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
 		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}

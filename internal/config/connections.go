@@ -141,6 +141,14 @@ func (c *Company) RestOn(connection string) []string {
 	})
 }
 
+// Siblings is the connections that rest on the same one as the one of that name, and that
+// one itself, but for the one named. An agent may have one account at the app for several.
+func (c *Company) Siblings(connection string) []string {
+	conn, _ := c.Connection(connection)
+	base := cmp.Or(conn.Base, connection)
+	return slices.DeleteFunc(append([]string{base}, c.RestOn(base)...), func(name string) bool { return name == connection })
+}
+
 // connects reports whether the company has a connection of that name to an
 // installed module.
 func (c *Company) connects(connection string) bool {

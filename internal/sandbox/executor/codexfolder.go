@@ -17,8 +17,9 @@ import (
 // subagents, command rules and files of any other name a run writes there are in the seat's next
 // one, and Codex finds each by where it lies (measured, 0.180.0). WHAT IS NOT THE SEAT'S is what
 // Codex keeps there for itself, by its program's own names (testdata/codex/0.180.0/folder/home.json):
-// sign-ins, databases, sessions, caches and logs. So are its skills of `~/.agents/skills`, where
-// an installer keeps one for several harnesses, and what it reads where a run starts.
+// sign-ins, databases, sessions, caches and logs. The seat's too are the settings its runs make in
+// config.toml (codexkeptsettings.go), its skills of `~/.agents/skills`, where an installer keeps one for
+// several harnesses, and what it reads where a run starts.
 
 // codexFolder is where the set keeps Codex's folder, and where every box has it ([Paths.CodexHome]).
 const codexFolder = ".codex"
@@ -52,14 +53,20 @@ var codexFolderScope = memoryScope{Dir: codexFolder, Kind: executorkeep.FileConf
 			"tui-thread-reference-capabilities", "version.json", "worktrees",
 			// What its configuration has it fetch.
 			"plugins",
-			// How a run is started, and where its commands run: one Codex can't read ends every
-			// start. The run's script holds the first (homehold.go).
-			"config.toml", "config.toml" + heldShared + "*", "environments.toml",
+			// Where a run's commands run: one Codex can't read ends every start.
+			"environments.toml",
+			// What a run's hold of its settings keeps beside them (homehold.go).
+			"config.toml" + heldShared + "*",
 			"**/__pycache__", "skills" + heldShared + "*",
+			// A settings text kept beside its file is for whoever looks at it, and nothing Codex wrote.
+			"**/*" + heldAside + "*",
 		},
 		Trees:        fetchedTrees,
 		Instructions: codexInstructions,
 	}}
+
+// codexDotNames are the ones of the folder's that begin with a dot which are Codex's own.
+var codexDotNames = []string{".codex-viewers", ".credentials.json", ".env", ".hook-trust", ".sandbox*", ".tmp"}
 
 // codexInstructions are the names Codex reads one file of a directory's instructions by, the first
 // that holds any.
@@ -76,9 +83,9 @@ func codexSkills(dir string) memoryScope {
 		Folder: &memoryFolder{Own: []string{".system", "**/__pycache__"}, Trees: fetchedTrees, Links: true}}
 }
 
-// codexMemoryScopes are Codex's carried scopes: its skills, what it reads of the directory a run
-// starts in though nobody trusted that, where it is no repository's checkout
-// ([memoryScope.WorkspaceRepo]), and then the folder around the first.
+// codexMemoryScopes are Codex's carried scopes: its skills and those of the directory a run starts in,
+// where it is no repository's checkout ([memoryScope.WorkspaceRepo]), that directory's instructions, and
+// then the folders around them.
 var codexMemoryScopes = func() []memoryScope {
 	scopes := []memoryScope{codexSkills(codexSkillsStored), codexSkills(agentsSkillsStored)}
 	for _, dir := range []string{codexSkillsStored, agentsSkillsStored} {
@@ -90,17 +97,8 @@ var codexMemoryScopes = func() []memoryScope {
 		scopes = append(scopes, memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: executorkeep.FileInstructions,
 			File: true, Shared: true, WorkspaceRepo: true})
 	}
-	return append(scopes, codexFolderScope)
+	return append(scopes, codexFolderScope, codexWorkFolderScope)
 }()
-
-// codexStartInstructions reports whether files, a seat's stored set, hold instructions Codex reads
-// in the directory a run starts in.
-func codexStartInstructions(files []sandbox.HarnessMemoryFile) bool {
-	return slices.ContainsFunc(files, func(f sandbox.HarnessMemoryFile) bool {
-		dir, name := path.Split(f.Path)
-		return path.Clean(dir) == sandbox.WorkspaceSubdir && slices.Contains(codexInstructions, name)
-	})
-}
 
 // codexSkillName is the name Codex lists a skill by (read, skills/src/parser.rs at rust-v0.180.0):
 // its header's `name`, each run of white space one space, the directory's where that is empty.
@@ -115,6 +113,12 @@ func codexReserved(name string) bool { return strings.HasPrefix(name, sandbox.Sk
 // turn waits for: it answers of one in a tenth of a second (measured, 0.180.0).
 const codexRulesWait = 20 * time.Second
 
+// codexRulesRead is the shell asking whether Codex reads file, in the shell's words, as command rules: it
+// ends with status 1 for one it can't read.
+func codexRulesRead(file string) string {
+	return "codex execpolicy check --rules " + file + " -- true < /dev/null > /dev/null 2>&1"
+}
+
 // codexFaults is each of files, by stored path, that box's Codex can't read as command rules
 // ([memoryStore.Faults]). ONE COSTS EVERY RULE, the box's setup's too, which only the run's
 // stream says (measured, 0.180.0): kept, it would start each later run without a guard its
@@ -122,13 +126,14 @@ const codexRulesWait = 20 * time.Second
 // nothing.
 func codexFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error) {
 	rules := slices.DeleteFunc(slices.Clone(files), func(p string) bool {
-		return path.Dir(p) != codexFolder+"/rules" || path.Ext(p) != ".rules"
+		in, name := path.Split(p)
+		return in != codexFolder+"/rules/" && in != codexWorkFolder+"/rules/" || path.Ext(name) != ".rules"
 	})
 	if len(rules) == 0 {
 		return nil, nil
 	}
 	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; for f in ` + shellQuoteAll(under(paths.Home, rules)) +
-		`; do codex execpolicy check --rules "$f" -- true < /dev/null > /dev/null 2>&1; echo "$?"; done`
+		`; do ` + codexRulesRead(`"$f"`) + `; echo "$?"; done`
 	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: codexRulesWait.Seconds()})
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking Codex about the seat's command rules: %w", err)

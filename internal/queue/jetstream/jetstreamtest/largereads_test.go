@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"errors"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -55,7 +53,10 @@ func TestALeafOfAFleetReadsADeadLetterAtTheCeilingWholeAndSeesItsDropAtOnce(t *t
 			t.Fatalf("keep a dead letter at the ceiling through the leaf: %v", err)
 		}
 	}
-	kept := listedWhole(ctx, t, member, subject, len(bodies))
+	kept, err := member.DeadLettersOn(ctx, subject)
+	if err != nil || len(kept) != len(bodies) {
+		t.Fatalf("the subject lists %d entries (%v), want the %d kept", len(kept), err, len(bodies))
+	}
 
 	for i, k := range kept {
 		frame, held, err := q.DeadLetterFrame(ctx, subject, k.Seq)
@@ -71,32 +72,5 @@ func TestALeafOfAFleetReadsADeadLetterAtTheCeilingWholeAndSeesItsDropAtOnce(t *t
 				"%t, %v: want it gone, as the leader that acknowledged the drop says", i,
 				len(frame), held, err)
 		}
-	}
-}
-
-// listedWhole is subject's listing once it holds want entries, read through q:
-// a listing reads whichever copy the broker places its consumer on, and a copy
-// may be a moment behind the keeps.
-//
-// AND A FLEET STILL SETTLING ITS ROUTES may answer the read with no responders,
-// which the queue reports as the broker unavailable: what every reader of the
-// dead letters asks again after, so this one does too, until its deadline. Any
-// other error fails the case at once.
-func listedWhole(ctx context.Context, t *testing.T, q *js.Queue, subject string, want int) []queue.Kept {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		kept, err := q.DeadLettersOn(ctx, subject)
-		switch {
-		case errors.Is(err, queue.ErrUnavailable):
-		case err != nil:
-			t.Fatalf("DeadLettersOn: %v", err)
-		case len(kept) == want:
-			return kept
-		}
-		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-			t.Fatalf("the subject lists %d entries (%v), want the %d kept", len(kept), err, want)
-		}
-		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
 	}
 }

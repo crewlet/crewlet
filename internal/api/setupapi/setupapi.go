@@ -258,6 +258,10 @@ type Options struct {
 	// node.
 	StateClaims StateClaims
 
+	// Stands is whether the session a trip was begun in still lets its person in
+	// ([trips.Options.Stands]). Required.
+	Stands func(ctx context.Context, name string) (bool, error)
+
 	// SSHTests is the fleet's record of each SSH server's latest Test
 	// connection, shown on its row.
 	SSHTests SSHTests
@@ -349,6 +353,7 @@ func New(opts Options) (*Service, error) {
 		{"NextLook", opts.NextLook == nil},
 		{"StateCipher", opts.StateCipher == nil},
 		{"StateClaims", opts.StateClaims == nil},
+		{"Stands", opts.Stands == nil},
 		{"Access", opts.Access == nil},
 		{"SSHTests", opts.SSHTests == nil},
 		{"SSH", opts.SSH == nil},
@@ -397,7 +402,8 @@ func New(opts Options) (*Service, error) {
 	}
 	var err error
 	s.trips, err = trips.New(trips.Options{
-		Leg: s.leg, Cipher: opts.StateCipher, Claims: opts.StateClaims, FleetTime: opts.FleetTime, Guard: s.guard, Base: opts.ExternalBase,
+		Leg: s.leg, Cipher: opts.StateCipher, Claims: opts.StateClaims, FleetTime: opts.FleetTime, Guard: s.guard,
+		Stands: opts.Stands, Base: opts.ExternalBase,
 	})
 	return s, err
 }
