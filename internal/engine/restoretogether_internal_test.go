@@ -512,6 +512,14 @@ func TestARestoreEndsWhereItsCopiesStandStill(t *testing.T) {
 		"six stand still": {ends: restoreStands, says: "messages of E), and 1 more stream. In all, ",
 			short:  func(time.Duration) ([]string, error) { return []string{"A", "B", "C", "D", "E", "F"}, nil },
 			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
+		"one was whole at one look alone": {ends: restoreAskEvery + restoreStands, says: "whole: B (node-2 has 1 of 2 messages of B). In all, ",
+			short: func(after time.Duration) ([]string, error) {
+				if after/restoreAskEvery == 1 {
+					return []string{"B"}, nil
+				}
+				return []string{"A", "B"}, nil
+			},
+			stored: func(time.Duration) map[string]uint64 { return alike(7) }},
 		"nothing moves any more": {ends: time.Minute + restoreStands, says: "whole: B (node-2 has 1 of 2 messages of B). In all, ",
 			short: func(after time.Duration) ([]string, error) {
 				return []string{"A", "B"}[min(int(after/time.Minute), 1):], nil
