@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,15 +13,20 @@ import (
 )
 
 // claudePointStandIn answers the point's question as Claude Code does: a line a
-// control request, from the file its home holds for that request, none where the
-// home holds none; and its release from the home's `version`. It keeps the arguments
-// it was started with, and exits as the home's `exit` file says.
+// control request, from the file its home holds for that request, the usage's one of
+// the model it was started on first (`usage-<model>`), none where the home holds none;
+// and its release from the home's `version`. It keeps the arguments it was started
+// with, a line in `asked` for each model it was asked on, and exits as the home's
+// `exit` file says.
 const claudePointStandIn = `#!/bin/sh
 [ "$*" != --version ] || { cat "$HOME/version"; exit; }
 printf '%s\n' "$*" > "$HOME/args"
+args=$*; model=${args##*--tools  --system-prompt crewlet}; model=${model# --model }
+echo "$model" >> "$HOME/asked"
+usage=$HOME/usage; [ ! -f "$HOME/usage-$model" ] || usage=$HOME/usage-$model
 while read -r line; do
 	case "$line" in
-	*get_context_usage*) [ ! -f "$HOME/usage" ] || cat "$HOME/usage" ;;
+	*get_context_usage*) [ ! -f "$usage" ] || cat "$usage" ;;
 	*get_settings*) [ ! -f "$HOME/settings" ] || cat "$HOME/settings" ;;
 	esac
 done
@@ -46,20 +52,25 @@ func claudePointBox(t *testing.T, usage, settings string) (*executor.Runner, san
 	}
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", claudePointStandIn)
 	for name, body := range map[string]string{"usage": usage, "settings": settings} {
-		if body == "" {
-			continue
-		}
-		answer := `{"type":"control_response","response":{"subtype":"success","request_id":"` + name + `","response":` +
-			body + "}}\n"
-		if strings.HasPrefix(body, "refused ") {
-			answer = `{"type":"control_response","response":{"subtype":"error","request_id":"` + name + `","error":"` +
-				strings.TrimPrefix(body, "refused ") + "\"}}\n"
-		}
-		if err = box.WriteFile(t.Context(), box.Home()+"/"+name, []byte(answer)); err != nil {
-			t.Fatalf("writing the %s answer: %v", name, err)
+		if body != "" {
+			claudePointAnswer(t, box, name, name, body)
 		}
 	}
 	return runner, box
+}
+
+// claudePointAnswer has the box's Claude Code answer request with body, from its home's file.
+func claudePointAnswer(t *testing.T, box sandbox.Sandbox, file, request, body string) {
+	t.Helper()
+	answer := `{"type":"control_response","response":{"subtype":"success","request_id":"` + request + `","response":` +
+		body + "}}\n"
+	if strings.HasPrefix(body, "refused ") {
+		answer = `{"type":"control_response","response":{"subtype":"error","request_id":"` + request + `","error":"` +
+			strings.TrimPrefix(body, "refused ") + "\"}}\n"
+	}
+	if err := box.WriteFile(t.Context(), box.Home()+"/"+file, []byte(answer)); err != nil {
+		t.Fatalf("writing the %s answer: %v", file, err)
+	}
 }
 
 // A CLAUDE CODE POINT IS THE BOX'S OWN WORD: the threshold its Claude Code
@@ -168,6 +179,69 @@ func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 			if tc.mark == "" && (point.BoxBytes != executor.ClaudeBoxBytes || point.Charge != 2 || point.Anchor != "") {
 				t.Errorf("the point reads %+v, want %d bytes beside the brief at two a token, unanchored", point,
 					executor.ClaudeBoxBytes)
+			}
+		})
+	}
+}
+
+// A LAUNCH THAT NAMES NO MODEL IS ASKED FOR ON THE SESSION'S OWN TOO, where a new session in the box would start on
+// another: Claude Code goes on with the one the session ran on, whatever the box's settings say by then. The lower of
+// the two points is the box's, and no answer for the session's own is none. A model the launch names is the run's, and
+// one that is the session's already is asked for once.
+//
+// Mutation: go by the box's answer alone, by the session's alone, or by the higher; take no answer for the session's
+// for the box's; ask for it though the launch names one, where it is the same, or where nothing compacts; and a row
+// goes red.
+func TestASessionsOwnModelIsAskedForWhereTheLaunchNamesNone(t *testing.T) {
+	t.Parallel()
+	const own, boxs = "claude-of-last-year-1", "claude-of-next-year-1"
+	usage := func(model string, point int) string {
+		return fmt.Sprintf(`{"model":%q,"autoCompactThreshold":%d,"isAutoCompactEnabled":true}`, model, point)
+	}
+	for _, tc := range []struct {
+		name          string
+		launch, ran   string // the model the launch names, and the session's
+		box, sessions string // what Claude Code answers on the model of its own choice, and on the session's
+		tokens        int64
+		never         bool
+		mark          sandbox.PointMark
+		asked         []string
+	}{
+		{name: "the session's compacts sooner", ran: own, box: usage(boxs, 967_000), sessions: usage(own, 167_000),
+			tokens: 167_000, asked: []string{"", own}},
+		{name: "the box's does", ran: own, box: usage(boxs, 167_000), sessions: usage(own, 967_000),
+			tokens: 167_000, asked: []string{"", own}},
+		{name: "nothing is said of the session's", ran: own, box: usage(boxs, 967_000), sessions: `{}`,
+			mark: sandbox.PointUnread, asked: []string{"", own}},
+		{name: "the session's is the box's", ran: boxs, box: usage(boxs, 967_000), sessions: usage(boxs, 1),
+			tokens: 967_000, asked: []string{""}},
+		{name: "in its larger window", ran: boxs, box: usage(boxs+"[1m]", 967_000), sessions: usage(boxs, 1),
+			tokens: 967_000, asked: []string{""}},
+		{name: "the session names none", box: usage(boxs, 967_000), tokens: 967_000, asked: []string{""}},
+		{name: "the launch names one", launch: boxs, ran: own, box: usage(boxs, 967_000), sessions: usage(own, 167_000),
+			tokens: 967_000, asked: []string{boxs}},
+		{name: "nothing compacts", ran: own, box: `{"model":"` + boxs + `","isAutoCompactEnabled":false}`,
+			sessions: usage(own, 167_000), never: true, asked: []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := claudePointBox(t, tc.box, `{"effective":{}}`)
+			if tc.sessions != "" {
+				claudePointAnswer(t, box, "usage-"+tc.ran, "usage", tc.sessions)
+			}
+			point, err := runner.ReadBoxPoint(t.Context(), box,
+				sandbox.PointAsk{Model: tc.launch, Release: "2.1.358", Anchor: tc.ran})
+			if err != nil {
+				t.Fatalf("ReadBoxPoint: %v", err)
+			}
+			if point.Mark != tc.mark || point.Tokens != tc.tokens || point.Never != tc.never || point.Anchor != "" ||
+				point.Release != "2.1.358" {
+				t.Errorf("the point reads %+v, want %d tokens, never %v, mark %q, unanchored, on 2.1.358", point, tc.tokens,
+					tc.never, tc.mark)
+			}
+			if asked := strings.Split(strings.TrimSuffix(boxFile(t, box, box.Home()+"/asked"), "\n"), "\n"); !slices.Equal(
+				asked, tc.asked) {
+				t.Errorf("Claude Code was asked on the models %q, want %q", asked, tc.asked)
 			}
 		})
 	}

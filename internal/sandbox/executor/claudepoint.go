@@ -84,8 +84,13 @@ func (ClaudeCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	return claudePointWithin(ctx, box, ask, come, claudePointWait)
 }
 
-// claudePointWithin is [ClaudeCode.readBoxPoint], the question ending in the box
-// at wait.
+// claudePointWithin is [ClaudeCode.readBoxPoint], each question ending in the box at
+// wait.
+//
+// WHERE THE LAUNCH NAMES NO MODEL, Claude Code goes on with the one the session's newest reply names, whatever its
+// settings name by then; an agent of theirs with a model of its own, or a variable that names one, still decides
+// (measured on 2.1.358). So where a new session here would start on another than that (ask.Anchor,
+// [resumedReading.model]), the question is put for that one too, and the lower point is the box's.
 func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 	come []sandbox.HarnessMemoryFile, wait time.Duration) (sandbox.BoxPoint, error) {
 
@@ -94,24 +99,48 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
+	point, model, err := claudePointAsked(ctx, box, paths, ask, start, wait)
+	if err != nil || point.Mark != "" || point.Never || ask.Model != "" || ask.Anchor == "" ||
+		ask.Anchor == strings.TrimSuffix(model, claudeLongWindow) {
+		return point, err
+	}
+	ask.Model, ask.Release = ask.Anchor, point.Release
+	own, _, err := claudePointAsked(ctx, box, paths, ask, start, wait)
+	if err != nil {
+		return sandbox.BoxPoint{}, err
+	}
+	if own.Mark != "" || !own.Never && own.Tokens < point.Tokens {
+		return own, nil
+	}
+	return point, nil
+}
+
+// claudeLongWindow ends the name of a model run in its larger window. No reply names it, and a session on that model
+// goes on in the larger one where a new session here would start in it (measured on 2.1.358).
+const claudeLongWindow = "[1m]"
+
+// claudePointAsked puts the question once, under the settings of start: the point, and the model it is stated for.
+func claudePointAsked(ctx context.Context, box sandbox.Sandbox, paths Paths, ask sandbox.PointAsk,
+	start map[string]map[string]json.RawMessage, wait time.Duration) (sandbox.BoxPoint, string, error) {
+
 	for _, name := range slices.Sorted(maps.Keys(start)) {
-		if err = writeJSON(ctx, box, paths.ClaudePointStart()+"/.claude/"+name, start[name]); err != nil {
-			return sandbox.BoxPoint{}, fmt.Errorf("executor: writing the settings to ask the box's Claude Code under: %w", err)
+		if err := writeJSON(ctx, box, paths.ClaudePointStart()+"/.claude/"+name, start[name]); err != nil {
+			return sandbox.BoxPoint{}, "", fmt.Errorf("executor: writing the settings to ask the box's Claude Code under: %w", err)
 		}
 	}
 	apart := start != nil
 	script, err := claudePointScript(ctx, paths, ask, apart)
 	if err != nil {
-		return sandbox.BoxPoint{}, err
+		return sandbox.BoxPoint{}, "", err
 	}
 	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: claudePointWait.Seconds()})
 	if err != nil {
-		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
+		return sandbox.BoxPoint{}, "", fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
 	}
 	if res.ExitCode != 0 {
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the box's Claude Code did not say where it compacts: "+
-			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
+			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), "", nil
 	}
 	out, _ := shellword.LoginSaid(res.Stdout)
 	said := claudePointSaidOf(out)
@@ -120,7 +149,7 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 	// for one asked apart, the workspace's. It says where the session compacts only where the launch names no model.
 	point := said.point(ask.Model == "" && (apart || claudeKeepsAnAgent(ask.Memory)))
 	point.Release = said.release
-	return point, nil
+	return point, said.answered[claudeUsageAsk].Response.Response.Model, nil
 }
 
 // claudeMovesPoint is every setting but those that hold rules, hooks and plugins: WHICH ONES MOVE THE POINT IS
@@ -254,9 +283,10 @@ type claudeControlLine struct {
 	} `json:"response"`
 }
 
-// claudeContextUsage is what the usage's answer states of compaction: whether it is on, where it compacts in
-// which window, and the one the session goes by later, if that is another ([claudeWindowAhead]).
+// claudeContextUsage is what the usage's answer states of compaction: on which model, whether it is on, where it
+// compacts in which window, and the one the session goes by later, if that is another ([claudeWindowAhead]).
 type claudeContextUsage struct {
+	Model     string `json:"model"`
 	On        *bool  `json:"isAutoCompactEnabled"`
 	Threshold *int64 `json:"autoCompactThreshold"`
 	Window    *int64 `json:"maxTokens"`

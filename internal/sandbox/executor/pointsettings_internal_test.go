@@ -323,6 +323,25 @@ func TestAPointUnderAnAgentTheBoxMayLackIsNone(t *testing.T) {
 	}
 }
 
+// THE SESSION'S OWN MODEL IS ASKED FOR UNDER WHAT THE START BRINGS TOO, as the one the box would start on is: in a
+// directory that holds it, laid anew for each question.
+//
+// Mutation: lay it for the first question alone, and this goes red.
+func TestASessionsOwnModelIsAskedForUnderWhatTheStartBrings(t *testing.T) {
+	t.Parallel()
+	r := NewClaudeCode()
+	box, saw := settledBox(t, r)
+	point, err := r.ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Release: "2.1.358", Anchor: "claude-of-last-year-1",
+		Memory:      setOfFiles(map[string]string{claudeSettingsStored: `{"autoCompactWindow":150000}`}),
+		MemorySetup: sandbox.MemorySetup{Made: true}})
+	if err != nil || point.Mark != "" || point.Tokens != 150_000 {
+		t.Errorf("the point reads %+v (%v), want 150,000 tokens", point, err)
+	}
+	if args := readAt(saw + "/args"); !strings.Contains(args, "--model claude-of-last-year-1") {
+		t.Errorf("the last question was asked by %q, want it for the session's own model", args)
+	}
+}
+
 // WHERE A CODEX SEAT KEEPS WHAT NO QUESTION CAN GO BY, THERE IS NO POINT: a model catalogue of its own, which the box
 // asked does not have, and what of a session its limit counts, on which Codex does not go by the whole.
 //

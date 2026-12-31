@@ -166,7 +166,8 @@ type PointAsk struct {
 	// Anchor is what the session's count was made under
 	// ([LaunchRecord.CountAnchor]), "" for none: a harness that keeps a setting
 	// of the session's own as it continues it is asked under that one, as
-	// Copilot keeps its context size whatever the box's settings say by then.
+	// Copilot keeps its context size whatever the box's settings say by then, and
+	// Claude Code its model where the launch names none.
 	Anchor string
 	// Env is the environment the run is handed, but for its telemetry: the
 	// documents and credentials the run's server reads are the ones the read
