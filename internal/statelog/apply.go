@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -133,6 +134,13 @@ type RunnerDeps struct {
 	// See [recordseal].
 	Verifier *recordseal.Verifier
 
+	// LookForKeys has this node read the fleet's keys now. It is asked once for each
+	// key that a record is under and the Verifier lacks, before that record counts as
+	// one this node can't open: a key is in the fleet's store before anything is signed
+	// under it, and a node that starts, or was held up, may not have heard of it. An
+	// error is retried as a failed fetch is. Nil looks nowhere.
+	LookForKeys func(context.Context) error
+
 	// Log is the same stream read by position, to establish that it still holds
 	// the record consumed at the checkpoint ([Runner.VerifyCheckpoint]).
 	// REQUIRED: without it a restored log's new history is applied on top of
@@ -252,6 +260,7 @@ type Runner struct {
 	applier  Applier
 	fetch    Fetcher
 	verifier *recordseal.Verifier
+	keys     lookedFor
 	log      CheckpointLog
 	trim     TrimWord
 	node     NodeEstate
@@ -485,7 +494,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 	case d.Verifier == nil:
 		// Refused, not defaulted to accepting: the boot fails naming the keyring.
 		return nil, fmt.Errorf("%w: %s's applier has no verifier, so it would apply "+
-			"any record that reached the broker — Tier A secrets.keys is required "+
+			"any record that reached the broker — the fleet's keys are required "+
 			"wherever a state-log domain runs", recordseal.ErrUnsigned, d.Domain.Name())
 	}
 	spec := d.Spec
@@ -530,6 +539,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		applier:   d.Applier,
 		fetch:     d.Fetch,
 		verifier:  d.Verifier,
+		keys:      lookedFor{look: d.LookForKeys},
 		log:       d.Log,
 		trim:      TrimWord{Of: d.Removed, Exact: d.Domain.ClaimsIdentity()},
 		node:      d.Node,
@@ -2027,6 +2037,21 @@ func (r *Runner) Run(ctx context.Context) error {
 				continue
 			}
 		}
+		// WHAT WAITED FOR A KEY is walked again once the keyring is another one.
+		if r.verifier.Version() != r.keys.triedAt {
+			taken, side, failed := r.openMore(ctx, w, beside)
+			tail = append(taken, tail...)
+			if failed != nil {
+				if stopped := r.faulted(ctx, side, failed); stopped != nil {
+					return stopped
+				}
+				pause = r.backOff(ctx, pause)
+				continue
+			}
+			if r.recoveredOn(ctx, sideRetained) {
+				pause = 0
+			}
+		}
 		run, level, err := r.nextRun(ctx, tail, &buffer)
 		if err != nil {
 			// A failed fetch may be a broker restored under this node: what is held
@@ -2074,6 +2099,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		r.unlevel()
 		tail = run
+		if stopped := r.openAgain(ctx, run); stopped != nil {
+			return stopped
+		}
 		if verifyErr := r.verifyBeforeApplying(ctx, run); verifyErr != nil {
 			if errors.Is(verifyErr, ErrStopped) {
 				verifyErr = r.stop(ctx, verifyErr)
@@ -2240,6 +2268,7 @@ func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
 	}
 	// What an earlier build retained, this one may now read: a build changes
 	// only at a boot, so the promise is kept here, before consuming anything above.
+	// What waits for a key is walked again as the loop runs ([Runner.openMore]).
 	return r.reprocess(ctx, w)
 }
 
@@ -2270,6 +2299,9 @@ const (
 	// sideGap is telling a gap the log lost records in from one of replaced
 	// ones, ended by the next that is told ([Runner.holdsShort]).
 	sideGap
+	// sideRetained is applying what was retained, once a key is there, ended by
+	// the next walk that ends ([Runner.openMore]).
+	sideRetained
 )
 
 // faulted classifies a failure of side: a STOP is returned to end the loop,
@@ -2492,6 +2524,7 @@ const ReprocessPage = 256
 // it was retained, and the anchor is a MAX. One transaction per record.
 func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 	reads := r.domain.RecordFields()
+	keys := r.verifier.Version()
 	var after int64
 	var applied, gated, kept int
 	for {
@@ -2524,11 +2557,7 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				kept++
 				continue
 			case recordseal.Tampered:
-				r.witness(ctx, verdict, row.payload, at)
-				return stopFor(StopForged, fmt.Errorf("%w: %s's retained record at packed position %d is "+
-					"not signed by this fleet — it was filed under a key this node "+
-					"did not hold and now fails under one it does",
-					ErrStopped, r.domain.Name(), row.position))
+				return r.forged(ctx, row.payload, at)
 			}
 			env, err := r.domain.Envelope(body)
 			if err != nil {
@@ -2570,14 +2599,19 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				// where its transaction committed, whichever path that was.
 				r.countSwept(result.swept)
 			}
+			// What this node lacks is read anew first, so that a listener finds it
+			// without the record just released. It is told of the commit either way.
+			err = r.RefreshDeferred(ctx)
 			r.applier.Committed(ctx)
+			if err != nil {
+				return err
+			}
 		}
 	}
+	// Only a walk that ended has tried them all.
+	r.keys.triedAt = keys
 	if applied == 0 && gated == 0 && kept == 0 {
 		return nil
-	}
-	if err := r.RefreshDeferred(ctx); err != nil {
-		return err
 	}
 	r.logger.InfoContext(ctx, "statelog_retained_reprocessed",
 		"domain", r.domain.Name(), "applied", applied, "gated", gated,
@@ -2736,23 +2770,17 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 	for _, m := range batch {
 		// Verified before the domain sees it: a domain's decoder is where
 		// attacker-controlled bytes get parsed.
-		body, verdict := r.verifier.Open(m.Payload)
+		body, verdict, err := r.openLooking(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		at := Position{Stream: r.spec.Name, Generation: gen, Seq: m.Seq}
+		if verdict == recordseal.Tampered {
+			return nil, r.stop(ctx, r.forged(ctx, m.Payload, at))
+		}
 		if verdict != recordseal.Verified {
 			// Outside the transaction, which the store may run twice.
-			r.witness(ctx, verdict, m.Payload,
-				Position{Stream: r.spec.Name, Generation: gen, Seq: m.Seq})
-		}
-		if verdict == recordseal.Tampered {
-			// PERMANENT, and it stops the loop: a MAC failing under a key this
-			// fleet holds was written by something that is not this fleet.
-			r.countWith(metrics.StatelogRecordsTampered, metrics.Attrs{
-				"domain": r.domain.Name(),
-			})
-			return nil, r.stop(ctx, stopFor(StopForged, fmt.Errorf("%w: %s's record at sequence %d is not "+
-				"signed by this fleet — its frame fails under the keys this node "+
-				"holds (%s), so something that can reach the broker wrote it and "+
-				"this node will not apply it or anything after it",
-				ErrStopped, r.domain.Name(), m.Seq, words.And(r.verifier.KeyIDs()))))
+			r.witness(ctx, verdict, m.Payload, at)
 		}
 		env, err := r.domain.Envelope(body)
 		if err != nil {
@@ -2793,7 +2821,7 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 		}
 		out = append(out, Record{
 			Envelope: env,
-			Position: Position{Stream: r.spec.Name, Generation: gen, Seq: m.Seq},
+			Position: at,
 			// The body to the applier, the frame to the table: a retained record is
 			// re-verified by the build that can finally read it.
 			Payload: body,
@@ -3233,9 +3261,9 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 			r.logger.WarnContext(ctx, "statelog_record_unverifiable",
 				"domain", r.domain.Name(), "position", rec.Position.String(),
 				"kind", rec.Kind, "node_holds", r.verifier.KeyIDs(),
-				"detail", "retained until this node's secrets.keys holds the key "+
-					"it was signed under; expected briefly during a keyring "+
-					"rotation and an operator error if it persists")
+				"detail", "retained until this node has the key it was signed "+
+					"under; expected briefly as a new one comes into use. If it "+
+					"persists, "+keyring.Shut)
 		case noteDeferred:
 			r.logger.WarnContext(ctx, "statelog_record_deferred",
 				"domain", r.domain.Name(), "position", rec.Position.String(),

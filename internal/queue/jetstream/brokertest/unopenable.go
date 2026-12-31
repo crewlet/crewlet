@@ -200,15 +200,16 @@ func blockFile(t testing.TB, storeDir, stream string, block int) string {
 }
 
 // messageDir is where the broker with its store under storeDir keeps stream's
-// messages.
+// messages. NOTHING IS THERE FOR AN INSTANT as it empties the stream: it moves the
+// messages away, and then what is left into their place (nats-server, purgeLocked).
 func messageDir(t testing.TB, storeDir, stream string) string {
 	t.Helper()
-	pattern := filepath.Join(storeDir, "jetstream", "*", "streams", stream, "msgs")
+	pattern := filepath.Join(storeDir, "jetstream", "*", "streams", stream)
 	found, err := filepath.Glob(pattern)
 	if err != nil || len(found) != 1 {
-		t.Fatalf("brokertest: %s names %v (%v), want the one directory of the stream's messages", pattern, found, err)
+		t.Fatalf("brokertest: %s names %v (%v), want the one directory of the stream", pattern, found, err)
 	}
-	return found[0]
+	return filepath.Join(found[0], "msgs")
 }
 
 // loop puts a link to itself where name was, until mend: an open of it, or of

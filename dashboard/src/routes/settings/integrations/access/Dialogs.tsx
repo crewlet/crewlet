@@ -774,7 +774,7 @@ export function ScopeDialog({
     <>
       {(refused || refusedScope(lane, want, seat.name)) && (
         <p
-          className={refused ? "t-caption agent-access-refused" : "t-caption"}
+          className={refused ? "agent-access-refused" : "t-caption"}
           role={refused ? "alert" : undefined}
         >
           {refused ?? refusedScope(lane, want, seat.name)}

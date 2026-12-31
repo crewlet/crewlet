@@ -46,6 +46,7 @@ var oneShots = map[string]oneShot{
 	"claude-sign-in":    {run: runClaudeSignIn, config: true},
 	"claude-change":     {run: runClaudeConfigChange, config: true},
 	"claude-distrust":   {run: runClaudeDistrust, config: true},
+	"claude-launch":     {run: runClaudeLaunch, config: true},
 	"claude-plugins":    {run: runClaudePlugins, config: true},
 	"claude-init":       {run: runClaudeInit},
 	"claude-memory":     {run: runClaudeMemory, config: true},

@@ -57,6 +57,13 @@ const claudeSettingsWritten = `{
     "z@m": true,
     "a@m": false
   },
+  "pluginConfigs": {
+    "z@m": {
+      "options": {
+        "level": 3
+      }
+    }
+  },
   "extraKnownMarketplaces": {
     "m": {
       "source": {
@@ -87,8 +94,8 @@ func settingsKeys(t *testing.T, content string) (keys []string, entries []Entry)
 }
 
 // A SETTING IS ONE ENTRY OF THE FILE CLAUDE CODE WROTE, which joins back byte for byte: a variable, a
-// permission rule, a hook, a plugin and a marketplace each, and every other key whole. An entry's text
-// is a settings file of its own, so it says where its setting stands.
+// permission rule, a hook, a plugin, a plugin's options and a marketplace each, and every other key
+// whole. An entry's text is a settings file of its own, so it says where its setting stands.
 //
 // Mutations, each red: keep a list of rules whole; hand a hook without its group's matcher; escape a
 // string as a page's script needs; sort the members; keep the newline in an entry's text.
@@ -97,7 +104,7 @@ func TestASettingOfClaudeCodesIsOneEntry(t *testing.T) {
 	keys, entries := settingsKeys(t, claudeSettingsWritten)
 	want := []string{"env.B", "env.A.b", "permissions.allow", "permissions.allow", "permissions.deny",
 		"permissions.defaultMode", "hooks.PreToolUse", "hooks.PreToolUse", "hooks.Stop", "enabledPlugins.z:m",
-		"enabledPlugins.a:m", "extraKnownMarketplaces.m", "autoMode", "nope", "big"}
+		"enabledPlugins.a:m", "pluginConfigs.z:m", "extraKnownMarketplaces.m", "autoMode", "nope", "big"}
 	if !slices.Equal(keys, want) {
 		t.Errorf("the file splits into\n%q\nwant\n%q", keys, want)
 	}
@@ -199,6 +206,31 @@ func TestWhatIsNoSettingsFileIsNotSplit(t *testing.T) {
 	}
 }
 
+// A MARKETPLACE IS ONE SETTING BY EITHER NAME of the key that holds it, the one Claude Code writes itself:
+// so two runs that each used another name land theirs in one file, of which it reads only the first
+// name's (measured, 2.1.358), and what it can't read of one is found by the place it names.
+//
+// Mutations, each red: keep the second name as it was written; read it beside the first in one file.
+func TestAMarketplaceIsOneSettingByEitherName(t *testing.T) {
+	t.Parallel()
+	const second = `{"additionalMarketplaces": {"m": {"source": {"source": "nosuch"}}, "n": {}}}`
+	keys, entries := settingsKeys(t, second)
+	if want := []string{"extraKnownMarketplaces.m", "extraKnownMarketplaces.n"}; !slices.Equal(keys, want) {
+		t.Errorf("%s splits into %q, want %q", second, keys, want)
+	}
+	first := `{"extraKnownMarketplaces": {"m": {"source": {"source": "nosuch"}}, "n": {}}}`
+	if _, want := settingsKeys(t, first); !slices.Equal(entries, want) {
+		t.Errorf("%s splits into\n%q\nwant what it does by the first name\n%q", second, entries, want)
+	}
+	if got := ClaudeSettingsAt(second, "extraKnownMarketplaces.m.source.source"); !slices.Equal(got, keys[:1]) {
+		t.Errorf("the fault of the marketplace m is %q's", got)
+	}
+	if keys, _ = settingsKeys(t, `{"additionalMarketplaces": {"m": {}}, "extraKnownMarketplaces": {"n": {}}}`); !slices.Equal(keys,
+		[]string{"extraKnownMarketplaces.n"}) {
+		t.Errorf("a file of both names splits into %q, want the first name's alone", keys)
+	}
+}
+
 // NO TWO SETTINGS SHARE A KEY, whatever their names, and each is one a record carries: a name a key does
 // not take, or has no room for, is there by its digest.
 //
@@ -274,7 +306,8 @@ func FuzzASettingsFileComesBackTheSame(f *testing.F) {
 	for _, seed := range []string{claudeSettingsWritten, "{\"\\u0000\": \"\\u007f\xff\"}", `{"a": 1, "a": 2, "\u0061": 3}`,
 		`{"hooks": {"Stop": [{"hooks": 1}, 2, {"hooks": [3, 3], "a": 1}, {"a": 1, "hooks": [4]}]}}`,
 		`{"permissions": {"allow": [1e400, -0.0, null, "\ud800", {"b": 1, "a": 2}]}, "env": []}`,
-		`{"env": {"a": 1, "a": {}}, "hooks": {"": []}}`} {
+		`{"env": {"a": 1, "a": {}}, "hooks": {"": []}}`, `{"additionalMarketplaces": {"a": 1}, "pluginConfigs": {"p@a": {}}}`,
+		`{"additionalMarketplaces": 1, "extraKnownMarketplaces": null}`} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, content string) { comesBackTheSame(t, ClaudeSettings, content) })

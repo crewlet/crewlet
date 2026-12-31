@@ -345,9 +345,10 @@ type stateLog struct {
 	// says nothing.
 	floor BrokerFloor
 
-	// ring is the Tier A keyring every record is signed under and verified
-	// against, read once: only a restart changes it.
-	ring recordseal.Source
+	// ring is the keys that every record is signed under and verified against, and
+	// lookForKeys reads them anew where a record is under one that isn't there.
+	ring        recordseal.Source
+	lookForKeys func(context.Context) error
 
 	// snapshot is what this node's snapshot loop last concluded, for the
 	// position heartbeat (the loop runs on the staleness interval, the
@@ -753,19 +754,21 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	if err != nil {
 		return nil, err
 	}
-	// The keyring is required wherever a domain runs, checked here so the
-	// refusal names the configuration. Every record is signed under it: the
-	// broker's admission vouches for a connection, never a record.
-	ring, err := recordKeyring(boot)
-	if err != nil {
-		return nil, err
-	}
+	// Every record is signed: the broker's admission vouches for a connection,
+	// never a record. Checked here, before anything runs.
+	ring := e.keys.Signing()
 	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), ring); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
-		ring:   ring,
+		ring: ring,
+		lookForKeys: func(ctx context.Context) error {
+			// In one window, as at a start: a log waits on the answer.
+			looking, looked := context.WithTimeout(ctx, host.Clustered().SequenceBudget())
+			defer looked()
+			return e.keys.Look(looking)
+		},
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		starting: e.starting,
 		epoch:    e.applyEpoch,
@@ -1184,7 +1187,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		return nil, err
 	}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
-		Domain: domain, Spec: spec, Applier: applier, Fetch: consumer, Verifier: verifier,
+		Domain: domain, Spec: spec, Applier: applier, Fetch: consumer, Verifier: verifier, LookForKeys: s.lookForKeys,
 		// The replicated estate, not the node's own file: the applier pins
 		// a connection for its loop's life on the estate's pool, sized one
 		// per log ([estateLogs]); on the node's file it would refuse its
@@ -2641,7 +2644,8 @@ const (
 	joinDonorUnready joinOutcome = "donor_unready"
 
 	// joinUnfit: this node is behind, and the artefact it was offered did not
-	// survive the transfer or its inspection, or its donor knows that a log left it.
+	// survive the transfer or its inspection. Or no peer re-anchored past it and one
+	// holds a snapshot that a log left: no fleet without one ([statelog.NoOffer.Left]).
 	joinUnfit joinOutcome = "unfit"
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
@@ -2684,6 +2688,10 @@ func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 		return joinUnfit
 	case len(none.NotHeld) > 0:
 		return joinKeptOut
+	case none.Left && len(n.passed) == 0:
+		// NOT A FLEET WITHOUT A SNAPSHOT, by which the usage log goes on without what it lost.
+		// Past a reanchor nothing was offered, so no fault of this node's kept it out.
+		return joinUnfit
 	}
 	return joinNoDonor
 }

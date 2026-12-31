@@ -26,7 +26,7 @@ func (t Told) Touches(o Told) bool {
 
 // Tells is every change t.Now makes of the text it was made from, but for what is the run's or the harness's own: READ OFF THE
 // TWO TEXTS, not off what [Run.Changed] makes of them, so that what a merge lost on the way is found ([Run.Missing]). None where
-// one of them does not read, which [Run.Changed] says.
+// one of them does not read, which [Run.Changed] says, nor any where the file was changed since (t.Since).
 func (r Run) Tells(t Texts) []Told {
 	n, err := r.Form.values(t.Now.Bytes)
 	all, lerr := r.launches(t)
@@ -37,7 +37,9 @@ func (r Run) Tells(t Texts) []Told {
 		all = made
 	}
 	f, _ := r.asLaid(all[0].f, all[0].l)
-	return r.merging(all, false).tells(nil, entry{f, true}, entry{all[0].l, true}, entry{n, true})
+	return slices.DeleteFunc(r.merging(all, false).tells(nil, entry{f, true}, entry{all[0].l, true}, entry{n, true}), func(told Told) bool {
+		return slices.ContainsFunc(t.Since, told.Touches)
+	})
 }
 
 // tells is that below path: f the home's own as the launch had it, l as that wrote it, and n the text.
@@ -85,6 +87,16 @@ func (r Run) Missing(told []Told, texts ...Text) []Told {
 			return e.equal(t.as) || e.equal(t.less) || t.Out && !e.set
 		})
 	})
+}
+
+// Differ is each of told whose entry a has otherwise than b; all of them where one does not read.
+func (r Run) Differ(told []Told, a, b Text) []Told {
+	av, aerr := r.Form.values(a.Bytes)
+	bv, berr := r.Form.values(b.Bytes)
+	if errors.Join(aerr, berr) != nil {
+		return told
+	}
+	return slices.DeleteFunc(slices.Clone(told), func(t Told) bool { return r.entryAt(av, t.path).equal(r.entryAt(bv, t.path)) })
 }
 
 // Overtaken is each of told that a text made from an older one than home changes, home having been changed there since, and that back

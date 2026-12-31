@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -205,10 +206,10 @@ var ErrNoPublisher = errors.New("engine: reconciler needs a publisher")
 
 // ErrNoKeyring reports a reconciler on an engine that holds no keyring, which
 // only an Engine built by hand can be: [New] refuses to start without one.
-var ErrNoKeyring = errors.New("engine: reconciler needs the engine's keyring " +
-	"(secrets.keys): a peer's revision is authenticated by its seal, and a " +
-	"reconciler without one would apply a body anything reaching the " +
-	"coordination store could have written")
+var ErrNoKeyring = errors.New("engine: reconciler needs the fleet's keys: a " +
+	"peer's revision is authenticated by its seal, and a reconciler without " +
+	"them would apply a body anything reaching the coordination store could " +
+	"have written")
 
 // NewReconciler builds the loop.
 //
@@ -984,9 +985,8 @@ func openRefusal(revisionID string, local bool, err error) error {
 			"that reaches the broker could have written it. An admin replaces it "+
 			"by sending the whole document with PUT /config: %w", revisionID, err)
 	default:
-		return fmt.Errorf("engine: revision %s does not open under this node's "+
-			"keyring, so it is neither applied nor kept; every node has to hold "+
-			"the key the fleet seals under in secrets.keys: %w", revisionID, err)
+		return fmt.Errorf("engine: revision %s is sealed under a key that this node "+
+			"does not hold, so it is neither applied nor kept; %s: %w", revisionID, keyring.Shut, err)
 	}
 }
 

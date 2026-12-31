@@ -791,7 +791,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the fleet's store as a node does: %v", err)
 	}
-	cipher, err := boot.Secrets.Cipher()
+	cipher, err := secrets.NewCipher(onTheFleet.Keys.Sealing())
 	if err != nil {
 		t.Fatal(err)
 	}

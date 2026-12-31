@@ -32,13 +32,12 @@ that ran it**, bound to its record, written through by the applier and opened
 only by an administrator's audit read. Its stdin and output are kept as their
 sizes and SHA-256 digests alone.
 
-**A rekey moves a command's text onto the active key with a record**, a
-`resealed` op on the command's own subject carrying the same text sealed
-afresh, which every data node applies; no node rewrites its own rows.
-`crewlet secrets rekey` publishes one for every command still under another
-key (`access_values` on `GET /secrets` counts them), so an old key can leave
-the ring without a command's audit reading as unreadable for the
-`access_history.retention_days` (400 by default, 3650 at most) it is kept. A
+**A command's text moves to the key in use with a record**, a `resealed` op
+on the command's own subject carrying the same text sealed afresh, which
+every data node applies; no node rewrites its own rows. Once the fleet's key
+was renewed (ADR-4456), the node that sees to it publishes one for every
+command still under another key (`access_values` on `GET /secrets` counts
+them), so that what was run is under the key in use, as all else is. A
 command's failure is a closed word, never text, so no error can carry the
 command or its output into a row in the clear.
 

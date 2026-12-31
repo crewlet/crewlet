@@ -116,11 +116,7 @@ function ChangeRef({ change }: { change: CodeChangeLanding }) {
   return (
     <>
       {at ? (
-        <a
-          className="mono t-link code-prov__ref"
-          href={href(changePath(at.repo, at.number))}
-          title={change.title}
-        >
+        <a className="mono t-link" href={href(changePath(at.repo, at.number))} title={change.title}>
           {change.ref}
         </a>
       ) : (

@@ -965,8 +965,7 @@ var sealedCountStatements = []string{
 }
 
 // SealedKeys counts the commands and the verdicts by the keyring key that
-// sealed their texts: what a keyring rotation waits out before an old key may
-// leave the ring.
+// sealed their texts.
 func (r *Reader) SealedKeys(ctx context.Context) (SealedCount, error) {
 	out := secrets.KeyCounts{}
 	_, err := r.log.Read(ctx, stale.Query(DomainScope(), true), func(tx *sql.Tx) error {

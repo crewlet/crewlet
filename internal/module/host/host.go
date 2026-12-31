@@ -168,6 +168,7 @@ type Host struct {
 	charged  int64          // what of the line is taken
 	leaving  int64          // how much of that is a worker's that was told to end
 	waiting  []*ticket      // in the order that they have their turn ([Host.join])
+	compiles bool           // whether a compile has its turn, which one alone has at a time
 	unlocked sync.Once      // says once that a worker runs without a wall
 }
 
@@ -204,7 +205,7 @@ func New(c Config) *Host {
 	}
 	l := standard
 	l.line = max(cmp.Or(c.Memory, mostMemory), leastMemory)
-	l.compile = min(l.compile, l.line)
+	l.mostCompile = min(l.mostCompile, l.line)
 	return &Host{dir: c.Dir, limits: l, command: workerProcess, stopping: make(chan struct{}),
 		programs: map[programID]*installed{}, of: map[string]int{}}
 }
@@ -318,9 +319,10 @@ type limits struct {
 	runs, each int
 
 	// memory is what one run may have, program what a worker is charged while it
-	// loads, compile what a compile may map, spare what a worker may map past what it
-	// is charged, and line what all that is charged may come to.
-	memory, program, compile, spare, line int64
+	// loads, compile what a compile may map at first and mostCompile once that was too
+	// little, spare what a worker may map past what it is charged, and line what all that
+	// is charged may come to.
+	memory, program, compile, mostCompile, spare, line int64
 
 	// own is the least that a run has of its own time ([limits.ownTime]), and grace what
 	// one that is over has for its next call, after that, before its process is ended.

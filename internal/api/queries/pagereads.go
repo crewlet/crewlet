@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -225,7 +226,7 @@ func (s Sources) page(ctx context.Context, p Params) (any, error) {
 		case errors.Is(err, search.ErrIndexBuilding):
 			out.LinkedFromStatus = LinkedFromBuilding
 		case err != nil:
-			log.WarnContext(ctx, "page_backlinks_unavailable", "page", detail.Page.ID, "error", err)
+			log.Log(ctx, logging.UnreadLevel(ctx), "page_backlinks_unavailable", "page", detail.Page.ID, "error", err)
 			out.LinkedFromStatus = LinkedFromUnavailable
 		default:
 			out.LinkedFrom = linksFor(ctx, links)
@@ -295,7 +296,7 @@ func (s Sources) pageReads(ctx context.Context, p Params) (any, error) {
 		}
 		places, err := s.Work.TurnPlaces(ctx, runs, statelog.Freshness{Level: statelog.ReadStale})
 		if err != nil {
-			log.WarnContext(ctx, "page_reads_turns_unread", "page", page, "error", err.Error())
+			log.Log(ctx, logging.UnreadLevel(ctx), "page_reads_turns_unread", "page", page, "error", err.Error())
 		}
 		for i, r := range answer.Readers {
 			if place, ok := places[r.LastTurnID]; ok {

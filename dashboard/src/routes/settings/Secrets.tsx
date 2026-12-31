@@ -528,7 +528,7 @@ export function Secrets({ name }: { name?: string }) {
             <StatCard
               label="Distinct key ids"
               value={new Set(list.map((r) => r.key_id)).size}
-              sub="a rekey moves every value onto a new one"
+              sub="a rekey moves every value onto the one in use"
             />
           </StatGroup>
         </Card>
@@ -613,7 +613,7 @@ export function Secrets({ name }: { name?: string }) {
                 key: "key",
                 header: "Key id",
                 shrink: true,
-                // First to go: one id covers every row until a rekey, so the
+                // First to go: as a rule one id covers every row, so the
                 // column repeats itself down the list.
                 drop: 1,
                 sortValue: (s) => s.key_id,

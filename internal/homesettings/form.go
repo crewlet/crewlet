@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The lines a launch puts around its run's instructions in a text setting that may hold the person's
@@ -26,16 +27,25 @@ func Instructions(text string) string {
 
 // bridged is the address of a run's tool bridge, by its route and its token's beginning
 // (mcpbridge.PathPrefix, and runtoken's version), whichever node serves it.
-var bridged = regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.`)
+var bridged = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.`)
+})
 
 // ownPath is a path in the directory a box keeps the engine's own files in (sandbox.WorkDirName), at the
 // start of a text or of one of a command line's words.
-var ownPath = regexp.MustCompile(`(?:^|[\s'"=])/(?:[^\s'"]*/)?\.crewlet/`)
+var ownPath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s'"=])/(?:[^\s'"]*/)?\.crewlet/`)
+})
 
-// formed reports whether v, a server, has the address of a run's tool bridge, whatever its name.
+// serverFile is a run's own file for one of its MCP servers (the executor's Paths.MCPServers), whichever box's.
+var serverFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^/(?:.*/)?\.crewlet/mcp-servers/mcp-[^/]+$`)
+})
+
+// formed reports whether v, a server, has the address of a run's tool bridge, whatever its name, or is started from a run's own file.
 func formed(v any) bool {
-	for _, text := range texts(v) {
-		if bridged.MatchString(text) {
+	for at, text := range texts(v) {
+		if field, _, _ := strings.Cut(at, "\x00"); bridged().MatchString(text) || field == "args" && serverFile().MatchString(text) {
 			return true
 		}
 	}
@@ -44,7 +54,7 @@ func formed(v any) bool {
 
 // engines reports whether v, an entry of a list, names a file of the engine's.
 func engines(v any) bool {
-	return slices.ContainsFunc(slices.Collect(maps.Values(texts(v))), ownPath.MatchString)
+	return slices.ContainsFunc(slices.Collect(maps.Values(texts(v))), ownPath().MatchString)
 }
 
 // unmarked is text without the instructions between the two lines, the empty line before them with
@@ -109,7 +119,7 @@ type Left struct {
 
 // Leave is now, such a file, without what is a run's there. It is held to that of launches it was made from, if
 // any ([Run.wrote]), and WHAT STILL HAS THE FORM of a run's goes whatever is recorded: a server at a tool
-// bridge's address, instructions between their two lines, and an entry of the run's lists that names a file of
+// bridge's address or started from a run's file, instructions between their two lines, and an entry of the run's lists that names a file of
 // the engine's. Those go whole, and what they had displaced is not looked for. home is the person's own
 // elsewhere, none to name nothing strange. A text that doesn't read is [ErrUnread], and stays.
 func (r Run) Leave(now, home Text, launches []Launch) (Left, error) {

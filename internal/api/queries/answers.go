@@ -1688,7 +1688,7 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 	}
 	listing, coverage, err := s.Events.SeatPhases(ctx, agentID, before)
 	if err != nil {
-		log.WarnContext(ctx, "agent_history_unavailable", "agent_id", agentID, "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "agent_history_unavailable", "agent_id", agentID, "error", err)
 		return []store.EventRecord{}, "", nil
 	}
 	records := listing.Rows

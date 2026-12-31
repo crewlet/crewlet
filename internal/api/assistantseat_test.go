@@ -233,11 +233,12 @@ func TestAnAgentSeatAsksTheStepUp(t *testing.T) {
 // every surface mounted, the generic tools cannot name a route whose verb is on
 // the human-only list (inviting somebody, which answers an invitation link;
 // minting a token; revealing a secret; a frame's view ticket), and can name the
-// directory's ordinary edits beside them, which an administrator approves.
+// directory's ordinary edits beside them, which an administrator approves, as
+// they do a renewal of the key that the secrets are under.
 // Every route the list keeps out is still refused by its own row if an exec
 // grant reached it anyway (TestEveryGuardedRouteAdmitsTheAssistantAsItsPerson).
-// Mutation: drop iam.signin.write from the human-only list and the invitation
-// is offered.
+// Mutations: drop iam.signin.write from the human-only list and the invitation
+// is offered; mount the renewal on the secrets' write.
 func TestAHumanOnlyRouteIsNeverOffered(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable(everySurfaceApp(t).AssistantRoutes())
@@ -258,7 +259,7 @@ func TestAHumanOnlyRouteIsNeverOffered(t *testing.T) {
 		}
 	}
 	for _, open := range []string{"PATCH /iam/people/{id}", "DELETE /iam/people/{id}",
-		"PUT /config/units/{id}", "GET /secrets"} {
+		"PUT /config/units/{id}", "GET /secrets", "POST /secrets/rekey"} {
 		if _, offered := table.Lookup(open); !offered {
 			t.Errorf("%s is its person's own and the generic tools may not name it", open)
 		}

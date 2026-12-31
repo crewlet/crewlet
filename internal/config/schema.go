@@ -829,12 +829,12 @@ func (g *schemaGen) bootstrapRules() []any {
 		"then":     has("stream", has("url", map[string]any{"minLength": 1})),
 	}
 
-	// Every node carries a keyring, whatever its roles: every state-log
-	// record is signed and verified under it. Not a `required` directive
-	// on the field, because what the validator refuses is an EMPTY list
-	// as much as an absent one, and a directive can say only the second.
+	// Every node carries a keyring, whatever its roles: it opens the
+	// fleet's own keys. Not a `required` directive on the field, because
+	// what the validator refuses is an EMPTY list as much as an absent
+	// one, and a directive can say only the second.
 	keyringOnEveryNode := map[string]any{
-		"$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: every state-log record is signed under it.",
+		"$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: they open the fleet's own keys.",
 		"anyOf": []any{
 			has("secrets", has("keys", map[string]any{"minItems": 1})),
 			has("secrets", has("vault", map[string]any{"type": "object"})),

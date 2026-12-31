@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -358,7 +359,7 @@ func (s Sources) chatReadState(ctx context.Context, who string) (coord.ChatReadS
 	}
 	state, err := s.ChatReads.ChatRead(ctx, who)
 	if err != nil {
-		log.WarnContext(ctx, "chat_read_state_unreadable", "handle", who, "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "chat_read_state_unreadable", "handle", who, "error", err)
 		return coord.ChatReadState{}, false
 	}
 	return state, true

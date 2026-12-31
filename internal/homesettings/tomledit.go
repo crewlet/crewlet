@@ -8,25 +8,20 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/BurntSushi/toml"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 func tomlValues(text []byte) (map[string]any, error) {
 	values := map[string]any{}
-	if _, err := toml.Decode(string(text), &values); err != nil {
+	if err := tomltext.Decode(string(text), &values); err != nil {
 		return nil, err
 	}
 	return values, nil
 }
 
-func encodeTOML(values map[string]any) ([]byte, error) {
-	var b bytes.Buffer
-	if err := toml.NewEncoder(&b).Encode(values); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
-}
+func encodeTOML(values map[string]any) ([]byte, error) { return tomltext.Encode(values) }
 
 // tomlStatement is one header or one key of a TOML text and where it lies in it:
 // from the start of its line to the end of its last.
@@ -142,7 +137,9 @@ func (s *tomlScan) lineOver() bool {
 	return false
 }
 
-var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+`)
+var bareKey = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]+`)
+})
 
 // key is the names of a key, dotted ones apart, up to what follows it.
 func (s *tomlScan) key() ([]string, error) {
@@ -153,7 +150,7 @@ func (s *tomlScan) key() ([]string, error) {
 		if rest == "" {
 			return nil, errTOMLScan
 		}
-		if name := bareKey.FindString(rest); name != "" {
+		if name := bareKey().FindString(rest); name != "" {
 			names = append(names, name)
 			s.at += len(name)
 		} else {
@@ -399,7 +396,9 @@ func (e *tomlEdit) add(path []string, have, want map[string]any) bool {
 		}
 		lines = append(lines, tomlKey(key)+" = "+value)
 	}
-	if (len(lines) > 0 || len(want) == 0 && have == nil) && !e.insert(path, lines) {
+	// EMPTIED, a table that only the headers of what it held named needs one of its own.
+	emptied := len(path) > 0 && len(have) > 0 && len(want) == 0 && !e.headed(path)
+	if (len(lines) > 0 || len(want) == 0 && have == nil || emptied) && !e.insert(path, lines) {
 		return false
 	}
 	for _, key := range slices.Sorted(maps.Keys(want)) {
@@ -413,21 +412,26 @@ func (e *tomlEdit) add(path []string, have, want map[string]any) bool {
 	return true
 }
 
+// headed reports whether a header of the table path's own stands in the text.
+func (e *tomlEdit) headed(path []string) bool {
+	return slices.ContainsFunc(e.statements, func(s tomlStatement) bool { return s.header && slices.Equal(s.path, path) })
+}
+
 // insert puts lines at the end of the table path's own keys, or a table of
 // that name with them at the text's end.
 func (e *tomlEdit) insert(path, lines []string) bool {
 	last, below := -1, false
 	for i, s := range e.statements {
-		if e.gone[i] || s.array {
+		if s.array {
 			continue
 		}
-		if slices.Equal(s.under, path) {
+		below = below || s.header && hasPrefix(s.path, path)
+		if !e.gone[i] && slices.Equal(s.under, path) {
 			last = i
 		}
-		below = below || s.header && hasPrefix(s.path, path)
 	}
 	if last < 0 && len(path) > 0 {
-		// A TABLE THAT STANDS WITH NO HEADER AT OR BELOW IT is an inline one, or
+		// A TABLE THAT STOOD WITH NO HEADER AT OR BELOW IT is an inline one, or
 		// made by a key of several names: neither takes a header.
 		if _, stands := find(e.have, path).value.(map[string]any); stands && !below {
 			return false
@@ -504,7 +508,7 @@ func holdsTable(value any) bool {
 
 // tomlKey is name as a key is written.
 func tomlKey(name string) string {
-	if bareKey.FindString(name) == name && name != "" {
+	if bareKey().FindString(name) == name && name != "" {
 		return name
 	}
 	b, _ := encodeTOML(map[string]any{name: false})

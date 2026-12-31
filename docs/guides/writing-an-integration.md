@@ -334,7 +334,7 @@ Where the app lets you choose the secret, have the engine make it (`make: token`
 | lets a person of the company sign in instead of giving a key | [`sign_in`](../reference/module-format.md#kept-values) in the file |
 | renews a token with a refresh token that works once | [`issued` with `next`](../reference/module-format.md#kept-values) in the file |
 | wants a person on its own pages for each agent, to make an app or let it in | a [`trip`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#trip). Some apps send the person back without its state: the engine then asks for `accounts`, which has to find what they did |
-| gives its products one account for an agent | [`beside`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#accounts), which says where else the agent is on, so that turning it off in one leaves the others |
+| gives its products one account for an agent | [`beside`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#accounts), which says where else the agent is on, so that turning it off in one leaves the others. Give the account the same `id` at each: by that the dashboard tells people which accounts they must not delete |
 | has MCP servers of its own for some connections alone | [`only`](../reference/module-format.md#servers) of a server |
 | fills a draft and publishes it at the end | a [`staged` plan with `undo`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#a-call-that-is-done-whole-or-not-at-all). `undo` throws the draft away. It can't take back what was published, so only the last write may take effect |
 

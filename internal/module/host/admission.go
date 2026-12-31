@@ -95,6 +95,7 @@ func (h *Host) left(t *ticket) {
 	defer h.next()
 	if t.program == nil {
 		h.charged -= t.room
+		h.compiles = false
 		return
 	}
 	i := t.program
@@ -122,13 +123,17 @@ func (h *Host) left(t *ticket) {
 
 // next gives a turn to each ticket that can have one. h.mu is held.
 //
-// In the order of the line ([Host.join]), with one exception: a run of a module that has
-// its half is passed over. One that waits for memory is not, or smaller ones would go past
-// it forever.
+// In the order of the line ([Host.join]), but for what waits for something else than memory: a
+// run of a module that has its half, and a compile while another goes on. What waits for memory
+// is not passed over, or smaller ones would go past it forever.
 func (h *Host) next() {
 	for at := 0; at < len(h.waiting) && !h.closed; {
 		t := h.waiting[at]
 		need := t.room
+		if t.program == nil && h.compiles {
+			at++
+			continue
+		}
 		if i := t.program; i != nil {
 			if h.runs == h.limits.runs {
 				return
@@ -159,6 +164,8 @@ func (h *Host) next() {
 			}
 			i.runs++
 			t.worker = i.worker
+		} else {
+			h.compiles = true
 		}
 		close(t.turn)
 	}
@@ -175,19 +182,27 @@ func (h *Host) weight(i *installed) int64 {
 
 // room is whether the line has need left. Where it has not, idle workers are ended, the
 // longest idle first, until it will have: a worker's memory is given back once it is
-// gone, and [Host.next] is asked again then. h.mu is held.
+// gone, and [Host.next] is asked again then. NONE IS ENDED WHERE ALL OF THEM WOULD NOT BE
+// ENOUGH, since its next run would have to start it again. h.mu is held.
 func (h *Host) room(need int64, but *installed) bool {
-	for h.charged-h.leaving+need > h.limits.line {
-		var idle *installed
-		for _, i := range h.programs {
-			if i != but && i.worker != nil && i.runs == 0 && (idle == nil || i.since.Before(idle.since)) {
-				idle = i
-			}
+	over := h.charged - h.leaving + need - h.limits.line
+	var idle []*installed
+	var frees int64
+	for _, i := range h.programs {
+		if i != but && i.worker != nil && i.runs == 0 {
+			idle, frees = append(idle, i), frees+i.worker.charge
 		}
-		if idle == nil {
-			return false
+	}
+	if frees < over {
+		return false
+	}
+	slices.SortFunc(idle, func(a, b *installed) int { return a.since.Compare(b.since) })
+	for _, i := range idle {
+		if over <= 0 {
+			break
 		}
-		h.end(idle, errCrowded)
+		over -= i.worker.charge
+		h.end(i, errCrowded)
 	}
 	return h.charged+need <= h.limits.line
 }

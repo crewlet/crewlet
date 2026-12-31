@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -107,6 +108,9 @@ type retentionReport struct {
 	// Uncompared its copies that nobody could compare for ten minutes.
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
 	Uncompared []statelog.UncomparedReport `json:"uncompared"`
+
+	// LastWhole is the files that the node keeps of copies as they were when all were last whole.
+	LastWhole *statelog.LastWholeReport `json:"last_whole"`
 }
 
 // retentionDomain is one registered domain's row.
@@ -613,14 +617,24 @@ func retentionReplica(w io.Writer, report retentionReport) {
 }
 
 // retentionCopies prints what the node's broker says of its copies of streams beside its alarms, and
-// nothing where it has nothing to say. NEITHER IS AN ALARM: the old blocks are kept in case somebody misses
-// what only they hold, and a copy nobody could compare isn't known to lack anything.
+// nothing where it has nothing to say. NONE IS AN ALARM: the old blocks, and those of the last whole copies, are
+// kept in case somebody misses what only they hold, and a copy nobody could compare isn't known to lack anything.
 func retentionCopies(w io.Writer, report retentionReport) {
+	until := func(at *time.Time) string {
+		if at == nil {
+			return "-"
+		}
+		return at.UTC().Format(time.RFC3339)
+	}
 	if len(report.SetAside) > 0 {
 		fmt.Fprintf(w, "\nOLD BLOCKS (%s)\tDIRECTORY\tKEPT AT LEAST UNTIL\n", report.NodeID)
 		for _, s := range report.SetAside {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, s.KeptUntil.UTC().Format(time.RFC3339))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, until(s.KeptUntil))
 		}
+	}
+	if last := report.LastWhole; last != nil {
+		fmt.Fprintf(w, "\nLAST WHOLE (%s)\tSIZE\tGIVEN UP\tDIRECTORY\tKEPT AT LEAST UNTIL\n%d stream(s)\t%s\t%d\t%s\t%s\n",
+			report.NodeID, last.Streams, humanBytes(last.Bytes), last.GivenUp, cmp.Or(strings.Join(last.Dirs, ", "), "-"), until(last.KeptUntil))
 	}
 	if len(report.Uncompared) > 0 {
 		fmt.Fprintf(w, "\nNOT COMPARED (%s)\tBESIDE\tSINCE\tWHY\n", report.NodeID)

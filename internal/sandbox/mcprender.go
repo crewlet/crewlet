@@ -70,13 +70,20 @@ type MCPServer struct {
 	// it: Claude Code's per-server `timeout`, OpenCode's `timeout.execution`.
 	// Zero leaves the harness its own.
 	//
-	// SET ON THE BRIDGE'S SERVERS ALONE, to the bridge's longest answer
-	// (internal/api/mcpbridge's Bridge.CallTimeout): the bridge keeps a running
-	// call alive past every silence check, so a hung call would otherwise wait
-	// out the harness default (Claude Code's 1e8 ms, OpenCode's twelve hours,
-	// per their bundles). An in-box server is the harness's to
-	// time.
+	// The bridge's servers have the bridge's longest answer
+	// (internal/api/mcpbridge's Bridge.CallTimeout), a box's own the server's
+	// `request_timeout_seconds`: a hung call would otherwise wait out the
+	// harness default (Claude Code's 1e8 ms, OpenCode's twelve hours, per
+	// their bundles).
 	CallTimeout time.Duration
+
+	// StartTimeout is how long the harness gives the server to start: to answer
+	// its handshake, and to list its tools. Zero leaves the harness its own.
+	//
+	// SET ON A BOX'S OWN SERVERS ALONE, to the server's
+	// `startup_timeout_seconds`: the engine's own are there before the run is,
+	// so each runner gives them a wait of its own.
+	StartTimeout time.Duration
 
 	// Tools are the tools the server lists as the run starts, by name, where
 	// the engine knows them: the bridge's own server's

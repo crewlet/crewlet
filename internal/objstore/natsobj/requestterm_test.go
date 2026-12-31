@@ -278,16 +278,17 @@ func (w *leafLink) untilRead(ctx context.Context, t *testing.T, account string, 
 func (w *leafLink) release() { w.opening.Do(func() { close(w.open) }) }
 
 // readArrival is what [watchReadArrival] sees on the member: the upload's
-// messages so far, and how many had arrived when the first leader read of a
-// KV bucket did.
+// messages so far, and how many had arrived when the first request of a read
+// of a KV bucket did.
 type readArrival struct {
 	pieces atomic.Int64
 	atRead chan int64
 }
 
 // watchReadArrival watches nc, a connection of the member, for the upload's
-// messages and the fleet store's leader reads (the only KV bucket reads
-// across the link while the case runs), in the order the link delivered them:
+// messages and what the fleet store's reads ask a leader for, a key's message
+// or the names it holds (the only KV bucket reads across the link while the
+// case runs), in the order the link delivered them:
 // every subscription feeds one channel, which nats.go fills from the
 // connection's one read loop in the order the server sent, so the count at
 // the read's arrival is the link's order and never when a goroutine ran. A
@@ -298,7 +299,8 @@ func watchReadArrival(t *testing.T, nc *nats.Conn) *readArrival {
 	w := &readArrival{atRead: make(chan int64, 1)}
 	msgs := make(chan *nats.Msg, 1<<12)
 	for _, subject := range []string{"$O." + natsobj.Bucket + ".C.>",
-		"$JS.API.STREAM.MSG.GET.>", "$JS.*.API.STREAM.MSG.GET.>"} {
+		"$JS.API.STREAM.MSG.GET.>", "$JS.*.API.STREAM.MSG.GET.>",
+		"$JS.API.STREAM.INFO.>", "$JS.*.API.STREAM.INFO.>"} {
 		sub, err := nc.ChanSubscribe(subject, msgs)
 		if err != nil {
 			t.Fatal(err)

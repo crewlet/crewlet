@@ -1743,6 +1743,7 @@ test("a refusal about one seat's projects closes the review and is said beside t
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const edit = screen.getByRole("button", { name: "Edit SRE's Acme Cloud projects" });
   expect(edit.getAttribute("aria-describedby")).toBe(said.id);
+  expect(edit.closest("[data-refused]")).toBeTruthy();
   // THE ROW THE REFUSAL IS ABOUT opened with it, so its control is on screen.
   // THE DIALOG SAYS IT TOO, over the list it is about.
   fireEvent.click(edit);
@@ -1756,6 +1757,26 @@ test("a refusal about one seat's projects closes the review and is said beside t
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("switch", { name: "SRE on Acme Cloud" }));
   expect(screen.queryByText(/Choose at least one project for sre/)).toBeNull();
+  expect(document.querySelector("[data-refused]")).toBeNull();
+});
+
+// THE BUTTON THAT CHANGES WHAT WAS REFUSED IS MARKED, and no other: a choice made in a dialog has
+// no picker in the row to mark. Mutation: mark it whatever was refused, or drop either mark.
+test.each([
+  ["permissions", "Edit QA's Harbor permissions"],
+  ["scope", "Edit QA's Harbor repositories"],
+])("a refusal about an agent's %s marks the button that changes them", async (field, name) => {
+  const detail = "Harbor doesn't offer that to qa";
+  calls.planRefusal = { error: "access_not_offered", detail, seat: "qa", lane: "harbor", field };
+  const data = harborAnswer();
+  data.seats.push(seat("pm", "PM", { harbor: offLane() }));
+  draw(data);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Harbor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await screen.findByText(`${detail}.`);
+  const marked = [...document.querySelectorAll<HTMLElement>("[data-refused]")];
+  expect(marked).toHaveLength(1);
+  expect(within(marked[0]!).getByRole("button", { name })).toBeTruthy();
 });
 
 // A REFUSAL NAMING NO CONTROL stays in the review, where the save was asked for.

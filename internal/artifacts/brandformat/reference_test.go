@@ -19,13 +19,13 @@ import (
 // fails naming it.
 func TestTheReferenceCoversEveryKeyOfTheIndex(t *testing.T) {
 	t.Parallel()
-	missing, unknown := brandformat.IndexForm.Unruled(brandformat.FieldRules())
+	missing, unknown := brandformat.IndexForm().Unruled(brandformat.FieldRules())
 	if len(missing) > 0 || len(unknown) > 0 {
 		t.Fatalf("the reference has no rule for %v, and a rule for keys the index lacks %v",
 			missing, unknown)
 	}
 	ref := brandformat.Reference()
-	for _, p := range brandformat.IndexForm.Paths() {
+	for _, p := range brandformat.IndexForm().Paths() {
 		if !strings.Contains(ref, "`"+p.Path+"`") {
 			t.Errorf("the reference does not list %s", p.Path)
 		}
@@ -177,7 +177,7 @@ func TestTheBrandIndexAdmitsTheKeysItAlwaysDid(t *testing.T) {
 			face+".files", face+".files[].path", face+".files[].weight", face+".files[].style")
 	}
 	var now []string
-	for _, p := range brandformat.IndexForm.Paths() {
+	for _, p := range brandformat.IndexForm().Paths() {
 		now = append(now, p.Path)
 	}
 	slices.Sort(before)

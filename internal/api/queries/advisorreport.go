@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -149,19 +150,19 @@ func (o advisorObserver) Week(ctx context.Context, from, to time.Time) ([]adviso
 	ev := advisor.Evidence{Until: until}
 	flow, err := o.s.weekFlow(ctx, from, to)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_report_flow_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_report_flow_unreadable", "error", err.Error())
 		ev.FlowUnread = true
 	}
 	if ev.Ledger, err = o.s.advisorLedger(ctx, until); err != nil {
-		log.WarnContext(ctx, "advisor_report_ledger_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_report_ledger_unreadable", "error", err.Error())
 		ev.LedgerUnread = true
 	}
 	if ev.Runs, err = o.s.endedRuns(ctx, until); err != nil {
-		log.WarnContext(ctx, "advisor_report_runs_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_report_runs_unreadable", "error", err.Error())
 		ev.RunsUnread = true
 	}
 	if ev.Stops, err = o.s.budgetStops(ctx, until); err != nil {
-		log.WarnContext(ctx, "advisor_report_budget_stops_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_report_budget_stops_unreadable", "error", err.Error())
 		ev.StopsUnread = true
 	}
 	metrics, unread := advisor.WeekMetrics(ev, flow)

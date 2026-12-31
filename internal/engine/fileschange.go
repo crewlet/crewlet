@@ -127,7 +127,7 @@ func (s *FleetSettings) judgeFiles(ctx context.Context, change *config.FleetChan
 // bucketTried is what is wrong with the bucket that to says when this node reaches for it as every node would, or that it is one of record
 // already ([Engine.bucketTwice]), "" for neither. anew is whether none of the company's files went there yet ([bucketUnfit]).
 func (e *Engine) bucketTried(ctx context.Context, to config.StoreObjects, record coord.ObjectBackends, anew bool) string {
-	bucket, _, err := toldBucket(ctx, e.boot, to, e.backends.Fleet)
+	bucket, _, err := toldBucket(ctx, to, e.backends)
 	if err != nil {
 		return fmt.Sprintf("this node can't use %s: %v", filesSaid(to), err)
 	}

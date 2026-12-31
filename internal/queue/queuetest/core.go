@@ -1226,10 +1226,16 @@ func countErr(_ int, err error) error { return err }
 // listErr is second for the listing's shape.
 func listErr(_ []queue.Subscription, err error) error { return err }
 
+// mailErr is second for a read of a mailbox.
+func mailErr(_ []*events.Event, err error) error { return err }
+
+// waitingErr is second for the count of a mailbox's mail.
+func waitingErr(_ queue.Waiting, err error) error { return err }
+
 // lifecycleVerbs sends every publish, subscription, attachment, ephemeral and
 // dead-letter verb once and reports what each answered.
 //
-// ALL TWENTY-TWO, in one list, because the property under test is that they AGREE
+// ALL OF THEM, in one list, because the property under test is that they AGREE
 // — a helper that took a subset would be certifying the subset the author
 // happened to think of, which is exactly how nine of them went unsent.
 //
@@ -1286,6 +1292,8 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"EnsureSubscription", second(q.EnsureSubscription(ctx, topic, "g"))},
 		{"DeleteSubscription", second(q.DeleteSubscription(ctx, topic, "g"))},
 		{"ListSubscriptions", listErr(q.ListSubscriptions(ctx, ns+".>"))},
+		{"Backlog", mailErr(q.Backlog(ctx, topic, "g", backlogRead))},
+		{"Waiting", waitingErr(q.Waiting(ctx, topic, "g"))},
 		{"SubscribeStream", streamErr},
 		{"Attachment", atErr},
 		{"PauseTopic", pauseErr},

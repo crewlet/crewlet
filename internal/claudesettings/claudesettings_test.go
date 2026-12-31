@@ -2,6 +2,8 @@ package claudesettings
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,5 +167,47 @@ func TestASettingIsReadByItsOneSpelling(t *testing.T) {
 	}
 	if got := theRuns.Takes(parsed(t, `{"DISABLEALLHOOKS":true}`)); got != "" {
 		t.Errorf("a setting Claude Code doesn't read %s", got)
+	}
+}
+
+// THE MARKETPLACES A FILE ADDS ARE READ BY EITHER NAME CLAUDE CODE READS THEM BY, the one it writes
+// itself alone in a file of both (measured on 2.1.358).
+//
+// Mutations, each red: read the first name alone; the second before it; both together.
+func TestAFilesMarketplacesAreReadByEitherName(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]string{
+		`{"extraKnownMarketplaces":{"a":{}}}`:                                    "a",
+		`{"additionalMarketplaces":{"b":{}}}`:                                    "b",
+		`{"additionalMarketplaces":{"b":{}},"extraKnownMarketplaces":{"a":{}}}`:  "a",
+		`{"extraKnownMarketplaces":{},"additionalMarketplaces":{"b":{},"c":{}}}`: "",
+		`{"AdditionalMarketplaces":{"b":{}}}`:                                    "",
+	} {
+		if got := slices.Sorted(maps.Keys(Marketplaces(parsed(t, file)))); strings.Join(got, " ") != want {
+			t.Errorf("%s adds %q, want %q", file, got, want)
+		}
+	}
+}
+
+// A FILE SAYS WHICH AGENT THE MAIN THREAD IS BY A TEXT ALONE, the empty one for Claude Code's own.
+//
+// Mutations, each red: take a number, or null, for a name; take the empty name for nothing said.
+func TestAFileNamesItsAgentByATextAlone(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]struct {
+		name string
+		says bool
+	}{
+		`{"agent":"lead"}`:   {"lead", true},
+		`{"agent":""}`:       {"", true},
+		`{"agent":5}`:        {},
+		`{"agent":null}`:     {},
+		`{"agent":["lead"]}`: {},
+		`{"Agent":"lead"}`:   {},
+		`{}`:                 {},
+	} {
+		if name, says := MainAgent(parsed(t, file)); name != want.name || says != want.says {
+			t.Errorf("%s names %q (%t), want %q (%t)", file, name, says, want.name, want.says)
+		}
 	}
 }

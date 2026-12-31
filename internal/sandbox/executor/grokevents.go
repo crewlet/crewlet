@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -408,11 +409,13 @@ func (d *grokEvents) endedOn(text string) bool {
 
 // grokSaidCut is what Grok ends a message with that it told its hooks cut, past 32,768
 // characters (measured on 2.0.15 and 2.0.30).
-var grokSaidCut = regexp.MustCompile(`… \[\+[0-9]+ chars\]$`)
+var grokSaidCut = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`… \[\+[0-9]+ chars\]$`)
+})
 
 // grokSaidOf reports whether text is the whole message said is the cut words of.
 func grokSaidOf(said, text string) bool {
-	cut := grokSaidCut.FindStringIndex(said)
+	cut := grokSaidCut().FindStringIndex(said)
 	return cut != nil && strings.HasPrefix(text, strings.TrimRight(said[:cut[0]], "\ufffd \t\r\n"))
 }
 

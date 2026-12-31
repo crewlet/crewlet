@@ -50,6 +50,7 @@ describe("an alarm kind is read as words", () => {
     ["log_ceiling_short", "Log ceiling short"],
     ["fleet_setting_waits", "Fleet setting waits"],
     ["fleet_setting_not_set", "Fleet setting not set"],
+    ["fleet_key_waits", "Fleet key waits"],
     ["llm_credential_expiring", "LLM credential expiring"],
     ["llm_credential_expires_soon", "LLM credential expires soon"],
     ["llm_sign_in_refused", "LLM sign in refused"],
