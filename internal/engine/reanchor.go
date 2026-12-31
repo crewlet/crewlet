@@ -445,7 +445,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	floor, published, floorErr := floors.row(domain)
 	in.FloorUnread = floorErr
 	for _, d := range registeredDomains() { // a node's start reads every one of them
-		if _, _, err := floors.row(d.Name()); errors.Is(err, coord.ErrFloorUnreadable) {
+		if _, _, unread := floors.row(d.Name()); errors.Is(unread, coord.ErrFloorUnreadable) {
 			in.Damaged = append(in.Damaged, d.Stream().Name)
 		}
 	}
