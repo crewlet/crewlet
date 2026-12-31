@@ -202,7 +202,7 @@ func startedBy(t *testing.T, box *sandbox.FakeSandbox, p executor.Paths, got han
 	}
 	if len(got.args) > 2 && path.Dir(got.args[1]) == p.MCPServers() {
 		script := readFile(t, box, got.args[0])
-		if !strings.HasPrefix(script, "at=$1; shift\n") || !strings.HasSuffix(script, "\nexec \"$@\"\n") {
+		if !strings.HasPrefix(script, "{ printf ") || !strings.HasSuffix(script, "\nshift\nexec \"$@\"\n") {
 			t.Fatalf("the script that starts the browser is\n%s\nwant it to take the file's name and end in the command it is handed", script)
 		}
 		return handedServer{command: got.args[2], args: got.args[3:], env: got.env || strings.Contains(script, "export ")}

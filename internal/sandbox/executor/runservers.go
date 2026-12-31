@@ -50,8 +50,10 @@ func (p Paths) mcpStart() string { return p.MCPServers() + "/start" }
 // process id in the file its first names, for a harness that does not say when a
 // command is over. IN ITS PLACE (exec), so the id is the command's own and a stop
 // reaches it.
-const pidScript = `at=$1; shift
-{ printf '%s\n' $$ > "$at.next" && mv -f "$at.next" "$at"; } 2> /dev/null
+//
+// NO VARIABLE OF ITS OWN, which would replace the server's of that name.
+const pidScript = `{ printf '%s\n' $$ > "$1.next" && mv -f "$1.next" "$1"; } 2> /dev/null
+shift
 exec "$@"
 `
 

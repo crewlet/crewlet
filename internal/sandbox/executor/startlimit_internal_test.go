@@ -132,7 +132,10 @@ func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 // the server runs and a stop reaches it: the script that leaves it is gone, in every
 // shell a box may run it with. One it cannot write leaves the server its start.
 //
-// Mutation: start the command as a child, or drop its arguments.
+// Its environment is its own too.
+//
+// Mutation: start the command as a child, drop its arguments, or keep the file's
+// name in a variable `at`.
 func TestTheProcessIDLeftIsTheServersOwn(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsHere(t) {
@@ -144,15 +147,16 @@ func TestTheProcessIDLeftIsTheServersOwn(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, at := range []string{filepath.Join(dir, "a server.pid"), filepath.Join(dir, "none", "x")} {
-				args := append(slices.Clone(sh.argv[1:]), start, at, "sh", "-c", `echo "$$ $1 $2"`, "x", "a b", "")
+				args := append(slices.Clone(sh.argv[1:]), start, at, "sh", "-c", `echo "$$ $1 $2$at"`, "x", "a b", "")
 				cmd := exec.CommandContext(t.Context(), sh.argv[0], args...)
+				cmd.Env = append(os.Environ(), "at=its own")
 				out, err := cmd.Output()
 				if err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
 				pid, rest, _ := strings.Cut(string(out), " ")
-				if rest != "a b \n" {
-					t.Errorf("the command was given %q", rest)
+				if rest != "a b its own\n" {
+					t.Errorf("the command was given %q, its environment's variable last", rest)
 				}
 				if left, err := os.ReadFile(at); err == nil && string(left) != pid+"\n" {
 					t.Errorf("the file holds %q, and the command's own id is %s", left, pid)
