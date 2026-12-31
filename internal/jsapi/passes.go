@@ -87,8 +87,8 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
 //
-// Not for a stream kept by interest: what everybody else is done with meanwhile can then go from the
-// leader's copy alone ([Leader.Newest]'s file says why).
+// Not for a stream that drops what was read, a mailbox stream above all: the pass counts as a reader
+// there ([Leader.Newest]'s file says what that does).
 func (l *Leader) Messages(ctx context.Context, p Pass) ([]Delivery, error) {
 	var found []Delivery
 	if err := l.Passes(ctx, func() error {
