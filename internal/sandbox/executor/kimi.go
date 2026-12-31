@@ -564,7 +564,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	served, err := runServers(ctx, box, paths, paths.KimiNoteHelper(), helperErr, 0, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.KimiNoteHelper(), helperErr, false, req.MCPServers)
 	if err != nil {
 		return "", err
 	}

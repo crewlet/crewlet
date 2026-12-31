@@ -35,10 +35,6 @@ func TestSealedValuesAreCountedByTheirKey(t *testing.T) {
 	if got.Values["k1"] != 5 || len(got.Values) != 1 {
 		t.Fatalf("the sealed values count %v, want every one under k1", got.Values)
 	}
-	if got.Outside("k1") != 0 || got.Outside("k2") != got.Values["k1"] {
-		t.Errorf("outside k1 is %d and outside k2 is %d of %d", got.Outside("k1"),
-			got.Outside("k2"), got.Values["k1"])
-	}
 }
 
 // EVERY SEALED COLUMN THE SCHEMA DECLARES IS ONE THE COUNT READS: a

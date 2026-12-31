@@ -1980,9 +1980,9 @@ func branchItem(repo, branch string) string {
 // `providers.sandbox.default_run_in` for every box inheriting it ([Company.SeatBoxes]).
 //
 // A `direct` box runs as the engine's own user, so it reads every repository a
-// Gitlet node's cache holds and, on ANY node, the Tier A keyring every run token
-// derives from: it can mint any live executor run's token and push as that seat,
-// whatever `visibility: unit` or a run's grants say.
+// Gitlet node's cache holds and, on ANY node, the keys in its file, which open the
+// one that every run token derives from: it can mint any live executor run's token and
+// push as that seat, whatever `visibility: unit` or a run's grants say.
 //
 // A WARNING, NOT A REFUSAL (M3-decisions U1 a): refusing would close none of those
 // reads while taking every single-node deployment its `direct` cell; the boundary
@@ -1993,7 +1993,7 @@ func (c *Company) directBoxWarnings() []Warning {
 		return nil
 	}
 	const reads = "a `direct` box runs as the engine's own user: it can read every repository cached on a " +
-		"Gitlet node and, on any node, the Tier A keyring that signs run tokens, so it can mint the token of " +
+		"Gitlet node and, on any node, its `secrets.keys`, which open what signs run tokens, so it can mint the token of " +
 		"ANY live executor run and push as that run's seat, and a repository's `visibility: unit` and a " +
 		"run's grants do not bind "
 	const remedy = "; run it in `container` to hold it to them"

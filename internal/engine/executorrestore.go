@@ -25,7 +25,7 @@ import (
 // Rows are read through the estate router wherever the seat runs: a seats-only
 // node holds no log, and the capture may be another node's keep, which a
 // `linearizable` read waits for. The sealed object opens through the domain's
-// session store over the Tier A keyring. Which session a launch continues is
+// session store over the fleet's keys. Which session a launch continues is
 // asked before the runner builds briefs ([agentLauncher.ProbeSession]); which
 // member takes it, and whether the budget can carry it, once they exist
 // ([agentLauncher.launch], [launchFloor]).

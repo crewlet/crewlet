@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -261,10 +262,9 @@ func (p *objectPass) noteRecord(l declaringLog, where string, framed []byte) err
 	case recordseal.Verified:
 	case recordseal.KeyUnknown:
 		return fmt.Errorf("backup: %s: %w (this node holds %s) — a restore replays it "+
-			"and it may name a file this backup would not carry; add the key it was "+
-			"signed under to secrets.keys and restart this node, or take the backup "+
-			"from a node that holds it", where, statelog.ErrRecordUnverified,
-			words.And(l.verifier.KeyIDs()))
+			"and it may name a file this backup would not carry; take the backup from "+
+			"a node that holds the key, or give it to this one: %s", where,
+			statelog.ErrRecordUnverified, words.And(l.verifier.KeyIDs()), keyring.Shut)
 	default:
 		return fmt.Errorf("backup: %s: %w — the log a restore replays holds bytes "+
 			"no node of this fleet signed", where, statelog.ErrRecordTampered)

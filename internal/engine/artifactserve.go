@@ -33,11 +33,7 @@ func ArtifactServing(e *Engine, boot *config.Bootstrap) (*ticket.Codec, artifact
 	case boot == nil:
 		return nil, artifactserve.Origins{}, errors.New("engine: the artifact origin needs Tier A")
 	}
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return nil, artifactserve.Origins{}, fmt.Errorf("engine: the view ticket codec: %w", err)
-	}
-	tickets, err := ticket.New(material, e.FleetTime())
+	tickets, err := ticket.New(e.keys.Tokens(), e.FleetTime())
 	if err != nil {
 		return nil, artifactserve.Origins{}, fmt.Errorf("engine: the view ticket codec: %w", err)
 	}

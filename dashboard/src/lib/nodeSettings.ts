@@ -282,7 +282,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     title: "Encryption keys",
     labels: {
       "secrets.keys": "Keys",
-      "secrets.active_key_id": "Key that new secrets are sealed with",
+      "secrets.active_key_id": "Key this server signs in to the others with",
       "secrets.vault.address": "Vault’s address",
       "secrets.vault.ca_file": "Vault’s CA certificates",
       "secrets.vault.auth_mount": "Vault’s sign-in mount",

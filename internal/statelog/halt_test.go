@@ -46,7 +46,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, []byte("not a frame"))
 			return halted(t, h, statelog.ErrStopped)
-		}, "Check first that this node's `secrets.keys`"},
+		}, "Find what wrote the record"},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, probeSeal([]byte("not an envelope")))

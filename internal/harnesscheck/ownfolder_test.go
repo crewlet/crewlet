@@ -16,13 +16,13 @@ import (
 // where its runs start, to what keeping them goes by. Everything a run finds there afterwards that
 // nobody wrote is known for the harness's own, or every later run of the seat would start with it.
 // What one run wrote there, or an installer linked there, the next loads in another box, less the
-// one setting the harness says it can't read, for which it would load none; and what a run adds to a
-// file the harness keeps more in ([rig.ownAdds]) is taken of it alone, and is in that box too. All of
-// it is written once the run is over, where its take finds it as it would the run's.
+// one setting or file the harness says it can't read, for which it would load none; and what a run adds
+// to a file the harness keeps more in ([rig.ownAdds]) is taken of it alone, and is in that box too. All
+// of it is written once the run is over, where its take finds it as it would the run's.
 //
-// Mutations, each red: drop a name the harness writes from executor's claudeFolderScope; hand the next
-// run none of the take's files; read no setting out of what the harness can't read; take a file it keeps
-// more in whole; lay it where it isn't read; keep nothing of where a run starts (claudeWorkScopes).
+// Mutations, each red: drop a name the harness writes from executor's claudeFolderScope or
+// codexFolderScope; hand the next run none of the take's files; keep what the harness can't read; take a
+// file it keeps more in whole; lay it where it isn't read; keep nothing of where a run starts.
 func (f *fact) bringsWhatItWrote(t *testing.T) {
 	c, first, made := f.check, f.check.box(t), sandbox.MemorySetup{Made: true}
 	run := c.run(t, first, "own-folder", sandbox.RunRequest{Brief: firstBrief, Memory: &sandbox.HarnessMemory{},
@@ -49,16 +49,19 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 	}
 	if !slices.Equal(take.LeftOut.Files, []executorkeep.LeftOut{c.rig.ownFault}) {
 		f.broke("the take of a run that wrote %q for itself names %+v left out, want %+v alone, which the harness says itself "+
-			"it can't read (claudeFaults, internal/sandbox/executor/claudekeptsettings.go)",
+			"it can't read (claudeFaults and codexFaults in internal/sandbox/executor)",
 			slices.Sorted(maps.Keys(c.rig.ownFiles)), take.LeftOut.Files, c.rig.ownFault)
 	}
-	next := &sandbox.HarnessMemory{}
+	next, kept := &sandbox.HarnessMemory{}, maps.Clone(c.rig.ownFiles)
+	if c.rig.ownFault.Entry == "" {
+		delete(kept, c.rig.ownFault.Path) // Left out whole.
+	}
 	for _, change := range take.Changes {
-		_, wrote := c.rig.ownFiles[change.Path]
+		_, wrote := kept[change.Path]
 		adds, added := c.rig.ownAdds[change.Path]
 		if !wrote && !added || change.Captured == nil {
 			f.broke("nobody wrote %s, and the seat's every later run would start with it: name it as the harness's own "+
-				"(claudeFolderScope, claudeWorkFolderScope in internal/sandbox/executor)", change.Path)
+				"(claudeFolderScope, claudeWorkFolderScope, codexFolderScope in internal/sandbox/executor)", change.Path)
 			continue
 		}
 		if added {
@@ -70,8 +73,8 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 		next.Files = append(next.Files, sandbox.HarnessMemoryFile{Path: change.Path, Content: *change.Captured,
 			Executable: change.Executable})
 	}
-	if len(next.Files) != len(c.rig.ownFiles)+len(c.rig.ownAdds) {
-		f.broke("the run wrote %q for itself and added to %q, and its take holds %d of them", slices.Sorted(maps.Keys(c.rig.ownFiles)),
+	if len(next.Files) != len(kept)+len(c.rig.ownAdds) {
+		f.broke("the run wrote %q for itself and added to %q, and its take holds %d of them", slices.Sorted(maps.Keys(kept)),
 			slices.Sorted(maps.Keys(c.rig.ownAdds)), len(next.Files))
 	}
 	second := c.box(t)

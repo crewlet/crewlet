@@ -64,9 +64,9 @@ func AAD(conversation uuid.UUID, kind RecordKind, record uuid.UUID, column strin
 		record.String() + "/" + column
 }
 
-// ErrUnreadable reports a stored value this node's keyring does not open: its
-// key was dropped from the ring before the value aged out, or the value was
-// moved under a record it was not sealed for.
+// ErrUnreadable reports a stored value this node's keyring does not open: it is
+// under one of the fleet's keys that the node can't open, or was moved under a
+// record it was not sealed for.
 var ErrUnreadable = errors.New("assistantdomain: a stored value does not open " +
 	"under this node's keyring")
 

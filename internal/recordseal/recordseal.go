@@ -211,10 +211,8 @@ func NewSigner(domain string, keys Source) (*Signer, error) {
 		}
 		key, held := derived[ring.ActiveID]
 		if !held {
-			return activeKey{}, fmt.Errorf("%w: %s's records are signed under secrets.active_key_id "+
-				"and it names %q, which is not in secrets.keys — set it to one of them, "+
-				"or run `crewlet secrets keygen` to create the first",
-				ErrUnsigned, domain, ring.ActiveID)
+			return activeKey{}, fmt.Errorf("%w: %s's records are signed under the ring's active key, "+
+				"and %q is none of its keys", ErrUnsigned, domain, ring.ActiveID)
 		}
 		return activeKey{id: ring.ActiveID, key: key}, nil
 	})
@@ -230,10 +228,9 @@ func NewVerifier(domain string, keys Source) (*Verifier, error) {
 	held, err := keyring.Derive(keys, func(ring Keyring) (map[string][]byte, error) {
 		derived, err := deriveKeys(domain, ring)
 		if err == nil && len(derived) == 0 {
-			err = fmt.Errorf("%w: %s's records are verified against secrets.keys "+
-				"and this node has none, so it could not tell a peer's record from one "+
-				"written by anything else that can reach the broker — run `crewlet "+
-				"secrets keygen`", ErrUnsigned, domain)
+			err = fmt.Errorf("%w: %s's records are verified against the fleet's keys "+
+				"and this ring has none, so it could not tell a peer's record from one "+
+				"written by anything else that can reach the broker", ErrUnsigned, domain)
 		}
 		return derived, err
 	})
@@ -247,12 +244,12 @@ func deriveKeys(domain string, ring Keyring) (map[string][]byte, error) {
 	keys := make(map[string][]byte, len(ring.Keys))
 	for _, key := range ring.Keys {
 		if key.ID == "" {
-			return nil, fmt.Errorf("%w: a secrets.keys entry has no id, and the id is "+
+			return nil, fmt.Errorf("%w: a key of the ring has no id, and the id is "+
 				"what a record names so that a rotation does not refuse the fleet's "+
 				"own records", ErrUnsigned)
 		}
 		if len(key.ID) > maxKeyIDLen {
-			return nil, fmt.Errorf("%w: the secrets.keys id %q is longer than %d bytes, "+
+			return nil, fmt.Errorf("%w: the key id %q is longer than %d bytes, "+
 				"and it travels in every record this node writes", ErrUnsigned,
 				key.ID, maxKeyIDLen)
 		}
@@ -325,6 +322,10 @@ func (v *Verifier) Open(framed []byte) ([]byte, Verdict) {
 	}
 	return body, Verified
 }
+
+// Version is that of the keyring this verifier goes by ([keyring.Source.Ring]).
+// Once it is another one, what was [KeyUnknown] may open.
+func (v *Verifier) Version() uint64 { return v.keys.Version() }
 
 // KeyIDs is every id this verifier holds, sorted, for the log line that says
 // why a record was retained.

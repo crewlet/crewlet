@@ -1263,7 +1263,7 @@ func (f *Fleet) RecordRebase(_ context.Context, seed string, at time.Time, versi
 // ---- the sealed credentials -------------------------------------------- //
 //
 // The twin stores what it is given, exactly as the KV does: the value is an
-// envelope the Tier A keyring produced before it arrived, and neither backend
+// envelope before it arrived, under one of the fleet's keys, and neither backend
 // can open one. A twin that "helpfully" held plaintext would certify a
 // contract the real store does not implement.
 

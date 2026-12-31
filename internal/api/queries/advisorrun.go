@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notice"
 )
@@ -390,7 +391,7 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	clients, err := s.OAuthClients.RegisteredClients(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_oauth_grants_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_oauth_grants_unread", "error", err.Error())
 		return nil, false
 	}
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
@@ -404,7 +405,7 @@ func (s Sources) clockNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Clock: true})
 	if err != nil {
-		log.WarnContext(ctx, "advisor_clocks_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_clocks_unread", "error", err.Error())
 		return nil, false
 	}
 	var clocks []notice.RefusedClock
@@ -467,7 +468,7 @@ func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
 	}
 	budgets, err := s.Email.EmailBudgets(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_email_budgets_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_email_budgets_unread", "error", err.Error())
 		return nil, false
 	}
 	var spent []notice.SpentEmail
@@ -526,7 +527,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 		}
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_findings_unread", "error", err.Error())
 		out.Unread = append(out.Unread, UnreadFindings)
 	}
 	if !alarmsKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {

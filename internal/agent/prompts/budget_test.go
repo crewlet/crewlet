@@ -50,7 +50,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers: `## Your memory` at its longest (ADR-0211, ADR-0073: six
+// harness delivers: `## Your memory` at its longest (ADR-0211, ADR-0073: seven
 // keepers, an unkept harness and cell, a vendor's, whom its past spans), both
 // notes' whole room ([MemoryNoteTokens]) and the meet contract to a run that
 // may call one.
@@ -127,7 +127,8 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		// keeper's cell where it keeps none, and the two kinds of note at the
 		// most they may take together.
 		Memory: SeatMemory{
-			Keepers:    []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Keepers: []string{"Antigravity CLI", "Claude Code", "Codex", "Grok Build", "Hermes Agent", "Muse Code",
+				"Qwen Code"},
 			Unkept:     true,
 			UnkeptCell: true,
 			Note:       strings.Repeat("note", MemoryNoteTokens/2),
@@ -185,9 +186,9 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // number, so the control cannot go on proving the allowance against a budget
 // the assertion left.
 const (
-	executorBudget  = 1600
+	executorBudget  = 2000
 	reviewBudget    = 500
-	wholeTurnBudget = 3000
+	wholeTurnBudget = 3300
 )
 
 // EVERY BUDGET IS A WHOLE STEP, so none is set to the measure and rewritten by

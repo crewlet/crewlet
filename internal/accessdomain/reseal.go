@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A keyring rotation re-seals what the old key sealed before dropping it. These
+// A rekey re-seals what an older key sealed. These
 // rows derive from the log, so a node never rewrites its own: each command or
 // verdict under another key is moved by an [OpResealed] RECORD on its own
 // subject, carrying the same texts sealed afresh.
