@@ -387,7 +387,7 @@ the backup term's remedy, and the retention answer carries it, which
 it may already be deleted from the log, so a node that has applied every record
 up to the one just before it holds everything that may be missing. A node
 further behind replays what the log still holds, and adopts a snapshot only when
-what it lacks is gone from the log. Two properties make the floor reliable:
+what it lacks is gone from the log. Three properties make the floor reliable:
 
 - **It is published before the purge it licenses.** The trim writes its
   conclusion to the fleet first and deletes second. A tick whose floor could not
@@ -397,6 +397,9 @@ what it lacks is gone from the log. Two properties make the floor reliable:
   lower). That is the safe direction: the records between the log's first and
   the floor are still there, so a node below the floor and above the log reports
   `behind` while it replays them and needs no snapshot.
+- **It is read again right before the delete.** A tick deletes only while the row
+  is still the one it wrote. Where the row was damaged, removed or written by
+  another node in between, it deletes nothing, and a later tick publishes again.
 - **It never moves down within a generation.** A tick that is blocked, or whose
   lowest counted node is lower than last time (a readmitted node, one restored
   from an old backup, one that came up on its own history because no peer could

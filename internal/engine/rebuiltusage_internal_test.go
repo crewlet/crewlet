@@ -151,6 +151,14 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 // it, and readmits the node.
 func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 	t.Helper()
+	if err := trimWithoutOver(t, e, running, node, e.backends.Fleet); err != nil {
+		t.Fatalf("the trim's tick: %v", err)
+	}
+}
+
+// trimWithoutOver is [trimWithout] by a trim that reads and writes fleet, and answers what its tick did.
+func trimWithoutOver(t *testing.T, e *Engine, running *runningLog, node string, fleet fleetRegister) error {
+	t.Helper()
 	s := e.core.Load().log
 	applied := func() {
 		for _, l := range identityLogs(t, s) {
@@ -172,21 +180,20 @@ func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 	}
 	applied()
 	past := time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Hour)
-	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
+	r := onDutysClock(&retention{fleet: fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
 		estate: func() statelog.ReadEstate { return s.estate().Reader() },
 		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}, logClocks: func(*runningLog) logClock { return logClockAt(past) }})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)
 	}
-	if err := trimLog(t.Context(), r, running, shared); err != nil {
-		t.Fatalf("the trim's tick: %v", err)
-	}
+	trimmed := trimLog(t.Context(), r, running, shared)
 	if res, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: node,
 		OpID: statelog.NewOpID(time.Now(), "readmit"), By: gateOperator}); err != nil || !res.Complete() {
 		t.Fatalf("readmit %s: %+v, %v", node, res, err)
 	}
 	applied()
+	return trimmed
 }
 
 // A NODE BACK ON A REBUILT USAGE LOG ADOPTS WHERE RECORDS IT NEVER APPLIED ARE GONE.

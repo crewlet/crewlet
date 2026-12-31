@@ -272,6 +272,81 @@ func TestANodeBehindTheCutKnowsItWhateverTheTrimsRow(t *testing.T) {
 	}
 }
 
+// A TRIM PURGES ONLY UNDER THE ROW IT PUBLISHED. Between the two the row can break or go, and another holder's tick then writes
+// one from a log that still has everything: "none removed". Purged after that, a node that lacks those records starts as
+// complete, and no later row says otherwise.
+//
+// Mutation: purge without another look at the row.
+func TestATrimPurgesOnlyUnderTheRowItPublished(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ damaged, removed, handedOver bool }{
+		"the row is damaged":                           {damaged: true},
+		"it is damaged, and another holder's tick ran": {damaged: true, handedOver: true},
+		"it is removed, and another holder's tick ran": {removed: true, handedOver: true},
+		"another holder's tick ran":                    {handedOver: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := bootUsageFleet(t)
+			s, days := f.b.core.Load().log, f.onB.domain.Name()
+			f.stagesShort(t, func() {
+				f.publish(t, 6, 5, 4, 3)
+				err := trimWithoutOver(t, f.a, f.onA, "node-b", &betweenPublishAndPurge{wrappedFleet: f.a.backends.Fleet, do: func() {
+					if tc.damaged {
+						damagesRow(t, f.a.backends, days, `{"domain":`)
+					}
+					if tc.removed {
+						if err := rowsBucket(t, f.a.backends).Purge(t.Context(), coord.FloorKey(days)); err != nil {
+							t.Error(err)
+						}
+					}
+					if tc.handedOver {
+						if err := ticksOne(t, trimsAs(f.a, "holder-2"), f.onA); err != nil {
+							t.Errorf("the other holder's tick: %v", err)
+						}
+					}
+				}})
+				if err == nil || !strings.Contains(err.Error(), "nothing is purged") {
+					t.Errorf("the tick answers %v, want that it purged nothing", err)
+				}
+				if err := ticksOne(t, trimsAs(f.a, "holder-3"), f.onA); err != nil {
+					t.Errorf("the next tick: %v", err)
+				}
+				f.publish(t, 1, 0)
+			})
+			first, _, err := f.onB.log.Bounds(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			need, err := s.replayable(t.Context(), s.openLogs())
+			if err != nil || first != 1 || slices.Contains(need.behind, days) {
+				t.Errorf("the log starts at %d and node-b finds itself behind on %v (%v), want all of it there", first, need.behind, err)
+			}
+		})
+	}
+}
+
+// betweenPublishAndPurge does do once, after a trim published its row and before it purges.
+type betweenPublishAndPurge struct {
+	wrappedFleet
+	do  func()
+	put bool
+}
+
+func (b *betweenPublishAndPurge) PutFloor(ctx context.Context, floor coord.TrimFloor) error {
+	b.put = true
+	return b.wrappedFleet.PutFloor(ctx, floor)
+}
+
+func (b *betweenPublishAndPurge) Holds(ctx context.Context) ([]coord.TrimHold, error) {
+	if b.put && b.do != nil {
+		do := b.do
+		b.do = nil
+		do()
+	}
+	return b.wrappedFleet.Holds(ctx)
+}
+
 // A DAMAGED ROW ISN'T WRITTEN ANEW OVER A LATER GENERATION: a peer that opened one stands there, by the log alone where its own row
 // is gone, and a floor of this node's would hide it. Its eviction is written beside that row, and then the row is.
 //

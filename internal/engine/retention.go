@@ -1237,12 +1237,30 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 	if !removes(held, ends) {
 		return ends.First, nil
 	}
+	if err = r.rowStands(ctx, domain.Name(), shared.at); err != nil {
+		return 0, err
+	}
 	if err = stream.Purge(ctx, held.To); err != nil {
 		return 0, fmt.Errorf("purge below %d: %w", held.To, err)
 	}
 	log.InfoContext(ctx, "retention_trimmed", "domain", domain.Name(),
 		"trim_to", held.To, "was", ends.First, "generation", generation)
 	return held.To, nil
+}
+
+// rowStands is nil while name's row is the one this node's tick at at published. A PURGE GOES BY THE ROW THAT STANDS: once
+// that one was damaged or removed, another holder's tick writes one from a log that still has everything, which says that
+// nothing was removed, and the purge would make that untrue for good. The next tick publishes again and purges then.
+func (r *retention) rowStands(ctx context.Context, name string, at time.Time) error {
+	row, found, err := r.fleet.Floor(ctx, name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read the row this tick published again before the purge, so nothing is purged: %w", err)
+	case !found || row.By != r.nodeID || !row.At.Equal(at):
+		return fmt.Errorf("its row %s isn't the one this tick published any more, so nothing is purged until the next one",
+			coord.FloorKey(name))
+	}
+	return nil
 }
 
 // heldSince is what the holds, and the nodes that went back since, permit once the floor is published. A HOLDER PUTS ITS
