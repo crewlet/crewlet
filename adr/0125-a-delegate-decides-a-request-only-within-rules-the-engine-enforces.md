@@ -79,7 +79,8 @@ as data. It is put to nobody's Inbox until escalated. A delegate answers with
 and findings, and the code its brief gives, which binds the verdict to the exact
 request shown). The code is random and the arguments sealed under a held call
 never change, so it binds as a digest of them would, and it tells whoever reads
-the delegate's turn nothing of them. The engine then decides, not the model:
+the delegate's turn nothing of them. Only an escalate goes without it: people
+read the request whole. The engine then decides, not the model:
 
 - **Low confidence escalates**, and so does a panel's disagreement; a panel
   allows only when both delegates allow.

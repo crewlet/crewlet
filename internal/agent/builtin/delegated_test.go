@@ -37,6 +37,7 @@ type fakeDesk struct {
 	mu        sync.Mutex
 	run       sandbox.PendingRun
 	args      map[string]any
+	argsErr   error
 	delegates []string
 	live      bool
 	patterns  []string
@@ -79,7 +80,7 @@ func (d *fakeDesk) Held(_ context.Context, id string) (sandbox.PendingRun, bool,
 	return d.run, true, nil
 }
 
-func (d *fakeDesk) RawArguments(sandbox.PendingRun) (map[string]any, error) { return d.args, nil }
+func (d *fakeDesk) RawArguments(sandbox.PendingRun) (map[string]any, error) { return d.args, d.argsErr }
 
 func (d *fakeDesk) Leads(_ context.Context, lead, seat string) (bool, error) {
 	return d.leads[[2]string{lead, seat}], d.leadsErr
@@ -381,6 +382,36 @@ func TestAVerdictActsOnlyOnTheRequestItWasShown(t *testing.T) {
 			len(desk.run.HeldCall.Delegation.Given) != 0 {
 			t.Fatalf("a verdict with %s answered %q and wrote %+v %+v %+v", name, res.Output, desk.answers,
 				desk.escalated, desk.verdicts)
+		}
+	}
+}
+
+// A DELEGATE ESCALATES A REQUEST ITS BRIEF COULD NOT SHOW: it was told so and given no
+// code, and people read the request whole. Where the request does not open on this node
+// nothing can be recorded, so it is told that people get it anyway, and never to answer
+// what it just answered.
+//
+// Mutation: ask an escalate for the code, and the request waits out its time.
+func TestADelegateEscalatesARequestItWasNotShown(t *testing.T) {
+	t.Parallel()
+	_, o, _ := sshFixture(t)
+	desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
+	args := verdict(desk, delegated.Escalate, delegated.High)
+	delete(args, "code")
+	if res := review(t, o, desk, "dev", args); res.Failed || len(desk.answers) != 0 || len(desk.escalated) != 1 ||
+		len(desk.verdicts) != 1 || desk.verdicts[0].Verdict != string(delegated.Escalate) {
+		t.Errorf("an escalate with no code answered %q, escalated %+v and recorded %+v", res.Output,
+			desk.escalated, desk.verdicts)
+	}
+	for _, v := range delegated.Verdicts() {
+		desk := delegatedDesk(t, "sudo systemctl restart api", "", "routine", "dev")
+		desk.argsErr = errors.New("no key opens it")
+		res := review(t, o, desk, "dev", verdict(desk, v, delegated.High))
+		if !res.Failed || len(desk.answers)+len(desk.escalated)+len(desk.verdicts) != 0 ||
+			!strings.Contains(res.Output, "goes to people once its time runs out") ||
+			strings.Contains(res.Output, "Escalate it") {
+			t.Errorf("a %s of a request that does not open answered %q and wrote %+v %+v %+v", v, res.Output,
+				desk.answers, desk.escalated, desk.verdicts)
 		}
 	}
 }

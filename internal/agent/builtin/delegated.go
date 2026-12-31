@@ -138,9 +138,9 @@ func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
 		return refuse("`verdict` is " + words.Or(delegated.Verdicts()) + ".")
 	case !a.confidence.Valid():
 		return refuse("`confidence` is high or low.")
-	case a.code == "":
+	case a.code == "" && a.verdict != delegated.Escalate:
 		return refuse("`code` is the code your brief gives beside the request, so your verdict is of the " +
-			"request you were shown.")
+			"request you were shown. Only escalate goes without it.")
 	}
 	if n := utf8.RuneCountInString(a.reason); n == 0 || n > sandbox.MaxReviewReasonRunes || hasControl(a.reason, false) {
 		return refuse(fmt.Sprintf("`reason` is 1 to %d characters on one line.", sandbox.MaxReviewReasonRunes))
@@ -216,9 +216,10 @@ func (t *reviewDelegated) Parameters() map[string]any {
 				"items": map[string]any{"type": "string"},
 				"description": fmt.Sprintf("One line each, at most %d of %d characters, most serious first.",
 					sandbox.MaxReviewFindings, sandbox.MaxReviewFindingRunes)},
-			"code": map[string]any{"type": "string", "description": "Exactly as your brief gives it."},
+			"code": map[string]any{"type": "string", "description": "Exactly as your brief gives it. " +
+				"Only escalate goes without it."},
 		},
-		"required":             []string{"request", "verdict", "confidence", "reason", "code"},
+		"required":             []string{"request", "verdict", "confidence", "reason"},
 		"additionalProperties": false,
 	}
 }
@@ -271,14 +272,18 @@ func (t *reviewDelegated) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalForbidden, t.Name()+" didn't decide anything: delegated decisions for "+
 			string(kind)+" are off, or you are no longer its delegate, so the request goes to people."), nil
 	}
-	if subtle.ConstantTimeCompare([]byte(a.code), []byte(held.Delegation.Code)) != 1 {
+	// AN ESCALATE NEEDS NO CODE: people read the request whole, and a delegate whose
+	// brief could not show it was given none, and told to escalate.
+	if a.verdict != delegated.Escalate &&
+		subtle.ConstantTimeCompare([]byte(a.code), []byte(held.Delegation.Code)) != 1 {
 		return refused(tools.RefusalConflict, t.Name()+" didn't decide anything: the code is not the one "+
 			"given beside this request, so this verdict is not of the request you were shown. Escalate it."), nil
 	}
 	callArgs, err := desk.RawArguments(run)
 	if err != nil {
 		return faulted(ctx, t.Name(), err, t.Name()+" didn't decide anything: the request does not open on "+
-			"this node, so it cannot be decided here. Escalate it."), nil
+			"this node, so no verdict on it can be recorded here, and it goes to people once its time runs "+
+			"out. Do not call it again for this request."), nil
 	}
 	now := t.deps.now()
 	host, subject, stdin := RequestSubject(kind, callArgs)

@@ -128,7 +128,8 @@ The delegate answers with `review_delegated`:
 
 `code` binds the verdict to the exact request shown: a random word made when the
 request is, which only its delegates' briefs give and which says nothing of the
-request. A verdict with another code is refused.
+request. An allow or a deny with another code is refused; an escalate needs
+none, since people read the request whole.
 
 ## What Crewlet enforces, whatever the delegate says
 
