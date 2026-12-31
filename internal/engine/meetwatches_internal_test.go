@@ -104,6 +104,23 @@ func sweLeaves(t *testing.T, e *Engine, _ string, id uuid.UUID) {
 	}
 }
 
+// joinGoes puts the record back to before its seat joined ([unjoined]).
+func joinGoes(t *testing.T, e *Engine, _ string, id uuid.UUID) {
+	t.Helper()
+	if _, err := e.meets.Update(t.Context(), id, unjoined); err != nil {
+		t.Fatalf("putting the record back: %v", err)
+	}
+}
+
+// unjoined is cur with swe only called: what a record put back from an older copy holds of a
+// seat that joined since.
+func unjoined(cur meet.Meet) (meet.Meet, error) {
+	cur.Participants = slices.Clone(cur.Participants)
+	i := slices.IndexFunc(cur.Participants, func(p meet.Participant) bool { return p.Key() == "swe" })
+	cur.Participants[i] = meet.Participant{Seat: "swe", State: meet.StateCalled}
+	return cur, nil
+}
+
 // leadCloses closes the meet, on the record alone.
 func leadCloses(t *testing.T, e *Engine, _ string, id uuid.UUID) {
 	t.Helper()
@@ -147,11 +164,12 @@ func TestAHeldWaitOutlivesTheWatchOfItsRunsNotes(t *testing.T) {
 	}
 }
 
-// A HELD WAIT OUTLIVES THE WATCH OF ITS MEET'S RECORD. What is written on the record once
-// that watch has ended still ends the wait: the meet's close, heard as its closing word, and
-// the seat's own leave.
+// A HELD WAIT OUTLIVES THE WATCH OF ITS MEET'S RECORD. What the record says once that watch
+// has ended still ends the wait: the meet's close, heard as its closing word, the seat's own
+// leave, and that the seat is not in the meet, as an older copy of the record has it.
 //
-// Mutation: watch the record once, and the wait holds to its bound.
+// Mutation: watch the record once, and the wait holds to its bound; say of a seat only called
+// that it left, or ask whether it joined before whether the meet is over, and a case goes red.
 func TestAHeldWaitOutlivesTheWatchOfItsMeetsRecord(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -159,8 +177,13 @@ func TestAHeldWaitOutlivesTheWatchOfItsMeetsRecord(t *testing.T) {
 		ended meetHold
 		hears []types.MeetMessageKind
 	}{
-		"the meet's close": {leadCloses, meetHeard, []types.MeetMessageKind{types.MeetKindClosing}},
-		"the seat's leave": {sweLeaves, meetHoldLeft, nil},
+		"the meet's close":      {leadCloses, meetHeard, []types.MeetMessageKind{types.MeetKindClosing}},
+		"the seat's leave":      {sweLeaves, meetHoldLeft, nil},
+		"a record with no join": {joinGoes, meetHoldNotIn, nil},
+		"a close with no join": {func(t *testing.T, e *Engine, job string, id uuid.UUID) {
+			joinGoes(t, e, job, id)
+			leadCloses(t, e, job, id)
+		}, meetHeard, []types.MeetMessageKind{types.MeetKindClosing}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -339,6 +362,7 @@ func TestACallCutAsItsWaitEndsIsAnsweredNothing(t *testing.T) {
 		"a message":        {nothing, handsMessage, meetOtherMail},
 		"other mail":       {filesMail, nothing, meetOtherMail},
 		"the seat's leave": {sweLeaves, nothing, meetHoldLeft},
+		"no join of it":    {joinGoes, nothing, meetHoldNotIn},
 		"the meet's close": {leadCloses, nothing, meetHeard},
 		"its bound":        {nothing, nothing, meetNothingYet},
 	} {

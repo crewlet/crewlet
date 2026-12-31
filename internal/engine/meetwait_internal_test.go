@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -339,23 +340,45 @@ func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 	}
 }
 
-// A HELD WAIT ENDS WHEN THE RECORD SAYS ITS SEAT IS OUT OF THE MEET: a seat's
-// leave tells it nothing in the meet, so the record's watch is what ends it.
+// A HELD WAIT ENDS WHEN THE RECORD SAYS ITS SEAT IS OUT OF THE MEET, which nothing said in
+// the meet tells it, so the record's watch is what ends it. It is told what every call there is
+// told by then ([outOfMeet]): that it declined or left only where it did, and that it is not in
+// the meet where the record, put back from an older copy, has it only called.
 //
-// Mutation: stop watching the record in the hold, and this hangs to the bound.
-func TestAHeldWaitEndsWhenItsSeatLeavesTheMeet(t *testing.T) {
+// Mutation: stop watching the record in the hold, and this hangs to the bound; tell every seat
+// not joined that it left, in the wait or in a call that finds it so as it writes, and this goes
+// red.
+func TestAHeldWaitEndsWhenItsSeatIsOutOfTheMeet(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
-	m := r.quietMeet(t, "swe-work")
-	end := r.waitIn(t, "swe-work", m.ID, false)
-	r.listening(t, m.ID)
-	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := cur.Leave("swe", meet.ReasonPaused, time.Now().UTC())
-		return next, err
-	}); err != nil {
-		t.Fatalf("swe leaves: %v", err)
-	}
-	if got := <-end; !errors.Is(got.err, errMeetLeft) {
-		t.Errorf("the wait of a seat that left answered %+v, %v; want errMeetLeft", got.got, got.err)
+	for turn, out := range map[string]struct {
+		change func(meet.Meet) (meet.Meet, error)
+		told   builtin.MeetRefusal
+	}{
+		"swe-left": {func(cur meet.Meet) (meet.Meet, error) {
+			next, _, err := cur.Leave("swe", meet.ReasonPaused, time.Now().UTC())
+			return next, err
+		}, builtin.MeetRefusedLeft},
+		"swe-unjoined": {unjoined, builtin.MeetRefusedNotIn},
+	} {
+		m := r.quietMeet(t, turn)
+		end := r.waitIn(t, turn, m.ID, false)
+		r.listening(t, m.ID)
+		now, err := r.e.meets.Update(t.Context(), m.ID, out.change)
+		if err != nil {
+			t.Fatalf("%s: changing the record: %v", turn, err)
+		}
+		held, begun := <-end, <-r.waitIn(t, turn, m.ID, false)
+		_, writing := meetPlace{meet: m, key: "swe"}.unread(now, now.Seq, time.Now().UTC())
+		for call, err := range map[string]error{"the wait held as it changed": held.err,
+			"a wait begun since": begun.err, "a call that finds it as it writes": writing} {
+			if told, _ := meetRefusalOf(err); told != out.told {
+				t.Errorf("%s: %s is refused %q (%v), want %q", turn, call, told, err, out.told)
+			}
+		}
+		of, job := r.deskTurn(t, turn)
+		if _, err := newMeetDesk(r.e).SayDone(t.Context(), of, job, m.ID); meetRefusedFor(err) != out.told {
+			t.Errorf("%s: a call made since is refused %v, want %q", turn, err, out.told)
+		}
 	}
 }

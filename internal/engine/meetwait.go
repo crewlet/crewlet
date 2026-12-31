@@ -32,6 +32,24 @@ const meetHoldParked meetHold = "parked"
 // so nothing more is said to it there.
 var errMeetLeft = errors.New("engine: this seat is out of the meet, so nothing more is said to it there")
 
+// outOfMeet is why nothing is said any more in m to the participant key names, nil for one
+// joined in an open meet: [errMeetLeft] once it declined or left, [meet.ErrClosed] in a meet
+// that is over, else [meet.ErrNotParticipant]. A SEAT ONLY CALLED HAS LEFT NOTHING, though it
+// had joined: a record put back from an older copy holds no join made since.
+func outOfMeet(m meet.Meet, key string) error {
+	switch p, in := m.Participant(key); {
+	case !in:
+		return meet.ErrNotParticipant
+	case p.State == meet.StateDeclined || p.State == meet.StateLeft:
+		return errMeetLeft
+	case !m.Open():
+		return meet.ErrClosed
+	case p.State != meet.StateJoined:
+		return meet.ErrNotParticipant
+	}
+	return nil
+}
+
 // meetWaitMargin is how long past its bound a wait call's place on the meet
 // stays live ([meet.Waiting.Until]): long enough for the call to clear it
 // itself, so the expiry answers only for a node gone mid-call.
@@ -64,15 +82,12 @@ func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID,
 		return meetWaited{}, err
 	}
 	key := meetSpeaker(m, run)
-	p, in := m.Participant(key)
-	switch {
-	case !in:
-		return meetWaited{}, meet.ErrNotParticipant
-	case p.State == meet.StateDeclined || p.State == meet.StateLeft:
-		return meetWaited{}, errMeetLeft
-	case !m.Open():
+	switch out := outOfMeet(m, key); {
+	case errors.Is(out, meet.ErrClosed):
 		return e.waitedClosed(ctx, run, m, key), nil
-	case p.State != meet.StateJoined || !runInMeet(run, m, key):
+	case out != nil:
+		return meetWaited{}, out
+	case !runInMeet(run, m, key):
 		return meetWaited{}, meet.ErrNotParticipant
 	}
 	read, err := e.meetRead(ctx, run, m, key)
@@ -238,8 +253,11 @@ func (e *Engine) hearMeet(ctx context.Context, run sandbox.PendingRun, id uuid.U
 	if err != nil {
 		return meetWaited{}, err
 	}
-	if ended == meetHoldLeft {
+	switch ended {
+	case meetHoldLeft:
 		return meetWaited{}, errMeetLeft
+	case meetHoldNotIn:
+		return meetWaited{}, meet.ErrNotParticipant
 	}
 	out := meetWaited{Heard: heard, Ended: ended}
 	if slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Kind == types.MeetKindClosing }) {

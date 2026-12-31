@@ -172,9 +172,12 @@ const (
 	meetOtherMail meetHold = "other_mail"
 	// meetNothingYet is a hold that reached its bound with nothing heard.
 	meetNothingYet meetHold = "no_message_yet"
-	// meetHoldLeft is a hold whose seat the meet's record says is out of the
-	// meet: nothing more is said to it there.
+	// meetHoldLeft is a hold whose seat the meet's record says declined or left
+	// the meet: nothing more is said to it there.
 	meetHoldLeft meetHold = "left"
+	// meetHoldNotIn is a hold whose seat the meet's record does not have in the
+	// meet, though it neither declined nor left ([outOfMeet]).
+	meetHoldNotIn meetHold = "not_in"
 )
 
 // errHoldCut is a hold whose job moved on under it: the run's record ended,
@@ -282,11 +285,13 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 				return end(meetOtherMail)
 			}
 		case m := <-states:
-			switch p, in := m.Participant(key); {
-			case !in || p.State != meet.StateJoined:
+			switch out := outOfMeet(m, key); {
+			case errors.Is(out, errMeetLeft):
 				return end(meetHoldLeft)
-			case !m.Open():
+			case errors.Is(out, meet.ErrClosed):
 				return over(m)
+			case out != nil:
+				return end(meetHoldNotIn)
 			}
 		case <-timer.C:
 			return end(meetNothingYet)
