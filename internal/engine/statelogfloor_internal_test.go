@@ -851,15 +851,41 @@ func TestAReadmissionReadsTheRegisterBeforeTheLogs(t *testing.T) {
 		t.Fatalf("a node that had read every log to its end isn't readmitted: %v", err)
 	}
 	on := s.Domain(worklet.Domain{}.Name())
-	_, err := s.Readmissible(onRead(t.Context(), func() {
-		if _, err := n.back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: on.domain.Name(), Generation: on.runner.Committed().Generation + 1,
-			TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer", RemovedFrom: on.runner.StreamCreatedAt()}); err != nil {
+	later := func(of time.Time) {
+		if err := coordtest.SetFloor(t.Context(), n.back.Fleet, coord.TrimFloor{Domain: on.domain.Name(),
+			Generation: on.runner.Committed().Generation + 1, TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer", RemovedFrom: of}); err != nil {
 			t.Error(err)
 		}
-	}), away, false)
+	}
+	// OF A LOG THAT WAS DELETED IT SAYS NOTHING HERE. Mutation: take any stream's for this one's.
+	later(on.runner.StreamCreatedAt().Add(-time.Hour))
+	if _, err := s.Readmissible(t.Context(), away, false); err != nil {
+		t.Fatalf("beside a floor of a later generation of a log that was deleted: %v, want it readmitted", err)
+	}
+	_, err := s.Readmissible(onRead(t.Context(), func() { later(on.runner.StreamCreatedAt()) }), away, false)
 	var unjudged *ReadmissionUnjudged
 	if !errors.As(err, &unjudged) || !unjudged.Behind || !errors.Is(err, statelog.ErrFloorAhead) {
 		t.Fatalf("beside a floor that a later generation published once the register was read: %v, want it unjudged as behind", err)
+	}
+}
+
+// A LOG WHOSE EVICTIONS CAN'T BE READ IS NAMED by a reanchor's answer: that the node counts on it isn't known, and an answer without it
+// says that it does.
+//
+// Mutation: leave out what can't be read.
+func TestALogWhoseEvictionsCantBeReadIsNamedAsThat(t *testing.T) {
+	t.Parallel()
+	e, _, _ := trimmedTracker(t)
+	s := e.core.Load().log
+	if still := s.stillEvicted(t.Context()); still != nil {
+		t.Fatalf("a node that nobody evicted is told %+v", still)
+	}
+	dead, cancel := context.WithCancel(t.Context())
+	cancel()
+	want := logNames(identityLogs(t, s))
+	still := s.stillEvicted(dead)
+	if still == nil || len(still.Logs) > 0 || !slices.Equal(slices.Sorted(slices.Values(still.Unread)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("where nothing can be read the answer names %+v, want %q as unread", still, want)
 	}
 }
 

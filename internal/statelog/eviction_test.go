@@ -449,6 +449,17 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 			if offered := slices.Contains(remedy.Actions, statelog.GateForce); offered != (tc.past != nil) {
 				t.Errorf("%s: the refusal offers the flag %v, want %v: %+v", name, offered, tc.past != nil, remedy)
 			}
+			// A REANCHOR'S ANSWER SENDS NOBODY TO A READMISSION THAT IS REFUSED. Mutation: name the command in either refusal's place.
+			begins, sends := "Re-anchor first what else", true
+			if refusal.Left() {
+				begins, sends = "It can't be readmitted with the rows it has: ", false
+			} else if !refusal.Forceable() {
+				begins, sends = "It can't be readmitted yet: ", false
+			}
+			if said := statelog.ReadmissionSaid("node-4", map[string]error{"node-4": refusal}); !strings.HasPrefix(said, begins) ||
+				strings.Contains(said, "Readmit it on a node") || strings.Contains(said, "Then readmit it") != sends {
+				t.Errorf("%s: a reanchor's answer says %q, want %q and the command %v", name, said, begins, sends)
+			}
 			if says := strings.Contains(remedy.Detail, "don't tell whether"); says != tc.untold {
 				t.Errorf("%s: the remedy says that it can't be told %v, want %v: %s", name, says, tc.untold, remedy.Detail)
 			}

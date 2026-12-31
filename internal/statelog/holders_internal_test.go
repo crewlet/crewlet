@@ -155,6 +155,38 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	}
 }
 
+// ON A LOG THAT WAS BUILT AGAIN a node keeps rows of the old one that nobody is known to have, and the answer beside a node that
+// re-anchored the new one says so. Whoever is told that it takes that one's snapshot by itself waits for what never comes.
+//
+// Mutation: send it to the snapshot whatever its rows hold.
+func TestANodeWithRowsOfADeletedLogIsToldThatItKeepsThem(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tail := HeldRecord{StreamCreatedAt: live.Add(-time.Hour), Seq: 6, StoredAt: live.Add(-time.Minute)}
+	const adopts, keeps = "does so by itself", "doesn't adopt"
+	for name, tc := range map[string]struct {
+		holders []LostHolder
+		gone    RowsGivenUp
+		says    string
+	}{
+		"nobody has them":               {nil, RowsGivenUp{}, keeps},
+		"nobody can tell":               {[]LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}}}, RowsGivenUp{}, keeps},
+		"the other has them":            {[]LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: true}}, RowsGivenUp{}, adopts},
+		"somebody gave these rows up":   {nil, RowsGivenUp{By: []string{"node-b"}}, adopts},
+		"an eviction of it is in force": {nil, RowsGivenUp{Evicted: true}, adopts},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: tail.StreamCreatedAt,
+			Position: 6, FirstSeq: 1, LastSeq: 9, RegisterReadable: true, ReanchoredPeers: []string{"node-b"},
+			OwnTail: &LostRecord{Held: tail, Holders: tc.holders}, TailGivenUp: tc.gone,
+			Peers: []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: live.Add(time.Hour)}, Live: true}}}
+		said := in.splittingPassed(ReanchorRecreated).Error()
+		if kept := strings.Contains(said, keeps) && strings.Contains(said, tail.String()); kept != (tc.says == keeps) ||
+			strings.Contains(said, adopts) == kept {
+			t.Errorf("where %s: %s, want it to say %q", name, said, tc.says)
+		}
+	}
+}
+
 // WHAT GOES WITH A LOST RECORD IS COUNTED FROM THE FIRST THAT ANYTHING SHOWS TO BE LOST, isn't known where a trim took that place or
 // the record was of another log, and is "at least" that many where nothing shows that the one before it was the rows' own.
 //
