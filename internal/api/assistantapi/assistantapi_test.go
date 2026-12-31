@@ -54,6 +54,9 @@ func (grants) Exec(context.Context, approval.Exec) (exec.Grant, error) {
 
 func (grants) Revoke(uuid.UUID) {}
 
+// forGood holds a stream to no session: these cases sign nobody out.
+func forGood(r *http.Request) (context.Context, func()) { return r.Context(), func() {} }
+
 // site is the surface over a rig, mounted on a mux.
 type site struct {
 	rig     *assistanttest.Rig
@@ -71,7 +74,7 @@ func newSite(t *testing.T, o evals.RigOptions) *site {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	if err := surface.Routes(mux); err != nil {
+	if err := surface.Routes(mux, forGood); err != nil {
 		t.Fatal(err)
 	}
 	return &site{rig: rig, surface: surface, mux: mux}
