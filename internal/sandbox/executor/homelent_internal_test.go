@@ -1389,11 +1389,13 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 	const launchs = "\n[features]\nlaunched = true\n" // of no form of a run's, and one entry however many launch
 	const table = launchs + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s23456789abcdef0.c2VhdA\"\n"
 	near, far := func(h *placedHome) string { return h.live }, func(h *placedHome) string { return h.root + "/dotfiles/config.toml" }
+	target := func(h *placedHome) string { return h.target }
 	const stands = `stat() { case "$*" in "-c %Y %Z -- "*) [ -s "$4.times" ] && cat "$4.times";; "-f %m %c -- "*) return 1;; *) command stat "$@";; esac; }; `
 	type step struct {
 		run     string // "hold one", "launch two", "end one"
 		at      func(*placedHome) string
 		was, is string // what a save changes in the text it reads there
+		bare    bool   // and takes out what a launch wrote there
 	}
 	hold0, hold1, hold2 := step{run: "hold zero"}, step{run: "hold one"}, step{run: "hold two"}
 	launch0, launch1, launch2 := step{run: "launch zero"}, step{run: "launch one"}, step{run: "launch two"}
@@ -1409,6 +1411,8 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 		"no other run":                                {[]step{hold1, adds, sets, launch1}, "a = 7\nb = 1\nc = 1\n"},
 		"launched before both":                        {[]step{hold1, launch1, adds, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
 		"launched between them":                       {[]step{hold1, adds, launch1, sets, hold2, launch2}, "a = 7\nb = 1\nc = 1\n"},
+		"back to what it was before a third's launch": {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1", bare: true}, sets, hold2, launch1}, "a = 7\nc = 1\n"},
+		"so with that launch's entries still in it":   {[]step{hold1, {at: target, was: "c = 1", is: "c = 5"}, hold0, launch0, {at: near, was: "c = 5", is: "c = 1"}, sets, hold2, launch1}, "a = 7\nc = 1\n"},
 		"never launched":                              {[]step{hold1, adds, sets, hold2}, "a = 7\nb = 1\nc = 1\n"},
 		"a third's launch in what they read":          {[]step{hold0, launch0, hold1, adds, sets, hold2, launch1, launch2}, "a = 7\nb = 1\nc = 1\n"},
 		"the second takes one out":                    {[]step{hold1, {at: near, was: "a = 1\n", is: "a = 1\nb = 1\n"}, {at: far, was: "c = 1\n"}, hold2, launch1}, "a = 1\nb = 1\n"},
@@ -1457,7 +1461,11 @@ func TestASaveBeforeALaunchCountsForItsOwnChange(t *testing.T) {
 							if !strings.Contains(read, one.was) {
 								t.Fatalf("%q reads %q, without %q", path, read, one.was)
 							}
-							h.savedOver(path, strings.Replace(read, one.was, one.is, 1))
+							text := strings.Replace(read, one.was, one.is, 1)
+							if one.bare {
+								text, _, _ = strings.Cut(text, launchs)
+							}
+							h.savedOver(path, text)
 							putAt(t, path+".times", fmt.Sprintf("%[1]d %[1]d\n", 100*(i+1)))
 						}
 					}
