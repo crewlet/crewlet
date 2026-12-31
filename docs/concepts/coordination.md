@@ -192,7 +192,9 @@ an end that was kept: the index is asked anew. What the node itself wrote is an 
 read back from before its write. A leader that states a lower end than was heard is taken only once it
 does so again after three seconds, which is longer than one that was replaced goes on: so a bucket that
 lost its last messages is read again after that. An end is held against no other stream: a bucket that
-was made anew counts from one again. A compare-and-set that lost ends what is
+was made anew counts from one again. Only what the node wrote in the last three seconds before it asks is
+held against every stream of the name, so a node that wrote just before that reads such a bucket up to
+three seconds later. A compare-and-set that lost ends what is
 kept, as does a write whose answer was lost, so the next read asks anew.
 
 **A member that says nothing**, because its disk hangs or it was just cut off, is waited for a round

@@ -25,7 +25,8 @@ type Proof struct {
 	end   uint64        // the stream's last sequence, as far as is known
 	less  lesser        // what a leader states below that
 	asked time.Time     // when the question was sent, or the write, that end answers
-	told  time.Time     // when the last write of the process was told of
+	own   uint64        // the last write of the process
+	told  time.Time     // when that was told of
 	over  time.Time     // what was asked before is not gone by
 	trip  time.Duration // about how long a small answer takes to come ([Proof.took])
 }
@@ -46,7 +47,6 @@ type lesser struct {
 	by    string    // its name, none for a server alone
 	made  time.Time // the stream it is of
 	since time.Time // when its first word came
-	own   uint64    // the last write of the process that is stored since
 }
 
 // lessFor is how far apart two such words of ONE LEADER have to be, with nothing said in between that
@@ -62,7 +62,10 @@ const lessFor = heardWithin
 func (p *Proof) Wrote(sequence uint64, sent time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.told, p.less.own = time.Now(), max(p.less.own, sequence)
+	// One below the last is of before it, or, where that is long ago, of a stream that counts anew.
+	if now := time.Now(); sequence > p.own || now.Sub(p.told) >= lessFor {
+		p.own, p.told = sequence, now
+	}
 	if sequence >= p.end {
 		p.end = sequence
 		if p.less.made.Equal(p.made) { // Else it may be of the stream that the word is of.
@@ -125,6 +128,8 @@ func (p *Proof) kept() (reach, bool) {
 type known struct {
 	made time.Time
 	end  uint64
+	own  uint64 // the process's last write, and when it was told of
+	told time.Time
 }
 
 // known is taken BEFORE THE LEADER IS ASKED: two questions that cross, or a write, may show a later
@@ -132,11 +137,15 @@ type known struct {
 func (p *Proof) known() known {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return known{made: p.made, end: p.end}
+	return known{made: p.made, end: p.end, own: p.own, told: p.told}
 }
 
 // keep takes the leader's word, asked for at asked, or answers [errBehind]: it is that of one that was
 // replaced, of a stream before this one or from before what was known.
+//
+// A WRITE OF THE PROCESS'S OWN that it was told of before it asked is in the word of whoever leads, in each
+// stream of the name. One told of longer than [lessFor] before says nothing: it may be of the stream before,
+// and no leader that was replaced goes on for as long.
 //
 // A STREAM MADE ANEW COUNTS FROM ONE AGAIN, below what was known of the one before it, which is held
 // against no copy of this one.
@@ -147,30 +156,25 @@ func (p *Proof) keep(index Index, asked time.Time, before known) error {
 	end := min(before.end, p.end) // One that was let go of since is held against nobody.
 	older := index.Made.Before(p.made)
 	lower := index.Last < end && (index.Made.Equal(before.made) || before.made.IsZero())
-	if older || lower {
-		if p.less.since.IsZero() || p.less.by != index.By || !p.less.made.Equal(index.Made) {
-			p.less = lesser{by: index.By, made: index.Made, since: time.Now()}
-		}
-		switch {
-		case asked.Sub(p.less.since) >= lessFor:
-		case older:
-			return fmt.Errorf("%w: the leader's is of the stream made %v, and there is one made %v", errBehind, index.Made, p.made)
-		default:
-			return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, end)
-		}
-		index.Last = max(index.Last, p.less.own) // A write of meanwhile isn't in its word.
-		p.end = index.Last
+	if (older || lower) && (p.less.since.IsZero() || p.less.by != index.By || !p.less.made.Equal(index.Made)) {
+		p.less = lesser{by: index.By, made: index.Made, since: time.Now()}
 	}
-	if !index.Made.Equal(p.made) {
-		if !p.made.IsZero() {
-			p.end, p.asked = index.Last, time.Time{}
-			if p.told.After(asked) {
-				asked = p.asked // That write may be in this one, past the end, so nobody goes by it.
-			}
-		}
-		p.made = index.Made
+	again := asked.Sub(p.less.since) >= lessFor
+	switch {
+	case index.Last < before.own && asked.Sub(before.told) < lessFor:
+		return fmt.Errorf("%w: the leader's, at %d, before %d, which this process wrote", errBehind, index.Last, before.own)
+	case older && !again:
+		return fmt.Errorf("%w: the leader's is of the stream made %v, and there is one made %v", errBehind, index.Made, p.made)
+	case lower && !again:
+		return fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, end)
 	}
-	p.end, p.less = max(p.end, index.Last), lesser{} // A write may have shown more while the leader was asked.
+	if older || lower || index.Made.After(p.made) && !p.made.IsZero() {
+		p.end, p.asked = index.Last, time.Time{}
+		if p.told.After(asked) {
+			p.end = max(p.end, p.own) // A write of meanwhile isn't in its word.
+		}
+	}
+	p.made, p.end, p.less = index.Made, max(p.end, index.Last), lesser{} // A write may have shown more meanwhile.
 	if asked.After(p.asked) && !asked.Before(p.over) {
 		p.asked = asked
 	}
