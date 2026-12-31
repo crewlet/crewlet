@@ -192,7 +192,8 @@ None is on the chat log or affects anybody else.
   new to them while it is above both the room's place and the thread's own.
 - **Mark unread.** A place only moves forward, so two tabs flushing at once never
   move it back; setting a room's place back before a message is the one
-  exception, made where asked.
+  exception, made where asked. It stands until they read further in the room:
+  their screen writes nothing over it that they had read before.
 
 Each mark is named on its own, never as the whole list, so two tabs marking two
 things at once both land. A person may star 256 rooms, set 256 rooms to every

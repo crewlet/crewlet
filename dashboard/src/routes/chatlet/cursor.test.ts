@@ -206,6 +206,64 @@ describe("flushing", () => {
   });
 });
 
+// "MARK UNREAD" IS THE READER'S OWN WORD about what they read before it, some
+// of which still waits for the next flush. The record's cursors only move
+// forward, so written after the press it would mark the room read again.
+describe("a room marked unread", () => {
+  const twelve = packPosition(at(1, 12))!;
+  const five = packPosition(at(1, 5))!;
+
+  test("is not read again by what was still waiting to be written", () => {
+    const flush = vi.fn(async () => undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.see("room-2", five);
+    cursors.rewind("room-1");
+    // WHAT STAYS ON SCREEN is reported again, no further than it was read.
+    cursors.see("room-1", twelve);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledWith({ "room-2": five }, {});
+  });
+
+  test("is not read again by a flush that was under way and is put back", async () => {
+    let fail: (err: Error) => void = () => undefined;
+    const flush = vi.fn(
+      (_cursors: Record<string, number>, _threads: Record<string, number>) =>
+        new Promise<undefined>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.see("room-2", five);
+    cursors.flushNow();
+    cursors.rewind("room-1");
+    fail(new Error("unreachable"));
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(flush).toHaveBeenLastCalledWith({ "room-2": five }, {});
+  });
+
+  test("is read again, and its write put back, once the reader reads past what they had read", async () => {
+    const thirteen = packPosition(at(1, 13))!;
+    const flush = vi
+      .fn<(c: Record<string, number>, t: Record<string, number>) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("unreachable"))
+      .mockResolvedValue(undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.rewind("room-1");
+    cursors.see("room-1", thirteen);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([
+      [{ "room-1": thirteen }, {}],
+      [{ "room-1": thirteen }, {}],
+    ]);
+  });
+});
+
 // A STOP IS NOT AN END. React tears an effect down and sets it up again over
 // one component's state in development, so the writer the teardown stopped is
 // the one the next setup uses — and a stop that could not be undone left the

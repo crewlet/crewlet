@@ -116,6 +116,30 @@ export interface ReadCursorOptions {
   delay?: number;
 }
 
+/** What this tab has read of one kind of place, a room or a thread, by its id. */
+interface Reading {
+  /** Read and not yet written. */
+  pending: Record<string, number>;
+  /**
+   * The furthest point this tab has accepted for each place, written or not.
+   *
+   * SEPARATE FROM `pending`, and not derived from whether a write succeeded:
+   * the advance-only rule is about what the person has READ, which is true the
+   * moment they read it. A map that recorded only what the engine had
+   * acknowledged would re-offer every message again for as long as one flush
+   * was in flight.
+   */
+  highest: Record<string, number>;
+  /**
+   * The places this person has since marked unread, whose mark stands below
+   * `highest` because they put it there: nothing read here before is written
+   * over it. Reading further there takes a place out.
+   */
+  rewound: Set<string>;
+}
+
+const nothingRead = (): Reading => ({ pending: {}, highest: {}, rewound: new Set() });
+
 /**
  * The read cursor for however many rooms a tab passes through.
  *
@@ -126,26 +150,14 @@ export interface ReadCursorOptions {
  */
 export class ReadCursors {
   private readonly opts: ReadCursorOptions;
-  /** Read and not yet written. */
-  private pending: Record<string, number> = {};
+  private rooms = nothingRead();
   /**
-   * The furthest point this tab has accepted for each room, written or not.
-   *
-   * SEPARATE FROM `pending`, and not derived from whether a write succeeded:
-   * the advance-only rule is about what the person has READ, which is true the
-   * moment they read it. A map that recorded only what the engine had
-   * acknowledged would re-offer every message again for as long as one flush
-   * was in flight.
+   * The same for a THREAD'S own place, keyed by its root: a thread pane reads
+   * replies the room's cursor does not reach, and the badge on a thread line
+   * is counted against the furthest of the two. One writer for both, so a
+   * reader moving between a room and its thread makes one flush.
    */
-  private highest: Record<string, number> = {};
-  /**
-   * The same two maps for a THREAD'S own place, keyed by its root: a thread
-   * pane reads replies the room's cursor does not reach, and the badge on a
-   * thread line is counted against the furthest of the two. One writer for
-   * both, so a reader moving between a room and its thread makes one flush.
-   */
-  private pendingThreads: Record<string, number> = {};
-  private highestThreads: Record<string, number> = {};
+  private threads = nothingRead();
   /** Who draws from [threadSeen]: told when a thread's place moves here. */
   private readonly watchers = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -167,11 +179,7 @@ export class ReadCursors {
    * that case, and it is the common one.
    */
   see(channelID: string, packed: number | null): void {
-    if (this.stopped || !channelID || packed === null) return;
-    if (packed <= (this.highest[channelID] ?? 0)) return;
-    this.highest[channelID] = packed;
-    this.pending[channelID] = packed;
-    this.schedule();
+    this.accept(this.rooms, channelID, packed);
   }
 
   /**
@@ -180,12 +188,30 @@ export class ReadCursors {
    * the same flush.
    */
   seeThread(rootID: string, packed: number | null): void {
-    if (this.stopped || !rootID || packed === null) return;
-    if (packed <= (this.highestThreads[rootID] ?? 0)) return;
-    this.highestThreads[rootID] = packed;
-    this.pendingThreads[rootID] = packed;
-    this.schedule();
+    if (!this.accept(this.threads, rootID, packed)) return;
     for (const watcher of this.watchers) watcher();
+  }
+
+  /** Take `packed` as read at `id`, unless this tab had read as far already. */
+  private accept(places: Reading, id: string, packed: number | null): boolean {
+    if (this.stopped || !id || packed === null) return false;
+    if (packed <= (places.highest[id] ?? 0)) return false;
+    places.highest[id] = packed;
+    places.pending[id] = packed;
+    places.rewound.delete(id);
+    this.schedule();
+    return true;
+  }
+
+  /**
+   * This person is marking this room unread, told before that is sent so that
+   * no flush passes it: nothing read here before is written over the place they
+   * choose, neither what waits for the next flush nor what a flush now under
+   * way puts back.
+   */
+  rewind(channelID: string): void {
+    this.rooms.rewound.add(channelID);
+    delete this.rooms.pending[channelID];
   }
 
   /**
@@ -194,7 +220,7 @@ export class ReadCursors {
    * learns of it only at the next flush. Read with [watch].
    */
   threadSeen(rootID: string): number {
-    return this.highestThreads[rootID] ?? 0;
+    return this.threads.highest[rootID] ?? 0;
   }
 
   /** Be told when [threadSeen] moves; returns the way to stop. */
@@ -234,9 +260,7 @@ export class ReadCursors {
   resume(): void {
     if (this.forgotten) return;
     this.stopped = false;
-    if (Object.keys(this.pending).length + Object.keys(this.pendingThreads).length > 0) {
-      this.schedule();
-    }
+    if (!isEmpty(this.rooms.pending) || !isEmpty(this.threads.pending)) this.schedule();
   }
 
   /**
@@ -261,10 +285,8 @@ export class ReadCursors {
   forget(): void {
     this.forgotten = true;
     this.stop();
-    this.pending = {};
-    this.highest = {};
-    this.pendingThreads = {};
-    this.highestThreads = {};
+    this.rooms = nothingRead();
+    this.threads = nothingRead();
   }
 
   private schedule(): void {
@@ -291,11 +313,11 @@ export class ReadCursors {
   }
 
   private async write(): Promise<void> {
-    const cursors = this.pending;
-    const threads = this.pendingThreads;
-    if (Object.keys(cursors).length === 0 && Object.keys(threads).length === 0) return;
-    this.pending = {};
-    this.pendingThreads = {};
+    const cursors = this.rooms.pending;
+    const threads = this.threads.pending;
+    if (isEmpty(cursors) && isEmpty(threads)) return;
+    this.rooms.pending = {};
+    this.threads.pending = {};
     try {
       await this.opts.flush(cursors, threads);
     } catch (err) {
@@ -303,15 +325,12 @@ export class ReadCursors {
       // reader having un-read the room, and the next flush — or the one the
       // tab makes on its way out — carries it. Only where nothing newer has
       // since been read, which is what keeps this from moving a cursor
-      // backwards on the way in. And never for a seat that has since gone
-      // ([forget]): the next flush would be somebody else's.
+      // backwards on the way in, and not where the room was marked unread
+      // since ([rewind]). And never for a seat that has since gone ([forget]):
+      // the next flush would be somebody else's.
       if (this.forgotten) return;
-      for (const [id, packed] of Object.entries(cursors)) {
-        if (packed > (this.pending[id] ?? 0)) this.pending[id] = packed;
-      }
-      for (const [id, packed] of Object.entries(threads)) {
-        if (packed > (this.pendingThreads[id] ?? 0)) this.pendingThreads[id] = packed;
-      }
+      putBack(this.rooms, cursors);
+      putBack(this.threads, threads);
       if (this.stopped) return;
       // ON THE ENGINE'S WAIT where it named one, reading meanwhile riding it:
       // the interval would ask a draining node again in half its thirty seconds.
@@ -319,6 +338,15 @@ export class ReadCursors {
       if (after === undefined) this.schedule();
       else this.arm(after);
     }
+  }
+}
+
+const isEmpty = (marks: Record<string, number>): boolean => Object.keys(marks).length === 0;
+
+function putBack(places: Reading, carried: Record<string, number>): void {
+  for (const [id, packed] of Object.entries(carried)) {
+    if (places.rewound.has(id) || packed <= (places.pending[id] ?? 0)) continue;
+    places.pending[id] = packed;
   }
 }
 

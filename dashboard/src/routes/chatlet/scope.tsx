@@ -352,7 +352,7 @@ function OwnScope({
   const member = detail?.data?.member === true;
   // THE READER'S MARKS, ONCE FOR THE ROOM, as its writes are: read in each row,
   // every row held an act of its own and redrew with whatever moved under it.
-  const marks = useReaderMarks();
+  const marks = useReaderMarks(cursors);
   const scope = useMemo<RoomScope>(
     () => ({
       channelID,
@@ -415,8 +415,9 @@ export interface ReaderMarks {
   save: (channelID: string, messageID: string, saving: boolean) => Promise<boolean>;
   /**
    * Put a room's place back to just before a message: the one way the place
-   * moves back, set exactly. The cursor writer's advance-only rule then keeps
-   * it there until the reader reads past what they had already read.
+   * moves back, set exactly. The cursor writer then keeps it there
+   * ([ReadCursors.rewind]) until the reader reads past what they had already
+   * read.
    */
   rewind: (channelID: string, view: ChatMessageView) => Promise<boolean>;
 }
@@ -425,9 +426,10 @@ export interface ReaderMarks {
  * The reader's own marks, read off the read state the screen already holds
  * (the rail's `read`, moved by every `chat_cursor_moved` push) and written
  * through `mark_chat_read`, whose answer is applied as the push would be
- * ([markRead]).
+ * ([markRead]). `cursors` writes how far the reader has read, which a room
+ * marked unread is held back from.
  */
-export function useReaderMarks(): ReaderMarks {
+export function useReaderMarks(cursors: ReadCursors): ReaderMarks {
   const { store } = useClient();
   const read = useChatRead();
   const mark = useAct("mark_chat_read");
@@ -447,6 +449,7 @@ export function useReaderMarks(): ReaderMarks {
       rewind: async (channelID, view) => {
         const at = packPosition(view.position);
         if (at === null) return false;
+        cursors.rewind(channelID);
         const result = await markRead(
           mark,
           store,
@@ -456,7 +459,7 @@ export function useReaderMarks(): ReaderMarks {
         return landed(result);
       },
     }),
-    [saved, saveHold, mark, store],
+    [saved, saveHold, mark, store, cursors],
   );
 }
 

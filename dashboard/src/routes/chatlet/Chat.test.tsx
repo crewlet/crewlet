@@ -34,7 +34,7 @@ import {
 } from "~/test/chat.tsx";
 import { fakeTransition } from "~/test/motion.ts";
 
-import { READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
+import { packPosition, READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
 import { mountScreen } from "./frameKit.tsx";
 import { resetDockForTest } from "./nav.tsx";
 import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED, settled } from "~/test/settle.ts";
@@ -983,6 +983,68 @@ test("an unanswered message and its same-id retry survive a look at another room
   expect(new Set(again.map((p) => p.opId))).toEqual(new Set([first!.opId]));
 });
 
+/** The arguments of each read-state write among `presses`, in order. */
+const marks = (presses: { tool: string; args: unknown }[]) =>
+  presses.filter(({ tool }) => tool === "mark_chat_read").map(({ args }) => args);
+
+// THE PLACE IN A ROOM IS WHERE THE READER PUTS IT, by hand as much as by
+// reading: a room of two messages, read on screen as it opens.
+describe("a room's place put back and forward by hand", () => {
+  const said = (seq: number) => ({
+    message: {
+      v: 1,
+      id: `m-${seq}`,
+      channel_id: GENERAL,
+      author: "bo",
+      author_kind: "agent",
+      body: `line ${seq}`,
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    channel_seq: seq,
+    position: { stream: "CREWLET_CHAT_LOG", generation: 1, seq },
+  });
+  const twelve = packPosition(said(12).position)!;
+
+  /** The open room, with the menu of the newest message in it to press in. */
+  async function openRoom() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const presses = actEngine();
+    const answers = chatAnswers([
+      room(GENERAL, "general", {
+        unread: 1,
+        last: { message_id: "m-12", channel_seq: 12, position: said(12).position },
+      }),
+    ]);
+    mountScreen({
+      hash: `#/chatlet/${GENERAL}`,
+      answer: async (what, params) =>
+        what === "chat_messages"
+          ? { ...served, channel_id: GENERAL, messages: [said(12), said(11)] }
+          : answers(what, params),
+    });
+    const row = (await screen.findByText("line 12")).closest<HTMLElement>("[data-message-id]")!;
+    const markUnread = async () => {
+      fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Mark unread" }));
+    };
+    const interval = () =>
+      flush(async () => {
+        await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+      });
+    return { presses, markUnread, interval };
+  }
+
+  // Mutation: leave the cursor writer out of the press, and the reading that
+  // waited for the interval marks the room read again.
+  test("Mark unread is not undone by what the reader read before it", async () => {
+    const { presses, markUnread, interval } = await openRoom();
+    await markUnread();
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ rewind: { [GENERAL]: twelve - 1 } }]);
+  });
+});
+
 // A TAB HANDED TO ANOTHER READER, OR READING AS ANOTHER SEAT, WRITES NOTHING
 // OF THE LAST ONE. A different person signing in hands the whole tab over by
 // a reload (`lib/session.ts`): its storage emptied and the new reader noted
@@ -1016,9 +1078,6 @@ describe("a tab handed to another reader, or a seat that moves", () => {
     });
     return { presses, seat, current: () => cursors! };
   }
-
-  const marks = (presses: { tool: string; args: unknown }[]) =>
-    presses.filter(({ tool }) => tool === "mark_chat_read").map(({ args }) => args);
 
   test("a hand-over writes nothing of the last reader, not even on the way out", async () => {
     const { presses, current } = await mountReader();
